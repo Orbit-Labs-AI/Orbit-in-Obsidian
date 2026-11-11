@@ -51,7 +51,7 @@ const { DecisionHomes } = __orbitUse("orbit-decisions/src/homes.js");
 // The rest of the plugin (0.1.0-dev.5): DOM builders (ui.js), errors, the vote as views read it (vote-view.js), the other
 // plugins (providers.js), decision blocks in notes (blocks.js), the card in a note, the dialogs, the decision dialog
 // (dialog/) and the agent requests (agent.js).
-const { element, report } = __orbitUse("orbit-decisions/src/ui.js");
+const { element, report, kitButton } = __orbitUse("orbit-decisions/src/ui.js");
 const { errorMessage, coded, endRefusal, notifyError } = __orbitUse("orbit-decisions/src/errors.js");
 const { priorityOf, hasConflicts, teamOf, voteState, coldDecision, effective, pageDeleted, sameHeads } = __orbitUse("orbit-decisions/src/vote-view.js");
 const { provider, COMMENTS_MISSING, commentsApi, retireComments, requireIdentity, freshIdentity } = __orbitUse("orbit-decisions/src/providers.js");
@@ -353,10 +353,10 @@ class OrbitDecisionsPlugin extends Plugin {
     const fragment = doc.createDocumentFragment(), line = doc.createElement("span");
     line.className = "orbit-decisions-undo-notice";
     line.append(doc.createTextNode(`${t("Vote started")} · `));
-    const undo = doc.createElement("button");
-    undo.type = "button"; undo.className = "orbit-decisions-undo"; undo.textContent = t("Undo");
+    const undo = kitButton(line, "Undo", null, { mods: ["small"] });
+    undo.classList.add("orbit-decisions-undo");
     undo.setAttribute("aria-label", t("Undo: delete this vote and take it out of the note"));
-    line.append(undo); fragment.append(line);
+    fragment.append(line);
     const notice = new Notice(fragment, 10000);
     undo.addEventListener("click", event => {
       event.stopPropagation(); undo.disabled = true;
@@ -494,9 +494,9 @@ class OrbitDecisionsPlugin extends Plugin {
     const fragment = doc.createDocumentFragment(), line = doc.createElement("span");
     line.className = "orbit-decisions-undo-notice";
     line.append(doc.createTextNode(t("Decision deleted.")));
-    const undo = doc.createElement("button");
-    undo.type = "button"; undo.className = "orbit-decisions-undo"; undo.textContent = t("Undo");
-    line.append(undo); fragment.append(line);
+    const undo = kitButton(line, "Undo", null, { mods: ["small"] });
+    undo.classList.add("orbit-decisions-undo");
+    fragment.append(line);
     const notice = new Notice(fragment, 10000);
     undo.addEventListener("click", event => {
       event.stopPropagation(); undo.disabled = true;
@@ -1275,6 +1275,7 @@ module.exports = { blockId, referenceId, decisionBlock, REFERENCE_HEADING, gener
 const { Component, MarkdownRenderer, setIcon } = require("obsidian");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const { createLiveEditor } = __orbitUse("orbit-collab-core/live-editor.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 
 function element(parent, tag, text, className) {
   const node = parent.ownerDocument.createElement(tag);
@@ -1284,6 +1285,8 @@ function element(parent, tag, text, className) {
   return node;
 }
 
+// A plain button for the controls that a container styles: the ballot's option cards and the buttons of an
+// .orbit-ui-segmented group.
 function button(parent, text, action, className) {
   const node = element(parent, "button", t(text), className);
   node.type = "button";
@@ -1291,18 +1294,34 @@ function button(parent, text, action, className) {
   return node;
 }
 
-// Kit text button with an optional lucide icon; mods: primary, quiet, danger, small. `setLabel` keeps the icon.
+// A kit button (ui-kit.js) with an optional Lucide icon; mods: the variants primary, soft, quiet, danger, link, the sizes
+// small and large, and flush (a quiet button that starts a line hangs its padding). `labelEl` is its label, which
+// setLabel changes and which a caller may fill (an option's rendered label), so a button always has one.
 function kitButton(parent, label, action, { icon = "", mods = [] } = {}) {
-  const node = element(parent, "button", undefined, ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
-  node.type = "button";
-  if (icon && typeof setIcon === "function") setIcon(element(node, "span", undefined, "orbit-decisions-glyph"), icon);
-  node.labelEl = element(node, "span", t(label), "orbit-decisions-button-label");
-  if (action) node.addEventListener("click", action);
+  const size = mods.find(mod => mod === "small" || mod === "large");
+  const node = kit.button(parent, { label: t(label), icon: icon || undefined, size, variant: mods.filter(mod => mod !== size && mod !== "flush").join(" "), onClick: action || undefined });
+  if (mods.includes("flush")) node.classList.add("mod-flush");
+  node.labelEl = node.querySelector(".orbit-ui-btn-label");
+  if (!node.labelEl) { node.classList.remove("mod-icon"); node.labelEl = element(node, "span", undefined, "orbit-ui-btn-label"); }
+  if (icon) node.dataset.icon = icon;
   return node;
 }
 
 function setLabel(node, text) {
   if (node.labelEl) node.labelEl.textContent = text; else node.textContent = text;
+}
+
+// Swaps a kit button's icon (Archive ↔ Unarchive).
+function setButtonIcon(node, icon) {
+  if (node.dataset.icon === icon || typeof setIcon !== "function") return;
+  const holder = node.ownerDocument.createElement("span");
+  setIcon(holder, icon);
+  const svg = holder.querySelector("svg");
+  if (!svg) return;
+  svg.setAttribute("aria-hidden", "true");
+  const old = [...node.children].find(child => child.tagName?.toLowerCase() === "svg");
+  if (old) old.replaceWith(svg); else node.insertBefore(svg, node.firstChild);
+  node.dataset.icon = icon;
 }
 
 function chip(parent, text, tone = "gray", className = "") {
@@ -1368,14 +1387,11 @@ function uniqueId(prefix) {
   return `${prefix}-${uniqueCounter}`;
 }
 
-// Icon-only controls carry the accessible name, which Obsidian also shows as the tooltip. Containers never get
-// aria-label, because Obsidian shows aria-label as a hover tooltip.
+// Icon-only controls are the kit's small icon buttons and carry the accessible name, which Obsidian also shows as the
+// tooltip. Containers never get aria-label, because Obsidian shows aria-label as a hover tooltip.
 function iconButton(parent, icon, label, action, className = "") {
-  const node = element(parent, "button", undefined, `orbit-ui-icon-btn mod-small orbit-decisions-icon ${className}`.trim());
-  node.type = "button";
-  node.setAttribute("aria-label", t(label));
-  if (typeof setIcon === "function") setIcon(node, icon);
-  node.addEventListener("click", (event) => { event?.stopPropagation?.(); action(event); });
+  const node = kit.iconButton(parent, { icon, label: t(label), size: "small", onClick: (event) => { event?.stopPropagation?.(); action(event); } });
+  node.classList.add("orbit-decisions-icon", ...className.split(/\s+/).filter(Boolean));
   return node;
 }
 
@@ -1455,288 +1471,666 @@ function renderMarkdown(owner, parent, text, app, sourcePath = "") {
   } catch (_) { fail(); }
 }
 
-module.exports = { element, button, kitButton, setLabel, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, uniqueId, iconButton, feedbackLine, report, personName, person, namesOf, sentence, clearMarkdown, renderMarkdown };
+module.exports = { element, button, kitButton, setLabel, setButtonIcon, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, uniqueId, iconButton, feedbackLine, report, personName, person, namesOf, sentence, clearMarkdown, renderMarkdown };
 
 },
-"orbit-collab-core/live-editor.js": (module, exports) => {
+"orbit-collab-core/ui-kit.js": (module, exports) => {
 "use strict";
-// Obsidian-like Markdown composer. Prefers the host's own embedded Markdown editor (Live
-// Preview, the approach of the Kanban plugin); every internal step is feature-detected.
-// Fallback: an auto-growing textarea with a debounced native MarkdownRenderer preview.
-const obsidian = require("obsidian");
-const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
+// The Orbit UI kit's helpers (round Feature 12, 0.1.0-dev.6): plain DOM builders for the kit classes in Orbit
+// Identity's stylesheet (`orbit-ui-*`), so every surface draws buttons, toolbars, popovers and rows the same way.
+// A helper returns DOM, registers nothing on the window or the document while nothing is open, and leaves cleanup to the
+// caller's view: a popover adds its listeners when it opens and removes them when it closes, and nothing keeps a timer
+// while nothing is shown. Text reaches the helpers translated by the caller's t(); the kit's own words (More, Clear,
+// Remove, relative times) come from the shared catalogs.
+//
+//   el(parent, tag, className?, text?)                                    → element
+//   button(parent, { label, icon?, trailingIcon?, variant?, size?, onClick, tooltip?, disabled?, pressed?, kbd? }) → button
+//     variant "primary", "soft", "quiet", "danger", "link", or "primary danger" for a red fill; size "small" or
+//     "large". A button without a label is square (`mod-icon`) and is named by `tooltip`. `trailingIcon` follows the
+//     label (a menu trigger's "chevron-down"). A labelled button that discloses something (a section, a thread, a
+//     menu) sets aria-expanded; "true" draws it open: a pressed surface and its trailing chevron turned over.
+//   inlineLink(parent, { label, onClick, action?, tooltip?, disabled? }) → span: a link inside a sentence that wraps
+//     with it (role link; with `action` role button). A <button> cannot wrap: browsers lay it out as one block.
+//   iconButton(parent, { icon, label, onClick, size?, pressed?, expand?, badge? }) → button
+//     `label` is the aria-label, which Obsidian shows as the tooltip; with `expand` it is the label that slides out.
+//   segmented(parent, { options: [{ id, label?, icon?, count? }], value, onChange, iconsOnly?, label? })
+//     → { el, set(id), setCount(id, n) }: a radio group whose thumb glides to the chosen option.
+//   toolbar(parent, { sub? }) → { el, start, end, fit() }: controls with data-fold="n" fold into More, lowest n first.
+//   search(parent, { placeholder, value, onInput, delay? }) → { el, input, set(text) }
+//   filterChip(parent, { icon?, field, value, onOpen, onRemove }) → chip; onOpen(anchor)
+//   valueChip(parent, { icon?, value, title?, onOpen?, onRemove? }) → chip: a filter chip without a field name; it
+//     opens only with onOpen (else its value is text) and has × only with onRemove.
+//   popover(anchor, build, { placement?, width? }) → { close, el }; build(panel, close)
+//   popSection(panel, title?) → section
+//   popRow(section, { label, icon?, hint?, checked?, onClick? }) → row; row.control is the slot on its right
+//   switchControl(parent, { value, onChange, label }) → switch
+//   group(parent, { key, title, icon?, count?, open, onToggle, actions? }) → { el, header, body, setCount(n), setOpen(open) }
+//   rows(parent, { cols }) → list; row(list, { selected?, onOpen? }) → row; cell(row, className?, text?) → cell
+//   avatarStack(parent, logins, { renderPerson, max? }) → element
+//   avatarFilter(parent, { logins, selected?, onChange, renderPerson, name?, label?, max?, title? })
+//     → { el, get(), set(logins), update(logins) }: members' avatars that toggle (aria-pressed) to filter a view; past
+//     `max` a +n button lists the rest in a popover; Clear ends the filter. renderPerson(parent, login, { onClick })
+//     draws an avatar button (Identity's renderPerson does).
+//   statusIcon(parent, status), priorityIcon(parent, priority) → element
+//   spinner(parent), empty(parent, { icon, text, action? }) → element
+//   relativeTime(ms, now?) → 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日
+const { setIcon, Scope } = require("obsidian");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 
-const PREVIEW_DELAY = 150;
-const editorClasses = new WeakMap();
-const platform = () => { try { return obsidian.Platform || {}; } catch { return {}; } };
-// Display-only shortcut hint; the key handling below accepts Cmd or Ctrl.
-const SUBMIT_SHORTCUT = platform().isMacOS ? "⌘ ↵" : "Ctrl ↵";
-const pathOf = sourcePath => { try { return (typeof sourcePath === "function" ? sourcePath() : sourcePath) || ""; } catch { return ""; } };
+function el(parent, tag, className, text) {
+  const node = parent.ownerDocument.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  parent.appendChild(node);
+  return node;
+}
+// The control's icon as its own child: setIcon fills an element, so the SVG moves out of a scratch holder.
+function glyph(parent, name, className) {
+  if (!name) return null;
+  const holder = parent.ownerDocument.createElement("span");
+  try { setIcon?.(holder, name); } catch { return null; }
+  const svg = holder.querySelector("svg");
+  if (!svg) return null;
+  if (className) svg.classList.add(className);
+  svg.setAttribute("aria-hidden", "true");
+  parent.appendChild(svg);
+  return svg;
+}
+// An icon by name, or an element the caller drew (a status icon, an avatar), in a box of its own.
+function iconBox(parent, icon, className) {
+  const box = el(parent, "span", className);
+  box.setAttribute("aria-hidden", "true");
+  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch { /* Icons are decoration. */ } }
+  else if (icon?.nodeType === 1) box.appendChild(icon);
+  return box;
+}
+const countText = value => (value === undefined || value === null || value === false ? "" : String(value));
+const nameOf = node => (node.getAttribute("aria-label") || node.querySelector(".orbit-ui-btn-label, .orbit-ui-segmented-label")?.textContent || node.textContent || "").trim();
 
-// The md embed creates its editor lazily; the grandparent prototype of its edit mode is the
-// reusable MarkdownEditor class. Cached per app; null means "use the fallback".
-function markdownEditorClass(app) {
-  if (!app || typeof app !== "object") return null;
-  if (editorClasses.has(app)) return editorClasses.get(app);
-  let found = null, probe = null;
-  try {
-    const create = app.embedRegistry?.embedByExtension?.md, doc = app.workspace?.containerEl?.ownerDocument || globalThis.document;
-    if (typeof create === "function" && typeof doc?.createElement === "function") {
-      probe = create({ app, containerEl: doc.createElement("div"), state: {} }, null, "");
-      probe.load?.(); probe.editable = true; probe.showEditor?.();
-      const mode = probe.editMode, base = mode && Object.getPrototypeOf(Object.getPrototypeOf(mode));
-      const candidate = base?.constructor;
-      if (typeof candidate === "function" && ["set", "buildLocalExtensions", "destroy"].every(name => typeof candidate.prototype?.[name] === "function")) found = candidate;
-    }
-  } catch { found = null; }
-  try { probe?.unload?.(); } catch { /* The detached probe holds no visible state. */ }
-  editorClasses.set(app, found);
-  return found;
+const VARIANTS = new Set(["primary", "soft", "quiet", "danger", "link"]);
+function button(parent, { label = "", icon, trailingIcon, variant, size, onClick, tooltip, disabled = false, pressed, kbd } = {}) {
+  const node = el(parent, "button", "orbit-ui-btn");
+  node.type = "button";
+  for (const name of String(variant || "").split(/\s+/)) if (VARIANTS.has(name)) node.classList.add(`mod-${name}`);
+  if (size === "small" || size === "large") node.classList.add(`mod-${size}`);
+  glyph(node, icon);
+  if (label) el(node, "span", "orbit-ui-btn-label", label); else if (!trailingIcon) node.classList.add("mod-icon");
+  if (kbd) el(node, "kbd", "orbit-ui-kbd", kbd);
+  // A trailing chevron turns over while the button is expanded (the stylesheet reads aria-expanded).
+  if (trailingIcon) glyph(node, trailingIcon, "orbit-ui-btn-trail")?.classList.toggle("orbit-ui-btn-chevron", /^chevron-/.test(trailingIcon));
+  // Obsidian shows an aria-label as the tooltip (its own setTooltip sets the same attribute).
+  if (tooltip) node.setAttribute("aria-label", tooltip);
+  if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
+  node.disabled = Boolean(disabled);
+  if (onClick) node.addEventListener("click", onClick);
+  return node;
 }
 
-// Shadows global hotkeys for Mod+Enter/Escape while the editor has focus, so they reach the
-// editor's own handlers (Obsidian dispatches hotkeys on window keydown capture).
-function keyScope(app, el) {
-  const Scope = obsidian.Scope, keymap = app?.keymap;
-  if (typeof Scope !== "function" || typeof keymap?.pushScope !== "function") return () => {};
-  let scope, pushed = false;
-  try { scope = new Scope(app.scope); scope.register(["Mod"], "Enter", () => true); scope.register([], "Escape", () => true); }
-  catch { return () => {}; }
-  const pop = () => { if (!pushed) return; pushed = false; try { keymap.popScope(scope); } catch { /* Already removed. */ } };
-  el.addEventListener("focusin", () => { if (pushed) return; try { keymap.pushScope(scope); pushed = true; } catch { /* Keep defaults. */ } });
-  el.addEventListener("focusout", event => { if (!event.relatedTarget || !el.contains(event.relatedTarget)) pop(); });
-  return pop;
+function iconButton(parent, { icon, label = "", onClick, size, pressed, expand = false, badge } = {}) {
+  const node = el(parent, "button", `orbit-ui-icon-btn${size === "small" ? " mod-small" : ""}${expand ? " mod-expand" : ""}`);
+  node.type = "button";
+  glyph(node, icon);
+  // An expanding button is named by the label it shows on hover, so no tooltip repeats it; a plain one by aria-label.
+  if (expand) el(node, "span", "orbit-ui-btn-label", label);
+  else if (label) node.setAttribute("aria-label", label);
+  if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
+  if (badge !== undefined) el(node, "span", "orbit-ui-btn-badge", countText(badge)).setAttribute("aria-hidden", "true");
+  if (onClick) node.addEventListener("click", onClick);
+  return node;
 }
 
-// Base look, injected once per document so every host (Board and Decisions dialogs, comment threads) gets the same
-// editor even when the plugin that styles comments is disabled. The editor grows with its text up to
-// --orbit-live-editor-max (options.maxHeight), then scrolls.
-const CSS = `
-.orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); transition: border-color 120ms ease, box-shadow 120ms ease; }
-.orbit-live-editor:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .16); }
-.orbit-live-editor .markdown-source-view.mod-cm6 { height: auto; background: transparent; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-editor { height: auto; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, min(45vh, 360px)); background: transparent; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 7px 10px; overflow: auto; font-size: 14px; line-height: 1.55; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-sizer { max-width: none; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-contentContainer { min-height: 0; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-content { min-height: calc(var(--orbit-live-editor-min, 4.5em) - 1.5em); padding: 0; }
-.orbit-live-editor :is(.inline-title, .metadata-container, .embedded-backlinks, .cm-gutters) { display: none; }
-.orbit-live-editor-input { display: block; box-sizing: border-box; width: 100%; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, 45vh); padding: 7px 10px; border: 0; border-radius: 8px; box-shadow: none; background: transparent; overflow-y: auto; resize: none; font-family: var(--font-text); font-size: 14px; line-height: 1.55; }
-.orbit-live-editor-input:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
-.orbit-live-editor-preview { padding: 7px 10px; border-top: 1px dashed var(--background-modifier-border); overflow-wrap: anywhere; font-size: 13px; }
-.orbit-live-editor.is-disabled { opacity: .6; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .orbit-live-editor { transition: none; } }
-`;
-const styled = new WeakSet();
-function ensureStyles(doc) {
-  if (!doc?.head || styled.has(doc)) return;
-  styled.add(doc);
-  if (doc.getElementById("orbit-live-editor-style")) return;
-  const style = doc.createElement("style");
-  style.id = "orbit-live-editor-style"; style.textContent = CSS;
-  // First in <head>, so plugin stylesheets that style the editor further still win.
-  doc.head.insertBefore(style, doc.head.firstChild);
-}
-
-function container(parent, options, kind) {
-  ensureStyles(parent.ownerDocument);
-  const el = parent.ownerDocument.createElement("div");
-  el.className = `orbit-live-editor ${kind} ${options.className || ""}`.trim();
-  if (options.maxHeight) el.style.setProperty("--orbit-live-editor-max", options.maxHeight);
-  if (options.minHeight) el.style.setProperty("--orbit-live-editor-min", options.minHeight);
-  parent.appendChild(el); return el;
-}
-// Escape that a popup inside the editor already used (the link or @ suggestion, which Obsidian handles on window
-// capture and prevents) must not also close the surrounding form or dialog.
-function watchEscape(el) {
-  let used = false;
-  el.addEventListener("keydown", event => { if (event.key === "Escape") used = event.defaultPrevented; }, true);
-  return () => { const value = used; used = false; return value; };
-}
-
-function nativeEditor(app, parent, options, Base) {
-  // Host externals: never bundle a second CodeMirror; load lazily so stub hosts never need it.
-  const { keymap, placeholder } = require("@codemirror/view");
-  const { Prec } = require("@codemirror/state");
-  const el = container(parent, options, "is-native");
-  let silent = false, finished = false, editor = null, popScope = () => {};
-  const owner = { app, orbitLiveEditor: true, getMode: () => "source", onMarkdownScroll() {}, syncScroll() {}, onMarkdownFold() {}, applyScope() {}, getHoverSource: () => "editor", get path() { return pathOf(options.sourcePath); } };
-  // The @ picker serves a file-less composer only while it is the workspace's active editor. The host sets that on
-  // focus too, but a leaf switch right after a programmatic focus clears it, so typing claims it again.
-  const claim = () => { try { if (!finished && app.workspace && app.workspace.activeEditor !== owner) app.workspace.activeEditor = owner; } catch { /* Read-only host field. */ } };
-  const finish = () => {
-    if (finished) return; finished = true; popScope();
-    try { if (app.workspace?.activeEditor === owner) app.workspace.activeEditor = null; } catch { /* Read-only host field. */ }
-    try { editor?.destroy(); } catch { /* Partially constructed editor. */ }
-    el.remove();
-  };
-  const escapeUsed = watchEscape(el);
-  const key = (callback, escape = false) => view => { if (!callback || view?.composing || (escape && escapeUsed())) return false; callback(); return true; };
-  class OrbitLiveEditor extends Base {
-    onUpdate(update, changed) {
-      super.onUpdate(update, changed);
-      if (update?.docChanged && this.cm?.hasFocus) claim();
-      if (changed && !silent) options.onChange?.(this.cm.state.doc.toString());
-    }
-    buildLocalExtensions() {
-      const extensions = super.buildLocalExtensions();
-      if (options.placeholder && placeholder) extensions.push(placeholder(options.placeholder));
-      extensions.push(Prec.highest(keymap.of([
-        { key: "Mod-Enter", run: key(options.onSubmit), preventDefault: true, stopPropagation: true },
-        { key: "Escape", run: key(options.onEscape, true), preventDefault: true, stopPropagation: true },
-      ])));
-      return extensions;
-    }
-    onunload() { super.onunload(); finish(); }
-  }
-  try {
-    editor = new OrbitLiveEditor(app, el, owner);
-    owner.editMode = editor; owner.editor = editor.editor;
-    // Real-time rendering regardless of the vault's default editing mode.
-    try { editor.sourceMode = false; } catch { /* Keep the host default. */ }
-    options.owner.addChild(editor);
-    silent = true; try { editor.set(options.value || "", true); } finally { silent = false; }
-    popScope = keyScope(app, el);
-    el.addEventListener("focusin", claim);
-  } catch (error) {
-    try { if (editor) options.owner.removeChild(editor); } catch { /* Fall through to cleanup. */ }
-    finish(); throw error;
-  }
-  const api = {
-    el, native: true, input: editor.cm?.contentDOM || el, preview: null,
-    focus() { try { editor.focus(); } catch { editor.cm?.focus?.(); } },
-    getValue: () => editor.cm.state.doc.toString(),
-    setValue(text) { silent = true; try { editor.set(String(text ?? "")); } finally { silent = false; } },
-    refreshPreview() { /* Live Preview renders in place. */ },
-    layout() { try { editor.cm?.requestMeasure?.(); } catch { /* Detached. */ } },
-    hasFocus: () => Boolean(editor.cm?.hasFocus),
-    get composing() { return Boolean(editor.cm?.composing); },
-    destroy() { if (finished) return; try { options.owner.removeChild(editor); } catch { /* Owner already unloaded. */ } finish(); },
-  };
-  return api;
-}
-
-function fallbackEditor(app, parent, options) {
-  const doc = parent.ownerDocument, el = container(parent, options, "is-fallback");
-  const input = doc.createElement("textarea");
-  input.className = `orbit-live-editor-input ${options.inputClass || ""}`.trim();
-  // No aria-label: Obsidian would show it as a hover tooltip over the text; the placeholder names it.
-  input.rows = options.rows || 3; input.value = options.value || ""; input.placeholder = options.placeholder || "";
-  el.appendChild(input);
-  const preview = doc.createElement("div");
-  preview.className = `orbit-live-editor-preview markdown-rendered ${options.previewClass || ""}`.trim();
-  el.appendChild(preview);
-  const renderer = liveMarkdown(app, options.owner, preview, options.sourcePath ?? "");
-  let timer = null, lastInput = 0, composing = false, shown = false, finished = false;
-  const popScope = keyScope(app, el);
-  const grow = () => {
-    try { input.style.height = "auto"; const height = input.scrollHeight; if (Number.isFinite(height) && height > 0) input.style.height = `${height + 2}px`; }
-    catch { /* Stub hosts have no layout. */ }
-  };
-  // The renderer itself discards stale generations; this only limits how often it starts one.
-  function render() {
-    if (finished) return;
-    clearTimeout(timer); timer = null;
-    const text = input.value, visible = Boolean(text.trim());
-    preview.hidden = !visible;
-    if (!visible && !shown) return;
-    shown = visible; void renderer.update(visible ? text : "");
-  }
-  // Leading edge for the first keystroke after a pause, then trailing debounce.
-  function schedule() {
-    const now = Date.now();
-    if (!timer && now - lastInput >= PREVIEW_DELAY) { lastInput = now; render(); return; }
-    clearTimeout(timer);
-    timer = setTimeout(() => { timer = null; lastInput = Date.now(); render(); }, PREVIEW_DELAY);
-  }
-  input.addEventListener("input", () => { grow(); options.onChange?.(input.value); schedule(); });
-  input.addEventListener("compositionstart", () => { composing = true; });
-  input.addEventListener("compositionend", () => { composing = false; });
-  input.addEventListener("keydown", event => {
-    if (composing || event.isComposing || event.keyCode === 229) return;
-    const submit = event.key === "Enter" && (event.metaKey || event.ctrlKey) && options.onSubmit;
-    const escape = event.key === "Escape" && options.onEscape && !event.defaultPrevented;
-    if (!submit && !escape) return;
-    event.preventDefault(); event.stopPropagation?.();
-    (submit ? options.onSubmit : options.onEscape)();
+// A link inside a sentence: it takes the sentence's font and wraps with it, its underline and focus ring following each
+// line. A span with role "link" (Enter follows it), or with `action` role "button" (Enter and Space), because browsers
+// lay a <button> out as one inline block that moves to the next line whole.
+function inlineLink(parent, { label = "", onClick, action = false, tooltip, disabled = false } = {}) {
+  const node = el(parent, "span", "orbit-ui-link", label);
+  node.setAttribute("role", action ? "button" : "link");
+  node.tabIndex = disabled ? -1 : 0;
+  if (disabled) node.setAttribute("aria-disabled", "true");
+  if (tooltip) node.setAttribute("aria-label", tooltip);
+  const activate = event => { if (node.getAttribute("aria-disabled") !== "true") onClick?.(event); };
+  node.addEventListener("click", activate);
+  node.addEventListener("keydown", event => {
+    if (event.key === "Enter" || (action && event.key === " ")) { event.preventDefault(); activate(event); }
   });
-  preview.hidden = true; grow();
-  if (input.value.trim()) render();
-  return {
-    el, native: false, input, preview,
-    focus(focusOptions = { preventScroll: true }) { input.focus(focusOptions); },
-    getValue: () => input.value,
-    setValue(text) { input.value = String(text ?? ""); grow(); render(); },
-    refreshPreview: render,
-    layout: grow,
-    hasFocus: () => doc.activeElement === input,
-    get composing() { return composing; },
-    destroy() { if (finished) return; finished = true; clearTimeout(timer); renderer.dispose(); popScope(); el.remove(); },
+  return node;
+}
+
+// A radio group with one tab stop: arrows move and choose, as native radios do. The selected option's offset and width
+// go to --orbit-ui-thumb-x/-w, so the ::before thumb glides; one ResizeObserver keeps them right when counts or labels
+// change the options' widths. Until it has measured, the selected option draws itself (older markup does the same).
+function segmented(parent, { options = [], value, onChange, iconsOnly = false, label } = {}) {
+  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}`);
+  root.setAttribute("role", "radiogroup");
+  if (label) root.setAttribute("aria-label", label);
+  const items = new Map();
+  let current;
+  for (const option of options) {
+    const item = el(root, "button");
+    item.type = "button"; item.dataset.id = String(option.id); item.setAttribute("role", "radio");
+    glyph(item, option.icon);
+    if (iconsOnly) item.setAttribute("aria-label", option.label ?? String(option.id));
+    else if (option.label !== undefined) el(item, "span", "orbit-ui-segmented-label", option.label);
+    if (!iconsOnly && option.count !== undefined) el(item, "span", "orbit-ui-count", countText(option.count));
+    item.addEventListener("click", () => choose(option.id));
+    items.set(option.id, item);
+  }
+  const place = () => {
+    const item = items.get(current);
+    if (!item?.offsetWidth) { root.classList.remove("has-thumb"); return; }
+    root.style.setProperty("--orbit-ui-thumb-x", `${item.offsetLeft}px`);
+    root.style.setProperty("--orbit-ui-thumb-w", `${item.offsetWidth}px`);
+    root.classList.add("has-thumb");
   };
+  function set(id) {
+    current = id;
+    for (const [key, item] of items) {
+      const on = key === id;
+      item.classList.toggle("is-active", on); item.setAttribute("aria-checked", String(on)); item.tabIndex = on ? 0 : -1;
+    }
+    if (!items.has(id) && items.size) items.values().next().value.tabIndex = 0;
+    if (root.isConnected) place();
+  }
+  function choose(id, focus = false) {
+    const changed = id !== current;
+    set(id);
+    if (focus) items.get(id)?.focus();
+    if (changed) onChange?.(id);
+  }
+  function setCount(id, value) {
+    const item = items.get(id);
+    if (!item || iconsOnly) return;
+    (item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count")).textContent = countText(value);
+  }
+  root.addEventListener("keydown", event => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!step && event.key !== "Home" && event.key !== "End") return;
+    const list = [...items].filter(([, item]) => !item.disabled && item.getClientRects().length);
+    const index = list.findIndex(([, item]) => item === event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const [id] = event.key === "Home" ? list[0] : event.key === "End" ? list.at(-1) : list[(index + step + list.length) % list.length];
+    choose(id, true);
+  });
+  const Observer = root.ownerDocument.defaultView?.ResizeObserver;
+  if (Observer) new Observer(place).observe(root);
+  set(value);
+  return { el: root, set, setCount };
 }
 
-// options: { value, placeholder, sourcePath (string | () => string), owner (loaded Component),
-// onChange(text), onSubmit() (Mod+Enter), onEscape() (Escape, unless a popup inside the editor took it), className,
-// inputClass, previewClass, rows, native, maxHeight / minHeight (CSS lengths; the editor grows up to maxHeight, then
-// scrolls), autofocus }. The editor is disposed with `owner` (a dialog's render owner disposes it on close).
-// Returns { el, native, input, preview, focus(), getValue(), setValue(text), refreshPreview(), layout(), hasFocus(),
-// composing, disabled (get/set), destroy() }.
-function createLiveEditor(app, parent, options = {}) {
-  if (!options.owner || typeof options.owner.addChild !== "function") throw new Error("Invalid discussion context.");
-  const Base = options.native === false ? null : markdownEditorClass(app);
-  let editor = null;
-  if (Base) { try { editor = nativeEditor(app, parent, options, Base); } catch { editor = null; } }
-  editor ||= fallbackEditor(app, parent, options);
-  // A disabled editor keeps its text visible but takes no input (read-only dialogs, a save in progress).
-  let disabled = false;
-  Object.defineProperty(editor, "disabled", { configurable: true, get: () => disabled, set: next => {
-    disabled = Boolean(next); editor.el.classList.toggle("is-disabled", disabled); editor.el.inert = disabled;
-    if (!editor.native) editor.input.disabled = disabled;
-  } });
-  options.owner.register?.(() => editor.destroy());
-  if (options.autofocus) {
-    const win = parent.ownerDocument.defaultView || globalThis;
-    (win.requestAnimationFrame || (callback => setTimeout(callback, 0)))(() => { if (editor.el.isConnected && !disabled) editor.focus(); });
+// One row: what you look at on the left (start), the actions on the right (end). When the row is too narrow, controls
+// marked data-fold="n" hide (lowest n first) and a More button lists them; the row never wraps. fit() runs on resize
+// (one ResizeObserver on the row) and after focus moves, because a search field widens while it has focus; call it
+// after adding or relabelling controls. An expanding button's label needs room to slide out, so the widest closed label
+// is kept free. A sub row (row 2) hides while it is empty and never folds.
+function toolbar(parent, { sub = false } = {}) {
+  const root = el(parent, "div", `orbit-ui-toolbar${sub ? " mod-sub" : ""}`);
+  const start = el(root, "div", "orbit-ui-toolbar-start");
+  el(root, "span", "orbit-ui-spacer");
+  const end = el(root, "div", "orbit-ui-toolbar-end");
+  if (sub) return { el: root, start, end, fit() {} };
+  const win = root.ownerDocument.defaultView || globalThis;
+  let more = null, folded = [], scheduled = false;
+  // Width still to come: a search field opening or closing (its CSS width), and the widest label that may slide out.
+  const growth = () => {
+    let grow = 0, label = 0;
+    for (const field of root.querySelectorAll(".orbit-ui-search.mod-expand")) {
+      if (field.closest(".is-folded")) continue;
+      const style = win.getComputedStyle(field), open = field.matches(":focus-within, .has-value");
+      const target = open ? parseFloat(style.getPropertyValue("--orbit-ui-search-width")) || 200 : parseFloat(style.getPropertyValue("--orbit-ui-control")) || 28;
+      grow += target - field.getBoundingClientRect().width;
+    }
+    for (const text of root.querySelectorAll(".orbit-ui-icon-btn.mod-expand:not(.is-folded) > .orbit-ui-btn-label")) label = Math.max(label, text.scrollWidth - text.clientWidth);
+    return grow + label;
+  };
+  const need = () => start.scrollWidth + end.scrollWidth + 8 + growth();
+  function fit() {
+    scheduled = false;
+    // A popover anchored in this row stays where it opened; the row fits again once focus comes back to it.
+    if (!root.isConnected || !root.clientWidth || root.querySelector("[aria-expanded='true']")) return;
+    for (const node of folded) node.classList.remove("is-folded");
+    folded = [];
+    if (more) more.hidden = true;
+    const room = root.clientWidth;
+    if (need() <= room) return;
+    more ||= moreButton();
+    more.hidden = false;
+    // More goes last, but before a trailing primary action, which always stays at the row's end. It moves only when it
+    // is not in its place yet: a move takes it out of the document for a moment, which drops its focus and the click in
+    // progress on it (a press on More moves the focus into the row, and the row fits again before the button is up).
+    const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
+    if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
+    const candidates = [...start.children, ...end.children].filter(node => node !== more && node.dataset.fold !== undefined && !node.hidden)
+      .sort((a, b) => (Number(a.dataset.fold) || 0) - (Number(b.dataset.fold) || 0));
+    for (const node of candidates) {
+      if (need() <= room) break;
+      node.classList.add("is-folded"); folded.push(node);
+    }
+    if (!folded.length) more.hidden = true;
   }
-  return editor;
+  const schedule = () => { if (!scheduled) { scheduled = true; win.requestAnimationFrame(fit); } };
+  function moreButton() {
+    const node = iconButton(end, { icon: "more-horizontal", label: t("More"), onClick: () => openMore(node) });
+    node.classList.add("orbit-ui-toolbar-more"); node.setAttribute("aria-haspopup", "dialog");
+    return node;
+  }
+  // The folded controls as rows; a folded segmented control as a section of choices. A chosen row clicks the control,
+  // and a popover that the control opens anchors to More while the control is folded.
+  const openMore = anchor => popover(anchor, (panel, close) => {
+    const actions = popSection(panel);
+    for (const node of folded) {
+      if (node.classList.contains("orbit-ui-segmented")) {
+        const section = popSection(panel, node.getAttribute("aria-label") || "");
+        for (const option of node.querySelectorAll(":scope > button")) {
+          popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), checked: option.classList.contains("is-active"),
+            onClick: () => { close(); option.click(); } });
+        }
+      } else popRow(actions, { label: nameOf(node), icon: node.querySelector("svg")?.cloneNode(true), onClick: () => { close(); node.click(); } });
+    }
+    if (!actions.childElementCount) actions.remove();
+  }, { placement: "bottom-end" });
+  const Observer = win.ResizeObserver;
+  if (Observer) new Observer(() => fit()).observe(root);
+  root.addEventListener("focusin", schedule);
+  root.addEventListener("focusout", schedule);
+  return { el: root, start, end, fit };
 }
-module.exports = { createLiveEditor, markdownEditorClass, SUBMIT_SHORTCUT, PREVIEW_DELAY };
 
-},
-"orbit-collab-core/comment-render.js": (module, exports) => {
-"use strict";
-const { Component, MarkdownRenderer } = require("obsidian");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-// Render off-DOM and publish only the newest completed native Markdown/math render.
-// Obsidian has no render AbortSignal: unload superseded children immediately and
-// again after settlement, so late work never installs stale output or resources.
-// The render on screen stays until its successor is published, so a body never flashes empty while it re-renders.
-function liveMarkdown(app, owner, target, sourcePath = "") {
-  let current = null, shown = null, alive = true;
-  const release = job => { if (job) { owner.removeChild(job.component); job.target.replaceChildren(); } };
-  const replaceShown = job => { if (shown && shown !== job) release(shown); shown = job; };
-  async function update(text) {
-    if (!alive) return false;
-    // A render still in flight is superseded at once; the one on screen waits for this one.
-    if (current && current !== shown) release(current);
-    const job = { component: new Component(), target: target.ownerDocument.createElement("div") };
-    job.target.className = "orbit-comment-render markdown-rendered";
-    current = job; owner.addChild(job.component);
-    target.setAttribute("aria-busy", "true");
-    try {
-      await MarkdownRenderer.render(app, text || "", job.target, typeof sourcePath === "function" ? sourcePath() : sourcePath, job.component);
-      if (!alive || current !== job) { release(job); return false; }
-      target.replaceChildren(); target.appendChild(job.target); replaceShown(job); return true;
-    } catch {
-      if (alive && current === job) { target.textContent = t("Preview unavailable. Your text is kept."); replaceShown(null); }
-      release(job); return false;
-    } finally { if (alive && current === job) target.setAttribute("aria-busy", "false"); }
-  }
-  function dispose() { if (!alive) return; alive = false; if (current !== shown) release(current); release(shown); current = null; shown = null; }
-  owner.register(dispose);
-  return { update, dispose };
+// An icon button that widens into a field while it has focus or text. Typing reports after `delay` ms (none by
+// default) and never mid-composition, so an input method's pinyin is not searched; Escape clears, then leaves.
+function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {}) {
+  const root = el(parent, "div", "orbit-ui-search mod-expand");
+  iconBox(root, "search", "orbit-ui-search-icon");
+  const input = el(root, "input", "orbit-ui-search-input");
+  input.type = "search"; input.placeholder = placeholder; input.spellcheck = false; input.autocomplete = "off";
+  if (placeholder) input.setAttribute("aria-label", placeholder);
+  const win = root.ownerDocument.defaultView || globalThis;
+  let timer = 0, composing = false;
+  const emit = () => { win.clearTimeout(timer); timer = 0; onInput?.(input.value); };
+  const set = text => { input.value = String(text ?? ""); root.classList.toggle("has-value", Boolean(input.value)); };
+  const changed = () => {
+    root.classList.toggle("has-value", Boolean(input.value));
+    if (composing) return;
+    win.clearTimeout(timer);
+    if (delay > 0) timer = win.setTimeout(emit, delay); else emit();
+  };
+  const clear = iconButton(root, { icon: "x", label: t("Clear"), size: "small", onClick: () => { set(""); emit(); input.focus(); } });
+  clear.classList.add("orbit-ui-search-clear"); clear.tabIndex = -1;
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; changed(); });
+  input.addEventListener("input", changed);
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing || composing) return;
+    event.preventDefault(); event.stopPropagation();
+    if (input.value) { set(""); emit(); } else input.blur();
+  });
+  set(value);
+  return { el: root, input, set };
 }
-module.exports = { liveMarkdown };
+
+// [icon field: value ×]; the chip opens the field's popover (onOpen receives the anchor), × removes the filter.
+function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } = {}) {
+  const chip = el(parent, "span", "orbit-ui-filter-chip");
+  const open = el(chip, "button", "orbit-ui-filter-chip-open");
+  open.type = "button";
+  glyph(open, icon);
+  el(open, "span", "orbit-ui-filter-chip-field", field);
+  el(open, "span", "orbit-ui-filter-chip-value", value);
+  if (onOpen) open.addEventListener("click", () => onOpen(open)); else open.disabled = true;
+  const remove = el(chip, "button", "orbit-ui-filter-chip-remove");
+  remove.type = "button"; remove.setAttribute("aria-label", t("Remove {name}", { name: field }));
+  glyph(remove, "x");
+  remove.addEventListener("click", event => { event.stopPropagation(); onRemove?.(); });
+  return chip;
+}
+// [icon value ×] without a field name: a chosen value that shows what it is by itself (a member, a label, a state).
+// The value opens the popover only with onOpen, else it is text; × appears only with onRemove. `title` names the chip
+// (its tooltip, and the name of its buttons).
+function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
+  const chip = el(parent, "span", "orbit-ui-filter-chip mod-value");
+  const open = el(chip, onOpen ? "button" : "span", "orbit-ui-filter-chip-open");
+  glyph(open, icon);
+  el(open, "span", "orbit-ui-filter-chip-value", value);
+  if (onOpen) { open.type = "button"; open.addEventListener("click", () => onOpen(open)); if (title) open.setAttribute("aria-label", title); }
+  else if (title) chip.title = title;
+  if (!onOpen && !onRemove) chip.classList.add("is-static");
+  if (onRemove) {
+    const remove = el(chip, "button", "orbit-ui-filter-chip-remove");
+    remove.type = "button"; remove.setAttribute("aria-label", t("Remove {name}", { name: title || value }));
+    glyph(remove, "x");
+    remove.addEventListener("click", event => { event.stopPropagation(); onRemove(); });
+  }
+  return chip;
+}
+
+// One popover at a time, fixed to the window 8px from its anchor (above it when there is no room below), inside the
+// window. It closes on Escape (a pushed keymap scope, so a dialog around it stays open), on a pointer press outside it
+// and its anchor, and when its anchor leaves the document; Escape and close() return focus to the anchor. Calling
+// popover() again for the open anchor closes it, so the anchor's click toggles. A folded toolbar control anchors to
+// More. Listeners and the observer exist only while it is open.
+const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
+let openPopover = null;
+function popover(anchor, build, { placement = "bottom-start", width } = {}) {
+  if (openPopover && openPopover.anchor === anchor) { openPopover.close(); return openPopover; }
+  openPopover?.close({ focus: false });
+  const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app;
+  const panel = doc.createElement("div");
+  panel.className = "orbit-ui-popover"; panel.tabIndex = -1; panel.setAttribute("role", "dialog");
+  if (width) panel.style.width = `${width}px`;
+  let closed = false, scope = null, observer = null, composing = false;
+  const target = () => (anchor.getClientRects().length ? anchor
+    : anchor.closest?.(".orbit-ui-toolbar")?.querySelector(":scope > .orbit-ui-toolbar-end > .orbit-ui-toolbar-more:not([hidden])") || anchor);
+  const handle = { anchor, el: panel, close };
+  function place() {
+    if (closed) return;
+    if (!anchor.isConnected) { close({ focus: false }); return; }
+    const box = target().getBoundingClientRect(), margin = 8, gap = 8, [side, align] = placement.split("-");
+    const wide = panel.offsetWidth, tall = panel.offsetHeight, right = win.innerWidth - margin, bottom = win.innerHeight - margin;
+    const below = box.bottom + gap, above = box.top - gap - tall, fitsBelow = below + tall <= bottom, fitsAbove = above >= margin;
+    const roomier = box.top > win.innerHeight - box.bottom;
+    const up = side === "top" ? fitsAbove || !fitsBelow && roomier : !fitsBelow && (fitsAbove || roomier);
+    const top = Math.max(margin, Math.min(up ? above : below, bottom - tall));
+    const left = Math.max(margin, Math.min(align === "end" ? box.right - wide : box.left, right - wide));
+    panel.style.left = `${Math.round(left)}px`; panel.style.top = `${Math.round(top)}px`;
+    panel.dataset.side = up ? "top" : "bottom";
+  }
+  const focusables = () => [...panel.querySelectorAll(FOCUSABLE)].filter(node => node.tabIndex >= 0 && !node.disabled && node.getClientRects().length);
+  const onPointer = event => { if (!panel.contains(event.target) && !anchor.contains(event.target) && !target().contains(event.target)) close({ focus: false }); };
+  const onScroll = event => { if (!panel.contains(event.target)) place(); };
+  const onKey = event => {
+    if (event.key === "Escape" && !scope && !event.isComposing && !composing) { event.preventDefault(); event.stopPropagation(); close(); return; }
+    if (event.key === "Tab") {
+      const items = focusables(), first = items[0], last = items.at(-1), active = doc.activeElement;
+      if (!items.length) { event.preventDefault(); return; }
+      if (event.shiftKey ? active === first || active === panel : active === last) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
+      return;
+    }
+    // Up and down walk the rows of a list of choices, as in a menu.
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const rows = [...panel.querySelectorAll("button.orbit-ui-pop-row:not(:disabled)")], index = rows.indexOf(doc.activeElement);
+    if (index < 0) return;
+    event.preventDefault();
+    rows[(index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
+  };
+  function close({ focus = true } = {}) {
+    if (closed) return;
+    const back = target();
+    closed = true;
+    if (openPopover === handle) openPopover = null;
+    panel.remove();
+    doc.removeEventListener("pointerdown", onPointer, true);
+    doc.removeEventListener("scroll", onScroll, true);
+    win.removeEventListener("resize", place);
+    observer?.disconnect();
+    if (scope) app.keymap.popScope(scope);
+    anchor.setAttribute("aria-expanded", "false");
+    if (focus && back.isConnected) back.focus({ preventScroll: true });
+  }
+  build?.(panel, () => close());
+  if (closed) return handle;
+  // Inside a dialog the popover joins its modal container, like the date picker, so the dialog's scrolling body never
+  // clips it and the dialog does not treat it as outside.
+  (anchor.closest?.(".modal-container") || doc.body).appendChild(panel);
+  openPopover = handle;
+  anchor.setAttribute("aria-expanded", "true");
+  panel.addEventListener("keydown", onKey);
+  panel.addEventListener("compositionstart", () => { composing = true; });
+  panel.addEventListener("compositionend", () => { composing = false; });
+  doc.addEventListener("pointerdown", onPointer, true);
+  doc.addEventListener("scroll", onScroll, true);
+  win.addEventListener("resize", place);
+  // Obsidian's keymap sees keys first (a capturing window listener), so a dialog would close on Escape before the
+  // popover heard it; a scope pushed on top takes Escape and passes every other key to the app's scope.
+  if (typeof Scope === "function" && app?.keymap && app.scope) {
+    scope = new Scope(app.scope);
+    scope.register([], "Escape", event => { if (composing || event?.isComposing) return true; close(); return false; });
+    app.keymap.pushScope(scope);
+  }
+  // The anchor can change size while it opens (an expanding label) and the content can grow; both move the panel.
+  const Observer = win.ResizeObserver;
+  if (Observer) { observer = new Observer(() => place()); observer.observe(panel); observer.observe(target()); }
+  place();
+  (focusables()[0] || panel).focus({ preventScroll: true });
+  return handle;
+}
+
+function popSection(panel, title) {
+  const section = el(panel, "div", "orbit-ui-pop-section");
+  if (title) el(section, "div", "orbit-ui-pop-title", title);
+  return section;
+}
+// A row of a popover: label on the left, a control on the right (row.control). With onClick the row is a button; with
+// `checked` it is a choice whose check mark follows aria-pressed. A row whose control is a switch toggles it on click.
+function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
+  const row = el(section, onClick ? "button" : "div", "orbit-ui-pop-row");
+  if (onClick) { row.type = "button"; row.addEventListener("click", onClick); }
+  if (icon) iconBox(row, icon, "orbit-ui-pop-icon");
+  el(row, "span", "orbit-ui-pop-label", label);
+  if (hint) el(row, "span", "orbit-ui-pop-hint", hint);
+  row.control = el(row, "span", "orbit-ui-pop-control");
+  if (checked !== undefined) { row.setAttribute("aria-pressed", String(Boolean(checked))); glyph(row.control, "check", "orbit-ui-pop-check"); }
+  if (!onClick) row.addEventListener("click", event => { if (!row.control.contains(event.target)) row.control.querySelector(".orbit-ui-switch")?.click(); });
+  return row;
+}
+
+// A switch named by visually hidden text, not aria-label, so Obsidian shows no tooltip beside a visible row label.
+function switchControl(parent, { value = false, onChange, label = "" } = {}) {
+  const node = el(parent, "button", "orbit-ui-switch");
+  node.type = "button"; node.setAttribute("role", "switch"); node.setAttribute("aria-checked", String(Boolean(value)));
+  if (label) el(node, "span", "orbit-ui-sr", label);
+  node.addEventListener("click", () => {
+    const next = node.getAttribute("aria-checked") !== "true";
+    node.setAttribute("aria-checked", String(next));
+    onChange?.(next);
+  });
+  return node;
+}
+
+// A collapsible group: the header toggles (chevron, icon, title, count), hover actions sit on its right, and the body
+// folds by its grid row (0fr ↔ 1fr). onToggle(open, key) lets the view remember the state; setOpen() folds or unfolds
+// without calling it, for "fold all".
+let groupSerial = 0;
+function group(parent, { key = "", title = "", icon, count, open = true, onToggle, actions = [] } = {}) {
+  const root = el(parent, "section", "orbit-ui-group");
+  if (key) root.dataset.key = key;
+  const header = el(root, "div", "orbit-ui-group-header");
+  const toggle = el(header, "button", "orbit-ui-group-toggle");
+  toggle.type = "button";
+  iconBox(toggle, "chevron-right", "orbit-ui-group-chevron");
+  if (icon) iconBox(toggle, icon, "orbit-ui-group-icon");
+  el(toggle, "span", "orbit-ui-group-title", title);
+  const counter = el(toggle, "span", "orbit-ui-count");
+  if (actions.length) {
+    const bar = el(header, "span", "orbit-ui-group-actions");
+    for (const action of actions) iconButton(bar, { icon: action.icon, label: action.label, size: "small", onClick: action.onClick });
+  }
+  const outer = el(root, "div", "orbit-ui-group-body"), body = el(outer, "div", "orbit-ui-group-inner");
+  outer.id = `orbit-ui-group-${++groupSerial}`;
+  toggle.setAttribute("aria-controls", outer.id);
+  const setOpen = next => { root.classList.toggle("is-open", Boolean(next)); toggle.setAttribute("aria-expanded", String(Boolean(next))); };
+  const setCount = value => { counter.textContent = countText(value); };
+  toggle.addEventListener("click", () => { const next = !root.classList.contains("is-open"); setOpen(next); onToggle?.(next, key); });
+  setOpen(open); setCount(count);
+  return { el: root, header, body, setCount, setOpen };
+}
+
+// Rows on one grid: the list sets --orbit-ui-cols once and every row and header shares the columns.
+function rows(parent, { cols } = {}) {
+  const list = el(parent, "div", "orbit-ui-rows");
+  list.setAttribute("role", "list");
+  if (cols) list.style.setProperty("--orbit-ui-cols", cols);
+  return list;
+}
+// A row opens on click and on Enter, except from its own controls and except when the click ends a text selection.
+function row(list, { selected = false, onOpen } = {}) {
+  const node = el(list, "div", `orbit-ui-row${selected ? " is-selected" : ""}`);
+  node.setAttribute("role", "listitem");
+  if (selected) node.setAttribute("aria-current", "true");
+  if (onOpen) {
+    node.tabIndex = 0; node.classList.add("is-action");
+    node.addEventListener("click", event => {
+      const selection = node.ownerDocument.getSelection?.();
+      if (event.target.closest?.("button, a, input, select, textarea, label, [contenteditable='true']")) return;
+      if (selection && !selection.isCollapsed && node.contains(selection.anchorNode)) return;
+      onOpen(event);
+    });
+    node.addEventListener("keydown", event => { if (event.key === "Enter" && event.target === node) { event.preventDefault(); onOpen(event); } });
+  }
+  return node;
+}
+function cell(rowNode, className, text) { return el(rowNode, "span", `orbit-ui-cell${className ? ` ${className}` : ""}`, text); }
+
+function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
+  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
+  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
+  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
+  return stack;
+}
+// A filter by member: their avatars in a row, each a toggle (aria-pressed); several may be chosen, and while any is the
+// others dim. Past `max` avatars the first max - 1 show and +n lists the rest in a popover with check marks (it stays
+// open while you choose); Clear ends the filter. onChange gets the chosen logins. update() takes a new list of members
+// and drops the chosen ones that left; set() chooses without calling onChange.
+function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
+  const root = el(parent, "div", "orbit-ui-avatar-filter");
+  root.setAttribute("role", "group");
+  if (title) root.setAttribute("aria-label", title);
+  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
+  const sync = () => {
+    root.classList.toggle("is-filtered", chosen.size > 0);
+    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
+    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
+    if (clear) clear.hidden = chosen.size === 0;
+  };
+  const changed = () => { sync(); onChange?.([...chosen]); };
+  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
+  const render = () => {
+    root.replaceChildren(); avatars = new Map();
+    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
+    rest = list.slice(shown.length);
+    for (const login of shown) {
+      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
+      if (!node) continue;
+      node.removeAttribute("title"); node.dataset.login = login;
+      if (label) node.setAttribute("aria-label", label(login));
+      avatars.set(login, node);
+    }
+    more = null;
+    if (rest.length) {
+      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title || t("Members") });
+      more.classList.add("orbit-ui-avatar-filter-more");
+      const anchor = more;
+      anchor.addEventListener("click", () => popover(anchor, panel => {
+        const section = popSection(panel, title || t("Members"));
+        for (const login of rest) {
+          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
+          item.dataset.login = login;
+        }
+      }, { placement: "bottom-end" }));
+    }
+    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
+    sync();
+  };
+  const update = next => {
+    list = [...new Set((next || []).filter(Boolean))];
+    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
+    render();
+  };
+  update(logins);
+  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
+}
+
+// Status and priority marks: inline 14px SVG drawn in currentColor, one tone each (the stylesheet picks it from
+// data-status or data-priority); the check, cross and exclamation are cut out in --orbit-ui-icon-cut.
+const SVG_NS = "http://www.w3.org/2000/svg";
+const RING = ["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }];
+const CUT = { fill: "none", class: "orbit-ui-icon-cut", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" };
+const STATUS_SHAPES = {
+  backlog: [["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-dasharray": "1.6 1.28" }]],
+  todo: [RING],
+  "in-progress": [RING, ["path", { d: "M7 7V3.5a3.5 3.5 0 0 1 0 7z", fill: "currentColor" }]],
+  "in-review": [RING, ["path", { d: "M7 7V3.5a3.5 3.5 0 1 1-3.5 3.5z", fill: "currentColor" }]],
+  done: [["circle", { cx: 7, cy: 7, r: 6.25, fill: "currentColor" }], ["path", { d: "M4.4 7.2 6.2 9l3.4-3.6", ...CUT }]],
+  canceled: [["circle", { cx: 7, cy: 7, r: 6.25, fill: "currentColor" }], ["path", { d: "m5.1 5.1 3.8 3.8m0-3.8-3.8 3.8", ...CUT }]],
+};
+const BARS = [[1.5, 8.5, 3.5], [5.75, 5.5, 6.5], [10, 2.5, 9.5]];
+const PRIORITY_LEVELS = { low: 1, medium: 2, high: 3 };
+function priorityShapes(priority) {
+  if (priority === "urgent") return [["rect", { x: 1, y: 1, width: 12, height: 12, rx: 3, fill: "currentColor" }], ["path", { d: "M7 3.9v3.6", ...CUT, "stroke-width": 1.6 }], ["circle", { cx: 7, cy: 10.1, r: .95, class: "orbit-ui-icon-cut-fill" }]];
+  if (!PRIORITY_LEVELS[priority]) return [3, 7, 11].map(cx => ["circle", { cx, cy: 7, r: 1.15, fill: "currentColor" }]);
+  return BARS.map(([x, y, height], index) => ["rect", { x, y, width: 2.5, height, rx: .75, fill: "currentColor", ...(index >= PRIORITY_LEVELS[priority] ? { class: "is-off" } : {}) }]);
+}
+function drawIcon(parent, className, shapes) {
+  const box = el(parent, "span", className), doc = parent.ownerDocument, svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 14 14"); svg.setAttribute("width", "14"); svg.setAttribute("height", "14"); svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attributes] of shapes) {
+    const shape = doc.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attributes)) shape.setAttribute(name, String(value));
+    svg.appendChild(shape);
+  }
+  box.appendChild(svg);
+  return box;
+}
+function statusIcon(parent, status) {
+  const known = Object.hasOwn(STATUS_SHAPES, status) ? status : "todo";
+  const box = drawIcon(parent, "orbit-ui-status", STATUS_SHAPES[known]);
+  box.dataset.status = known;
+  return box;
+}
+function priorityIcon(parent, priority) {
+  const known = priority === "urgent" || Object.hasOwn(PRIORITY_LEVELS, priority) ? priority : "none";
+  const box = drawIcon(parent, "orbit-ui-priority", priorityShapes(known));
+  box.dataset.priority = known;
+  return box;
+}
+
+function spinner(parent) {
+  const node = el(parent, "span", "orbit-ui-spinner");
+  node.setAttribute("aria-hidden", "true");
+  return node;
+}
+// Icon, one sentence, one action ({ label, icon?, variant?, onClick }).
+function empty(parent, { icon, text = "", action } = {}) {
+  const box = el(parent, "div", "orbit-ui-empty");
+  if (icon) iconBox(box, icon, "orbit-ui-empty-icon");
+  el(box, "p", "orbit-ui-empty-text", text);
+  if (action) button(box, action);
+  return box;
+}
+
+// 刚刚, 5 分钟前, 2 小时前 (today), 昨天 14:20, 11月9日, 2025年11月9日; in English Just now, 5m ago, 2h ago,
+// Yesterday 14:20, Nov 9, Nov 9, 2025. A later time today reads as its clock time. Formatters are made once per language.
+const formats = new Map();
+function format(lang, kind) {
+  const key = `${lang}:${kind}`;
+  if (!formats.has(key)) {
+    formats.set(key, kind === "relative" ? new Intl.RelativeTimeFormat(lang, { numeric: "always", style: "narrow" })
+      : kind === "clock" ? new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        : new Intl.DateTimeFormat(lang, { month: lang === "en" ? "short" : "long", day: "numeric", ...(kind === "year" ? { year: "numeric" } : {}) }));
+  }
+  return formats.get(key);
+}
+function relativeTime(ms, now = Date.now()) {
+  const time = typeof ms === "string" ? Date.parse(ms) : Number(ms);
+  if (!Number.isFinite(time) || time <= 0) return "";
+  const lang = language(), ago = now - time, date = new Date(time), today = new Date(now);
+  if (Math.abs(ago) < 45000) return t("Just now");
+  // Chinese puts a space between the number and the unit, as the rest of the interface does: 5 分钟前.
+  const relative = (value, unit) => { const text = format(lang, "relative").format(-value, unit); return lang === "en" ? text : text.replace(/(\d)(?=[^\d\s.,])/gu, "$1 "); };
+  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  try {
+    if (ago > 0 && ago < 3600000) return relative(Math.max(1, Math.floor(ago / 60000)), "minute");
+    if (sameDay(date, today)) return ago > 0 ? relative(Math.floor(ago / 3600000), "hour") : format(lang, "clock").format(date);
+    if (sameDay(date, new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))) return `${t("Yesterday")} ${format(lang, "clock").format(date)}`;
+    return format(lang, date.getFullYear() === today.getFullYear() ? "day" : "year").format(date);
+  } catch { return date.toLocaleString(); }
+}
+
+module.exports = {
+  el, button, iconButton, segmented, toolbar, search, filterChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
+  avatarStack, statusIcon, priorityIcon, spinner, empty, relativeTime,
+  // Added in 0.1.0-dev.6 by the kit sweep.
+  inlineLink, valueChip, avatarFilter,
+};
 
 },
 "orbit-collab-core/i18n.js": (module, exports) => {
@@ -1790,9 +2184,9 @@ module.exports = {
   "Not connected": "未连接",
   "Connected to GitHub": "已连接 GitHub",
   "Try again": "重试",
-  "Updated {time}": "{time}更新",
-  "updated {time}": "{time}更新",
-  "opened {time}": "{time}创建",
+  "Updated {time}": "更新于 {time}",
+  "updated {time}": "更新于 {time}",
+  "opened {time}": "创建于 {time}",
   "Nothing here involves you.": "这里没有与你相关的条目。",
   "Nothing here.": "这里没有条目。",
   "No page of this project is published yet.": "这个项目还没有发布过页面。",
@@ -1878,6 +2272,7 @@ module.exports = {
   "Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages.": "标识（小写字母、数字和连字符）、名称、库中的文件夹、仓库（owner/name），以及可选的发布页面所在的仓库文件夹。",
   "Name": "名称",
   "Vault folder": "库中的文件夹",
+  "docs/human/<language>": "docs/human/<语言>",
   // Bindings file.
   "Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.": "项目标识“{id}”须为 1 到 40 个小写字母、数字或连字符。",
   "Project {id} must be an object.": "项目 {id} 必须是一个对象。",
@@ -1911,6 +2306,8 @@ module.exports = {
   "Only Markdown pages can be published.": "只能发布 Markdown 页面。",
   "This page is not inside a project folder bound to a repository.": "这个页面不在已绑定仓库的项目文件夹中。",
   "This page is waiting for review. Publish it after the review.": "这个页面正在等待审阅，请在审阅后发布。",
+  "You cannot edit this page, so you cannot publish it. In charge: {owners}.": "你没有这个页面的编辑权限，不能发布。负责人：{owners}。",
+  "You cannot edit this page, so you cannot publish it.": "你没有这个页面的编辑权限，不能发布。",
   "Choose a repository path that ends in .md.": "请选择以 .md 结尾的仓库路径。",
   "That pull request is no longer open.": "这个拉取请求已经关闭。",
   "The default branch was not found.": "找不到默认分支。",
@@ -1960,7 +2357,8 @@ module.exports = {
 "orbit-collab-core/locales/changes.js": (module, exports) => {
 "use strict";
 
-// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights.
+// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights. 0.1.0-dev.6: the changes
+// view in a tab (the history rail, the member filter, the range and display switches).
 module.exports = {
   // Notify: a task you created was completed (Activity, kind task).
   "{name} completed your task {item}": "{name} 完成了你的任务{item}",
@@ -1968,23 +2366,50 @@ module.exports = {
   // Comments: the changes button beside the comment chip and in the open rail's header.
   "Show changes by other members": "查看其他成员的修改",
   "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
-  // The diff view.
-  "Changes to {name}": "「{name}」的修改",
-  "Changes": "修改",
-  "Loading changes…": "正在读取修改…",
-  "No other member has changed this note yet.": "还没有其他成员修改过这篇笔记。",
+  // The changes view: title, toolbar and history rail.
+  "Changes to {name}": "「{name}」的改动",
+  "Changes": "改动",
+  "Loading changes…": "正在读取改动…",
   "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
   "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
   "This change is unavailable.": "这次修改已无法读取。",
   "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
-  "Since you last looked": "自上次查看以来",
-  "Changes since you last looked": "自上次查看以来的修改",
-  "{count} changes": "{count} 次修改",
-  "New": "新",
-  "{name} · {time}": "{name} · {time}",
+  "Enable Orbit Identity to see the changes of a note.": "请先启用 Orbit Identity，再查看笔记的改动。",
+  "Range": "范围",
+  "Since last look": "自上次查看",
+  "Last 7 days": "7 天",
+  "Content": "内容",
+  "Body text": "正文",
+  "With properties": "含属性",
+  "Diff layout": "对比方式",
+  "Unified": "单栏",
+  "Side by side": "并排",
   "Highlight in the note": "在笔记中高亮",
+  "Only changes by {name}": "只看 {name} 的改动",
+  "History of changes": "改动记录",
+  "Since you last looked": "自上次查看以来",
+  "Changes since you last looked": "自上次查看以来的改动",
+  "{count} changes": "{count} 次修改",
+  "Show {count} older changes": "再显示 {count} 次更早的改动",
+  "No changes to this note yet.": "这篇笔记还没有改动记录。",
+  "Nothing changed since you last looked.": "自上次查看以来没有新的改动。",
+  "Nothing changed in the last 7 days.": "最近 7 天没有改动。",
+  "Show all changes": "查看全部改动",
+  // What a change did, on the second line of its node.
+  "Created the note": "创建了这篇笔记",
+  "Added: {text}": "添加「{text}」",
+  "Changed to: {text}": "改为「{text}」",
+  "Removed: {text}": "删除「{text}」",
+  "Changed properties: {keys}": "修改属性：{keys}",
+  "Renamed to: {name}": "重命名为「{name}」",
+  "No difference": "没有差异",
+  // The diff.
   "{count} unchanged lines": "{count} 行未改动",
+  "{count} unchanged lines. Show {more} more.": "{count} 行未改动，点击再显示 {more} 行。",
   "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
+  "Only properties changed; the text is the same.": "只改了属性，正文没有改动。",
+  "No changes by the chosen members here.": "所选成员在这里没有改动。",
+  "Nothing to highlight: these changes are no longer in the note, or only properties changed.": "没有可高亮的段落：这些改动已不在笔记中，或只改了属性。",
 };
 
 },
@@ -2392,6 +2817,65 @@ module.exports = {
   "Removed {count} items, {size}.": "已清理 {count} 项，{size}。",
   "could not be removed": "无法删除",
   "Clean up": "清理",
+  // Feature 12: commit-time edit rules (access.json). A refused change stays on the device, held in place.
+  "{count} changes not synced: no permission": "{count} 处修改没有权限，未同步",
+  "{count} changes wait for this device's account": "{count} 处修改等待确认账号",
+  "{count} commits crossed the edit rules": "{count} 个提交越过了编辑规则",
+  "{count} of your changes are not synced: you have no permission to change them there. See the sync status.": "你有 {count} 处修改没有权限，未同步。可在同步状态中查看。",
+  "Not synced: no permission": "没有权限，未同步",
+  "These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off.":
+    "这些修改保留在你的设备上，没有同步给团队。负责人给你权限或团队关闭规则后，会自动同步。",
+  "These changes wait until this device knows your account; then the edit rules decide.": "这台设备确认你的账号之前，这些修改先不同步；确认后按编辑规则处理。",
+  "account not known yet": "尚未确认账号",
+  "merging the team's change": "正在合并团队的修改",
+  "{owners} in charge": "由 {owners} 负责",
+  "{action} (held whole)": "{action}（整份保留）",
+  "New file": "新建",
+  "Deleted file": "删除",
+  "Moved": "移动",
+  "Restore the file": "恢复文件",
+  "Discard my change": "放弃我的修改",
+  "Discard your change?": "放弃你的修改？",
+  "The team's version of {path} comes back.": "{path} 会恢复成团队的版本。",
+  "{path} goes away.": "{path} 会被移除。",
+  "{from} goes back to where it was and {path} goes away.": "{from} 会回到原来的位置，{path} 会被移除。",
+  "Your version is saved in .git/orbit-sync/kept/ first. Clean up Orbit Sync's files on this device removes copies older than {days} days.": "你的版本会先保存到 .git/orbit-sync/kept/。「清理同步的本机文件」会删除超过 {days} 天的副本。",
+  "Discard {count} changes?": "放弃这 {count} 处修改？",
+  "Each file goes back to the team's version: moved files return to where they were and new files go away.": "每个文件都会恢复成团队的版本：移动过的文件回到原来的位置，新建的文件会被移除。",
+  "Discard all": "全部放弃",
+  "Discard all {count}": "全部放弃（{count} 处）",
+  "paired by file name": "按文件名配对",
+  "the team deleted or moved this note; your version stays here as a new file": "团队删除或移动了这篇笔记；你的版本作为新文件留在原处",
+  "{count} conflicts with the team's version, recorded when it syncs": "与团队版本有 {count} 处冲突，同步时一并记录",
+  "{path}: the team changed this file, so the pull brought it back; your deletion no longer applies.": "{path}：团队修改了这个文件，拉取时已恢复；你的删除不再生效。",
+  "{path}: the team deleted or moved this note; your version stays here as a new file, still held.": "{path}：团队删除或移动了这篇笔记；你的版本作为新文件留在原处，仍未同步。",
+  "{path}: a newer file took its place during a pull; your version was saved in {folder}.": "{path}：拉取期间原位置出现了更新的文件；你的版本已保存到 {folder}。",
+  "The edit rules could not be checked at the last sync ({error}); the changes held before stay held, and the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；之前未同步的修改继续保留，下次同步会再检查。",
+  "The edit rules could not be checked at the last sync ({error}); nothing is held for them until the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；下次同步重新检查之前，不会因编辑规则暂留任何修改。",
+  "{file} could not be read and was kept beside it; Orbit Sync started a new one.": "无法读取 {file}，已在旁边另存一份；Orbit 同步已重新开始记录。",
+  "The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.": "无法读取编辑规则（{file}，{error}）；此前读到的规则继续有效，下次同步会再次读取。",
+  "The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.": "无法读取编辑规则（{file}，{error}）；在能读取之前，不会因编辑规则暂留任何修改。",
+  "The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步沿用上次读到的规则。",
+  // Second review of the edit rules: merges that wait for a pause in typing.
+  "{count} notes wait to merge the team's change: pause typing for a moment": "{count} 篇笔记等待合并团队的修改：停止输入片刻即可",
+  "Waiting to merge": "等待合并",
+  "The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment.": "你输入时团队修改了这些笔记。你的内容保持原样；只要停止输入片刻，团队的修改就会合并进来，笔记随即同步。",
+  "Merge now": "立即合并",
+  "A note you are typing in was changed again by the team; it merges and syncs as soon as you pause typing.": "你正在输入的笔记又被团队修改了；停止输入片刻就会合并并同步。",
+  "This note does not wait for a merge.": "这篇笔记没有在等待合并。",
+  "The team changed a note you are typing in: it syncs as soon as the input method has finished.": "团队修改了你正在输入的笔记：输入法完成当前输入后即同步。",
+  "A change marked “held whole” also holds a part that could sync on its own (a vote, a review step, a link update): a change goes out whole or not at all.":
+    "标有「整份保留」的修改里也有可以单独同步的部分（投票、审阅步骤、链接更新），但一处修改要么整份同步，要么整份保留。",
+  "Commits that crossed the edit rules": "越过编辑规则的提交",
+  "These commits came from devices that do not check the edit rules (older builds, or Git by hand). Nothing was undone; decide yourself what to do.":
+    "这些提交来自不检查编辑规则的设备（旧版本，或手动用 Git 提交）。没有撤销任何内容，请自行决定如何处理。",
+  "This change is no longer held.": "这处修改已不再保留。",
+  "This change is not held.": "这处修改没有被保留。",
+  "Orbit Identity is needed to ask for edit access.": "申请编辑需要 Orbit Identity。",
+  "Sync is paused; resume it, then discard the change.": "同步已暂停；请先恢复同步，再放弃修改。",
+  "The file changed while it was being kept aside. Try again.": "另存时文件又被修改了，请再试一次。",
+  "The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步不会因编辑规则暂留任何修改。",
+  "The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.": "编辑规则（{path}）无效；修复之前，Orbit 同步不会因编辑规则暂留任何修改。",
 };
 
 },
@@ -2500,7 +2984,6 @@ module.exports = {
   "Orbit notifications": "Orbit 通知",
   "Notifications": "通知",
   "To-do": "待办",
-  "{count} unread": "{count} 条未读",
   // The status bar's to-do count and its tooltip.
   "To-do {count}": "待办 {count}",
   "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
@@ -2615,6 +3098,7 @@ module.exports = {
   "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
   "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
   "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
+  "Orbit Notify is unloading.": "Orbit Notify 正在停用。",
   "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
   "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
   "Identity changed before snoozing.": "推迟前身份已改变。",
@@ -2738,29 +3222,86 @@ module.exports = {
   "Loading team activity…": "正在读取团队动态…",
   "Team activity is unavailable.": "团队动态暂时无法读取。",
   "Team activity needs a vault that is a Git repository with commits.": "团队动态需要一个已有提交的 Git 仓库。",
-  "Since your last visit": "自上次访问",
+  "Since your last visit": "自上次查看",
   "7 days": "7 天",
   "By member": "按成员",
   "By folder": "按文件夹",
   "Include my own": "包括我自己的",
   "Mark all as seen": "全部标为已看",
-  "Since {time}": "自 {time} 起",
-  "Nothing new since your last visit.": "自上次访问以来没有新动态。",
+  "Nothing new since your last visit.": "自上次查看以来没有新动态。",
   "Nothing new in this range.": "这段时间没有新动态。",
   "And older changes: only the newest {count} commits were read.": "还有更早的改动：只读取了最新的 {count} 个提交。",
   "Releases": "版本发布",
   "Tasks and decisions": "任务与决策",
   "Written by an agent": "Agent 撰写",
-  "Created the page": "新建",
-  "Deleted the page": "删除",
-  "Edited {count} times": "修改 {count} 次",
-  "Completed the task": "完成了任务",
-  "Closed the decision": "结束了决策",
-  "Closed the decision: {outcome}": "结束了决策：{outcome}",
-  "Released an update": "发布了更新",
   "View changes": "查看改动",
   "Show team activity on start": "启动时显示团队动态",
-  "After the first sync of a session, the team activity board opens as a tab when others changed something since your last visit.": "每次启动后第一次同步完成时，如果自上次访问以来别人有改动，团队动态会在新标签页中打开。",
+  // Team activity, redesigned on the UI kit (0.1.0-dev.6): the toolbar, the filters and the row sentences. A sentence is
+  // the actor's name followed by one of these templates; {item} is the page, task or decision, which the row emphasizes.
+  "30 days": "30 天",
+  "By day": "按日期",
+  "Search titles…": "搜索标题…",
+  "Type": "类型",
+  "Search": "搜索",
+  "Fold all": "全部折叠",
+  "Unfold all": "全部展开",
+  "Default types": "默认类型",
+  "{names}, with yours": "{names}，含我自己的",
+  "Clear filters": "清除筛选",
+  "Nothing here matches these filters.": "没有符合筛选条件的动态。",
+  "Show the last 7 days": "查看 7 天内的动态",
+  "Show the last 30 days": "查看 30 天内的动态",
+  "After the first sync of a session, team activity opens as a tab when it has something to show you since your last visit (with the filters you chose there).": "每次启动后第一次同步完成时，如果自上次查看以来有要给你看的动态（按你在团队动态中设置的筛选），团队动态会在新标签页中打开。",
+  "Pages": "页面",
+  "New pages": "新建页面",
+  "Page edits": "修改页面",
+  "Moves and renames": "移动与重命名",
+  "Deleted pages": "删除页面",
+  "Attachments": "附件",
+  "New comments": "新评论",
+  "Replies": "回复",
+  "Resolved comments": "解决评论",
+  "New decisions": "新决策",
+  "Votes": "投票",
+  "New tasks": "新任务",
+  "Assignments": "分配任务",
+  "Completed tasks": "完成任务",
+  "Review requests": "请求审阅",
+  "Approvals": "审阅通过",
+  "Requests for changes": "要求修改",
+  "created {item}": "新建了{item}",
+  "edited {item}": "修改了{item}",
+  "moved {item}": "移动了{item}",
+  "renamed {item}": "重命名了{item}",
+  "deleted {item}": "删除了{item}",
+  "deleted {count} pages": "删除了 {count} 个页面",
+  "created {count} files in {item}": "在{item}新建了 {count} 个文件",
+  "edited {count} files in {item}": "在{item}修改了 {count} 个文件",
+  "added the attachment {item}": "添加了附件{item}",
+  "added {count} attachments to {item}": "在{item}添加了 {count} 个附件",
+  "commented on {item}": "评论了{item}",
+  "replied in {item}": "在{item}回复了评论",
+  "resolved a comment on {item}": "解决了{item}的评论",
+  "started the decision {item}": "发起了决策{item}",
+  "voted “{option}” on {item}": "投票「{option}」{item}",
+  "closed the decision {item}": "结束了决策{item}",
+  "created the task {item}": "新建了任务{item}",
+  "assigned {item} to {name}": "把{item}分配给 {name}",
+  "completed {item}": "完成了任务{item}",
+  "asked for a review of {item}": "请求审阅{item}",
+  "approved {item}": "通过了审阅{item}",
+  "requested changes to {item}": "要求修改{item}",
+  "released {item}": "发布了{item}",
+  // The second line of a row: what changed, from where it moved, who the task is for.
+  "{count} times": "{count} 次",
+  "Added “{text}”": "添加「{text}」",
+  "Removed “{text}”": "删除「{text}」",
+  "Was “{name}”": "原名「{name}」",
+  "From {path}": "原位置：{path}",
+  "Assignee: {name}": "负责人：{name}",
+  // Sending a page's mentions again writes into the page, so it follows the folder rules (0.1.0-dev.6).
+  "{owners} in charge of this page: only they can send its mentions again.": "此页面由 {owners} 负责，只有他们可以重新发送提及。",
+  "You may not edit this page, so you cannot send its mentions again.": "你没有这个页面的编辑权限，不能重新发送提及。",
 };
 
 },
@@ -4282,7 +4823,7 @@ module.exports = {
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
   "Save settings": "保存设置",
   "Unsaved changes.": "有未保存的更改。",
-  "The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志每 5 秒检查一次，窗口获得焦点时也会检查。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
+  "The journal refreshes when its store files change and when Git updates; a check every minute covers the rest and pauses while the window is hidden. Window focus rereads only the Git identity. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志在存储文件变化和 Git 更新时刷新，另外每分钟检查一次，窗口隐藏时暂停。窗口获得焦点时只重新读取 Git 身份。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
   "Open Identity and members to review the problem and refresh.": "打开“身份与成员”查看问题并刷新。",
   "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
   "No GitHub noreply identity yet.": "尚未识别 GitHub noreply 身份。",
@@ -4457,11 +4998,11 @@ module.exports = {
   "Every member": "所有成员",
   "Owners only": "仅负责人",
   "Duty": "职责",
-  "You may edit here.": "你可以在这里编辑。",
-  "You cannot edit here.": "你不能在这里编辑。",
-  "You could not edit here once the team enforces the rules; for now it is a notice.": "团队启用规则后你将不能在这里编辑；目前只是提示。",
-  "The team enforces these rules.": "团队已启用这些规则。",
-  "The rules are shown, not enforced.": "这些规则目前只显示，不强制执行。",
+  // The owners dialog's one notice: what holds for the member here, and whether the team enforces the rules.
+  "The team enforces these rules: you may edit here.": "团队已启用这些规则：你可以在这里编辑。",
+  "The team enforces these rules: you cannot edit here.": "团队已启用这些规则：你不能在这里编辑。",
+  "These rules are only shown for now; once the team enforces them, you may still edit here.": "这些规则目前只显示、不强制执行；团队启用后你仍可以在这里编辑。",
+  "These rules are only shown for now; once the team enforces them, you cannot edit here.": "这些规则目前只显示、不强制执行；团队启用后你将不能在这里编辑。",
   "This note's own policy": "本笔记自己的权限",
   "Owner: {owner} · Permission: {permission}": "所有者：{owner} · 权限：{permission}",
   "This is a collaboration guard, not confidentiality: every member's device holds the whole vault. Keep confidential material in the private folder.": "这是协作约束，不是保密：每位成员的设备上都有完整的库。需要保密的内容放在私有文件夹。",
@@ -4472,6 +5013,8 @@ module.exports = {
   "What the owners are responsible for here": "负责人在这里负责什么",
   "Remove rule": "移除规则",
   "Save rule": "保存规则",
+  // The dialog's history tab: its own key, because "History" reads 历史记录 in the dialogs catalog.
+  "Edit history": "历史",
   "Reading the history…": "正在读取历史…",
   "No changes here yet.": "这里还没有改动。",
   "{who} · {when} · permission change": "{who} · {when} · 权限变更",
@@ -4495,12 +5038,14 @@ module.exports = {
   "The team activity board lists what changed since your last visit.": "团队动态列出你上次查看之后的变化。",
   "Getting started": "新手指南",
   "Full guide": "完整指南",
+  // The guide's closing button has a key of its own: "Done" is the Board's task status (已完成) in the shared catalogs.
+  "Close the guide": "关闭指南",
   "New members": "新成员",
   "Full guide page": "完整指南页面",
   "The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link.": "新手指南中“完整指南”打开的库内笔记，例如 知识与指南/使用说明.md。留空则不显示链接。",
   "Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.": "谁负责哪些文件夹，来自 {path}。这是界面中的协作约束，不是保密：每位成员的设备上都有完整的库。",
   "Enforce the rules": "启用规则",
-  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, and Orbit Split View refuses to create, move, rename or delete there. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 也会拒绝在那里新建、移动、重命名或删除。已设置 {count} 条规则。",
+  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 会拒绝在那里新建、移动、重命名或删除，Orbit Sync 会把这类修改留在成员的设备上、不同步给团队，这类页面也不能发布到仓库。已设置 {count} 条规则。",
   "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
   "The index folder, which no build uses any more": "已没有版本使用的索引文件夹",
 };
@@ -4522,8 +5067,7 @@ module.exports = {
   "Resolve thread": "解决讨论",
   "Reopen thread": "重新打开讨论",
   "Orbit Board": "Orbit 看板",
-  // Board shell: View options ("显示"), row-2 controls and the overflow menu.
-  "View options": "显示",
+  // Board shell: the header's two rows, the Display and Filter popovers and the overflow menu.
   "Layout": "布局",
   "Board": "看板",
   "Filter": "筛选",
@@ -4531,15 +5075,12 @@ module.exports = {
   "Newest first": "最新在前",
   "Recently updated": "最近更新",
   "Latest activity": "最近动态",
-  "Show backlog and canceled": "显示待规划和已取消",
-  "Mentions as circles": "提及显示为头像",
   "More actions": "更多操作",
   "Export visible items to Canvas": "将可见条目导出为白板",
   "Scan scope…": "扫描范围…",
   "Apply shared view": "应用共享视图",
   "Save current view…": "保存当前视图…",
   "{field}: {value}": "{field}：{value}",
-  "Remove filter: {field}": "移除筛选：{field}",
   "Workspace": "工作空间",
   "Open Orbit Board": "打开 Orbit 看板",
   "Open board": "打开看板",
@@ -4547,28 +5088,22 @@ module.exports = {
   "Refresh board": "刷新看板",
   "Refresh shared tasks": "刷新共享任务",
   "Refresh watched folders": "刷新扫描范围",
-  "Switch list / board layout": "切换列表／看板布局",
   "Open task Bases": "打开任务 Bases",
   "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
   "Configure watched folders": "设置扫描范围",
   "Workspace lists": "看板标签页",
-  "Search workspace items": "搜索看板条目",
   "Search tasks…": "搜索任务…",
   "Search mentions…": "搜索提及…",
   "Search decisions…": "搜索决策…",
   "Search discussions…": "搜索讨论…",
   "Filter by member": "按成员筛选",
-  "Filters, grouping and saved views": "筛选、分组与已保存视图",
   "Group by": "分组",
   "Assignee": "负责人",
   "Sort": "排序",
-  "Manual rank": "手动排序",
   "Member": "成员",
   "Label": "标签",
   "Project": "项目",
   "Cycle": "周期",
-  "Shared view": "共享视图",
-  "Unsaved view": "未保存的视图",
   "Save view…": "保存视图…",
   "Reset filters": "重置筛选",
   "{done} / {count} complete": "已完成 {done} / {count}",
@@ -4580,10 +5115,6 @@ module.exports = {
   "All projects": "全部项目",
   "All cycles": "全部周期",
   "Unnamed view": "未命名视图",
-  "Saved view has conflicts; current filters kept.": "共享视图存在冲突，已保留当前筛选。",
-  "Shared": "与共享视图一致",
-  "Modified locally": "已在本机修改，尚未保存",
-  "Filters stay local until saved": "保存视图前，筛选只在本机生效",
   "Needs resolution": "待解决冲突",
   "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "这些任务的字段被同时修改而产生冲突，暂不计入看板统计和筛选。请先解决冲突，再移动或编辑。",
   "Other assignments": "其他负责人",
@@ -4610,7 +5141,6 @@ module.exports = {
   "Edit task": "编辑任务",
   "Move task": "移动任务",
   "Propose decision": "发起决策",
-  "Choose Manual rank to reorder": "选择“手动排序”后可调整顺序",
   "Unavailable selection": "不可用的选项",
   "Unavailable task": "不可用的任务",
   "Unavailable decision": "不可用的决策",
@@ -4762,7 +5292,38 @@ module.exports = {
   "Open task note": "打开任务笔记",
   "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
   "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
-  "Team view · changes this session are not saved": "团队视图 · 本次调整不保存",
+  // Board views (0.1.0-dev.6): layouts, grouping, sort direction, fields, density, filters and the team's default view.
+  "Display": "显示",
+  "Table": "表格",
+  "No grouping": "不分组",
+  "Created": "创建时间",
+  "Updated": "更新时间",
+  "Order": "顺序",
+  "Ascending": "升序",
+  "Descending": "降序",
+  "Fields": "字段",
+  "Density": "密度",
+  "Comfortable": "舒适",
+  "Compact": "紧凑",
+  "Show done": "显示已完成",
+  "Show canceled": "显示已取消",
+  "Due today": "今天到期",
+  "Due within 7 days": "7 天内到期",
+  "No due date": "无截止日期",
+  "No project": "无项目",
+  "Read-only": "只读",
+  "Save as team default": "设为团队默认",
+  "Saved as the team's default view.": "已设为团队默认视图。",
+  "Only a maintainer can change the team's default view.": "只有维护者可以修改团队默认视图。",
+  "These filters stay on this device and are not saved in the shared view: {fields}.": "这些筛选只保留在本机，不保存到共享视图：{fields}。",
+  "Blocked by {count}: {titles}": "有 {count} 项前置任务未完成：{titles}",
+  "{count} related tasks": "{count} 项关联任务",
+  // What "Related to me" (与我相关) includes on each tab: relevance.js and the panels' rules.
+  "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).": "与我相关：分给你的任务，以及你创建的、正等你处理的任务（待验收，或还没有负责人）。",
+  "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.": "与我相关：本身点名你的提及；打开“含 @all”后也包括提到所有人的提及。",
+  "Related to me: pages waiting for you to review them or to revise them.": "与我相关：等你审阅或等你修改的页面。",
+  "Related to me: your drafts, votes you may still answer, votes waiting for you, and closed votes you took part in.": "与我相关：你的草稿、你还能投票的进行中投票、等你处理的投票，以及你参与过的已结束投票。",
+  "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.": "与我相关：你评论过的讨论、其他成员在评论中提到你的讨论，以及你负责或被分配的条目的讨论。",
 };
 
 },
@@ -4905,7 +5466,293 @@ module.exports = {
   "Outcome: {label}": "结果：{label}",
   "Details": "详情",
   "Context": "背景",
+
+  // Orbit Projects: an issue's or a pull request's state, in GitHub's Chinese words. The shared "Open" (打开, a verb) and
+  // "Closed" (已结束, a vote) do not fit, so these context keys exist; in English the view shows the plain word.
+  "GitHub state: Open": "未关闭",
+  "GitHub state: Closed": "已关闭",
 };
+
+},
+"orbit-collab-core/live-editor.js": (module, exports) => {
+"use strict";
+// Obsidian-like Markdown composer. Prefers the host's own embedded Markdown editor (Live
+// Preview, the approach of the Kanban plugin); every internal step is feature-detected.
+// Fallback: an auto-growing textarea with a debounced native MarkdownRenderer preview.
+const obsidian = require("obsidian");
+const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
+
+const PREVIEW_DELAY = 150;
+const editorClasses = new WeakMap();
+const platform = () => { try { return obsidian.Platform || {}; } catch { return {}; } };
+// Display-only shortcut hint; the key handling below accepts Cmd or Ctrl.
+const SUBMIT_SHORTCUT = platform().isMacOS ? "⌘ ↵" : "Ctrl ↵";
+const pathOf = sourcePath => { try { return (typeof sourcePath === "function" ? sourcePath() : sourcePath) || ""; } catch { return ""; } };
+
+// The md embed creates its editor lazily; the grandparent prototype of its edit mode is the
+// reusable MarkdownEditor class. Cached per app; null means "use the fallback".
+function markdownEditorClass(app) {
+  if (!app || typeof app !== "object") return null;
+  if (editorClasses.has(app)) return editorClasses.get(app);
+  let found = null, probe = null;
+  try {
+    const create = app.embedRegistry?.embedByExtension?.md, doc = app.workspace?.containerEl?.ownerDocument || globalThis.document;
+    if (typeof create === "function" && typeof doc?.createElement === "function") {
+      probe = create({ app, containerEl: doc.createElement("div"), state: {} }, null, "");
+      probe.load?.(); probe.editable = true; probe.showEditor?.();
+      const mode = probe.editMode, base = mode && Object.getPrototypeOf(Object.getPrototypeOf(mode));
+      const candidate = base?.constructor;
+      if (typeof candidate === "function" && ["set", "buildLocalExtensions", "destroy"].every(name => typeof candidate.prototype?.[name] === "function")) found = candidate;
+    }
+  } catch { found = null; }
+  try { probe?.unload?.(); } catch { /* The detached probe holds no visible state. */ }
+  editorClasses.set(app, found);
+  return found;
+}
+
+// Shadows global hotkeys for Mod+Enter/Escape while the editor has focus, so they reach the
+// editor's own handlers (Obsidian dispatches hotkeys on window keydown capture).
+function keyScope(app, el) {
+  const Scope = obsidian.Scope, keymap = app?.keymap;
+  if (typeof Scope !== "function" || typeof keymap?.pushScope !== "function") return () => {};
+  let scope, pushed = false;
+  try { scope = new Scope(app.scope); scope.register(["Mod"], "Enter", () => true); scope.register([], "Escape", () => true); }
+  catch { return () => {}; }
+  const pop = () => { if (!pushed) return; pushed = false; try { keymap.popScope(scope); } catch { /* Already removed. */ } };
+  el.addEventListener("focusin", () => { if (pushed) return; try { keymap.pushScope(scope); pushed = true; } catch { /* Keep defaults. */ } });
+  el.addEventListener("focusout", event => { if (!event.relatedTarget || !el.contains(event.relatedTarget)) pop(); });
+  return pop;
+}
+
+// Base look, injected once per document so every host (Board and Decisions dialogs, comment threads) gets the same
+// editor even when the plugin that styles comments is disabled. The editor grows with its text up to
+// --orbit-live-editor-max (options.maxHeight), then scrolls.
+const CSS = `
+.orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); transition: border-color 120ms ease, box-shadow 120ms ease; }
+.orbit-live-editor:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .16); }
+.orbit-live-editor .markdown-source-view.mod-cm6 { height: auto; background: transparent; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-editor { height: auto; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, min(45vh, 360px)); background: transparent; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 7px 10px; overflow: auto; font-size: 14px; line-height: 1.55; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-sizer { max-width: none; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-contentContainer { min-height: 0; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-content { min-height: calc(var(--orbit-live-editor-min, 4.5em) - 1.5em); padding: 0; }
+.orbit-live-editor :is(.inline-title, .metadata-container, .embedded-backlinks, .cm-gutters) { display: none; }
+.orbit-live-editor-input { display: block; box-sizing: border-box; width: 100%; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, 45vh); padding: 7px 10px; border: 0; border-radius: 8px; box-shadow: none; background: transparent; overflow-y: auto; resize: none; font-family: var(--font-text); font-size: 14px; line-height: 1.55; }
+.orbit-live-editor-input:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+.orbit-live-editor-preview { padding: 7px 10px; border-top: 1px dashed var(--background-modifier-border); overflow-wrap: anywhere; font-size: 13px; }
+.orbit-live-editor.is-disabled { opacity: .6; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .orbit-live-editor { transition: none; } }
+`;
+const styled = new WeakSet();
+function ensureStyles(doc) {
+  if (!doc?.head || styled.has(doc)) return;
+  styled.add(doc);
+  if (doc.getElementById("orbit-live-editor-style")) return;
+  const style = doc.createElement("style");
+  style.id = "orbit-live-editor-style"; style.textContent = CSS;
+  // First in <head>, so plugin stylesheets that style the editor further still win.
+  doc.head.insertBefore(style, doc.head.firstChild);
+}
+
+function container(parent, options, kind) {
+  ensureStyles(parent.ownerDocument);
+  const el = parent.ownerDocument.createElement("div");
+  el.className = `orbit-live-editor ${kind} ${options.className || ""}`.trim();
+  if (options.maxHeight) el.style.setProperty("--orbit-live-editor-max", options.maxHeight);
+  if (options.minHeight) el.style.setProperty("--orbit-live-editor-min", options.minHeight);
+  parent.appendChild(el); return el;
+}
+// Escape that a popup inside the editor already used (the link or @ suggestion, which Obsidian handles on window
+// capture and prevents) must not also close the surrounding form or dialog.
+function watchEscape(el) {
+  let used = false;
+  el.addEventListener("keydown", event => { if (event.key === "Escape") used = event.defaultPrevented; }, true);
+  return () => { const value = used; used = false; return value; };
+}
+
+function nativeEditor(app, parent, options, Base) {
+  // Host externals: never bundle a second CodeMirror; load lazily so stub hosts never need it.
+  const { keymap, placeholder } = require("@codemirror/view");
+  const { Prec } = require("@codemirror/state");
+  const el = container(parent, options, "is-native");
+  let silent = false, finished = false, editor = null, popScope = () => {};
+  const owner = { app, orbitLiveEditor: true, getMode: () => "source", onMarkdownScroll() {}, syncScroll() {}, onMarkdownFold() {}, applyScope() {}, getHoverSource: () => "editor", get path() { return pathOf(options.sourcePath); } };
+  // The @ picker serves a file-less composer only while it is the workspace's active editor. The host sets that on
+  // focus too, but a leaf switch right after a programmatic focus clears it, so typing claims it again.
+  const claim = () => { try { if (!finished && app.workspace && app.workspace.activeEditor !== owner) app.workspace.activeEditor = owner; } catch { /* Read-only host field. */ } };
+  const finish = () => {
+    if (finished) return; finished = true; popScope();
+    try { if (app.workspace?.activeEditor === owner) app.workspace.activeEditor = null; } catch { /* Read-only host field. */ }
+    try { editor?.destroy(); } catch { /* Partially constructed editor. */ }
+    el.remove();
+  };
+  const escapeUsed = watchEscape(el);
+  const key = (callback, escape = false) => view => { if (!callback || view?.composing || (escape && escapeUsed())) return false; callback(); return true; };
+  class OrbitLiveEditor extends Base {
+    onUpdate(update, changed) {
+      super.onUpdate(update, changed);
+      if (update?.docChanged && this.cm?.hasFocus) claim();
+      if (changed && !silent) options.onChange?.(this.cm.state.doc.toString());
+    }
+    buildLocalExtensions() {
+      const extensions = super.buildLocalExtensions();
+      if (options.placeholder && placeholder) extensions.push(placeholder(options.placeholder));
+      extensions.push(Prec.highest(keymap.of([
+        { key: "Mod-Enter", run: key(options.onSubmit), preventDefault: true, stopPropagation: true },
+        { key: "Escape", run: key(options.onEscape, true), preventDefault: true, stopPropagation: true },
+      ])));
+      return extensions;
+    }
+    onunload() { super.onunload(); finish(); }
+  }
+  try {
+    editor = new OrbitLiveEditor(app, el, owner);
+    owner.editMode = editor; owner.editor = editor.editor;
+    // Real-time rendering regardless of the vault's default editing mode.
+    try { editor.sourceMode = false; } catch { /* Keep the host default. */ }
+    options.owner.addChild(editor);
+    silent = true; try { editor.set(options.value || "", true); } finally { silent = false; }
+    popScope = keyScope(app, el);
+    el.addEventListener("focusin", claim);
+  } catch (error) {
+    try { if (editor) options.owner.removeChild(editor); } catch { /* Fall through to cleanup. */ }
+    finish(); throw error;
+  }
+  const api = {
+    el, native: true, input: editor.cm?.contentDOM || el, preview: null,
+    focus() { try { editor.focus(); } catch { editor.cm?.focus?.(); } },
+    getValue: () => editor.cm.state.doc.toString(),
+    setValue(text) { silent = true; try { editor.set(String(text ?? "")); } finally { silent = false; } },
+    refreshPreview() { /* Live Preview renders in place. */ },
+    layout() { try { editor.cm?.requestMeasure?.(); } catch { /* Detached. */ } },
+    hasFocus: () => Boolean(editor.cm?.hasFocus),
+    get composing() { return Boolean(editor.cm?.composing); },
+    destroy() { if (finished) return; try { options.owner.removeChild(editor); } catch { /* Owner already unloaded. */ } finish(); },
+  };
+  return api;
+}
+
+function fallbackEditor(app, parent, options) {
+  const doc = parent.ownerDocument, el = container(parent, options, "is-fallback");
+  const input = doc.createElement("textarea");
+  input.className = `orbit-live-editor-input ${options.inputClass || ""}`.trim();
+  // No aria-label: Obsidian would show it as a hover tooltip over the text; the placeholder names it.
+  input.rows = options.rows || 3; input.value = options.value || ""; input.placeholder = options.placeholder || "";
+  el.appendChild(input);
+  const preview = doc.createElement("div");
+  preview.className = `orbit-live-editor-preview markdown-rendered ${options.previewClass || ""}`.trim();
+  el.appendChild(preview);
+  const renderer = liveMarkdown(app, options.owner, preview, options.sourcePath ?? "");
+  let timer = null, lastInput = 0, composing = false, shown = false, finished = false;
+  const popScope = keyScope(app, el);
+  const grow = () => {
+    try { input.style.height = "auto"; const height = input.scrollHeight; if (Number.isFinite(height) && height > 0) input.style.height = `${height + 2}px`; }
+    catch { /* Stub hosts have no layout. */ }
+  };
+  // The renderer itself discards stale generations; this only limits how often it starts one.
+  function render() {
+    if (finished) return;
+    clearTimeout(timer); timer = null;
+    const text = input.value, visible = Boolean(text.trim());
+    preview.hidden = !visible;
+    if (!visible && !shown) return;
+    shown = visible; void renderer.update(visible ? text : "");
+  }
+  // Leading edge for the first keystroke after a pause, then trailing debounce.
+  function schedule() {
+    const now = Date.now();
+    if (!timer && now - lastInput >= PREVIEW_DELAY) { lastInput = now; render(); return; }
+    clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; lastInput = Date.now(); render(); }, PREVIEW_DELAY);
+  }
+  input.addEventListener("input", () => { grow(); options.onChange?.(input.value); schedule(); });
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; });
+  input.addEventListener("keydown", event => {
+    if (composing || event.isComposing || event.keyCode === 229) return;
+    const submit = event.key === "Enter" && (event.metaKey || event.ctrlKey) && options.onSubmit;
+    const escape = event.key === "Escape" && options.onEscape && !event.defaultPrevented;
+    if (!submit && !escape) return;
+    event.preventDefault(); event.stopPropagation?.();
+    (submit ? options.onSubmit : options.onEscape)();
+  });
+  preview.hidden = true; grow();
+  if (input.value.trim()) render();
+  return {
+    el, native: false, input, preview,
+    focus(focusOptions = { preventScroll: true }) { input.focus(focusOptions); },
+    getValue: () => input.value,
+    setValue(text) { input.value = String(text ?? ""); grow(); render(); },
+    refreshPreview: render,
+    layout: grow,
+    hasFocus: () => doc.activeElement === input,
+    get composing() { return composing; },
+    destroy() { if (finished) return; finished = true; clearTimeout(timer); renderer.dispose(); popScope(); el.remove(); },
+  };
+}
+
+// options: { value, placeholder, sourcePath (string | () => string), owner (loaded Component),
+// onChange(text), onSubmit() (Mod+Enter), onEscape() (Escape, unless a popup inside the editor took it), className,
+// inputClass, previewClass, rows, native, maxHeight / minHeight (CSS lengths; the editor grows up to maxHeight, then
+// scrolls), autofocus }. The editor is disposed with `owner` (a dialog's render owner disposes it on close).
+// Returns { el, native, input, preview, focus(), getValue(), setValue(text), refreshPreview(), layout(), hasFocus(),
+// composing, disabled (get/set), destroy() }.
+function createLiveEditor(app, parent, options = {}) {
+  if (!options.owner || typeof options.owner.addChild !== "function") throw new Error("Invalid discussion context.");
+  const Base = options.native === false ? null : markdownEditorClass(app);
+  let editor = null;
+  if (Base) { try { editor = nativeEditor(app, parent, options, Base); } catch { editor = null; } }
+  editor ||= fallbackEditor(app, parent, options);
+  // A disabled editor keeps its text visible but takes no input (read-only dialogs, a save in progress).
+  let disabled = false;
+  Object.defineProperty(editor, "disabled", { configurable: true, get: () => disabled, set: next => {
+    disabled = Boolean(next); editor.el.classList.toggle("is-disabled", disabled); editor.el.inert = disabled;
+    if (!editor.native) editor.input.disabled = disabled;
+  } });
+  options.owner.register?.(() => editor.destroy());
+  if (options.autofocus) {
+    const win = parent.ownerDocument.defaultView || globalThis;
+    (win.requestAnimationFrame || (callback => setTimeout(callback, 0)))(() => { if (editor.el.isConnected && !disabled) editor.focus(); });
+  }
+  return editor;
+}
+module.exports = { createLiveEditor, markdownEditorClass, SUBMIT_SHORTCUT, PREVIEW_DELAY };
+
+},
+"orbit-collab-core/comment-render.js": (module, exports) => {
+"use strict";
+const { Component, MarkdownRenderer } = require("obsidian");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+// Render off-DOM and publish only the newest completed native Markdown/math render.
+// Obsidian has no render AbortSignal: unload superseded children immediately and
+// again after settlement, so late work never installs stale output or resources.
+// The render on screen stays until its successor is published, so a body never flashes empty while it re-renders.
+function liveMarkdown(app, owner, target, sourcePath = "") {
+  let current = null, shown = null, alive = true;
+  const release = job => { if (job) { owner.removeChild(job.component); job.target.replaceChildren(); } };
+  const replaceShown = job => { if (shown && shown !== job) release(shown); shown = job; };
+  async function update(text) {
+    if (!alive) return false;
+    // A render still in flight is superseded at once; the one on screen waits for this one.
+    if (current && current !== shown) release(current);
+    const job = { component: new Component(), target: target.ownerDocument.createElement("div") };
+    job.target.className = "orbit-comment-render markdown-rendered";
+    current = job; owner.addChild(job.component);
+    target.setAttribute("aria-busy", "true");
+    try {
+      await MarkdownRenderer.render(app, text || "", job.target, typeof sourcePath === "function" ? sourcePath() : sourcePath, job.component);
+      if (!alive || current !== job) { release(job); return false; }
+      target.replaceChildren(); target.appendChild(job.target); replaceShown(job); return true;
+    } catch {
+      if (alive && current === job) { target.textContent = t("Preview unavailable. Your text is kept."); replaceShown(null); }
+      release(job); return false;
+    } finally { if (alive && current === job) target.setAttribute("aria-busy", "false"); }
+  }
+  function dispose() { if (!alive) return; alive = false; if (current !== shown) release(current); release(shown); current = null; shown = null; }
+  owner.register(dispose);
+  return { update, dispose };
+}
+module.exports = { liveMarkdown };
 
 },
 "orbit-decisions/src/fences.js": (module, exports) => {
@@ -7898,6 +8745,27 @@ function reviewState(frontmatter) {
   const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
   return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
 }
+// The member whose agent asked for a page's review: the owner of its review decision (`decision`, a clean journal
+// record, with the owner's own `ballot` when there is one). A reviewer who owns the decision asked for the review only
+// when the decision existed before their first verdict: a verdict on a page without a decision creates it together with
+// that ballot (review.js decisionFor), owned by the reviewer.
+function reviewRequester(info, decision, ballot) {
+  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
+  const owner = decision.values.owner;
+  if (typeof owner !== "string" || !owner) return "";
+  if (!info.reviewers.includes(owner)) return owner;
+  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+}
+// Whom a page under review waits for, the suite's one rule (Board's 审阅 tab, Split View's 待审阅 list and Notify's review
+// to-dos all use it, so their counts agree): its reviewers while it is pending or revised; after a request for changes
+// its authors, or, when it names no member author (an agent page keeps `Author: []`), the member who asked for the
+// review, so that a request for changes is never nobody's. Nobody once it is approved.
+function waitsFor(info, actor, requester = "") {
+  if (!info || !actor) return false;
+  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
+  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
+}
 function bannerLine(state, reviewers, actor = "") {
   const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
   return `${MARKER} · ${BANNERS[state](who)}`;
@@ -7912,7 +8780,7 @@ function withBanner(raw, line) {
   return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
 }
 
-module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+module.exports = { reviewState, reviewRequester, waitsFor, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
 
 },
 "orbit-collab-core/document-metadata.js": (module, exports) => {
@@ -10571,10 +11439,11 @@ module.exports = { voteResult, endPlan, tieBreakerOf, tiebreakReady, outcomeRati
 // renderTrajectory(parent, timeline, options) draws either kind inline (timeline.kind "decision", else a review) and
 // returns a cleanup function; decisionTimeline(api, id) builds a decision's timeline and openDecisionHistory(app, id)
 // opens its dialog. Styles: section "Reviews (shared)" in orbit-identity/styles.css, loaded whenever any Orbit plugin
-// runs (Decisions adds the decision node variants). Only obsidian, i18n and core (the computed vote state) are
-// imported, so any plugin can bundle this module without the comment editor.
+// runs (Decisions adds the decision node variants). Only obsidian, i18n, the UI kit's helpers and core (the computed vote
+// state) are imported, so any plugin can bundle this module without the comment editor.
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { button } = __orbitUse("orbit-collab-core/ui-kit.js");
 const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = __orbitUse("orbit-collab-core/core.js");
 const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = __orbitUse("orbit-collab-core/notifications.js");
 
@@ -10753,12 +11622,10 @@ function roundChip(parent, round, className = "") {
   node.dataset.tone = "gray";
   return node;
 }
+// A kit button (ui-kit.js) from a label to translate and modifiers: "small" or "large", the rest variants.
 function kitButton(parent, label, icon, mods = []) {
-  const node = el(parent, "button", ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
-  node.type = "button";
-  if (icon) setIcon(el(node, "span", "orbit-review-glyph"), icon);
-  el(node, "span", "orbit-review-label", t(label));
-  return node;
+  const size = mods.find(mod => mod === "small" || mod === "large");
+  return button(parent, { label: t(label), icon, size, variant: mods.filter(mod => mod !== size).join(" ") });
 }
 function stepLabel(to) { return t(REVIEW_STEPS[to]?.label || "Unknown"); }
 function doneText(to) { return t("Now {state}. The page banner is updated.", { state: t(REVIEW_STATES[to]?.label || "Unknown") }); }
@@ -11664,7 +12531,8 @@ module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecis
 //   pickDecision(app, { decisions, selected, onApply }) build items from records (taskItem / decisionItem).
 // - pickNotes(app, { exclude, max, note, onApply }) multi-selects Markdown notes (never Archive, private, hidden or
 //   Orbit data); onApply(paths).
-// - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips.
+// - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips,
+//   drawn as the UI kit's filter chips (value only; no field name).
 // - tokenField(parent, { value, suggestions, placeholder, label, onChange, disabled, maxLength }) multi-select labels:
 //   chips, typing creates, Enter/comma adds, Backspace on empty removes the last, × removes one. `.value` is an array.
 // - comboField(parent, { value, options, placeholder, label, createLabel, onChange, disabled }) single select with
@@ -11675,6 +12543,7 @@ module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecis
 const obsidian = require("obsidian");
 const { Modal, setIcon } = obsidian;
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { archivedPath, within } = __orbitUse("orbit-collab-core/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { safeNotePath } = __orbitUse("orbit-collab-core/core.js");
@@ -11758,7 +12627,7 @@ class ListPicker extends Modal {
     this.titleEl?.setText?.(this.options.title || t("Choose"));
     const contentEl = this.contentEl;
     this.search = node(contentEl, "input", "orbit-picker-search");
-    this.search.type = "search"; this.search.autocomplete = "off"; this.search.spellcheck = false;
+    this.search.type = "search"; this.search.autocomplete = "off"; this.search.spellcheck = false; this.search.dataset.field = "search";
     this.search.placeholder = this.options.placeholder || t("Search…");
     this.search.setAttribute("aria-label", this.options.placeholder || t("Search…"));
     if (this.options.note) node(contentEl, "p", "orbit-picker-note", this.options.note);
@@ -11771,10 +12640,8 @@ class ListPicker extends Modal {
       this.count = node(footer, "span", "orbit-picker-count");
       this.count.setAttribute("aria-live", "polite");
       node(footer, "span", "orbit-ui-spacer");
-      const cancel = node(footer, "button", "orbit-ui-btn mod-quiet", t("Cancel")); cancel.type = "button";
-      cancel.addEventListener("click", () => this.close());
-      this.applyButton = node(footer, "button", "orbit-ui-btn mod-primary", this.options.applyLabel || t("Apply")); this.applyButton.type = "button";
-      this.applyButton.addEventListener("click", () => this.apply());
+      kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
+      this.applyButton = kit.button(footer, { label: this.options.applyLabel || t("Apply"), variant: "primary", onClick: () => this.apply() });
     }
     this.search.addEventListener("input", () => this.render());
     this.search.addEventListener("keydown", event => {
@@ -11920,25 +12787,24 @@ function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply
 
 // ---- Chips -------------------------------------------------------------------------------------------------------
 
+// A value's chip: the kit's valueChip (ui-kit.js; its value is a button only when the chip opens something, × only when
+// it can be removed), with the pickers' focus keys, which bring the focus back after a redraw, and `title` as a tooltip
+// (the value stays the chip's name).
+function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusKey, removable = true }) {
+  const chip = kit.valueChip(parent, { icon: glyph, value: label, onOpen: onOpen || undefined, onRemove: removable ? onRemove : undefined });
+  chip.classList.add("orbit-picker-chip");
+  const body = chip.querySelector(".orbit-ui-filter-chip-open"), remove = chip.querySelector(".orbit-ui-filter-chip-remove");
+  if (title) body.title = title;
+  if (focusKey) { body.dataset.focusKey = `${focusKey}-open`; if (remove) remove.dataset.focusKey = `${focusKey}-remove`; }
+  return chip;
+}
 function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
   ensureStyles(parent.ownerDocument);
   const list = node(parent, "div", `orbit-picker-chips${className ? ` ${className}` : ""}`);
   for (const item of items) {
-    const chip = node(list, "span", "orbit-picker-chip");
+    const chip = valueChip(list, { label: item.label, icon: item.icon, title: item.title, focusKey: item.focusKey, onOpen: item.onOpen ? () => item.onOpen(item.id) : null,
+      removable: !disabled && Boolean(onRemove), onRemove: () => onRemove(item.id) });
     if (item.tone) chip.dataset.tone = item.tone;
-    const body = item.onOpen ? node(chip, "button", "orbit-picker-chip-open") : node(chip, "span", "orbit-picker-chip-open");
-    if (item.onOpen) { body.type = "button"; body.addEventListener("click", () => item.onOpen(item.id)); }
-    if (item.icon) icon(body, item.icon);
-    node(body, "span", "orbit-picker-chip-label", item.label);
-    if (item.title) body.title = item.title;
-    if (item.focusKey) body.dataset.focusKey = `${item.focusKey}-open`;
-    if (!disabled && onRemove) {
-      const remove = node(chip, "button", "orbit-picker-chip-remove"); remove.type = "button";
-      icon(remove, "x", "orbit-picker-glyph");
-      remove.setAttribute("aria-label", t("Remove {name}", { name: item.label }));
-      if (item.focusKey) remove.dataset.focusKey = `${item.focusKey}-remove`;
-      remove.addEventListener("click", event => { event.stopPropagation(); onRemove(item.id); });
-    }
   }
   if (!items.length && empty) node(list, "span", "orbit-picker-empty-inline", empty);
   return list;
@@ -12021,13 +12887,10 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   const render = () => {
     chips.replaceChildren();
     for (const item of values) {
-      const chip = node(chips, "span", "orbit-picker-chip is-token");
-      node(chip, "span", "orbit-picker-chip-label", item);
-      if (!el.disabled) {
-        const remove = node(chip, "button", "orbit-picker-chip-remove"); remove.type = "button"; remove.tabIndex = -1;
-        icon(remove, "x"); remove.setAttribute("aria-label", t("Remove {name}", { name: item }));
-        remove.addEventListener("click", () => { values = values.filter(entry => entry !== item); render(); commit(); input.focus(); });
-      }
+      const chip = valueChip(chips, { label: item, removable: !el.disabled, onRemove: () => { values = values.filter(entry => entry !== item); render(); commit(); input.focus(); } });
+      chip.classList.add("is-token");
+      const remove = chip.querySelector(".orbit-ui-filter-chip-remove");
+      if (remove) remove.tabIndex = -1;
     }
     input.placeholder = values.length ? "" : placeholder;
   };
@@ -12078,8 +12941,8 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.placeholder = placeholder;
   input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false");
   if (label) input.setAttribute("aria-label", label);
-  const clear = node(el, "button", "orbit-ui-icon-btn mod-small orbit-picker-combo-clear"); clear.type = "button";
-  icon(clear, "x"); clear.setAttribute("aria-label", t("Clear"));
+  const clear = kit.iconButton(el, { icon: "x", label: t("Clear"), size: "small" });
+  clear.classList.add("orbit-picker-combo-clear");
   const list = new Suggestions(input, { label, onPick: item => choose(item.value) });
   input.setAttribute("aria-controls", list.id);
   const show = () => { input.value = current ? format(current) : ""; clear.hidden = !current || el.disabled; };
@@ -12211,17 +13074,9 @@ const CSS = `
 .orbit-picker-count { color: var(--text-muted); font-size: 12px; }
 .orbit-picker-error:empty { display: none; }
 .orbit-picker-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
-.orbit-picker-chip { display: inline-flex; align-items: center; max-width: 100%; height: 26px; border: 1px solid var(--background-modifier-border); border-radius: 999px; background: var(--background-primary); font-size: 13px; }
-.orbit-picker-chip.is-token { height: 22px; border-color: transparent; background: var(--background-modifier-hover); font-size: 12px; }
-.orbit-picker-chip-open { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 10px; color: var(--text-normal); }
-.orbit-picker-chip.is-token .orbit-picker-chip-open, .orbit-picker-chip.is-token > .orbit-picker-chip-label { padding: 0 4px 0 8px; }
-body button.orbit-picker-chip-open { margin: 0; border: 0; border-radius: 999px; background: transparent; box-shadow: none; font: inherit; cursor: pointer; }
-body button.orbit-picker-chip-open:hover { color: var(--text-accent); }
-.orbit-picker-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body button.orbit-picker-chip-remove { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 20px; margin: 0 3px 0 -4px; padding: 0; border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer; }
-body button.orbit-picker-chip-remove:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-body button.orbit-picker-chip-remove:focus-visible, body button.orbit-picker-chip-open:focus-visible { outline: none; box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45); }
-.orbit-picker-chip-remove svg { width: 12px; height: 12px; }
+/* Value chips are the kit's value chips (kit.valueChip). In a field a long value may use the field's width; the kit
+   caps filter chips at 280 px for toolbars. */
+.orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }
 .orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }
 .orbit-picker-add { align-self: flex-start; }
 .orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }
@@ -12589,6 +13444,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.titleInput.setAttribute("aria-label", t("Question"));
     this.titleInput.placeholder = t("What needs to be decided?");
     this.titleInput.hidden = true;
+    this.titleInput.dataset.field = "title";
     this.titleInput.addEventListener("input", () => this.renderEditEffects());
     const chips = element(hero, "div", undefined, "orbit-decisions-chips");
     this.statusEl = chip(chips, "", "gray", "orbit-decisions-status");
@@ -12717,6 +13573,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
         this.updateOwnerDraftLabel();
       },
       onSubmit: () => { if (!this.contextSave.disabled) this.contextSave.click(); }, onEscape: () => this.editContext(false) });
+    this.rationaleInput.el.dataset.field = "context";
     const actions = element(this.contextEditor, "div", undefined, "orbit-decisions-actions");
     this.ownerDraftLabel = element(actions, "span", "", "orbit-decisions-draft-status");
     element(actions, "span", undefined, "orbit-ui-spacer");
@@ -13070,12 +13927,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const app = this.plugin.app;
     element(this.reviewBody, "h3", t("Reviewed page"), "orbit-ui-modal-section-title");
     const row = element(this.reviewBody, "div", undefined, "orbit-decisions-review-row");
-    const page = element(row, "button", undefined, "orbit-decisions-review-page");
-    page.type = "button";
-    if (typeof setIcon === "function") setIcon(element(page, "span", undefined, "orbit-decisions-glyph"), "file-text");
-    element(page, "span", review.title, "orbit-decisions-review-title");
+    // The page's name is a kit link that opens it; its path is the tooltip.
+    const page = kitButton(row, "", () => this.plugin.guard(async () => { await this.plugin.openPage(review.path); this.closeDialog?.(); }, this.reviewStatus), { icon: "file-text", mods: ["link"] });
+    setLabel(page, review.title);
+    page.classList.add("orbit-decisions-review-page");
     page.title = review.path;
-    page.addEventListener("click", () => this.plugin.guard(async () => { await this.plugin.openPage(review.path); this.closeDialog?.(); }, this.reviewStatus));
     stateChip(row, review.state); roundChip(row, review.round);
     element(row, "span", undefined, "orbit-ui-spacer");
     const steps = this.reviewWritable ? review.next.filter(to => !Object.values(VERDICT_STEPS).includes(to)) : [];
@@ -13109,6 +13965,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       }
       const pick = (key, build) => {
         const control = element(this.factCells[key].cell, "select", undefined, "dropdown orbit-decisions-prop-select");
+        control.dataset.field = key;
         control.setAttribute("aria-label", t({ priority: "Priority", taskId: "Linked task", permission: "Permission" }[key]));
         build(control);
         control.addEventListener("change", () => this.plugin.guard(() => this.saveOwnerField(key, control.value), this.ownerStatus));
@@ -13117,6 +13974,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.priorityInput = pick("priority", control => { for (const value of PRIORITY_ORDER) option(control, value, t(PRIORITY_LABELS[value])); });
       // The linked task uses the shared task picker (search, status), not a select of every task.
       this.taskInput = element(this.factCells.taskId.cell, "div", undefined, "orbit-decisions-task-picker");
+      this.taskInput.dataset.field = "taskId";
       this.permissionInput = pick("permission", control => { for (const [value, label] of Object.entries(PERMISSION_LABELS)) option(control, value, t(label)); });
     }
     // An archived decision shows plain values, even to its owner.
@@ -13273,11 +14131,12 @@ const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const { manages } = __orbitUse("orbit-decisions/src/admin.js");
 const { pickTasks, pickDecision, pickNotes, taskItem, statusChip } = __orbitUse("orbit-collab-core/pickers.js");
 const { MAX_LINKS, outgoingLinks, applyLinkChanges, linkPatch } = __orbitUse("orbit-decisions/src/editing.js");
-const { element, kitButton, chip, iconButton, report, sentence } = __orbitUse("orbit-decisions/src/ui.js");
+const { element, kitButton, setLabel, chip, iconButton, report, sentence } = __orbitUse("orbit-decisions/src/ui.js");
 const { hasConflicts, revision, teamOf, EDITING_OFF, LINK_LABELS, REVERSE_LABELS, LINK_TONES, PICK_TITLES, safeList, plainLabel } = __orbitUse("orbit-decisions/src/vote-view.js");
 const { queued, provider, followPage, followedLinks, boardProvider, freshIdentity } = __orbitUse("orbit-decisions/src/providers.js");
 const { checkTask } = __orbitUse("orbit-decisions/src/tasks.js");
 const { decisionChip } = __orbitUse("orbit-decisions/src/card.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 
 class DecisionLinks {
   // A decision that newer ones supersede says so first, with a link to the newer one.
@@ -13291,9 +14150,9 @@ class DecisionLinks {
     if (!first) return;
     if (typeof setIcon === "function") setIcon(element(this.supersededEl, "span", undefined, "orbit-decisions-glyph"), "replace");
     const text = element(this.supersededEl, "div", undefined, "orbit-decisions-superseded-text");
-    const link = element(text, "button", plainLabel(first.values?.title || t("Untitled decision"), 80), "orbit-decisions-inline-link");
-    link.type = "button";
-    link.addEventListener("click", () => this.plugin.guard(() => this.openOtherDecision(first.id), this.ownerStatus));
+    // The newer decision's title is the kit's link inside a sentence (kit.inlineLink), which wraps with the sentence.
+    const link = kit.inlineLink(text, { label: plainLabel(first.values?.title || t("Untitled decision"), 80), onClick: () => this.plugin.guard(() => this.openOtherDecision(first.id), this.ownerStatus) });
+    link.classList.add("orbit-decisions-inline-link");
     sentence(text, by.length > 1 ? "Superseded by {title} and {count} more" : "Superseded by {title}", "title", link, { count: by.length - 1 });
   }
 
@@ -13352,8 +14211,9 @@ class DecisionLinks {
       const line = element(list, "div", undefined, "orbit-decisions-link-row");
       line.dataset.kind = row.kind;
       chip(line, t(row.label), row.tone, "orbit-decisions-link-kind");
-      const title = element(line, row.open ? "button" : "span", row.title, `orbit-decisions-link-title${row.missing ? " is-missing" : ""}`);
-      if (row.open) { title.type = "button"; title.addEventListener("click", () => this.plugin.guard(row.open, this.linksStatus)); }
+      // The title takes the row's free width; a target that can be opened is a kit link inside it.
+      const title = element(line, "span", row.open ? undefined : row.title, `orbit-decisions-link-title${row.missing ? " is-missing" : ""}`);
+      if (row.open) setLabel(kitButton(title, "", () => this.plugin.guard(row.open, this.linksStatus), { mods: ["link"] }), row.title);
       if (row.meta) element(line, "span", row.meta, "orbit-decisions-link-meta");
       if (row.status) chip(line, row.status.text, row.status.tone, "orbit-decisions-link-status");
       if (editable && !row.incoming) iconButton(line, "x", t("Remove {name}", { name: row.title }),
@@ -13519,6 +14379,8 @@ class DecisionCardChild extends MarkdownRenderChild {
     const footer = element(this.root, "div", undefined, "orbit-decisions-card-footer");
     this.voteButton = kitButton(footer, "Vote", () => this.open({ ballot: true }), { icon: "vote", mods: ["primary", "small"] });
     this.detailsButton = kitButton(footer, "Open details", () => this.open(), { icon: "panel-right-open", mods: ["quiet", "small"] });
+    // Stable hooks for tests and the guide's screenshots, independent of the visible text.
+    this.voteButton.dataset.action = "vote"; this.detailsButton.dataset.action = "details";
     this.missingEl = element(this.containerEl, "p", "", "orbit-decisions-missing");
     this.missingEl.hidden = true;
     // The thread and composer open inline, directly under the card.
@@ -13755,6 +14617,8 @@ class DecisionEdit {
     renderVoters();
     editing.other = checkbox(form, "Allow Other with a written answer", values.allowOther !== false);
     editing.other.addEventListener("change", () => this.renderEditEffects());
+    // Stable hooks for tests and the guide's screenshots: data-field names each field of the edit.
+    for (const [name, control] of [["options", editing.list], ["mode", editing.mode], ["deadline", editing.deadline], ["time", editing.time], ["quorum", editing.quorum], ["voters", people], ["other", editing.other]]) control.dataset.field = name;
     // What saving does to the ballots already cast, kept current while editing.
     editing.effects = element(form, "div", undefined, "orbit-decisions-edit-effects");
     editing.effects.setAttribute("role", "status");
@@ -13984,6 +14848,7 @@ module.exports = DecisionEdit;
 const { Platform, Scope, setIcon } = require("obsidian");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const { dateField } = __orbitUse("orbit-collab-core/date-picker.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { optionLines, checkVote } = __orbitUse("orbit-decisions/src/lists.js");
 
 function node(parent, tag, className = "", text) {
@@ -14035,13 +14900,12 @@ class QuickVote {
     this.count = node(root, "div", "orbit-decisions-quick-count");
     const footer = node(root, "div", "orbit-decisions-quick-footer");
     this.deadline = dateField(footer, { value: localDate(this.initial.closesAt), placeholder: t("No deadline"), label: t("Deadline"), className: "mod-quiet orbit-decisions-quick-deadline" });
-    this.moreButton = node(footer, "button", "orbit-ui-btn mod-quiet mod-small orbit-decisions-quick-more", t("More settings…"));
-    this.moreButton.type = "button";
+    this.moreButton = kit.button(footer, { label: t("More settings…"), variant: "quiet", size: "small" });
+    this.moreButton.classList.add("orbit-decisions-quick-more");
     node(footer, "span", "orbit-ui-spacer");
-    const keys = node(footer, "span", "orbit-decisions-quick-keys", Platform?.isMacOS ? "⌘↩" : "Ctrl+↩");
-    keys.setAttribute("aria-hidden", "true");
-    this.startButton = node(footer, "button", "orbit-ui-btn mod-primary mod-small", t("Start voting"));
-    this.startButton.type = "button";
+    // The shortcut is the kit's hint inside the primary button.
+    this.startButton = kit.button(footer, { label: t("Start voting"), variant: "primary", size: "small", kbd: Platform?.isMacOS ? "⌘↩" : "Ctrl+↩" });
+    this.startButton.querySelector(".orbit-ui-kbd")?.setAttribute("aria-hidden", "true");
     this.feedback = node(root, "p", "orbit-decisions-feedback");
     this.feedback.setAttribute("role", "status"); this.feedback.hidden = true;
     this.moreButton.addEventListener("click", () => this.more());
@@ -14187,6 +15051,7 @@ module.exports = { QuickVote, openQuickVote, endOfDay, localDate };
 // typed date (year, month and day). Only dates from 2000-01-01 to 2100-12-31 commit.
 const { Platform, Scope, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 
 const MIN = "2000-01-01", MAX = "2100-12-31", DAY = 86400000;
 const pad = number => String(number).padStart(2, "0");
@@ -14291,12 +15156,6 @@ function create(doc, tag, className = "", text) {
   return node;
 }
 const append = (parent, tag, className, text) => parent.appendChild(create(parent.ownerDocument, tag, className, text));
-function iconButton(parent, icon, label, action) {
-  const control = append(parent, "button", "orbit-ui-icon-btn mod-small");
-  control.type = "button"; setIcon?.(control, icon); control.setAttribute("aria-label", label);
-  control.addEventListener("click", action);
-  return control;
-}
 
 let current = null; // At most one picker is open at a time.
 let fieldSerial = 0;
@@ -14322,9 +15181,9 @@ class DatePicker {
     this.quick.setAttribute("role", "group"); this.quick.setAttribute("aria-label", t("Quick choices"));
     this.renderQuick();
     const calendar = append(body, "div", "orbit-ui-date-picker-calendar"), head = append(calendar, "div", "orbit-ui-date-picker-month");
-    this.prev = iconButton(head, "chevron-left", t("Previous month"), () => this.shift(-1));
+    this.prev = kit.iconButton(head, { icon: "chevron-left", label: t("Previous month"), size: "small", onClick: () => this.shift(-1) });
     this.title = append(head, "div", "orbit-ui-date-picker-month-title");
-    this.next = iconButton(head, "chevron-right", t("Next month"), () => this.shift(1));
+    this.next = kit.iconButton(head, { icon: "chevron-right", label: t("Next month"), size: "small", onClick: () => this.shift(1) });
     this.grid = append(calendar, "div", "orbit-ui-date-picker-grid");
     this.grid.setAttribute("role", "grid");
     this.renderMonth();
@@ -14373,29 +15232,22 @@ class DatePicker {
     this.root.style.top = `${Math.round(top)}px`;
   }
 
+  // Quick choices are the kit's popover rows (ui-kit.js): the label, the date as the hint and a check mark on the date
+  // that is set; Clear follows in a section of its own.
   renderQuick() {
     this.quick.replaceChildren();
-    const base = today(), weekend = weekday(base) > 4;
+    const base = today(), weekend = weekday(base) > 4, section = kit.popSection(this.quick);
     const choices = [["Today", base], ["Tomorrow", addDays(base, 1)],
       // On a weekend this week's Friday has passed, so the choice offers next Friday instead.
       weekend ? ["Next Friday", addDays(base, 11 - weekday(base))] : ["This Friday", addDays(base, 4 - weekday(base))],
       ["Next Monday", addDays(base, 7 - weekday(base))], ["In one week", addDays(base, 7)], ["In two weeks", addDays(base, 14)]];
     for (const [label, date] of choices) {
-      const value = iso(date), option = append(this.quick, "button", "orbit-ui-date-picker-option");
-      option.type = "button";
-      append(option, "span", "orbit-ui-date-picker-option-label", t(label));
-      append(option, "span", "orbit-ui-date-picker-option-date", formatDate(value, { relative: false }));
-      option.classList.toggle("is-selected", value === this.value);
+      const value = iso(date);
+      const option = kit.popRow(section, { label: t(label), hint: formatDate(value, { relative: false }), checked: value === this.value, onClick: () => this.pick(value) });
       if (value === this.value) option.setAttribute("aria-current", "true");
-      option.addEventListener("click", () => this.pick(value));
     }
     if (!this.value) return;
-    append(this.quick, "div", "orbit-ui-date-picker-divider");
-    const clear = append(this.quick, "button", "orbit-ui-date-picker-option mod-clear");
-    clear.type = "button";
-    setIcon?.(append(clear, "span", "orbit-ui-date-picker-option-icon"), "x");
-    append(clear, "span", "orbit-ui-date-picker-option-label", t("Clear"));
-    clear.addEventListener("click", () => { this.close({ focus: true }); this.onClear?.(); });
+    kit.popRow(kit.popSection(this.quick), { label: t("Clear"), icon: "x", onClick: () => { this.close({ focus: true }); this.onClear?.(); } });
   }
 
   // Six Monday-first weeks, so the popover keeps its height; one roving tab stop on the active day.
@@ -14572,13 +15424,12 @@ module.exports = { openDatePicker, dateField, formatDate, parseDate };
 
 // The decision dialog's owner steps: start, end and reopen voting, the tie-break, context and properties, archive,
 // delete and Resolve conflicts. Methods of DecisionRenderChild (shell.js).
-const { setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const { manages } = __orbitUse("orbit-decisions/src/admin.js");
 const { dateField } = __orbitUse("orbit-collab-core/date-picker.js");
 const { endPlan, tieBreakerOf, tiebreakReady, REPAIRABLE, repairable, repairView, repairPlan, GRACE_MS } = __orbitUse("orbit-decisions/src/results.js");
 const { localDate } = __orbitUse("orbit-decisions/src/quick.js");
-const { element, button, kitButton, setLabel, uniqueId, report, personName, clearMarkdown, renderMarkdown } = __orbitUse("orbit-decisions/src/ui.js");
+const { element, button, kitButton, setLabel, setButtonIcon, uniqueId, report, personName, clearMarkdown, renderMarkdown } = __orbitUse("orbit-decisions/src/ui.js");
 const { END_REASONS, endRefusal } = __orbitUse("orbit-decisions/src/errors.js");
 const { hasConflicts, revision, teamOf, EDITING_OFF, REPAIR_LABELS, deadlineIso, localTime, dateLabel, voteState, optionLabel, plainLabel, cascadeCounts, armedText } = __orbitUse("orbit-decisions/src/vote-view.js");
 const { queued, provider, withMovedLinks, freshIdentity } = __orbitUse("orbit-decisions/src/providers.js");
@@ -14643,10 +15494,7 @@ class DecisionOwner {
     this.deleteButton.disabled = !this.canManageUngated;
     this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || this.choosing || Boolean(this.archivedDerived);
     setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
-    const glyph = this.archiveButton.querySelector(".orbit-decisions-glyph");
-    if (glyph && glyph.dataset.icon !== (this.archived ? "archive-restore" : "archive") && typeof setIcon === "function") {
-      glyph.replaceChildren(); setIcon(glyph, this.archived ? "archive-restore" : "archive"); glyph.dataset.icon = this.archived ? "archive-restore" : "archive";
-    }
+    setButtonIcon(this.archiveButton, this.archived ? "archive-restore" : "archive");
     this.archiveButton.disabled = !this.canArchive || unavailable;
     // After its deadline an open vote is reopened by moving the deadline, which needs decision format 2; a closed one by
     // opening it again (under format 1 its ballots then stay closed when the deadline passed).
@@ -15157,7 +16005,9 @@ class DecisionBallot {
     this.optionElements = new Map();
     const options = [...values.options, ...(values.allowOther ? [{ id: "other", label: t("Other") }] : [])];
     for (const item of options) {
+      // An option card (radio or checkbox) lays out the option's own content: its mark, label, voters, count and bar.
       const control = button(grid, "", () => this.choose(item.id, values), "orbit-decisions-option");
+      control.dataset.option = item.id;
       control.setAttribute("role", single ? "radio" : "checkbox");
       element(control, "span", undefined, "orbit-decisions-option-mark");
       const label = element(control, "div", undefined, "orbit-decisions-option-label");
@@ -15188,6 +16038,7 @@ class DecisionBallot {
         this.updateDirtyLabel();
       },
       onSubmit: () => { if (!this.saveButton.disabled) this.saveButton.click(); }, onEscape: () => this.closeDialog?.() }), "Shared with your ballot.");
+    this.otherInput.el.dataset.field = "other";
     this.ballotActions = element(this.otherField, "div", undefined, "orbit-decisions-actions");
     this.saveButton = kitButton(this.ballotActions, "Save answer", () => this.plugin.guard(() => this.saveBallot(false), this.ballotStatus), { mods: ["primary", "small"] });
     this.dirtyLabel = element(this.ballotActions, "span", "", "orbit-decisions-draft-status");
@@ -15489,7 +16340,7 @@ module.exports = DecisionBallot;
 
 // The dialogs around a decision: Browse decisions, Apply the outcome to the task, New decision and the reference to
 // copy after a vote whose block could not be inserted.
-const { Modal, Component, Notice, setIcon } = require("obsidian");
+const { Modal, Component, Notice } = require("obsidian");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
 const { newId, validLogin } = __orbitUse("orbit-collab-core/core.js");
@@ -15497,7 +16348,7 @@ const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing }
 const { dateField } = __orbitUse("orbit-collab-core/date-picker.js");
 const { outcomeRationale } = __orbitUse("orbit-decisions/src/results.js");
 const { localDate } = __orbitUse("orbit-decisions/src/quick.js");
-const { element, kitButton, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, iconButton, feedbackLine, report, person, clearMarkdown, renderMarkdown } = __orbitUse("orbit-decisions/src/ui.js");
+const { element, kitButton, setLabel, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, iconButton, feedbackLine, report, person, clearMarkdown, renderMarkdown } = __orbitUse("orbit-decisions/src/ui.js");
 const { errorMessage } = __orbitUse("orbit-decisions/src/errors.js");
 const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS, priorityOf, hasConflicts, teamOf, checkQuorum, deadlineIso, localTime, dateLabel, voteState, stateLabel, stateNote, olderDecisions, effective } = __orbitUse("orbit-decisions/src/vote-view.js");
 const { queued, provider, freshIdentity } = __orbitUse("orbit-decisions/src/providers.js");
@@ -15533,7 +16384,7 @@ class OpenDecisionModal extends Modal {
     const advanced = advancedSection(this.contentEl, "Open by reference");
     advanced.open = Boolean(this.initial);
     const input = field(advanced, "Decision ID or reference", "Paste a UUID, the JSON reference, or a complete orbit-decision fence.", "textarea");
-    input.rows = 3;
+    input.rows = 3; input.dataset.field = "reference";
     input.value = this.initial;
     kitButton(advanced, "Open decision", () => this.plugin.guard(() => {
       const id = referenceId(input.value);
@@ -15606,12 +16457,13 @@ class OpenDecisionModal extends Modal {
     }
   }
 
-  // One quiet full-width row loads the packed decisions for this session; the list re-renders from the change event.
+  // One quiet full-width row loads the packed decisions for this session (the kit's spinner while it loads); the list
+  // re-renders from the change event.
   olderRow(count, api) {
-    const row = element(this.listEl, "button", undefined, "orbit-ui-btn mod-quiet orbit-decisions-older");
-    row.type = "button";
-    if (typeof setIcon === "function") setIcon(element(row, "span", undefined, "orbit-decisions-glyph"), this.loadingOlder ? "loader" : "history");
-    element(row, "span", t(this.loadingOlder ? "Loading…" : "Show {count} older decisions", { count }), "orbit-decisions-button-label");
+    const row = kitButton(this.listEl, "", null, { icon: "history", mods: ["quiet"] });
+    setLabel(row, t(this.loadingOlder ? "Loading…" : "Show {count} older decisions", { count }));
+    row.classList.add("orbit-decisions-older");
+    row.classList.toggle("is-loading", Boolean(this.loadingOlder));
     row.setAttribute("aria-busy", String(Boolean(this.loadingOlder)));
     if (this.loadingOlder) row.setAttribute("aria-disabled", "true");
     row.addEventListener("click", () => {
@@ -15699,7 +16551,7 @@ class ApplyOutcomeModal extends Modal {
     element(section, "p", task.values.title, "orbit-decisions-apply-task");
     const status = field(section, "New status", undefined, "select");
     for (const value of Object.keys(STATUS_LABELS)) option(status, value, t(STATUS_LABELS[value]));
-    status.value = task.values.status;
+    status.value = task.values.status; status.dataset.field = "status";
     const change = element(section, "p", "", "orbit-decisions-change");
     element(section, "p", t("Voting and quorum never move work automatically. The change and its history are shared with the team."), "orbit-ui-field-help");
     const feedback = feedbackLine(this.contentEl);
@@ -15755,6 +16607,7 @@ class CreateDecisionModal extends Modal {
     this.titleInput.setAttribute("aria-label", t("Question"));
     this.titleInput.placeholder = t("What needs to be decided?");
     this.titleInput.value = defaults.title || "";
+    this.titleInput.dataset.field = "title";
     // Enter moves on to the options instead of creating a decision with the default ones.
     this.titleInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.isComposing && !(event.metaKey || event.ctrlKey)) { event.preventDefault(); this.rows[0]?.focus(); }
@@ -15782,6 +16635,8 @@ class CreateDecisionModal extends Modal {
     this.deadlineTime.setAttribute("aria-label", t("Time"));
     this.deadlineTime.disabled = !this.deadlineInput.value;
     element(deadline, "span", t("Optional. Reopening never extends it."), "orbit-ui-field-help");
+    // Stable hooks for tests and the guide's screenshots: data-field names each field of the dialog.
+    for (const [name, control] of [["mode", this.modeInput], ["deadline", this.deadlineInput], ["time", this.deadlineTime]]) control.dataset.field = name;
     this.priorityInput = field(grid, "Priority", undefined, "select");
     for (const priority of PRIORITY_ORDER) option(this.priorityInput, priority, t(PRIORITY_LABELS[priority]));
     this.priorityInput.value = defaults.priority || "none";
@@ -15816,19 +16671,22 @@ class CreateDecisionModal extends Modal {
     renderParticipants();
     this.otherInput = checkbox(advanced, "Allow Other with a written answer", defaults.allowOther !== false);
     this.otherInput.addEventListener("change", () => { this.markOptions(); summarize(); });
+    for (const [name, control] of [["priority", this.priorityInput], ["quorum", this.quorumInput], ["task", taskBox], ["permission", this.permissionInput], ["voters", people], ["other", this.otherInput]]) control.dataset.field = name;
     // Context in Live Preview; Mod+Enter starts voting like the rest of the dialog.
     this.editorOwner = new Component(); this.editorOwner.load();
     this.rationaleInput = fieldBlock(advanced, "Context", wrap => liveField(this.app, this.editorOwner, wrap, { value: defaults.context || "", className: "orbit-decisions-create-context",
       sourcePath: () => this.source?.path || "", placeholder: t("Why this decision, and what each option means"), onChange: summarize, onSubmit: () => this.submit(true), onEscape: () => this.close() }),
       "Optional. Background that helps people vote; Markdown is supported.");
+    this.rationaleInput.el.dataset.field = "context";
     // Decision format 2 lets the owner change them later; before it they are fixed.
     element(advanced, "p", t(teamOf(provider(this.app)).decisionFormat >= 2 ? "You can change the question, options and voting rules later; voters are then asked to check their vote."
       : "The question, options and voting rules cannot change after creation."), "orbit-ui-field-help");
     this.feedback = feedbackLine(form);
+    // The suite's footer order: the alternative on the left; Cancel, then the primary action on the right.
     const footer = element(form, "footer", undefined, "orbit-ui-modal-footer");
+    this.createButton = kitButton(footer, "Save as draft", () => this.submit(false));
     element(footer, "span", undefined, "orbit-ui-spacer");
     kitButton(footer, "Cancel", () => this.close(), { mods: ["quiet"] });
-    this.createButton = kitButton(footer, "Save as draft", () => this.submit(false));
     this.openButton = kitButton(footer, "Start voting", null, { mods: ["primary"] });
     this.openButton.type = "submit";
     form.addEventListener("submit", (event) => { event.preventDefault(); this.submit(true); });
@@ -15863,6 +16721,7 @@ class CreateDecisionModal extends Modal {
     element(head, "span", undefined, "orbit-ui-spacer");
     const presets = element(head, "div", undefined, "orbit-decisions-presets");
     this.optionList = element(section, "div", undefined, "orbit-decisions-option-rows");
+    this.optionList.dataset.field = "options";
     this.addOptionButton = kitButton(section, "Add option", () => { this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small", "flush"] });
     this.rows = [];
     this.presetInput = { value: "yesno" };
@@ -16015,11 +16874,13 @@ class CreateDecisionModal extends Modal {
     const block = field(advanced, "Created decision reference", "Only the reference belongs in Markdown. The immutable definition is already in the journal.", "textarea");
     block.rows = 4;
     block.readOnly = true;
+    block.dataset.field = "reference";
     block.value = decisionBlock(id);
+    // The suite's footer order: the alternative on the left; Close, then the primary action on the right.
     const footer = element(this.contentEl, "footer", undefined, "orbit-ui-modal-footer");
+    kitButton(footer, "Open decision", () => this.plugin.guard(() => { this.close(); this.plugin.openDecision(id); }, feedback));
     element(footer, "span", undefined, "orbit-ui-spacer");
     kitButton(footer, "Close", () => this.close(), { mods: ["quiet"] });
-    kitButton(footer, "Open decision", () => this.plugin.guard(() => { this.close(); this.plugin.openDecision(id); }, feedback));
     const copy = kitButton(footer, "Copy block", () => this.plugin.guard(async () => {
       try { await this.plugin.copy(decisionBlock(id)); } catch (failure) { advanced.open = true; throw failure; }
       report(feedback, t("Copied decision reference."));
@@ -16688,34 +17549,36 @@ module.exports = { normalize, lineStarts, lineAt, blocks, widenLines, excerptLin
 
 // The two-step delete button on its own, so that Orbit Decisions can use it without bundling the comment service that
 // discussion.js brings along. discussion.js re-exports it for older callers.
-const { setIcon } = require("obsidian");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { button } = __orbitUse("orbit-collab-core/ui-kit.js");
 
 // An armed button waits ARM_MS for the second click.
 const ARM_MS = 4000;
 
-// Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click within
-// ARM_MS deletes. Blur, Escape or the timeout disarms it. Icon-only, so aria-label names it (Obsidian shows it as the
-// tooltip).
+// Two-step delete in the kit's danger variants: at rest a quiet red trash icon, named by aria-label (Obsidian shows it as
+// the tooltip); the first click arms it, a red fill whose label says what goes with it, and a second click within ARM_MS
+// deletes. Blur, Escape or the timeout disarms it. `is-armed` marks the armed state for hosts.
 function deleteButton(parent, armedLabel, onConfirm) {
-  const doc = parent.ownerDocument;
-  const el = doc.createElement("button");
-  el.className = "orbit-ui-icon-btn mod-small orbit-discussion-action mod-delete";
-  el.type = "button"; el.setAttribute("aria-label", t("Delete")); setIcon(el, "trash-2");
-  parent.appendChild(el);
-  const text = doc.createElement("span");
-  text.className = "orbit-discussion-armed"; text.hidden = true;
-  el.appendChild(text);
-  let timer = null;
+  const el = button(parent, { icon: "trash-2", variant: "quiet danger", tooltip: t("Delete") });
+  el.dataset.action = "delete";
+  let timer = null, text = null;
+  const look = armed => {
+    el.classList.toggle("is-armed", armed);
+    el.classList.toggle("mod-primary", armed);
+    el.classList.toggle("mod-quiet", !armed);
+    el.classList.toggle("mod-icon", !armed);
+  };
   const disarm = () => {
     if (timer === null) return;
     clearTimeout(timer); timer = null;
-    el.classList.remove("is-armed"); text.hidden = true; el.setAttribute("aria-label", t("Delete"));
+    look(false); text?.remove(); text = null; el.setAttribute("aria-label", t("Delete"));
   };
   el.addEventListener("click", event => {
     event.stopPropagation?.();
     if (timer !== null) { disarm(); onConfirm(); return; }
-    el.classList.add("is-armed"); text.hidden = false; text.textContent = armedLabel; el.setAttribute("aria-label", armedLabel);
+    look(true);
+    text = el.ownerDocument.createElement("span"); text.className = "orbit-ui-btn-label"; text.textContent = armedLabel;
+    el.appendChild(text); el.setAttribute("aria-label", armedLabel);
     timer = setTimeout(disarm, ARM_MS);
   });
   el.addEventListener("blur", disarm);

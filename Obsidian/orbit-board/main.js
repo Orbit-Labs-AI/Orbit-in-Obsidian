@@ -27,7 +27,8 @@ const __orbitModules = {
 "orbit-board/src/plugin.js": (module, exports) => {
 "use strict";
 
-const { Plugin, ItemView, Notice, TFile, Component, setIcon } = require("obsidian");
+const { Plugin, ItemView, Notice, TFile, Component } = require("obsidian");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { registerBoardBase } = __orbitUse("orbit-collab-core/bases-view.js");
 const { mentions } = __orbitUse("orbit-collab-core/markdown.js");
 const permissions = __orbitUse("orbit-collab-core/permissions.js");
@@ -36,15 +37,13 @@ const { t, configureI18n, language } = __orbitUse("orbit-collab-core/i18n.js");
 const { createLogger } = __orbitUse("orbit-collab-core/diagnostics.js");
 const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
 const { PAGE, nextCount, sentinel } = __orbitUse("orbit-collab-core/windowed-list.js");
-const { STATUSES, PRIORITIES, safeNotePath, validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { PRIORITIES, safeNotePath, validLogin } = __orbitUse("orbit-collab-core/core.js");
 // Some of these names are used only by the test suffixes appended to this file; keep them in scope.
 const {
-  VIEW_TYPE, PERMISSION_LABELS, FILTER_FIELDS, element, button, asyncButton, iconButton, input, options, select, property, titleCase,
-  conflicted, same, copy, display, taskTitle, friendly, fieldLabel, fieldValue, recordEntries, hierarchy, emptyFilters, memberEntries, assigneesOf,
-  hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING, commentsApi, retireComments, openMenu, followPath, followTasks,
-  SECONDARY_STATUSES, MENTION_KINDS, relations, memberIndex,
+  VIEW_TYPE, PERMISSION_LABELS, element, select, property, titleCase, conflicted, same, taskTitle, friendly, fieldLabel, fieldValue,
+  recordEntries, hierarchy, emptyFilters, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING,
+  commentsApi, retireComments, followPath, followTasks, MENTION_KINDS, relations, memberIndex,
 } = __orbitUse("orbit-board/src/ui.js");
-const { SaveViewModal, ScopeModal } = __orbitUse("orbit-board/src/modals.js");
 const { TaskEditorModal, TaskDetailModal, openConvertTask } = __orbitUse("orbit-board/src/task-modals.js");
 const { tasksPanel } = __orbitUse("orbit-board/src/tasks-panel.js");
 const { mentionsPanel, mentionText } = __orbitUse("orbit-board/src/mentions-panel.js");
@@ -52,70 +51,31 @@ const { decisionsPanel, DecisionSummaryModal, decisionState, decisionRelated, de
 const { postsPanel, withoutDeletedPages, postRelated } = __orbitUse("orbit-board/src/posts-panel.js");
 const { reviewsPanel, INVOLVED } = __orbitUse("orbit-board/src/reviews-panel.js");
 const { whiteboardPanel } = __orbitUse("orbit-board/src/whiteboard-panel.js");
+const { viewOptions, TABS, teamPrefsFrom } = __orbitUse("orbit-board/src/view-options.js");
 const { reviewState } = __orbitUse("orbit-collab-core/review-state.js");
-const { formatFrequency, pickTasks, taskItem } = __orbitUse("orbit-collab-core/pickers.js");
-const { place, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
+const { pickTasks, taskItem } = __orbitUse("orbit-collab-core/pickers.js");
+const { followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
 // Deleted pages (0.1.0): content tied to a deleted page leaves the active tabs while the page stays deleted.
 const { boundDecision, documentArchived, documentLifecycle } = __orbitUse("orbit-collab-core/notifications.js");
 
-const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
 // Every tab starts on "Related to me": the symbolic @me, resolved to Identity's actor at each render, so an actor that
 // arrives late or changes applies at once (orbit-identity:changed re-renders) and no tab is left on All.
 const DEFAULT_MEMBER = "@me";
 const defaultFilters = () => ({ ...emptyFilters(), assignee: DEFAULT_MEMBER });
-// One sort key per tab, kept per device. Panels read view.sortFor(tab); saved shared views carry only rank|priority|due.
-const SORTS = {
-  // "created" (0.1.0) is first, so it is the default; builds before 0.1.0 read it as an unknown key and use their first, rank.
-  tasks: [["created", "Newest first"], ["rank", "Manual order"], ["priority", "Priority"], ["due", "Due date"], ["updated", "Recently updated"], ["title", "Title"]],
-  // The stored key stays `activity`: groups and entries by the newest mention notification (Notify), else activity.
-  mentions: [["activity", "Latest mention"], ["title", "Title"]],
-  reviews: [["updated", "Latest change"], ["title", "Title"]],
-  decisions: [["priority", "Priority"], ["deadline", "Deadline"], ["updated", "Recently updated"]],
-  posts: [["activity", "Latest activity"]],
-};
-const SHARED_SORTS = ["rank", "priority", "due"];
-// The data each tab draws (Board's redraw key): a change elsewhere updates the tab counts but not the list.
+// The data each tab draws (Board's redraw key): a change elsewhere updates the tab counts but not the list. Folder rules
+// (`access`) decide which rows the member may edit in place.
 const TAB_DATA = {
-  tasks: ["provider", "workspace", "journal", "moves", "lifecycle", "identity", "layout", "boardLayout"],
+  tasks: ["provider", "workspace", "journal", "moves", "lifecycle", "identity", "layout", "boardLayout", "access"],
   mentions: ["provider", "workspace", "journal", "moves", "lifecycle", "identity", "layout"],
   reviews: ["provider", "reviews", "comments", "identity", "layout"],
   decisions: ["provider", "journal", "lifecycle", "reviews", "identity", "layout"],
   posts: ["provider", "comments", "journal", "workspace", "moves", "lifecycle", "identity", "layout"],
 };
-// Typing in the search box redraws once the typing pauses, never per keystroke or during an IME composition.
-const SEARCH_DELAY = 150;
-const FILTER_LABELS = { assignee: "Member", status: "Status", priority: "Priority", label: "Label", project: "Project", cycle: "Cycle" };
 let viewSerial = 0;
 // Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
 function teamSettings(app, id) {
   try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.(id); return value && typeof value === "object" ? value : null; }
   catch { return null; }
-}
-
-// View options in plugin data, never the shared journal. Orbit Sync can share them as team settings, so none of them may
-// name a member: the member filter is not stored (every tab starts on the symbolic @me, resolved per reader), and
-// every value is a layout, sort, group or display choice that means the same for everyone. An empty layout lets the
-// leaf width choose.
-function prefsFrom(data) {
-  const value = data && typeof data === "object" ? data : {};
-  const sorts = Object.fromEntries(Object.entries(SORTS).map(([tab, entries]) => [tab, entries.some(([id]) => id === value.sorts?.[tab]) ? value.sorts[tab] : entries[0][0]]));
-  // "whiteboard" (0.1.0-dev.5) is unknown to older builds, which then let the leaf width choose.
-  return { layout: ["list", "board", "whiteboard"].includes(value.layout) ? value.layout : "", groupBy: value.groupBy === "assignee" ? "assignee" : "status", sorts,
-    showSecondary: value.showSecondary === true, compactMentions: value.compactMentions !== false,
-    // Mentions' "Include @all" (0.1.0-dev.5): broadcast mentions count as related; off unless chosen.
-    includeBroadcast: value.includeBroadcast === true,
-    // The Decisions tab's archived group starts collapsed.
-    archivedOpen: value.archivedOpen === true,
-    // The Discussions kind filter; the Posts panel validates the value against its own kinds.
-    postsKind: typeof value.postsKind === "string" && /^[a-z-]{1,24}$/.test(value.postsKind) ? value.postsKind : "all",
-    // The Discussions state filter (unresolved, resolved, all); unresolved first, like the former comments sidebar.
-    postsStatus: ["unresolved", "resolved", "all"].includes(value.postsStatus) ? value.postsStatus : "unresolved",
-    // The folder whose subfolders the project picker suggests (0.1.0, a team setting in data.json); "项目" by default.
-    projectRoot: projectRootOf(value.projectRoot) };
-}
-function projectRootOf(value) {
-  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
-  return path && path.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".")) ? path : "项目";
 }
 
 class OrbitBoardView extends ItemView {
@@ -124,20 +84,27 @@ class OrbitBoardView extends ItemView {
     this.plugin = plugin;
     this.app = plugin.app || this.app;
     this.plugin.drafts ||= new Map();
-    const prefs = prefsFrom(plugin.prefs);
-    // state.sortBy is the Tasks sort; the other tabs keep theirs in this.sorts.
-    this.state = { filters: defaultFilters(), groupBy: prefs.groupBy, sortBy: prefs.sorts.tasks };
-    this.sorts = { ...prefs.sorts }; this.showSecondary = prefs.showSecondary; this.compactMentions = prefs.compactMentions; this.includeBroadcast = prefs.includeBroadcast;
-    this.postsKind = prefs.postsKind; this.postsStatus = prefs.postsStatus; this.postsHere = false; this.archivedOpen = prefs.archivedOpen;
+    // Grouping and the Tasks sort are view options (view-options.js): this device's choice, else the team's default.
+    const view = this;
+    this.state = { filters: defaultFilters(),
+      get groupBy() { return view.opt("groupBy", "tasks"); }, set groupBy(value) { view.setOpt("groupBy", value, "tasks"); },
+      get sortBy() { return view.opt("sort", "tasks"); }, set sortBy(value) { view.setOpt("sort", value, "tasks"); } };
     this.selectedViewId = "";
-    this.layout = prefs.layout || "list"; this.mode = "tasks"; this.folded = new Map();
-    // A saved layout is an explicit choice; without one the leaf width picks board or list (see syncTaskLayout).
-    if (prefs.layout) this.taskLayout = { auto: false, applied: prefs.layout, wide: prefs.layout === "board" };
+    this.mode = "tasks";
+    // Session-only folds: subtasks under their parent and expanded mention blocks. Group folds are view options.
+    this.folded = new Map();
     this.discussions = new Map(); this.openedPosts = new Set();
     this.memberByTab = new Map(); this.uid = `orbit-board-${++viewSerial}`;
     // Rows drawn per list (windowed-list.js) and the end markers of the lists on screen.
     this.pages = new Map(); this.sentinels = [];
+    // In-place edits not written yet: the row shows them until the task's revision changes (tasks-panel.js).
+    this.optimistic = new Map();
   }
+
+  get layout() { return this.opt("layout", "tasks"); }
+  set layout(value) { this.setOpt("layout", value, "tasks"); }
+  get includeBroadcast() { return this.opt("broadcast", "mentions") === true; }
+  set includeBroadcast(value) { this.setOpt("broadcast", Boolean(value), "mentions"); }
 
   getViewType() { return VIEW_TYPE; }
   getDisplayText() { return t("Orbit Board"); }
@@ -147,65 +114,12 @@ class OrbitBoardView extends ItemView {
     const root = this.contentEl;
     root.replaceChildren();
     root.classList.add("orbit-board");
-    root.classList.toggle("is-compact-mentions", this.compactMentions);
-    // Row 1: list tabs with counts, search, view options and the one primary action.
-    const sectionBar = element(root, "div", "orbit-board-sectionbar");
-    const listsLabel = element(sectionBar, "span", "orbit-board-sr-only", "Workspace lists"); listsLabel.id = `${this.uid}-lists`;
-    const tabs = element(sectionBar, "nav", "orbit-board-tabs orbit-ui-segmented"); tabs.setAttribute("aria-labelledby", listsLabel.id);
-    this.tabs = new Map(); this.tabCounts = new Map();
-    for (const [id, label] of TABS) {
-      const tab = button(tabs, "", () => this.selectTab(id)); tab.id = `${this.uid}-tab-${id}`;
-      element(tab, "span", "orbit-board-tab-label", label);
-      this.tabCounts.set(id, element(tab, "span", "orbit-ui-count orbit-board-tab-count"));
-      this.tabs.set(id, tab);
-    }
-    element(sectionBar, "span", "orbit-board-spacer");
-    // Search, View options and New task wrap as one group, so a narrow leaf never strands the two buttons on a row.
-    const actions = element(sectionBar, "div", "orbit-board-actions");
-    this.search = input(actions, "search");
-    this.search.className = "orbit-board-search";
-    this.search.setAttribute("aria-label", t("Search workspace items"));
-    const searchSoon = () => { clearTimeout(this.searchTimer); this.searchTimer = setTimeout(() => this.applySearch(), SEARCH_DELAY); };
-    this.search.addEventListener("input", event => { if (!event.isComposing) searchSoon(); });
-    this.search.addEventListener("compositionend", searchSoon);
-    this.search.addEventListener("keydown", event => {
-      if (event.key !== "Escape" || !this.search.value) return;
-      event.preventDefault(); event.stopPropagation(); this.search.value = ""; this.applySearch();
-    });
-    this.viewButton = this.kitIcon(actions, "sliders-horizontal", "View options", () => this.toggleViewOptions(), "orbit-board-view-button");
-    this.viewButton.setAttribute("aria-haspopup", "dialog"); this.viewButton.setAttribute("aria-expanded", "false");
-    this.newTask = button(actions, "", () => new TaskEditorModal(this.plugin).open(), "orbit-ui-btn mod-primary orbit-board-new-task");
-    setIcon(element(this.newTask, "span", "orbit-board-glyph"), "plus");
-    element(this.newTask, "span", "orbit-board-new-task-label", "New task");
-    this.newTask.setAttribute("aria-label", t("New task"));
-    this.viewPanel = this.buildViewOptions(sectionBar);
-    // Row 2: people, the mine/related toggle, removable filter chips, progress, @ circles and the overflow menu.
-    const quickbar = element(root, "div", "orbit-board-quickbar");
-    const membersLabel = element(quickbar, "span", "orbit-board-sr-only", "Filter by member"); membersLabel.id = `${this.uid}-members`;
-    this.memberBar = element(quickbar, "div", "orbit-board-memberbar");
-    this.memberBar.setAttribute("role", "group"); this.memberBar.setAttribute("aria-labelledby", membersLabel.id);
-    this.myTasks = button(quickbar, "Related to me", () => {
-      this.state.filters.assignee = this.state.filters.assignee === "@me" ? "" : "@me";
-      this.renderData();
-    }, "orbit-board-pill orbit-board-mine");
-    // Mentions only: mentions of @all, @所有人 or @everyone count as related too (per device, off by default).
-    this.broadcastPill = button(quickbar, "Include @all", () => {
-      this.includeBroadcast = !this.includeBroadcast; this.savePrefs(); this.renderData();
-    }, "orbit-board-pill orbit-board-broadcast");
-    this.filterChips = element(quickbar, "div", "orbit-board-active-filters");
-    element(quickbar, "span", "orbit-board-spacer");
-    this.progress = element(quickbar, "div", "orbit-board-progress");
-    this.progressText = element(this.progress, "span", "orbit-board-progress-text"); this.progressText.id = `${this.uid}-progress`;
-    this.progressBar = element(this.progress, "progress");
-    this.progressBar.setAttribute("aria-labelledby", this.progressText.id);
-    this.circlesButton = this.kitIcon(quickbar, "at-sign", "Mentions as circles", () => this.setCompactMentions(!this.compactMentions), "orbit-board-circles");
-    this.moreButton = this.kitIcon(quickbar, "more-horizontal", "More actions", event => this.openBoardMenu(event), "orbit-board-more");
-    this.moreButton.setAttribute("aria-haspopup", "menu");
+    this.buildHeader(root);
     // Errors from explicit Board actions appear here instead of a corner toast; confirmations fade on their own.
     this.statusLine = element(root, "div", "orbit-board-status orbit-ui-banner");
     this.statusLine.dataset.tone = "error"; this.statusLine.setAttribute("role", "alert"); this.statusLine.hidden = true;
     this.statusText = element(this.statusLine, "span", "orbit-board-status-text");
-    this.kitIcon(this.statusLine, "x", "Dismiss", () => this.showStatus(""), "mod-small");
+    kit.iconButton(this.statusLine, { icon: "x", label: t("Dismiss"), size: "small", onClick: () => this.showStatus("") });
     // A status held by the pointer or focus fades once both have left it.
     this.statusLine.addEventListener("pointerleave", () => this.releaseStatus());
     this.statusLine.addEventListener("focusout", event => { if (!this.statusLine.contains(event.relatedTarget)) this.releaseStatus(); });
@@ -218,7 +132,7 @@ class OrbitBoardView extends ItemView {
     element(this.diagnostics, "summary", "", "Diagnostics · originals are never changed by the board");
     this.diagnosticBody = element(this.diagnostics, "pre", "orbit-board-plain");
     this.conflicts = element(root, "section", "orbit-board-conflict-list orbit-ui-banner");
-    this.conflicts.dataset.tone = "warning";
+    this.conflicts.dataset.tone = "warning"; this.conflicts.hidden = true;
     // The content region: the only part that scrolls. Panels mark it is-scroll (one list) or is-lanes (side by side).
     this.board = element(root, "div", "orbit-board-columns is-scroll");
     this.board.setAttribute("role", "region");
@@ -230,10 +144,14 @@ class OrbitBoardView extends ItemView {
     if (this.plugin.provider()) await this.plugin.run("Refresh board", async () => { await this.plugin.readyProvider(); this.plugin.notify(); }, null, this);
   }
 
+  // Typing redraws once the typing pauses (the search control's delay), never per keystroke or mid-composition.
   applySearch() {
-    clearTimeout(this.searchTimer);
     if (!this.search || this.state.filters.query === this.search.value) return;
     this.state.filters.query = this.search.value; this.renderData();
+  }
+  setSearch(text) {
+    this.state.filters.query = String(text ?? "");
+    this.searchControl?.set(this.state.filters.query);
   }
 
   // Draws `items` into `parent` a page at a time (windowed-list.js): 30 rows, then 30 more whenever the end of the list
@@ -262,208 +180,16 @@ class OrbitBoardView extends ItemView {
   }
 
   // The next notify redraws everything (a Comments instance came or left, so every thread must mount again).
-  invalidate() { this.headerKey = this.bodyKey = null; }
+  invalidate() { this.headerKey = this.bodyKey = this.frame = null; }
 
-  // A quiet kit icon button; its label is the tooltip and the accessible name.
-  kitIcon(parent, icon, label, onClick, className = "") {
-    const control = button(parent, "", onClick, `orbit-ui-icon-btn${className ? ` ${className}` : ""}`);
-    setIcon(control, icon); control.title = t(label); control.setAttribute("aria-label", t(label));
-    return control;
-  }
-
-  // "显示": one panel of view options. Every choice applies at once and is kept per device.
-  buildViewOptions(parent) {
-    const panel = element(parent, "div", "orbit-board-popover");
-    panel.id = `${this.uid}-view-options`; panel.hidden = true;
-    // Named by its button: Obsidian shows aria-label as a hover tooltip, which the whole panel must not have.
-    this.viewButton.id = `${this.uid}-view-button`;
-    panel.setAttribute("role", "dialog"); panel.setAttribute("aria-labelledby", this.viewButton.id);
-    this.viewButton.setAttribute("aria-controls", panel.id);
-    const section = title => {
-      const node = element(panel, "section", "orbit-board-popover-section");
-      if (title) element(node, "h4", "orbit-board-popover-title", title);
-      return node;
-    };
-    const row = (parentNode, label) => {
-      const line = element(parentNode, "div", "orbit-board-option");
-      element(line, "span", "orbit-board-option-label", label);
-      return line;
-    };
-    const segmented = (line, entries, choose) => {
-      const group = element(line, "div", "orbit-ui-segmented");
-      return new Map(entries.map(([id, label]) => [id, button(group, label, () => choose(id))]));
-    };
-    const toggle = (parentNode, label, change) => {
-      const line = element(parentNode, "label", "orbit-board-option is-toggle");
-      element(line, "span", "orbit-board-option-label", label);
-      const box = input(line, "checkbox", false);
-      box.addEventListener("change", () => change(box.checked));
-      return box;
-    };
-    const display = section("");
-    this.layoutRow = row(display, "Layout");
-    this.layoutButtons = segmented(this.layoutRow, [["list", "List"], ["board", "Board"], ["whiteboard", "Whiteboard"]], id => this.setLayout(id));
-    setIcon(element(this.layoutButtons.get("whiteboard"), "span", "orbit-board-glyph"), "waypoints");
-    this.groupRow = row(display, "Group by");
-    this.groupButtons = segmented(this.groupRow, [["status", "Status"], ["assignee", "Assignee"]], id => this.setGroup(id));
-    const sortRow = row(display, "Sort");
-    this.sort = element(sortRow, "select", "dropdown orbit-board-sort");
-    this.sort.setAttribute("aria-label", t("Sort"));
-    this.sort.addEventListener("change", () => this.setSort(this.mode, this.sort.value));
-    this.sort.addEventListener("blur", () => this.staleControls());
-    this.secondaryInput = toggle(display, "Show backlog and canceled", value => { this.showSecondary = value; this.savePrefs(); this.renderData(); });
-    this.secondaryRow = this.secondaryInput.parentNode;
-    this.circlesInput = toggle(display, "Mentions as circles", value => this.setCompactMentions(value));
-    // On a member device under a team view: adjustments last for this session only (Board does not save them).
-    this.teamHint = element(display, "p", "orbit-board-help orbit-board-team-hint", "Team view · changes this session are not saved");
-    this.renderTeamHint();
-    const filterSection = section("Filter");
-    const filterGrid = element(filterSection, "div", "orbit-board-filters");
-    this.filters = {};
-    for (const field of FILTER_FIELDS.filter((key) => key !== "query")) {
-      const control = select(property(filterGrid, FILTER_LABELS[field] || titleCase(field)), [["", "All"]], "");
-      control.classList.add("dropdown");
-      control.addEventListener("change", () => { this.state.filters[field] = control.value; this.renderData(); });
-      // A list that a refresh left as it was while the control had focus catches up when focus leaves.
-      control.addEventListener("blur", () => this.staleControls());
-      this.filters[field] = control;
-    }
-    const viewSection = section("Shared view");
-    this.saved = select(viewSection, [["", "Unsaved view"]], "");
-    this.saved.classList.add("dropdown", "orbit-board-saved-view");
-    this.saved.setAttribute("aria-label", t("Shared view"));
-    this.saved.addEventListener("change", () => this.applySavedView(this.saved.value));
-    this.saved.addEventListener("blur", () => this.staleControls());
-    const actions = element(viewSection, "div", "orbit-board-popover-actions");
-    this.saveView = button(actions, "Save view…", () => this.openSaveView(), "orbit-ui-btn mod-small");
-    button(actions, "Reset filters", () => this.resetFilters(), "orbit-ui-btn mod-small mod-quiet");
-    this.viewState = element(viewSection, "p", "orbit-board-help");
-    panel.addEventListener("keydown", event => {
-      if (event.key !== "Escape") return;
-      event.preventDefault(); event.stopPropagation(); this.toggleViewOptions(false, true);
-    });
-    this.registerDomEvent(this.contentEl.ownerDocument, "pointerdown", event => {
-      if (!panel.hidden && !panel.contains(event.target) && !this.viewButton.contains(event.target)) this.toggleViewOptions(false);
-    });
-    return panel;
-  }
-
-  toggleViewOptions(open = this.viewPanel.hidden, restoreFocus = false) {
-    this.viewPanel.hidden = !open;
-    this.viewButton.setAttribute("aria-expanded", String(open));
-    this.viewButton.classList.toggle("is-active", open);
-    if (open) this.viewPanel.querySelector("button, select, input")?.focus({ preventScroll: true });
-    else if (restoreFocus) this.viewButton.focus();
-  }
-
-  sortFor(tab) {
-    return tab === "tasks" ? this.state.sortBy : this.sorts?.[tab] || SORTS[tab]?.[0]?.[0] || "";
-  }
-
-  setSort(tab, key) {
-    if (!SORTS[tab]?.some(([id]) => id === key)) return;
-    if (tab === "tasks") this.state.sortBy = key; else this.sorts[tab] = key;
-    this.savePrefs(); this.renderData();
-  }
-
-  setLayout(layout) {
-    this.layout = layout;
-    this.taskLayout = { auto: false, applied: layout, wide: layout === "board" };
-    this.savePrefs(); this.renderData();
-  }
-
-  setGroup(groupBy) {
-    this.state.groupBy = groupBy;
-    this.savePrefs(); this.renderData();
-  }
-
-  // CSS only: inside .is-compact-mentions every rendered @mention pill draws as an identity circle.
-  setCompactMentions(value) {
-    this.compactMentions = Boolean(value);
-    this.contentEl.classList.toggle("is-compact-mentions", this.compactMentions);
-    this.circlesButton?.setAttribute("aria-pressed", String(this.compactMentions));
-    if (this.circlesInput) this.circlesInput.checked = this.compactMentions;
-    this.savePrefs();
-  }
-
-  renderTeamHint() { if (this.teamHint) this.teamHint.hidden = !this.plugin.teamLocked?.(); }
-
-  // New view options from outside (team settings that Orbit Sync wrote): applied in place, without saving them back.
-  applyPrefs(prefs) {
-    this.state.groupBy = prefs.groupBy; this.state.sortBy = prefs.sorts.tasks; this.sorts = { ...prefs.sorts };
-    this.showSecondary = prefs.showSecondary; this.postsKind = prefs.postsKind; this.postsStatus = prefs.postsStatus; this.archivedOpen = prefs.archivedOpen;
-    this.includeBroadcast = prefs.includeBroadcast;
-    if (prefs.layout) { this.layout = prefs.layout; this.taskLayout = { auto: false, applied: prefs.layout, wide: prefs.layout === "board" }; }
-    else if (this.taskLayout && !this.taskLayout.auto) this.taskLayout = { auto: true, applied: this.layout, wide: this.layout === "board" };
-    this.compactMentions = prefs.compactMentions;
-    this.contentEl?.classList?.toggle("is-compact-mentions", this.compactMentions);
-    this.circlesButton?.setAttribute("aria-pressed", String(this.compactMentions));
-    if (this.circlesInput) this.circlesInput.checked = this.compactMentions;
-    if (this.secondaryInput) this.secondaryInput.checked = this.showSecondary;
-    this.renderData?.();
-  }
-
-  savePrefs() {
-    this.plugin.savePrefs?.({ layout: this.taskLayout && !this.taskLayout.auto ? this.layout : "", groupBy: this.state.groupBy,
-      sorts: { ...this.sorts, tasks: this.state.sortBy }, showSecondary: this.showSecondary, compactMentions: this.compactMentions, includeBroadcast: this.includeBroadcast === true,
-      postsKind: this.postsKind, postsStatus: this.postsStatus,
-      archivedOpen: this.archivedOpen === true, projectRoot: this.plugin.prefs?.projectRoot });
-  }
-
-  applySavedView(id) {
-    this.selectedViewId = id;
-    const record = this.plugin.snapshot().views.find((view) => view.id === id);
-    if (record && !conflicted(record)) {
-      this.state.filters = { ...emptyFilters(), ...record.values.filters };
-      this.state.groupBy = record.values.groupBy;
-      this.state.sortBy = record.values.sortBy;
-      this.search.value = this.state.filters.query;
-      this.savePrefs();
-    }
-    this.renderData();
-  }
-
-  // Shared views store only rank|priority|due; a device-only sort saves as Manual order.
-  openSaveView() {
-    const view = this, state = { ...copy(this.state), sortBy: SHARED_SORTS.includes(this.state.sortBy) ? this.state.sortBy : "rank" };
-    new SaveViewModal(this.plugin, { state, get selectedViewId() { return view.selectedViewId; }, set selectedViewId(id) { view.selectedViewId = id; } }).open();
-  }
-
-  // Back to the default view: "Related to me" and no other filter.
-  resetFilters() {
-    this.state.filters = defaultFilters(); this.memberByTab.set(this.mode, DEFAULT_MEMBER);
-    this.selectedViewId = "";
-    this.search.value = "";
-    this.renderData();
-  }
-
-  clearFilter(field) {
-    this.state.filters[field] = "";
-    this.renderData();
-    (this.filterChips.querySelector("button") || this.viewButton).focus();
-  }
-
-  openBoardMenu(event) {
-    const snapshot = this.plugin.snapshot(), exportable = ["tasks", "mentions"].includes(this.mode);
-    openMenu(this.plugin, [
-      { title: "Refresh", icon: "refresh-cw", action: async () => { const api = await this.plugin.readyProvider(); await api.workspace?.scan(); this.renderData(); } },
-      { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText(place("tasksBase"), "", false); } },
-      { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
-      { title: "Scan scope…", icon: "folder-search", action: () => new ScopeModal(this.plugin).open() },
-      "separator",
-      ...snapshot.views.map(view => ({ title: "Apply shared view", label: friendly(view.values.name) || t("Unnamed view"), icon: "bookmark",
-        checked: view.id === this.selectedViewId, disabled: conflicted(view), action: () => this.applySavedView(view.id) })),
-      { title: "Save current view…", icon: "bookmark-plus", disabled: !snapshot.canWrite, action: () => this.openSaveView() },
-    ], event, this.moreButton, this);
-  }
-
-  async exportCanvas() {
+  exportCanvas() {
     if (!["tasks", "mentions"].includes(this.mode)) throw new Error("Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.");
     const ids = this.visibleTasks(this.plugin.snapshot()).map(record => record.id);
-    const api = await this.plugin.readyProvider(true);
-    const result = await api.workspace.exportCanvas(ids, { title: t(this.mode === "mentions" ? "Orbit mentions & requests" : "Orbit tasks") });
-    const file = this.app.vault.getAbstractFileByPath(result.path);
-    if (file) await this.app.workspace.getLeaf("tab").openFile(file);
+    return this.plugin.readyProvider(true).then(async api => {
+      const result = await api.workspace.exportCanvas(ids, { title: t(this.mode === "mentions" ? "Orbit mentions & requests" : "Orbit tasks") });
+      const file = this.app.vault.getAbstractFileByPath(result.path);
+      if (file) await this.app.workspace.getLeaf("tab").openFile(file);
+    });
   }
 
   // Background refreshes never raise toasts; a render failure stays visible in the status line. Without `force` only
@@ -480,7 +206,7 @@ class OrbitBoardView extends ItemView {
   }
 
   // tone: error (stays until dismissed or replaced), info or success (fade after a few seconds). action { label, run }
-  // adds one quiet button after the text (label shown as given; run's errors go to this line); such a status stays about
+  // adds one button after the text (label shown as given; run's errors go to this line); such a status stays about
   // 8 s, and longer while the pointer or keyboard focus is on the line.
   showStatus(message, tone = "error", action = null) {
     if (!this.statusLine) return;
@@ -488,8 +214,7 @@ class OrbitBoardView extends ItemView {
     this.statusText.textContent = message || "";
     this.statusAction?.remove(); this.statusAction = null; this.statusHeld = "";
     if (message && action?.label && typeof action.run === "function") {
-      const control = button(this.statusLine, "", () => { void this.plugin.run(action.label, () => action.run(), null, this); }, "orbit-board-status-action");
-      control.textContent = String(action.label);
+      const control = kit.button(this.statusLine, { label: String(action.label), variant: "soft", size: "small", onClick: () => { void this.plugin.run(action.label, () => action.run(), null, this); } });
       this.statusText.after(control); this.statusAction = control;
     }
     this.statusLine.hidden = !message;
@@ -514,22 +239,28 @@ class OrbitBoardView extends ItemView {
     if (message && this.statusText.textContent === message) this.fadeStatus(message, 1500);
   }
 
-  // Each tab keeps its own member filter; the active one lives in state.filters.assignee for every panel.
+  // Each tab keeps its own member filter; the active one lives in state.filters.assignee for every panel. `reset` (a
+  // personal board link) also clears the search and, for this visit only, the tab's filters: this device's own come
+  // back when the member leaves the tab.
   selectTab(mode, member, reset = false) {
     if (!TABS.some(([id]) => id === mode)) return;
-    if (mode !== this.mode) this.memberByTab.set(this.mode, this.state.filters.assignee);
+    if (mode !== this.mode) { this.memberByTab.set(this.mode, this.state.filters.assignee); this.endVisit(this.mode); }
     this.mode = mode;
-    if (reset) { this.state.filters = defaultFilters(); if (this.search) this.search.value = ""; }
+    if (reset) {
+      this.state.filters = defaultFilters(); this.setSearch("");
+      if (Object.keys(this.filtersOf(mode)).length) this.setVisit(mode, { filters: {} });
+    }
     this.state.filters.assignee = member ?? (this.memberByTab.has(mode) ? this.memberByTab.get(mode) : DEFAULT_MEMBER);
     this.memberByTab.set(mode, this.state.filters.assignee);
     this.renderData();
   }
 
   onClose() {
-    clearTimeout(this.statusTimer); clearTimeout(this.searchTimer); clearTimeout(this.decisionTimer);
+    clearTimeout(this.statusTimer); clearTimeout(this.decisionTimer);
     // Whiteboard moves not saved yet are written when the view closes.
     if (this.wb?.pending.size) void this.wbSave();
     this.dropSentinels();
+    this.taskList?.dispose(); this.taskList = null;
     this.unsubscribe?.();
     this.disposeDiscussions();
     if (this.cardsOwner) this.removeChild(this.cardsOwner);
@@ -544,7 +275,7 @@ class OrbitBoardView extends ItemView {
 
   discussion(parent, record, topicKind, slot = "", actions) {
     parent.dataset.orbitTopicId = record.id; parent.dataset.orbitTopicKind = topicKind;
-    // Orbit Comments renders the thread. Without it cards and rows have no comment control; an unused entry is disposed.
+    // Orbit Comments renders the thread. Without it rows have no comment control; an unused entry is disposed.
     const comments = commentsApi(this.app || this.plugin.app);
     if (!comments) return;
     const key = `${topicKind}:${record.id}:${slot}`, sourcePath = record.source?.path || record.values.note || "";
@@ -565,29 +296,34 @@ class OrbitBoardView extends ItemView {
     entry.used = true;
   }
 
-  // Tasks or mentions as listed for a member filter (default: the active one). Hidden lifecycle states stay out of Tasks.
-  visibleTasks(snapshot, mode = this.mode, member = this.state.filters.assignee) {
-    const mentionMode = mode === "mentions", query = this.state.filters.query.trim().toLocaleLowerCase();
-    // Mentions search their complete source block and document/heading context, not only the first line. Task-only
-    // filters (status, label, project, cycle) never apply to them, even when set on the Tasks tab.
-    const filters = { ...this.state.filters, assignee: member, ...(mentionMode ? { status: "", label: "", project: "", cycle: "" } : {}), ...(mentionMode && query ? { query: "" } : {}) };
-    const state = { ...this.state, filters }, hideSecondary = mode === "tasks" && !this.showSecondary;
+  // Tasks or mentions as listed for a member filter (default: the active one). The filters are the tab's (view options);
+  // `display` false ignores Show done and Show canceled (the progress counts every task the filters keep).
+  visibleTasks(snapshot, mode = this.mode, member = this.state.filters.assignee, { display = true } = {}) {
+    const mentionMode = mode === "mentions", query = this.state.filters.query.trim().toLocaleLowerCase(), own = this.filtersOf(mode);
+    // Mentions search their complete source block and document/heading context, not only the first line; only the
+    // priority filter applies to them.
+    const filters = mentionMode ? { assignee: member, priority: own.priority || [], query: "" }
+      : { assignee: member, status: own.status || [], priority: own.priority || [], label: own.labels || [], project: own.project || [], assignees: own.assignees || [],
+        due: own.due || [], cycle: this.state.filters.cycle || "", query: this.state.filters.query };
+    const statuses = filters.status || [], tasksMode = mode === "tasks" && display;
+    const hidden = new Set([...(tasksMode && !this.opt("showDone", "tasks") && !statuses.includes("done") ? ["done"] : []),
+      ...(tasksMode && !this.opt("showCanceled", "tasks") && !statuses.includes("canceled") ? ["canceled"] : [])]);
     // A converted or linked mention lives in Tasks: Mentions neither lists nor counts it, under any member filter.
     const context = { ...relations(snapshot), broadcast: this.includeBroadcast === true };
     return snapshot.tasks.filter(task => (mentionMode ? MENTION_KINDS.includes(task.nativeKind) && !context.converted.has(task.id) : !MENTION_KINDS.includes(task.nativeKind))
-      && matches(task, state, snapshot.actor, context) && (!mentionMode || !query || mentionText(task).includes(query))
-      && (!hideSecondary || !SECONDARY_STATUSES.includes(task.values.status) || this.state.filters.status === task.values.status))
+      && matches(task, { filters }, snapshot.actor, context) && (!mentionMode || !query || mentionText(task).includes(query))
+      && (task.values.archived || !hidden.has(task.values.status)))
       .sort(this.taskOrder(mode));
   }
 
-  // Mentions keep document order inside their groups; Tasks follow the Tasks sort.
+  // Mentions keep document order inside their groups; Tasks follow the Tasks sort and its direction.
   taskOrder(mode) {
     if (mode !== "tasks") return compareTasks("rank");
     const times = new Map(), updatedAt = record => {
       if (!times.has(record.id)) times.set(record.id, this.updatedAt(record));
       return times.get(record.id);
     };
-    return compareTasks(this.state.sortBy, updatedAt);
+    return compareTasks(this.state.sortBy, updatedAt, this.direction());
   }
 
   // The task's own `updatedAt` (member task notes, from 0.1.0); else the latest journal change or, for a task scanned
@@ -610,12 +346,12 @@ class OrbitBoardView extends ItemView {
   // the opener switches to All when that filter would hide the item.
   targetMember(tab) { return this.tabMember(tab) === "" ? "" : DEFAULT_MEMBER; }
 
-  // Tab counts, each for its tab's member filter and the search, by the rules its list uses: open tasks, listed
-  // mentions, reviews waiting for the reader, drafts and running votes (and, under "Related to me", votes that wait for
-  // the reader) and discussion topics. Computed again only when the data or those inputs changed.
+  // Tab counts, each for its tab's member filter, filters and the search, by the rules its list uses: open tasks,
+  // listed mentions, reviews waiting for the reader, drafts and running votes (and, under "Related to me", votes that
+  // wait for the reader) and discussion topics. Computed again only when the data or those inputs changed.
   renderCounts(snapshot, revisions) {
     const query = this.state.filters.query.trim().toLocaleLowerCase();
-    const key = JSON.stringify([revisions, this.state.filters, TABS.map(([tab]) => this.tabMember(tab)), this.showSecondary, this.includeBroadcast, snapshot.actor, snapshot.available]);
+    const key = JSON.stringify([revisions, this.state.filters, TABS.map(([tab]) => this.tabMember(tab)), this.device().tabs, this.plugin.teamPrefs, snapshot.actor, snapshot.available]);
     if (key === this.countsKey) return;
     this.countsKey = key;
     const counts = {
@@ -634,10 +370,10 @@ class OrbitBoardView extends ItemView {
       },
       posts: () => this.postTopics(snapshot, this.tabMember("posts"), this.state.filters.query).filter(topic => topic.comments?.some(comment => !comment.values.deleted)).length,
     };
-    for (const [tab, node] of this.tabCounts) {
+    for (const [tab] of TABS) {
       let count = 0;
       try { count = snapshot.available ? counts[tab]() : 0; } catch { count = 0; }
-      node.textContent = count ? String(count) : ""; node.hidden = !count;
+      this.tabsControl.setCount(tab, count ? String(count) : "");
     }
   }
 
@@ -654,11 +390,12 @@ class OrbitBoardView extends ItemView {
     return this.decisionCache;
   }
 
-  // The Decisions member filter and search: "Related to me" by relevance.md's decision rule, a member avatar by the
-  // decision's people (owner, eligible voters, editors). Comments are not a relation.
+  // The Decisions member filter, priority filter and search: "Related to me" by relevance.md's decision rule, a member
+  // avatar by the decision's people (owner, eligible voters, editors). Comments are not a relation.
   decisionMatches(record, snapshot, context, member = this.state.filters.assignee, query = this.state.filters.query.trim().toLocaleLowerCase()) {
     if (member === "@me" ? !decisionRelated(record, snapshot.actor, { ...context, state: context.states.get(record.id) }) : !this.memberMatches(record, "decision", snapshot, [], member)) return false;
-    if (this.state.filters.priority && record.values.priority !== this.state.filters.priority) return false;
+    const priorities = this.filtersOf("decisions").priority || [];
+    if (priorities.length && !priorities.includes(record.values.priority || "none")) return false;
     return !query || [record.values.title, ...(record.values.options || []).map(option => option.label)].some(text => String(text || "").toLocaleLowerCase().includes(query));
   }
 
@@ -684,42 +421,37 @@ class OrbitBoardView extends ItemView {
     return this.mentionCache.get(text);
   }
 
-  // Active filters other than the member avatars, each removable in place.
-  renderFilterChips(hiddenFilter) {
-    this.filterChips.replaceChildren();
-    const entries = [];
-    if (this.state.filters.assignee === "@unassigned") entries.push(["assignee", t("Member"), t("Unassigned")]);
-    if (this.state.filters.assignee === INVOLVED) entries.push(["assignee", t("Member"), t("All I am involved in")]);
-    for (const field of ["status", "priority", "label", "project", "cycle"]) {
-      const value = this.state.filters[field];
-      if (!value || hiddenFilter(field)) continue;
-      entries.push([field, t(FILTER_LABELS[field]), ["status", "priority"].includes(field) ? t(titleCase(value)) : field === "cycle" ? formatFrequency(value) : friendly(value)]);
+  // Conflicted tasks: one line naming them, outside the lists and counts.
+  renderConflictList(snapshot) {
+    const conflicts = snapshot.tasks.filter(conflicted), key = JSON.stringify(conflicts.map(task => [task.id, task.values?.title]));
+    if (key === this.conflictsKey) return;
+    this.conflictsKey = key;
+    this.conflicts.replaceChildren();
+    this.conflicts.hidden = conflicts.length === 0;
+    if (!conflicts.length) return;
+    const text = element(this.conflicts, "div", "orbit-board-conflict-text");
+    element(text, "strong", "", "Needs resolution");
+    element(text, "span", "orbit-board-help", "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.");
+    const list = element(this.conflicts, "div", "orbit-board-conflict-actions");
+    for (const task of conflicts) {
+      const control = kit.button(list, { label: taskTitle(task), size: "small", onClick: () => { void this.plugin.run(taskTitle(task), () => this.plugin.openTask(task.id), control, this); } });
     }
-    for (const [field, name, value] of entries) {
-      const chip = element(this.filterChips, "span", "orbit-ui-chip orbit-board-active-filter"); chip.dataset.tone = "accent";
-      element(chip, "span", "orbit-board-active-filter-text").textContent = value ? t("{field}: {value}", { field: name, value }) : name;
-      const remove = button(chip, "", () => this.clearFilter(field), "orbit-board-chip-remove");
-      setIcon(remove, "x"); remove.title = t("Remove filter: {field}", { field: name }); remove.setAttribute("aria-label", remove.title);
-    }
-    this.filterChips.hidden = !entries.length;
   }
 
   // What the view shows, apart from the data: a redraw is needed when this or the data's revisions change.
   viewKey(snapshot) {
-    return [this.mode, this.state, this.selectedViewId, this.sorts, this.layout, this.showSecondary, this.includeBroadcast, this.postsKind, this.postsStatus,
-      this.postsHere ? this.plugin.lastNote || "" : "", snapshot.actor, snapshot.canWrite, snapshot.available, language()];
+    return [this.mode, this.state, this.selectedViewId, this.device().tabs[this.mode], this.visitOf(this.mode), this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
+      this.mode === "posts" && this.filtersOf("posts").here?.length ? this.plugin.lastNote || "" : "", [...this.optimistic], snapshot.actor, snapshot.canWrite, snapshot.available, language()];
   }
 
-  // A select a refresh skipped (it had focus) catches up when focus leaves it.
-  staleControls() {
-    if (!this.controlsStale) return;
-    this.controlsStale = false; this.headerKey = null;
-    this.renderData(false);
+  // What a full redraw depends on; within one frame a Tasks list or table updates its rows in place.
+  frameKey(snapshot) {
+    return JSON.stringify([this.mode, this.layout, this.state.groupBy, this.opt("fields", "tasks"), this.opt("density"), snapshot.canWrite, snapshot.actor, snapshot.available, language()]);
   }
 
-  // Draws the view. `force` (every explicit change of the view) draws everything; a background refresh (force false)
-  // draws the header only when the data or the view changed, and the list only when the data its tab shows changed
-  // (TAB_DATA), so scans, syncs and actions that change nothing shown cost nothing.
+  // Draws the view. `force` (every explicit change of the view) draws everything that changed; a background refresh
+  // (force false) draws the header only when the data or the view changed, and the list only when the data its tab
+  // shows changed (TAB_DATA), so scans, syncs and actions that change nothing shown cost nothing.
   renderData(force = true) {
     // A host without revisions (no Board plugin around the view) redraws on every refresh.
     const snapshot = this.plugin.snapshot(), revisions = typeof this.plugin.revisions === "function" ? this.plugin.revisions() : null, view = this.viewKey(snapshot);
@@ -738,94 +470,11 @@ class OrbitBoardView extends ItemView {
     for (const entry of this.discussions.values()) entry.cleanup.refresh?.();
   }
 
-  renderHeader(snapshot, tasks, revisions) {
-    this.renderTeamHint();
-    const mode = this.mode, tasksMode = mode === "tasks";
-    this.search.placeholder = t(mode === "decisions" ? "Search decisions…" : mode === "mentions" ? "Search mentions…" : mode === "posts" ? "Search discussions…"
-      : mode === "reviews" ? "Search reviews…" : "Search tasks…");
-    for (const [id, tab] of this.tabs) tab.setAttribute("aria-current", String(mode === id));
-    this.renderCounts(snapshot, revisions);
-    this.board.setAttribute("aria-labelledby", this.tabs.get(mode)?.id || "");
-    const memberFocus = this.memberBar.contains(this.contentEl.ownerDocument.activeElement) ? this.contentEl.ownerDocument.activeElement.dataset.member : null;
-    this.memberBar.replaceChildren();
-    const all = button(this.memberBar, "All", () => { this.state.filters.assignee = ""; this.renderData(); }, "orbit-board-pill");
-    all.dataset.member = "@all";
-    all.classList.toggle("is-selected", !this.state.filters.assignee);
-    all.setAttribute("aria-pressed", String(!this.state.filters.assignee));
-    if (memberFocus === "@all") all.focus({ preventScroll: true });
-    for (const [id] of memberEntries(snapshot)) {
-      const avatar = this.plugin.provider()?.renderPerson?.(this.memberBar, id, { onClick: () => { this.state.filters.assignee = this.state.filters.assignee === id ? "" : id; this.renderData(); } });
-      if (avatar) {
-        avatar.dataset.member = id;
-        avatar.classList.toggle("is-selected", this.state.filters.assignee === id);
-        avatar.setAttribute("aria-pressed", String(this.state.filters.assignee === id));
-        if (memberFocus === id) avatar.focus({ preventScroll: true });
-      }
-    }
-    const workload = tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind) && !SECONDARY_STATUSES.includes(task.values.status));
-    const done = workload.filter(task => task.values.status === "done").length;
-    this.progressBar.max = workload.length || 1; this.progressBar.value = done;
-    this.progressText.textContent = t("{done} / {count} complete", { done, count: workload.length });
-    this.progress.hidden = !tasksMode || !workload.length;
-    this.newTask.hidden = !tasksMode;
-    this.newTask.disabled = !snapshot.canWrite;
-    this.saveView.disabled = !snapshot.canWrite;
-    this.myTasks.textContent = t("Related to me");
-    this.myTasks.setAttribute("aria-pressed", String(this.state.filters.assignee === "@me"));
-    // Include @all matters only where a member filter narrows the Mentions tab.
-    this.broadcastPill.hidden = mode !== "mentions" || !this.state.filters.assignee || this.state.filters.assignee === "@unassigned";
-    this.broadcastPill.setAttribute("aria-pressed", String(this.includeBroadcast === true));
-    this.broadcastPill.classList.toggle("is-selected", this.includeBroadcast === true);
-    this.circlesButton.setAttribute("aria-pressed", String(this.compactMentions));
-    // View options follow the active tab: layout, grouping and lifecycle lanes exist only for Tasks.
-    this.layoutRow.hidden = this.groupRow.hidden = this.secondaryRow.hidden = !tasksMode;
-    for (const [id, control] of this.groupButtons) control.setAttribute("aria-pressed", String(this.state.groupBy === id));
-    const active = this.contentEl.ownerDocument.activeElement;
-    if ([this.sort, this.saved, ...Object.values(this.filters)].includes(active)) this.controlsStale = true;
-    options(this.sort, SORTS[mode], this.sortFor(mode), true);
-    this.sort.disabled = SORTS[mode].length < 2;
-    this.secondaryInput.checked = this.showSecondary; this.circlesInput.checked = this.compactMentions;
-    const hiddenFilter = field => field !== "assignee" && (["posts", "reviews"].includes(mode) || ["decisions", "mentions"].includes(mode) && field !== "priority");
-    for (const [field, control] of Object.entries(this.filters)) control.parentNode.hidden = hiddenFilter(field);
-    this.renderFilterChips(hiddenFilter);
-    this.banner.hidden = snapshot.canWrite;
-    this.banner.textContent = t(snapshot.reason);
-    const quarantined = snapshot.quarantined || [];
-    this.quarantineLine.hidden = !quarantined.length;
-    this.quarantineLine.textContent = quarantined.length ? t("These notes cannot be read and are skipped until they are fixed: {names}", {
-      names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "、") }) : "";
-    if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
-    this.diagnostics.hidden = snapshot.errors.length === 0;
-    this.diagnosticBody.textContent = friendly(display(snapshot.errors));
-    const filterOptions = {
-      assignee: [["", "All members"], ["@me", "Me"], ...(mode === "reviews" ? [[INVOLVED, "All I am involved in"]] : []), ["@unassigned", "Unassigned"], ...memberEntries(snapshot)],
-      status: [["", "All statuses"], ...STATUSES.map((id) => [id, titleCase(id)]), ["archived", "Archived"]],
-      priority: [["", "All priorities"], ...PRIORITIES.map((id) => [id, titleCase(id)])],
-    };
-    for (const field of ["label", "project", "cycle"]) {
-      const values = [...new Set(snapshot.tasks.filter((task) => !conflicted(task)).flatMap((task) => field === "label" ? task.values.labels || [] : [task.values[field]]).filter(Boolean))].sort();
-      filterOptions[field] = [["", t({ label: "All labels", project: "All projects", cycle: "All cycles" }[field])], ...values.map((value) => [value, field === "cycle" ? formatFrequency(value) : friendly(value)])];
-    }
-    for (const [field, control] of Object.entries(this.filters)) options(control, filterOptions[field], this.state.filters[field], true);
-    options(this.saved, [["", "Unsaved view"], ...snapshot.views.map((view) => [view.id, `${friendly(view.values.name) || t("Unnamed view")}${conflicted(view) ? ` · ${t("Conflict")}` : ""} · ${view.values.owner ? `@${view.values.owner}` : t("Unknown")}`, conflicted(view)])], this.selectedViewId, true);
-    const selected = snapshot.views.find((view) => view.id === this.selectedViewId);
-    this.viewState.textContent = t(selected ? conflicted(selected) ? "Saved view has conflicts; current filters kept." : same(selected.values.filters, this.state.filters) && selected.values.groupBy === this.state.groupBy && selected.values.sortBy === this.state.sortBy ? "Shared" : "Modified locally" : "Filters stay local until saved");
-    this.conflicts.replaceChildren();
-    const conflicts = snapshot.tasks.filter(conflicted);
-    this.conflicts.hidden = conflicts.length === 0;
-    if (conflicts.length) {
-      const text = element(this.conflicts, "div", "orbit-board-conflict-text");
-      element(text, "strong", "", "Needs resolution");
-      element(text, "span", "orbit-board-help", "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.");
-      const list = element(this.conflicts, "div", "orbit-board-conflict-actions");
-      for (const task of conflicts) asyncButton(this.plugin, list, taskTitle(task), () => this.plugin.openTask(task.id), "orbit-ui-btn mod-small");
-    }
-  }
-
   // The list of the active tab. Returns false when the draw waits (a drag in progress, an IME composition in a thread),
-  // so the next refresh draws it.
+  // so the next refresh draws it. A Tasks list or table within the same frame keeps its rows and updates only the rows
+  // whose data changed (tasks-panel.js); everything else is drawn again.
   renderBody(snapshot, tasks) {
-    const mode = this.mode, tasksMode = mode === "tasks";
+    const mode = this.mode;
     // Keep the native drag source mounted until drop/dragend; actions still revalidate the live provider.
     if (this.plugin.dragged) return false;
     // Moving a discussion editor cancels an IME composition; compositionend renders the deferred refresh.
@@ -837,31 +486,41 @@ class OrbitBoardView extends ItemView {
     this.pendingFocusKey = null;
     // Lists draw far enough to include the focused control and the item an opener asked for.
     this.focusTargets = [focusedKey, this.focusPost && `${this.focusPost.kind}:${this.focusPost.id}`, this.focusReview && `review:${this.focusReview}`].filter(Boolean);
+    const frame = this.frameKey(snapshot);
+    const keep = mode === "tasks" && ["list", "table"].includes(this.layout) && frame === this.frame && Boolean(this.taskList?.root?.isConnected);
     const retainedFocus = [...this.discussions.values()].some(entry => entry.host.contains(active)) ? active : null;
     const selection = retainedFocus?.tagName === "TEXTAREA" ? [retainedFocus.selectionStart, retainedFocus.selectionEnd, retainedFocus.selectionDirection] : null;
     // Lanes scroll on their own; remember each lane body's offset by its group (or position) so a refresh does not jump.
     const scrollLeft = this.board.scrollLeft, scrollTop = this.board.scrollTop;
     const laneBodies = () => [...this.board.querySelectorAll(".orbit-board-lane")].map((lane, index) => [lane.dataset.group ?? String(index),
       [...lane.children].find(node => node.classList?.contains("orbit-board-lane-body"))]);
-    const laneScroll = new Map(laneBodies().map(([key, body]) => [key, body?.scrollTop || 0]));
-    for (const entry of this.discussions.values()) { entry.used = false; entry.host.remove(); }
-    this.dropSentinels();
-    if (this.cardsOwner) this.removeChild(this.cardsOwner);
-    this.cardsOwner = new Component(); this.addChild(this.cardsOwner);
-    this.board.replaceChildren();
-    // Single lists by default: one scroll region (is-scroll). The Tasks board layout switches to is-lanes.
-    this.board.className = `orbit-board-columns is-scroll${tasksMode && this.layout === "board" ? "" : " is-list"}`;
+    const laneScroll = keep ? new Map() : new Map(laneBodies().map(([key, body]) => [key, body?.scrollTop || 0]));
+    if (!keep) {
+      for (const entry of this.discussions.values()) entry.host.remove();
+      this.dropSentinels();
+      this.taskList?.dispose(); this.taskList = null;
+      if (this.cardsOwner) this.removeChild(this.cardsOwner);
+      this.cardsOwner = new Component(); this.addChild(this.cardsOwner);
+      this.board.replaceChildren();
+      this.board.className = "orbit-board-columns is-scroll";
+    }
+    this.frame = frame;
     this.board.dataset.mode = mode;
+    this.board.classList.toggle("is-compact", this.opt("density") === "compact");
     const finish = () => {
-      for (const [key, entry] of this.discussions) if (!entry.used) { entry.cleanup(); this.discussions.delete(key); }
-      this.board.scrollLeft = scrollLeft; this.board.scrollTop = scrollTop;
-      for (const [key, body] of laneBodies()) if (body && laneScroll.get(key)) body.scrollTop = laneScroll.get(key);
-      if (retainedFocus && this.board.contains(retainedFocus)) { retainedFocus.focus({ preventScroll: true }); if (selection) retainedFocus.setSelectionRange(...selection); }
-      for (const [id, control] of this.layoutButtons) control.setAttribute("aria-pressed", String(this.layout === id));
+      // A thread whose row left the list is disposed; its draft stays in the plugin.
+      for (const [key, entry] of this.discussions) if (!this.board.contains(entry.host)) { entry.cleanup(); this.discussions.delete(key); }
+      if (!keep) {
+        this.board.scrollLeft = scrollLeft; this.board.scrollTop = scrollTop;
+        for (const [key, body] of laneBodies()) if (body && laneScroll.get(key)) body.scrollTop = laneScroll.get(key);
+      }
+      if (retainedFocus && this.board.contains(retainedFocus) && document.activeElement !== retainedFocus) { retainedFocus.focus({ preventScroll: true }); if (selection) retainedFocus.setSelectionRange(...selection); }
+      // Rows kept from the last draw keep their threads, which check for their own changes.
+      if (keep) this.refreshThreads();
       this.focusTargets = [];
     };
     if (!snapshot.available) {
-      element(this.board, "p", "orbit-ui-empty orbit-board-empty", "Enable Orbit Identity and refresh your Git identity to join the workspace.");
+      kit.empty(this.board, { icon: "plug-zap", text: t("Enable Orbit Identity and refresh your Git identity to join the workspace.") });
       finish(); return true;
     }
     if (mode === "decisions") this.renderDecisions(snapshot);
@@ -870,10 +529,8 @@ class OrbitBoardView extends ItemView {
     else if (mode === "posts") this.renderPosts(snapshot);
     else this.renderTasks(tasks, snapshot);
     finish();
-    // The Posts panel switches its kind filter itself; keep the choice per device like the View options.
-    if (this.plugin.prefs && ((this.postsKind && this.postsKind !== this.plugin.prefs.postsKind) || (this.postsStatus && this.postsStatus !== this.plugin.prefs.postsStatus))) this.savePrefs();
-    // Every panel marks its controls with data-focus-key so keyboard focus survives a refresh.
-    if (focusedKey && !retainedFocus) {
+    // Every panel marks its controls with data-focus-key so keyboard focus survives a redraw.
+    if (focusedKey && !retainedFocus && !this.board.contains(document.activeElement)) {
       const controls = [...this.board.querySelectorAll("[data-focus-key]")];
       const target = controls.find(node => node.dataset.focusKey === focusedKey) ||
         (focusedKey.endsWith("-toggle") ? controls.find(node => node.dataset.focusKey.endsWith("-toggle")) || this.search : null);
@@ -895,25 +552,21 @@ class OrbitBoardView extends ItemView {
       comment.values.owner === member || mentions(comment.values.text || "", members).includes(member));
   }
 
-  // limit keeps compact rows on one line (the rest become +N); placeholder: false omits the empty-assignee "+" bubble.
-  renderPeople(parent, assigned, snapshot, choose, { limit = Infinity, placeholder = true } = {}) {
-    const people = element(parent, "span", "orbit-board-people"), api = this.plugin.provider();
-    const entries = memberIndex(snapshot), members = entries;
-    const known = assigned.filter(id => members.has(id)), unregistered = assigned.filter(id => id && !members.has(id));
-    for (const id of known.slice(0, limit)) api?.renderPerson?.(people, id, choose ? { onClick: choose } : {});
-    if (known.length > limit) element(people, "span", "orbit-board-more-people", `+${known.length - limit}`).title = known.slice(limit).map(id => entries.get(id)).join(", ");
-    if (!assigned.length && placeholder) api?.renderPerson?.(people, "", choose ? { onClick: choose } : {})?.classList?.add("orbit-board-assign");
-    if (unregistered.length) {
-      const text = t("{count} unregistered", { count: unregistered.length });
-      const other = choose ? button(people, text, choose, "orbit-board-unregistered") : element(people, "span", "orbit-board-help", text);
-      other.title = t("Source references, not members: {members}", { members: unregistered.map(id => `@${friendly(id)}`).join(", ") });
+  // Up to `max` avatars (+n) of the members among `logins`; references that are no member show as one quiet count.
+  renderPeople(parent, logins, snapshot, { max = 3 } = {}) {
+    const members = memberIndex(snapshot), known = logins.filter(id => members.has(id)), others = logins.filter(id => id && !members.has(id));
+    const api = this.plugin.provider();
+    const stack = kit.avatarStack(parent, known, { max, renderPerson: (to, login) => api?.renderPerson?.(to, login) });
+    if (others.length) {
+      const note = kit.el(stack, "span", "orbit-ui-avatars-more", t("{count} unregistered", { count: others.length }));
+      note.title = t("Source references, not members: {members}", { members: others.map(id => `@${friendly(id)}`).join(", ") });
     }
-    return people;
+    return stack;
   }
 }
 
 // Panel modules contribute tab-specific rendering methods.
-Object.assign(OrbitBoardView.prototype, tasksPanel, mentionsPanel, reviewsPanel, decisionsPanel, postsPanel, whiteboardPanel);
+Object.assign(OrbitBoardView.prototype, viewOptions, tasksPanel, mentionsPanel, reviewsPanel, decisionsPanel, postsPanel, whiteboardPanel);
 
 // The Board view that owns a control, or the active Board view for control-less actions such as drops.
 function statusView(plugin, control) {
@@ -923,6 +576,7 @@ function statusView(plugin, control) {
   const active = workspace?.getActiveViewOfType?.(OrbitBoardView);
   return views.includes(active) ? active : null;
 }
+
 
 // Notes the workspace quarantined (Identity 0.1.0-dev.5: unreadable notes keep their last records and refuse writes to
 // themselves only), as paths, or null from an older workspace, which stops every write while it reports any diagnostic.
@@ -951,17 +605,16 @@ class OrbitBoardPlugin extends Plugin {
     this.modals = new Set();
     this.dragged = null;
     // Counts of the change events whose source has no revision of its own (revisions()).
-    this.serials = { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0 };
-    // View options are per device; read them before any Board view is created.
-    this.prefs = prefsFrom(null);
-    try { if (typeof this.loadData === "function") this.prefs = prefsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
-    this.teamPrefs = this.prefs;
+    this.serials = { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0 };
+    // data.json holds the team's default view (view-options.js), read before any Board view is created; each member's own
+    // choices live on their device.
+    this.data = null; this.teamPrefs = teamPrefsFrom(null);
+    try { if (typeof this.loadData === "function") { this.data = await this.loadData(); this.teamPrefs = teamPrefsFrom(this.data); } } catch { /* Unreadable local data keeps the defaults. */ }
+    this.prefs = { projectRoot: this.teamPrefs.projectRoot };
     // Store paths (the task Bases file, decision notes) follow the vault's store layout; a switch redraws the views.
     await followLayout(this, () => this.changed("layout"));
-    // The role or the policy changed: the View options hint follows.
-    this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
-      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.renderTeamHint?.();
-    }));
+    // Folder owners and edit permissions changed (Identity's api.access): rows show which tasks the member may edit.
+    this.registerEvent(this.app.workspace.on("orbit-access:changed", () => this.changed("access")));
     this.registerView(VIEW_TYPE, (leaf) => new OrbitBoardView(leaf, this));
     this.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.changed("journal")));
     this.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.changed("identity")));
@@ -995,7 +648,7 @@ class OrbitBoardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("file-open", file => {
       if (!file || file.extension?.toLowerCase?.() !== "md" || file.path === this.lastNote) return;
       this.lastNote = file.path;
-      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) if (leaf.view?.mode === "posts" && leaf.view.postsHere) leaf.view.refreshSafely?.();
+      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) if (leaf.view?.mode === "posts" && leaf.view.filtersOf?.("posts").here?.length) leaf.view.refreshSafely?.();
     }));
     // obsidian://orbit-board?member=<login>&panel=tasks, &task=<id> for one task's details, or &review=<path> for a review
     // card; a link without vault opens in the current vault.
@@ -1022,7 +675,7 @@ class OrbitBoardPlugin extends Plugin {
       // Without a member: a search (Comments' "all comments" of a note) shows everyone's threads, else the tab's default.
       openPosts: async ({ member, text = "" } = {}) => {
         const view = await this.openBoard();
-        if (view) { view.state.filters.query = text; if (view.search) view.search.value = text; view.selectTab("posts", member ?? (text ? "" : undefined)); }
+        if (view) { view.setSearch(text); view.selectTab("posts", member ?? (text ? "" : undefined)); }
       },
       // The Reviews tab; with a page path, scrolled to and highlighting that page's card.
       openReviews: path => this.openReviews(path),
@@ -1035,32 +688,33 @@ class OrbitBoardPlugin extends Plugin {
     };
   }
 
-  // Obsidian calls this when data.json changed on disk (Orbit Sync applying the team settings): open boards follow at
-  // once. Each member still sees their own panels, since no stored option names a member. Unreadable data is ignored.
+  // Obsidian calls this when data.json changed on disk (Orbit Sync applying the team settings): open boards take the
+  // team's new defaults at once, where the member has chosen nothing. Unreadable data is ignored.
   async onExternalSettingsChange() {
     if (!this.active || typeof this.loadData !== "function") return;
-    let prefs;
-    try { prefs = prefsFrom(await this.loadData()); } catch { return; }
-    // Compared with the last team values read, so session-only adjustments are reset when the team view changes.
-    if (!this.active || (JSON.stringify(prefs) === JSON.stringify(this.prefs) && JSON.stringify(prefs) === JSON.stringify(this.teamPrefs))) return;
-    this.prefs = prefs; this.teamPrefs = prefs;
+    let data;
+    try { data = await this.loadData(); } catch { return; }
+    if (!this.active || JSON.stringify(data) === JSON.stringify(this.data)) return;
+    this.applyTeamData(data);
+  }
+
+  applyTeamData(data) {
+    this.data = data; this.teamPrefs = teamPrefsFrom(data); this.prefs = { projectRoot: this.teamPrefs.projectRoot };
     for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) {
-      try { leaf.view?.applyPrefs?.(prefs); } catch (error) { console.error("orbit-board: could not apply view options", error); }
+      try { leaf.view?.invalidate?.(); leaf.view?.refreshSafely?.(true); } catch (error) { console.error("orbit-board: could not apply view options", error); }
     }
   }
 
-  // Saves are serialized so a quick series of toggles lands in order.
-  savePrefs(prefs) {
-    this.prefs = prefsFrom(prefs);
-    // A member under a team view (Orbit Sync manages Board's settings and this device may not change them): the change
-    // lasts for this session only. No data.json write, so Orbit Sync has nothing to undo and shows no notice.
-    if (typeof this.saveData !== "function" || this.teamLocked()) return;
-    this.saving = (this.saving || Promise.resolve()).then(() => this.active ? this.saveData(this.prefs) : undefined)
-      .catch(error => console.error("orbit-board: could not save view options", error));
+  // The team's default view: written only where Orbit Sync lets this device change Board's team settings (a maintainer).
+  async saveTeamPrefs(values) {
+    if (!this.teamEditable()) throw new Error("Only a maintainer can change the team's default view.");
+    const data = { ...(this.data && typeof this.data === "object" ? this.data : {}), ...values };
+    await this.saveData(data);
+    this.applyTeamData(data);
   }
 
-  // True when Orbit Sync manages Board's settings as team settings and this device (a member's) may not change them.
-  teamLocked() { const team = teamSettings(this.app, "orbit-board"); return Boolean(team?.managed && !team.editable); }
+  // True when Orbit Sync shares Board's settings as team settings and this device may change them.
+  teamEditable() { const team = teamSettings(this.app, "orbit-board"); return Boolean(team?.managed && team.editable); }
 
   provider() {
     const api = this.app.plugins?.plugins?.["orbit-identity"]?.api;
@@ -1258,7 +912,7 @@ class OrbitBoardPlugin extends Plugin {
     let member;
     if (path) {
       view.focusReview = path;
-      view.state.filters.query = ""; if (view.search) view.search.value = "";
+      view.setSearch("");
       member = view.targetMember("reviews");
       if (member && !view.reviewListed?.(path, member)) member = view.reviewListed?.(path, INVOLVED) ? INVOLVED : "";
     }
@@ -1329,7 +983,7 @@ class OrbitBoardPlugin extends Plugin {
     if (!anchor) {
       const find = () => {
         for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
-          const card = [...leaf.view.contentEl.querySelectorAll(".orbit-board-card, .orbit-board-mention-row, .orbit-board-compact-row, .orbit-board-thread")].find(card => card.dataset.orbitTopicId === id && card.dataset.orbitTopicKind === "task");
+          const card = [...leaf.view.contentEl.querySelectorAll(".orbit-board-row, .orbit-board-card")].find(card => card.dataset.orbitTopicId === id && card.dataset.orbitTopicKind === "task");
           if (card) return card;
         }
         return null;
@@ -1360,8 +1014,10 @@ class OrbitBoardPlugin extends Plugin {
     if (!["task", "decision", "document"].includes(kind) || typeof topicId !== "string" || !topicId) throw new Error("This discussion is unavailable.");
     const view = await this.openBoard();
     if (view) {
-      view.postsKind = "all"; view.postsStatus = "all"; view.postsHere = false;
-      view.state.filters.query = ""; if (view.search) view.search.value = "";
+      // The Discussions filters and state open up for this visit, so the topic shows; this device's own stay saved and
+      // come back when the member leaves the tab.
+      view.setVisit("posts", { filters: {}, state: "all" });
+      view.setSearch("");
       view.focusPost = { kind, id: topicId };
       const member = view.targetMember("posts");
       view.selectTab("posts", member);
@@ -2124,9 +1780,9 @@ module.exports = {
   "Not connected": "未连接",
   "Connected to GitHub": "已连接 GitHub",
   "Try again": "重试",
-  "Updated {time}": "{time}更新",
-  "updated {time}": "{time}更新",
-  "opened {time}": "{time}创建",
+  "Updated {time}": "更新于 {time}",
+  "updated {time}": "更新于 {time}",
+  "opened {time}": "创建于 {time}",
   "Nothing here involves you.": "这里没有与你相关的条目。",
   "Nothing here.": "这里没有条目。",
   "No page of this project is published yet.": "这个项目还没有发布过页面。",
@@ -2212,6 +1868,7 @@ module.exports = {
   "Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages.": "标识（小写字母、数字和连字符）、名称、库中的文件夹、仓库（owner/name），以及可选的发布页面所在的仓库文件夹。",
   "Name": "名称",
   "Vault folder": "库中的文件夹",
+  "docs/human/<language>": "docs/human/<语言>",
   // Bindings file.
   "Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.": "项目标识“{id}”须为 1 到 40 个小写字母、数字或连字符。",
   "Project {id} must be an object.": "项目 {id} 必须是一个对象。",
@@ -2245,6 +1902,8 @@ module.exports = {
   "Only Markdown pages can be published.": "只能发布 Markdown 页面。",
   "This page is not inside a project folder bound to a repository.": "这个页面不在已绑定仓库的项目文件夹中。",
   "This page is waiting for review. Publish it after the review.": "这个页面正在等待审阅，请在审阅后发布。",
+  "You cannot edit this page, so you cannot publish it. In charge: {owners}.": "你没有这个页面的编辑权限，不能发布。负责人：{owners}。",
+  "You cannot edit this page, so you cannot publish it.": "你没有这个页面的编辑权限，不能发布。",
   "Choose a repository path that ends in .md.": "请选择以 .md 结尾的仓库路径。",
   "That pull request is no longer open.": "这个拉取请求已经关闭。",
   "The default branch was not found.": "找不到默认分支。",
@@ -2294,7 +1953,8 @@ module.exports = {
 "orbit-collab-core/locales/changes.js": (module, exports) => {
 "use strict";
 
-// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights.
+// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights. 0.1.0-dev.6: the changes
+// view in a tab (the history rail, the member filter, the range and display switches).
 module.exports = {
   // Notify: a task you created was completed (Activity, kind task).
   "{name} completed your task {item}": "{name} 完成了你的任务{item}",
@@ -2302,23 +1962,50 @@ module.exports = {
   // Comments: the changes button beside the comment chip and in the open rail's header.
   "Show changes by other members": "查看其他成员的修改",
   "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
-  // The diff view.
-  "Changes to {name}": "「{name}」的修改",
-  "Changes": "修改",
-  "Loading changes…": "正在读取修改…",
-  "No other member has changed this note yet.": "还没有其他成员修改过这篇笔记。",
+  // The changes view: title, toolbar and history rail.
+  "Changes to {name}": "「{name}」的改动",
+  "Changes": "改动",
+  "Loading changes…": "正在读取改动…",
   "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
   "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
   "This change is unavailable.": "这次修改已无法读取。",
   "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
-  "Since you last looked": "自上次查看以来",
-  "Changes since you last looked": "自上次查看以来的修改",
-  "{count} changes": "{count} 次修改",
-  "New": "新",
-  "{name} · {time}": "{name} · {time}",
+  "Enable Orbit Identity to see the changes of a note.": "请先启用 Orbit Identity，再查看笔记的改动。",
+  "Range": "范围",
+  "Since last look": "自上次查看",
+  "Last 7 days": "7 天",
+  "Content": "内容",
+  "Body text": "正文",
+  "With properties": "含属性",
+  "Diff layout": "对比方式",
+  "Unified": "单栏",
+  "Side by side": "并排",
   "Highlight in the note": "在笔记中高亮",
+  "Only changes by {name}": "只看 {name} 的改动",
+  "History of changes": "改动记录",
+  "Since you last looked": "自上次查看以来",
+  "Changes since you last looked": "自上次查看以来的改动",
+  "{count} changes": "{count} 次修改",
+  "Show {count} older changes": "再显示 {count} 次更早的改动",
+  "No changes to this note yet.": "这篇笔记还没有改动记录。",
+  "Nothing changed since you last looked.": "自上次查看以来没有新的改动。",
+  "Nothing changed in the last 7 days.": "最近 7 天没有改动。",
+  "Show all changes": "查看全部改动",
+  // What a change did, on the second line of its node.
+  "Created the note": "创建了这篇笔记",
+  "Added: {text}": "添加「{text}」",
+  "Changed to: {text}": "改为「{text}」",
+  "Removed: {text}": "删除「{text}」",
+  "Changed properties: {keys}": "修改属性：{keys}",
+  "Renamed to: {name}": "重命名为「{name}」",
+  "No difference": "没有差异",
+  // The diff.
   "{count} unchanged lines": "{count} 行未改动",
+  "{count} unchanged lines. Show {more} more.": "{count} 行未改动，点击再显示 {more} 行。",
   "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
+  "Only properties changed; the text is the same.": "只改了属性，正文没有改动。",
+  "No changes by the chosen members here.": "所选成员在这里没有改动。",
+  "Nothing to highlight: these changes are no longer in the note, or only properties changed.": "没有可高亮的段落：这些改动已不在笔记中，或只改了属性。",
 };
 
 },
@@ -2726,6 +2413,65 @@ module.exports = {
   "Removed {count} items, {size}.": "已清理 {count} 项，{size}。",
   "could not be removed": "无法删除",
   "Clean up": "清理",
+  // Feature 12: commit-time edit rules (access.json). A refused change stays on the device, held in place.
+  "{count} changes not synced: no permission": "{count} 处修改没有权限，未同步",
+  "{count} changes wait for this device's account": "{count} 处修改等待确认账号",
+  "{count} commits crossed the edit rules": "{count} 个提交越过了编辑规则",
+  "{count} of your changes are not synced: you have no permission to change them there. See the sync status.": "你有 {count} 处修改没有权限，未同步。可在同步状态中查看。",
+  "Not synced: no permission": "没有权限，未同步",
+  "These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off.":
+    "这些修改保留在你的设备上，没有同步给团队。负责人给你权限或团队关闭规则后，会自动同步。",
+  "These changes wait until this device knows your account; then the edit rules decide.": "这台设备确认你的账号之前，这些修改先不同步；确认后按编辑规则处理。",
+  "account not known yet": "尚未确认账号",
+  "merging the team's change": "正在合并团队的修改",
+  "{owners} in charge": "由 {owners} 负责",
+  "{action} (held whole)": "{action}（整份保留）",
+  "New file": "新建",
+  "Deleted file": "删除",
+  "Moved": "移动",
+  "Restore the file": "恢复文件",
+  "Discard my change": "放弃我的修改",
+  "Discard your change?": "放弃你的修改？",
+  "The team's version of {path} comes back.": "{path} 会恢复成团队的版本。",
+  "{path} goes away.": "{path} 会被移除。",
+  "{from} goes back to where it was and {path} goes away.": "{from} 会回到原来的位置，{path} 会被移除。",
+  "Your version is saved in .git/orbit-sync/kept/ first. Clean up Orbit Sync's files on this device removes copies older than {days} days.": "你的版本会先保存到 .git/orbit-sync/kept/。「清理同步的本机文件」会删除超过 {days} 天的副本。",
+  "Discard {count} changes?": "放弃这 {count} 处修改？",
+  "Each file goes back to the team's version: moved files return to where they were and new files go away.": "每个文件都会恢复成团队的版本：移动过的文件回到原来的位置，新建的文件会被移除。",
+  "Discard all": "全部放弃",
+  "Discard all {count}": "全部放弃（{count} 处）",
+  "paired by file name": "按文件名配对",
+  "the team deleted or moved this note; your version stays here as a new file": "团队删除或移动了这篇笔记；你的版本作为新文件留在原处",
+  "{count} conflicts with the team's version, recorded when it syncs": "与团队版本有 {count} 处冲突，同步时一并记录",
+  "{path}: the team changed this file, so the pull brought it back; your deletion no longer applies.": "{path}：团队修改了这个文件，拉取时已恢复；你的删除不再生效。",
+  "{path}: the team deleted or moved this note; your version stays here as a new file, still held.": "{path}：团队删除或移动了这篇笔记；你的版本作为新文件留在原处，仍未同步。",
+  "{path}: a newer file took its place during a pull; your version was saved in {folder}.": "{path}：拉取期间原位置出现了更新的文件；你的版本已保存到 {folder}。",
+  "The edit rules could not be checked at the last sync ({error}); the changes held before stay held, and the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；之前未同步的修改继续保留，下次同步会再检查。",
+  "The edit rules could not be checked at the last sync ({error}); nothing is held for them until the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；下次同步重新检查之前，不会因编辑规则暂留任何修改。",
+  "{file} could not be read and was kept beside it; Orbit Sync started a new one.": "无法读取 {file}，已在旁边另存一份；Orbit 同步已重新开始记录。",
+  "The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.": "无法读取编辑规则（{file}，{error}）；此前读到的规则继续有效，下次同步会再次读取。",
+  "The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.": "无法读取编辑规则（{file}，{error}）；在能读取之前，不会因编辑规则暂留任何修改。",
+  "The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步沿用上次读到的规则。",
+  // Second review of the edit rules: merges that wait for a pause in typing.
+  "{count} notes wait to merge the team's change: pause typing for a moment": "{count} 篇笔记等待合并团队的修改：停止输入片刻即可",
+  "Waiting to merge": "等待合并",
+  "The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment.": "你输入时团队修改了这些笔记。你的内容保持原样；只要停止输入片刻，团队的修改就会合并进来，笔记随即同步。",
+  "Merge now": "立即合并",
+  "A note you are typing in was changed again by the team; it merges and syncs as soon as you pause typing.": "你正在输入的笔记又被团队修改了；停止输入片刻就会合并并同步。",
+  "This note does not wait for a merge.": "这篇笔记没有在等待合并。",
+  "The team changed a note you are typing in: it syncs as soon as the input method has finished.": "团队修改了你正在输入的笔记：输入法完成当前输入后即同步。",
+  "A change marked “held whole” also holds a part that could sync on its own (a vote, a review step, a link update): a change goes out whole or not at all.":
+    "标有「整份保留」的修改里也有可以单独同步的部分（投票、审阅步骤、链接更新），但一处修改要么整份同步，要么整份保留。",
+  "Commits that crossed the edit rules": "越过编辑规则的提交",
+  "These commits came from devices that do not check the edit rules (older builds, or Git by hand). Nothing was undone; decide yourself what to do.":
+    "这些提交来自不检查编辑规则的设备（旧版本，或手动用 Git 提交）。没有撤销任何内容，请自行决定如何处理。",
+  "This change is no longer held.": "这处修改已不再保留。",
+  "This change is not held.": "这处修改没有被保留。",
+  "Orbit Identity is needed to ask for edit access.": "申请编辑需要 Orbit Identity。",
+  "Sync is paused; resume it, then discard the change.": "同步已暂停；请先恢复同步，再放弃修改。",
+  "The file changed while it was being kept aside. Try again.": "另存时文件又被修改了，请再试一次。",
+  "The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步不会因编辑规则暂留任何修改。",
+  "The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.": "编辑规则（{path}）无效；修复之前，Orbit 同步不会因编辑规则暂留任何修改。",
 };
 
 },
@@ -2834,7 +2580,6 @@ module.exports = {
   "Orbit notifications": "Orbit 通知",
   "Notifications": "通知",
   "To-do": "待办",
-  "{count} unread": "{count} 条未读",
   // The status bar's to-do count and its tooltip.
   "To-do {count}": "待办 {count}",
   "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
@@ -2949,6 +2694,7 @@ module.exports = {
   "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
   "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
   "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
+  "Orbit Notify is unloading.": "Orbit Notify 正在停用。",
   "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
   "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
   "Identity changed before snoozing.": "推迟前身份已改变。",
@@ -3072,29 +2818,86 @@ module.exports = {
   "Loading team activity…": "正在读取团队动态…",
   "Team activity is unavailable.": "团队动态暂时无法读取。",
   "Team activity needs a vault that is a Git repository with commits.": "团队动态需要一个已有提交的 Git 仓库。",
-  "Since your last visit": "自上次访问",
+  "Since your last visit": "自上次查看",
   "7 days": "7 天",
   "By member": "按成员",
   "By folder": "按文件夹",
   "Include my own": "包括我自己的",
   "Mark all as seen": "全部标为已看",
-  "Since {time}": "自 {time} 起",
-  "Nothing new since your last visit.": "自上次访问以来没有新动态。",
+  "Nothing new since your last visit.": "自上次查看以来没有新动态。",
   "Nothing new in this range.": "这段时间没有新动态。",
   "And older changes: only the newest {count} commits were read.": "还有更早的改动：只读取了最新的 {count} 个提交。",
   "Releases": "版本发布",
   "Tasks and decisions": "任务与决策",
   "Written by an agent": "Agent 撰写",
-  "Created the page": "新建",
-  "Deleted the page": "删除",
-  "Edited {count} times": "修改 {count} 次",
-  "Completed the task": "完成了任务",
-  "Closed the decision": "结束了决策",
-  "Closed the decision: {outcome}": "结束了决策：{outcome}",
-  "Released an update": "发布了更新",
   "View changes": "查看改动",
   "Show team activity on start": "启动时显示团队动态",
-  "After the first sync of a session, the team activity board opens as a tab when others changed something since your last visit.": "每次启动后第一次同步完成时，如果自上次访问以来别人有改动，团队动态会在新标签页中打开。",
+  // Team activity, redesigned on the UI kit (0.1.0-dev.6): the toolbar, the filters and the row sentences. A sentence is
+  // the actor's name followed by one of these templates; {item} is the page, task or decision, which the row emphasizes.
+  "30 days": "30 天",
+  "By day": "按日期",
+  "Search titles…": "搜索标题…",
+  "Type": "类型",
+  "Search": "搜索",
+  "Fold all": "全部折叠",
+  "Unfold all": "全部展开",
+  "Default types": "默认类型",
+  "{names}, with yours": "{names}，含我自己的",
+  "Clear filters": "清除筛选",
+  "Nothing here matches these filters.": "没有符合筛选条件的动态。",
+  "Show the last 7 days": "查看 7 天内的动态",
+  "Show the last 30 days": "查看 30 天内的动态",
+  "After the first sync of a session, team activity opens as a tab when it has something to show you since your last visit (with the filters you chose there).": "每次启动后第一次同步完成时，如果自上次查看以来有要给你看的动态（按你在团队动态中设置的筛选），团队动态会在新标签页中打开。",
+  "Pages": "页面",
+  "New pages": "新建页面",
+  "Page edits": "修改页面",
+  "Moves and renames": "移动与重命名",
+  "Deleted pages": "删除页面",
+  "Attachments": "附件",
+  "New comments": "新评论",
+  "Replies": "回复",
+  "Resolved comments": "解决评论",
+  "New decisions": "新决策",
+  "Votes": "投票",
+  "New tasks": "新任务",
+  "Assignments": "分配任务",
+  "Completed tasks": "完成任务",
+  "Review requests": "请求审阅",
+  "Approvals": "审阅通过",
+  "Requests for changes": "要求修改",
+  "created {item}": "新建了{item}",
+  "edited {item}": "修改了{item}",
+  "moved {item}": "移动了{item}",
+  "renamed {item}": "重命名了{item}",
+  "deleted {item}": "删除了{item}",
+  "deleted {count} pages": "删除了 {count} 个页面",
+  "created {count} files in {item}": "在{item}新建了 {count} 个文件",
+  "edited {count} files in {item}": "在{item}修改了 {count} 个文件",
+  "added the attachment {item}": "添加了附件{item}",
+  "added {count} attachments to {item}": "在{item}添加了 {count} 个附件",
+  "commented on {item}": "评论了{item}",
+  "replied in {item}": "在{item}回复了评论",
+  "resolved a comment on {item}": "解决了{item}的评论",
+  "started the decision {item}": "发起了决策{item}",
+  "voted “{option}” on {item}": "投票「{option}」{item}",
+  "closed the decision {item}": "结束了决策{item}",
+  "created the task {item}": "新建了任务{item}",
+  "assigned {item} to {name}": "把{item}分配给 {name}",
+  "completed {item}": "完成了任务{item}",
+  "asked for a review of {item}": "请求审阅{item}",
+  "approved {item}": "通过了审阅{item}",
+  "requested changes to {item}": "要求修改{item}",
+  "released {item}": "发布了{item}",
+  // The second line of a row: what changed, from where it moved, who the task is for.
+  "{count} times": "{count} 次",
+  "Added “{text}”": "添加「{text}」",
+  "Removed “{text}”": "删除「{text}」",
+  "Was “{name}”": "原名「{name}」",
+  "From {path}": "原位置：{path}",
+  "Assignee: {name}": "负责人：{name}",
+  // Sending a page's mentions again writes into the page, so it follows the folder rules (0.1.0-dev.6).
+  "{owners} in charge of this page: only they can send its mentions again.": "此页面由 {owners} 负责，只有他们可以重新发送提及。",
+  "You may not edit this page, so you cannot send its mentions again.": "你没有这个页面的编辑权限，不能重新发送提及。",
 };
 
 },
@@ -4616,7 +4419,7 @@ module.exports = {
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
   "Save settings": "保存设置",
   "Unsaved changes.": "有未保存的更改。",
-  "The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志每 5 秒检查一次，窗口获得焦点时也会检查。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
+  "The journal refreshes when its store files change and when Git updates; a check every minute covers the rest and pauses while the window is hidden. Window focus rereads only the Git identity. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志在存储文件变化和 Git 更新时刷新，另外每分钟检查一次，窗口隐藏时暂停。窗口获得焦点时只重新读取 Git 身份。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
   "Open Identity and members to review the problem and refresh.": "打开“身份与成员”查看问题并刷新。",
   "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
   "No GitHub noreply identity yet.": "尚未识别 GitHub noreply 身份。",
@@ -4791,11 +4594,11 @@ module.exports = {
   "Every member": "所有成员",
   "Owners only": "仅负责人",
   "Duty": "职责",
-  "You may edit here.": "你可以在这里编辑。",
-  "You cannot edit here.": "你不能在这里编辑。",
-  "You could not edit here once the team enforces the rules; for now it is a notice.": "团队启用规则后你将不能在这里编辑；目前只是提示。",
-  "The team enforces these rules.": "团队已启用这些规则。",
-  "The rules are shown, not enforced.": "这些规则目前只显示，不强制执行。",
+  // The owners dialog's one notice: what holds for the member here, and whether the team enforces the rules.
+  "The team enforces these rules: you may edit here.": "团队已启用这些规则：你可以在这里编辑。",
+  "The team enforces these rules: you cannot edit here.": "团队已启用这些规则：你不能在这里编辑。",
+  "These rules are only shown for now; once the team enforces them, you may still edit here.": "这些规则目前只显示、不强制执行；团队启用后你仍可以在这里编辑。",
+  "These rules are only shown for now; once the team enforces them, you cannot edit here.": "这些规则目前只显示、不强制执行；团队启用后你将不能在这里编辑。",
   "This note's own policy": "本笔记自己的权限",
   "Owner: {owner} · Permission: {permission}": "所有者：{owner} · 权限：{permission}",
   "This is a collaboration guard, not confidentiality: every member's device holds the whole vault. Keep confidential material in the private folder.": "这是协作约束，不是保密：每位成员的设备上都有完整的库。需要保密的内容放在私有文件夹。",
@@ -4806,6 +4609,8 @@ module.exports = {
   "What the owners are responsible for here": "负责人在这里负责什么",
   "Remove rule": "移除规则",
   "Save rule": "保存规则",
+  // The dialog's history tab: its own key, because "History" reads 历史记录 in the dialogs catalog.
+  "Edit history": "历史",
   "Reading the history…": "正在读取历史…",
   "No changes here yet.": "这里还没有改动。",
   "{who} · {when} · permission change": "{who} · {when} · 权限变更",
@@ -4829,12 +4634,14 @@ module.exports = {
   "The team activity board lists what changed since your last visit.": "团队动态列出你上次查看之后的变化。",
   "Getting started": "新手指南",
   "Full guide": "完整指南",
+  // The guide's closing button has a key of its own: "Done" is the Board's task status (已完成) in the shared catalogs.
+  "Close the guide": "关闭指南",
   "New members": "新成员",
   "Full guide page": "完整指南页面",
   "The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link.": "新手指南中“完整指南”打开的库内笔记，例如 知识与指南/使用说明.md。留空则不显示链接。",
   "Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.": "谁负责哪些文件夹，来自 {path}。这是界面中的协作约束，不是保密：每位成员的设备上都有完整的库。",
   "Enforce the rules": "启用规则",
-  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, and Orbit Split View refuses to create, move, rename or delete there. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 也会拒绝在那里新建、移动、重命名或删除。已设置 {count} 条规则。",
+  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 会拒绝在那里新建、移动、重命名或删除，Orbit Sync 会把这类修改留在成员的设备上、不同步给团队，这类页面也不能发布到仓库。已设置 {count} 条规则。",
   "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
   "The index folder, which no build uses any more": "已没有版本使用的索引文件夹",
 };
@@ -4856,8 +4663,7 @@ module.exports = {
   "Resolve thread": "解决讨论",
   "Reopen thread": "重新打开讨论",
   "Orbit Board": "Orbit 看板",
-  // Board shell: View options ("显示"), row-2 controls and the overflow menu.
-  "View options": "显示",
+  // Board shell: the header's two rows, the Display and Filter popovers and the overflow menu.
   "Layout": "布局",
   "Board": "看板",
   "Filter": "筛选",
@@ -4865,15 +4671,12 @@ module.exports = {
   "Newest first": "最新在前",
   "Recently updated": "最近更新",
   "Latest activity": "最近动态",
-  "Show backlog and canceled": "显示待规划和已取消",
-  "Mentions as circles": "提及显示为头像",
   "More actions": "更多操作",
   "Export visible items to Canvas": "将可见条目导出为白板",
   "Scan scope…": "扫描范围…",
   "Apply shared view": "应用共享视图",
   "Save current view…": "保存当前视图…",
   "{field}: {value}": "{field}：{value}",
-  "Remove filter: {field}": "移除筛选：{field}",
   "Workspace": "工作空间",
   "Open Orbit Board": "打开 Orbit 看板",
   "Open board": "打开看板",
@@ -4881,28 +4684,22 @@ module.exports = {
   "Refresh board": "刷新看板",
   "Refresh shared tasks": "刷新共享任务",
   "Refresh watched folders": "刷新扫描范围",
-  "Switch list / board layout": "切换列表／看板布局",
   "Open task Bases": "打开任务 Bases",
   "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
   "Configure watched folders": "设置扫描范围",
   "Workspace lists": "看板标签页",
-  "Search workspace items": "搜索看板条目",
   "Search tasks…": "搜索任务…",
   "Search mentions…": "搜索提及…",
   "Search decisions…": "搜索决策…",
   "Search discussions…": "搜索讨论…",
   "Filter by member": "按成员筛选",
-  "Filters, grouping and saved views": "筛选、分组与已保存视图",
   "Group by": "分组",
   "Assignee": "负责人",
   "Sort": "排序",
-  "Manual rank": "手动排序",
   "Member": "成员",
   "Label": "标签",
   "Project": "项目",
   "Cycle": "周期",
-  "Shared view": "共享视图",
-  "Unsaved view": "未保存的视图",
   "Save view…": "保存视图…",
   "Reset filters": "重置筛选",
   "{done} / {count} complete": "已完成 {done} / {count}",
@@ -4914,10 +4711,6 @@ module.exports = {
   "All projects": "全部项目",
   "All cycles": "全部周期",
   "Unnamed view": "未命名视图",
-  "Saved view has conflicts; current filters kept.": "共享视图存在冲突，已保留当前筛选。",
-  "Shared": "与共享视图一致",
-  "Modified locally": "已在本机修改，尚未保存",
-  "Filters stay local until saved": "保存视图前，筛选只在本机生效",
   "Needs resolution": "待解决冲突",
   "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "这些任务的字段被同时修改而产生冲突，暂不计入看板统计和筛选。请先解决冲突，再移动或编辑。",
   "Other assignments": "其他负责人",
@@ -4944,7 +4737,6 @@ module.exports = {
   "Edit task": "编辑任务",
   "Move task": "移动任务",
   "Propose decision": "发起决策",
-  "Choose Manual rank to reorder": "选择“手动排序”后可调整顺序",
   "Unavailable selection": "不可用的选项",
   "Unavailable task": "不可用的任务",
   "Unavailable decision": "不可用的决策",
@@ -5096,7 +4888,38 @@ module.exports = {
   "Open task note": "打开任务笔记",
   "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
   "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
-  "Team view · changes this session are not saved": "团队视图 · 本次调整不保存",
+  // Board views (0.1.0-dev.6): layouts, grouping, sort direction, fields, density, filters and the team's default view.
+  "Display": "显示",
+  "Table": "表格",
+  "No grouping": "不分组",
+  "Created": "创建时间",
+  "Updated": "更新时间",
+  "Order": "顺序",
+  "Ascending": "升序",
+  "Descending": "降序",
+  "Fields": "字段",
+  "Density": "密度",
+  "Comfortable": "舒适",
+  "Compact": "紧凑",
+  "Show done": "显示已完成",
+  "Show canceled": "显示已取消",
+  "Due today": "今天到期",
+  "Due within 7 days": "7 天内到期",
+  "No due date": "无截止日期",
+  "No project": "无项目",
+  "Read-only": "只读",
+  "Save as team default": "设为团队默认",
+  "Saved as the team's default view.": "已设为团队默认视图。",
+  "Only a maintainer can change the team's default view.": "只有维护者可以修改团队默认视图。",
+  "These filters stay on this device and are not saved in the shared view: {fields}.": "这些筛选只保留在本机，不保存到共享视图：{fields}。",
+  "Blocked by {count}: {titles}": "有 {count} 项前置任务未完成：{titles}",
+  "{count} related tasks": "{count} 项关联任务",
+  // What "Related to me" (与我相关) includes on each tab: relevance.js and the panels' rules.
+  "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).": "与我相关：分给你的任务，以及你创建的、正等你处理的任务（待验收，或还没有负责人）。",
+  "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.": "与我相关：本身点名你的提及；打开“含 @all”后也包括提到所有人的提及。",
+  "Related to me: pages waiting for you to review them or to revise them.": "与我相关：等你审阅或等你修改的页面。",
+  "Related to me: your drafts, votes you may still answer, votes waiting for you, and closed votes you took part in.": "与我相关：你的草稿、你还能投票的进行中投票、等你处理的投票，以及你参与过的已结束投票。",
+  "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.": "与我相关：你评论过的讨论、其他成员在评论中提到你的讨论，以及你负责或被分配的条目的讨论。",
 };
 
 },
@@ -5239,6 +5062,11 @@ module.exports = {
   "Outcome: {label}": "结果：{label}",
   "Details": "详情",
   "Context": "背景",
+
+  // Orbit Projects: an issue's or a pull request's state, in GitHub's Chinese words. The shared "Open" (打开, a verb) and
+  // "Closed" (已结束, a vote) do not fit, so these context keys exist; in English the view shows the plain word.
+  "GitHub state: Open": "未关闭",
+  "GitHub state: Closed": "已关闭",
 };
 
 },
@@ -9075,6 +8903,27 @@ function reviewState(frontmatter) {
   const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
   return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
 }
+// The member whose agent asked for a page's review: the owner of its review decision (`decision`, a clean journal
+// record, with the owner's own `ballot` when there is one). A reviewer who owns the decision asked for the review only
+// when the decision existed before their first verdict: a verdict on a page without a decision creates it together with
+// that ballot (review.js decisionFor), owned by the reviewer.
+function reviewRequester(info, decision, ballot) {
+  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
+  const owner = decision.values.owner;
+  if (typeof owner !== "string" || !owner) return "";
+  if (!info.reviewers.includes(owner)) return owner;
+  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+}
+// Whom a page under review waits for, the suite's one rule (Board's 审阅 tab, Split View's 待审阅 list and Notify's review
+// to-dos all use it, so their counts agree): its reviewers while it is pending or revised; after a request for changes
+// its authors, or, when it names no member author (an agent page keeps `Author: []`), the member who asked for the
+// review, so that a request for changes is never nobody's. Nobody once it is approved.
+function waitsFor(info, actor, requester = "") {
+  if (!info || !actor) return false;
+  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
+  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
+}
 function bannerLine(state, reviewers, actor = "") {
   const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
   return `${MARKER} · ${BANNERS[state](who)}`;
@@ -9089,7 +8938,7 @@ function withBanner(raw, line) {
   return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
 }
 
-module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+module.exports = { reviewState, reviewRequester, waitsFor, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
 
 },
 "orbit-collab-core/comment-anchor.js": (module, exports) => {
@@ -9440,7 +9289,8 @@ module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, com
 //   pickDecision(app, { decisions, selected, onApply }) build items from records (taskItem / decisionItem).
 // - pickNotes(app, { exclude, max, note, onApply }) multi-selects Markdown notes (never Archive, private, hidden or
 //   Orbit data); onApply(paths).
-// - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips.
+// - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips,
+//   drawn as the UI kit's filter chips (value only; no field name).
 // - tokenField(parent, { value, suggestions, placeholder, label, onChange, disabled, maxLength }) multi-select labels:
 //   chips, typing creates, Enter/comma adds, Backspace on empty removes the last, × removes one. `.value` is an array.
 // - comboField(parent, { value, options, placeholder, label, createLabel, onChange, disabled }) single select with
@@ -9451,6 +9301,7 @@ module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, com
 const obsidian = require("obsidian");
 const { Modal, setIcon } = obsidian;
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { archivedPath, within } = __orbitUse("orbit-collab-core/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { safeNotePath } = __orbitUse("orbit-collab-core/core.js");
@@ -9534,7 +9385,7 @@ class ListPicker extends Modal {
     this.titleEl?.setText?.(this.options.title || t("Choose"));
     const contentEl = this.contentEl;
     this.search = node(contentEl, "input", "orbit-picker-search");
-    this.search.type = "search"; this.search.autocomplete = "off"; this.search.spellcheck = false;
+    this.search.type = "search"; this.search.autocomplete = "off"; this.search.spellcheck = false; this.search.dataset.field = "search";
     this.search.placeholder = this.options.placeholder || t("Search…");
     this.search.setAttribute("aria-label", this.options.placeholder || t("Search…"));
     if (this.options.note) node(contentEl, "p", "orbit-picker-note", this.options.note);
@@ -9547,10 +9398,8 @@ class ListPicker extends Modal {
       this.count = node(footer, "span", "orbit-picker-count");
       this.count.setAttribute("aria-live", "polite");
       node(footer, "span", "orbit-ui-spacer");
-      const cancel = node(footer, "button", "orbit-ui-btn mod-quiet", t("Cancel")); cancel.type = "button";
-      cancel.addEventListener("click", () => this.close());
-      this.applyButton = node(footer, "button", "orbit-ui-btn mod-primary", this.options.applyLabel || t("Apply")); this.applyButton.type = "button";
-      this.applyButton.addEventListener("click", () => this.apply());
+      kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
+      this.applyButton = kit.button(footer, { label: this.options.applyLabel || t("Apply"), variant: "primary", onClick: () => this.apply() });
     }
     this.search.addEventListener("input", () => this.render());
     this.search.addEventListener("keydown", event => {
@@ -9696,25 +9545,24 @@ function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply
 
 // ---- Chips -------------------------------------------------------------------------------------------------------
 
+// A value's chip: the kit's valueChip (ui-kit.js; its value is a button only when the chip opens something, × only when
+// it can be removed), with the pickers' focus keys, which bring the focus back after a redraw, and `title` as a tooltip
+// (the value stays the chip's name).
+function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusKey, removable = true }) {
+  const chip = kit.valueChip(parent, { icon: glyph, value: label, onOpen: onOpen || undefined, onRemove: removable ? onRemove : undefined });
+  chip.classList.add("orbit-picker-chip");
+  const body = chip.querySelector(".orbit-ui-filter-chip-open"), remove = chip.querySelector(".orbit-ui-filter-chip-remove");
+  if (title) body.title = title;
+  if (focusKey) { body.dataset.focusKey = `${focusKey}-open`; if (remove) remove.dataset.focusKey = `${focusKey}-remove`; }
+  return chip;
+}
 function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
   ensureStyles(parent.ownerDocument);
   const list = node(parent, "div", `orbit-picker-chips${className ? ` ${className}` : ""}`);
   for (const item of items) {
-    const chip = node(list, "span", "orbit-picker-chip");
+    const chip = valueChip(list, { label: item.label, icon: item.icon, title: item.title, focusKey: item.focusKey, onOpen: item.onOpen ? () => item.onOpen(item.id) : null,
+      removable: !disabled && Boolean(onRemove), onRemove: () => onRemove(item.id) });
     if (item.tone) chip.dataset.tone = item.tone;
-    const body = item.onOpen ? node(chip, "button", "orbit-picker-chip-open") : node(chip, "span", "orbit-picker-chip-open");
-    if (item.onOpen) { body.type = "button"; body.addEventListener("click", () => item.onOpen(item.id)); }
-    if (item.icon) icon(body, item.icon);
-    node(body, "span", "orbit-picker-chip-label", item.label);
-    if (item.title) body.title = item.title;
-    if (item.focusKey) body.dataset.focusKey = `${item.focusKey}-open`;
-    if (!disabled && onRemove) {
-      const remove = node(chip, "button", "orbit-picker-chip-remove"); remove.type = "button";
-      icon(remove, "x", "orbit-picker-glyph");
-      remove.setAttribute("aria-label", t("Remove {name}", { name: item.label }));
-      if (item.focusKey) remove.dataset.focusKey = `${item.focusKey}-remove`;
-      remove.addEventListener("click", event => { event.stopPropagation(); onRemove(item.id); });
-    }
   }
   if (!items.length && empty) node(list, "span", "orbit-picker-empty-inline", empty);
   return list;
@@ -9797,13 +9645,10 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   const render = () => {
     chips.replaceChildren();
     for (const item of values) {
-      const chip = node(chips, "span", "orbit-picker-chip is-token");
-      node(chip, "span", "orbit-picker-chip-label", item);
-      if (!el.disabled) {
-        const remove = node(chip, "button", "orbit-picker-chip-remove"); remove.type = "button"; remove.tabIndex = -1;
-        icon(remove, "x"); remove.setAttribute("aria-label", t("Remove {name}", { name: item }));
-        remove.addEventListener("click", () => { values = values.filter(entry => entry !== item); render(); commit(); input.focus(); });
-      }
+      const chip = valueChip(chips, { label: item, removable: !el.disabled, onRemove: () => { values = values.filter(entry => entry !== item); render(); commit(); input.focus(); } });
+      chip.classList.add("is-token");
+      const remove = chip.querySelector(".orbit-ui-filter-chip-remove");
+      if (remove) remove.tabIndex = -1;
     }
     input.placeholder = values.length ? "" : placeholder;
   };
@@ -9854,8 +9699,8 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.placeholder = placeholder;
   input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false");
   if (label) input.setAttribute("aria-label", label);
-  const clear = node(el, "button", "orbit-ui-icon-btn mod-small orbit-picker-combo-clear"); clear.type = "button";
-  icon(clear, "x"); clear.setAttribute("aria-label", t("Clear"));
+  const clear = kit.iconButton(el, { icon: "x", label: t("Clear"), size: "small" });
+  clear.classList.add("orbit-picker-combo-clear");
   const list = new Suggestions(input, { label, onPick: item => choose(item.value) });
   input.setAttribute("aria-controls", list.id);
   const show = () => { input.value = current ? format(current) : ""; clear.hidden = !current || el.disabled; };
@@ -9987,17 +9832,9 @@ const CSS = `
 .orbit-picker-count { color: var(--text-muted); font-size: 12px; }
 .orbit-picker-error:empty { display: none; }
 .orbit-picker-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
-.orbit-picker-chip { display: inline-flex; align-items: center; max-width: 100%; height: 26px; border: 1px solid var(--background-modifier-border); border-radius: 999px; background: var(--background-primary); font-size: 13px; }
-.orbit-picker-chip.is-token { height: 22px; border-color: transparent; background: var(--background-modifier-hover); font-size: 12px; }
-.orbit-picker-chip-open { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 10px; color: var(--text-normal); }
-.orbit-picker-chip.is-token .orbit-picker-chip-open, .orbit-picker-chip.is-token > .orbit-picker-chip-label { padding: 0 4px 0 8px; }
-body button.orbit-picker-chip-open { margin: 0; border: 0; border-radius: 999px; background: transparent; box-shadow: none; font: inherit; cursor: pointer; }
-body button.orbit-picker-chip-open:hover { color: var(--text-accent); }
-.orbit-picker-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body button.orbit-picker-chip-remove { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 20px; margin: 0 3px 0 -4px; padding: 0; border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer; }
-body button.orbit-picker-chip-remove:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-body button.orbit-picker-chip-remove:focus-visible, body button.orbit-picker-chip-open:focus-visible { outline: none; box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45); }
-.orbit-picker-chip-remove svg { width: 12px; height: 12px; }
+/* Value chips are the kit's value chips (kit.valueChip). In a field a long value may use the field's width; the kit
+   caps filter chips at 280 px for toolbars. */
+.orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }
 .orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }
 .orbit-picker-add { align-self: flex-start; }
 .orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }
@@ -10021,345 +9858,1612 @@ module.exports = {
 };
 
 },
-"orbit-board/src/whiteboard-panel.js": (module, exports) => {
+"orbit-collab-core/ui-kit.js": (module, exports) => {
+"use strict";
+// The Orbit UI kit's helpers (round Feature 12, 0.1.0-dev.6): plain DOM builders for the kit classes in Orbit
+// Identity's stylesheet (`orbit-ui-*`), so every surface draws buttons, toolbars, popovers and rows the same way.
+// A helper returns DOM, registers nothing on the window or the document while nothing is open, and leaves cleanup to the
+// caller's view: a popover adds its listeners when it opens and removes them when it closes, and nothing keeps a timer
+// while nothing is shown. Text reaches the helpers translated by the caller's t(); the kit's own words (More, Clear,
+// Remove, relative times) come from the shared catalogs.
+//
+//   el(parent, tag, className?, text?)                                    → element
+//   button(parent, { label, icon?, trailingIcon?, variant?, size?, onClick, tooltip?, disabled?, pressed?, kbd? }) → button
+//     variant "primary", "soft", "quiet", "danger", "link", or "primary danger" for a red fill; size "small" or
+//     "large". A button without a label is square (`mod-icon`) and is named by `tooltip`. `trailingIcon` follows the
+//     label (a menu trigger's "chevron-down"). A labelled button that discloses something (a section, a thread, a
+//     menu) sets aria-expanded; "true" draws it open: a pressed surface and its trailing chevron turned over.
+//   inlineLink(parent, { label, onClick, action?, tooltip?, disabled? }) → span: a link inside a sentence that wraps
+//     with it (role link; with `action` role button). A <button> cannot wrap: browsers lay it out as one block.
+//   iconButton(parent, { icon, label, onClick, size?, pressed?, expand?, badge? }) → button
+//     `label` is the aria-label, which Obsidian shows as the tooltip; with `expand` it is the label that slides out.
+//   segmented(parent, { options: [{ id, label?, icon?, count? }], value, onChange, iconsOnly?, label? })
+//     → { el, set(id), setCount(id, n) }: a radio group whose thumb glides to the chosen option.
+//   toolbar(parent, { sub? }) → { el, start, end, fit() }: controls with data-fold="n" fold into More, lowest n first.
+//   search(parent, { placeholder, value, onInput, delay? }) → { el, input, set(text) }
+//   filterChip(parent, { icon?, field, value, onOpen, onRemove }) → chip; onOpen(anchor)
+//   valueChip(parent, { icon?, value, title?, onOpen?, onRemove? }) → chip: a filter chip without a field name; it
+//     opens only with onOpen (else its value is text) and has × only with onRemove.
+//   popover(anchor, build, { placement?, width? }) → { close, el }; build(panel, close)
+//   popSection(panel, title?) → section
+//   popRow(section, { label, icon?, hint?, checked?, onClick? }) → row; row.control is the slot on its right
+//   switchControl(parent, { value, onChange, label }) → switch
+//   group(parent, { key, title, icon?, count?, open, onToggle, actions? }) → { el, header, body, setCount(n), setOpen(open) }
+//   rows(parent, { cols }) → list; row(list, { selected?, onOpen? }) → row; cell(row, className?, text?) → cell
+//   avatarStack(parent, logins, { renderPerson, max? }) → element
+//   avatarFilter(parent, { logins, selected?, onChange, renderPerson, name?, label?, max?, title? })
+//     → { el, get(), set(logins), update(logins) }: members' avatars that toggle (aria-pressed) to filter a view; past
+//     `max` a +n button lists the rest in a popover; Clear ends the filter. renderPerson(parent, login, { onClick })
+//     draws an avatar button (Identity's renderPerson does).
+//   statusIcon(parent, status), priorityIcon(parent, priority) → element
+//   spinner(parent), empty(parent, { icon, text, action? }) → element
+//   relativeTime(ms, now?) → 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日
+const { setIcon, Scope } = require("obsidian");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+
+function el(parent, tag, className, text) {
+  const node = parent.ownerDocument.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  parent.appendChild(node);
+  return node;
+}
+// The control's icon as its own child: setIcon fills an element, so the SVG moves out of a scratch holder.
+function glyph(parent, name, className) {
+  if (!name) return null;
+  const holder = parent.ownerDocument.createElement("span");
+  try { setIcon?.(holder, name); } catch { return null; }
+  const svg = holder.querySelector("svg");
+  if (!svg) return null;
+  if (className) svg.classList.add(className);
+  svg.setAttribute("aria-hidden", "true");
+  parent.appendChild(svg);
+  return svg;
+}
+// An icon by name, or an element the caller drew (a status icon, an avatar), in a box of its own.
+function iconBox(parent, icon, className) {
+  const box = el(parent, "span", className);
+  box.setAttribute("aria-hidden", "true");
+  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch { /* Icons are decoration. */ } }
+  else if (icon?.nodeType === 1) box.appendChild(icon);
+  return box;
+}
+const countText = value => (value === undefined || value === null || value === false ? "" : String(value));
+const nameOf = node => (node.getAttribute("aria-label") || node.querySelector(".orbit-ui-btn-label, .orbit-ui-segmented-label")?.textContent || node.textContent || "").trim();
+
+const VARIANTS = new Set(["primary", "soft", "quiet", "danger", "link"]);
+function button(parent, { label = "", icon, trailingIcon, variant, size, onClick, tooltip, disabled = false, pressed, kbd } = {}) {
+  const node = el(parent, "button", "orbit-ui-btn");
+  node.type = "button";
+  for (const name of String(variant || "").split(/\s+/)) if (VARIANTS.has(name)) node.classList.add(`mod-${name}`);
+  if (size === "small" || size === "large") node.classList.add(`mod-${size}`);
+  glyph(node, icon);
+  if (label) el(node, "span", "orbit-ui-btn-label", label); else if (!trailingIcon) node.classList.add("mod-icon");
+  if (kbd) el(node, "kbd", "orbit-ui-kbd", kbd);
+  // A trailing chevron turns over while the button is expanded (the stylesheet reads aria-expanded).
+  if (trailingIcon) glyph(node, trailingIcon, "orbit-ui-btn-trail")?.classList.toggle("orbit-ui-btn-chevron", /^chevron-/.test(trailingIcon));
+  // Obsidian shows an aria-label as the tooltip (its own setTooltip sets the same attribute).
+  if (tooltip) node.setAttribute("aria-label", tooltip);
+  if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
+  node.disabled = Boolean(disabled);
+  if (onClick) node.addEventListener("click", onClick);
+  return node;
+}
+
+function iconButton(parent, { icon, label = "", onClick, size, pressed, expand = false, badge } = {}) {
+  const node = el(parent, "button", `orbit-ui-icon-btn${size === "small" ? " mod-small" : ""}${expand ? " mod-expand" : ""}`);
+  node.type = "button";
+  glyph(node, icon);
+  // An expanding button is named by the label it shows on hover, so no tooltip repeats it; a plain one by aria-label.
+  if (expand) el(node, "span", "orbit-ui-btn-label", label);
+  else if (label) node.setAttribute("aria-label", label);
+  if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
+  if (badge !== undefined) el(node, "span", "orbit-ui-btn-badge", countText(badge)).setAttribute("aria-hidden", "true");
+  if (onClick) node.addEventListener("click", onClick);
+  return node;
+}
+
+// A link inside a sentence: it takes the sentence's font and wraps with it, its underline and focus ring following each
+// line. A span with role "link" (Enter follows it), or with `action` role "button" (Enter and Space), because browsers
+// lay a <button> out as one inline block that moves to the next line whole.
+function inlineLink(parent, { label = "", onClick, action = false, tooltip, disabled = false } = {}) {
+  const node = el(parent, "span", "orbit-ui-link", label);
+  node.setAttribute("role", action ? "button" : "link");
+  node.tabIndex = disabled ? -1 : 0;
+  if (disabled) node.setAttribute("aria-disabled", "true");
+  if (tooltip) node.setAttribute("aria-label", tooltip);
+  const activate = event => { if (node.getAttribute("aria-disabled") !== "true") onClick?.(event); };
+  node.addEventListener("click", activate);
+  node.addEventListener("keydown", event => {
+    if (event.key === "Enter" || (action && event.key === " ")) { event.preventDefault(); activate(event); }
+  });
+  return node;
+}
+
+// A radio group with one tab stop: arrows move and choose, as native radios do. The selected option's offset and width
+// go to --orbit-ui-thumb-x/-w, so the ::before thumb glides; one ResizeObserver keeps them right when counts or labels
+// change the options' widths. Until it has measured, the selected option draws itself (older markup does the same).
+function segmented(parent, { options = [], value, onChange, iconsOnly = false, label } = {}) {
+  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}`);
+  root.setAttribute("role", "radiogroup");
+  if (label) root.setAttribute("aria-label", label);
+  const items = new Map();
+  let current;
+  for (const option of options) {
+    const item = el(root, "button");
+    item.type = "button"; item.dataset.id = String(option.id); item.setAttribute("role", "radio");
+    glyph(item, option.icon);
+    if (iconsOnly) item.setAttribute("aria-label", option.label ?? String(option.id));
+    else if (option.label !== undefined) el(item, "span", "orbit-ui-segmented-label", option.label);
+    if (!iconsOnly && option.count !== undefined) el(item, "span", "orbit-ui-count", countText(option.count));
+    item.addEventListener("click", () => choose(option.id));
+    items.set(option.id, item);
+  }
+  const place = () => {
+    const item = items.get(current);
+    if (!item?.offsetWidth) { root.classList.remove("has-thumb"); return; }
+    root.style.setProperty("--orbit-ui-thumb-x", `${item.offsetLeft}px`);
+    root.style.setProperty("--orbit-ui-thumb-w", `${item.offsetWidth}px`);
+    root.classList.add("has-thumb");
+  };
+  function set(id) {
+    current = id;
+    for (const [key, item] of items) {
+      const on = key === id;
+      item.classList.toggle("is-active", on); item.setAttribute("aria-checked", String(on)); item.tabIndex = on ? 0 : -1;
+    }
+    if (!items.has(id) && items.size) items.values().next().value.tabIndex = 0;
+    if (root.isConnected) place();
+  }
+  function choose(id, focus = false) {
+    const changed = id !== current;
+    set(id);
+    if (focus) items.get(id)?.focus();
+    if (changed) onChange?.(id);
+  }
+  function setCount(id, value) {
+    const item = items.get(id);
+    if (!item || iconsOnly) return;
+    (item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count")).textContent = countText(value);
+  }
+  root.addEventListener("keydown", event => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!step && event.key !== "Home" && event.key !== "End") return;
+    const list = [...items].filter(([, item]) => !item.disabled && item.getClientRects().length);
+    const index = list.findIndex(([, item]) => item === event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const [id] = event.key === "Home" ? list[0] : event.key === "End" ? list.at(-1) : list[(index + step + list.length) % list.length];
+    choose(id, true);
+  });
+  const Observer = root.ownerDocument.defaultView?.ResizeObserver;
+  if (Observer) new Observer(place).observe(root);
+  set(value);
+  return { el: root, set, setCount };
+}
+
+// One row: what you look at on the left (start), the actions on the right (end). When the row is too narrow, controls
+// marked data-fold="n" hide (lowest n first) and a More button lists them; the row never wraps. fit() runs on resize
+// (one ResizeObserver on the row) and after focus moves, because a search field widens while it has focus; call it
+// after adding or relabelling controls. An expanding button's label needs room to slide out, so the widest closed label
+// is kept free. A sub row (row 2) hides while it is empty and never folds.
+function toolbar(parent, { sub = false } = {}) {
+  const root = el(parent, "div", `orbit-ui-toolbar${sub ? " mod-sub" : ""}`);
+  const start = el(root, "div", "orbit-ui-toolbar-start");
+  el(root, "span", "orbit-ui-spacer");
+  const end = el(root, "div", "orbit-ui-toolbar-end");
+  if (sub) return { el: root, start, end, fit() {} };
+  const win = root.ownerDocument.defaultView || globalThis;
+  let more = null, folded = [], scheduled = false;
+  // Width still to come: a search field opening or closing (its CSS width), and the widest label that may slide out.
+  const growth = () => {
+    let grow = 0, label = 0;
+    for (const field of root.querySelectorAll(".orbit-ui-search.mod-expand")) {
+      if (field.closest(".is-folded")) continue;
+      const style = win.getComputedStyle(field), open = field.matches(":focus-within, .has-value");
+      const target = open ? parseFloat(style.getPropertyValue("--orbit-ui-search-width")) || 200 : parseFloat(style.getPropertyValue("--orbit-ui-control")) || 28;
+      grow += target - field.getBoundingClientRect().width;
+    }
+    for (const text of root.querySelectorAll(".orbit-ui-icon-btn.mod-expand:not(.is-folded) > .orbit-ui-btn-label")) label = Math.max(label, text.scrollWidth - text.clientWidth);
+    return grow + label;
+  };
+  const need = () => start.scrollWidth + end.scrollWidth + 8 + growth();
+  function fit() {
+    scheduled = false;
+    // A popover anchored in this row stays where it opened; the row fits again once focus comes back to it.
+    if (!root.isConnected || !root.clientWidth || root.querySelector("[aria-expanded='true']")) return;
+    for (const node of folded) node.classList.remove("is-folded");
+    folded = [];
+    if (more) more.hidden = true;
+    const room = root.clientWidth;
+    if (need() <= room) return;
+    more ||= moreButton();
+    more.hidden = false;
+    // More goes last, but before a trailing primary action, which always stays at the row's end. It moves only when it
+    // is not in its place yet: a move takes it out of the document for a moment, which drops its focus and the click in
+    // progress on it (a press on More moves the focus into the row, and the row fits again before the button is up).
+    const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
+    if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
+    const candidates = [...start.children, ...end.children].filter(node => node !== more && node.dataset.fold !== undefined && !node.hidden)
+      .sort((a, b) => (Number(a.dataset.fold) || 0) - (Number(b.dataset.fold) || 0));
+    for (const node of candidates) {
+      if (need() <= room) break;
+      node.classList.add("is-folded"); folded.push(node);
+    }
+    if (!folded.length) more.hidden = true;
+  }
+  const schedule = () => { if (!scheduled) { scheduled = true; win.requestAnimationFrame(fit); } };
+  function moreButton() {
+    const node = iconButton(end, { icon: "more-horizontal", label: t("More"), onClick: () => openMore(node) });
+    node.classList.add("orbit-ui-toolbar-more"); node.setAttribute("aria-haspopup", "dialog");
+    return node;
+  }
+  // The folded controls as rows; a folded segmented control as a section of choices. A chosen row clicks the control,
+  // and a popover that the control opens anchors to More while the control is folded.
+  const openMore = anchor => popover(anchor, (panel, close) => {
+    const actions = popSection(panel);
+    for (const node of folded) {
+      if (node.classList.contains("orbit-ui-segmented")) {
+        const section = popSection(panel, node.getAttribute("aria-label") || "");
+        for (const option of node.querySelectorAll(":scope > button")) {
+          popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), checked: option.classList.contains("is-active"),
+            onClick: () => { close(); option.click(); } });
+        }
+      } else popRow(actions, { label: nameOf(node), icon: node.querySelector("svg")?.cloneNode(true), onClick: () => { close(); node.click(); } });
+    }
+    if (!actions.childElementCount) actions.remove();
+  }, { placement: "bottom-end" });
+  const Observer = win.ResizeObserver;
+  if (Observer) new Observer(() => fit()).observe(root);
+  root.addEventListener("focusin", schedule);
+  root.addEventListener("focusout", schedule);
+  return { el: root, start, end, fit };
+}
+
+// An icon button that widens into a field while it has focus or text. Typing reports after `delay` ms (none by
+// default) and never mid-composition, so an input method's pinyin is not searched; Escape clears, then leaves.
+function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {}) {
+  const root = el(parent, "div", "orbit-ui-search mod-expand");
+  iconBox(root, "search", "orbit-ui-search-icon");
+  const input = el(root, "input", "orbit-ui-search-input");
+  input.type = "search"; input.placeholder = placeholder; input.spellcheck = false; input.autocomplete = "off";
+  if (placeholder) input.setAttribute("aria-label", placeholder);
+  const win = root.ownerDocument.defaultView || globalThis;
+  let timer = 0, composing = false;
+  const emit = () => { win.clearTimeout(timer); timer = 0; onInput?.(input.value); };
+  const set = text => { input.value = String(text ?? ""); root.classList.toggle("has-value", Boolean(input.value)); };
+  const changed = () => {
+    root.classList.toggle("has-value", Boolean(input.value));
+    if (composing) return;
+    win.clearTimeout(timer);
+    if (delay > 0) timer = win.setTimeout(emit, delay); else emit();
+  };
+  const clear = iconButton(root, { icon: "x", label: t("Clear"), size: "small", onClick: () => { set(""); emit(); input.focus(); } });
+  clear.classList.add("orbit-ui-search-clear"); clear.tabIndex = -1;
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; changed(); });
+  input.addEventListener("input", changed);
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing || composing) return;
+    event.preventDefault(); event.stopPropagation();
+    if (input.value) { set(""); emit(); } else input.blur();
+  });
+  set(value);
+  return { el: root, input, set };
+}
+
+// [icon field: value ×]; the chip opens the field's popover (onOpen receives the anchor), × removes the filter.
+function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } = {}) {
+  const chip = el(parent, "span", "orbit-ui-filter-chip");
+  const open = el(chip, "button", "orbit-ui-filter-chip-open");
+  open.type = "button";
+  glyph(open, icon);
+  el(open, "span", "orbit-ui-filter-chip-field", field);
+  el(open, "span", "orbit-ui-filter-chip-value", value);
+  if (onOpen) open.addEventListener("click", () => onOpen(open)); else open.disabled = true;
+  const remove = el(chip, "button", "orbit-ui-filter-chip-remove");
+  remove.type = "button"; remove.setAttribute("aria-label", t("Remove {name}", { name: field }));
+  glyph(remove, "x");
+  remove.addEventListener("click", event => { event.stopPropagation(); onRemove?.(); });
+  return chip;
+}
+// [icon value ×] without a field name: a chosen value that shows what it is by itself (a member, a label, a state).
+// The value opens the popover only with onOpen, else it is text; × appears only with onRemove. `title` names the chip
+// (its tooltip, and the name of its buttons).
+function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
+  const chip = el(parent, "span", "orbit-ui-filter-chip mod-value");
+  const open = el(chip, onOpen ? "button" : "span", "orbit-ui-filter-chip-open");
+  glyph(open, icon);
+  el(open, "span", "orbit-ui-filter-chip-value", value);
+  if (onOpen) { open.type = "button"; open.addEventListener("click", () => onOpen(open)); if (title) open.setAttribute("aria-label", title); }
+  else if (title) chip.title = title;
+  if (!onOpen && !onRemove) chip.classList.add("is-static");
+  if (onRemove) {
+    const remove = el(chip, "button", "orbit-ui-filter-chip-remove");
+    remove.type = "button"; remove.setAttribute("aria-label", t("Remove {name}", { name: title || value }));
+    glyph(remove, "x");
+    remove.addEventListener("click", event => { event.stopPropagation(); onRemove(); });
+  }
+  return chip;
+}
+
+// One popover at a time, fixed to the window 8px from its anchor (above it when there is no room below), inside the
+// window. It closes on Escape (a pushed keymap scope, so a dialog around it stays open), on a pointer press outside it
+// and its anchor, and when its anchor leaves the document; Escape and close() return focus to the anchor. Calling
+// popover() again for the open anchor closes it, so the anchor's click toggles. A folded toolbar control anchors to
+// More. Listeners and the observer exist only while it is open.
+const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
+let openPopover = null;
+function popover(anchor, build, { placement = "bottom-start", width } = {}) {
+  if (openPopover && openPopover.anchor === anchor) { openPopover.close(); return openPopover; }
+  openPopover?.close({ focus: false });
+  const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app;
+  const panel = doc.createElement("div");
+  panel.className = "orbit-ui-popover"; panel.tabIndex = -1; panel.setAttribute("role", "dialog");
+  if (width) panel.style.width = `${width}px`;
+  let closed = false, scope = null, observer = null, composing = false;
+  const target = () => (anchor.getClientRects().length ? anchor
+    : anchor.closest?.(".orbit-ui-toolbar")?.querySelector(":scope > .orbit-ui-toolbar-end > .orbit-ui-toolbar-more:not([hidden])") || anchor);
+  const handle = { anchor, el: panel, close };
+  function place() {
+    if (closed) return;
+    if (!anchor.isConnected) { close({ focus: false }); return; }
+    const box = target().getBoundingClientRect(), margin = 8, gap = 8, [side, align] = placement.split("-");
+    const wide = panel.offsetWidth, tall = panel.offsetHeight, right = win.innerWidth - margin, bottom = win.innerHeight - margin;
+    const below = box.bottom + gap, above = box.top - gap - tall, fitsBelow = below + tall <= bottom, fitsAbove = above >= margin;
+    const roomier = box.top > win.innerHeight - box.bottom;
+    const up = side === "top" ? fitsAbove || !fitsBelow && roomier : !fitsBelow && (fitsAbove || roomier);
+    const top = Math.max(margin, Math.min(up ? above : below, bottom - tall));
+    const left = Math.max(margin, Math.min(align === "end" ? box.right - wide : box.left, right - wide));
+    panel.style.left = `${Math.round(left)}px`; panel.style.top = `${Math.round(top)}px`;
+    panel.dataset.side = up ? "top" : "bottom";
+  }
+  const focusables = () => [...panel.querySelectorAll(FOCUSABLE)].filter(node => node.tabIndex >= 0 && !node.disabled && node.getClientRects().length);
+  const onPointer = event => { if (!panel.contains(event.target) && !anchor.contains(event.target) && !target().contains(event.target)) close({ focus: false }); };
+  const onScroll = event => { if (!panel.contains(event.target)) place(); };
+  const onKey = event => {
+    if (event.key === "Escape" && !scope && !event.isComposing && !composing) { event.preventDefault(); event.stopPropagation(); close(); return; }
+    if (event.key === "Tab") {
+      const items = focusables(), first = items[0], last = items.at(-1), active = doc.activeElement;
+      if (!items.length) { event.preventDefault(); return; }
+      if (event.shiftKey ? active === first || active === panel : active === last) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
+      return;
+    }
+    // Up and down walk the rows of a list of choices, as in a menu.
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const rows = [...panel.querySelectorAll("button.orbit-ui-pop-row:not(:disabled)")], index = rows.indexOf(doc.activeElement);
+    if (index < 0) return;
+    event.preventDefault();
+    rows[(index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
+  };
+  function close({ focus = true } = {}) {
+    if (closed) return;
+    const back = target();
+    closed = true;
+    if (openPopover === handle) openPopover = null;
+    panel.remove();
+    doc.removeEventListener("pointerdown", onPointer, true);
+    doc.removeEventListener("scroll", onScroll, true);
+    win.removeEventListener("resize", place);
+    observer?.disconnect();
+    if (scope) app.keymap.popScope(scope);
+    anchor.setAttribute("aria-expanded", "false");
+    if (focus && back.isConnected) back.focus({ preventScroll: true });
+  }
+  build?.(panel, () => close());
+  if (closed) return handle;
+  // Inside a dialog the popover joins its modal container, like the date picker, so the dialog's scrolling body never
+  // clips it and the dialog does not treat it as outside.
+  (anchor.closest?.(".modal-container") || doc.body).appendChild(panel);
+  openPopover = handle;
+  anchor.setAttribute("aria-expanded", "true");
+  panel.addEventListener("keydown", onKey);
+  panel.addEventListener("compositionstart", () => { composing = true; });
+  panel.addEventListener("compositionend", () => { composing = false; });
+  doc.addEventListener("pointerdown", onPointer, true);
+  doc.addEventListener("scroll", onScroll, true);
+  win.addEventListener("resize", place);
+  // Obsidian's keymap sees keys first (a capturing window listener), so a dialog would close on Escape before the
+  // popover heard it; a scope pushed on top takes Escape and passes every other key to the app's scope.
+  if (typeof Scope === "function" && app?.keymap && app.scope) {
+    scope = new Scope(app.scope);
+    scope.register([], "Escape", event => { if (composing || event?.isComposing) return true; close(); return false; });
+    app.keymap.pushScope(scope);
+  }
+  // The anchor can change size while it opens (an expanding label) and the content can grow; both move the panel.
+  const Observer = win.ResizeObserver;
+  if (Observer) { observer = new Observer(() => place()); observer.observe(panel); observer.observe(target()); }
+  place();
+  (focusables()[0] || panel).focus({ preventScroll: true });
+  return handle;
+}
+
+function popSection(panel, title) {
+  const section = el(panel, "div", "orbit-ui-pop-section");
+  if (title) el(section, "div", "orbit-ui-pop-title", title);
+  return section;
+}
+// A row of a popover: label on the left, a control on the right (row.control). With onClick the row is a button; with
+// `checked` it is a choice whose check mark follows aria-pressed. A row whose control is a switch toggles it on click.
+function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
+  const row = el(section, onClick ? "button" : "div", "orbit-ui-pop-row");
+  if (onClick) { row.type = "button"; row.addEventListener("click", onClick); }
+  if (icon) iconBox(row, icon, "orbit-ui-pop-icon");
+  el(row, "span", "orbit-ui-pop-label", label);
+  if (hint) el(row, "span", "orbit-ui-pop-hint", hint);
+  row.control = el(row, "span", "orbit-ui-pop-control");
+  if (checked !== undefined) { row.setAttribute("aria-pressed", String(Boolean(checked))); glyph(row.control, "check", "orbit-ui-pop-check"); }
+  if (!onClick) row.addEventListener("click", event => { if (!row.control.contains(event.target)) row.control.querySelector(".orbit-ui-switch")?.click(); });
+  return row;
+}
+
+// A switch named by visually hidden text, not aria-label, so Obsidian shows no tooltip beside a visible row label.
+function switchControl(parent, { value = false, onChange, label = "" } = {}) {
+  const node = el(parent, "button", "orbit-ui-switch");
+  node.type = "button"; node.setAttribute("role", "switch"); node.setAttribute("aria-checked", String(Boolean(value)));
+  if (label) el(node, "span", "orbit-ui-sr", label);
+  node.addEventListener("click", () => {
+    const next = node.getAttribute("aria-checked") !== "true";
+    node.setAttribute("aria-checked", String(next));
+    onChange?.(next);
+  });
+  return node;
+}
+
+// A collapsible group: the header toggles (chevron, icon, title, count), hover actions sit on its right, and the body
+// folds by its grid row (0fr ↔ 1fr). onToggle(open, key) lets the view remember the state; setOpen() folds or unfolds
+// without calling it, for "fold all".
+let groupSerial = 0;
+function group(parent, { key = "", title = "", icon, count, open = true, onToggle, actions = [] } = {}) {
+  const root = el(parent, "section", "orbit-ui-group");
+  if (key) root.dataset.key = key;
+  const header = el(root, "div", "orbit-ui-group-header");
+  const toggle = el(header, "button", "orbit-ui-group-toggle");
+  toggle.type = "button";
+  iconBox(toggle, "chevron-right", "orbit-ui-group-chevron");
+  if (icon) iconBox(toggle, icon, "orbit-ui-group-icon");
+  el(toggle, "span", "orbit-ui-group-title", title);
+  const counter = el(toggle, "span", "orbit-ui-count");
+  if (actions.length) {
+    const bar = el(header, "span", "orbit-ui-group-actions");
+    for (const action of actions) iconButton(bar, { icon: action.icon, label: action.label, size: "small", onClick: action.onClick });
+  }
+  const outer = el(root, "div", "orbit-ui-group-body"), body = el(outer, "div", "orbit-ui-group-inner");
+  outer.id = `orbit-ui-group-${++groupSerial}`;
+  toggle.setAttribute("aria-controls", outer.id);
+  const setOpen = next => { root.classList.toggle("is-open", Boolean(next)); toggle.setAttribute("aria-expanded", String(Boolean(next))); };
+  const setCount = value => { counter.textContent = countText(value); };
+  toggle.addEventListener("click", () => { const next = !root.classList.contains("is-open"); setOpen(next); onToggle?.(next, key); });
+  setOpen(open); setCount(count);
+  return { el: root, header, body, setCount, setOpen };
+}
+
+// Rows on one grid: the list sets --orbit-ui-cols once and every row and header shares the columns.
+function rows(parent, { cols } = {}) {
+  const list = el(parent, "div", "orbit-ui-rows");
+  list.setAttribute("role", "list");
+  if (cols) list.style.setProperty("--orbit-ui-cols", cols);
+  return list;
+}
+// A row opens on click and on Enter, except from its own controls and except when the click ends a text selection.
+function row(list, { selected = false, onOpen } = {}) {
+  const node = el(list, "div", `orbit-ui-row${selected ? " is-selected" : ""}`);
+  node.setAttribute("role", "listitem");
+  if (selected) node.setAttribute("aria-current", "true");
+  if (onOpen) {
+    node.tabIndex = 0; node.classList.add("is-action");
+    node.addEventListener("click", event => {
+      const selection = node.ownerDocument.getSelection?.();
+      if (event.target.closest?.("button, a, input, select, textarea, label, [contenteditable='true']")) return;
+      if (selection && !selection.isCollapsed && node.contains(selection.anchorNode)) return;
+      onOpen(event);
+    });
+    node.addEventListener("keydown", event => { if (event.key === "Enter" && event.target === node) { event.preventDefault(); onOpen(event); } });
+  }
+  return node;
+}
+function cell(rowNode, className, text) { return el(rowNode, "span", `orbit-ui-cell${className ? ` ${className}` : ""}`, text); }
+
+function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
+  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
+  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
+  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
+  return stack;
+}
+// A filter by member: their avatars in a row, each a toggle (aria-pressed); several may be chosen, and while any is the
+// others dim. Past `max` avatars the first max - 1 show and +n lists the rest in a popover with check marks (it stays
+// open while you choose); Clear ends the filter. onChange gets the chosen logins. update() takes a new list of members
+// and drops the chosen ones that left; set() chooses without calling onChange.
+function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
+  const root = el(parent, "div", "orbit-ui-avatar-filter");
+  root.setAttribute("role", "group");
+  if (title) root.setAttribute("aria-label", title);
+  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
+  const sync = () => {
+    root.classList.toggle("is-filtered", chosen.size > 0);
+    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
+    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
+    if (clear) clear.hidden = chosen.size === 0;
+  };
+  const changed = () => { sync(); onChange?.([...chosen]); };
+  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
+  const render = () => {
+    root.replaceChildren(); avatars = new Map();
+    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
+    rest = list.slice(shown.length);
+    for (const login of shown) {
+      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
+      if (!node) continue;
+      node.removeAttribute("title"); node.dataset.login = login;
+      if (label) node.setAttribute("aria-label", label(login));
+      avatars.set(login, node);
+    }
+    more = null;
+    if (rest.length) {
+      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title || t("Members") });
+      more.classList.add("orbit-ui-avatar-filter-more");
+      const anchor = more;
+      anchor.addEventListener("click", () => popover(anchor, panel => {
+        const section = popSection(panel, title || t("Members"));
+        for (const login of rest) {
+          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
+          item.dataset.login = login;
+        }
+      }, { placement: "bottom-end" }));
+    }
+    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
+    sync();
+  };
+  const update = next => {
+    list = [...new Set((next || []).filter(Boolean))];
+    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
+    render();
+  };
+  update(logins);
+  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
+}
+
+// Status and priority marks: inline 14px SVG drawn in currentColor, one tone each (the stylesheet picks it from
+// data-status or data-priority); the check, cross and exclamation are cut out in --orbit-ui-icon-cut.
+const SVG_NS = "http://www.w3.org/2000/svg";
+const RING = ["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }];
+const CUT = { fill: "none", class: "orbit-ui-icon-cut", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" };
+const STATUS_SHAPES = {
+  backlog: [["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-dasharray": "1.6 1.28" }]],
+  todo: [RING],
+  "in-progress": [RING, ["path", { d: "M7 7V3.5a3.5 3.5 0 0 1 0 7z", fill: "currentColor" }]],
+  "in-review": [RING, ["path", { d: "M7 7V3.5a3.5 3.5 0 1 1-3.5 3.5z", fill: "currentColor" }]],
+  done: [["circle", { cx: 7, cy: 7, r: 6.25, fill: "currentColor" }], ["path", { d: "M4.4 7.2 6.2 9l3.4-3.6", ...CUT }]],
+  canceled: [["circle", { cx: 7, cy: 7, r: 6.25, fill: "currentColor" }], ["path", { d: "m5.1 5.1 3.8 3.8m0-3.8-3.8 3.8", ...CUT }]],
+};
+const BARS = [[1.5, 8.5, 3.5], [5.75, 5.5, 6.5], [10, 2.5, 9.5]];
+const PRIORITY_LEVELS = { low: 1, medium: 2, high: 3 };
+function priorityShapes(priority) {
+  if (priority === "urgent") return [["rect", { x: 1, y: 1, width: 12, height: 12, rx: 3, fill: "currentColor" }], ["path", { d: "M7 3.9v3.6", ...CUT, "stroke-width": 1.6 }], ["circle", { cx: 7, cy: 10.1, r: .95, class: "orbit-ui-icon-cut-fill" }]];
+  if (!PRIORITY_LEVELS[priority]) return [3, 7, 11].map(cx => ["circle", { cx, cy: 7, r: 1.15, fill: "currentColor" }]);
+  return BARS.map(([x, y, height], index) => ["rect", { x, y, width: 2.5, height, rx: .75, fill: "currentColor", ...(index >= PRIORITY_LEVELS[priority] ? { class: "is-off" } : {}) }]);
+}
+function drawIcon(parent, className, shapes) {
+  const box = el(parent, "span", className), doc = parent.ownerDocument, svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 14 14"); svg.setAttribute("width", "14"); svg.setAttribute("height", "14"); svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attributes] of shapes) {
+    const shape = doc.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attributes)) shape.setAttribute(name, String(value));
+    svg.appendChild(shape);
+  }
+  box.appendChild(svg);
+  return box;
+}
+function statusIcon(parent, status) {
+  const known = Object.hasOwn(STATUS_SHAPES, status) ? status : "todo";
+  const box = drawIcon(parent, "orbit-ui-status", STATUS_SHAPES[known]);
+  box.dataset.status = known;
+  return box;
+}
+function priorityIcon(parent, priority) {
+  const known = priority === "urgent" || Object.hasOwn(PRIORITY_LEVELS, priority) ? priority : "none";
+  const box = drawIcon(parent, "orbit-ui-priority", priorityShapes(known));
+  box.dataset.priority = known;
+  return box;
+}
+
+function spinner(parent) {
+  const node = el(parent, "span", "orbit-ui-spinner");
+  node.setAttribute("aria-hidden", "true");
+  return node;
+}
+// Icon, one sentence, one action ({ label, icon?, variant?, onClick }).
+function empty(parent, { icon, text = "", action } = {}) {
+  const box = el(parent, "div", "orbit-ui-empty");
+  if (icon) iconBox(box, icon, "orbit-ui-empty-icon");
+  el(box, "p", "orbit-ui-empty-text", text);
+  if (action) button(box, action);
+  return box;
+}
+
+// 刚刚, 5 分钟前, 2 小时前 (today), 昨天 14:20, 11月9日, 2025年11月9日; in English Just now, 5m ago, 2h ago,
+// Yesterday 14:20, Nov 9, Nov 9, 2025. A later time today reads as its clock time. Formatters are made once per language.
+const formats = new Map();
+function format(lang, kind) {
+  const key = `${lang}:${kind}`;
+  if (!formats.has(key)) {
+    formats.set(key, kind === "relative" ? new Intl.RelativeTimeFormat(lang, { numeric: "always", style: "narrow" })
+      : kind === "clock" ? new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        : new Intl.DateTimeFormat(lang, { month: lang === "en" ? "short" : "long", day: "numeric", ...(kind === "year" ? { year: "numeric" } : {}) }));
+  }
+  return formats.get(key);
+}
+function relativeTime(ms, now = Date.now()) {
+  const time = typeof ms === "string" ? Date.parse(ms) : Number(ms);
+  if (!Number.isFinite(time) || time <= 0) return "";
+  const lang = language(), ago = now - time, date = new Date(time), today = new Date(now);
+  if (Math.abs(ago) < 45000) return t("Just now");
+  // Chinese puts a space between the number and the unit, as the rest of the interface does: 5 分钟前.
+  const relative = (value, unit) => { const text = format(lang, "relative").format(-value, unit); return lang === "en" ? text : text.replace(/(\d)(?=[^\d\s.,])/gu, "$1 "); };
+  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  try {
+    if (ago > 0 && ago < 3600000) return relative(Math.max(1, Math.floor(ago / 60000)), "minute");
+    if (sameDay(date, today)) return ago > 0 ? relative(Math.floor(ago / 3600000), "hour") : format(lang, "clock").format(date);
+    if (sameDay(date, new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))) return `${t("Yesterday")} ${format(lang, "clock").format(date)}`;
+    return format(lang, date.getFullYear() === today.getFullYear() ? "day" : "year").format(date);
+  } catch { return date.toLocaleString(); }
+}
+
+module.exports = {
+  el, button, iconButton, segmented, toolbar, search, filterChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
+  avatarStack, statusIcon, priorityIcon, spinner, empty, relativeTime,
+  // Added in 0.1.0-dev.6 by the kit sweep.
+  inlineLink, valueChip, avatarFilter,
+};
+
+},
+"orbit-board/src/view-options.js": (module, exports) => {
 "use strict";
 
-// Whiteboard layout of the Tasks tab (0.1.0-dev.5): OrbitBoardView methods applied by plugin.js. The visible formal
-// tasks (the tab's filters apply) are cards on a plane that pans and zooms; their parents, prerequisites and related
-// tasks are the edges of one SVG overlay. Only cards near the visible area are in the DOM. Dragging a card moves it on an
-// 8 px grid; dragging from a card's handle to another card connects them, and a small menu asks which relation. Every
-// edge edit is a task write (ui.js addRelation / removeRelation). Positions are this device's file in the store
-// (Identity's `board.layout.get` returns the team's fold, `board.layout.set` writes this device's moves), saved five
-// seconds after the last move and when the view closes; a task without a position takes an automatic layered place
-// (task-graph.js), which is saved only when a member moves the task or chooses Tidy layout.
-const { Menu, setIcon } = require("obsidian");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const graph = __orbitUse("orbit-collab-core/task-graph.js");
-const { statusChip } = __orbitUse("orbit-collab-core/pickers.js");
-const { element, button, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, addRelation, removeRelation, errorText, plainTitleOf } = __orbitUse("orbit-board/src/ui.js");
+// Board view options (round Feature 12, 0.1.0-dev.6): the two header rows, the Display and Filter popovers, the filter
+// chips, saved views and where every choice lives. OrbitBoardView methods applied by plugin.js.
+//
+// Row 1: the tabs (a segmented control with counts), an expanding search, Filter (with the number of active filters),
+// Display, the layout switch (Tasks), More actions and the tab's primary action. Row 2: All, the member avatars,
+// Related to me, Include @all (Mentions), the active filter chips with Clear, and the progress or the whiteboard's
+// controls. Controls that do not fit fold into the toolbar's More menu; the rows never wrap.
+//
+// Device and team: every choice a member makes is this device's, in local storage per vault and account
+// (`orbit-board-view:<login>`): layout, grouping, sort and direction, fields, density, folded groups, filters, Include
+// @all and the Discussions state. data.json holds the team's defaults (Orbit Sync shares it as a team setting); they
+// apply where this device has chosen nothing, and a maintainer sets them with Save as team default. Builds before
+// 0.1.0-dev.6 saved their choices in data.json, so those values stay what they were: defaults.
+const { setIcon } = require("obsidian");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { formatFrequency } = __orbitUse("orbit-collab-core/pickers.js");
+const { STATUSES } = __orbitUse("orbit-collab-core/core.js");
+const { friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS } = __orbitUse("orbit-board/src/ui.js");
+const { SaveViewModal, ScopeModal } = __orbitUse("orbit-board/src/modals.js");
+const { TaskEditorModal } = __orbitUse("orbit-board/src/task-modals.js");
+const { INVOLVED } = __orbitUse("orbit-board/src/reviews-panel.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 
-const CARD = { width: 240, height: 96 }, GRID = 8, MARGIN = 240, MIN_ZOOM = 0.25, MAX_ZOOM = 2, SAVE_DELAY = 5000;
-const SVG = "http://www.w3.org/2000/svg";
-// The relations a connection can make, in the menu's order: the target becomes a subtask, waits for the source, or is
-// related to it.
-const CONNECT = [["parent", "As subtask", "list-tree"], ["blocks", "Finish this first", "arrow-right"], ["related", "Relate", "link"]];
-const snap = value => Math.round(value / GRID) * GRID;
-const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-const finite = value => typeof value === "number" && Number.isFinite(value);
+const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
+// "board" is the kanban (its id since 0.0.1, so data.json of older builds keeps meaning the same).
+const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
+const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["project", "Project"], ["none", "No grouping"]];
+// One sort per tab. Tasks also choose a direction; `NATURAL` is each key's own direction (newest, earliest due and most
+// urgent first). Saved shared views carry only rank, priority and due (the journal's choices).
+const SORTS = {
+  tasks: [["rank", "Manual order"], ["created", "Created"], ["due", "Due date"], ["priority", "Priority"], ["updated", "Updated"], ["title", "Title"]],
+  mentions: [["activity", "Latest mention"], ["title", "Title"]],
+  reviews: [["updated", "Latest change"], ["title", "Title"]],
+  decisions: [["priority", "Priority"], ["deadline", "Deadline"], ["updated", "Recently updated"]],
+  posts: [["activity", "Latest activity"]],
+};
+const NATURAL = { rank: "asc", created: "desc", due: "asc", priority: "desc", updated: "desc", title: "asc" };
+const SHARED_SORTS = ["rank", "priority", "due"];
+// The Tasks fields: columns of the list and the table, the icon line of a board card.
+const FIELDS = [["priority", "Priority", "signal-high"], ["labels", "Labels", "tag"], ["project", "Project", "folder"], ["due", "Due date", "calendar"],
+  ["assignees", "Assigned to", "user"], ["created", "Created", "calendar-plus"], ["updated", "Updated", "clock"]];
+const DEFAULT_FIELDS = ["priority", "labels", "project", "due", "assignees"];
+const DENSITIES = [["comfortable", "Comfortable"], ["compact", "Compact"]];
+const POST_STATES = [["unresolved", "Unresolved"], ["resolved", "Resolved"], ["all", "All"]];
+const POST_KINDS = [["task", "Tasks"], ["mention", "Mentions"], ["decision", "Decisions"], ["document", "Documents"]];
+const DUE = [["overdue", "Overdue"], ["today", "Due today"], ["week", "Due within 7 days"], ["none", "No due date"]];
+// Filter fields per tab (each a multi-select), with their name and icon. `cycle` comes only from older saved views and
+// shows as a chip that removes it.
+const FILTERS = { tasks: ["status", "priority", "assignees", "labels", "project", "due"], mentions: ["priority"], reviews: [], decisions: ["priority"], posts: ["kind", "here"] };
+const FILTER_DEFS = { status: ["Status", "circle-dashed"], priority: ["Priority", "signal-high"], assignees: ["Assigned to", "user"], labels: ["Labels", "tag"],
+  project: ["Project", "folder"], due: ["Due date", "calendar"], cycle: ["Cycle", "repeat"], kind: ["Discussion kind", "messages-square"], here: ["This note", "file-text"] };
+const DEFAULTS = {
+  tasks: { layout: "list", groupBy: "status", sort: "created", dir: "", fields: DEFAULT_FIELDS, density: "comfortable", showDone: true, showCanceled: false },
+  mentions: { sort: "activity", density: "comfortable", broadcast: false },
+  reviews: { sort: "updated", density: "comfortable" },
+  decisions: { sort: "priority", density: "comfortable" },
+  posts: { sort: "activity", density: "comfortable", state: "unresolved" },
+};
+// What Related to me includes on each tab (relevance.js and the panels' rules), for its tooltip.
+const RELATED = {
+  tasks: "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).",
+  mentions: "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.",
+  reviews: "Related to me: pages waiting for you to review them or to revise them.",
+  decisions: "Related to me: your drafts, votes you may still answer, votes waiting for you, and closed votes you took part in.",
+  posts: "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.",
+};
+const SEARCHES = { tasks: "Search tasks…", mentions: "Search mentions…", reviews: "Search reviews…", decisions: "Search decisions…", posts: "Search discussions…" };
+const DEVICE = "orbit-board-view", FOLD_MAX = 300, SEARCH_DELAY = 150, ARCHIVED_GROUP = "decisions:archived";
 
-const whiteboardPanel = {
-  // The view's whiteboard state outlives redraws: pan and zoom, the team's positions (`folded`), this device's moves not
-  // saved yet (`pending`), refusals shown on cards.
-  wbState() {
-    return this.wb ||= { x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), errors: new Map(), selected: "", unsupported: false, loading: null, timer: 0 };
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const oneOf = (list, value) => list.some(([id]) => id === value) ? value : undefined;
+const flag = value => typeof value === "boolean" ? value : undefined;
+const fieldsOf = value => Array.isArray(value) ? [...new Set(value.filter(id => FIELDS.some(([key]) => key === id)))] : undefined;
+const valuesOf = value => Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string" && item && item.length <= 300))].slice(0, 50) : [];
+const deviceKey = actor => (actor ? `${DEVICE}:${actor}` : DEVICE);
+
+// One tab's choices in their canonical shape: unknown or invalid values are left out (they fall back to the team's
+// default, then the built-in one). The same shape serves this device's choices and the team's defaults.
+function tabPrefs(tab, raw) {
+  if (!plain(raw)) return {};
+  const out = {}, put = (key, value) => { if (value !== undefined) out[key] = value; };
+  if (tab === "tasks") {
+    put("layout", oneOf(LAYOUTS, raw.layout)); put("groupBy", oneOf(GROUPS, raw.groupBy)); put("fields", fieldsOf(raw.fields));
+    put("showDone", flag(raw.showDone)); put("showCanceled", flag(raw.showCanceled));
+    put("dir", ["asc", "desc"].includes(raw.dir) ? raw.dir : undefined);
+  }
+  put("sort", oneOf(SORTS[tab] || [], raw.sort)); put("density", oneOf(DENSITIES, raw.density));
+  if (tab === "mentions") put("broadcast", flag(raw.broadcast));
+  if (tab === "posts") put("state", oneOf(POST_STATES, raw.state));
+  if (plain(raw.folded)) {
+    const folded = Object.entries(raw.folded).filter(([key, value]) => key.length <= 600 && typeof value === "boolean").slice(-FOLD_MAX);
+    if (folded.length) out.folded = Object.fromEntries(folded);
+  }
+  // An empty filter object is a choice too: the member cleared the team's default filters.
+  if (plain(raw.filters)) out.filters = Object.fromEntries((FILTERS[tab] || []).map(field => [field, valuesOf(raw.filters[field])]).filter(([, list]) => list.length));
+  return out;
+}
+
+// The team's defaults from data.json: the keys of builds before 0.1.0-dev.6 (layout, groupBy, sorts, showSecondary,
+// includeBroadcast, archivedOpen, postsKind, postsStatus) and those of 0.1.0-dev.6 (directions, fields, density,
+// showDone, showCanceled). projectRoot is a team setting of the project picker.
+function teamPrefsFrom(data) {
+  const value = plain(data) ? data : {}, raw = {};
+  for (const tab of Object.keys(DEFAULTS)) raw[tab] = { sort: value.sorts?.[tab], density: value.density };
+  Object.assign(raw.tasks, { layout: value.layout, groupBy: value.groupBy, fields: value.fields, dir: value.directions?.tasks, showDone: value.showDone,
+    showCanceled: value.showCanceled ?? value.showSecondary });
+  raw.mentions.broadcast = value.includeBroadcast;
+  // archivedOpen opens the Decisions tab's Archived group, whose fold key is decisions:archived (decisions-panel.js).
+  if (typeof value.archivedOpen === "boolean") raw.decisions.folded = { [ARCHIVED_GROUP]: !value.archivedOpen };
+  raw.posts.state = value.postsStatus;
+  if (POST_KINDS.some(([id]) => id === value.postsKind)) raw.posts.filters = { kind: [value.postsKind] };
+  return { tabs: Object.fromEntries(Object.entries(raw).map(([tab, prefs]) => [tab, tabPrefs(tab, prefs)])), projectRoot: projectRootOf(value.projectRoot) };
+}
+// The folder whose subfolders the project picker suggests (a team setting in data.json); "项目" by default.
+function projectRootOf(value) {
+  const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
+  // \x22 is the double quote, written so that source scanners pair this file's string quotes correctly.
+  return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".")) ? path : "项目";
+}
+function readDevice(app, actor) {
+  let value = null;
+  try { value = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(deviceKey(actor)) : null; } catch { value = null; }
+  const tabs = plain(value?.tabs) ? value.tabs : {};
+  return Object.fromEntries(Object.keys(DEFAULTS).map(tab => [tab, tabPrefs(tab, tabs[tab])]));
+}
+// A small detached holder for icons drawn by the kit (status, priority, avatars) that a popover row then adopts.
+const scratch = doc => doc.createElement("span");
+
+const viewOptions = {
+  // This device's choices for the current account; another account (or a late actor) reads its own.
+  device() {
+    let actor = "";
+    try { actor = this.plugin.provider?.()?.getActor?.() || ""; } catch { actor = ""; }
+    if (!this.deviceState || this.deviceState.actor !== actor) this.deviceState = { actor, tabs: readDevice(this.app || this.plugin.app, actor) };
+    return this.deviceState;
+  },
+  saveDevice() {
+    const state = this.device();
+    try { (this.app || this.plugin.app)?.saveLocalStorage?.(deviceKey(state.actor), { v: 1, tabs: state.tabs }); } catch { /* The choice holds for this session. */ }
+  },
+  // A view option: the current visit's value (a link that jumped here), else this device's choice, else the team's
+  // default, else the built-in one.
+  opt(key, tab = this.mode) {
+    const visit = this.visitOf(tab);
+    if (visit && Object.hasOwn(visit, key)) return visit[key];
+    const own = this.device().tabs[tab]?.[key];
+    if (own !== undefined) return own;
+    const team = this.plugin.teamPrefs?.tabs?.[tab]?.[key];
+    return team !== undefined ? team : DEFAULTS[tab]?.[key];
+  },
+  // The member's own choice: saved on this device, and it replaces the visit's value of that option.
+  setOpt(key, value, tab = this.mode) {
+    const visit = this.visitOf(tab);
+    if (visit) delete visit[key];
+    const tabs = this.device().tabs;
+    (tabs[tab] ||= {})[key] = value;
+    this.saveDevice();
+  },
+  // A visit: what a link that jumps to a tab (a member's board link, a discussion link) shows there, over this device's
+  // choices and never saved; it ends when the member leaves the tab or closes the Board, and the device's own filters
+  // show again.
+  visitOf(tab = this.mode) { return this.visits?.get(tab) || null; },
+  setVisit(tab, values) { (this.visits ||= new Map()).set(tab, { ...(this.visits.get(tab) || {}), ...values }); },
+  endVisit(tab) { this.visits?.delete(tab); },
+  // The direction of the Tasks sort: the member's, else the key's own.
+  direction() { return this.opt("dir", "tasks") || NATURAL[this.state.sortBy] || "asc"; },
+  // Whether a group is folded: this device's choice, else the team's, else `fallback` (some groups start folded).
+  isFolded(key, tab = this.mode, fallback = false) {
+    const own = this.device().tabs[tab]?.folded?.[key];
+    if (typeof own === "boolean") return own;
+    const team = this.plugin.teamPrefs?.tabs?.[tab]?.folded?.[key];
+    return typeof team === "boolean" ? team : fallback;
+  },
+  setFolded(key, folded, tab = this.mode) {
+    const prefs = this.device().tabs[tab] ||= {}, map = prefs.folded ||= {};
+    delete map[key]; map[key] = Boolean(folded);
+    const keys = Object.keys(map);
+    for (const old of keys.slice(0, Math.max(0, keys.length - FOLD_MAX))) delete map[old];
+    this.saveDevice();
+  },
+  // The filter fields of a tab ({ field: [values] }): the visit's, else this device's, else the team's defaults
+  // (Discussions' kind).
+  filtersOf(tab = this.mode) {
+    const visit = this.visitOf(tab)?.filters;
+    if (visit) return { ...visit };
+    const own = this.device().tabs[tab]?.filters;
+    return { ...(own || this.plugin.teamPrefs?.tabs?.[tab]?.filters || {}) };
+  },
+  setFilter(field, values, tab = this.mode) {
+    const filters = this.filtersOf(tab);
+    if (values.length) filters[field] = [...values]; else delete filters[field];
+    this.setOpt("filters", filters, tab);
+  },
+  // A folding group of a tab, folded as this device last left it (`folded`: how it starts otherwise); `build(body)`
+  // draws its rows the first time it is open.
+  tabGroup(list, { key, title, icon, count, folded = false, actions = [], build }) {
+    const mode = this.mode, closed = this.isFolded(key, mode, folded);
+    let built = false;
+    const draw = () => { if (!built) { built = true; build?.(handle.body); } };
+    const handle = kit.group(list, { key, title, icon, count, open: !closed, actions, onToggle: open => { this.setFolded(key, !open, mode); if (open) draw(); } });
+    handle.header.querySelector(".orbit-ui-group-toggle").dataset.focusKey = `group:${key}`;
+    handle.body.setAttribute("role", "list");
+    if (!closed) draw();
+    return handle;
+  },
+  activeFilters(tab = this.mode) {
+    const filters = this.filtersOf(tab);
+    return (FILTERS[tab] || []).filter(field => filters[field]?.length).length + (tab === "tasks" && this.state.filters.cycle ? 1 : 0)
+      + (["@unassigned", INVOLVED].includes(this.state.filters.assignee) ? 1 : 0);
   },
 
-  renderWhiteboard(tasks, snapshot) {
-    const wb = this.wbState(), doc = this.board.ownerDocument;
-    this.board.classList.remove("is-scroll", "is-list", "is-lanes"); this.board.classList.add("is-whiteboard");
-    const nodes = tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind));
-    Object.assign(wb, { nodes, byId: new Map(nodes.map(task => [task.id, task])), snapshot, auto: graph.layered(snapshot.tasks, nodes.map(task => task.id), CARD),
-      edges: graph.edgesOf(nodes), cycles: graph.cycleKeys(snapshot.tasks), cards: new Map() });
-    const bar = element(this.board, "div", "orbit-board-wb-bar");
-    const icon = (name, label, action, key) => {
-      const control = button(bar, "", action, "orbit-ui-icon-btn mod-small");
-      setIcon(control, name); control.title = t(label); control.setAttribute("aria-label", t(label)); control.dataset.focusKey = `wb-${key}`;
-      return control;
-    };
-    icon("zoom-out", "Zoom out", () => this.wbZoom(wb.zoom / 1.25), "zoom-out");
-    wb.zoomLabel = element(bar, "span", "orbit-board-wb-zoom");
-    icon("zoom-in", "Zoom in", () => this.wbZoom(wb.zoom * 1.25), "zoom-in");
-    button(bar, "Fit to window", () => this.wbFit(), "orbit-ui-btn mod-small mod-quiet").dataset.focusKey = "wb-fit";
-    // Tidy layout asks once: the first press arms it, a second within a few seconds writes the automatic positions.
-    const tidy = button(bar, "Tidy layout", () => {
-      if (!wb.armed) { wb.armed = true; tidy.textContent = t("Press again to arrange every task shown"); setTimeout(() => { wb.armed = false; if (tidy.isConnected) tidy.textContent = t("Tidy layout"); }, 4000); return; }
-      wb.armed = false; void this.wbTidy();
-    }, "orbit-ui-btn mod-small mod-quiet");
-    tidy.dataset.focusKey = "wb-tidy";
-    wb.notice = element(bar, "span", "orbit-board-wb-notice");
-    const viewport = wb.viewport = element(this.board, "div", "orbit-board-wb-viewport");
-    viewport.tabIndex = 0; viewport.setAttribute("role", "application"); viewport.setAttribute("aria-label", t("Whiteboard"));
-    const layer = wb.layer = element(viewport, "div", "orbit-board-wb-layer");
-    const svg = wb.svg = doc.createElementNS?.(SVG, "svg") || element(layer, "div");
-    svg.setAttribute("class", "orbit-board-wb-edges");
-    if (svg.parentNode !== layer) layer.appendChild(svg);
-    if (!nodes.length) element(viewport, "p", "orbit-ui-empty orbit-board-empty", "No tasks match these filters. Clear the search or choose All.");
-    this.wbEvents(viewport);
-    this.wbNotice();
-    this.wbApply();
-    void this.wbLoad();
+  // ---- Header ----
+  buildHeader(root) {
+    const bar = this.bar = kit.toolbar(root), end = bar.end;
+    bar.el.classList.add("orbit-board-bar");
+    this.tabsControl = kit.segmented(bar.start, { label: t("Workspace lists"), value: this.mode, onChange: id => this.selectTab(id),
+      options: TABS.map(([id, label]) => ({ id, label: t(label), count: "" })) });
+    this.tabsControl.el.classList.add("orbit-board-tabs");
+    this.tabs = new Map([...this.tabsControl.el.children].map(node => [node.dataset.id, node]));
+    for (const [id, tab] of this.tabs) { tab.id = `${this.uid}-tab-${id}`; tab.dataset.tab = id; }
+    this.searchControl = kit.search(end, { placeholder: t(SEARCHES.tasks), delay: SEARCH_DELAY, onInput: () => this.applySearch() });
+    this.search = this.searchControl.input;
+    this.filterButton = kit.iconButton(end, { icon: "list-filter", label: t("Filter"), expand: true, onClick: () => this.openFilters(this.filterButton) });
+    this.displayButton = kit.iconButton(end, { icon: "sliders-horizontal", label: t("Display"), expand: true, onClick: () => this.openDisplay(this.displayButton) });
+    this.layoutControl = kit.segmented(end, { iconsOnly: true, label: t("Layout"), value: this.layout, onChange: id => this.setLayout(id),
+      options: LAYOUTS.map(([id, label, icon]) => ({ id, label: t(label), icon })) });
+    this.moreButton = kit.iconButton(end, { icon: "more-horizontal", label: t("More actions"), onClick: event => this.openBoardMenu(event) });
+    // Least important first into More: the board menu, the layout switch (also in Display), Filter, Display.
+    for (const [node, fold] of [[this.moreButton, "0"], [this.layoutControl.el, "1"], [this.filterButton, "2"], [this.displayButton, "3"]]) node.dataset.fold = fold;
+    for (const node of [this.filterButton, this.displayButton]) node.setAttribute("aria-haspopup", "dialog");
+    this.moreButton.setAttribute("aria-haspopup", "menu");
+    // Stable names and hooks (the members' guide finds these controls by them): the Filter label shows a count, the
+    // name does not.
+    for (const [node, action, name] of [[this.filterButton, "filter", "Filter"], [this.displayButton, "display", "Display"], [this.moreButton, "more", "More actions"]]) {
+      node.dataset.action = action; node.setAttribute("aria-label", t(name));
+    }
+    for (const option of this.layoutControl.el.children) option.dataset.layout = option.dataset.id;
+    this.primaryButton = kit.button(end, { label: t("New task"), icon: "plus", variant: "primary", onClick: () => this.primaryFor(this.mode)?.run() });
+    const sub = this.sub = kit.toolbar(root, { sub: true });
+    sub.el.classList.add("orbit-board-sub");
+    this.allButton = kit.button(sub.start, { label: t("All"), variant: "quiet", size: "small", onClick: () => this.setScope("") });
+    this.allButton.dataset.filter = "all";
+    this.memberBar = kit.el(sub.start, "div", "orbit-board-members");
+    this.memberBar.setAttribute("role", "group"); this.memberBar.setAttribute("aria-label", t("Filter by member"));
+    this.myTasks = kit.button(sub.start, { label: t("Related to me"), variant: "quiet", size: "small", onClick: () => this.setScope(this.state.filters.assignee === "@me" ? "" : "@me") });
+    this.myTasks.dataset.filter = "mine";
+    // Mentions only: mentions of @all, @所有人 or @everyone count as related too (this device's choice, off by default).
+    this.broadcastPill = kit.button(sub.start, { label: t("Include @all"), variant: "quiet", size: "small", onClick: () => { this.includeBroadcast = !this.includeBroadcast; this.renderData(); } });
+    this.broadcastPill.dataset.filter = "broadcast";
+    this.filterChips = kit.el(sub.start, "div", "orbit-board-chips");
+    this.progress = kit.el(sub.end, "span", "orbit-board-progress");
+    this.wbBar = kit.el(sub.end, "div", "orbit-board-wb-bar");
+    this.wbBar.hidden = true;
   },
 
-  // Where a task sits: this device's unsaved move, else the team's fold, else its automatic place.
-  wbPosition(id) {
-    const wb = this.wb;
-    return wb.pending.get(id) || wb.folded.get(id) || wb.auto.get(id) || { x: 0, y: 0 };
+  setScope(scope) {
+    this.state.filters.assignee = scope;
+    this.renderData();
   },
 
-  // The team's positions (Identity's board.layout.get). Without the request (an older Identity) positions stay in
-  // memory for this session and a note says so.
-  async wbLoad() {
-    const wb = this.wbState(), api = this.plugin.provider();
-    if (wb.loading || !api) return;
-    if (typeof api.request !== "function") { wb.unsupported = true; this.wbNotice(); return; }
-    wb.loading = (async () => {
-      try {
-        const result = await api.request({ operation: "board.layout.get" }), folded = new Map();
-        for (const node of Array.isArray(result?.nodes) ? result.nodes : []) if (typeof node?.id === "string" && finite(node.x) && finite(node.y)) folded.set(node.id, { x: node.x, y: node.y, at: String(node.at || "") });
-        const changed = JSON.stringify([...folded]) !== JSON.stringify([...wb.folded]);
-        wb.folded = folded; wb.unsupported = false;
-        if (changed && wb.viewport?.isConnected) this.wbApply();
-      } catch (error) {
-        if (/Unknown Identity request operation/.test(String(error?.message || ""))) wb.unsupported = true;
-        else this.plugin.logger?.warn?.("board.layout-read-failed", { error: error?.name || 'Error' });
-      } finally { wb.loading = null; this.wbNotice(); }
-    })();
-    return wb.loading;
+  // The tab's primary action: New task on Tasks, New decision on Decisions (with Orbit Decisions), none elsewhere.
+  primaryFor(mode) {
+    if (mode === "tasks") return { label: "New task", action: "new-task", run: () => new TaskEditorModal(this.plugin).open() };
+    const decisions = (this.app || this.plugin.app)?.plugins?.plugins?.["orbit-decisions"]?.api;
+    if (mode === "decisions" && typeof decisions?.create === "function") return { label: "New decision", action: "new-decision", run: () => { void this.plugin.run("New decision", () => decisions.create(), this.primaryButton, this); } };
+    return null;
   },
 
-  wbNotice() {
-    const wb = this.wb;
-    if (!wb?.notice) return;
-    wb.notice.textContent = wb.unsupported ? t("The layout is not saved: update Orbit Identity to share it.") : "";
-    wb.notice.hidden = !wb.unsupported;
+  renderHeader(snapshot, tasks, revisions) {
+    const mode = this.mode, tasksMode = mode === "tasks", scope = this.state.filters.assignee;
+    this.tabsControl.set(mode);
+    this.renderCounts(snapshot, revisions);
+    this.board.setAttribute("aria-labelledby", this.tabs.get(mode)?.id || "");
+    this.search.placeholder = t(SEARCHES[mode]); this.search.setAttribute("aria-label", t(SEARCHES[mode]));
+    const active = this.activeFilters(mode), filterLabel = this.filterButton.querySelector(".orbit-ui-btn-label");
+    this.filterButton.hidden = !(FILTERS[mode] || []).length && !active;
+    if (filterLabel) filterLabel.textContent = active ? `${t("Filter")} · ${active}` : t("Filter");
+    this.filterButton.classList.toggle("has-value", active > 0);
+    this.layoutControl.el.hidden = !tasksMode;
+    this.layoutControl.set(this.layout);
+    const primary = this.primaryFor(mode), primaryLabel = this.primaryButton.querySelector(".orbit-ui-btn-label");
+    this.primaryButton.hidden = !primary;
+    if (primary && primaryLabel) {
+      primaryLabel.textContent = t(primary.label);
+      this.primaryButton.dataset.action = primary.action; this.primaryButton.setAttribute("aria-label", t(primary.label));
+    }
+    this.primaryButton.disabled = !snapshot.canWrite;
+    // Row 2.
+    this.renderMembers(snapshot);
+    this.allButton.setAttribute("aria-pressed", String(!scope));
+    this.myTasks.setAttribute("aria-pressed", String(scope === "@me"));
+    this.myTasks.setAttribute("aria-label", t(RELATED[mode]));
+    this.broadcastPill.hidden = mode !== "mentions" || !scope || scope === "@unassigned";
+    this.broadcastPill.setAttribute("aria-pressed", String(this.includeBroadcast === true));
+    this.renderChips(snapshot);
+    const whiteboard = tasksMode && this.layout === "whiteboard";
+    const workload = tasksMode ? this.visibleTasks(snapshot, "tasks", scope, { display: false }).filter(task => !MENTION_KINDS.includes(task.nativeKind) && !["backlog", "canceled"].includes(task.values.status)) : [];
+    const done = workload.filter(task => task.values.status === "done").length;
+    this.progress.textContent = t("{done} / {count} complete", { done, count: workload.length });
+    this.progress.hidden = !tasksMode || whiteboard || !workload.length;
+    this.wbBar.hidden = !whiteboard;
+    this.banner.hidden = snapshot.canWrite;
+    this.banner.textContent = t(snapshot.reason);
+    const quarantined = snapshot.quarantined || [];
+    this.quarantineLine.hidden = !quarantined.length;
+    this.quarantineLine.textContent = quarantined.length ? t("These notes cannot be read and are skipped until they are fixed: {names}", {
+      names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "、") }) : "";
+    if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
+    this.diagnostics.hidden = snapshot.errors.length === 0;
+    this.diagnosticBody.textContent = friendly(display(snapshot.errors));
+    this.renderConflictList(snapshot);
+    this.bar.fit();
   },
 
-  // Moves a card (also the e2e harness's entry point): the position snaps to the grid and is saved five seconds after
-  // the last move.
-  wbMove(id, x, y) {
-    const wb = this.wbState();
-    wb.pending.set(id, { id, x: snap(x), y: snap(y), at: new Date().toISOString() });
-    clearTimeout(wb.timer);
-    wb.timer = setTimeout(() => { void this.wbSave(); }, SAVE_DELAY);
-    if (wb.viewport?.isConnected) this.wbApply();
+  // Member avatars: drawn again only when the members or the chosen one change; keyboard focus stays on its avatar.
+  renderMembers(snapshot) {
+    const scope = this.state.filters.assignee, entries = memberEntries(snapshot), key = JSON.stringify([entries, scope]);
+    if (key === this.membersKey) return;
+    this.membersKey = key;
+    const doc = this.contentEl.ownerDocument, focused = this.memberBar.contains(doc.activeElement) ? doc.activeElement.dataset.member : null;
+    this.memberBar.replaceChildren();
+    for (const [id] of entries) {
+      const avatar = this.plugin.provider()?.renderPerson?.(this.memberBar, id, { onClick: () => this.setScope(scope === id ? "" : id) });
+      if (!avatar) continue;
+      avatar.dataset.member = id;
+      avatar.classList.toggle("is-selected", scope === id);
+      avatar.setAttribute("aria-pressed", String(scope === id));
+      if (focused === id) avatar.focus({ preventScroll: true });
+    }
   },
 
-  // Writes this device's unsaved moves (board.layout.set merges them into this device's file). Kept in memory when the
-  // request is missing or fails; a later save tries again.
-  async wbSave() {
-    const wb = this.wb;
-    clearTimeout(wb?.timer);
-    if (!wb?.pending.size || wb.unsupported) { this.wbNotice(); return false; }
-    const api = this.plugin.provider(), nodes = [...wb.pending.values()].sort((a, b) => a.id.localeCompare(b.id));
-    if (typeof api?.request !== "function") { wb.unsupported = Boolean(api); this.wbNotice(); return false; }
-    try {
-      await api.request({ operation: "board.layout.set", nodes });
-      for (const node of nodes) { if (wb.pending.get(node.id) === node) wb.pending.delete(node.id); wb.folded.set(node.id, node); }
-      return true;
-    } catch (error) {
-      if (/Unknown Identity request operation/.test(String(error?.message || ""))) wb.unsupported = true;
-      else {
-        this.plugin.logger?.warn?.("board.layout-write-failed", { nodes: nodes.length, error: error?.name || 'Error' });
-        this.showStatus?.(t("{field}: {value}", { field: t("Save layout"), value: errorText(error) }));
+  // The active filters as chips (each opens its field's values, × removes it), then Clear. Chips are kept per field, so
+  // a popover opened from one stays open while its values change.
+  renderChips(snapshot) {
+    const mode = this.mode, filters = this.filtersOf(mode), scope = this.state.filters.assignee, entries = [];
+    if (scope === "@unassigned") entries.push(["scope", "user", "Member", t("Unassigned")]);
+    if (scope === INVOLVED) entries.push(["scope", "user", "Member", t("All I am involved in")]);
+    for (const field of FILTERS[mode] || []) {
+      const values = filters[field] || [];
+      if (values.length) entries.push([field, FILTER_DEFS[field][1], FILTER_DEFS[field][0], this.valueText(field, values, snapshot)]);
+    }
+    if (mode === "tasks" && this.state.filters.cycle) entries.push(["cycle", "repeat", "Cycle", formatFrequency(this.state.filters.cycle)]);
+    const box = this.filterChips, chips = new Map([...box.children].filter(node => node.dataset.field).map(node => [node.dataset.field, node]));
+    for (const [field, icon, name, value] of entries) {
+      let chip = chips.get(field);
+      if (!chip || chip.dataset.name !== name) {
+        chip?.remove();
+        chip = kit.filterChip(box, { icon, field: t(name), value, onOpen: FILTERS[mode]?.includes(field) ? anchor => this.openFilters(anchor, field) : null, onRemove: () => this.clearFilter(field) });
+        chip.dataset.field = field; chip.dataset.name = name;
       }
-      this.wbNotice();
-      return false;
+      chips.delete(field);
+      const text = chip.querySelector(".orbit-ui-filter-chip-value");
+      if (text && text.textContent !== value) text.textContent = value;
+      box.appendChild(chip);
     }
+    for (const chip of chips.values()) chip.remove();
+    this.clearChips ||= kit.button(box, { label: t("Clear"), variant: "quiet", size: "small", onClick: () => this.clearFilters() });
+    box.appendChild(this.clearChips);
+    this.clearChips.hidden = entries.length < 1;
+    box.hidden = !entries.length;
   },
 
-  // Tidy layout: the automatic positions of the shown tasks become this device's newest entries, so the team sees them.
-  async wbTidy() {
-    const wb = this.wb, at = new Date().toISOString();
-    for (const task of wb.nodes) { const place = wb.auto.get(task.id); if (place) wb.pending.set(task.id, { id: task.id, x: place.x, y: place.y, at }); }
-    this.wbApply();
-    await this.wbSave();
+  // A filter's values as one short text: the first value's name, and +n for the rest.
+  valueText(field, values, snapshot) {
+    const name = value => this.choiceLabel(field, value, snapshot);
+    return values.length > 1 ? `${name(values[0])} +${values.length - 1}` : name(values[0]);
+  },
+  choiceLabel(field, value, snapshot) {
+    if (field === "status") return t(titleCase(value));
+    if (field === "priority") return t(titleCase(value));
+    if (field === "assignees") return value === "@unassigned" ? t("Unassigned") : snapshot?.members?.find(member => member.id === value)?.values?.label || `@${value}`;
+    if (field === "due") return t(DUE.find(([id]) => id === value)?.[1] || value);
+    if (field === "kind") return t(POST_KINDS.find(([id]) => id === value)?.[1] || value);
+    if (field === "here") return this.plugin.lastNote ? friendly(this.plugin.lastNote.split("/").at(-1).replace(/\.md$/i, "")) : t("This note");
+    return friendly(value);
   },
 
-  wbZoom(zoom, cx, cy) {
-    const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
-    const next = clamp(zoom, MIN_ZOOM, MAX_ZOOM), px = cx ?? box.width / 2, py = cy ?? box.height / 2;
-    // The point under the pointer (or the centre) stays where it is.
-    wb.x = px - (px - wb.x) * next / wb.zoom; wb.y = py - (py - wb.y) * next / wb.zoom; wb.zoom = next;
-    this.wbApply();
+  clearFilter(field) {
+    if (field === "scope") this.state.filters.assignee = "";
+    else if (field === "cycle") this.state.filters.cycle = "";
+    else this.setFilter(field, []);
+    this.renderData();
+    (this.filterChips.querySelector("button") || this.filterButton).focus();
+  },
+  clearFilters() {
+    if (["@unassigned", INVOLVED].includes(this.state.filters.assignee)) this.state.filters.assignee = "";
+    this.state.filters.cycle = "";
+    this.setOpt("filters", {}, this.mode);
+    this.renderData();
+    this.filterButton.focus();
   },
 
-  wbFit() {
-    const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
-    if (!wb.nodes.length || !box.width) return;
-    const places = wb.nodes.map(task => this.wbPosition(task.id));
-    const left = Math.min(...places.map(p => p.x)), top = Math.min(...places.map(p => p.y));
-    const right = Math.max(...places.map(p => p.x + CARD.width)), bottom = Math.max(...places.map(p => p.y + CARD.height));
-    wb.zoom = clamp(Math.min((box.width - 48) / (right - left), (box.height - 48) / (bottom - top)), MIN_ZOOM, MAX_ZOOM);
-    wb.x = (box.width - (right - left) * wb.zoom) / 2 - left * wb.zoom; wb.y = (box.height - (bottom - top) * wb.zoom) / 2 - top * wb.zoom;
-    this.wbApply();
+  // ---- Display ----
+  // Every option takes one row. Group by and Sort show their value and open their choices in the same popover (a back
+  // row returns), which keeps the popover short.
+  openDisplay(anchor) {
+    const mode = this.mode;
+    let page = null;
+    kit.popover(anchor, panel => {
+      const draw = (next = page) => {
+        const doc = panel.ownerDocument, turned = next !== page;
+        const focused = !turned && panel.contains(doc.activeElement) ? doc.activeElement.closest?.("[data-key]")?.dataset.key : turned ? page && `${page}` : null;
+        page = next;
+        panel.replaceChildren();
+        if (page) this.buildDisplayChoices(panel, mode, page, () => draw(null));
+        else this.buildDisplay(panel, mode, draw);
+        const target = focused ? [...panel.querySelectorAll("[data-key]")].find(node => node.dataset.key === focused) : turned ? panel.querySelector("button.orbit-ui-pop-row") : null;
+        target?.focus({ preventScroll: true });
+      };
+      draw(null);
+    }, { placement: "bottom-end", width: 284 });
   },
 
-  // Applies pan and zoom, then draws the cards near the visible area (and removes the others) and the edges.
-  wbApply() {
-    const wb = this.wb;
-    if (!wb?.layer) return;
-    wb.layer.style.transform = `translate(${wb.x}px, ${wb.y}px) scale(${wb.zoom})`;
-    wb.zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
-    const box = wb.viewport.getBoundingClientRect?.() || { width: 1200, height: 800 };
-    const view = { left: (-wb.x - MARGIN) / wb.zoom, top: (-wb.y - MARGIN) / wb.zoom, right: (box.width - wb.x + MARGIN) / wb.zoom, bottom: (box.height - wb.y + MARGIN) / wb.zoom };
-    wb.view = view;
-    const inView = place => place.x + CARD.width >= view.left && place.x <= view.right && place.y + CARD.height >= view.top && place.y <= view.bottom;
-    for (const task of wb.nodes) {
-      const place = this.wbPosition(task.id), card = wb.cards.get(task.id);
-      if (!inView(place)) { if (card && !card.classList.contains("is-moving")) { card.remove(); wb.cards.delete(task.id); } continue; }
-      const shown = card || this.wbCard(task);
-      shown.style.left = `${place.x}px`; shown.style.top = `${place.y}px`;
+  // The choices of Group by or Sort; a choice applies at once and returns to the first page.
+  buildDisplayChoices(panel, mode, which, back) {
+    const row = (section, key, options) => { const node = kit.popRow(section, options); node.dataset.key = key; return node; };
+    row(kit.popSection(panel), "back", { label: t(which === "group" ? "Group by" : "Sort"), icon: "chevron-left", onClick: back });
+    const list = kit.popSection(panel);
+    if (which === "group") {
+      for (const [id, label] of GROUPS) row(list, `group:${id}`, { label: t(label), checked: this.state.groupBy === id, onClick: () => { this.setOpt("groupBy", id, "tasks"); this.renderData(); back(); } });
+      return;
     }
-    this.wbEdges();
+    const current = this.opt("sort", mode);
+    for (const [id, label] of SORTS[mode] || []) row(list, `sort:${id}`, { label: t(label), checked: current === id, onClick: () => { this.setOpt("sort", id, mode); this.renderData(); back(); } });
   },
 
-  // A card: title, status, people and due date; the handle on its right edge starts a connection.
-  wbCard(task) {
-    const wb = this.wb, value = task.values, snapshot = wb.snapshot;
-    const card = element(wb.layer, "article", "orbit-board-wb-card orbit-ui-card");
-    card.dataset.taskId = task.id; card.dataset.focusKey = `${task.id}-wb`; card.tabIndex = 0; card.dataset.status = value.status || "";
-    element(card, "div", "orbit-board-wb-title").textContent = plainTitleOf(task);
-    const meta = element(card, "div", "orbit-board-wb-meta");
-    const status = statusChip(task), state = element(meta, "span", "orbit-ui-chip"); state.textContent = status.text; state.dataset.tone = status.tone;
-    if (value.due) { const due = element(meta, "span", "orbit-ui-chip orbit-board-due"); due.textContent = dueLabel(value.due); due.dataset.tone = isOverdue(value) ? "red" : "gray"; }
-    this.renderPeople(meta, assigneesOf(task), snapshot, null, { limit: 3, placeholder: false });
-    const error = wb.errors.get(task.id);
-    if (error) { const line = element(card, "p", "orbit-board-wb-error"); line.textContent = error; line.setAttribute("role", "alert"); }
-    const handle = element(card, "span", "orbit-board-wb-handle");
-    handle.title = t("Drag to another card to connect them");
-    card.addEventListener("dblclick", () => { void this.plugin.run("Open details", () => this.plugin.openTask(task.id), null, this); });
-    card.addEventListener("keydown", event => { if (event.key === 'Enter' && event.target === card) { event.preventDefault(); void this.plugin.run("Open details", () => this.plugin.openTask(task.id), null, this); } });
-    card.addEventListener("pointerdown", event => {
-      if (event.button !== 0) return;
-      event.stopPropagation();
-      if (event.target === handle) this.wbConnectDrag(event, task); else this.wbMoveDrag(event, card, task);
-    });
-    wb.cards.set(task.id, card);
-    return card;
-  },
-
-  // Dragging a card: it follows the pointer and lands on the grid. A press without movement selects nothing.
-  wbMoveDrag(event, card, task) {
-    const wb = this.wb, start = this.wbPosition(task.id), from = { x: event.clientX, y: event.clientY };
-    let moved = false;
-    card.setPointerCapture?.(event.pointerId);
-    const move = next => {
-      const dx = (next.clientX - from.x) / wb.zoom, dy = (next.clientY - from.y) / wb.zoom;
-      if (!moved && Math.hypot(dx, dy) < 3) return;
-      if (!moved) { moved = true; card.classList.add("is-moving"); this.plugin.dragged = "whiteboard"; }
-      wb.pending.set(task.id, { id: task.id, x: start.x + dx, y: start.y + dy, at: "" });
-      card.style.left = `${start.x + dx}px`; card.style.top = `${start.y + dy}px`;
-      this.wbEdges();
+  buildDisplay(panel, mode, redraw) {
+    const row = (section, key, options) => { const node = kit.popRow(section, options); node.dataset.key = key; return node; };
+    // A row that opens a page of choices: its value as the hint, then a chevron.
+    const opener = (section, key, label, value) => {
+      const node = row(section, key, { label: t(label), hint: value, onClick: () => redraw(key) });
+      node.setAttribute("aria-haspopup", "true");
+      const chevron = kit.el(node.control, "span", "orbit-board-pop-chevron");
+      setIcon(chevron, "chevron-right"); chevron.setAttribute("aria-hidden", "true");
+      return node;
     };
-    const end = next => {
-      card.removeEventListener("pointermove", move); card.removeEventListener("pointerup", end); card.removeEventListener("pointercancel", end);
-      card.classList.remove("is-moving");
-      if (!moved) return;
-      this.plugin.dragged = null;
-      const place = wb.pending.get(task.id);
-      if (next.type === "pointercancel") { wb.pending.delete(task.id); this.wbApply(); } else this.wbMove(task.id, place.x, place.y);
-      this.plugin.notify();
-    };
-    card.addEventListener("pointermove", move); card.addEventListener("pointerup", end); card.addEventListener("pointercancel", end);
-  },
-
-  // Dragging from a handle: a line follows the pointer; released over another card, a menu asks which relation.
-  wbConnectDrag(event, task) {
-    const wb = this.wb, doc = wb.viewport.ownerDocument, start = this.wbPosition(task.id);
-    const line = doc.createElementNS?.(SVG, "path");
-    if (!line) return;
-    line.setAttribute("class", "orbit-board-wb-draft"); wb.svg.appendChild(line);
-    const point = next => { const box = wb.viewport.getBoundingClientRect(); return { x: (next.clientX - box.left - wb.x) / wb.zoom, y: (next.clientY - box.top - wb.y) / wb.zoom }; };
-    const move = next => { const p = point(next); line.setAttribute("d", `M ${start.x + CARD.width} ${start.y + CARD.height / 2} L ${p.x} ${p.y}`); };
-    const end = next => {
-      doc.removeEventListener("pointermove", move); doc.removeEventListener("pointerup", end);
-      line.remove();
-      const target = doc.elementFromPoint?.(next.clientX, next.clientY)?.closest?.(".orbit-board-wb-card")?.dataset.taskId;
-      if (!target || target === task.id || typeof Menu !== "function") return;
-      const menu = new Menu();
-      for (const [kind, label, glyph] of CONNECT) menu.addItem(item => item.setTitle(t(label)).setIcon(glyph).onClick(() => { void this.connectTasks(kind, task.id, target); }));
-      menu.showAtMouseEvent(next);
-    };
-    doc.addEventListener("pointermove", move); doc.addEventListener("pointerup", end);
-  },
-
-  // Adds a relation (also the e2e harness's entry point): `parent` makes `to` a subtask of `from`, `blocks` makes `to`
-  // wait for `from`, `related` relates them. A refusal shows on the card that would change; returns { ok, error }.
-  async connectTasks(kind, from, to) {
-    return this.wbEdit(to, () => addRelation(this.plugin, kind, from, to));
-  },
-
-  async wbEdit(cardId, action) {
-    const wb = this.wbState();
-    try { await action(); wb.errors.delete(cardId); return { ok: true, error: "" }; }
-    catch (error) { const text = errorText(error); wb.errors.set(cardId, text); return { ok: false, error: text }; }
-    finally {
-      const card = wb.cards?.get(cardId);
-      if (card) { card.remove(); wb.cards.delete(cardId); if (wb.viewport?.isConnected) this.wbApply(); }
+    const tasks = mode === "tasks", layout = this.layout;
+    const top = kit.popSection(panel);
+    if (tasks) {
+      const switcher = kit.segmented(row(top, "layout", { label: t("Layout") }).control, { iconsOnly: true, label: t("Layout"), value: layout,
+        options: LAYOUTS.map(([id, label, icon]) => ({ id, label: t(label), icon })), onChange: id => { this.setLayout(id); redraw(); } });
+      for (const option of switcher.el.children) option.dataset.layout = option.dataset.id;
+      if (["list", "board"].includes(layout)) opener(top, "group", "Group by", t(GROUPS.find(([id]) => id === this.state.groupBy)?.[1] || "Status"));
     }
-  },
-
-  // The edges among the shown tasks: parent solid, prerequisites with an arrow in the warning colour, related dashed; an
-  // edge on a cycle in the error colour. A click selects an edge; ✕ or Delete removes it.
-  wbEdges() {
-    const wb = this.wb, svg = wb.svg, doc = svg.ownerDocument;
-    if (typeof doc.createElementNS !== "function") return;
-    svg.replaceChildren();
-    wb.remove?.remove(); wb.remove = null;
-    const defs = doc.createElementNS(SVG, "defs"), marker = doc.createElementNS(SVG, "marker"), tip = doc.createElementNS(SVG, "path");
-    for (const [key, value] of Object.entries({ id: `${this.uid}-arrow`, viewBox: "0 0 10 10", refX: "10", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse" })) marker.setAttribute(key, value);
-    tip.setAttribute("d", "M 0 0 L 10 5 L 0 10 z"); tip.setAttribute("class", "orbit-board-wb-tip");
-    marker.appendChild(tip); defs.appendChild(marker); svg.appendChild(defs);
-    const view = wb.view;
-    for (const edge of wb.edges) {
-      if (!wb.byId.has(edge.from) || !wb.byId.has(edge.to)) continue;
-      const a = this.wbPosition(edge.from), b = this.wbPosition(edge.to);
-      const x1 = a.x + CARD.width, y1 = a.y + CARD.height / 2, x2 = b.x, y2 = b.y + CARD.height / 2;
-      if (Math.max(x1, x2) < view.left || Math.min(x1, x2) > view.right || Math.max(y1, y2) < view.top || Math.min(y1, y2) > view.bottom) continue;
-      const bend = Math.max(40, Math.abs(x2 - x1) / 2), d = `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
-      const path = doc.createElementNS(SVG, "path"), cycle = wb.cycles.has(edge.key);
-      path.setAttribute("d", d);
-      path.setAttribute("class", `orbit-board-wb-edge is-${edge.kind}${cycle ? " is-cycle" : ""}${wb.selected === edge.key ? " is-selected" : ""}`);
-      if (edge.kind === "blocks") path.setAttribute("marker-end", `url(#${this.uid}-arrow)`);
-      const title = doc.createElementNS(SVG, "title");
-      title.textContent = cycle ? t("This relation is part of a cycle of subtasks and prerequisites.") : t({ parent: "Subtask", blocks: "Prerequisite", related: "Related task" }[edge.kind]);
-      path.appendChild(title);
-      path.addEventListener("pointerdown", event => { event.stopPropagation(); wb.selected = wb.selected === edge.key ? "" : edge.key; this.wbEdges(); wb.viewport.focus?.({ preventScroll: true }); });
-      svg.appendChild(path);
-      if (wb.selected === edge.key) {
-        const remove = wb.remove = button(wb.layer, "", () => { void this.wbRemoveEdge(edge); }, "orbit-ui-icon-btn mod-small orbit-board-wb-remove");
-        setIcon(remove, "x"); remove.setAttribute("aria-label", t("Remove relation")); remove.title = t("Remove relation");
-        remove.style.left = `${(x1 + x2) / 2 - 12}px`; remove.style.top = `${(y1 + y2) / 2 - 12}px`;
+    const sorts = SORTS[mode] || [], current = this.opt("sort", mode);
+    if (sorts.length > 1 && !(tasks && layout === "whiteboard")) {
+      opener(top, "sort", "Sort", t(sorts.find(([id]) => id === current)?.[1] || sorts[0][1]));
+      if (tasks && current !== "rank") {
+        kit.segmented(row(top, "direction", { label: t("Order") }).control, { label: t("Order"), value: this.direction(),
+          options: [{ id: "asc", label: t("Ascending") }, { id: "desc", label: t("Descending") }], onChange: id => { this.setOpt("dir", id, "tasks"); this.renderData(); } });
       }
     }
+    if (!top.childElementCount) top.remove();
+    if (tasks && layout !== "whiteboard") {
+      const fields = kit.popSection(panel, t("Fields")), shown = this.opt("fields", "tasks");
+      // The table orders its columns as listed here: the shown fields first, in their order; ↑ moves one earlier.
+      const order = layout === "table" ? [...shown, ...FIELDS.map(([id]) => id).filter(id => !shown.includes(id))] : FIELDS.map(([id]) => id);
+      order.forEach((id, index) => {
+        const [, label, icon] = FIELDS.find(([key]) => key === id), on = shown.includes(id);
+        const line = row(fields, `field:${id}`, { label: t(label), icon });
+        if (layout === "table" && on && index > 0) {
+          const up = kit.iconButton(line.control, { icon: "arrow-up", label: t("Move up"), size: "small", onClick: event => {
+            event.stopPropagation();
+            const next = [...shown]; next.splice(index, 1); next.splice(index - 1, 0, id);
+            this.setOpt("fields", next, "tasks"); this.renderData(); redraw();
+          } });
+          up.dataset.key = `up:${id}`;
+        }
+        kit.switchControl(line.control, { value: on, label: t(label), onChange: value => {
+          this.setOpt("fields", value ? [...this.opt("fields", "tasks"), id] : this.opt("fields", "tasks").filter(item => item !== id), "tasks");
+          this.renderData(); if (layout === "table") redraw();
+        } });
+      });
+    }
+    const tail = kit.popSection(panel);
+    if (!(tasks && layout === "whiteboard")) {
+      kit.segmented(row(tail, "density", { label: t("Density") }).control, { label: t("Density"), value: this.opt("density", mode),
+        options: DENSITIES.map(([id, label]) => ({ id, label: t(label) })), onChange: id => { this.setOpt("density", id, mode); this.renderData(); } });
+    }
+    if (tasks) {
+      for (const [key, label] of [["showDone", "Show done"], ["showCanceled", "Show canceled"]]) {
+        kit.switchControl(row(tail, key, { label: t(label) }).control, { value: this.opt(key, "tasks"), label: t(label), onChange: value => { this.setOpt(key, value, "tasks"); this.renderData(); } });
+      }
+    }
+    if (mode === "posts") {
+      kit.segmented(row(tail, "state", { label: t("Thread state") }).control, { label: t("Thread state"), value: this.opt("state", "posts"),
+        options: POST_STATES.map(([id, label]) => ({ id, label: t(label) })), onChange: id => { this.setOpt("state", id, "posts"); this.renderData(); } });
+    }
+    if (!tail.childElementCount) tail.remove();
+    // The team's defaults: on the maintainer's device while Orbit Sync shares Board's settings.
+    if (this.plugin.teamEditable?.()) {
+      const team = kit.popSection(panel);
+      row(team, "team", { label: t("Save as team default"), icon: "users", onClick: () => { void this.plugin.run("Save as team default", () => this.plugin.saveTeamPrefs(this.teamData()), null, this).then(ok => { if (ok) this.showStatus(t("Saved as the team's default view."), "success"); }); } });
+    }
   },
 
-  async wbRemoveEdge(edge) {
-    this.wb.selected = "";
-    return this.wbEdit(edge.to, () => removeRelation(this.plugin, edge.kind, edge.from, edge.to));
+  // The current choices as the team's defaults, in data.json's shape (builds before 0.1.0-dev.6 read the older keys).
+  teamData() {
+    const kinds = this.filtersOf("posts").kind || [], showCanceled = this.opt("showCanceled", "tasks");
+    return { layout: this.layout, groupBy: this.state.groupBy, sorts: Object.fromEntries(Object.keys(SORTS).map(tab => [tab, this.opt("sort", tab)])),
+      ...(this.opt("dir", "tasks") ? { directions: { tasks: this.opt("dir", "tasks") } } : {}), fields: [...this.opt("fields", "tasks")], density: this.opt("density", "tasks"),
+      showDone: this.opt("showDone", "tasks"), showCanceled, showSecondary: showCanceled, compactMentions: true, includeBroadcast: this.opt("broadcast", "mentions") === true,
+      archivedOpen: !this.isFolded(ARCHIVED_GROUP, "decisions", true), postsKind: kinds.length === 1 ? kinds[0] : "all", postsStatus: this.opt("state", "posts"),
+      projectRoot: this.plugin.prefs?.projectRoot };
   },
 
-  // Pan by dragging the background or scrolling; Ctrl/Cmd + wheel zooms around the pointer; Delete removes the
-  // selected edge.
-  wbEvents(viewport) {
-    const wb = this.wb;
-    viewport.addEventListener("pointerdown", event => {
-      if (event.button !== 0) return;
-      if (wb.selected) { wb.selected = ""; this.wbEdges(); }
-      const from = { x: event.clientX - wb.x, y: event.clientY - wb.y };
-      viewport.setPointerCapture?.(event.pointerId);
-      viewport.classList.add("is-panning");
-      const move = next => { wb.x = next.clientX - from.x; wb.y = next.clientY - from.y; wb.layer.style.transform = `translate(${wb.x}px, ${wb.y}px) scale(${wb.zoom})`; };
-      const end = () => { viewport.removeEventListener("pointermove", move); viewport.removeEventListener("pointerup", end); viewport.classList.remove("is-panning"); this.wbApply(); };
-      viewport.addEventListener("pointermove", move); viewport.addEventListener("pointerup", end);
-    });
-    viewport.addEventListener("wheel", event => {
-      event.preventDefault();
-      if (event.ctrlKey || event.metaKey) {
-        const box = viewport.getBoundingClientRect();
-        this.wbZoom(wb.zoom * Math.exp(-event.deltaY * 0.002), event.clientX - box.left, event.clientY - box.top);
-      } else { wb.x -= event.deltaX; wb.y -= event.deltaY; this.wbApply(); }
-    }, { passive: false });
-    viewport.addEventListener("keydown", event => {
-      if (!['Delete', 'Backspace'].includes(event.key) || !wb.selected) return;
-      const edge = wb.edges.find(item => item.key === wb.selected);
-      if (!edge) return;
-      event.preventDefault(); void this.wbRemoveEdge(edge);
-    });
+  // ---- Filter ----
+  // The fields first, then one field's values; a chip opens its field's values directly. Every choice applies at once.
+  openFilters(anchor, field = null) {
+    const mode = this.mode;
+    kit.popover(anchor, panel => {
+      const draw = which => {
+        panel.replaceChildren();
+        if (which) this.buildFilterValues(panel, mode, which, field ? null : () => draw(null));
+        else this.buildFilterFields(panel, mode, draw);
+        (panel.querySelector("input") || panel.querySelector("button"))?.focus({ preventScroll: true });
+      };
+      draw(field);
+    }, { placement: field ? "bottom-start" : "bottom-end", width: 264 });
+  },
+
+  buildFilterFields(panel, mode, draw) {
+    const filters = this.filtersOf(mode), section = kit.popSection(panel);
+    for (const field of FILTERS[mode] || []) {
+      const [label, icon] = FILTER_DEFS[field], count = filters[field]?.length || 0;
+      const row = kit.popRow(section, { label: t(label), icon, hint: count ? String(count) : "", onClick: () => draw(field) });
+      const chevron = kit.el(row.control, "span", "orbit-board-pop-chevron");
+      setIcon(chevron, "chevron-right"); chevron.setAttribute("aria-hidden", "true");
+    }
+    if (this.activeFilters(mode)) kit.popRow(kit.popSection(panel), { label: t("Clear filters"), icon: "x", onClick: () => { this.clearFilters(); draw(null); } });
+  },
+
+  buildFilterValues(panel, mode, field, back) {
+    const snapshot = this.plugin.snapshot(), selected = new Set(this.filtersOf(mode)[field] || []), choices = this.filterChoices(mode, field, snapshot);
+    if (back) kit.popRow(kit.popSection(panel), { label: t(FILTER_DEFS[field][0]), icon: "chevron-left", onClick: back });
+    const list = kit.popSection(panel), rows = [];
+    for (const choice of choices) {
+      const row = kit.popRow(list, { label: choice.label, icon: choice.icon, hint: choice.hint, checked: selected.has(choice.id), onClick: () => {
+        if (selected.has(choice.id)) selected.delete(choice.id); else selected.add(choice.id);
+        row.setAttribute("aria-pressed", String(selected.has(choice.id)));
+        this.setFilter(field, choices.map(item => item.id).filter(id => selected.has(id)), mode);
+        this.renderData();
+      } });
+      row.dataset.search = choice.label.toLocaleLowerCase();
+      rows.push(row);
+    }
+    if (!choices.length) kit.el(list, "p", "orbit-board-pop-empty", t("Nothing to choose yet."));
+    // Long lists (labels, projects, members) narrow as you type.
+    if (choices.length > 8) {
+      const field = kit.search(panel, { placeholder: t("Search…"), onInput: text => { const query = text.trim().toLocaleLowerCase(); for (const row of rows) row.hidden = Boolean(query) && !row.dataset.search.includes(query); } });
+      field.el.classList.remove("mod-expand");
+      field.el.classList.add("orbit-board-pop-search");
+      panel.insertBefore(field.el, list);
+    }
+  },
+
+  // The values a filter offers, in the order people read them.
+  filterChoices(mode, field, snapshot) {
+    const doc = this.contentEl.ownerDocument, tasks = snapshot.tasks.filter(task => !conflicted(task) && !MENTION_KINDS.includes(task.nativeKind));
+    const used = pick => [...new Set(tasks.flatMap(pick).filter(Boolean))].sort((a, b) => a.localeCompare(b, language() === "en" ? "en" : "zh-CN"));
+    if (field === "status") return [...STATUSES, "archived"].map(id => ({ id, label: t(titleCase(id)), icon: id === "archived" ? "archive" : kit.statusIcon(scratch(doc), id) }));
+    if (field === "priority") return ["urgent", "high", "medium", "low", "none"].map(id => ({ id, label: t(titleCase(id)), icon: kit.priorityIcon(scratch(doc), id) }));
+    if (field === "assignees") {
+      const avatar = id => { const holder = scratch(doc); return this.plugin.provider()?.renderPerson?.(holder, id) || "user"; };
+      return [{ id: "@unassigned", label: t("Unassigned"), icon: "user-x" }, ...memberEntries(snapshot).map(([id]) => ({ id, label: this.choiceLabel("assignees", id, snapshot), icon: avatar(id) }))];
+    }
+    if (field === "labels") return used(task => task.values.labels || []).map(id => ({ id, label: friendly(id), icon: "tag" }));
+    if (field === "project") return used(task => [task.values.project]).map(id => ({ id, label: friendly(id), icon: "folder" }));
+    if (field === "due") return DUE.map(([id, label]) => ({ id, label: t(label) }));
+    if (field === "kind") return POST_KINDS.map(([id, label]) => ({ id, label: t(label) }));
+    if (field === "here") return this.plugin.lastNote ? [{ id: "here", label: t("This note: {name}", { name: this.choiceLabel("here", "here") }), icon: "file-text" }] : [];
+    return [];
+  },
+
+  // ---- Layout, grouping, sort ----
+  setLayout(layout) {
+    if (!LAYOUTS.some(([id]) => id === layout)) return;
+    this.layout = layout;
+    this.renderData();
+  },
+  setGroup(groupBy) {
+    if (!GROUPS.some(([id]) => id === groupBy)) return;
+    this.state.groupBy = groupBy;
+    this.renderData();
+  },
+  sortFor(tab) { return tab === "tasks" ? this.state.sortBy : this.opt("sort", tab); },
+  setSort(tab, key, direction) {
+    if (!SORTS[tab]?.some(([id]) => id === key)) return;
+    this.setOpt("sort", key, tab);
+    if (direction) this.setOpt("dir", direction, "tasks");
+    this.renderData();
+  },
+
+  // ---- Saved views and the board menu ----
+  // A saved view stores the journal's filter shape, one value per field: builds before 0.1.0-dev.6 compare a field with
+  // that one value, so a field with several values would match no task there. Such a field is left out of the shared
+  // view (it stays on this device; unsharedFilters names it), as are the member and due-date filters, which the shape
+  // cannot hold. Views saved by earlier 0.1.0-dev.6 builds with line-separated values still apply (applySavedView).
+  viewState() {
+    const filters = this.filtersOf("tasks"), one = list => (list || []).length === 1 ? list[0] : "";
+    return { filters: { assignee: this.state.filters.assignee, status: one(filters.status), priority: one(filters.priority), label: one(filters.labels),
+      project: one(filters.project), cycle: this.state.filters.cycle || "", query: this.state.filters.query },
+      groupBy: ["status", "assignee"].includes(this.state.groupBy) ? this.state.groupBy : "status", sortBy: SHARED_SORTS.includes(this.state.sortBy) ? this.state.sortBy : "rank" };
+  },
+  // The names of the Tasks filters a shared view leaves out, for the save dialog.
+  unsharedFilters() {
+    const filters = this.filtersOf("tasks"), several = ["status", "priority", "labels", "project"], unshared = ["assignees", "due"];
+    return [...several.filter(field => (filters[field] || []).length > 1), ...unshared.filter(field => (filters[field] || []).length)].map(field => t(FILTER_DEFS[field][0]));
+  },
+  applySavedView(id) {
+    this.selectedViewId = id;
+    const record = this.plugin.snapshot().views.find(view => view.id === id);
+    if (record && !conflicted(record)) {
+      const values = record.values, filters = values.filters || {}, split = text => String(text || "").split("\n").map(item => item.trim()).filter(Boolean);
+      this.state.filters.assignee = typeof filters.assignee === "string" ? filters.assignee : "";
+      this.state.filters.query = typeof filters.query === "string" ? filters.query : "";
+      this.state.filters.cycle = typeof filters.cycle === "string" ? filters.cycle : "";
+      const next = { status: split(filters.status), priority: split(filters.priority), labels: split(filters.label), project: split(filters.project) };
+      this.setOpt("filters", Object.fromEntries(Object.entries(next).filter(([, list]) => list.length)), "tasks");
+      if (["status", "assignee"].includes(values.groupBy)) this.setOpt("groupBy", values.groupBy, "tasks");
+      if (SHARED_SORTS.includes(values.sortBy)) this.setOpt("sort", values.sortBy, "tasks");
+      this.searchControl.set(this.state.filters.query);
+      if (this.mode !== "tasks") { this.selectTab("tasks", this.state.filters.assignee); return; }
+    }
+    this.renderData();
+  },
+  // Shared views store only rank, priority or due; another sort saves as Manual order.
+  openSaveView() {
+    const view = this;
+    new SaveViewModal(this.plugin, { state: this.viewState(), unshared: this.unsharedFilters(), get selectedViewId() { return view.selectedViewId; }, set selectedViewId(id) { view.selectedViewId = id; } }).open();
+  },
+  openBoardMenu(event) {
+    const snapshot = this.plugin.snapshot(), exportable = ["tasks", "mentions"].includes(this.mode);
+    openMenu(this.plugin, [
+      { title: "Refresh", icon: "refresh-cw", action: async () => { const api = await this.plugin.readyProvider(); await api.workspace?.scan(); this.renderData(); } },
+      { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText(place("tasksBase"), "", false); } },
+      { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
+      { title: "Scan scope…", icon: "folder-search", action: () => new ScopeModal(this.plugin).open() },
+      "separator",
+      ...snapshot.views.map(view => ({ title: "Apply shared view", label: friendly(view.values.name) || t("Unnamed view"), icon: "bookmark",
+        checked: view.id === this.selectedViewId, disabled: conflicted(view), action: () => this.applySavedView(view.id) })),
+      { title: "Save current view…", icon: "bookmark-plus", disabled: !snapshot.canWrite, action: () => this.openSaveView() },
+    ], event, this.moreButton.classList.contains("is-folded") ? this.bar.el.querySelector(".orbit-ui-toolbar-more") || this.moreButton : this.moreButton, this);
   },
 };
 
-module.exports = { whiteboardPanel, CARD };
+module.exports = { viewOptions, TABS, SORTS, NATURAL, FIELDS, DEFAULTS, POST_KINDS, DUE, teamPrefsFrom, projectRootOf, tabPrefs, readDevice, deviceKey };
+
+},
+"orbit-board/src/reviews-panel.js": (module, exports) => {
+"use strict";
+
+// Reviews tab ("审阅", round Feature 12): OrbitBoardView methods applied by plugin.js. Agent pages under review in one
+// list, grouped by state (pending, changes requested, revised, and approved in the last 30 days, which starts folded),
+// one row per page: its state, name and round, folder, reviewers and the time of its last change, with the steps the
+// reader may take now on hover. Every step goes through Identity's api.reviews.transition() with the state the row
+// displayed, and its result appears under the row.
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { MOVES, VERDICTS, waitsFor } = __orbitUse("orbit-collab-core/review-state.js");
+const { openTrajectory, reviewsApi, reviewSteps, performStep, doneText, REVIEW_STATES } = __orbitUse("orbit-collab-core/trajectory.js");
+const { friendly, errorText, openMenu, commentsApi, collator } = __orbitUse("orbit-board/src/ui.js");
+const { rowList, itemRow, kindIcon, timeCell } = __orbitUse("orbit-board/src/rows.js");
+
+const GROUPS = [
+  ["pending", "eye", "accent"],
+  ["changes-requested", "pencil-line", "orange"],
+  ["revised", "file-check-2", "blue"],
+  ["approved", "circle-check", "green"],
+];
+const RECENT = 30 * 86400000;
+// The member filter's "All I am involved in": pages the reader reviews or wrote, in any state.
+const INVOLVED = "@involved";
+
+// Waiting for the reader, like their reminders: pending or revised pages they review, requested changes on pages they wrote.
+function waitingFor(row, actor) {
+  return waitsFor(row, actor, row.requester || "");
+}
+// Why a page cannot take a step: the step does not exist from its state, or the reader may not take it.
+function refusal(row, to) {
+  if (!to || row.state === to) return "";
+  if (!MOVES[row.state]?.includes(to)) {
+    return to === "revised" ? "Only pages with requested changes can be marked as revised."
+      : to === "pending" ? "Only approved pages can be reopened for review." : "Reopen the review before changing an approved page.";
+  }
+  return VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page.";
+}
+
+const reviewsPanel = {
+  // Member filter: "Related to me" lists the pages waiting for the reader (the tab count's rule), "All I am involved in"
+  // and a member avatar the pages that member reviews or wrote; search: title and path.
+  reviewMatches(row, snapshot, member = this.state.filters.assignee, query = this.state.filters.query) {
+    const who = member === "@me" || member === INVOLVED ? snapshot.actor : member;
+    if (member === "@me" && !waitingFor(row, who)) return false;
+    if (member && member !== "@me" && (!who || ![...row.reviewers, ...row.authors].includes(who))) return false;
+    const text = String(query || "").trim().toLocaleLowerCase();
+    return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
+  },
+
+  // Whether a member filter lists a page (openReviews keeps "Related to me" when it does, else switches to All).
+  reviewListed(path, member) {
+    let rows = [];
+    try { rows = reviewsApi(this.app || this.plugin.app)?.list() || []; } catch { return false; }
+    const row = rows.find(item => item.path === path);
+    return Boolean(row) && this.reviewMatches(row, this.plugin.snapshot(), member, "");
+  },
+
+  // Tab count: reviews waiting for the reader that match the search.
+  reviewCount(snapshot) {
+    const reviews = reviewsApi(this.app || this.plugin.app);
+    return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length;
+  },
+
+  renderReviews(snapshot) {
+    const app = this.app || this.plugin.app, reviews = reviewsApi(app);
+    this.reviewCards = new Map();
+    if (!reviews) { kit.empty(this.board, { icon: "file-check-2", text: t("Update and enable Orbit Identity first.") }); return; }
+    let rows = [];
+    try { rows = reviews.list(); } catch (error) { kit.empty(this.board, { icon: "triangle-alert", text: errorText(error) }); return; }
+    // A page opened through openReviews stays visible whatever the filters or its age.
+    const focus = this.focusReview || "", now = Date.now();
+    const shown = rows.filter(row => row.path === focus || this.reviewMatches(row, snapshot)), filtered = shown.length < rows.length;
+    const names = collator();
+    const order = this.sortFor?.("reviews") === "title" ? (a, b) => names.compare(a.title, b.title) || b.updated - a.updated
+      : (a, b) => b.updated - a.updated || a.path.localeCompare(b.path);
+    if (!shown.length) {
+      kit.empty(this.board, { icon: "file-check-2", text: t(filtered ? "No reviews match these filters." : "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.") });
+      return;
+    }
+    const comments = this.reviewComments(app);
+    // State | page and round | folder | reviewers | when; the steps show on hover.
+    const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 144px 64px 76px", compact: this.opt("density", "reviews") === "compact", className: "is-reviews" });
+    list.style.setProperty("--orbit-ui-detail-col", "2 / -1");
+    for (const [state, icon, tone] of GROUPS) {
+      let items = shown.filter(row => row.state === state), older = 0;
+      if (state === "approved") {
+        const recent = items.filter(row => now - row.updated <= RECENT || row.path === focus);
+        older = items.length - recent.length; items = recent;
+      }
+      if (!items.length) continue;
+      items.sort(order);
+      const label = REVIEW_STATES[state].lane;
+      const group = this.tabGroup(list, { key: `reviews:${state}`, title: t(label), icon: kindIcon(list.ownerDocument.createElement("span"), icon, "", tone), count: items.length,
+        folded: state === "approved" && !items.some(row => row.path === focus), build: body => {
+          this.pageRows(body, `reviews:${state}`, items, row => this.renderReviewRow(body, row, { icon, tone, comments: comments.get(row.path) || 0 }), row => `review:${row.path}`);
+          if (older) kit.el(body, "p", "orbit-board-group-note", t("{count} approved earlier are not shown.", { count: older }));
+        } });
+      group.el.dataset.group = state;
+    }
+    this.revealReview();
+  },
+
+  // Comments in the page's document threads, by path; counts are optional.
+  reviewComments(app) {
+    const counts = new Map(), comments = commentsApi(app);
+    if (typeof comments?.topics !== "function") return counts;
+    try {
+      for (const topic of comments.topics({}) || []) {
+        if ((topic.topicKind || topic.kind) !== "document" || !topic.path) continue;
+        counts.set(topic.path, (counts.get(topic.path) || 0) + (Number(topic.commentCount) || 0));
+      }
+    } catch { /* A failing comment provider only hides the counts. */ }
+    return counts;
+  },
+
+  // A row: state, page name (round and comments as marks), folder, reviewers, when; the reader's steps, the trajectory
+  // and the menu on hover; a step's result on a second line.
+  renderReviewRow(body, row, { icon, tone, comments = 0 } = {}) {
+    const app = this.app || this.plugin.app, key = `review:${row.path}`, snapshot = this.plugin.snapshot();
+    const node = itemRow(body, { focusKey: key, className: "orbit-board-review", onOpen: () => { void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this); } });
+    node.dataset.path = row.path; node.dataset.state = row.state;
+    this.reviewCards.set(row.path, node);
+    kindIcon(kit.cell(node, "mod-icon orbit-board-cell is-kind"), icon, t(REVIEW_STATES[row.state]?.label || "Unknown"), tone);
+    const title = kit.cell(node, "mod-title orbit-board-cell is-title");
+    kit.el(title, "span", "orbit-board-title", friendly(row.title)).title = row.path;
+    const marks = kit.el(title, "span", "orbit-board-marks");
+    if (row.round > 1) kit.el(marks, "span", "orbit-board-mark", t("Round {n}", { n: row.round }));
+    if (comments) {
+      const count = kit.el(marks, "span", "orbit-board-mark");
+      kindIcon(count, "message-square"); kit.el(count, "span", "", String(comments));
+      count.setAttribute("aria-label", t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }));
+    }
+    const folder = row.path.split("/").slice(0, -1).filter(Boolean).slice(-2).map(part => friendly(part)).join(" › ");
+    const where = kit.cell(node, "mod-meta orbit-board-cell is-folder", folder);
+    where.title = row.path;
+    const people = kit.cell(node, "mod-icon orbit-board-cell is-people");
+    this.renderPeople(people, row.reviewers || [], snapshot, { max: 3 });
+    people.setAttribute("aria-label", t("{field}: {value}", { field: t("Reviewers"), value: (row.reviewers || []).map(login => `@${login}`).join(", ") || "—" }));
+    timeCell(node, row.updated);
+    // Reopening an approved page lives in the menu; every other available step is a button.
+    const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
+    const steps = row.next.filter(to => to !== "pending");
+    if (steps.length) reviewSteps(actions, row, { app, steps, focusKey: key, report: (text, result) => this.reviewReport(row.path, text, result), onDone: to => this.reviewMoved(row.path, to) });
+    kit.iconButton(actions, { icon: "git-graph", label: t("Review trajectory"), size: "small", onClick: () => { void this.plugin.run("Review trajectory", () => openTrajectory(app, row.path), null, this); } }).dataset.focusKey = `${key}-trajectory`;
+    // The menu opens straight from the click: a run's closing refresh would redraw the row and close it.
+    const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.reviewMenu(row), event, more, this) });
+    more.dataset.focusKey = `${key}-more`; more.setAttribute("aria-haspopup", "menu");
+    node.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.reviewMenu(row), event, node, this); });
+    this.renderReviewNote(row.path, node);
+    return node;
+  },
+
+  reviewMenu(row) {
+    const app = this.app || this.plugin.app;
+    return [
+      { title: "Open document", icon: "file-text", action: () => this.plugin.openNote(row.path) },
+      ...(row.decisionId ? [{ title: "Open review decision", icon: "vote", action: () => this.plugin.openDecision(row.decisionId) }] : []),
+      { title: "Copy link", icon: "link", action: async () => {
+        if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
+        await globalThis.navigator.clipboard.writeText(this.plugin.reviewLink(row.path));
+        this.reviewReport(row.path, t("Copied"), "success");
+      } },
+      ...(row.next.includes("pending") ? ["separator", { title: "Reopen review", icon: "rotate-ccw", action: () => this.reviewStep(row, "pending") }] : []),
+      "separator",
+      { title: "Review trajectory", icon: "git-graph", action: () => openTrajectory(app, row.path) },
+    ];
+  },
+
+  // A step from the menu; the row's buttons use reviewSteps with the same reporting.
+  async reviewStep(row, to) {
+    this.reviewReport(row.path, "", "");
+    const refused = row.next.includes(to) ? "" : refusal(row, to);
+    if (refused) { this.reviewReport(row.path, t(refused), "error"); return; }
+    try {
+      await performStep(this.app || this.plugin.app, row, to);
+      this.reviewReport(row.path, doneText(to), "success");
+      this.reviewMoved(row.path, to);
+    } catch (error) { this.reviewReport(row.path, errorText(error), "error"); }
+  },
+
+  // The moved row flashes in its new group and keeps keyboard focus. The metadata cache may report the new state a
+  // moment after the step, so the flash waits for a render that shows it.
+  reviewMoved(path, to) {
+    this.flashReview = { path, state: to, until: Date.now() + 5000 };
+    if (to === "approved") this.setFolded("reviews:approved", false, "reviews");
+    const document = this.contentEl.ownerDocument, active = document.activeElement;
+    if (!active || active === document.body || this.board.contains(active)) this.pendingFocusKey = `review:${path}`;
+    this.refreshSafely?.(true);
+  },
+
+  // Results of explicit row actions stay under the row: errors until the next action, confirmations for a few seconds.
+  reviewReport(path, text, tone) {
+    this.reviewNotes ||= new Map();
+    clearTimeout(this.reviewNotes.get(path)?.timer);
+    if (!text) this.reviewNotes.delete(path);
+    else {
+      const entry = { text, tone };
+      if (tone !== "error") entry.timer = setTimeout(() => { if (this.reviewNotes.get(path) === entry) { this.reviewNotes.delete(path); this.renderReviewNote(path); } }, 4000);
+      this.reviewNotes.set(path, entry);
+    }
+    this.renderReviewNote(path);
+  },
+
+  renderReviewNote(path, node = this.reviewCards?.get(path)) {
+    if (!node) return;
+    this.reviewNoteNodes ||= new WeakMap();
+    this.reviewNoteNodes.get(node)?.remove();
+    const note = this.reviewNotes?.get(path);
+    if (!note) return;
+    const line = kit.cell(node, `mod-detail orbit-board-cell is-note${note.tone === "error" ? " is-error" : ""}`, note.text);
+    line.dataset.tone = note.tone;
+    line.setAttribute("role", note.tone === "error" ? "alert" : "status");
+    this.reviewNoteNodes.set(node, line);
+  },
+
+  // After a render: flash a row that just moved; scroll to and focus the page openReviews asked for.
+  revealReview() {
+    const flash = this.flashReview, focus = this.focusReview, view = this.contentEl.ownerDocument.defaultView;
+    this.focusReview = "";
+    if (flash && Date.now() > flash.until) this.flashReview = null;
+    const moved = flash && this.reviewCards.get(flash.path);
+    if (moved && moved.dataset.state === flash.state) { this.flashReview = null; this.flashCard(moved); }
+    const node = focus && this.reviewCards.get(focus);
+    if (!node) return;
+    this.flashCard(node);
+    // After renderData restores the scroll position.
+    view?.requestAnimationFrame?.(() => { if (node.isConnected) { node.scrollIntoView?.({ block: "nearest" }); node.focus?.({ preventScroll: true }); } });
+  },
+
+  flashCard(node) {
+    node.classList.add("is-flash");
+    setTimeout(() => node.classList.remove("is-flash"), 1800);
+  },
+};
+
+module.exports = { reviewsPanel, waitingFor, refusal, INVOLVED };
+
+},
+"orbit-board/src/rows.js": (module, exports) => {
+"use strict";
+
+// Rows of the Mentions, Reviews, Decisions and Posts tabs (round Feature 12): the kit's rows on one grid, a row that
+// opens on click and Enter, its kind mark, its time and its inline thread. The Tasks tab builds its rows in
+// tasks-panel.js, where cells are edited in place.
+const { setIcon } = require("obsidian");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+
+// The rows of a tab on one grid (`cols`), compact when the tab's density says so.
+function rowList(parent, { cols, compact = false, className = "" } = {}) {
+  const list = kit.rows(parent, { cols });
+  list.classList.add("orbit-board-rows");
+  if (className) list.classList.add(className);
+  list.classList.toggle("mod-compact", compact);
+  return list;
+}
+// One row that opens on click and Enter (kit.row); ↑ and ↓ move to the previous and next row of the Board. A click in
+// the row's inline thread (comment text, its links and controls) belongs to the thread and never opens the row.
+const THREAD = ".orbit-board-discussion-slot";
+function itemRow(list, { onOpen, focusKey = "", className = "" } = {}) {
+  const open = onOpen ? event => { if (!event?.target?.closest?.(THREAD)) onOpen(event); } : undefined;
+  const row = kit.row(list, { onOpen: open });
+  row.classList.add("orbit-board-row");
+  if (className) for (const name of className.split(" ")) row.classList.add(name);
+  if (focusKey) row.dataset.focusKey = focusKey;
+  row.addEventListener("keydown", event => {
+    if (event.target !== row || event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+    event.preventDefault();
+    const rows = [...(row.closest(".orbit-board-columns") || list).querySelectorAll(".orbit-board-row")].filter(node => node.getClientRects?.().length !== 0);
+    rows[rows.indexOf(row) + (event.key === 'ArrowUp' ? -1 : 1)]?.focus();
+  });
+  return row;
+}
+// What a row is: an icon (a Lucide name or an element) named for assistive technology and the tooltip.
+function kindIcon(parent, icon, label = "", tone = "") {
+  const box = kit.el(parent, "span", "orbit-board-kind");
+  if (typeof icon === "string") setIcon(box, icon); else if (icon) box.appendChild(icon);
+  if (label) { box.setAttribute("aria-label", label); box.setAttribute("role", "img"); }
+  if (tone) box.dataset.tone = tone;
+  return box;
+}
+// When: a relative time (the kit's words) with the full time as the tooltip.
+function timeCell(row, at, className = "") {
+  const ms = typeof at === "number" ? at : Date.parse(at || "");
+  const cell = kit.cell(row, `mod-num orbit-board-cell is-time${className ? ` ${className}` : ""}`, Number.isFinite(ms) && ms > 0 ? kit.relativeTime(ms) : "");
+  if (Number.isFinite(ms) && ms > 0) cell.title = new Date(ms).toLocaleString();
+  return cell;
+}
+// A row's inline thread spans the row's grid below its cells, so it goes last.
+function threadLast(row) {
+  for (const slot of [...row.children].filter(node => node.classList.contains("orbit-board-discussion-slot"))) row.appendChild(slot);
+}
+
+module.exports = { rowList, itemRow, kindIcon, timeCell, threadLast };
 
 },
 "orbit-board/src/ui.js": (module, exports) => {
@@ -10367,6 +11471,7 @@ module.exports = { whiteboardPanel, CARD };
 
 // Shared Board constants and DOM/format helpers used by several panels and modals.
 const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { normalize, blocks, displayLines } = __orbitUse("orbit-collab-core/excerpt.js");
 const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
@@ -10380,9 +11485,6 @@ const TASK_FIELDS = [
   "title", "description", "status", "assignee", "priority", "labels", "project",
   "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission",
 ];
-const CORE_STATUSES = ["todo", "in-progress", "in-review", "done"];
-// Lifecycle lanes Tasks shows only on request (View options, or the status filter).
-const SECONDARY_STATUSES = ["backlog", "canceled"];
 // Scanned records that are not tasks: mentions and decision requests (Mentions & requests).
 const MENTION_KINDS = ["mention", "request"];
 const PERMISSION_LABELS = { team: "Team", participants: "Participants", owner: "Owner only" };
@@ -10403,24 +11505,6 @@ function element(parent, tag, className, text) {
   if (text !== undefined) node.textContent = t(String(text));
   parent.appendChild(node);
   return node;
-}
-
-function button(parent, text, onClick, className = "") {
-  const node = element(parent, "button", className, text);
-  node.type = "button";
-  if (onClick) node.addEventListener("click", onClick);
-  return node;
-}
-
-function asyncButton(plugin, parent, text, action, className = "") {
-  const node = button(parent, text, () => { void plugin.run(text, action, node); }, className);
-  return node;
-}
-
-function iconButton(plugin, parent, icon, label, action, className = "") {
-  // The label names the action in inline errors (label, colon, message); the button itself shows only the icon.
-  const control = button(parent, "", () => { void plugin.run(label, action, control); }, `orbit-board-icon-button clickable-icon${className ? ` ${className}` : ""}`);
-  setIcon(control, icon); control.title = t(label); control.setAttribute("aria-label", t(label)); return control;
 }
 
 function input(parent, type = "text", value = "") {
@@ -10672,19 +11756,37 @@ function memberMatch(task, member, actor, context) {
   return member === "@me" ? relevance.taskRelated(task, login) : assigneesOf(task).includes(login);
 }
 
+// A filter's values: a list (the Board's filters, 0.1.0-dev.6), or one text in which a saved view joins several values
+// with line breaks (journal views hold one text per field).
+const filterList = value => Array.isArray(value) ? value : value ? String(value).split("\n").filter(Boolean) : [];
+// Due date filters: overdue (open tasks only), due today, due within the next 7 days, no due date.
+function dueMatch(value, kinds) {
+  const today = localDay(), soon = new Date(); soon.setDate(soon.getDate() + 7);
+  const due = value.due || "", week = localDay(soon);
+  return kinds.some(kind => kind === "none" ? !due : kind === "overdue" ? isOverdue(value) : kind === "today" ? due === today : kind === "week" ? Boolean(due) && due >= today && due <= week : false);
+}
+
 function matches(task, state, actor, context = {}) {
   const value = task.values;
   const f = state.filters;
-  // Archived is a status: the status filter's Archived lists only archived tasks, and every other view hides them. Under
-  // Archived, "Related to me" asks whether the task was related before it was archived.
+  // Archived is a status: the status filter's Archived lists archived tasks, and every view without it hides them.
+  // Under Archived, "Related to me" asks whether the task was related before it was archived.
   if (conflicted(task)) return false;
-  if (f.status === "archived" ? !value.archived : value.archived) return false;
-  if (!memberMatch(f.status === "archived" ? { ...task, values: { ...value, archived: false } } : task, f.assignee, actor, context)) return false;
-  for (const key of ["status", "priority", "project", "cycle"]) {
-    if (f[key] && !(key === "status" && f.status === "archived") && value[key] !== f[key]) return false;
+  const statuses = filterList(f.status), archived = statuses.includes("archived");
+  if (value.archived ? !archived : statuses.length && !statuses.includes(value.status)) return false;
+  if (!memberMatch(value.archived ? { ...task, values: { ...value, archived: false } } : task, f.assignee, actor, context)) return false;
+  for (const key of ["priority", "project", "cycle"]) {
+    const list = filterList(f[key]);
+    if (list.length && !list.includes(key === "priority" ? value.priority || "none" : value[key] || "")) return false;
   }
-  if (f.label && !(value.labels || []).includes(f.label)) return false;
-  const query = f.query.trim().toLocaleLowerCase();
+  const labels = filterList(f.label);
+  if (labels.length && !(value.labels || []).some(label => labels.includes(label))) return false;
+  // The Filter popover's assignees (several members, or @unassigned): any of them.
+  const people = filterList(f.assignees);
+  if (people.length && !people.some(login => login === "@unassigned" ? !assigneesOf(task).length : assigneesOf(task).includes(login))) return false;
+  const due = filterList(f.due);
+  if (due.length && !dueMatch(value, due)) return false;
+  const query = String(f.query || "").trim().toLocaleLowerCase();
   // The source path is searchable too, so a document's name or path finds the tasks written in it.
   return !query || [task.id, value.title, value.description, value.assignee, value.project, value.cycle, task.source?.path, value.note, ...(value.labels || [])]
     .some((part) => String(part || "").toLocaleLowerCase().includes(query));
@@ -10731,16 +11833,23 @@ function newerFirst(a, b) {
 }
 
 // rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI
-// language. Ties go newest first, then by rank.
-function compareTasks(sortBy, updatedAt) {
-  const titles = sortBy === "title" ? collator() : null;
+// language. Each key has its own direction (most urgent, earliest due, newest and A to Z first); `direction` "asc" or
+// "desc" may reverse it (Manual order has none), and tasks without a priority or a due date stay last either way.
+// Ties go newest first, then by rank.
+const NATURAL_ORDER = { priority: "desc", due: "asc", updated: "desc", title: "asc", created: "desc" };
+function compareTasks(sortBy, updatedAt, direction) {
+  const titles = sortBy === "title" ? collator() : null, sign = direction && NATURAL_ORDER[sortBy] && direction !== NATURAL_ORDER[sortBy] ? -1 : 1;
   return (a, b) => {
     let order = 0;
-    if (sortBy === "priority") order = PRIORITIES.indexOf(b.values.priority) - PRIORITIES.indexOf(a.values.priority);
-    if (sortBy === "due") order = (a.values.due || "9999-99-99").localeCompare(b.values.due || "9999-99-99");
-    if (sortBy === "updated" && updatedAt) order = updatedAt(b) - updatedAt(a);
+    if (sortBy === "priority") {
+      const pa = PRIORITIES.indexOf(a.values.priority), pb = PRIORITIES.indexOf(b.values.priority);
+      order = Number(pa <= 0) - Number(pb <= 0) || sign * (pb - pa);
+    }
+    if (sortBy === "due") order = Number(!a.values.due) - Number(!b.values.due) || sign * String(a.values.due || "").localeCompare(String(b.values.due || ""));
+    if (sortBy === "updated" && updatedAt) order = sign * (updatedAt(b) - updatedAt(a));
     if (sortBy === "rank") order = rank(a) - rank(b);
-    if (titles) order = titles.compare(friendly(a.values.title), friendly(b.values.title));
+    if (titles) order = sign * titles.compare(friendly(a.values.title), friendly(b.values.title));
+    if (sortBy === "created") order = sign * newerFirst(a, b);
     return order || newerFirst(a, b) || rank(a) - rank(b) || a.id.localeCompare(b.id);
   };
 }
@@ -10794,9 +11903,9 @@ function renderConflicts(parent, record, snapshot) {
 }
 
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, CORE_STATUSES, SECONDARY_STATUSES, MENTION_KINDS, relations, memberMatch, memberIndex,
+  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, MENTION_KINDS, relations, memberMatch, memberIndex,
   reachable, descendantsOf, documentLinks, noteName, PERMISSION_LABELS, FILTER_FIELDS, STATUS_LABELS, DEFAULT_TASK,
-  element, button, asyncButton, iconButton, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
+  element, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
   taskTitle, friendly, sourceLabel, richText, sourceMarkdown, renderMarkdown, recordEntries, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters,
   memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, firstRank, changedFields, assertUnchanged,
   renderConflicts,
@@ -10857,14 +11966,7 @@ function pickAssignees(plugin, task, run) {
   if (task.source) api?.pickMembers(assigneesOf(task), save);
   else api?.pickMember(selected => save(selected ? [selected] : []), true);
 }
-// Small non-interactive icon whose text is visually hidden, instead of an aria-label tooltip.
-function iconLabel(parent, className, glyph, text, hidden = true) {
-  const node = element(parent, "span", className);
-  setIcon(element(node, "span", "orbit-board-glyph"), glyph);
-  element(node, "span", hidden ? "orbit-board-sr-only" : "", text);
-  return node;
-}
-Object.assign(module.exports, { errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel });
+Object.assign(module.exports, { errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, pickAssignees });
 
 // Orbit Comments renders every discussion. Reacquire its API for each render: null while it is disabled, outdated or unloading.
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
@@ -10882,20 +11984,13 @@ function retireComments(app) {
 function commentsPlaceholder(parent) {
   return element(parent, "p", "orbit-board-comments-missing", COMMENTS_MISSING);
 }
-function relativeTime(at, now = Date.now()) {
-  const time = Date.parse(at || "");
-  if (!Number.isFinite(time)) return "";
-  const seconds = Math.round((time - now) / 1000), size = Math.abs(seconds);
-  if (size < 45) return t("Just now");
-  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, length]) => size >= length) || ["minute", 60];
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
-  catch { return new Date(time).toLocaleString(); }
-}
-Object.assign(module.exports, { COMMENTS_MISSING, commentsApi, retireComments, commentsPlaceholder, relativeTime });
+Object.assign(module.exports, { COMMENTS_MISSING, commentsApi, retireComments, commentsPlaceholder });
 
 // Board UI kit helpers: tinted chips, overflow menus and click-versus-selection checks.
-// A highlighter pill; text is translated unless raw (user content such as member names or values).
-function chip(parent, text, tone = "gray", { raw = false, className = "" } = {}) {
+// The kit's tinted pill (orbit-ui-chip) for a kind, state or priority; text is translated unless raw (user content such
+// as member names or values). `options` is { raw, className }, or `true` for raw.
+function chip(parent, text, tone = "gray", options = {}) {
+  const { raw = false, className = "" } = typeof options === "boolean" ? { raw: options } : options || {};
   const node = element(parent, "span", `orbit-ui-chip${className ? ` ${className}` : ""}`);
   if (raw) node.textContent = String(text ?? ""); else node.textContent = t(String(text ?? ""));
   node.dataset.tone = tone; return node;
@@ -11009,7 +12104,8 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
       check.dataset.focusKey = `${focusKey}-${row.id}-check`;
       check.addEventListener("change", () => act("Toggle task", () => row.check.onChange(check.checked), check));
     } else if (row.icon) setIcon(element(item, "span", "orbit-ui-list-icon"), row.icon);
-    const title = row.onOpen ? button(item, "", () => act(row.openLabel || "Open details", () => row.onOpen(row.id)), "orbit-ui-list-title") : element(item, "span", "orbit-ui-list-title");
+    const title = element(item, row.onOpen ? "button" : "span", "orbit-ui-list-title");
+    if (row.onOpen) { title.type = "button"; title.addEventListener("click", () => act(row.openLabel || "Open details", () => row.onOpen(row.id))); }
     title.dataset.focusKey = `${focusKey}-${row.id}-open`;
     if (row.hint) title.title = row.hint;
     const text = element(title, "span", "orbit-ui-list-text");
@@ -11031,8 +12127,8 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
       onRemove && row.removable !== false && { title: removeLabel, icon: "x", action: () => act(removeLabel, () => onRemove(row.id)) },
     ].filter(Boolean);
     if (movable) {
-      const more = button(actions, "", event => openMenu(plugin, entries, event, more), "orbit-ui-icon-btn mod-small orbit-ui-list-more-btn");
-      setIcon(more, "more-horizontal"); more.title = t("More actions"); more.setAttribute("aria-label", more.title); more.setAttribute("aria-haspopup", "menu");
+      const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(plugin, entries, event, more) });
+      more.classList.add("orbit-ui-list-more-btn"); more.setAttribute("aria-haspopup", "menu");
       more.dataset.focusKey = `${focusKey}-${row.id}-more`;
       item.addEventListener("contextmenu", event => { if (event.target.closest?.("a, input")) return; event.preventDefault(); openMenu(plugin, entries, event, more); });
       item.addEventListener("keydown", event => {
@@ -11043,8 +12139,8 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
     }
     if (onRemove && row.removable !== false) {
       const label = t("Remove {name}", { name: row.title || "" });
-      const remove = button(actions, "", () => act(removeLabel, () => onRemove(row.id), remove), "orbit-ui-icon-btn mod-small orbit-ui-list-remove");
-      setIcon(remove, "x"); remove.title = t(removeLabel); remove.setAttribute("aria-label", label);
+      const remove = kit.iconButton(actions, { icon: "x", label, size: "small", onClick: () => act(removeLabel, () => onRemove(row.id), remove) });
+      remove.classList.add("orbit-ui-list-remove");
       remove.dataset.focusKey = `${focusKey}-${row.id}-remove`;
     }
   }
@@ -11078,7 +12174,6 @@ Object.assign(module.exports, { sortableList });
 
 // Task relations (0.1.0-dev.5): parent, subtasks, related tasks and prerequisites, in the dialogs and on the whiteboard.
 const graph = __orbitUse("orbit-collab-core/task-graph.js");
-const RELATION_FIELDS = { parent: "parentId", blocks: "blockedBy", related: "related" };
 // Whether a task stores `related`: member task blocks and front-matter tasks do; inline to-dos and journal tasks do not.
 const holdsRelated = record => Boolean(record?.source && (record.source.managed || record.source.documentTask));
 // Plain text of a title for messages.
@@ -11156,7 +12251,7 @@ function relatedTasks(snapshot, record) {
   const stored = Array.isArray(record?.relatedIds) ? [] : snapshot.tasks.filter(task => task.id !== record.id && (task.values?.related || []).includes(record.id)).map(task => task.id);
   return [...new Set([...own, ...stored])];
 }
-Object.assign(module.exports, { relatedTasks, RELATION_FIELDS, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf });
+Object.assign(module.exports, { relatedTasks, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf });
 
 },
 "orbit-collab-core/task-graph.js": (module, exports) => {
@@ -11616,369 +12711,6 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
 module.exports = { normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
 
 },
-"orbit-board/src/reviews-panel.js": (module, exports) => {
-"use strict";
-
-// Reviews tab ("审阅"): OrbitBoardView methods applied by plugin.js. Agent pages under review in four lanes (pending,
-// changes requested, revised, approved in the last 30 days), each scrolling on its own and stacking on narrow leaves.
-// A card shows the state, the page, its people and the steps the reader may take now; dragging a card to another lane
-// performs that step. Every step goes through Identity's api.reviews.transition() with the state the card displayed,
-// and its result appears on the card itself.
-const { setIcon } = require("obsidian");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const { MOVES, VERDICTS } = __orbitUse("orbit-collab-core/review-state.js");
-const { openTrajectory, reviewsApi, reviewSteps, performStep, stateChip, roundChip, doneText, stepLabel, REVIEW_STATES } = __orbitUse("orbit-collab-core/trajectory.js");
-const { element, button, friendly, errorText, relativeTime, openMenu, selectionWithin, commentsApi, collator } = __orbitUse("orbit-board/src/ui.js");
-
-const DRAG_REVIEW = "application/x-orbit-board-review";
-const LANES = [
-  ["pending", "No pages are waiting for review."],
-  ["changes-requested", "No pages need changes."],
-  ["revised", "No revised pages wait for re-review."],
-  ["approved", "No pages approved in the last 30 days."],
-];
-const RECENT = 30 * 86400000;
-// The member filter's "All I am involved in": pages the reader reviews or wrote, in any state.
-const INVOLVED = "@involved";
-// Clicks on these keep their own behavior and never open the page.
-const INTERACTIVE = "a, button, input, select, textarea, .orbit-person";
-
-// Waiting for the reader, like their reminders: pending or revised pages they review, requested changes on pages they wrote.
-function waitingFor(row, actor) {
-  if (!actor) return false;
-  return ["pending", "revised"].includes(row.state) ? row.reviewers.includes(actor) : row.state === "changes-requested" && row.authors.includes(actor);
-}
-// Why a card cannot move into a lane: the step does not exist from its state, or the reader may not take it.
-function refusal(row, to) {
-  if (!to || row.state === to) return "";
-  if (!MOVES[row.state]?.includes(to)) {
-    return to === "revised" ? "Only pages with requested changes can be marked as revised."
-      : to === "pending" ? "Only approved pages can be reopened for review." : "Reopen the review before changing an approved page.";
-  }
-  return VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page.";
-}
-
-const reviewsPanel = {
-  // Member filter: "Related to me" lists the pages waiting for the reader (the tab count's rule), "All I am involved in"
-  // and a member avatar the pages that member reviews or wrote; search: title and path.
-  reviewMatches(row, snapshot, member = this.state.filters.assignee, query = this.state.filters.query) {
-    const who = member === "@me" || member === INVOLVED ? snapshot.actor : member;
-    if (member === "@me" && !waitingFor(row, who)) return false;
-    if (member && member !== "@me" && (!who || ![...row.reviewers, ...row.authors].includes(who))) return false;
-    const text = String(query || "").trim().toLocaleLowerCase();
-    return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
-  },
-
-  // Whether a member filter lists a page (openReviews keeps "Related to me" when it does, else switches to All).
-  reviewListed(path, member) {
-    let rows = [];
-    try { rows = reviewsApi(this.app || this.plugin.app)?.list() || []; } catch { return false; }
-    const row = rows.find(item => item.path === path);
-    return Boolean(row) && this.reviewMatches(row, this.plugin.snapshot(), member, "");
-  },
-
-  // Tab count: reviews waiting for the reader that match the search.
-  reviewCount(snapshot) {
-    const reviews = reviewsApi(this.app || this.plugin.app);
-    return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length;
-  },
-
-  renderReviews(snapshot) {
-    this.board.classList.remove("is-list", "is-scroll");
-    this.board.classList.add("is-lanes");
-    const app = this.app || this.plugin.app, reviews = reviewsApi(app);
-    this.reviewCards = new Map();
-    if (!reviews) { element(this.board, "p", "orbit-ui-empty orbit-board-empty", "Update and enable Orbit Identity first."); return; }
-    let rows = [];
-    try { rows = reviews.list(); } catch (error) { element(this.board, "p", "orbit-ui-empty orbit-board-empty").textContent = errorText(error); return; }
-    // A page opened through openReviews stays visible whatever the filters or its age.
-    const focus = this.focusReview || "", now = Date.now();
-    const shown = rows.filter(row => row.path === focus || this.reviewMatches(row, snapshot)), filtered = shown.length < rows.length;
-    const names = collator();
-    const order = this.sortFor?.("reviews") === "title" ? (a, b) => names.compare(a.title, b.title) || b.updated - a.updated
-      : (a, b) => b.updated - a.updated || a.path.localeCompare(b.path);
-    const comments = this.reviewComments(app);
-    for (const [state, empty] of LANES) {
-      let items = shown.filter(row => row.state === state), older = 0;
-      if (state === "approved") {
-        const recent = items.filter(row => now - row.updated <= RECENT || row.path === focus);
-        older = items.length - recent.length; items = recent;
-      }
-      items.sort(order);
-      const lane = element(this.board, "section", "orbit-board-lane orbit-board-review-lane");
-      lane.dataset.lane = state; lane.dataset.group = state;
-      const header = element(lane, "div", "orbit-board-lane-header");
-      element(header, "span", "orbit-board-review-dot").dataset.state = state;
-      const title = element(header, "h3", "orbit-board-lane-title", REVIEW_STATES[state].lane);
-      title.id = `${this.uid || "orbit-board"}-reviews-${state}`;
-      lane.setAttribute("aria-labelledby", title.id);
-      element(header, "span", "orbit-ui-count", String(items.length));
-      const body = element(lane, "div", "orbit-board-lane-body");
-      body.setAttribute("role", "list"); body.setAttribute("aria-labelledby", title.id);
-      this.pageRows(body, `reviews:${state}`, items, row => this.renderReviewCard(body, row, { compact: state === "approved", comments: comments.get(row.path) || 0 }), row => `review:${row.path}`);
-      if (!items.length) {
-        element(body, "p", "orbit-board-lane-empty", filtered ? "No reviews match these filters."
-          : !rows.length && state === "pending" ? "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here." : empty);
-      }
-      if (older) element(body, "p", "orbit-board-lane-footnote").textContent = t("{count} approved earlier are not shown.", { count: older });
-      this.acceptReviewDrops(lane, state);
-    }
-    this.revealReview();
-  },
-
-  // Comments in the page's document threads, by path; counts are optional.
-  reviewComments(app) {
-    const counts = new Map(), comments = commentsApi(app);
-    if (typeof comments?.topics !== "function") return counts;
-    try {
-      for (const topic of comments.topics({}) || []) {
-        if ((topic.topicKind || topic.kind) !== "document" || !topic.path) continue;
-        counts.set(topic.path, (counts.get(topic.path) || 0) + (Number(topic.commentCount) || 0));
-      }
-    } catch { /* A failing comment provider only hides the counts. */ }
-    return counts;
-  },
-
-  // Card: state chip | page name | trajectory and ⋯; one meta line (round first); the steps the reader may take now.
-  renderReviewCard(parent, row, { compact = false, comments = 0 } = {}) {
-    const app = this.app || this.plugin.app, key = `review:${row.path}`;
-    const card = element(parent, "article", `orbit-ui-card orbit-board-review-card${compact ? " is-compact" : ""}`);
-    card.dataset.path = row.path; card.dataset.state = row.state; card.dataset.focusKey = key;
-    card.tabIndex = 0; card.setAttribute("role", "listitem");
-    this.reviewCards.set(row.path, card);
-    const head = element(card, "div", "orbit-board-review-head");
-    stateChip(head, row.state, "orbit-board-review-chip");
-    const title = element(head, "div", "orbit-board-review-title");
-    element(title, "span", "orbit-board-review-name").textContent = friendly(row.title);
-    const actions = element(head, "div", "orbit-ui-card-actions orbit-board-review-actions");
-    this.reviewIcon(actions, "git-graph", "Review trajectory", () => openTrajectory(app, row.path)).dataset.focusKey = `${key}-trajectory`;
-    // The menu opens straight from the click: a run's closing refresh would re-render the card and close it.
-    const more = button(actions, "", event => { event.stopPropagation(); openMenu(this.plugin, this.reviewMenu(row), event, more, this); }, "orbit-ui-icon-btn mod-small");
-    setIcon(more, "more-horizontal"); more.setAttribute("aria-label", t("More actions"));
-    more.dataset.focusKey = `${key}-more`; more.setAttribute("aria-haspopup", "menu");
-    // Two quiet lines: where and when (the folder trail truncates first; the page name is the title above), then who.
-    // Compact cards keep one line: reviewers and time.
-    const meta = element(card, "div", "orbit-ui-meta orbit-board-review-meta");
-    // The round leads the meta line: next to the title it wrapped under the name in narrow lanes.
-    roundChip(meta, row.round);
-    const folder = row.path.split("/").slice(0, -1).filter(Boolean).slice(-2).map(part => friendly(part)).join(" › ");
-    if (folder && !compact) { const trail = element(meta, "span", "orbit-board-review-path"); trail.textContent = folder; trail.title = row.path; }
-    if (compact) this.reviewPeople(meta, "Reviewers", row.reviewers, true);
-    if (row.updated) {
-      const time = element(meta, "time", "orbit-board-review-time"), at = new Date(row.updated);
-      time.textContent = relativeTime(at.toISOString()); time.title = at.toLocaleString(); time.setAttribute("datetime", at.toISOString());
-    }
-    if (comments) {
-      const count = element(meta, "span", "orbit-board-review-comments");
-      setIcon(element(count, "span", "orbit-board-glyph"), "message-square");
-      element(count, "span").textContent = String(comments);
-      count.title = t(comments === 1 ? "1 comment" : "{count} comments", { count: comments });
-    }
-    if (!compact) {
-      const people = element(card, "div", "orbit-ui-meta orbit-board-review-who");
-      this.reviewPeople(people, "Reviewers", row.reviewers, false);
-      this.reviewPeople(people, "Authors", row.authors, false);
-      if (!people.children.length) people.remove();
-    }
-    // Reopening an approved page lives in the ⋯ menu; every other available step is a button.
-    const steps = row.next.filter(to => to !== "pending");
-    if (steps.length && !compact) {
-      reviewSteps(card, row, { app, steps, focusKey: key, report: (text, tone) => this.reviewReport(row.path, text, tone), onDone: to => this.reviewMoved(row.path, to) });
-    }
-    this.renderReviewNote(row.path, card);
-    card.addEventListener("click", event => {
-      if (event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return;
-      void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this);
-    });
-    card.addEventListener("keydown", event => this.reviewKey(event, card, row));
-    card.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.reviewMenu(row), event, card, this); });
-    this.reviewDrag(card, row);
-    return card;
-  },
-
-  reviewIcon(parent, icon, label, onClick) {
-    const control = button(parent, "", event => { event.stopPropagation(); void this.plugin.run(label, () => onClick(event), control, this); }, "orbit-ui-icon-btn mod-small");
-    setIcon(control, icon); control.setAttribute("aria-label", t(label));
-    return control;
-  },
-
-  reviewPeople(parent, label, logins, compact) {
-    if (!logins?.length) return;
-    const group = element(parent, "span", "orbit-review-people"), api = this.plugin.provider();
-    if (!compact) element(group, "span", "orbit-review-people-label", label);
-    for (const login of logins.slice(0, 3)) api?.renderPerson?.(group, login);
-    if (logins.length > 3) element(group, "span", "orbit-board-more-people", `+${logins.length - 3}`).title = logins.slice(3).map(login => `@${login}`).join(", ");
-  },
-
-  reviewMenu(row) {
-    const app = this.app || this.plugin.app;
-    return [
-      { title: "Open document", icon: "file-text", action: () => this.plugin.openNote(row.path) },
-      ...(row.decisionId ? [{ title: "Open review decision", icon: "vote", action: () => this.plugin.openDecision(row.decisionId) }] : []),
-      { title: "Copy link", icon: "link", action: async () => {
-        if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
-        await globalThis.navigator.clipboard.writeText(this.plugin.reviewLink(row.path));
-        this.reviewReport(row.path, t("Copied"), "success");
-      } },
-      ...(row.next.includes("pending") ? ["separator", { title: "Reopen review", icon: "rotate-ccw", action: () => this.reviewStep(row, "pending") }] : []),
-      "separator",
-      { title: "Review trajectory", icon: "git-graph", action: () => openTrajectory(app, row.path) },
-    ];
-  },
-
-  // A step from the menu or a drop; buttons use reviewSteps with the same reporting.
-  async reviewStep(row, to) {
-    this.reviewReport(row.path, "", "");
-    try {
-      await performStep(this.app || this.plugin.app, row, to);
-      this.reviewReport(row.path, doneText(to), "success");
-      this.reviewMoved(row.path, to);
-    } catch (error) { this.reviewReport(row.path, errorText(error), "error"); }
-  },
-
-  // The moved card flashes in its new lane and keeps keyboard focus. The metadata cache may report the new state a
-  // moment after the step, so the flash waits for a render that shows it.
-  reviewMoved(path, to) {
-    this.flashReview = { path, state: to, until: Date.now() + 5000 };
-    const document = this.contentEl.ownerDocument, active = document.activeElement;
-    if (!active || active === document.body || this.board.contains(active)) this.pendingFocusKey = `review:${path}`;
-    this.refreshSafely?.(true);
-  },
-
-  // Results of explicit card actions stay on the card: errors until the next action, confirmations for a few seconds.
-  reviewReport(path, text, tone) {
-    this.reviewNotes ||= new Map();
-    clearTimeout(this.reviewNotes.get(path)?.timer);
-    if (!text) this.reviewNotes.delete(path);
-    else {
-      const entry = { text, tone };
-      if (tone !== "error") entry.timer = setTimeout(() => { if (this.reviewNotes.get(path) === entry) { this.reviewNotes.delete(path); this.renderReviewNote(path); } }, 4000);
-      this.reviewNotes.set(path, entry);
-    }
-    this.renderReviewNote(path);
-  },
-
-  renderReviewNote(path, card = this.reviewCards?.get(path)) {
-    if (!card) return;
-    this.reviewNoteNodes ||= new WeakMap();
-    this.reviewNoteNodes.get(card)?.remove();
-    const note = this.reviewNotes?.get(path);
-    if (!note) return;
-    const line = element(card, "p", "orbit-board-review-status");
-    line.textContent = note.text; line.dataset.tone = note.tone;
-    line.setAttribute("role", note.tone === "error" ? "alert" : "status");
-    this.reviewNoteNodes.set(card, line);
-  },
-
-  // Enter opens the page; arrows move between cards, Left and Right across lanes.
-  reviewKey(event, card, row) {
-    if (event.target !== card) return;
-    if (event.key === 'Enter') { event.preventDefault(); void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this); return; }
-    const lanes = [...this.board.querySelectorAll(".orbit-board-review-lane")], cardsOf = lane => [...lane.querySelectorAll(".orbit-board-review-card")];
-    const lane = card.closest(".orbit-board-review-lane"), list = cardsOf(lane), index = list.indexOf(card);
-    let target = null;
-    if (event.key === 'ArrowDown') target = list[index + 1];
-    else if (event.key === 'ArrowUp') target = list[index - 1];
-    else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-      const cards = cardsOf(lanes[lanes.indexOf(lane) + (event.key === 'ArrowRight' ? 1 : -1)] || card);
-      target = cards[Math.min(index, cards.length - 1)];
-    }
-    if (!target || target === card) return;
-    event.preventDefault(); target.focus();
-  },
-
-  // Drag a card to another lane to take that step. Lanes in row.next accept it and show where it lands; others say why not.
-  reviewDrag(card, row) {
-    card.draggable = row.next.length > 0;
-    card.addEventListener("dragstart", event => {
-      if (!event.dataTransfer || event.target.closest?.(INTERACTIVE)) { event.preventDefault(); return; }
-      this.plugin.dragged = `review:${row.path}`;
-      this.reviewDragging = { row, refused: "", at: 0, dropped: false };
-      event.dataTransfer.setData(DRAG_REVIEW, row.path);
-      event.dataTransfer.effectAllowed = "move";
-      card.classList.add("is-dragging");
-      for (const lane of this.board.querySelectorAll(".orbit-board-review-lane")) {
-        const state = lane.dataset.lane, body = lane.querySelector(".orbit-board-lane-body");
-        lane.classList.add(state === row.state ? "is-drag-source" : row.next.includes(state) ? "is-drop-allowed" : "is-drop-refused");
-        if (!row.next.includes(state) || !body) continue;
-        const zone = element(body, "div", "orbit-board-drop-zone orbit-board-review-zone");
-        zone.textContent = t("Drop here: {step}", { step: stepLabel(state) });
-        body.prepend(zone);
-      }
-    });
-    card.addEventListener("dragend", event => {
-      const drag = this.reviewDragging;
-      card.classList.remove("is-dragging");
-      this.reviewDragging = null; this.plugin.dragged = null;
-      // Released over a lane that refused the card: say why on the card. dragend reports where the pointer was.
-      const point = event.clientX || event.clientY ? card.ownerDocument.elementFromPoint?.(event.clientX, event.clientY) : null;
-      const over = point?.closest?.(".orbit-board-review-lane");
-      const refused = over?.classList.contains("is-drop-refused") ? over.dataset.lane : drag?.refused && Date.now() - drag.at < 250 ? drag.refused : "";
-      this.clearReviewDrag();
-      if (drag && !drag.dropped && refused) this.reviewReport(row.path, t(refusal(row, refused)), "error");
-      this.plugin.notify();
-    });
-  },
-
-  acceptReviewDrops(lane, state) {
-    const hint = () => lane.querySelector(".orbit-board-review-hint");
-    lane.addEventListener("dragover", event => {
-      const drag = this.reviewDragging;
-      if (!drag || drag.row.state === state) return;
-      if (!drag.row.next.includes(state)) {
-        drag.refused = state; drag.at = Date.now();
-        const body = lane.querySelector(".orbit-board-lane-body");
-        if (!hint() && body) { const line = element(body, "p", "orbit-board-review-hint"); line.textContent = t(refusal(drag.row, state)); body.prepend(line); }
-        return;
-      }
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-      lane.classList.add("is-drop-target");
-    });
-    lane.addEventListener("dragleave", event => {
-      if (lane.contains(event.relatedTarget)) return;
-      lane.classList.remove("is-drop-target"); hint()?.remove();
-    });
-    lane.addEventListener("drop", event => {
-      event.preventDefault();
-      lane.classList.remove("is-drop-target");
-      const drag = this.reviewDragging;
-      if (!drag || !drag.row.next.includes(state) || event.dataTransfer?.getData(DRAG_REVIEW) !== drag.row.path) return;
-      drag.dropped = true;
-      void this.reviewStep(drag.row, state);
-    });
-  },
-
-  clearReviewDrag() {
-    for (const lane of this.board.querySelectorAll(".orbit-board-review-lane")) {
-      lane.classList.remove("is-drag-source", "is-drop-allowed", "is-drop-refused", "is-drop-target");
-      for (const node of lane.querySelectorAll(".orbit-board-review-zone, .orbit-board-review-hint")) node.remove();
-    }
-  },
-
-  // After a render: flash a card that just moved; scroll to and focus the page openReviews asked for.
-  revealReview() {
-    const flash = this.flashReview, focus = this.focusReview, view = this.contentEl.ownerDocument.defaultView;
-    this.focusReview = "";
-    if (flash && Date.now() > flash.until) this.flashReview = null;
-    const moved = flash && this.reviewCards.get(flash.path);
-    if (moved && moved.dataset.state === flash.state) { this.flashReview = null; this.flashCard(moved); }
-    const card = focus && this.reviewCards.get(focus);
-    if (!card) return;
-    this.flashCard(card);
-    // After renderData restores lane scroll positions.
-    view?.requestAnimationFrame?.(() => { if (card.isConnected) { card.scrollIntoView?.({ block: "nearest" }); card.focus?.({ preventScroll: true }); } });
-  },
-
-  flashCard(card) {
-    card.classList.add("is-flash");
-    setTimeout(() => card.classList.remove("is-flash"), 1800);
-  },
-};
-
-module.exports = { reviewsPanel, waitingFor, refusal, INVOLVED };
-
-},
 "orbit-collab-core/trajectory.js": (module, exports) => {
 "use strict";
 // Review UI shared by Board, Decisions and Notify: the review states and steps (labels, tones, buttons), the review row
@@ -11988,10 +12720,11 @@ module.exports = { reviewsPanel, waitingFor, refusal, INVOLVED };
 // renderTrajectory(parent, timeline, options) draws either kind inline (timeline.kind "decision", else a review) and
 // returns a cleanup function; decisionTimeline(api, id) builds a decision's timeline and openDecisionHistory(app, id)
 // opens its dialog. Styles: section "Reviews (shared)" in orbit-identity/styles.css, loaded whenever any Orbit plugin
-// runs (Decisions adds the decision node variants). Only obsidian, i18n and core (the computed vote state) are
-// imported, so any plugin can bundle this module without the comment editor.
+// runs (Decisions adds the decision node variants). Only obsidian, i18n, the UI kit's helpers and core (the computed vote
+// state) are imported, so any plugin can bundle this module without the comment editor.
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { button } = __orbitUse("orbit-collab-core/ui-kit.js");
 const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = __orbitUse("orbit-collab-core/core.js");
 const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = __orbitUse("orbit-collab-core/notifications.js");
 
@@ -12170,12 +12903,10 @@ function roundChip(parent, round, className = "") {
   node.dataset.tone = "gray";
   return node;
 }
+// A kit button (ui-kit.js) from a label to translate and modifiers: "small" or "large", the rest variants.
 function kitButton(parent, label, icon, mods = []) {
-  const node = el(parent, "button", ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
-  node.type = "button";
-  if (icon) setIcon(el(node, "span", "orbit-review-glyph"), icon);
-  el(node, "span", "orbit-review-label", t(label));
-  return node;
+  const size = mods.find(mod => mod === "small" || mod === "large");
+  return button(parent, { label: t(label), icon, size, variant: mods.filter(mod => mod !== size).join(" ") });
 }
 function stepLabel(to) { return t(REVIEW_STEPS[to]?.label || "Unknown"); }
 function doneText(to) { return t("Now {state}. The page banner is updated.", { state: t(REVIEW_STATES[to]?.label || "Unknown") }); }
@@ -13069,2533 +13800,13 @@ module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecis
   journalRevision, journalListing, recordsByDecision, decisionRecords };
 
 },
-"orbit-board/src/posts-panel.js": (module, exports) => {
-"use strict";
-
-// Discussions tab ("讨论"), the home of every comment thread: OrbitBoardView methods applied by plugin.js. A sticky bar
-// filters by kind (all, tasks, mentions, decisions, documents), state (unresolved, resolved, all) and "this note"; the
-// Board search narrows by text. Topics are grouped by document exactly like the Mentions tab (one folding group per
-// note with file icon, name, folder, count and people; fold state kept); topics without a document (journal tasks,
-// decisions) form one group per kind. Groups start folded (an unfold in this view stays; revealPost opens its target's
-// group); each draws its cards a page at a time. Groups, and the threads inside them, follow their newest live comment (its creation, not edits or
-// resolution), newest first; the card's time is that comment's. A card shows the passage (or the mention's block) as it reads in the note, then the
-// thread folded to its latest two comments. A click on the card or its passage goes where the topic lives: a document
-// thread to its passage in the note, a task or mention to the task details, a decision to its details.
-const { setIcon } = require("obsidian");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const { quoteMarkdown } = __orbitUse("orbit-collab-core/excerpt.js");
-const { flashElement } = __orbitUse("orbit-collab-core/reveal.js");
-const {
-  element, iconButton, conflicted, friendly, richText, sourceMarkdown, renderMarkdown, errorText, commentsPlaceholder, commentsApi,
-  relativeTime, selectionWithin, collator, adminState, MENTION_KINDS, assigneesOf,
-} = __orbitUse("orbit-board/src/ui.js");
-const { olderRow, coldTopics, thawTopics } = __orbitUse("orbit-board/src/decisions-panel.js");
-const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = __orbitUse("orbit-collab-core/notifications.js");
-
-const KINDS = [["all", "All"], ["task", "Tasks"], ["mention", "Mentions"], ["decision", "Decisions"], ["document", "Documents"]];
-const STATES = [["unresolved", "Unresolved"], ["resolved", "Resolved"], ["all", "All"]];
-const CHIPS = { task: ["Task", "blue"], mention: ["Mention", "purple"], decision: ["Decision", "orange"], document: ["Document", "green"] };
-// Participants shown as avatars; latest comments kept visible while a thread is folded.
-const AVATARS = 4, PEEK = 2, GROUP_PEOPLE = 4;
-// Clicks on these keep their own behavior and never navigate.
-const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
-const stamp = record => String(record?.history?.at?.(-1)?.at || "");
-const newest = (a, b) => a < b ? 1 : a > b ? -1 : 0;
-const fileName = path => String(path || "").split("/").at(-1).replace(/\.md$/i, "");
-
-// Mentions and requests are task-kind comment topics whose source is a mention block.
-function sectionOf(topic) {
-  if (MENTION_KINDS.includes(topic.kind) || topic.kind === "task" && MENTION_KINDS.includes(topic.record?.nativeKind)) return "mention";
-  return ["decision", "document"].includes(topic.kind) ? topic.kind : "task";
-}
-// The newest live comment's creation time (edits and resolution do not count; legacy deleted markers are not comments).
-// A topic with no live comment left (deleted a moment ago) keeps the provider's last activity.
-const createdAt = record => String(record?.history?.[0]?.at || "");
-function lastActivity(topic) {
-  const live = (topic.comments || []).filter(comment => !comment.values?.deleted);
-  return live.length ? live.reduce((latest, comment) => createdAt(comment) > latest ? createdAt(comment) : latest, "") : String(topic.lastActivity || "");
-}
-// Avatars show who is talking, most recent first; conflicted and deleted bodies stay out of the summary.
-function authorsOf(topic) {
-  const ordered = topic.comments.filter(comment => comment.values.owner && !conflicted(comment) && !comment.values.deleted).sort((a, b) => newest(stamp(a), stamp(b)));
-  return [...new Set(ordered.map(comment => comment.values.owner))];
-}
-// Every kind has a state (comments.js topicState): resolved when each live root comment of the topic is resolved; a
-// document thread has one root. Providers before 0.0.6 report no `roots`: there only a document thread resolves.
-const resolvedOf = topic => Array.isArray(topic.roots) ? Boolean(topic.resolved) : topic.topicKind === "document" && Boolean(topic.resolved ?? topic.record?.values?.resolved);
-// The roots a click changes and who may click: Resolve takes the actor's own unresolved roots (only a comment's owner
-// writes it), Reopen the actor's own resolved roots. A topic resolves at once only when the actor owns every open
-// root; otherwise the label says that the others' comments stay open. The topic's person in charge (a task's owner
-// or assignee, a decision's owner) closes the whole discussion instead (`close`): their own open roots resolve and,
-// unless one of them is already the topic's newest comment, a resolved closing note becomes the newest root (`note`;
-// comments.js topicState). While a closing note holds, only its author's Reopen changes the state (it reopens that
-// note); everyone else reopens the discussion by commenting. The team's admins are in `responsible` for task and decision
-// topics (comments.js, 0.0.9), so they close those the same way. A document thread started by someone else: an admin
-// resolves or reopens its root (`admin`; the journal writes it in the root owner's name with an admin receipt).
-function resolveTargets(topic, actor, admin = false) {
-  if (!actor) return null;
-  const resolved = resolvedOf(topic);
-  const roots = Array.isArray(topic.roots) ? topic.roots : topic.topicKind === "document" && topic.record?.values
-    ? [{ id: topic.id, owner: topic.record.values.owner, resolved: Boolean(topic.record.values.resolved), heads: topic.record.heads }] : [];
-  if (topic.closedBy) {
-    const closing = [...roots].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")) || a.id.localeCompare(b.id)).at(-1);
-    return topic.closedBy === actor && closing ? { resolved: true, roots: [closing], partial: false, close: false, note: false } : null;
-  }
-  const changing = roots.filter(root => root.resolved === resolved), own = changing.filter(root => root.owner === actor);
-  if (!resolved && own.length < changing.length && topic.topicKind !== "document" && Array.isArray(topic.responsible) && topic.responsible.includes(actor)) {
-    const latest = topic.latest, last = Boolean(latest && !latest.values?.parentId && own.some(root => root.id === latest.id));
-    return { resolved: false, roots: own, partial: false, close: true, note: !last };
-  }
-  if (!own.length) {
-    if (!admin || topic.topicKind !== "document" || !changing.length) return null;
-    return { resolved, roots: changing, partial: false, close: false, note: false, admin: true };
-  }
-  return { resolved, roots: own, partial: !resolved && own.length < changing.length, close: false, note: false };
-}
-// The document a topic belongs to: a thread's note, a mention's or task's source note, a journal task's linked note.
-function documentOf(topic) {
-  if (topic.topicKind === "decision") return "";
-  return topic.path || topic.source?.path || topic.originalPath || topic.record?.values?.note || "";
-}
-// Position in its document: attached threads and sourced items by place; moved, ambiguous or detached ones last.
-function placeOf(topic) {
-  const source = topic.source || {};
-  if (topic.topicKind === "document") {
-    if (source.status !== undefined && !["attached", "pending"].includes(source.status)) return { order: Number.MAX_SAFE_INTEGER, lost: true };
-    return { order: Number.isFinite(source.from) ? source.from : Number.isFinite(source.line) ? source.line * 1000 : Number.MAX_SAFE_INTEGER - 1, lost: false };
-  }
-  return { order: Number.isFinite(topic.record?.source?.line) ? topic.record.source.line * 1000 : Number.MAX_SAFE_INTEGER - 1, lost: false };
-}
-// Breadcrumb inside a group: the heading path; the group header already names the file.
-function headingTrail(topic, path) {
-  const file = friendly(fileName(path)).trim(), parts = (topic.headings || topic.record?.source?.headings || [])
-    .map(part => friendly(typeof part === "string" ? part : part?.text ?? "").trim()).filter(Boolean);
-  if (parts[0] && parts[0] === file) parts.shift();
-  return parts.join(" › ");
-}
-// Topics tied to a deleted page leave the tab while it stays deleted (Posts has no archived view): a document thread on
-// the page (Orbit Comments archives it; the lifecycle is checked too, for a Comments build that does not yet) and the
-// discussion of a document-bound decision of that page. A restored page brings them back. Moved pages are followed.
-function withoutDeletedPages(app, topics) {
-  const lifecycle = documentLifecycle(app);
-  if (!lifecycle || !Array.isArray(topics)) return topics || [];
-  return topics.filter(topic => {
-    const kind = topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task");
-    if (kind === "document") return !deletedThread(app, topic.id, lifecycle) && !(topic.path && deletedDocument(app, topic.path, lifecycle));
-    if (kind === "decision") return !(topic.record && !topic.record.archived && boundDecision(app, topic.record, lifecycle));
-    return true;
-  });
-}
-// Whether a topic concerns `login` (relevance.md, Posts): they wrote a live comment in it, another member mentioned them
-// in a live comment, or they own the topic's record or are assigned to it (a decision's eligible voters). Mentions in
-// the record's own text are not a relation. `mentionsOf(comment)` gives the logins a comment mentions.
-function postRelated(topic, login, mentionsOf) {
-  const live = (topic.comments || []).filter(comment => !comment.values?.deleted && !conflicted(comment));
-  if (live.some(comment => comment.values.owner === login || (comment.values.owner !== login && mentionsOf(comment).includes(login)))) return true;
-  const record = topic.record, value = record?.values || {};
-  if (value.owner === login) return true;
-  const kind = topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task");
-  if (kind === "decision") return (value.eligible || []).includes(login);
-  return kind === "task" && Boolean(record) && assigneesOf(record).includes(login);
-}
-// Opens a document thread at its passage through Orbit Comments (reveal takes { topicId, commentId } since 2026-10-22;
-// earlier builds take the topic ID alone and have no displayQuote).
-function revealThread(comments, topicId, commentId = "") {
-  return typeof comments?.displayQuote === "function" ? comments.reveal({ topicId, commentId }) : comments.reveal(topicId);
-}
-
-const postsPanel = {
-  renderPosts(snapshot) {
-    const comments = commentsApi(this.app || this.plugin.app), filter = this.state.filters.assignee;
-    // Layout contract: one scrolling list whose filter bar stays on top.
-    this.board.classList.add("is-scroll"); this.board.classList.remove("is-lanes");
-    if (typeof comments?.topics !== "function") { commentsPlaceholder(this.board); return; }
-    // The provider hides threads whose source moved into an archive; their journal entries stay.
-    let found;
-    try { found = this.postTopics(snapshot, filter, this.state.filters.query); }
-    catch (error) { element(this.board, "p", "orbit-ui-empty", errorText(error)); return; }
-    // A topic left with nothing to read (all of it deleted) is not listed, except right after the member deleted it:
-    // then its card stays where it was, also when a deletion receipt hid the whole thread, and its row offers Undo.
-    const service = this.plugin.provider()?.comments;
-    const pending = topic => { try { return typeof service?.pendingUndo === "function" && service.pendingUndo((topic.comments || []).map(comment => comment.id)); } catch { return null; } };
-    const live = topic => topic.comments?.some(comment => !comment.values.deleted);
-    const listed = found.filter(topic => live(topic) || pending(topic))
-      .map(topic => ({ ...topic, topicKind: topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task"), section: sectionOf(topic), last: lastActivity(topic), ghost: !live(topic) }));
-    const keys = new Set(listed.map(topic => `${topic.topicKind}:${topic.id}`));
-    for (const [key, topic] of this.postsShown || []) if (!keys.has(key) && pending(topic)) listed.push({ ...topic, ghost: true });
-    this.postsShown = new Map(listed.map(topic => [`${topic.topicKind}:${topic.id}`, topic.ghost && this.postsShown?.get(`${topic.topicKind}:${topic.id}`) || topic]));
-    const kind = KINDS.some(([value]) => value === this.postsKind) ? this.postsKind : "all";
-    const state = STATES.some(([value]) => value === this.postsStatus) ? this.postsStatus : "unresolved";
-    const here = this.postsHere ? this.plugin.lastNote || "" : "";
-    // Counts follow the state and note filters, so each kind button says what choosing it shows.
-    const scoped = listed.filter(topic => (state === "all" || resolvedOf(topic) === (state === "resolved")) && (!here || documentOf(topic) === here));
-    this.renderPostsBar(scoped, kind, state);
-    const list = element(this.board, "div", "orbit-board-posts");
-    const shown = kind === "all" ? scoped : scoped.filter(topic => topic.section === kind);
-    this.renderPostGroups(list, shown, snapshot, comments);
-    if (!shown.length) element(list, "p", "orbit-ui-empty", listed.length ? "No discussions match these filters." : "No discussions match this member or search.");
-    // Older discussions wait in packs; one row loads both threads and decisions. Without a member or search filter
-    // the row names how many discussions they add under the chosen kind (an old task thread joins its task's card).
-    const older = this.olderPosts(snapshot, kind), narrowed = Boolean(filter || this.state.filters.query.trim());
-    if (older) olderRow(this, list, { key: "posts", label: "Show older discussions", countLabel: "Show {count} older discussions",
-      count: narrowed ? 0 : older, items: ".orbit-board-post-open", narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "thread" }, { kind: "decision" }]) });
-  },
-
-  // The sticky filter bar: kind (with counts), state, and "This note" for the note last open in the editor.
-  renderPostsBar(topics, kind, state) {
-    const bar = element(this.board, "div", "orbit-board-sticky orbit-board-posts-bar");
-    const segmented = (entries, current, label, choose, count) => {
-      const group = element(bar, "div", "orbit-ui-segmented orbit-board-posts-filter");
-      group.setAttribute("role", "group"); group.setAttribute("aria-label", t(label));
-      for (const [value, text] of entries) {
-        const control = element(group, "button", "", text); control.type = "button";
-        if (count) element(control, "span", "orbit-board-posts-count", String(count(value)));
-        control.setAttribute("aria-pressed", String(current === value)); control.dataset.focusKey = `posts-${label}:${value}`;
-        control.addEventListener("click", () => { if (current === value) return; choose(value); this.savePrefs?.(); this.renderData(); });
-      }
-      return group;
-    };
-    // A thread deleted a moment ago still shows its card, but it no longer counts.
-    segmented(KINDS, kind, "Discussion kind", value => { this.postsKind = value; }, value => topics.filter(topic => !topic.ghost && (value === "all" || topic.section === value)).length)
-      .classList.add("orbit-board-posts-kinds");
-    segmented(STATES, state, "Thread state", value => { this.postsStatus = value; });
-    const note = this.plugin.lastNote || "";
-    const here = element(bar, "button", "orbit-board-pill orbit-board-posts-here"); here.type = "button";
-    setIcon(element(here, "span", "orbit-board-glyph"), "file-text");
-    element(here, "span", "").textContent = note && this.postsHere ? t("This note: {name}", { name: friendly(fileName(note)) }) : t("This note");
-    here.setAttribute("aria-pressed", String(Boolean(this.postsHere && note)));
-    here.disabled = !note;
-    here.title = note ? friendly(note.replace(/\.md$/i, "")) : t("Open a note first.");
-    here.dataset.focusKey = "posts-here";
-    here.addEventListener("click", () => { this.postsHere = !this.postsHere; this.renderData(); });
-    // Group headers stick below this bar.
-    const measure = () => { const height = bar.offsetHeight; if (height) this.board.style.setProperty("--orbit-board-posts-bar", `${height}px`); };
-    const win = this.board.ownerDocument.defaultView;
-    if (typeof win?.requestAnimationFrame === "function") win.requestAnimationFrame(measure); else setTimeout(measure, 0);
-  },
-
-  // One folding group per document (topics without a document: one per kind), newest comment first.
-  renderPostGroups(list, topics, snapshot, comments) {
-    const groups = new Map();
-    for (const topic of topics) {
-      const path = documentOf(topic), key = path ? `doc:${path}` : `kind:${topic.section}`;
-      if (!groups.has(key)) groups.set(key, { key, path, section: topic.section, topics: [] });
-      groups.get(key).topics.push(topic);
-    }
-    const names = collator();
-    const ordered = [...groups.values()].map(group => ({ ...group, last: group.topics.reduce((latest, topic) => topic.last > latest ? topic.last : latest, "") }))
-      .sort((a, b) => newest(a.last, b.last) || Number(!a.path) - Number(!b.path) || names.compare(fileName(a.path), fileName(b.path)));
-    for (const group of ordered) this.renderPostGroup(list, group, snapshot, comments);
-  },
-
-  renderPostGroup(list, group, snapshot, comments) {
-    const key = `posts:${group.key}`;
-    const details = element(list, "details", "orbit-board-mention-group orbit-board-group orbit-board-post-group");
-    // Folded until the member unfolds it in this view, or until an opener (Board API openThread) asks for one of its topics.
-    const asked = this.focusPost && group.topics.some(topic => topic.topicKind === this.focusPost.kind && topic.id === this.focusPost.id);
-    if (asked) this.folded.set(key, false);
-    details.open = this.folded.get(key) === false;
-    details.dataset.group = group.key;
-    details.addEventListener("toggle", () => this.folded.set(key, !details.open));
-    const header = element(details, "summary", "orbit-board-group-header orbit-board-mention-group-header orbit-board-sticky orbit-board-post-group-header");
-    header.dataset.focusKey = key;
-    setIcon?.(element(header, "span", "orbit-board-mention-file-icon"), group.path ? "file-text" : group.section === "decision" ? "vote" : "list-checks");
-    // File names are user text: set them directly so the UI catalog never translates them.
-    if (group.path) {
-      element(header, "span", "orbit-board-mention-file").textContent = friendly(fileName(group.path)) || t("Untitled document");
-      const folder = group.path.split("/").slice(0, -1).join("/");
-      if (folder) element(header, "span", "orbit-board-mention-folder").textContent = friendly(folder);
-    } else element(header, "span", "orbit-board-mention-file", { decision: "Decisions", mention: "Mentions" }[group.section] || "Tasks");
-    element(header, "span", "orbit-ui-count", group.topics.filter(topic => !topic.ghost).length);
-    element(header, "span", "orbit-board-spacer");
-    const people = element(header, "span", "orbit-board-people"), api = this.plugin.provider();
-    const authors = [...new Set(group.topics.flatMap(authorsOf))];
-    for (const login of authors.slice(0, GROUP_PEOPLE)) api?.renderPerson?.(people, login);
-    if (authors.length > GROUP_PEOPLE) element(people, "span", "orbit-board-more-people", `+${authors.length - GROUP_PEOPLE}`);
-    this.renderPostTopics(element(details, "div", "orbit-board-posts-group-body"), key, group, snapshot, comments);
-  },
-
-  // A group's cards, newest comment first, a page at a time.
-  renderPostTopics(body, key, group, snapshot, comments) {
-    const placed = group.topics.map(topic => ({ topic, place: placeOf(topic) }))
-      .sort((a, b) => newest(a.topic.last, b.topic.last) || (group.path ? a.place.order - b.place.order : 0));
-    this.pageRows(body, key, placed, ({ topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place), ({ topic }) => `${topic.topicKind}:${topic.id}`);
-  },
-
-  // Packed discussions by the card each would add: a decision with comments, a task's comments (a mention's, when the
-  // task is one), or a document thread. Index facts only; a soft-deleted thread may still count.
-  olderPosts(snapshot, kind) {
-    const topics = [...coldTopics(this.plugin, { kind: "thread" }), ...coldTopics(this.plugin, { kind: "decision" })];
-    if (!topics.length) return 0;
-    const keys = new Set(), tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
-    for (const topic of topics) {
-      if (topic.kind === "decision" && !(topic.records || []).some(([record]) => record === "comment")) continue;
-      const section = topic.kind === "decision" ? "decision" : !topic.taskId ? "document" : MENTION_KINDS.includes(tasks.get(topic.taskId)?.nativeKind) ? "mention" : "task";
-      if (kind === "all" || kind === section) keys.add(topic.kind === "decision" ? `decision:${topic.id}` : topic.taskId ? `task:${topic.taskId}` : `document:${topic.id}`);
-    }
-    return keys.size;
-  },
-
-  renderPostTopic(parent, topic, snapshot, comments, place = { lost: false }) {
-    const { id, section, topicKind: kind } = topic, path = documentOf(topic);
-    const record = kind === "document" || !topic.record ? { id, values: { title: topic.title, note: path }, source: topic.source } : topic.record;
-    const card = element(parent, "article", "orbit-ui-card orbit-board-post orbit-board-thread"), key = `${kind}:${id}`;
-    card.dataset.kind = section; card.classList.toggle("is-ghost", Boolean(topic.ghost)); card.classList.toggle("is-resolved", resolvedOf(topic));
-    const header = element(card, "div", "orbit-board-post-header");
-    const [label, tone] = CHIPS[section] || CHIPS.task;
-    element(header, "span", "orbit-ui-chip orbit-board-post-kind", label).dataset.tone = tone;
-    // The title (a task's or decision's) or the heading trail (a document thread, whose passage follows) is the card's
-    // navigation button: Enter or a click goes where the topic lives.
-    const main = element(header, "button", "orbit-board-post-open"); main.type = "button"; main.dataset.focusKey = `${key}-open`;
-    if (kind === "document") {
-      const trail = headingTrail(topic, path);
-      if (trail) element(main, "div", "orbit-board-post-path").textContent = trail;
-      else element(main, "div", "orbit-board-post-path", topic.record?.values?.anchor?.kind === "document" ? "Whole document" : "Passage");
-    } else {
-      renderMarkdown(this.app, element(main, "div", "orbit-board-post-title"), friendly(richText({ values: { title: topic.title } })).trim() || t("Untitled topic"), path, this.cardsOwner);
-      const trail = kind === "decision" ? "" : headingTrail(topic, path);
-      if (trail) element(main, "div", "orbit-board-post-path").textContent = trail;
-    }
-    const meta = element(header, "div", "orbit-board-post-meta");
-    if (place.lost) element(meta, "span", "orbit-ui-chip", "Passage not found").dataset.tone = "orange";
-    if (resolvedOf(topic)) element(meta, "span", "orbit-ui-chip", "Resolved").dataset.tone = "green";
-    const people = element(meta, "span", "orbit-board-post-people"), authors = authorsOf(topic), api = this.plugin.provider();
-    for (const login of authors.slice(0, AVATARS)) api?.renderPerson?.(people, login);
-    if (authors.length > AVATARS) element(people, "span", "orbit-board-post-extra", `+${authors.length - AVATARS}`);
-    if (topic.last) {
-      const time = element(meta, "time", "", relativeTime(topic.last)); time.setAttribute("datetime", topic.last);
-      if (Number.isFinite(Date.parse(topic.last))) time.title = new Date(topic.last).toLocaleString();
-    }
-    const actions = element(header, "div", "orbit-ui-card-actions orbit-board-post-actions");
-    // The passage as it reads in the note (or a mention's whole block); clicking it navigates like the card.
-    if (kind === "document" || section === "mention") this.renderPostPassage(card, topic, comments, path);
-    // Reply opens the thread's composer at its end (a document thread takes replies; other topics new comments). An
-    // archived decision's discussion is read-only, and a thread deleted a moment ago takes nothing new.
-    const thread = this.postThread(card, record, kind, comments);
-    const readOnly = topic.ghost || (kind === "decision" && Boolean(topic.record?.archived));
-    if (typeof thread?.compose === "function" && !readOnly) iconButton(this.plugin, actions, "message-square-plus", kind === "document" ? "Reply" : "Write a comment", () => thread.compose()).dataset.focusKey = `${key}-reply`;
-    // Resolve and Reopen for every kind, as in the thread's hover actions: the owners of the roots that would change
-    // write them (a document thread's starter; in a task or decision topic each member their own conversations).
-    const admin = adminState(this.app || this.plugin.app);
-    const targets = !readOnly && typeof api?.comments?.resolve === "function" ? resolveTargets(topic, api?.getActor?.(), admin.admin) : null;
-    if (targets) {
-      const { resolved, roots, partial, close, note } = targets;
-      // The topic's revision is read before each write: a document thread's root is the topic itself.
-      const revisionNow = () => { try { return api.comments.revision?.(kind, id) || {}; } catch { return {}; } };
-      const control = iconButton(this.plugin, actions, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : close ? "Resolve discussion" : partial ? "Resolve my comments" : "Mark as resolved", async () => {
-        for (const root of roots) {
-          const current = kind === "document" ? null : api.get?.("comment", root.id);
-          await api.comments.resolve(root.id, !resolved, { ...revisionNow(), expectedHeads: kind === "document" ? root.heads : current?.heads || root.heads });
-        }
-        if (note) {
-          // The closing note: a new root of the person in charge, resolved at once, so it is the topic's newest root.
-          const added = await api.comments.add({ topicKind: kind, topicId: id, text: t("Marked this discussion as resolved."), ...revisionNow() });
-          const written = added?.id ? api.get?.("comment", added.id) || added : null;
-          if (written) await api.comments.resolve(written.id, true, { ...revisionNow(), expectedHeads: written.heads || [] });
-        }
-        this.plugin.notify();
-      });
-      control.dataset.focusKey = `${key}-resolve`;
-      if (partial) control.title = t("Resolve your comments; the others' comments stay open until their authors resolve them.");
-      if (close) control.title = t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.");
-      if (targets.admin) control.title = t(resolved ? "Reopen this thread as an admin." : "Resolve this thread as an admin.");
-    }
-    const navigate = this.postTarget(topic, comments);
-    if (navigate) {
-      card.classList.add("is-link");
-      main.addEventListener("click", () => { void this.plugin.run("Open discussion", navigate, main); });
-      card.addEventListener("click", event => {
-        // Links, controls and the thread keep their own behavior; selecting text is reading, not navigation.
-        if (main.contains(event.target) || event.target?.closest?.(INTERACTIVE) || selectionWithin(card)) return;
-        void this.plugin.run("Open discussion", navigate, main);
-      });
-    } else main.disabled = true;
-  },
-
-  // Where a card leads (the navigation matrix): a document thread to its passage in the note, a task or mention to the
-  // task details, a decision to its details.
-  postTarget(topic, comments) {
-    const { id, topicKind: kind } = topic;
-    if (kind === "document") return typeof comments?.reveal === "function" ? () => revealThread(comments, id) : null;
-    if (!topic.record) return null;
-    return kind === "decision" ? () => this.plugin.openDecision(id) : () => this.plugin.openTask(id);
-  },
-
-  // The passage: Orbit Comments' current text of the thread's range (it follows edits), else the stored quote; a
-  // mention shows its source block. Both render like the note: indentation never makes code, math keeps $$.
-  renderPostPassage(card, topic, comments, path) {
-    const box = element(card, "div", "orbit-board-post-passage orbit-ui-markdown");
-    const render = text => { box.replaceChildren(); renderMarkdown(this.app, box, text, path, this.cardsOwner); };
-    if (topic.topicKind !== "document") { render(sourceMarkdown(topic.record || {})); return; }
-    const quote = String(topic.record?.values?.anchor?.quote || "");
-    // The cache keeps the last live text per thread, so a refresh never shows the stored quote before the live one.
-    this.postQuotes ||= new Map();
-    const cached = this.postQuotes.get(topic.id), fallback = cached || (quote ? quoteMarkdown(quote, 0, quote.length) : "");
-    if (fallback) render(fallback); else box.hidden = true;
-    if (typeof comments?.displayQuote !== "function") return;
-    void Promise.resolve(comments.displayQuote(topic.id)).then(text => {
-      if (!text || !String(text).trim() || text === cached || !box.isConnected) return;
-      this.postQuotes.set(topic.id, text);
-      box.hidden = false; render(text);
-    }, () => {});
-  },
-
-  // Shows one topic's card (Board API openThread): its group opens, the card scrolls into view and flashes, and the
-  // thread flashes `commentId` when given. Returns the card, or null when the tab does not list it.
-  revealPost(kind, id, commentId = "") {
-    const card = [...this.board.querySelectorAll(".orbit-board-post")].find(node => node.dataset.orbitTopicId === id && node.dataset.orbitTopicKind === kind);
-    if (!card) return null;
-    if (this.focusPost?.kind === kind && this.focusPost.id === id) this.focusPost = null;
-    const group = card.closest("details");
-    if (group && !group.open) { group.open = true; this.folded.set(`posts:${group.dataset.group}`, false); }
-    flashElement(card, { block: "center" });
-    const thread = this.discussions.get(`${kind}:${id}:posts`)?.cleanup;
-    if (commentId && typeof thread?.focus === "function" && thread.focus.length >= 1) setTimeout(() => thread.focus(commentId), 120);
-    return card;
-  },
-
-  // The view's discussion() hook protocol (hosts reused across renders, unused ones disposed by renderData). Posts
-  // keep their own drafts and fold state, so folding a thread here does not change it on a task card.
-  postThread(row, record, kind, comments) {
-    row.dataset.orbitTopicId = record.id; row.dataset.orbitTopicKind = kind;
-    const key = `${kind}:${record.id}:posts`, sourcePath = record.source?.path || record.values.note || "";
-    let entry = this.discussions.get(key);
-    if (entry && (entry.sourcePath !== sourcePath || entry.api !== comments)) { entry.cleanup(); this.discussions.delete(key); entry = null; }
-    if (!entry) {
-      const host = element(row, "div", "orbit-board-discussion-slot orbit-board-post-body");
-      this.plugin.postDrafts ||= new Map();
-      const cleanup = comments.renderDiscussion(host, { app: this.app || this.plugin.app, owner: this, topicKind: kind, topicId: record.id, sourcePath,
-        drafts: this.plugin.postDrafts, notify: () => this.plugin.notify(), initiallyOpen: true, collapsed: true, peek: PEEK, foldStyle: "link" });
-      entry = { host, cleanup, sourcePath, api: comments }; this.discussions.set(key, entry);
-    } else { row.appendChild(entry.host); entry.cleanup.refresh?.(); }
-    entry.used = true;
-    return entry.cleanup;
-  },
-};
-
-module.exports = { postsPanel, revealThread, withoutDeletedPages, postRelated };
-
-},
-"orbit-board/src/decisions-panel.js": (module, exports) => {
-"use strict";
-
-// Decisions tab (OrbitBoardView methods mixed in by plugin.js) and the linked-decision dialog used while Orbit Decisions is off.
-// A review decision (linked from a page's orbit_review_decision) carries a review chip, the page and its trajectory;
-// archived decisions leave the lanes for one collapsed group at the end of Closed, and older (packed) ones load on request.
-// Also the Board's helpers for settled history: by-ID loading of a packed record and the row that shows older items.
-const { Component, TFile, setIcon } = require("obsidian");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
-const { place } = __orbitUse("orbit-collab-core/store-layout.js");
-const { openTrajectory, reviewsByDecision, stateChip } = __orbitUse("orbit-collab-core/trajectory.js");
-// computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
-const { PRIORITIES, tallyDecision, decisionState: computedState } = __orbitUse("orbit-collab-core/core.js");
-const { element, button, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, relativeTime, openMenu, errorText, adminState } = __orbitUse("orbit-board/src/ui.js");
-const { BoardModal, kitButton, chip } = __orbitUse("orbit-board/src/modals.js");
-const { PRIORITY_TONES } = __orbitUse("orbit-collab-core/pickers.js");
-
-// Settled decisions and threads wait in packs (Identity's storage tiers) until something needs them; lists show only
-// loaded records, and Identity builds before the tiers have neither isCold, coldTopics nor thaw. A by-ID view loads a
-// packed record itself, one thaw per record at a time. A failure is kept until something retries, so a missing pack
-// is not read again on every render. Identity fires orbit-collab:changed after a thaw; Board renders from that.
-const thawing = new Map();
-function coldRecord(plugin, kind, id) {
-  const api = plugin.provider(), key = `${kind}/${id}`;
-  if (!id || typeof api?.isCold !== "function" || typeof api.thaw !== "function") return null;
-  const known = thawing.get(key);
-  if (known?.api === api) return known;
-  try { if (!api.isCold(kind, id)) return null; } catch { return null; }
-  const state = { api, loading: true, error: "" };
-  thawing.set(key, state);
-  state.promise = api.thaw({ keys: [key] }).then(() => { state.loading = false; }, error => { state.loading = false; state.error = errorText(error); throw error; })
-    .finally(() => plugin.notify());
-  state.promise.catch(() => {});
-  return state;
-}
-function retryCold(plugin, kind, id) { thawing.delete(`${kind}/${id}`); plugin.notify(); }
-// Explicit actions (opening a linked decision) wait for a packed record and try a failed one again.
-async function warmRecord(plugin, kind, id) {
-  if (thawing.get(`${kind}/${id}`)?.loading === false) thawing.delete(`${kind}/${id}`);
-  await coldRecord(plugin, kind, id)?.promise;
-}
-// Packed topics a spec names, newest first; index facts only (kind, id, last, records, status or path and taskId).
-function coldTopics(plugin, spec) {
-  const api = plugin.provider();
-  if (typeof api?.coldTopics !== "function" || typeof api.thaw !== "function") return [];
-  try { return api.coldTopics(spec)?.topics || []; } catch { return []; }
-}
-async function thawTopics(plugin, specs) {
-  const api = plugin.provider();
-  if (typeof api?.thaw !== "function") throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
-  for (const spec of specs) await api.thaw(spec);
-}
-// One quiet full-width row at the end of a list loads its packed items for this session. It names how many only while
-// no filter narrows the list (cold topics carry no content to filter), stays busy across re-renders until the thaw
-// settles, and the list re-renders from orbit-collab:changed. Keyboard focus then moves to the first item that appeared,
-// in the row's own lane (`near`) when one did; errors go to the view's status line, and an info line says so when the
-// filters hide everything that was loaded.
-function olderRow(view, parent, { key, label, countLabel, count, items, near = "", narrowed, thaw }) {
-  const loading = view.olderLoading ||= new Set();
-  const row = button(parent, "", () => {
-    if (loading.has(key)) return;
-    const doc = row.ownerDocument, focused = doc.activeElement === row, before = new Set([...view.board.querySelectorAll(items)].map(node => node.dataset.focusKey));
-    loading.add(key); paint(true);
-    void view.plugin.run(label, async () => {
-      try { await thaw(); } finally { loading.delete(key); }
-      if (view.renderDeferred || view.plugin.dragged) return;
-      // Drawn now, so the rows the thaw added can take focus.
-      view.refreshSafely?.(true);
-      const shown = node => !node.disabled && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
-      const listed = [...view.board.querySelectorAll(items)], added = listed.filter(node => !before.has(node.dataset.focusKey));
-      if (!added.length && narrowed) view.showStatus?.(t("Older items loaded. None match the current filters."), "info");
-      // The row left with the render that brought the items; focus it had (and lost) goes to the first new one.
-      const first = (near && added.find(node => node.closest?.(near) && shown(node))) || added.find(shown) || listed.filter(shown).at(-1);
-      if (focused && (!doc.activeElement || doc.activeElement === doc.body)) first?.focus?.();
-    }, null, view);
-  }, "orbit-ui-btn mod-quiet orbit-board-older");
-  row.dataset.focusKey = `older:${key}`;
-  // Busy: a turning loader and a loading label; aria-disabled rather than disabled, so keyboard focus stays on the row.
-  const paint = busy => {
-    row.replaceChildren();
-    setIcon(element(row, "span", "orbit-board-glyph"), busy ? "loader" : "history");
-    element(row, "span", "orbit-board-older-label").textContent = busy ? t("Loading…") : count ? t(countLabel, { count }) : t(label);
-    row.setAttribute("aria-busy", String(busy));
-    if (busy) row.setAttribute("aria-disabled", "true"); else row.removeAttribute("aria-disabled");
-  };
-  paint(loading.has(key));
-  return row;
-}
-
-const activity = record => record.history?.at(-1)?.at || "";
-const byTitle = (a, b) => friendly(a.values.title).localeCompare(friendly(b.values.title));
-const rank = record => PRIORITIES.indexOf(record.values.priority || "none");
-// ISO timestamps sort as text; decisions without a deadline go last.
-const deadline = record => record.values.closesAt || "9999";
-// Sort keys from the view's display popover; closed decisions never sort by priority.
-const ORDER = {
-  priority: (a, b) => rank(b) - rank(a) || activity(b).localeCompare(activity(a)) || byTitle(a, b),
-  deadline: (a, b) => deadline(a).localeCompare(deadline(b)) || rank(b) - rank(a) || byTitle(a, b),
-  updated: (a, b) => activity(b).localeCompare(activity(a)) || byTitle(a, b),
-};
-
-// The team's settings for the computed vote (Identity's api.team(): decision format and tie-breaker), or null (format 1).
-function teamOf(plugin) { try { return plugin?.provider?.()?.team?.() || null; } catch { return null; } }
-
-// A decision's state as every device computes it from the records (core decisionState): Draft / Voting / Closed
-// (草稿 / 投票中 / 已结束), a vote past its effective deadline being closed like one its owner ended, with what it still
-// waits for (`note`: a tie for the tie-breaker; a deadline that moved, or that passed, while nobody or too few voted) and
-// the computed vote (`vote`). Nothing is written when a deadline passes. `name` shows a login.
-function decisionState(record, ballots = [], { team = null, now = Date.now(), name = login => `@${login}` } = {}) {
-  if (conflicted(record)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null };
-  let vote = null;
-  try { vote = Array.isArray(record.values.options) ? computedState(record, ballots, { team, now }) : null; } catch { vote = null; }
-  const phase = vote?.phase || (record.values.status === "open" ? "voting" : record.values.status);
-  const note = !vote ? null
-    : phase === "ended" && vote.waiting === "tiebreak" ? { text: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || record.values.owner) }), tone: "orange" }
-      : phase === "ended" && vote.waiting === "owner" ? { text: t(vote.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline"), tone: "orange" }
-        : phase === "voting" && vote.extensions > 0 ? { text: t(vote.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}",
-          { date: shortDateTime(vote.deadline) }), tone: "orange" } : null;
-  if (phase === "draft") return { key: "draft", label: "Draft", tone: "gray", vote, note };
-  if (phase === "voting") return { key: "open", label: "Voting", tone: "accent", vote, note };
-  return { key: "closed", label: "Closed", tone: "green", vote, note };
-}
-
-function shortDateTime(value) {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return friendly(value);
-  const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
-  try { return date.toLocaleString(language() === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...year }); }
-  catch { return date.toLocaleString(); }
-}
-
-// Only well-formed definitions are tallied; the shared tally rejects invalid ballots itself.
-function tally(record, ballots) {
-  try { return Array.isArray(record.values.options) && !conflicted(record) ? tallyDecision(record, ballots) : null; } catch { return null; }
-}
-
-// The result's label: the stored outcome, or the computed one of a vote that ended at its deadline (`outcome`).
-function outcomeLabel(record, outcome = record.values.outcome) {
-  const value = record.values;
-  if (!outcome) return "";
-  return friendly(value.options?.find(option => option.id === outcome)?.label || t(outcome === "other" ? "Other" : "Unavailable option"));
-}
-
-// A closed multiple-choice vote's result is its final counts: "A 3 · B 2 · C 0 …", most votes first (ties keep the
-// option order), as on the decision's own card.
-function countsLine(value, result, limit = 3) {
-  const plain = text => friendly(text).replace(/[*_~`>#$[\]]/g, "").replace(/\s+/g, " ").trim();
-  const ids = [...(value.options || []).map(option => option.id), ...(value.allowOther ? ["other"] : [])];
-  const counts = ids.map((id, index) => ({ index, count: result.counts?.[id] || 0,
-    label: id === "other" ? t("Other") : plain(value.options.find(option => option.id === id)?.label || "") })).sort((a, b) => b.count - a.count || a.index - b.index);
-  const short = text => text.length > 24 ? `${text.slice(0, 24)}…` : text;
-  return counts.slice(0, limit).map(item => `${short(item.label)} ${item.count}`).join(" · ") + (counts.length > limit ? " …" : "");
-}
-
-// Whether a vote waits for `actor` to act (reminders.js's rules): a tie or an unanswered end for its tie-breaker (the
-// team's, else the owner), or, for the owner, a running vote without a deadline that every voter has answered.
-function decisionWaits(record, actor, state, { team = null, members = [] } = {}) {
-  const value = record.values, vote = state?.vote;
-  if (!actor || !vote) return false;
-  if (vote.waiting && (team?.tieBreaker || value.owner) === actor) return true;
-  if (state.key !== "open" || value.owner !== actor || vote.deadline) return false;
-  const voted = new Set((vote.tally?.ballots || []).filter(item => !item.preEdit).map(item => item.actor));
-  const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
-  return everyone.length > 0 && everyone.every(login => voted.has(login));
-}
-// "Related to me" for a decision (relevance.md): a draft I own; a running vote I may vote in and have not; a vote that
-// waits for me; a closed vote I owned or voted in. Comments are not a relation. `state` is decisionState's.
-function decisionRelated(record, actor, { ballots = [], state, team = null, members = [] } = {}) {
-  if (!actor || !state || conflicted(record)) return false;
-  const value = record.values, own = value.owner === actor;
-  const ballot = ballots.find(item => item.id === `${record.id}--${actor}`);
-  const voted = Boolean(ballot && !conflicted(ballot) && !ballot.values?.withdrawn);
-  if (state.key === "draft") return own;
-  if (decisionWaits(record, actor, state, { team, members })) return true;
-  if (state.key === "open") return (!value.eligible?.length || value.eligible.includes(actor)) && !voted;
-  return own || voted;
-}
-
-// Every decision linked to a task: its own linked decision (decisionId) first, then decisions that link the task
-// through their taskId or their links (decision format 2), newest change first.
-function linkedDecisions(snapshot, task) {
-  const decisions = snapshot?.decisions || [], own = task?.values?.decisionId || "", found = [];
-  if (own) found.push({ id: own, record: decisions.find(record => record.id === own) || null, own: true });
-  const linking = decisions.filter(record => record.id !== own && (record.values?.taskId === task?.id
-    || (Array.isArray(record.values?.links) && record.values.links.some(link => link.kind === "task" && link.target === task?.id))));
-  for (const record of linking.sort((a, b) => activity(b).localeCompare(activity(a)) || a.id.localeCompare(b.id))) found.push({ id: record.id, record, own: false });
-  return found;
-}
-
-const decisionsPanel = {
-  // Two lanes: active decisions (drafts and open votes) and closed ones, each with its own scroll. No status sub-sections.
-  renderDecisions(snapshot) {
-    const query = this.state.filters.query.trim().toLocaleLowerCase(), context = this.decisionContext(snapshot), ballots = context.ballots;
-    const records = snapshot.decisions.filter(record => this.decisionMatches(record, snapshot, context, this.state.filters.assignee, query));
-    const sort = ORDER[this.sortFor?.("decisions")] ? this.sortFor("decisions") : "priority";
-    this.board.classList.remove("is-list", "is-scroll");
-    this.board.classList.add("is-lanes");
-    const app = this.app || this.plugin.app, decisions = app?.plugins?.plugins?.["orbit-decisions"]?.api;
-    // Review decisions by id, from the pages that link them.
-    this.reviewIndex = reviewsByDecision(app);
-    const filtered = records.length < snapshot.decisions.length, live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
-    // Settled decisions not loaded yet; drafts among them join Active decisions once loaded. Their state is computed only
-    // once they are loaded (a pack's index keeps the stored status).
-    const older = coldTopics(this.plugin, { kind: "decision" }).length, narrowed = Boolean(this.state.filters.assignee || this.state.filters.priority || query);
-    // Every vote's state as computed for this snapshot: a vote past its effective deadline is in Closed like one its
-    // owner ended.
-    const now = context.now;
-    this.decisionStates = context.states;
-    const done = record => this.decisionStates.get(record.id)?.key === "closed";
-    const lanes = [
-      ["active", "Active decisions", live.filter(record => !done(record)), "No active decisions. Type /decision in a note to start one."],
-      ["closed", "Closed", live.filter(done), "No closed decisions yet."],
-    ];
-    // At the next effective deadline a vote moves to Closed: compute the states and draw again then.
-    clearTimeout(this.decisionTimer);
-    const next = Math.min(...[...this.decisionStates.values()].filter(state => state.key === "open" && state.vote?.deadline).map(state => Date.parse(state.vote.deadline)).filter(time => time > now));
-    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.countsKey = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
-    for (const [id, label, items, empty] of lanes) {
-      const lane = element(this.board, "section", "orbit-board-lane orbit-board-decision-lane");
-      lane.dataset.lane = id;
-      const header = element(lane, "div", "orbit-board-lane-header");
-      const title = element(header, "h3", "orbit-board-lane-title", label);
-      title.id = `${this.uid || "orbit-board"}-decisions-${id}`;
-      lane.setAttribute("aria-labelledby", title.id);
-      element(header, "span", "orbit-ui-count", String(items.length));
-      if (id === "active" && typeof decisions?.create === "function") {
-        element(header, "span", "orbit-ui-spacer");
-        const add = button(header, "", () => { void this.plugin.run("New decision", () => decisions.create(), add); }, "orbit-ui-icon-btn mod-small");
-        setIcon(add, "plus"); add.setAttribute("aria-label", t("New decision")); add.dataset.focusKey = "decision-new";
-      }
-      const body = element(lane, "div", "orbit-board-lane-body");
-      const order = id === "closed" && sort === "priority" ? ORDER.updated : ORDER[sort];
-      items.sort((a, b) => Number(conflicted(b)) - Number(conflicted(a)) || order(a, b));
-      this.pageRows(body, `decisions:${id}`, items, record => this.renderDecisionRow(body, record, snapshot, ballots));
-      // An empty Closed lane is not empty while older decisions wait to load.
-      if (!items.length && !(id === "closed" && older && !filtered)) element(body, "p", "orbit-board-lane-empty", filtered ? "No decisions match the current filters." : empty);
-      if (id === "closed" && archived.length) this.renderArchivedDecisions(body, archived, snapshot, ballots);
-      if (id === "closed" && older) olderRow(this, body, { key: "decisions", label: "Show older decisions", countLabel: "Show {count} older decisions",
-        count: narrowed ? 0 : older, items: ".orbit-board-decision-row", near: '[data-lane="closed"]', narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "decision" }]) });
-    }
-  },
-
-  // Archived decisions: one group at the end of Closed, collapsed by default; its open state is kept per device.
-  renderArchivedDecisions(parent, records, snapshot, ballots) {
-    const group = element(parent, "details", "orbit-board-archived");
-    group.open = this.archivedOpen === true;
-    const summary = element(group, "summary", "orbit-board-archived-header");
-    summary.dataset.focusKey = "decisions-archived";
-    element(summary, "span", "orbit-board-archived-title").textContent = t("Archived · {count}", { count: records.length });
-    group.addEventListener("toggle", () => {
-      if (this.archivedOpen === group.open) return;
-      this.archivedOpen = group.open; this.savePrefs?.();
-    });
-    const list = element(group, "div", "orbit-board-archived-list");
-    records.sort((a, b) => String(b.archived?.at || "").localeCompare(String(a.archived?.at || "")) || byTitle(a, b));
-    this.pageRows(list, "decisions:archived", records, record => this.renderDecisionRow(list, record, snapshot, ballots));
-  },
-
-  // Card: status chip | title | hover actions, then one meta line. Body click opens the decision's document; a review
-  // decision's document is the reviewed page. Archived cards are compact and carry no thread.
-  renderDecisionRow(parent, record, snapshot, ballots = []) {
-    const value = record.values, archived = Boolean(record.archived);
-    const state = this.decisionStates?.get(record.id) || decisionState(record, ballots, { team: teamOf(this.plugin), name: login => this.memberLabel?.(login) || `@${login}` });
-    const closed = state.key === "closed";
-    const app = this.app || this.plugin.app, review = this.reviewIndex?.get(record.id) || null;
-    const card = element(parent, "article", `orbit-ui-card orbit-board-decision-row${archived ? " is-compact" : ""}`);
-    card.dataset.status = archived ? "archived" : state.key;
-    card.dataset.priority = closed || archived || state.key === "conflict" ? "none" : value.priority || "none";
-    card.classList.toggle("is-muted", closed || archived);
-    card.tabIndex = 0;
-    card.dataset.focusKey = `${record.id}-card`;
-    const head = element(card, "div", "orbit-board-decision-head");
-    // A decision archived by derivation (its page was deleted) names that reason instead of Archived.
-    const pageGone = archived && record.archived?.derived === "document-deleted";
-    if (archived) chip(head, pageGone ? "Document deleted" : "Archived", "gray").classList.add("orbit-board-decision-status");
-    else chip(head, state.label, state.tone).classList.add("orbit-board-decision-status");
-    const title = element(head, "div", "orbit-board-row-title");
-    renderMarkdown(this.app, title, friendly(value.title) || t("Unresolved decision"), record.source?.path || value.note, this.cardsOwner);
-    const actions = element(head, "div", "orbit-ui-card-actions orbit-board-decision-actions");
-    const icon = (name, label, key, action) => {
-      const control = button(actions, "", event => { event.stopPropagation(); void this.plugin.run(label, () => action(event, control), control, this); }, "orbit-ui-icon-btn mod-small");
-      setIcon(control, name); control.setAttribute("aria-label", t(label)); control.dataset.focusKey = `${record.id}-${key}`;
-      return control;
-    };
-    if (review) icon("git-graph", "Review trajectory", "trajectory", () => openTrajectory(app, review.path));
-    icon("panel-right-open", "Open details", "open", () => this.plugin.openDecision(record.id));
-    const own = Boolean(snapshot.actor) && (value.owner === snapshot.actor || adminState(this.app || this.plugin.app).admin) && typeof this.plugin.provider()?.archive === "function";
-    // Menus open straight from the click: a run's closing refresh would re-render the card and close the menu.
-    if (own) {
-      const more = button(actions, "", event => { event.stopPropagation(); openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, more, this); }, "orbit-ui-icon-btn mod-small");
-      setIcon(more, "more-horizontal"); more.setAttribute("aria-label", t("More actions")); more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`;
-    }
-    // The reviewed page on its own quiet line: a review chip, the page's review state and a link that opens it.
-    if (review && !archived) {
-      const line = element(card, "div", "orbit-ui-meta orbit-board-decision-review");
-      chip(line, "Page review", "cyan");
-      stateChip(line, review.state);
-      const page = button(line, "", event => { event.stopPropagation(); void this.plugin.run("Open document", () => this.plugin.openNote(review.path), page, this); }, "orbit-board-decision-page");
-      setIcon(element(page, "span", "orbit-board-glyph"), "file-text");
-      element(page, "span", "").textContent = friendly(review.title);
-      page.title = review.path; page.dataset.focusKey = `${record.id}-page`;
-    }
-    const meta = element(card, "div", "orbit-ui-meta orbit-board-decision-meta");
-    // When voting ends (the effective deadline; a moved one is named by the note instead).
-    const deadline = state.vote?.deadline || value.closesAt;
-    if (deadline && !closed && !archived && state.key !== "conflict" && !state.note) {
-      element(meta, "span", "orbit-board-decision-deadline").textContent = t("Closes {date}", { date: shortDateTime(deadline) });
-    }
-    // The counts up to the effective deadline.
-    const result = state.key === "draft" || archived ? null : state.vote?.tally || null;
-    if (result) {
-      const total = value.eligible?.length || (snapshot.members || []).length;
-      element(meta, "span", "orbit-board-decision-votes").textContent = total ? t("{count}/{total} voted", { count: result.voters, total }) : t("{count} voted", { count: result.voters });
-    }
-    if (closed) {
-      // The result its owner recorded, or the one the votes (or a tie-break) gave at the deadline.
-      const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
-      if (label) chip(meta, t("Outcome: {label}", { label }), "green", true);
-      // A multiple-choice vote's result is its final counts.
-      else if (value.mode === "multiple" && result && !archived) chip(meta, t("Result: {counts}", { counts: countsLine(value, result) }), "green", true);
-      else if (state.note && !archived) chip(meta, state.note.text, state.note.tone, true);
-      else if (!archived) element(meta, "span", "", "No recorded outcome");
-    } else if (state.key !== "conflict" && !archived) {
-      // A deadline that moved because nobody or too few voted (decision format 2); a single-choice tie so far.
-      if (state.note) chip(meta, state.note.text, state.note.tone, true);
-      if (result?.result?.tied?.length) chip(meta, "Tied", "orange");
-      if (PRIORITY_TONES[value.priority]) chip(meta, titleCase(value.priority), PRIORITY_TONES[value.priority]);
-    }
-    if (archived) {
-      // Who archived it and when; the exact time is in the tooltip.
-      const when = element(meta, "span", "orbit-board-decision-archived"), at = record.archived.at || "";
-      const name = record.archived.actor ? this.memberLabel?.(record.archived.actor) || `@${record.archived.actor}` : "";
-      when.textContent = pageGone ? (name ? t("{name} deleted its page {time}", { name, time: relativeTime(at) }) : t("Its page was deleted {time}", { time: relativeTime(at) }))
-        : t("{name} archived {time}", { name: this.memberLabel?.(record.archived.actor) || `@${record.archived.actor || ""}`, time: relativeTime(at) });
-      if (pageGone && record.archived.path) when.dataset.path = record.archived.path;
-      if (Number.isFinite(Date.parse(at))) when.title = new Date(at).toLocaleString();
-    } else {
-      const people = value.eligible?.length ? value.eligible : value.owner ? [value.owner] : [];
-      if (people.length) this.renderPeople(meta, people, snapshot, null, { limit: 4, placeholder: false })?.classList?.add("orbit-ui-meta-plain");
-      this.discussion(card, record, "decision", "", actions);
-    }
-    const open = event => {
-      if (event.target?.closest?.("button, a, input, select, textarea, .orbit-board-discussion-slot")) return;
-      void this.plugin.run("Open decision", () => this.openDecisionDocument(record), null, this);
-    };
-    card.addEventListener("click", open);
-    card.addEventListener("keydown", event => { if (event.key === 'Enter' && event.target === card) { event.preventDefault(); open(event); } });
-    card.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, card, this); });
-  },
-
-  // Card menu: details, the reviewed page and its trajectory, and archiving for the decision's owner and the team's
-  // admins (archive flags are separate files every build reads, so an admin needs no readiness gate here).
-  decisionMenu(record, review, snapshot) {
-    const app = this.app || this.plugin.app, api = this.plugin.provider();
-    // A decision archived because its page was deleted stays archived while the page is deleted: no Unarchive here.
-    const own = Boolean(snapshot.actor) && (record.values.owner === snapshot.actor || adminState(app).admin) && typeof api?.archive === "function"
-      && record.archived?.derived !== "document-deleted";
-    return [
-      { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openDecision(record.id) },
-      ...(review ? [{ title: "Open document", icon: "file-text", action: () => this.plugin.openNote(review.path) },
-        { title: "Review trajectory", icon: "git-graph", action: () => openTrajectory(app, review.path) }] : []),
-      ...(own ? ["separator", record.archived ? { title: "Unarchive", icon: "archive-restore", action: () => this.archiveDecision(record, false) }
-        : { title: "Archive", icon: "archive", action: () => this.archiveDecision(record, true) }] : []),
-    ];
-  },
-
-  // Archiving keeps the decision readable with its votes and discussion, but frozen and listed apart; only its owner
-  // (or an admin) can.
-  async archiveDecision(record, archive) {
-    const api = await this.plugin.readyProvider(true);
-    if (typeof api.archive !== "function") throw new Error("Update Orbit Identity to archive decisions.");
-    const current = api.get("decision", record.id);
-    if (!current) throw new Error("The linked decision is not available in this journal.");
-    if (archive) await api.archive("decision", record.id, { expectedHeads: current.heads });
-    else await api.unarchive("decision", record.id);
-    this.showStatus?.(t(archive ? "Archived. Find it under Archived at the end of Closed." : "Unarchived. The decision is back in its lane."), "success");
-  },
-
-  // Display name of a member for short phrases such as who archived a decision.
-  memberLabel(login) {
-    if (!login) return t("Unknown");
-    try { return this.plugin.snapshot().members.find(member => member.id === login)?.values?.label || login; } catch { return login; }
-  },
-
-  // The decision's own note (its generated reference), else a note that embeds its block, else the linked task's source;
-  // with none of these, its details. A review decision's document is the page it reviews.
-  async openDecisionDocument(record) {
-    const app = this.app || this.plugin.app, vault = app.vault;
-    const review = this.reviewIndex?.get(record.id) || reviewsByDecision(app).get(record.id);
-    if (review) return this.plugin.openNote(review.path);
-    const api = app.plugins?.plugins?.["orbit-decisions"]?.api;
-    let found = typeof api?.locate === "function" ? await api.locate(record.id) : null;
-    if (!found) {
-      const path = `${place("decisions")}/${record.id}.md`;
-      if (vault?.getAbstractFileByPath?.(path)) found = { path, line: 0 };
-    }
-    const file = found && vault?.getAbstractFileByPath?.(found.path);
-    if (file instanceof TFile) { await app.workspace.getLeaf(false).openFile(file, found.line ? { eState: { line: found.line } } : {}); return; }
-    const task = record.values.taskId ? this.plugin.provider()?.get("task", record.values.taskId) : null;
-    if (task && taskLocation(task)) return openTaskLocation(this.plugin, task);
-    return this.plugin.openDecision(record.id);
-  },
-};
-
-// Read-only summary of a linked decision while Orbit Decisions is disabled: chips, options with counts, properties.
-class DecisionSummaryModal extends BoardModal {
-  constructor(plugin, id) {
-    super(plugin);
-    this.id = id;
-  }
-
-  onOpen() {
-    this.mount("Linked decision", "narrow");
-    this.chips = element(this.hero, "div", "orbit-board-dialog-chips");
-    this.banner = this.statusLine();
-    this.body = element(this.contentEl, "div", "orbit-board-summary-body");
-    const { start, end } = this.footer();
-    this.footerStart = start; this.footerEnd = end;
-    this.showError = () => { this.signature = null; this.update(); };
-    this.watch(() => this.update());
-    this.update();
-  }
-
-  update() {
-    const snapshot = this.plugin.snapshot();
-    const record = snapshot.decisions.find((decision) => decision.id === this.id);
-    let ballots = [];
-    try { ballots = this.plugin.provider()?.list("ballot") || []; } catch { ballots = []; }
-    const review = reviewsByDecision(this.app).get(this.id) || null;
-    // A packed (settled) decision loads first: the dialog says so, then shows it, instead of calling it unavailable.
-    const cold = record ? null : coldRecord(this.plugin, "decision", this.id);
-    const signature = JSON.stringify([record?.heads, record?.values, record?.conflicts, record?.archived, review?.state, ballots.length, snapshot.available, this.error, cold && [cold.loading, cold.error]]);
-    if (signature === this.signature) return;
-    this.signature = signature;
-    for (const part of [this.chips, this.body, this.footerStart, this.footerEnd]) part.replaceChildren();
-    if (this.markdownOwner) this.renderOwner.removeChild(this.markdownOwner);
-    this.markdownOwner = new Component(); this.renderOwner.addChild(this.markdownOwner);
-    if (!record) {
-      if (cold?.loading) this.setStatus(this.banner, "Loading decision", "info");
-      else if (cold?.error) {
-        this.setStatus(this.banner, t("{field}: {value}", { field: t("Could not load this decision"), value: cold.error }), "error");
-        kitButton(this.footerStart, "Retry", () => retryCold(this.plugin, "decision", this.id), { icon: "refresh-cw", mods: ["quiet"] });
-      } else this.setStatus(this.banner, snapshot.available ? "The linked decision is not available in this journal." : snapshot.reason);
-      return;
-    }
-    this.setStatus(this.banner, this.error || "Enable Orbit Decisions to vote or manage this decision.", this.error ? "error" : "info");
-    // The vote as computed now, with its counts up to the effective deadline.
-    const value = record.values, state = decisionState(record, ballots, { team: teamOf(this.plugin) }), result = state.vote?.tally || tally(record, ballots);
-    const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
-    this.heading.textContent = friendly(value.title) || t("Decision needs resolution");
-    chip(this.chips, state.label, state.tone);
-    if (state.note && !record.archived) chip(this.chips, state.note.text, state.note.tone, true);
-    if (record.archived) chip(this.chips, record.archived.derived === "document-deleted" ? "Document deleted" : "Archived", "gray");
-    if (review) { chip(this.chips, "Page review", "cyan"); stateChip(this.chips, review.state); }
-    if (PRIORITY_TONES[value.priority] && state.key !== "closed") chip(this.chips, titleCase(value.priority), PRIORITY_TONES[value.priority]);
-    if (state.key === "closed" && label) chip(this.chips, t("Outcome: {label}", { label }), "green", true);
-    const options = element(this.body, "section", "orbit-ui-modal-section");
-    element(options, "h3", "orbit-ui-modal-section-title", "Options");
-    const list = element(options, "ul", "orbit-board-summary-options");
-    for (const option of [...(value.options || []), ...(value.allowOther ? [{ id: "other", label: t("Other") }] : [])]) {
-      const item = element(list, "li");
-      element(item, "span", "orbit-board-summary-option").textContent = friendly(option.label);
-      if (result) element(item, "span", "orbit-ui-count", String(result.counts[option.id] || 0));
-    }
-    const facts = element(this.body, "section", "orbit-ui-modal-section");
-    element(facts, "h3", "orbit-ui-modal-section-title", "Details");
-    const properties = element(facts, "dl", "orbit-ui-props");
-    for (const [field, label, text] of [
-      ["mode", "Voting mode", value.mode === "multiple" ? "Multiple choices" : "Single choice"],
-      ["closesAt", "Deadline", value.closesAt ? shortDateTime(value.closesAt) : "No deadline"],
-      ["quorum", "Quorum", String(value.quorum ?? "—")],
-      ["eligible", "Eligible voters", value.eligible?.length ? value.eligible.map((login) => `@${login}`).join(", ") : "All identified members"],
-      ["owner", "Owner", value.owner ? `@${value.owner}` : "Unknown"],
-    ]) {
-      element(properties, "dt", "", label);
-      const cell = element(properties, "dd");
-      cell.textContent = record.conflicts?.[field] ? t("Unresolved") : t(text);
-    }
-    if (value.rationale) {
-      const note = element(this.body, "section", "orbit-ui-modal-section");
-      element(note, "h3", "orbit-ui-modal-section-title", state.key === "closed" ? "Outcome rationale" : "Context");
-      renderMarkdown(this.app, element(note, "div", "orbit-ui-markdown"), value.rationale, "", this.markdownOwner);
-    }
-    renderConflicts(this.body, record, snapshot);
-    if (value.taskId) kitButton(this.footerStart, "Open linked task", () => { void this.attempt("Open linked task", () => this.plugin.openTask(value.taskId)); }, { icon: "list-checks", mods: ["quiet"] });
-    if (review) {
-      kitButton(this.footerStart, "Open document", () => { void this.attempt("Open document", async () => { await this.plugin.openNote(review.path); this.close(); }); }, { icon: "file-text", mods: ["quiet"] });
-      kitButton(this.footerStart, "Review trajectory", () => { void this.attempt("Review trajectory", () => openTrajectory(this.app, review.path)); }, { icon: "git-graph", mods: ["quiet"] });
-    }
-    const open = this.primary = kitButton(this.footerEnd, "Open voting controls", () => { void this.attempt("Open voting controls", async () => {
-      const api = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
-      if (api?.version !== 1 || typeof api.openDecision !== "function") throw new Error("Enable Orbit Decisions to vote or manage this decision.");
-      await api.openDecision(this.id);
-      this.close();
-    }, open); }, { icon: "vote", mods: ["primary"] });
-  }
-}
-
-module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow, linkedDecisions, decisionState,
-  decisionRelated, decisionWaits };
-
-},
-"orbit-board/src/modals.js": (module, exports) => {
-"use strict";
-
-// BoardModal base class (the shared kit dialog skeleton) and the small Board dialogs: saved view and scan scope.
-const { Modal, Component, setIcon } = require("obsidian");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const { newId } = __orbitUse("orbit-collab-core/core.js");
-const { place } = __orbitUse("orbit-collab-core/store-layout.js");
-const { element, input, conflicted, copy, changedFields, assertUnchanged, errorText } = __orbitUse("orbit-board/src/ui.js");
-
-// Kit text button with an optional lucide icon; mods: primary, quiet, danger, small.
-function kitButton(parent, label, onClick, { icon = "", mods = [], title = "" } = {}) {
-  const node = element(parent, "button", ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
-  node.type = "button";
-  if (icon) setIcon?.(element(node, "span", "orbit-board-glyph"), icon);
-  if (label) element(node, "span", "orbit-board-button-label", label);
-  if (title) node.title = t(title);
-  if (onClick) node.addEventListener("click", onClick);
-  return node;
-}
-
-// Kit form field: a muted label above the control that `build` appends, then optional help.
-function kitField(parent, label, build, { wide = false, help = "", className = "" } = {}) {
-  const wrap = element(parent, "label", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
-  element(wrap, "span", "orbit-ui-field-label", label);
-  const control = build(wrap);
-  if (help) element(wrap, "span", "orbit-ui-field-help", help);
-  return control;
-}
-
-// Highlighter pill; text is a translation key unless `raw` is set (user content is never translated).
-function chip(parent, text, tone = "gray", raw = false) {
-  const node = element(parent, "span", "orbit-ui-chip");
-  node.textContent = raw ? String(text) : t(text);
-  node.dataset.tone = tone;
-  return node;
-}
-
-let dialogSerial = 0;
-class BoardModal extends Modal {
-  constructor(plugin) {
-    super(plugin.app);
-    this.plugin = plugin;
-    this.disposed = false;
-    this.renderOwner = new Component(); this.renderOwner.load();
-  }
-
-  // Kit skeleton: size "wide" | "narrow" | "" (760px). The hero carries the title; sections follow; a sticky footer ends the body.
-  mount(title, size = "") {
-    this.disposed = false;
-    this.modalEl.classList.add("orbit-ui-modal", "orbit-board-dialog");
-    if (size) this.modalEl.classList.add(`mod-${size}`);
-    this.contentEl.classList.add("orbit-board-modal");
-    this.hero = element(this.contentEl, "header", "orbit-ui-modal-hero");
-    this.heading = element(this.hero, "h2", "orbit-board-dialog-title", title);
-    // Named by its visible heading: Obsidian shows an aria-label on the dialog as a hover tooltip.
-    this.heading.id = `orbit-board-dialog-title-${++dialogSerial}`;
-    this.modalEl.removeAttribute("aria-label");
-    this.modalEl.setAttribute("aria-labelledby", this.heading.id);
-    this.plugin.modals.add(this);
-    this.bindPrimaryKey();
-  }
-
-  // Cmd/Ctrl+Enter runs the footer's primary action. A focused comment composer keeps the shortcut for posting.
-  bindPrimaryKey() {
-    if (this.primaryKeyBound) return;
-    this.primaryKeyBound = true;
-    const run = () => {
-      const active = this.contentEl.ownerDocument?.activeElement;
-      if (active?.closest?.(".orbit-discussion")) return false;
-      if (this.primary && !this.primary.disabled && this.contentEl.contains(this.primary)) this.primary.click();
-      return true;
-    };
-    // Key names are identifiers, not UI text, so they stay out of the translation catalogs (single quotes).
-    if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', () => { run(); return false; });
-    else this.modalEl.addEventListener?.("keydown", event => {
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && run()) event.preventDefault();
-    });
-  }
-
-  // Footer: secondary and destructive actions start, cancel and one primary action end.
-  footer(parent = this.contentEl) {
-    const bar = element(parent, "footer", "orbit-ui-modal-footer orbit-board-dialog-footer");
-    const start = element(bar, "div", "orbit-board-dialog-actions");
-    element(bar, "span", "orbit-ui-spacer");
-    const end = element(bar, "div", "orbit-board-dialog-actions");
-    return { bar, start, end };
-  }
-
-  // One status line per dialog: errors from explicit actions and read-only reasons, never a toast.
-  statusLine(parent = this.contentEl) {
-    const node = element(parent, "div", "orbit-ui-banner orbit-board-dialog-status");
-    node.setAttribute("role", "status");
-    node.hidden = true;
-    return node;
-  }
-
-  setStatus(node, message, tone = "warning") {
-    if (!node) return;
-    node.textContent = message ? t(message) : "";
-    node.dataset.tone = tone;
-    node.hidden = !message;
-  }
-
-  // Explicit actions report errors in the dialog's status line; `plugin.run` keeps the busy state.
-  attempt(label, action, control) {
-    return this.plugin.run(label, async () => {
-      this.error = "";
-      try { await action(); }
-      catch (error) { this.error = t("{field}: {value}", { field: t(label), value: errorText(error) }); }
-      if (!this.disposed) this.showError?.(this.error);
-    }, control);
-  }
-
-  watch(callback) {
-    this.unsubscribe?.();
-    this.unsubscribe = this.plugin.subscribe(() => {
-      if (!this.disposed) callback();
-    });
-  }
-
-  onClose() {
-    this.disposed = true;
-    this.unsubscribe?.();
-    this.plugin.modals.delete(this);
-    this.renderOwner.unload();
-    this.contentEl.replaceChildren();
-  }
-}
-
-class SaveViewModal extends BoardModal {
-  constructor(plugin, view) {
-    super(plugin);
-    this.view = view;
-    this.state = copy(view.state);
-    this.previous = plugin.snapshot().views.find((record) => record.id === view.selectedViewId);
-    if (this.previous) this.previous = copy(this.previous);
-  }
-
-  onOpen() {
-    this.mount("Save a shared view", "narrow");
-    element(this.hero, "p", "orbit-board-dialog-lead", "Saves the current filters, grouping and sort for the whole team; @me means each reader.");
-    const form = element(this.contentEl, "form", "orbit-board-dialog-form");
-    this.name = kitField(form, "View name", wrap => input(wrap, "text", this.previous?.values.name || ""));
-    this.name.required = true;
-    this.name.placeholder = t("For example: Open tasks this week");
-    const own = this.previous && this.previous.values.owner === this.plugin.snapshot().actor && !conflicted(this.previous);
-    const row = element(form, "label", "orbit-board-check-row");
-    // Updating applies only while a saved view is selected.
-    row.hidden = !this.previous;
-    this.overwrite = input(row, "checkbox", false);
-    const text = element(row, "span", "orbit-board-check-text");
-    element(text, "span", "", "Update the selected view");
-    element(text, "span", "orbit-ui-field-help", own ? "Only its owner can update it. Leave unchecked to save a copy." : "You can't update this view, so a copy will be saved.");
-    this.overwrite.disabled = !own;
-    element(form, "p", "orbit-ui-field-help", "Shared views are visible to all collaborators; names and filters are not private.");
-    this.banner = this.statusLine(form);
-    const { end } = this.footer(form);
-    kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
-    this.save = this.primary = kitButton(end, "Save view", null, { mods: ["primary"] });
-    this.save.type = "submit";
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      void this.attempt("Save view", () => this.submit(), this.save);
-    });
-    const update = () => {
-      const snapshot = this.plugin.snapshot();
-      if (!this.error) this.setStatus(this.banner, snapshot.canWrite ? "" : snapshot.reason);
-      this.save.disabled = !snapshot.canWrite || this.save.dataset.busy === "true";
-    };
-    this.showError = message => message ? this.setStatus(this.banner, message, "error") : update();
-    this.watch(update);
-    update();
-    this.name.focus();
-  }
-
-  async submit() {
-    const api = await this.plugin.readyProvider(true);
-    const name = this.name.value.trim();
-    if (!name) throw new Error("Enter a view name.");
-    const draft = { name, filters: this.state.filters, groupBy: this.state.groupBy, sortBy: this.state.sortBy };
-    let id = newId();
-    let patch = draft;
-    if (this.overwrite.checked) {
-      if (!this.previous) throw new Error("Choose a view to update first.");
-      id = this.previous.id;
-      const current = api.get("view", id);
-      if (!current || current.values.owner !== api.getActor() || conflicted(current)) throw new Error("This view is unavailable, conflicted or belongs to another member. Save a copy instead.");
-      patch = changedFields(this.previous.values, draft);
-      assertUnchanged(this.previous.values, current.values, Object.keys(patch));
-    }
-    if (Object.keys(patch).length) await api.mutate("view", id, patch);
-    // No toast: the saved view becomes the selected view in the Board header.
-    this.view.selectedViewId = id;
-    this.plugin.notify();
-    this.close();
-  }
-}
-
-// Scan scope (watched folders): one vault-relative folder per line.
-class ScopeModal extends BoardModal {
-  onOpen() {
-    this.mount("Scan scope", "narrow");
-    const service = this.plugin.provider()?.workspace;
-    element(this.hero, "p", "orbit-board-dialog-lead", t("The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.", { path: place("tasks") }));
-    this.banner = this.statusLine();
-    if (!service) { this.setStatus(this.banner, "Update and enable Orbit Identity first.", "error"); return; }
-    const form = element(this.contentEl, "form", "orbit-board-dialog-form");
-    const area = (label, help, value, rows, placeholder) => kitField(form, label, wrap => {
-      const node = element(wrap, "textarea", "orbit-board-folder-list");
-      node.rows = rows; node.value = value.join("\n"); node.spellcheck = false;
-      node.placeholder = t(placeholder);
-      return node;
-    }, { help });
-    // The empty folder ("") is the whole vault; it shows as an empty list, and an empty list saves as the whole vault.
-    const whole = service.scope.watchedFolders.includes("");
-    const watched = area("Include folders", "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.",
-      whole ? [] : service.scope.watchedFolders, 6, "Whole vault. Or one folder per line, for example Projects/Launch");
-    const excluded = area("Exclude folders", "Subfolders to skip inside the included folders.", service.scope.excludedFolders, 3, "One folder per line, for example Projects/Launch");
-    this.showError = message => this.setStatus(this.banner, message, "error");
-    const { end } = this.footer(form);
-    kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
-    const save = this.primary = kitButton(end, "Save and scan", null, { mods: ["primary"] });
-    save.type = "submit";
-    const lines = node => node.value.split("\n").map(path => path.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      void this.attempt("Save and scan", async () => {
-        const api = await this.plugin.readyProvider(true), folders = lines(watched);
-        await api.workspace.configure({ version: 1, watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
-        this.close();
-      }, save);
-    });
-    watched.focus();
-  }
-}
-
-module.exports = { BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, chip };
-
-},
-"orbit-collab-core/reveal.js": (module, exports) => {
-"use strict";
-
-// Opens a note at a target and flashes it: the one navigation every Orbit surface uses (Notify rows, Board cards, comment
-// threads, decisions). A target is found again by content when the note changed after it was recorded, so a position
-// follows its text (R7). Lines are 0-based and offsets refer to the LF-normalized text without a BOM (excerpt.normalize),
-// like CodeMirror lines minus one and Obsidian's eState line.
-//
-// Content keys let a record find its text again without storing the text: `lineKey(line)` and `blockKey(lines)` are
-// short SHA-256 digests of the text with Orbit markers removed and all whitespace runs collapsed, so indentation, trailing
-// spaces, re-wrapped markers and moves never change them, while any edit of the words does.
-const { createHash } = require("node:crypto");
-const { normalize, lineStarts, lineAt, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-
-const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
-// The highlight of a document change: longer, in green, lines and words (changes.js).
-const CHANGE_MS = 6000, CHANGE = "orbit-change-flash";
-const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
-const KEY = /^[0-9a-f]{16}$/;
-
-// Normalized line text, the shape both keys hash; blank lines and marker-only lines give "".
-const keyText = line => String(line ?? "").replace(MARKERS, " ").replace(/\s+/g, " ").trim();
-const hash = text => createHash("sha256").update(text).digest("hex").slice(0, 16);
-function lineKey(line) { const text = keyText(line); return text ? hash(text) : ""; }
-// A block key covers several lines (an array, or text split at line breaks); blank lines inside do not count.
-function blockKey(lines) {
-  const list = Array.isArray(lines) ? lines : String(lines ?? "").split("\n");
-  const text = list.map(keyText).filter(Boolean).join("\n");
-  return text ? hash(text) : "";
-}
-// The keys of lines start..end (inclusive) of a note: the first line's key and the key of the widened block.
-function contentKeys(text, start, end = start) {
-  const source = normalize(text), lines = source.split("\n");
-  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return {};
-  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
-  let first = start; while (first < lines.length - 1 && !keyText(lines[first]) && first < (span?.end ?? start)) first++;
-  const result = {}, line = lineKey(lines[first]), block = span ? blockKey(lines.slice(span.start, span.end + 1)) : "";
-  if (line) result.lineKey = line;
-  if (block) result.blockKey = block;
-  return result;
-}
-
-const integer = value => Number.isSafeInteger(value) && value >= 0;
-const nearest = (hits, line) => hits.length ? hits.reduce((best, hit) => Math.abs(hit - line) < Math.abs(best - line) ? hit : best) : null;
-const sameQuote = (a, b) => a === b || normalize(a).replace(/\s+/g, " ").trim() === normalize(b).replace(/\s+/g, " ").trim();
-// The first line of the note body: past front matter and blank lines.
-function topLine(lines) {
-  let start = 0;
-  if (lines[0] === "---") { let end = 1; while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++; if (end < lines.length) start = end + 1; }
-  while (start < lines.length - 1 && !lines[start].trim()) start++;
-  return start;
-}
-
-// Resolves a target against the note text: { from, to, line, endLine, range, exact, found } where `range` says the
-// target is a character range (flashed as marked text) and not whole lines; `found` names the rule that matched.
-function resolveTarget(text, target = {}) {
-  const source = normalize(text), lines = source.split("\n"), starts = lineStarts(source), last = lines.length - 1;
-  const hint = integer(target.line) ? Math.min(target.line, last) : integer(target.from) && target.from <= source.length ? lineAt(starts, target.from) : 0;
-  const span = (lineFrom, lineTo, found, exact) => {
-    const widened = widenLines(source, lineFrom, lineTo) || { start: lineFrom, end: lineTo };
-    const start = Math.min(widened.start, lineFrom), end = Math.max(widened.end, lineTo);
-    return { from: starts[start], to: starts[end] + lines[end].length, line: start, endLine: end, range: false, exact, found };
-  };
-  const ranged = (from, to, found, exact) => ({ from, to, line: lineAt(starts, from), endLine: lineAt(starts, Math.max(from, to - 1)), range: true, exact, found });
-  const length = integer(target.endLine) && integer(target.line) && target.endLine >= target.line ? target.endLine - target.line : 0;
-  const quote = typeof target.quote === "string" && target.quote.trim() ? normalize(target.quote) : "";
-
-  // 1. Offsets, proven by the quote when one is given.
-  // An empty range (a whole-page anchor) is no position: the rules below place it.
-  if (integer(target.from) && integer(target.to) && target.to > target.from && target.to <= source.length) {
-    if (!quote || sameQuote(source.slice(target.from, target.to), quote)) return ranged(target.from, target.to, "range", true);
-  }
-  // 2. A block ID at a line end.
-  const blockId = typeof target.blockId === "string" ? target.blockId.replace(/^\^/, "").trim() : "";
-  if (blockId && /^[A-Za-z0-9-]+$/.test(blockId)) {
-    const pattern = new RegExp(`(?:^|\\s)\\^${blockId}\\s*$`), hits = lines.map((line, index) => pattern.test(line) ? index : -1).filter(index => index >= 0);
-    const hit = nearest(hits, hint);
-    if (hit !== null) return span(hit, hit, "blockId", hits.length === 1 && (!integer(target.line) || hit === target.line));
-  }
-  // 3. Content keys: the line key names the line; the block key confirms it or, alone, names the block.
-  const wantLine = typeof target.lineKey === "string" && KEY.test(target.lineKey) ? target.lineKey : "";
-  const wantBlock = typeof target.blockKey === "string" && KEY.test(target.blockKey) ? target.blockKey : "";
-  if (wantLine || wantBlock) {
-    const list = blocks(source), blockOf = new Map(), blockHits = [];
-    for (const block of list) {
-      if (!wantBlock) break;
-      if (blockKey(lines.slice(block.start, block.end + 1)) === wantBlock) blockHits.push(block);
-    }
-    // A widened block can span several parsed blocks (an item and its continuation); try the pairs too when needed.
-    if (wantBlock && !blockHits.length) for (let index = 0; index + 1 < list.length; index++) {
-      const a = list[index], b = list[index + 1];
-      if (blockKey(lines.slice(a.start, b.end + 1)) === wantBlock) blockHits.push({ start: a.start, end: b.end });
-    }
-    for (const block of blockHits) for (let line = block.start; line <= block.end; line++) blockOf.set(line, block);
-    if (wantLine) {
-      const hits = lines.map((line, index) => lineKey(line) === wantLine ? index : -1).filter(index => index >= 0);
-      const inBlock = hits.filter(index => blockOf.has(index)), hit = nearest(inBlock.length ? inBlock : hits, hint);
-      if (hit !== null) {
-        const block = blockOf.get(hit), exact = hit === target.line && (!wantBlock || Boolean(block));
-        return block ? span(hit, Math.max(hit, block.end), "key", exact) : span(hit, hit + Math.min(length, last - hit), "key", exact);
-      }
-    }
-    if (blockHits.length) {
-      const hit = blockHits.reduce((best, block) => Math.abs(block.start - hint) < Math.abs(best.start - hint) ? block : best);
-      return span(hit.start, hit.end, "key", hit.start === target.line);
-    }
-  }
-  // 4. The quoted text, unique or nearest to the hint.
-  if (quote) {
-    const hits = []; for (let at = source.indexOf(quote); at >= 0 && hits.length < 500; at = source.indexOf(quote, at + 1)) hits.push(at);
-    if (hits.length) {
-      const at = hits.reduce((best, hit) => Math.abs(lineAt(starts, hit) - hint) < Math.abs(lineAt(starts, best) - hint) ? hit : best);
-      return ranged(at, at + quote.length, "quote", false);
-    }
-  }
-  // 5. The recorded line (clamped), unless it is blank; 6. a heading; 7. the top of the note.
-  const contentGiven = Boolean(quote || wantLine || wantBlock || blockId);
-  if (integer(target.line)) {
-    let line = Math.min(target.line, last);
-    while (line < last && !lines[line].trim()) line++;
-    while (line > 0 && !lines[line].trim()) line--;
-    if (lines[line].trim()) return span(line, Math.min(last, Math.max(line, line + length)), "line", !contentGiven && line === target.line);
-  }
-  const heading = typeof target.heading === "string" ? target.heading.replace(/^#+\s*/, "").trim() : "";
-  if (heading) {
-    const hit = lines.findIndex(line => { const match = HEADING.exec(line); return match && match[2].replace(MARKERS, "").trim() === heading; });
-    if (hit >= 0) return span(hit, hit, "heading", !contentGiven);
-  }
-  const top = topLine(lines);
-  return span(top, top, "top", false);
-}
-
-// The flash style, once per document (popout windows have their own).
-function ensureStyle(doc) {
-  // A bundle from before the change highlight may have added the style first: its copy lacks the change rules.
-  const existing = doc?.getElementById?.(STYLE_ID);
-  if (!doc || (existing && existing.textContent.includes(CHANGE))) return;
-  existing?.remove?.();
-  const style = doc.createElement("style");
-  style.id = STYLE_ID;
-  style.textContent = `@keyframes orbit-reveal-fade {
-  0%, 35% { background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent); }
-  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
-}
-.${FLASH} { animation: orbit-reveal-fade var(--orbit-reveal-ms, ${FLASH_MS}ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
-.cm-line.${FLASH} { border-radius: 0; }
-/* Document changes (changes.js): what another member added or changed, in green, for a few seconds. */
-@keyframes orbit-change-fade {
-  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }
-  100% { background-color: transparent; }
-}
-.${CHANGE} { animation: orbit-change-fade var(--orbit-reveal-ms, ${CHANGE_MS}ms) ease-out forwards; border-radius: 3px; }
-.cm-line.${CHANGE} { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }
-.${CHANGE}.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }
-@keyframes orbit-change-word {
-  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }
-  100% { background-color: transparent; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .${CHANGE}, .${CHANGE}.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }
-  .${FLASH} { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
-  .cm-line.${FLASH} { outline: none; }
-}`;
-  (doc.head || doc.documentElement)?.appendChild(style);
-}
-
-// Flashes an element (row, card, comment): scrolls it into view and adds the shared flash class for flashMs.
-function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
-  if (!element?.classList) return false;
-  ensureStyle(element.ownerDocument);
-  try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
-  element.classList.remove(className);
-  void element.offsetWidth; // Restart the animation when the same element flashes twice.
-  element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
-  element.classList.add(className);
-  clearTimeout(element.__orbitRevealTimer);
-  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(className); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
-  return true;
-}
-
-// CodeMirror flash: one StateField per bundle, installed into a view on first use through StateEffect.appendConfig.
-// The CodeMirror modules are Obsidian's host copies; requiring them lazily keeps this module loadable in Node.
-let editorFlash = null;
-function flashKit() {
-  if (editorFlash) return editorFlash;
-  const { StateEffect, StateField } = require("@codemirror/state");
-  const { EditorView, Decoration } = require("@codemirror/view");
-  const set = StateEffect.define();
-  const field = StateField.define({
-    create: () => Decoration.none,
-    update(value, transaction) {
-      value = value.map(transaction.changes);
-      for (const effect of transaction.effects) if (effect.is(set)) value = effect.value;
-      return value;
-    },
-    provide: source => EditorView.decorations.from(source),
-  });
-  editorFlash = { set, field, EditorView, Decoration, StateEffect, installed: new WeakSet() };
-  return editorFlash;
-}
-function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = true) {
-  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "﻿" ? 1 : 0;
-  ensureStyle(cm.dom?.ownerDocument);
-  if (!kit.installed.has(cm)) {
-    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
-    kit.installed.add(cm);
-  }
-  const clamp = value => Math.max(0, Math.min(doc.length, value + shift));
-  const decorations = [], first = Math.min(doc.lines, line + 1), lastLine = Math.min(doc.lines, endLine + 1);
-  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } };
-  if (range && to > from) decorations.push(kit.Decoration.mark({ class: FLASH, ...style }).range(clamp(from), clamp(to)));
-  else for (let number = first; number <= lastLine; number++) decorations.push(kit.Decoration.line({ class: FLASH, ...style }).range(doc.line(number).from));
-  const anchor = clamp(range ? from : doc.line(first).from);
-  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
-  if (center) effects.push(kit.EditorView.scrollIntoView(anchor, { y: "center" }));
-  cm.dispatch({ effects });
-  // Rendered blocks (tables, math, embeds) replace their lines in Live Preview; flash their widgets too.
-  const win = cm.dom?.ownerDocument?.defaultView || globalThis;
-  win.requestAnimationFrame?.(() => {
-    for (const widget of cm.contentDOM?.querySelectorAll?.(".cm-embed-block, .cm-table-widget, .math-block, .cm-callout") || []) {
-      let pos = -1; try { pos = cm.posAtDOM(widget); } catch { continue; }
-      if (pos >= clamp(range ? from : doc.line(first).from) && pos <= clamp(range ? to : doc.line(lastLine).to)) flashElement(widget, { flashMs, scroll: false });
-    }
-  });
-  clearTimeout(cm.__orbitRevealTimer);
-  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
-}
-
-// Change highlights in Source and Live Preview: whole lines ({ lines: [0-based] }) and word ranges ({ marks: [{ line,
-// from, to }] with columns in that line), fading over flashMs; the first one is scrolled into the middle. Returns how many
-// decorations were placed.
-function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
-  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
-  ensureStyle(cm.dom?.ownerDocument);
-  if (!kit.installed.has(cm)) {
-    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
-    kit.installed.add(cm);
-  }
-  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } }, decorations = [], starts = [];
-  for (const line of new Set(lines)) {
-    if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
-    const from = doc.line(line + 1).from;
-    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from)); starts.push(from);
-  }
-  for (const mark of marks) {
-    if (!Number.isInteger(mark?.line) || mark.line < 0 || mark.line >= doc.lines) continue;
-    const info = doc.line(mark.line + 1), lead = mark.line === 0 ? shift : 0;
-    const from = Math.min(info.to, info.from + lead + mark.from), to = Math.min(info.to, info.from + lead + mark.to);
-    if (to > from) { decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to)); starts.push(from); }
-  }
-  if (!decorations.length) return 0;
-  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
-  if (center) effects.push(kit.EditorView.scrollIntoView(Math.min(...starts), { y: "center" }));
-  cm.dispatch({ effects });
-  clearTimeout(cm.__orbitRevealTimer);
-  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
-  return decorations.length;
-}
-// Change highlights in Reading view: the rendered sections that hold any of the lines (0-based), the first one scrolled
-// into view. Sections render lazily, so the first line is scrolled to first and the rest are found as they appear.
-async function flashSections(view, lines, flashMs = CHANGE_MS) {
-  const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
-  if (!wanted.length) return 0;
-  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
-  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
-  try { view.previewMode?.applyScroll?.(wanted[0]); } catch { /* Older hosts scroll through eState only. */ }
-  ensureStyle(view.containerEl?.ownerDocument);
-  const started = Date.now(), done = new Set();
-  let first = true;
-  while (Date.now() - started < 1000) {
-    await frame();
-    for (const section of view.previewMode?.renderer?.sections || []) {
-      const span = sectionLines(section), el = section?.el;
-      if (!span || !el || done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(line => line >= span.start && line <= span.end)) continue;
-      done.add(el);
-      flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE }); first = false;
-    }
-    if (done.size && Date.now() - started > 300) break;
-  }
-  return done.size;
-}
-// A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
-const sectionLines = section => {
-  const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
-  return Number.isInteger(start) ? { start, end: Number.isInteger(end) ? end : start } : null;
-};
-// Reading view: the rendered sections that cover the lines, once lazy rendering made them exist (at most about a second).
-async function flashPreview(view, { line, endLine }, flashMs) {
-  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
-  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
-  try { view.previewMode?.applyScroll?.(line); } catch { /* Older hosts scroll through eState only. */ }
-  const started = Date.now();
-  let sections = [];
-  while (Date.now() - started < 1000) {
-    await frame();
-    const all = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, lines: sectionLines(section) })).filter(section => section.el && section.lines);
-    sections = all.filter(section => section.lines.end >= line && section.lines.start <= endLine && section.el.isConnected && section.el.offsetHeight > 0);
-    if (sections.length) break;
-    if (Date.now() - started > 600 && all.length) {
-      // The nearest rendered section stands in for one that never appeared.
-      const shown = all.filter(section => section.el.isConnected && section.el.offsetHeight > 0);
-      const best = shown.reduce((pick, section) => !pick || Math.abs(section.lines.start - line) < Math.abs(pick.lines.start - line) ? section : pick, null);
-      if (best) { sections = [best]; break; }
-    }
-  }
-  sections.forEach((section, index) => flashElement(section.el, { flashMs, scroll: index === 0, block: "center" }));
-  return sections.length > 0;
-}
-
-// Where a note opens (0.1.0). `newLeaf` takes a mode: falsy or "reuse" (a leaf that shows the note, else the most recent
-// main-area Markdown or empty leaf unless pinned, else a new tab), "current" (that most recent leaf even when another
-// tab shows the note; a new tab when it is pinned), true or "tab" (a new tab), "split" or "window". A leaf that shows the
-// note counts also while it is a deferred background tab that has not loaded yet; leaves in the main area come first.
-const MODES = new Set(["reuse", "current", "tab", "split", "window"]);
-function leafMode(newLeaf) { return newLeaf === true ? "tab" : MODES.has(newLeaf) ? newLeaf : "reuse"; }
-function leafFor(app, file, newLeaf) {
-  const workspace = app.workspace, mode = leafMode(newLeaf);
-  if (mode === "reuse") {
-    const showing = (workspace.getLeavesOfType?.("markdown") || []).filter(leaf => {
-      if (leaf.view?.file?.path === file.path) return true;
-      try { return leaf.getViewState?.()?.state?.file === file.path; } catch { return false; }
-    });
-    const main = showing.find(leaf => leaf.getRoot?.() === workspace.rootSplit);
-    if (main || showing[0]) return main || showing[0];
-  }
-  if (mode === "reuse" || mode === "current") {
-    const recent = workspace.getMostRecentLeaf?.(workspace.rootSplit) || workspace.getMostRecentLeaf?.();
-    const type = recent?.view?.getViewType?.();
-    const pinned = recent && (recent.pinned === true || recent.getViewState?.().pinned === true);
-    if (recent && !pinned && recent.getRoot?.() === workspace.rootSplit && (mode === "current" || ["markdown", "empty"].includes(type))) return recent;
-  }
-  return workspace.getLeaf(mode === "split" || mode === "window" ? mode : "tab");
-}
-// The mode of one click: a modifier click (Cmd/Ctrl, with Alt for a split and Shift for a window: Obsidian's Keymap) or
-// a middle click opens apart whatever the setting; otherwise the member's setting ("reuse", "current" or "tab").
-function clickMode(event, setting = "reuse") {
-  if (event && event.button === 1) return "tab";
-  let mod = false;
-  try { mod = event ? require("obsidian").Keymap?.isModEvent?.(event) : false; } catch { mod = false; }
-  if (mod) return mod === true ? "tab" : MODES.has(mod) ? mod : "tab";
-  return MODES.has(setting) ? setting : "reuse";
-}
-// openPlace(app, target, { mode, event, ...options }): the one way a surface opens a place in a note by a click, in the
-// leaf that clickMode(event, mode) names; target and options as revealInNote's.
-function openPlace(app, target, { mode = "reuse", event = null, ...options } = {}) {
-  return revealInNote(app, target, { ...options, newLeaf: clickMode(event, mode) });
-}
-
-// Folded headings and collapsed callouts that hide lines line..endLine are opened first, so the flash can be seen.
-function unfoldEditor(cm, from, to) {
-  try {
-    const { foldedRanges, unfoldEffect } = require("@codemirror/language"), effects = [];
-    foldedRanges(cm.state).between(0, cm.state.doc.length, (start, end) => { if (start <= to && end >= from) effects.push(unfoldEffect.of({ from: start, to: end })); });
-    if (effects.length) cm.dispatch({ effects });
-  } catch { /* A host without the fold API. */ }
-  expandCallouts(cm.contentDOM, element => { try { const pos = cm.posAtDOM(element); return pos >= from - 1 && pos <= to; } catch { return false; } });
-}
-// A collapsed callout in Live Preview or Reading view: a click on its title opens it, as the member's own click would.
-function expandCallouts(root, within) {
-  for (const callout of root?.querySelectorAll?.(".callout.is-collapsed") || []) {
-    if (!within(callout)) continue;
-    try { callout.querySelector(".callout-title")?.click(); } catch { /* Decoration only. */ }
-  }
-}
-// Reading view: when the line's section is hidden (zero height) under a folded heading, the nearest folded heading above
-// it opens through its own fold toggle; a collapsed callout that holds the line opens too.
-function unfoldPreview(view, line) {
-  const sections = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, span: sectionLines(section) })).filter(item => item.el && item.span);
-  const own = sections.find(item => item.span.start <= line && item.span.end >= line);
-  if (own && !own.el.offsetHeight) {
-    const folded = sections.filter(item => item.span.start < line && item.el.offsetHeight > 0 && item.el.querySelector?.(".is-collapsed .heading-collapse-indicator, .heading-collapse-indicator.is-collapsed")).at(-1);
-    try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch { /* Decoration only. */ }
-  }
-  if (own) expandCallouts(own.el, () => true);
-}
-const nextFrame = win => new Promise(resolve => (win?.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
-// Whether the document position is inside the editor's visible area.
-function inView(cm, pos) {
-  try { const at = cm.coordsAtPos(pos), box = cm.scrollDOM.getBoundingClientRect(); return Boolean(at) && at.top >= box.top && at.bottom <= box.bottom; } catch { return true; }
-}
-
-// Opens `path` and lands on the target in the leaf leafFor picks (`newLeaf`, above). Opens what hides the target (a
-// folded heading, a collapsed callout), scrolls it into the vertical middle, flashes it, checks one frame later that it
-// is still in view (Obsidian's own scroll to the opened line may land later) and resolves
-// { ok: true, from, to, exact, line, endLine, found } (offsets in LF-normalized text; lines 0-based; exact=false when found
-// again by content or fell back; found is "range" | "blockId" | "key" | "quote" | "line" | "heading" | "top"). The leaf
-// is the result's non-enumerable `leaf`. Throws Error(user-facing message) only when the file itself is unavailable.
-async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {},
-  { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
-  const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
-  if (!file || file.children !== undefined || typeof file.extension !== "string") throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
-  const leaf = leafFor(app, file, newLeaf);
-  try { await leaf.loadIfDeferred?.(); } catch { /* Opened below. */ }
-  const already = leaf.view?.file?.path === file.path;
-  // Resolve against the saved text first, to open Reading view at the right line; the editor text, which may hold unsaved
-  // edits, decides the final place in Source and Live Preview.
-  let text;
-  try { text = await app.vault.cachedRead(file); } catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
-  const target = { line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading };
-  let found = resolveTarget(text, target);
-  if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });
-  if (focus) { try { app.workspace.setActiveLeaf(leaf, { focus: true }); } catch { /* Older host signature. */ } }
-  try { await app.workspace.revealLeaf?.(leaf); } catch { /* Revealing is cosmetic. */ }
-  const view = leaf.view, mode = view?.getMode?.();
-  if (mode === "source" && view.editor?.cm) {
-    const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
-    if (live !== normalize(text)) found = resolveTarget(live, target);
-    const span = () => { const doc = cm.state.doc, first = Math.min(doc.lines, found.line + 1), last = Math.min(doc.lines, found.endLine + 1); return [doc.line(first).from, doc.line(last).to]; };
-    try { unfoldEditor(cm, ...span()); } catch { /* Nothing folded. */ }
-    const scroll = () => cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, found.range ? found.from : span()[0]), { y: "center" }) });
-    if (flash) flashEditor(cm, found, flashMs); else scroll();
-    // A leaf that was just revealed or opened may not have its final size yet: one frame later, scroll again if needed.
-    await nextFrame(cm.dom?.ownerDocument?.defaultView);
-    try { if (!inView(cm, Math.min(cm.state.doc.length, found.range ? found.from : span()[0]))) scroll(); } catch { /* Destroyed editor. */ }
-  } else if (mode === "preview") {
-    if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch { /* Scroll below. */ } }
-    try { unfoldPreview(view, found.line); } catch { /* Nothing folded. */ }
-    if (flash) await flashPreview(view, found, flashMs);
-    else { try { view.previewMode?.applyScroll?.(found.line); } catch { /* Opened at the line already. */ } }
-  } else if (already) {
-    try { view?.setEphemeralState?.({ line: found.line }); } catch { /* Unknown view: the note is open. */ }
-  }
-  const result = { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
-  Object.defineProperty(result, "leaf", { value: leaf, enumerable: false });
-  return result;
-}
-
-module.exports = { revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
-
-},
-"orbit-board/src/mentions-panel.js": (module, exports) => {
-"use strict";
-
-// Mentions & requests tab: OrbitBoardView methods applied by plugin.js. One scroll region with one sticky group per
-// source document; each mention is a card whose body is its complete rendered block. An author-declared note is one
-// document card (the whole note, collapsed to a preview). Promotion records a personal task and never rewrites the source;
-// a converted or linked mention then lives in Tasks and leaves this tab. Groups start folded (an unfold in this view
-// stays); a group builds its rows when it is first opened, a page at a time. "Latest mention" orders groups, and the top-level entries inside
-// them, by the newest time Notify notified the reader about a mention (re-sent rounds count); groups Notify has no time
-// for follow by activity. "Title" orders groups by file name; entries keep document order.
-const { setIcon } = require("obsidian");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const {
-  element, button, iconButton, titleCase, conflicted, friendly, richText, sourceMarkdown, renderMarkdown, hierarchy, assigneesOf, errorText, collator, selectionWithin,
-  MENTION_KINDS,
-} = __orbitUse("orbit-board/src/ui.js");
-const { PRIORITY_TONES } = __orbitUse("orbit-collab-core/pickers.js");
-
-// Granularity follows the scanned Markdown structure; decision requests keep their own badge.
-const GRANULARITY = { heading: "Section", list: "List", paragraph: "Paragraph", blockquote: "Quote", document: "Document" };
-const MAX_DEPTH = 3;
-// Clicks on these keep their own behavior and never open the source.
-const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
-
-function granularity(record) {
-  if (record.nativeKind === "request") return ["request", "Request"];
-  const structure = Object.hasOwn(GRANULARITY, record.source?.structure) ? record.source.structure : "paragraph";
-  return [structure, GRANULARITY[structure]];
-}
-// With the Title sort, pages whose names begin with a date (YYYY-MM-DD, YYYYMMDD or YYYY-MM) come first, newest first;
-// 0 leaves two other names to the title order (0.1.0).
-const DATED = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
-function dateOf(name) {
-  const match = DATED.exec(String(name || ""));
-  return match ? `${match[1]}${match[2] ?? match[4] ?? match[6]}${match[3] ?? match[5] ?? "00"}` : "";
-}
-function datedFirst(a, b) {
-  const left = dateOf(a), right = dateOf(b);
-  if (!left && !right) return 0;
-  if (!left || !right) return left ? -1 : 1;
-  return left === right ? 0 : left < right ? 1 : -1;
-}
-
-function fileName(path) {
-  return String(path || "").split("/").at(-1).replace(/\.md$/i, "");
-}
-// Breadcrumbs show plain heading text: no Markdown punctuation, link targets, block IDs or Orbit markers.
-function plain(text) {
-  return friendly(String(text ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/\s+\^[\w-]+\s*$/, "")
-    .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").replace(/^#+\s*/, "").replace(/\s+/g, " ")).trim();
-}
-function headingTrail(record) {
-  const headings = Array.isArray(record.source?.headings) ? record.source.headings : [];
-  return headings.map(item => plain(typeof item === "string" ? item : item?.text ?? item?.title ?? "")).filter(Boolean);
-}
-// The group header already names the file, so the trail drops a first heading that repeats the file name.
-function breadcrumb(record) {
-  const trail = headingTrail(record), name = plain(fileName(record.source?.path || record.values?.note)).toLocaleLowerCase();
-  return trail.length && trail[0].toLocaleLowerCase() === name ? trail.slice(1) : trail;
-}
-// The whole note for a document card, without a leading first-level heading that repeats the file name.
-function documentText(record) {
-  const lines = richText(record, true).split("\n"), name = plain(fileName(record.source?.path)).toLocaleLowerCase();
-  const first = lines.findIndex(line => /^#{1,6}\s/.test(line));
-  const leading = first >= 0 && lines.slice(0, first).filter(line => line.trim()).length <= 2;
-  if (leading && /^#\s/.test(lines[first]) && plain(lines[first]).toLocaleLowerCase() === name) lines.splice(first, 1);
-  return lines.join("\n");
-}
-// Notify's latest mention notification per record ID (api.mentionTimes, 0.0.9+), or null without it: the order then
-// falls back to activity silently.
-function notifyTimes(app, ids) {
-  try {
-    const api = app?.plugins?.plugins?.["orbit-notify"]?.api;
-    if (typeof api?.mentionTimes !== "function") return null;
-    const times = api.mentionTimes(ids);
-    return times instanceof Map ? times : null;
-  } catch { return null; }
-}
-function mentionText(record) {
-  return [record.values?.title, record.source?.text, record.source?.path, ...headingTrail(record), ...assigneesOf(record)].join("\n").toLocaleLowerCase();
-}
-
-// Top-level entries (with the rows nested under them: children and deeper list items) newest first by their latest
-// notification time; a tie keeps document order (the sort is stable).
-function newestFirst(items, timeOf) {
-  const chunks = [];
-  for (const item of items) {
-    if (!chunks.length || (item.depth === 0 && !(item.record.source?.depth > 0))) chunks.push({ items: [], time: 0 });
-    const chunk = chunks.at(-1); chunk.items.push(item); chunk.time = Math.max(chunk.time, timeOf(item.record.id));
-  }
-  return chunks.sort((a, b) => b.time - a.time).flatMap(chunk => chunk.items);
-}
-
-const mentionsPanel = {
-  renderMentions(tasks, snapshot) {
-    this.longMentions ||= new Set();
-    this.board.classList.add("is-scroll");
-    const groups = new Map();
-    for (const record of tasks) {
-      const path = record.source?.path || record.values.note || "";
-      if (!groups.has(path)) groups.set(path, []);
-      groups.get(path).push(record);
-    }
-    const byTitle = (this.sortFor?.("mentions") || "activity") === "title", names = collator();
-    const timeOf = this.mentionClock(tasks.map(record => record.id), byTitle);
-    const ordered = [...groups].map(([path, records]) => {
-      const notified = Math.max(0, ...records.map(record => timeOf(record.id)));
-      return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot) };
-    }).sort((a, b) => (byTitle ? datedFirst(fileName(a.path), fileName(b.path)) || names.compare(fileName(a.path), fileName(b.path))
-      : Number(!a.notified) - Number(!b.notified) || b.notified - a.notified || b.activity - a.activity) || a.path.localeCompare(b.path));
-    for (const { path, records } of ordered) this.renderMentionGroup(path, records, snapshot, byTitle ? null : timeOf);
-    if (!tasks.length) element(this.board, "p", "orbit-ui-empty orbit-board-empty", "No mentions match these filters. Choose All or clear the search.");
-  },
-
-  // The notification time of each shown mention (0 when Notify has none), and the key mentionTimesChanged compares.
-  mentionClock(ids, byTitle) {
-    const times = byTitle ? null : notifyTimes(this.app || this.plugin.app, ids);
-    const timeOf = id => { const value = Number(times?.get(id)); return Number.isFinite(value) && value > 0 ? value : 0; };
-    this.mentionIds = byTitle ? null : ids;
-    this.mentionTimesKey = byTitle ? "" : ids.map(id => timeOf(id)).join(",");
-    return timeOf;
-  },
-
-  // Notify's rows changed: only a Mentions tab ordered by latest mention whose times moved redraws.
-  mentionTimesChanged() {
-    if (this.mode !== "mentions" || !this.mentionIds || !this.board) return;
-    const times = notifyTimes(this.app || this.plugin.app, this.mentionIds);
-    const key = this.mentionIds.map(id => { const value = Number(times?.get(id)); return Number.isFinite(value) && value > 0 ? value : 0; }).join(",");
-    if (key !== this.mentionTimesKey) this.refreshSafely(true);
-  },
-
-  // Most recent activity: the source file's modification time or the latest comment on one of its mentions.
-  mentionActivity(records, snapshot) {
-    const path = records[0].source?.path || "", ids = new Set(records.map(record => record.id));
-    let latest = Number(this.app.vault?.getAbstractFileByPath?.(path)?.stat?.mtime) || 0;
-    for (const comment of snapshot.comments || []) {
-      if (ids.has(comment.values?.taskId)) latest = Math.max(latest, Date.parse(comment.history?.at(-1)?.at || "") || 0);
-    }
-    return latest;
-  },
-
-  // One disclosure level: the document. Header = file, folder, count, people and a quiet properties toggle.
-  // timeOf (Latest mention): top-level entries newest first, each with its children below in document order.
-  renderMentionGroup(path, records, snapshot, timeOf = null) {
-    const key = `mentions:${path}`, propertiesKey = `mention-properties:${path}`, first = records[0];
-    const group = element(this.board, "details", "orbit-board-mention-group orbit-board-group");
-    // Folded until the member unfolds it in this view; its rows are built when it first opens.
-    group.open = this.folded.get(key) === false;
-    let built = false;
-    const build = () => { if (built) return; built = true; this.renderMentionRows(body, key, records, snapshot, timeOf); };
-    group.addEventListener("toggle", () => { this.folded.set(key, !group.open); if (group.open) build(); });
-    const header = element(group, "summary", "orbit-board-group-header orbit-board-mention-group-header orbit-board-sticky");
-    header.dataset.focusKey = key;
-    setIcon?.(element(header, "span", "orbit-board-mention-file-icon"), "file-text");
-    // File names and headings are user text: set them directly so the UI catalog never translates them.
-    element(header, "span", "orbit-board-mention-file").textContent = friendly(fileName(path)) || t("Untitled document");
-    const folder = path.split("/").slice(0, -1).join("/");
-    if (folder) element(header, "span", "orbit-board-mention-folder").textContent = friendly(folder);
-    element(header, "span", "orbit-ui-count", records.length);
-    const priority = first.values.priority || "none";
-    if (priority !== "none") {
-      const badge = element(header, "span", "orbit-ui-chip orbit-board-priority-badge", titleCase(priority));
-      badge.dataset.priority = priority; badge.dataset.tone = PRIORITY_TONES[priority] || "gray";
-    }
-    element(header, "span", "orbit-board-spacer");
-    this.renderPeople(header, [...new Set(records.flatMap(assigneesOf))], snapshot, null, { limit: 4, placeholder: false });
-    const body = element(group, "div", "orbit-board-mention-list");
-    // Document priority and permission belong to the group, not to each mention row.
-    const properties = element(body, "div", "orbit-board-mention-properties");
-    properties.hidden = !this.folded.get(propertiesKey);
-    if (this.plugin.documentControls?.(properties, first, { compact: true })) {
-      const toggle = iconButton(this.plugin, header, "sliders-horizontal", "Source document properties", () => {
-        properties.hidden = !properties.hidden; this.folded.set(propertiesKey, !properties.hidden);
-        toggle.setAttribute("aria-expanded", String(!properties.hidden));
-      }, "orbit-board-properties-toggle");
-      toggle.addEventListener("click", event => event.preventDefault());
-      toggle.setAttribute("aria-expanded", String(!properties.hidden));
-      toggle.dataset.focusKey = propertiesKey;
-    } else properties.remove();
-    if (group.open) build();
-  },
-
-  // Rows follow the document; a block inside an author-declared document lists compactly under its document card. They
-  // draw a page at a time.
-  renderMentionRows(body, key, records, snapshot, timeOf) {
-    const ordered = [...records].sort((a, b) => (a.source?.line || 0) - (b.source?.line || 0)), boxes = new Map();
-    const items = timeOf ? newestFirst(hierarchy(ordered), timeOf) : hierarchy(ordered);
-    this.pageRows(body, key, items, ({ record, depth }) => {
-      const box = boxes.get(record.values.parentId);
-      if (record.source?.structure === "document") boxes.set(record.id, this.renderDocumentCard(body, record, snapshot));
-      else if (box) { this.renderCompactRow(box, record, snapshot); boxes.set(record.id, box); }
-      else this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth));
-    }, item => item.record.id);
-  },
-
-  // Kind chip, heading trail, people, the converted state and quiet actions on one line; the complete block below.
-  renderMentionRow(parent, record, snapshot, depth) {
-    const row = element(parent, "article", "orbit-board-mention-row orbit-ui-card");
-    row.style.setProperty("--orbit-depth", depth);
-    row.dataset.depth = String(depth);
-    row.classList.toggle("is-nested", depth > 0);
-    const [kind, label] = granularity(record);
-    row.dataset.kind = kind;
-    const comment = this.mentionHead(row, record, snapshot, label, kind, breadcrumb(record).join(" › "));
-    // source.text is the complete paragraph/section/list block, not its first-line title. It renders as it reads in
-    // the note: a nested item's indentation never turns it into a code block, and math and code keep their delimiters.
-    const body = element(row, "div", "orbit-board-mention-body orbit-ui-markdown");
-    const content = renderMarkdown(this.app, body, sourceMarkdown(record), record.source?.path, this.cardsOwner);
-    this.clampMention(row, body, content, record.id);
-    this.mentionError(row, record);
-    this.mentionNavigation(row, record);
-    this.discussion(row, record, "task", "", comment);
-  },
-
-  // An author-declared note: one card with the complete note collapsed to a preview. Its checkbox tasks live in Tasks.
-  renderDocumentCard(parent, record, snapshot) {
-    const card = element(parent, "article", "orbit-board-mention-row orbit-board-doc-card orbit-ui-card");
-    card.style.setProperty("--orbit-depth", 0);
-    card.dataset.depth = "0"; card.dataset.kind = "document";
-    const tasks = snapshot.tasks.filter(item => !MENTION_KINDS.includes(item.nativeKind) && (item.parentId || item.values.parentId) === record.id);
-    const comment = this.mentionHead(card, record, snapshot, "Document", "document", "", head => {
-      if (!tasks.length) return;
-      // Shows the Tasks tab searched by this document's path.
-      const link = button(head, "", () => this.showDocumentTasks(record.source?.path || ""), "orbit-ui-chip orbit-board-doc-tasks");
-      link.dataset.tone = "blue"; link.dataset.focusKey = `${record.id}-tasks`;
-      setIcon(element(link, "span", "orbit-board-glyph"), "list-checks");
-      element(link, "span", "", t("Contains {count} tasks", { count: tasks.length }));
-      link.title = t("Show this document's tasks");
-    });
-    const body = element(card, "div", "orbit-board-mention-body orbit-board-doc-body orbit-ui-markdown");
-    const content = renderMarkdown(this.app, body, documentText(record), record.source?.path, this.cardsOwner);
-    this.clampMention(card, body, content, record.id, "Show full document");
-    this.mentionError(card, record);
-    const children = element(card, "div", "orbit-board-doc-children");
-    this.mentionNavigation(card, record);
-    this.discussion(card, record, "task", "", comment);
-    return children;
-  },
-
-  // A pinned block inside a document card: one line, its thread toggle, and a click that opens the source.
-  renderCompactRow(parent, record, snapshot) {
-    const row = element(parent, "div", "orbit-board-compact-row");
-    const [kind, label] = granularity(record);
-    row.dataset.kind = kind;
-    const comment = this.mentionHead(row, record, snapshot, label, kind, plain(record.values.title) || breadcrumb(record).at(-1) || "");
-    this.mentionError(row, record);
-    this.mentionNavigation(row, record);
-    this.discussion(row, record, "task", "", comment);
-  },
-
-  // The head line shared by rows, document cards and compact rows; returns the slot for the comment toggle.
-  mentionHead(row, record, snapshot, label, kind, trail, decorate) {
-    const head = element(row, "div", "orbit-board-mention-head");
-    element(head, "span", "orbit-board-granularity", label).dataset.kind = kind;
-    if (trail) element(head, "span", "orbit-board-breadcrumb").textContent = trail;
-    decorate?.(head);
-    element(head, "span", "orbit-board-spacer");
-    // Quiet actions appear left of the people and the comment toggle, so those never move or hide on hover.
-    const actions = element(head, "div", "orbit-board-row-actions orbit-ui-card-actions");
-    this.mentionButton(actions, record, "panel-right-open", "Open details", "details", () => this.plugin.openTask(record.id));
-    this.mentionButton(actions, record, "list-plus", "Convert to task", "promote", () => this.plugin.promote(record)).disabled = !snapshot.canWrite || conflicted(record);
-    this.mentionButton(actions, record, "link", "Link to task", "link", () => this.plugin.linkMention(record)).disabled = !snapshot.canWrite || conflicted(record);
-    this.mentionButton(actions, record, "vote", "Propose decision", "propose", () => this.plugin.propose(record.id)).disabled = !snapshot.canWrite || conflicted(record);
-    this.renderPeople(head, assigneesOf(record), snapshot, null, { limit: 3, placeholder: false });
-    return element(head, "span", "orbit-board-mention-comment");
-  },
-
-  mentionError(row, record) {
-    const failure = this.mentionErrors?.get(record.id);
-    if (!failure) return;
-    const line = element(row, "p", "orbit-board-row-error");
-    element(line, "span").textContent = failure.text;
-    if (!failure.shown) { line.setAttribute("role", "alert"); failure.shown = true; }
-    iconButton(this.plugin, line, "x", "Dismiss", () => { this.mentionErrors.delete(record.id); this.renderData(); }).dataset.focusKey = `${record.id}-dismiss`;
-  },
-
-  // The row body opens the source at its line; Enter does the same, and Arrow keys move between rows.
-  mentionNavigation(row, record) {
-    row.tabIndex = 0;
-    row.dataset.focusKey = `${record.id}-row`;
-    const open = () => { void this.plugin.run("Open source", () => this.attemptMention(record.id, "Open source", async () => {
-      const api = this.plugin.provider();
-      if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
-      await api.workspace.openSource(record.id);
-    }), null, this); };
-    row.addEventListener("click", (event) => { if (!event.target.closest?.(INTERACTIVE) && !selectionWithin(row)) open(); });
-    row.addEventListener("keydown", (event) => {
-      if (event.target !== row) return;
-      if (/^Enter$/.test(event.key)) { event.preventDefault(); open(); return; }
-      const arrow = /^Arrow(Up|Down)$/.exec(event.key);
-      if (!arrow || event.altKey || event.metaKey || event.ctrlKey) return;
-      event.preventDefault();
-      const rows = [...this.board.querySelectorAll(".orbit-board-mention-row, .orbit-board-compact-row")].filter(node => node.offsetParent !== null);
-      rows[rows.indexOf(row) + (/Up$/.test(event.key) ? -1 : 1)]?.focus();
-    });
-  },
-
-  showDocumentTasks(path) {
-    this.state.filters.query = path;
-    if (this.search) this.search.value = path;
-    this.selectTab("tasks", "");
-  },
-
-  mentionButton(parent, record, icon, label, key, action) {
-    const control = iconButton(this.plugin, parent, icon, label, () => this.attemptMention(record.id, label, action));
-    control.dataset.focusKey = `${record.id}-${key}`;
-    return control;
-  },
-
-  // Row actions report failures on the row itself, never in a corner toast; the row redraws only when its error changed.
-  async attemptMention(id, label, action) {
-    try { await action(); if (this.mentionErrors?.delete(id)) this.refreshSafely(true); }
-    catch (error) { (this.mentionErrors ||= new Map()).set(id, { text: t("{field}: {value}", { field: t(label), value: errorText(error) }) }); this.refreshSafely(true); }
-  },
-
-  // Long blocks clamp to a preview with a soft fade; the toggle appears only once the rendered content overflows
-  // (measured from the rendered height, never from line counts).
-  clampMention(parent, body, content, id, moreLabel = "Show more") {
-    const key = `mention-expanded:${id}`, expanded = Boolean(this.folded.get(key));
-    body.classList.add("orbit-ui-clamp");
-    body.classList.toggle("is-expanded", expanded);
-    const toggle = button(parent, expanded ? "Show less" : moreLabel, () => {
-      const next = !this.folded.get(key); this.folded.set(key, next);
-      body.classList.toggle("is-expanded", next);
-      toggle.textContent = t(next ? "Show less" : moreLabel); toggle.setAttribute("aria-expanded", String(next));
-      if (!next) measure();
-    }, "orbit-ui-more orbit-board-mention-more");
-    toggle.setAttribute("aria-expanded", String(expanded));
-    toggle.dataset.focusKey = `${id}-more`;
-    toggle.hidden = !expanded && !this.longMentions.has(id);
-    body.classList.toggle("is-fit", toggle.hidden && !expanded);
-    const measure = () => {
-      if (body.classList.contains("is-expanded")) return;
-      const long = content.offsetHeight > body.clientHeight + 1;
-      if (long) this.longMentions.add(id); else this.longMentions.delete(id);
-      toggle.hidden = !long; body.classList.toggle("is-fit", !long);
-    };
-    const win = body.ownerDocument.defaultView;
-    if (typeof win?.ResizeObserver === "function") {
-      // Markdown, math and images render asynchronously; observe the content instead of guessing from line counts.
-      const observer = new win.ResizeObserver(() => measure());
-      observer.observe(content);
-      this.cardsOwner.register(() => observer.disconnect());
-    } else win?.requestAnimationFrame?.(measure);
-  },
-};
-
-module.exports = { mentionsPanel, MENTION_KINDS, mentionText, breadcrumb, headingTrail, fileName };
-
-},
-"orbit-board/src/tasks-panel.js": (module, exports) => {
-"use strict";
-
-// Tasks tab: OrbitBoardView methods applied by plugin.js. The board layout shows one lane per status (or member), each
-// scrolling on its own; the list layout is one scroll region with sticky group headers. A card body opens its source
-// (details for Orbit-managed tasks); details, the comment toggle and the ⋯ menu are quiet hover actions. Moving and
-// reordering are drag and drop.
-const { setIcon } = require("obsidian");
-const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
-const { STATUSES } = __orbitUse("orbit-collab-core/core.js");
-const {
-  DRAG_TYPE, OTHER_ASSIGNEES, CORE_STATUSES, element, button, input, titleCase, conflicted, same, copy, taskTitle, richText,
-  renderMarkdown, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, between, isOverdue, dueLabel, hierarchy,
-  subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel, chip, openMenu, selectionWithin, fieldValue, rank, nextRank,
-  MENTION_KINDS, descendantsOf, documentLinks, noteName, relationRefusal,
-} = __orbitUse("orbit-board/src/ui.js");
-const { TaskEditorModal } = __orbitUse("orbit-board/src/task-modals.js");
-const { pickTasks, taskItem, STATUS_TONES, PRIORITY_TONES } = __orbitUse("orbit-collab-core/pickers.js");
-const { warmRecord, linkedDecisions } = __orbitUse("orbit-board/src/decisions-panel.js");
-const { deletedDocument } = __orbitUse("orbit-collab-core/notifications.js");
-
-// Status lanes sit side by side from about 880px of leaf width; the lower bound avoids flipping at the scrollbar edge.
-const WIDE = 880, NARROW = 840, MAX_DEPTH = 3;
-// Clicks on these keep their own behavior and never open the source.
-const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
-
-// A drop on the middle of a card (this share of its height, centred) makes the dragged task its subtask; nearer the
-// edges it reorders.
-const INTO = 0.5;
-// Inline todo lines take their parent from their list indentation in the note; a task patch cannot set it.
-const inlineTask = task => Boolean(task?.source && !task.source.managed && !task.source.documentTask);
-
-// Group membership as rendered: a member group lists every task that names the member; other groups compare one field.
-function inGroup(task, field, key) {
-  return field === "assignee" && assigneesOf(task).length ? assigneesOf(task).includes(key) : (task.values[field] || "") === key;
-}
-// The patch that moves a card into the group `to`. Between member lanes only the two lanes' members change: the card
-// leaves the lane it came from (`from`; null when unknown) and joins `to`, and everyone else stays assigned. Unassigned
-// removes only `from`. A journal task holds one assignee.
-function groupPatch(task, field, from, to) {
-  if (field !== "assignee") return { [field]: to };
-  if (!task.source) return { assignee: to };
-  return { assignees: [...new Set([...assigneesOf(task).filter(login => from === null || login !== from), ...(to ? [to] : [])])] };
-}
-// The parent a card is drawn under in its group ("" at the top level): only a parent in the same group nests it.
-function drawnParent(record, ids) {
-  const parentId = record.values.parentId;
-  return parentId && parentId !== record.id && ids.has(parentId) ? parentId : "";
-}
-
-const tasksPanel = {
-  groupEntries(snapshot, includeOther = false) {
-    // Backlog and canceled are lanes only when shown (View options) or filtered for explicitly.
-    if (this.state.groupBy === "status") {
-      return [...STATUSES].filter(id => CORE_STATUSES.includes(id) || this.showSecondary || this.state.filters.status === id).map((id) => [id, titleCase(id)]);
-    }
-    const members = memberEntries(snapshot);
-    const entries = [["", "Unassigned"], ...members];
-    const known = new Set(members.map(([id]) => id));
-    if (includeOther && snapshot.tasks.some(task => hasOnlyUnregisteredAssignees(task, known))) {
-      entries.push([OTHER_ASSIGNEES, "Other assignments"]);
-    }
-    return entries;
-  },
-
-  // Lanes on wide leaves, one list on narrow ones, until View options picks a layout (kept per device).
-  syncTaskLayout() {
-    const layout = this.taskLayout ||= { auto: true, applied: this.layout, wide: false };
-    if (this.layout !== layout.applied) layout.auto = false;
-    const width = this.contentEl?.clientWidth || 0;
-    if (layout.auto && width) {
-      layout.wide = width >= (layout.wide ? NARROW : WIDE);
-      this.layout = layout.wide ? "board" : "list";
-    }
-    layout.applied = this.layout;
-    const Observer = this.contentEl?.ownerDocument?.defaultView?.ResizeObserver;
-    if (this.taskResize || typeof Observer !== "function") return;
-    let frame = 0;
-    this.taskResize = new Observer(() => {
-      const view = this.contentEl.ownerDocument.defaultView;
-      if (frame || !this.taskLayout.auto || this.mode !== "tasks") return;
-      frame = view.requestAnimationFrame(() => {
-        frame = 0;
-        const size = this.contentEl.clientWidth;
-        if (size && (size >= (this.taskLayout.wide ? NARROW : WIDE)) !== this.taskLayout.wide && this.mode === "tasks" && !this.plugin.dragged) {
-          if (typeof this.refreshSafely === "function") this.refreshSafely(true); else this.renderData();
-        }
-      });
-    });
-    this.taskResize.observe(this.contentEl);
-    this.register(() => { this.taskResize?.disconnect(); this.taskResize = null; });
-  },
-
-  renderTasks(tasks, snapshot) {
-    this.syncTaskLayout();
-    if (this.layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
-    const lanes = this.layout === "board", field = this.state.groupBy, byStatus = field === "status";
-    this.board.classList.toggle("is-lanes", lanes); this.board.classList.toggle("is-scroll", !lanes); this.board.classList.toggle("is-list", !lanes);
-    if (!lanes && !tasks.length) { element(this.board, "p", "orbit-ui-empty orbit-board-empty", "No tasks match these filters. Clear the search or choose All."); return; }
-    const members = new Set(memberEntries(snapshot).map(([id]) => id)), all = new Map(snapshot.tasks.map(record => [record.id, record])), empty = [];
-    for (const [key, label] of this.groupEntries(snapshot, true)) {
-      const other = key === OTHER_ASSIGNEES;
-      const groupTasks = tasks.filter(task => other ? hasOnlyUnregisteredAssignees(task, members) : inGroup(task, field, key));
-      // Member aliases are user content and are never passed through the catalog.
-      const name = byStatus || !key || other ? t(label) : label;
-      // The list shows only groups with tasks; empty ones collapse into one muted line that still accepts drops.
-      if (!lanes && !groupTasks.length) { if (!other) empty.push([key, name]); continue; }
-      if (lanes && other && !groupTasks.length) continue;
-      const { container, body } = lanes ? this.renderLane(key, name, groupTasks.length, other, snapshot) : this.renderGroup(key, name, groupTasks.length, other, snapshot);
-      // Children render under a parent in the same group; a folded parent hides its subtree. Siblings (one drawn parent)
-      // are what Alt+Arrow reorders among.
-      const ids = new Set(groupTasks.map(record => record.id)), childCount = new Map(), siblings = new Map();
-      for (const record of groupTasks) {
-        const parentId = drawnParent(record, ids);
-        if (parentId) childCount.set(parentId, (childCount.get(parentId) || 0) + 1);
-        if (!siblings.has(parentId)) siblings.set(parentId, []);
-        siblings.get(parentId).push(record);
-      }
-      const rows = [];
-      let hiddenBelow = Infinity;
-      for (const { record, depth } of hierarchy(groupTasks)) {
-        if (depth > hiddenBelow) continue;
-        hiddenBelow = Infinity;
-        rows.push({ record, depth });
-        if (childCount.get(record.id) && this.folded.get(`children:${record.id}`)) hiddenBelow = depth;
-      }
-      // Cards draw a page at a time; a drop below the last drawn card lands before the first card not drawn yet.
-      const pager = this.pageRows(body, `tasks:${field}:${key}`, rows, ({ record, depth }) => {
-        const parentId = record.values.parentId;
-        const parentTask = depth === 0 && parentId && parentId !== record.id ? all.get(parentId) || null : null;
-        this.renderCard(body, record, siblings.get(drawnParent(record, ids)) || [], key, snapshot, depth, { children: childCount.get(record.id) || 0, parentTask });
-      }, row => row.record.id);
-      body.nextHidden = () => pager.next()?.record.id || null;
-      if (!groupTasks.length) element(body, "div", "orbit-board-drop-zone", "Drop here");
-      this.acceptDrops(container, body, key, other, snapshot);
-    }
-    if (empty.length) {
-      // One muted line naming the empty groups; each name is also a drop target for its group.
-      const line = element(this.board, "p", "orbit-board-empty-groups");
-      element(line, "span", "orbit-board-empty-groups-label").textContent = t("No tasks: {groups}").split("{groups}")[0];
-      empty.forEach(([key, name], index) => {
-        const target = element(line, "span", "orbit-board-empty-group");
-        target.textContent = `${name}${index < empty.length - 1 ? (language() === "en" ? ", " : "、") : ""}`;
-        target.dataset.group = key;
-        this.acceptDrops(target, null, key, false, snapshot);
-      });
-    }
-  },
-
-  renderLane(key, name, count, other, snapshot) {
-    const lane = element(this.board, "section", "orbit-board-lane");
-    lane.dataset.group = key;
-    // Named by its heading: Obsidian shows aria-label as a hover tooltip, which a whole lane must not have.
-    const title = this.groupHeader(element(lane, "header", "orbit-board-lane-header"), key, name, count, other, snapshot);
-    title.id = `${this.uid}-lane-${this.board.children.length}`; lane.setAttribute("aria-labelledby", title.id);
-    const body = element(lane, "div", "orbit-board-lane-body"); body.setAttribute("role", "list");
-    return { container: lane, body };
-  },
-
-  renderGroup(key, name, count, other, snapshot) {
-    const fold = `${this.state.groupBy}:${key}`;
-    const group = element(this.board, "details", "orbit-board-group");
-    group.dataset.group = key; group.open = !this.folded.get(fold);
-    group.addEventListener("toggle", () => this.folded.set(fold, !group.open));
-    const header = element(group, "summary", "orbit-board-group-header orbit-board-sticky");
-    header.dataset.focusKey = `group:${fold}`;
-    this.groupHeader(header, key, name, count, other, snapshot);
-    const body = element(group, "div", "orbit-board-group-body"); body.setAttribute("role", "list");
-    return { container: group, body };
-  },
-
-  // Status dot (or the member's avatar), name, count and a quiet "+" that creates a task in this group.
-  groupHeader(header, key, name, count, other, snapshot) {
-    const byStatus = this.state.groupBy === "status";
-    const avatar = !byStatus && key && !other ? this.plugin.provider()?.renderPerson?.(header, key) : null;
-    if (!avatar) element(header, "span", "orbit-board-status-dot").dataset.status = byStatus ? key : "assignee";
-    const title = element(header, "h3", "orbit-board-group-title");
-    title.textContent = name;
-    element(header, "span", "orbit-ui-count", count);
-    element(header, "span", "orbit-board-spacer");
-    const label = t("Add task to {label}", { label: name });
-    const add = button(header, "", event => { event.preventDefault(); this.openEditor(null, { [this.state.groupBy]: key }); }, "orbit-ui-icon-btn mod-small orbit-board-add");
-    setIcon(add, "plus"); add.title = label; add.setAttribute("aria-label", label);
-    add.dataset.focusKey = `add:${this.state.groupBy}:${key}`;
-    add.disabled = !snapshot.canWrite || other;
-    add.hidden = other;
-    return title;
-  },
-
-  renderCard(parent, task, siblings, groupKey, snapshot, depth = 0, { children = 0, parentTask = null } = {}) {
-    const value = task.values, level = Math.min(depth, MAX_DEPTH), writable = snapshot.canWrite && canEdit(task, snapshot.actor);
-    const card = element(parent, "article", "orbit-board-card orbit-ui-card");
-    card.dataset.taskId = task.id;
-    card.dataset.priority = value.priority || "none";
-    card.dataset.status = value.status || "";
-    card.dataset.depth = String(level);
-    card.style.setProperty("--orbit-depth", level);
-    card.tabIndex = 0;
-    card.dataset.focusKey = `${task.id}-card`;
-    card.setAttribute("role", "listitem");
-    card.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
-    card.classList.toggle("is-archived", Boolean(value.archived));
-    card.draggable = writable;
-    card.addEventListener("dragstart", (event) => {
-      if (!writable || !event.dataTransfer || event.target.closest?.("button, input, select, textarea, a, .orbit-discussion")) { event.preventDefault(); return; }
-      this.plugin.dragged = task.id;
-      this.plugin.dragHeads = [...task.heads];
-      this.plugin.dragLane = groupKey;
-      event.dataTransfer.setData(DRAG_TYPE, task.id);
-      event.dataTransfer.effectAllowed = "move";
-      card.classList.add("is-dragging");
-    });
-    card.addEventListener("dragend", () => {
-      this.plugin.dragged = null;
-      this.plugin.dragHeads = null;
-      this.plugin.dragLane = null;
-      card.classList.remove("is-dragging");
-      this.dropLine?.remove();
-      this.clearDropInto();
-      for (const target of this.board.querySelectorAll(".is-drop-target")) target.classList.remove("is-drop-target");
-      this.plugin.notify();
-    });
-    // Enter opens like a click; Arrow keys move between cards; Alt+Arrow reorders in Manual order.
-    card.addEventListener("keydown", (event) => this.cardKey(event, card, task, siblings, groupKey, writable));
-    card.addEventListener("click", (event) => {
-      if (event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return;
-      void this.runTask("Open source", () => this.openCard(task));
-    });
-    card.addEventListener("contextmenu", (event) => { event.preventDefault(); openMenu(this.plugin, this.taskMenu(task, snapshot), event, card, this); });
-    if (!MENTION_KINDS.includes(task.nativeKind)) {
-      const check = input(card, "checkbox", value.status === "done"); check.className = "orbit-board-check"; check.setAttribute("aria-label", t("Toggle {title}", { title: taskTitle(task) })); check.disabled = !writable;
-      check.dataset.focusKey = `${task.id}-toggle`;
-      check.addEventListener("change", () => {
-        if (check.ownerDocument.activeElement === check) this.pendingFocusKey = check.dataset.focusKey;
-        void this.runTask("Toggle task", async () => {
-          const api = await this.plugin.readyProvider(true);
-          if (!canEdit(api.get("task", task.id), api.getActor())) throw new Error("You do not have permission to edit this item.");
-          if (task.source) await api.workspace.toggleTask(task.id, task.heads);
-          else await api.mutate("task", task.id, { status: check.checked ? "done" : "todo" }, { expectedHeads: task.heads });
-        }, check);
-      });
-    }
-    const main = element(card, "div", "orbit-board-card-main");
-    if (parentTask) {
-      const crumb = button(main, "", () => { void this.runTask("Open source", () => this.openCard(parentTask)); }, "orbit-board-card-parent");
-      crumb.textContent = `↳ ${taskTitle(parentTask)}`;
-      crumb.title = t("Open parent task");
-      crumb.dataset.focusKey = `${task.id}-parent`;
-    }
-    const title = element(main, "div", "orbit-board-row-title");
-    renderMarkdown(this.app, title, richText(task), task.source?.path || value.note, this.cardsOwner);
-    // One meta line: people, status (member grouping), priority, due date, subtasks, then the comment toggle with its count.
-    const meta = element(main, "div", "orbit-board-card-meta");
-    const people = this.renderPeople(meta, assigneesOf(task), snapshot, writable ? () => pickAssignees(this.plugin, task, action => this.runTask("Assign members", action)) : null, { limit: 3, placeholder: writable });
-    // Archived is a status: it shows on every archived card, in status lanes too.
-    if (value.archived) {
-      const status = element(meta, "span", "orbit-ui-chip orbit-board-card-status"); status.dataset.tone = "gray";
-      element(status, "span", "orbit-board-status-dot").dataset.status = "archived";
-      element(status, "span", "", "Archived");
-    } else if (this.state.groupBy !== "status") {
-      const status = element(meta, "span", "orbit-ui-chip orbit-board-card-status"); status.dataset.tone = STATUS_TONES[value.status] || "gray";
-      element(status, "span", "orbit-board-status-dot").dataset.status = value.status;
-      element(status, "span", "", titleCase(value.status));
-    }
-    if (value.priority && value.priority !== "none") {
-      const priority = chip(meta, titleCase(value.priority), PRIORITY_TONES[value.priority] || "gray", { className: "orbit-board-priority" });
-      priority.title = t("Priority: {priority}", { priority: t(titleCase(value.priority)) });
-    }
-    if (value.due) {
-      const due = chip(meta, "", isOverdue(value) ? "red" : "gray", { raw: true, className: "orbit-board-due" });
-      setIcon(element(due, "span", "orbit-board-glyph"), "calendar");
-      element(due, "span", "").textContent = dueLabel(value.due);
-      due.title = t("Due {date}", { date: value.due });
-      due.classList.toggle("is-overdue", isOverdue(value));
-    }
-    // Up to two linked documents; each opens its note without opening the card, the rest fold into "+N".
-    const documents = documentLinks(task);
-    // A linked page that was deleted (Identity's document lifecycle) stays as a struck-through, muted chip with nothing to
-    // open, instead of a broken link; the task itself stays where it is.
-    for (const path of documents.slice(0, 2)) {
-      const gone = deletedDocument(this.app || this.plugin.app, path);
-      if (gone) {
-        const doc = element(meta, "span", "orbit-ui-chip orbit-board-doc-chip-card is-deleted");
-        setIcon(element(doc, "span", "orbit-board-glyph"), "file-x");
-        element(doc, "del", "orbit-board-doc-name").textContent = noteName(path);
-        element(doc, "span", "orbit-board-doc-deleted", "Deleted");
-        doc.title = t("{path} was deleted", { path: path.replace(/\.md$/i, "") });
-        continue;
-      }
-      const doc = button(meta, "", () => { void this.runTask("Open linked note", () => this.plugin.openNote(path), doc); }, "orbit-ui-chip orbit-board-doc-chip-card");
-      setIcon(element(doc, "span", "orbit-board-glyph"), "file-text");
-      element(doc, "span", "orbit-board-doc-name").textContent = noteName(path);
-      doc.title = path.replace(/\.md$/i, ""); doc.dataset.focusKey = `${task.id}-doc-${path}`;
-    }
-    if (documents.length > 2) {
-      const more = element(meta, "span", "orbit-ui-chip orbit-board-doc-more", `+${documents.length - 2}`);
-      more.title = documents.slice(2).map(noteName).join(language() === "en" ? ", " : "、");
-    }
-    const progress = subtaskProgress(task, snapshot.tasks), count = progress.total ? `${progress.done}/${progress.total}` : "";
-    if (children) {
-      const folded = Boolean(this.folded.get(`children:${task.id}`));
-      const toggle = button(meta, "", () => { this.folded.set(`children:${task.id}`, !folded); this.renderData(); }, "orbit-board-subtasks");
-      setIcon(element(toggle, "span", "orbit-board-glyph"), folded ? "chevron-right" : "chevron-down");
-      if (count) element(toggle, "span", "", count);
-      const text = t(folded ? "Show {count} subtasks" : "Hide {count} subtasks", { count: children });
-      toggle.title = text; toggle.setAttribute("aria-label", text); toggle.setAttribute("aria-expanded", String(!folded));
-      toggle.dataset.focusKey = `${task.id}-subtasks`;
-    } else if (count) {
-      iconLabel(meta, "orbit-board-subtasks", "list-checks", count, false).title = t("{done} of {total} subtasks done", progress);
-    }
-    const comment = element(meta, "span", "orbit-board-card-comment");
-    // Hover and focus actions; the comment toggle stays in the meta line so its count is visible at rest.
-    const actions = element(card, "div", "orbit-board-card-actions orbit-ui-card-actions");
-    this.discussion(card, task, "task", groupKey, comment);
-    // An unassigned card with nothing else to show reserves no meta line: its "+" and comment toggle join the actions.
-    const toggle = comment.children[0], quiet = !toggle || (toggle.getAttribute?.("aria-expanded") !== "true"
-      && !toggle.classList?.contains("has-draft") && toggle.querySelector?.(".orbit-discussion-count")?.hidden !== false);
-    if (!toggle) comment.remove();
-    if (!assigneesOf(task).length && meta.children.length === (toggle ? 2 : 1) && quiet) { actions.appendChild(people); if (toggle) actions.appendChild(comment); meta.remove(); }
-    this.taskButton(actions, task, "panel-right-open", "Open details", "details", () => this.plugin.openTask(task.id));
-    const more = button(actions, "", (event) => openMenu(this.plugin, this.taskMenu(task, snapshot), event, more, this), "orbit-ui-icon-btn mod-small orbit-board-card-more");
-    setIcon(more, "more-horizontal"); more.title = t("More actions"); more.setAttribute("aria-label", more.title); more.setAttribute("aria-haspopup", "menu");
-    more.dataset.focusKey = `${task.id}-more`;
-  },
-
-  // The card's ⋯ menu (also its context menu). Entries stay listed when disabled, so permissions are visible.
-  taskMenu(task, snapshot) {
-    const value = task.values, writable = snapshot.canWrite && canEdit(task, snapshot.actor);
-    // Every decision linked to the task (its own, and those that link it): one entry, or one per decision by name.
-    const linked = linkedDecisions(snapshot, task);
-    const decisions = linked.length === 1 ? [{ title: "View linked decision", icon: "vote", action: () => this.openLinkedDecision(linked[0].id) }]
-      : linked.map(entry => ({ title: "View linked decision", label: t("Decision: {title}", { title: fieldValue("decisionId", entry.id, snapshot) }), icon: "vote", action: () => this.openLinkedDecision(entry.id) }));
-    return [
-      { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openTask(task.id) },
-      taskLocation(task) && { title: "Open source", icon: "file-text", action: () => openTaskLocation(this.plugin, task) },
-      "separator",
-      { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
-      { title: "Add subtask", icon: "list-plus", disabled: !writable, action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }) },
-      // The keyboard way to what dropping a card on another card (or on a group's free space) does.
-      !MENTION_KINDS.includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
-      value.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || inlineTask(task), action: () => this.unnestTask(task.id, task.heads) },
-      ...decisions,
-      !value.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
-      { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
-      // Inline todos live in their source line, which has no archive flag.
-      (!task.source || task.source.managed) && "separator",
-      (!task.source || task.source.managed) && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive",
-        disabled: !writable, action: () => this.archiveTask(task, !value.archived) },
-    ].filter(Boolean);
-  },
-
-  // A packed (settled) linked decision loads before its dialog opens, so the dialog shows it at once; a pack that
-  // cannot be read is reported in the status line under "View linked decision".
-  async openLinkedDecision(id) {
-    await warmRecord(this.plugin, "decision", id);
-    return this.plugin.openDecision(id);
-  },
-
-  async copyTaskLink(task) {
-    const clipboard = this.contentEl?.ownerDocument?.defaultView?.navigator?.clipboard;
-    if (!clipboard) throw new Error("Copying is unavailable here.");
-    await clipboard.writeText(this.plugin.taskLink(task.id));
-    this.showStatus?.(t("Link copied"), "success");
-  },
-
-  async archiveTask(task, archived) {
-    const api = await this.plugin.readyProvider(true), current = api.get("task", task.id);
-    if (!current || conflicted(current)) throw new Error("This task is no longer available.");
-    if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
-    await api.mutate("task", task.id, { archived }, { expectedHeads: task.heads });
-  },
-
-  // A card opens its source document at the task line. Member task files and task notes are Orbit's data format, not
-  // reading material, so those cards open details instead ("Open source" stays in details and the ⋯ menu); a journal
-  // task without a source or note opens its details too.
-  openCard(task) {
-    return taskLocation(task) && !task.source?.managed ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
-  },
-
-  cardKey(event, card, task, siblings, groupKey, writable) {
-    if (event.target !== card) return;
-    if (/^Enter$/.test(event.key)) { event.preventDefault(); void this.runTask("Open source", () => this.openCard(task)); return; }
-    const arrow = /^Arrow(Up|Down)$/.exec(event.key);
-    if (!arrow) return;
-    event.preventDefault();
-    const step = /Up$/.test(event.key) ? -1 : 1;
-    if (!event.altKey) {
-      const cards = [...card.parentNode.children].filter(node => node.classList?.contains("orbit-board-card"));
-      cards[cards.indexOf(card) + step]?.focus();
-      return;
-    }
-    const blocked = !writable ? "You do not have permission to edit this item." : groupKey === OTHER_ASSIGNEES ? "Other assignments is a display group, not a member. Choose a member or Unassigned."
-      : task.source && !task.source.managed ? "Inline tasks follow their source order." : "";
-    if (blocked) { this.showStatus?.(t("{field}: {value}", { field: t("Move task"), value: t(blocked) })); return; }
-    if (this.sortFor("tasks") !== "rank") { this.useManualOrder("Switched to Manual order. Press again to move.", true); return; }
-    const index = siblings.indexOf(task);
-    if (index + step < 0 || index + step >= siblings.length) return;
-    this.pendingFocusKey = card.dataset.focusKey;
-    void this.runTask("Move task", () => this.move(task.id, groupKey, step < 0 ? siblings[index - 1]?.id || null : siblings[index + 2]?.id || null, task.heads, true));
-  },
-
-  // Reordering needs Manual order; switching is kept per device and announced inline.
-  useManualOrder(message, render = false) {
-    this.state.sortBy = "rank";
-    this.savePrefs?.();
-    this.showStatus?.(t(message), "info");
-    if (render) this.renderData();
-  },
-
-  // The card that a drop would make the dragged task's parent: shown with the kit's accent outline and a short hint.
-  markDropInto(card) {
-    if (this.dropInto === card) return;
-    this.clearDropInto();
-    if (!card) return;
-    this.dropInto = card; card.classList.add("is-drop-into"); card.dataset.dropHint = t("Make subtask");
-  },
-  clearDropInto() {
-    if (this.dropInto) { this.dropInto.classList.remove("is-drop-into"); delete this.dropInto.dataset.dropHint; }
-    this.dropInto = null;
-  },
-
-  // Lanes and groups accept dragged cards; a line shows where the card lands among the visible cards. On the middle of
-  // a card the drop makes the task its subtask instead; below the last card (the group's free space) a subtask becomes
-  // a top-level task again.
-  acceptDrops(container, body, key, other, snapshot) {
-    if (other) return;
-    const cardsOf = () => body ? [...body.children].filter(node => node.classList?.contains("orbit-board-card") && node.dataset.taskId !== this.plugin.dragged) : [];
-    const slot = (event) => {
-      const cards = cardsOf(), index = cards.findIndex(card => { const box = card.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
-      const into = cards.find(card => {
-        const box = card.getBoundingClientRect(), edge = box.height * (1 - INTO) / 2;
-        return event.clientX >= box.left && event.clientX <= box.right && event.clientY > box.top + edge && event.clientY < box.bottom - edge;
-      }) || null;
-      const last = cards.at(-1)?.getBoundingClientRect(), free = !body || !cards.length || (Boolean(last) && event.clientY > last.bottom);
-      return { cards, index: index < 0 ? cards.length : index, into, free };
-    };
-    container.addEventListener("dragover", (event) => {
-      if (!this.plugin.dragged || !snapshot.canWrite) return;
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-      container.classList.add("is-drop-target");
-      if (!body || !body.offsetParent) return;
-      const { cards, index, into } = slot(event), doc = body.ownerDocument;
-      this.markDropInto(into);
-      if (into) { this.dropLine?.remove(); return; }
-      const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });
-      if (line.parentNode !== body) body.appendChild(line);
-      const gap = parseFloat(doc.defaultView?.getComputedStyle?.(body).rowGap) || 0, below = cards[index], above = cards[index - 1];
-      // Kept inside the scroll box: above the first card the line would otherwise be clipped.
-      line.style.top = `${Math.max(2, below ? below.offsetTop - gap / 2 - 1 : above ? above.offsetTop + above.offsetHeight + gap / 2 - 1 : 6)}px`;
-    });
-    container.addEventListener("dragleave", (event) => {
-      if (container.contains(event.relatedTarget)) return;
-      container.classList.remove("is-drop-target");
-      if (body && this.dropInto && body.contains(this.dropInto)) this.clearDropInto();
-      if (body && this.dropLine?.parentNode === body) this.dropLine.remove();
-    });
-    container.addEventListener("drop", (event) => {
-      event.preventDefault();
-      container.classList.remove("is-drop-target");
-      this.dropLine?.remove();
-      this.clearDropInto();
-      const id = this.plugin.dragged, expectedHeads = this.plugin.dragHeads, from = this.plugin.dragLane ?? null;
-      this.plugin.dragged = null;
-      this.plugin.dragHeads = null;
-      this.plugin.dragLane = null;
-      if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
-      const { cards, index, into, free } = slot(event);
-      if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads, key, from)); return; }
-      void this.runTask("Move task", () => this.dropTask(id, key, cards[index]?.dataset.taskId || body?.nextHidden?.() || null, expectedHeads, free, from));
-    });
-  },
-
-  // Within its own group a drop reorders (switching to Manual order first); into another group it changes the field.
-  // `free`: the drop landed in the group's free space, where a subtask becomes a top-level task again.
-  dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null) {
-    const task = this.plugin.snapshot().tasks.find(record => record.id === id);
-    const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
-    if (task && inGroup(task, this.state.groupBy, groupKey)) {
-      if (unparent) return this.move(id, groupKey, null, expectedHeads, true, { parentId: "" });
-      if (task.source && !task.source.managed) throw new Error("Inline tasks follow their source order.");
-      if (this.sortFor("tasks") !== "rank") this.useManualOrder("Switched to Manual order so cards can be dragged into place.");
-      return this.move(id, groupKey, beforeId, expectedHeads, true);
-    }
-    return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {}, from);
-  },
-
-  // A drop on another card: the dragged task becomes its subtask, last among its subtasks (where ranks apply), and
-  // follows its parent into the parent's lane (the maintainer's choice, 2026-10-29): the field the view groups by takes
-  // the lane's value, as a move between lanes does. `laneKey` is the lane the card was dropped in; from the menu it is
-  // the parent's own value. An empty assignee lane and the Other assignments group never change the assignees. Never
-  // onto itself or one of its own subtasks, never onto a mention, and never for an inline todo line (its parent is its
-  // list indentation).
-  async nestTask(id, parentId, expectedHeads, laneKey = null, from = null) {
-    const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
-    if (!snapshot.canWrite) throw new Error(snapshot.reason);
-    const task = api.get("task", id), parent = api.get("task", parentId);
-    if (!task || conflicted(task)) throw new Error("The task is missing or has unresolved conflicts. Refresh and resolve it before moving.");
-    if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
-    if (!expectedHeads || !same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
-    if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
-    if (!parent || conflicted(parent) || MENTION_KINDS.includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
-    if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
-    const field = this.state.groupBy, lane = laneKey ?? (field === "assignee" ? assigneesOf(parent)[0] || "" : parent.values[field] || "");
-    const follow = Boolean(field) && !inGroup(task, field, lane) && (field === "status" ? STATUSES.includes(lane) : field !== "assignee" || (Boolean(lane) && lane !== OTHER_ASSIGNEES));
-    if (task.values.parentId === parentId && !follow) return;
-    const patch = { parentId, ...(follow ? groupPatch(task, field, from, lane) : {}) };
-    if (!task.source || task.source.managed) {
-      const siblings = snapshot.tasks.filter(record => record.id !== id && record.values.parentId === parentId && !conflicted(record));
-      if (siblings.length && Math.max(...siblings.map(rank)) >= rank(task)) patch.rank = nextRank(siblings);
-    }
-    await api.mutate("task", id, patch, { expectedHeads });
-    this.plugin.notify();
-  },
-
-  // Icon control whose failures appear in this view's status line under the action's own label.
-  taskButton(parent, task, icon, label, key, action) {
-    const control = button(parent, "", () => { void this.runTask(label, action, control); }, "orbit-ui-icon-btn mod-small");
-    setIcon(control, icon); control.title = t(label); control.setAttribute("aria-label", t(label));
-    control.dataset.focusKey = `${task.id}-${key}`;
-    return control;
-  },
-
-  // Errors of explicit card actions go to the view's inline status line, never to a corner toast.
-  runTask(label, action, control) {
-    return this.plugin.run(label, action, control, this);
-  },
-
-  openEditor(record, defaults = {}) {
-    new TaskEditorModal(this.plugin, record, defaults, { manualRank: this.state.sortBy === "rank" }).open();
-  },
-
-  chooseParent(task) {
-    const snapshot = this.plugin.snapshot();
-    const tasks = snapshot.tasks.filter(record => !MENTION_KINDS.includes(record.nativeKind) && !conflicted(record));
-    pickTasks(this.app, { tasks, exclude: [task.id], selected: task.values.parentId ? [task.values.parentId] : [], title: t("Make subtask of…"),
-      describe: record => { const reason = relationRefusal(snapshot, "parent", record.id, task.id); return reason ? { ...taskItem(record), disabled: true, hint: reason } : taskItem(record); },
-      onApply: id => { if (id) void this.runTask("Make subtask", () => this.nestTask(task.id, id, task.heads)); } });
-  },
-
-  async unnestTask(id, expectedHeads) {
-    const api = await this.plugin.readyProvider(true), task = api.get("task", id);
-    if (!task || conflicted(task)) throw new Error("The task is missing or has unresolved conflicts. Refresh and resolve it before moving.");
-    if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
-    if (!same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
-    if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
-    if (task.values.parentId) await api.mutate("task", id, { parentId: "" }, { expectedHeads });
-    this.plugin.notify();
-  },
-
-  // `extra`: fields the drop also changes (parentId "" when a subtask lands in a group's free space). `from`: the member
-  // lane the card was dragged from. The new rank sits between the task's drawn siblings around the drop position (the
-  // tasks drawn under the same parent), so a drop between nested cards never ranks it among unrelated tasks.
-  async move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}, from = null) {
-    if (groupKey === OTHER_ASSIGNEES) throw new Error("Other assignments is a display group, not a member. Choose a member or Unassigned.");
-    const state = copy(this.state);
-    const api = await this.plugin.readyProvider(true);
-    if (!same(state, this.state)) throw new Error("The board filters, grouping or sort changed during the move. Retry in the current view.");
-    const task = api.get("task", id);
-    if (!task || conflicted(task)) throw new Error("The task is missing or has unresolved conflicts. Refresh and resolve it before moving.");
-    if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
-    if (!expectedHeads || !same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
-    const snapshot = this.plugin.snapshot();
-    if (!snapshot.canWrite) throw new Error(snapshot.reason);
-    const field = this.state.groupBy;
-    if (field === "status" && !STATUSES.includes(groupKey)) throw new Error("Unknown status column.");
-    if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
-    const patch = { ...(rankOnly || inGroup(task, field, groupKey) ? {} : groupPatch(task, field, from, groupKey)), ...(task.values.parentId ? extra : {}) };
-    if (this.state.sortBy === "rank" && (!task.source || task.source.managed)) {
-      const group = this.visibleTasks(snapshot).filter(record => inGroup(record, field, groupKey));
-      const ids = new Set(group.map(record => record.id));
-      const order = hierarchy(group).map(item => item.record).filter(record => record.id !== id);
-      const index = beforeId ? order.findIndex(record => record.id === beforeId) : order.length;
-      if (index < 0) throw new Error("The target position changed or is filtered out. Retry the move.");
-      const level = patch.parentId === "" ? "" : drawnParent(task, ids);
-      const before = order.slice(0, index).filter(record => drawnParent(record, ids) === level).at(-1);
-      const after = order.slice(index).find(record => drawnParent(record, ids) === level);
-      const value = between(before, after);
-      if (value !== task.values.rank) patch.rank = value;
-    }
-    if (Object.keys(patch).length) await api.mutate("task", id, patch, { expectedHeads });
-    this.plugin.notify();
-  },
-};
-
-module.exports = { tasksPanel };
-
-},
 "orbit-board/src/task-modals.js": (module, exports) => {
 "use strict";
 
 // Task editor and detail dialogs on the kit skeleton: a compact create/edit form (also the "Convert to task" dialog for
 // mentions and requests) and a Linear-style two-column details view.
-const { Component, Notice, setIcon } = require("obsidian");
+const { Component, Notice } = require("obsidian");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { canEdit, PERMISSIONS } = __orbitUse("orbit-collab-core/permissions.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const { dateField } = __orbitUse("orbit-collab-core/date-picker.js");
@@ -15606,14 +13817,14 @@ const {
 } = __orbitUse("orbit-collab-core/pickers.js");
 const { STATUSES, newId, safeNotePath } = __orbitUse("orbit-collab-core/core.js");
 const {
-  VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, button, input, select, titleCase, conflicted, same, copy,
+  VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, input, select, titleCase, conflicted, same, copy,
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank,
   changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
-  pickAssignees, commentsApi, commentsPlaceholder, localDay, options, collator, followTasks,
+  pickAssignees, commentsApi, commentsPlaceholder, localDay, options, collator, followTasks, chip,
   sortableList, compareTasks, between, rank, adminState, MENTION_KINDS, documentLinks, noteName, relatedTasks,
   holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf,
 } = __orbitUse("orbit-board/src/ui.js");
-const { BoardModal, kitButton, kitField, chip } = __orbitUse("orbit-board/src/modals.js");
+const { BoardModal, kitButton, kitField } = __orbitUse("orbit-board/src/modals.js");
 const { breadcrumb, fileName } = __orbitUse("orbit-board/src/mentions-panel.js");
 const { deletedDocument } = __orbitUse("orbit-collab-core/notifications.js");
 const { coldRecord, retryCold, linkedDecisions, decisionState } = __orbitUse("orbit-board/src/decisions-panel.js");
@@ -15655,8 +13866,9 @@ function usedProjects(plugin, snapshot) {
   return [...new Set([...snapshot.tasks.filter(task => !conflicted(task)).map(task => task.values.project), ...folders].filter(Boolean))].sort(collator().compare);
 }
 // A field whose control is not one form element (chips, pickers): a muted label above it, named for assistive technology.
-function kitBlock(parent, label, build, { wide = false, className = "" } = {}) {
+function kitBlock(parent, label, build, { wide = false, className = "", field = "" } = {}) {
   const wrap = element(parent, "div", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
+  if (field) wrap.dataset.field = field;
   const name = element(wrap, "span", "orbit-ui-field-label", label);
   name.id = `orbit-board-field-${++panelSerial}`;
   wrap.setAttribute("role", "group"); wrap.setAttribute("aria-labelledby", name.id);
@@ -15681,12 +13893,22 @@ function taskListRow(record, id, open) {
     unavailable: !record, onOpen: open, hint: open ? t("Open details") : "" };
 }
 
+// A related document as a list row: file icon, name, its folder as the meta line; the name opens it. A deleted page
+// (Identity's document lifecycle) keeps its row, muted with a Deleted chip and nothing to open, so the link is not broken.
+function documentRow(path, open, gone = null) {
+  const folder = String(path).split("/").slice(0, -1).join("/");
+  if (gone) return { id: path, icon: "file-x", title: noteName(path), meta: folder ? friendly(folder) : "", chip: { text: t("Deleted"), tone: "gray" }, unavailable: true,
+    hint: t("{path} was deleted", { path: friendly(String(path).replace(/\.md$/i, "")) }) };
+  return { id: path, icon: "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
+}
+
 // Long Markdown clamps with a soft fade; the toggle appears only when the rendered height overflows. `state.expanded`
 // keeps the reader's choice across re-renders.
 function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
   const clamp = element(parent, "div", `orbit-ui-markdown orbit-ui-clamp ${className}`);
   const body = renderMarkdown(app, clamp, text, sourcePath, owner);
-  const more = button(parent, "Show more", null, "orbit-ui-more");
+  const more = kit.el(parent, "button", "orbit-ui-more", t("Show more"));
+  more.type = "button";
   more.hidden = true;
   // Compare with the clamp height itself: nested Markdown margins overflow a few pixels even in short text.
   const measure = () => {
@@ -15707,12 +13929,14 @@ function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
   return clamp;
 }
 
-// Avatar plus display name as one control (a button when it opens a picker).
+// Avatar plus display name: the kit's quiet button when it opens a picker, else plain text.
 function personChip(plugin, parent, login, onClick) {
-  const node = onClick ? button(parent, "", onClick, "orbit-board-person-chip") : element(parent, "span", "orbit-board-person-chip");
-  plugin.provider()?.renderPerson?.(node, login);
-  const name = element(node, "span", "orbit-board-person-name");
-  name.textContent = login ? plugin.snapshot().members.find(member => member.id === login)?.values.label || login : t("Unassigned");
+  const name = login ? plugin.snapshot().members.find(member => member.id === login)?.values.label || login : t("Unassigned");
+  const node = onClick ? kit.button(parent, { label: name, variant: "quiet", onClick }) : kit.el(parent, "span", "orbit-board-person-chip");
+  node.classList.add("orbit-board-person");
+  const avatar = plugin.provider()?.renderPerson?.(node, login);
+  if (avatar) node.prepend(avatar);
+  if (!onClick) kit.el(node, "span", "orbit-board-person-name", name);
   return node;
 }
 
@@ -15807,13 +14031,15 @@ class TaskEditorModal extends BoardModal {
     // Title and description read like the top of a document; the property grid follows.
     const main = element(form, "div", "orbit-board-editor-main");
     const titleWrap = element(main, "label", "orbit-board-editor-title");
+    titleWrap.dataset.field = "title";
     element(titleWrap, "span", "orbit-board-sr-only", "Title");
     const title = input(titleWrap, "text", initial.title);
-    title.required = true; title.placeholder = t("Task title");
+    title.required = true; title.placeholder = t("Task title"); title.setAttribute("aria-label", t("Task title"));
     title.addEventListener("input", () => this.touch("title"));
     this.field("title", () => title.value, value => { title.value = value ?? ""; }, title);
     if (this.supports("description")) {
       const wrap = this.wraps.description = element(main, "div", "orbit-board-editor-description");
+      wrap.dataset.field = "description";
       element(wrap, "span", "orbit-board-sr-only", "Description");
       // Live Preview while typing (Markdown, LaTeX and embeds render in place); Mod+Enter saves, Escape closes.
       const editor = createLiveEditor(this.app, wrap, { owner: this.editorOwner, value: initial.description || "", placeholder: t("Add a description… Markdown and LaTeX are supported."),
@@ -15824,7 +14050,7 @@ class TaskEditorModal extends BoardModal {
     } else this.field("description", () => initial.description || "", () => {});
     // Core properties: status, assignees, priority, due date and related documents.
     let grid = element(form, "div", "orbit-ui-form-grid orbit-board-editor-grid");
-    const status = this.statusControl = kitField(grid, "Status", wrap => select(wrap, statusChoices({ inline: this.inline, archivable: !convert && !this.inline }), this.archivedValue ? "archived" : this.statusValue));
+    const status = this.statusControl = kitField(grid, "Status", wrap => select(wrap, statusChoices({ inline: this.inline, archivable: !convert && !this.inline }), this.archivedValue ? "archived" : this.statusValue), { field: "status" });
     status.classList.add("dropdown");
     status.addEventListener("change", () => {
       if (status.value === "archived") { this.archivedValue = true; this.touch("archived"); }
@@ -15851,10 +14077,10 @@ class TaskEditorModal extends BoardModal {
       };
       renderPeople();
       this.renderAssignees = renderPeople;
-    });
+    }, { field: "assignee" });
     this.field("assignee", () => this.selectedAssignees[0] || "", value => { this.selectedAssignees = value ? [value] : []; this.renderAssignees?.(); this.updateDestination(); });
     if (this.supports("priority")) {
-      const priority = kitField(grid, "Priority", wrap => select(wrap, PRIORITY_ORDER.map(id => [id, titleCase(id)]), initial.priority || "none"));
+      const priority = kitField(grid, "Priority", wrap => select(wrap, PRIORITY_ORDER.map(id => [id, titleCase(id)]), initial.priority || "none"), { field: "priority" });
       priority.classList.add("dropdown");
       priority.addEventListener("change", () => this.touch("priority"));
       this.field("priority", () => priority.value, value => options(priority, PRIORITY_ORDER.map(id => [id, titleCase(id)]), value || "none"), priority);
@@ -15864,7 +14090,7 @@ class TaskEditorModal extends BoardModal {
         // Commits only on an explicit choice in the picker; its `value` reads like the other controls.
         this.dueField = dateField(wrap, { value: initial.due, label: t("Due date"), placeholder: t("Set due date"), onChange: () => { this.confirmDue(); this.touch("due"); },
           overdue: date => date < localDay() && !["done", "canceled"].includes(this.statusValue) });
-      });
+      }, { field: "due" });
       const due = this.dueField;
       this.field("due", () => due.value, value => { due.value = value ?? ""; }, due);
       if (this.dueSuggested) {
@@ -15880,31 +14106,33 @@ class TaskEditorModal extends BoardModal {
     // adds several at once. A journal task holds one document.
     this.singleDoc = Boolean(record && !record.source?.personal);
     if (this.supports("links")) {
-      this.wraps.links = kitBlock(grid, "Related documents", wrap => { this.docsBox = element(wrap, "div", "orbit-board-editor-docs"); }, { wide: true });
+      this.wraps.links = kitBlock(grid, "Related documents", wrap => { this.docsBox = element(wrap, "div", "orbit-board-editor-docs"); }, { wide: true, field: "links" });
       this.renderDocs();
     }
     this.field("note", () => this.singleDoc && this.supports("links") ? this.links[0] || "" : initial.note || "", value => { if (this.singleDoc) { this.links = value ? [value] : []; this.renderDocs(); } });
     this.destination = element(form, "p", "orbit-board-destination");
     // Relations: parent, subtasks, related tasks and prerequisites, in their own section (关系).
     const relations = element(form, "section", "orbit-ui-section orbit-board-relations");
+    relations.dataset.field = "relations";
     element(element(relations, "div", "orbit-ui-section-header"), "span", "orbit-ui-section-title", "Relations");
     const relationGrid = element(relations, "div", "orbit-ui-form-grid orbit-board-editor-relations");
     if (this.supports("parentId")) {
       this.parentValue = initial.parentId || "";
-      this.wraps.parentId = kitBlock(relationGrid, "Parent task", wrap => { this.parentBox = wrap; });
+      this.wraps.parentId = kitBlock(relationGrid, "Parent task", wrap => { this.parentBox = wrap; }, { field: "parentId" });
       this.renderParent();
     }
     this.field("parentId", () => this.supports("parentId") ? this.parentValue : initial.parentId || "", value => { this.parentValue = value || ""; this.renderParent(); });
-    if (this.supports("children")) { kitBlock(relationGrid, "Subtasks", wrap => { this.childrenBox = wrap; }, { wide: true }); this.renderChildren(); }
-    if (this.supports("related")) { kitBlock(relationGrid, "Related tasks", wrap => { this.relatedBox = wrap; }, { wide: true }); this.renderRelated(); }
+    if (this.supports("children")) { kitBlock(relationGrid, "Subtasks", wrap => { this.childrenBox = wrap; }, { wide: true, field: "children" }); this.renderChildren(); }
+    if (this.supports("related")) { kitBlock(relationGrid, "Related tasks", wrap => { this.relatedBox = wrap; }, { wide: true, field: "related" }); this.renderRelated(); }
     if (this.supports("blockedBy")) {
-      this.wraps.blockedBy = kitBlock(relationGrid, "Blocked by", wrap => { this.blockedBox = wrap; }, { wide: true });
+      this.wraps.blockedBy = kitBlock(relationGrid, "Blocked by", wrap => { this.blockedBox = wrap; }, { wide: true, field: "blockedBy" });
       this.renderBlocked();
     }
     this.field("blockedBy", () => [...this.blockedBy], value => { this.blockedBy = [...(value || [])]; this.renderBlocked(); });
     relations.hidden = !relationGrid.children.length;
     // Rarely used fields stay behind one disclosure; its summary names the ones already filled.
     const more = element(form, "details", "orbit-ui-section orbit-board-more");
+    more.dataset.field = "more";
     const moreSummary = element(more, "summary", "orbit-ui-section-header");
     element(moreSummary, "span", "orbit-ui-section-title", "More fields");
     const moreHint = element(moreSummary, "span", "orbit-board-more-hint");
@@ -15914,31 +14142,31 @@ class TaskEditorModal extends BoardModal {
         const labels = tokenField(wrap, { value: initial.labels || [], suggestions: () => usedLabels(this.plugin.snapshot()), placeholder: t("Add a label…"), label: t("Labels"),
           onChange: () => this.touch("labels") });
         this.field("labels", () => labels.value, value => { labels.value = value || []; }, labels);
-      }, { wide: true });
+      }, { wide: true, field: "labels" });
     } else this.field("labels", () => initial.labels || [], () => {});
     if (this.supports("project")) {
       kitBlock(grid, "Project", wrap => {
         const project = comboField(wrap, { value: initial.project || "", options: () => usedProjects(this.plugin, this.plugin.snapshot()), placeholder: t("Choose a project"), label: t("Project"),
           createLabel: "New project “{name}”", onChange: () => this.touch("project") });
         this.field("project", () => project.value, value => { project.value = value ?? ""; }, project);
-      });
+      }, { field: "project" });
     } else this.field("project", () => initial.project || "", () => {});
     if (this.supports("cycle")) {
       kitBlock(grid, "Cycle", wrap => {
         const cycle = frequencyField(wrap, { value: initial.cycle || "", label: t("Cycle"), onChange: () => this.touch("cycle") });
         this.field("cycle", () => cycle.value, value => { cycle.value = value ?? ""; }, cycle);
-      });
+      }, { field: "cycle" });
     } else this.field("cycle", () => initial.cycle || "", () => {});
     if (this.supports("decisionId")) {
       this.decisionValue = initial.decisionId || "";
-      this.wraps.decisionId = kitBlock(grid, "Linked decision", wrap => { this.decisionBox = wrap; });
+      this.wraps.decisionId = kitBlock(grid, "Linked decision", wrap => { this.decisionBox = wrap; }, { field: "decisionId" });
       this.renderDecision();
     }
     this.field("decisionId", () => this.supports("decisionId") ? this.decisionValue : initial.decisionId || "", value => { this.decisionValue = value || ""; this.renderDecision(); });
     // Permissions are the owner's choice (and the team's admins'); other members never see a disabled control.
     const admin = adminState(this.app || this.plugin.app), owner = !record || record.values.owner === snapshot.actor;
     if (this.supports("permission") && (owner || admin.admin)) {
-      const permission = kitField(grid, "Permissions", wrap => select(wrap, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), initial.permission || "team"));
+      const permission = kitField(grid, "Permissions", wrap => select(wrap, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), initial.permission || "team"), { field: "permission" });
       permission.classList.add("dropdown");
       permission.title = t("Local collaboration rules, not a repository access control.");
       permission.addEventListener("change", () => this.touch("permission"));
@@ -15967,7 +14195,7 @@ class TaskEditorModal extends BoardModal {
           ["", "Choose a resolution…"],
           ...candidates.map((candidate, index) => [String(index), `@${candidate.actor} · ${short(fieldValue(field, candidate.value, snapshot), 80)}`]),
           ["edited", "Use my edited value above"],
-        ], ""));
+        ], ""), { field: `resolve-${field}` });
         pick.required = true;
         pick.addEventListener("change", () => {
           if (pick.value !== "" && pick.value !== "edited") { this.resolving = true; try { this.setField(field, candidates[Number(pick.value)].value); } finally { this.resolving = false; } }
@@ -16040,7 +14268,7 @@ class TaskEditorModal extends BoardModal {
       pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id], selected: value ? [value] : [], title: t("Choose parent task"),
         describe: this.reasons("parent", task => [task.id, this.id]),
         onApply: id => { this.parentValue = id; this.touch("parentId"); this.renderParent(); this.updateDestination(); } });
-    }, { icon: value ? "" : "list-tree", mods: ["quiet", "small"] });
+    }, { icon: value ? "" : "plus", mods: ["quiet", "small"] });
   }
 
   // The task as the dialog would save it, for the relation checks: its parent, prerequisites, related tasks and the
@@ -16081,13 +14309,15 @@ class TaskEditorModal extends BoardModal {
       this.childrenBox.querySelector?.(".orbit-board-new-child input")?.focus?.();
     };
     title.addEventListener("keydown", event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); event.stopPropagation(); add(); } });
-    kitButton(line, "Add", add, { mods: ["quiet", "small"] });
+    // Add sits in the title field's row; every relation control is the same quiet small button with its icon, starting
+    // at the field's left edge (40-dialogs.css).
+    kitButton(line, "Add", add, { icon: "plus", mods: ["quiet", "small"] });
     kitButton(box, "Choose subtasks", () => {
       const chosen = this.children.filter(child => child.id).map(child => child.id);
       pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id], multiple: true, selected: chosen, title: t("Choose subtasks"), applyLabel: t("Apply"),
         describe: this.reasons("parent", task => [this.id, task.id]),
         onApply: ids => { this.children = [...this.children.filter(child => !child.id || ids.includes(child.id)), ...ids.filter(id => !chosen.includes(id)).map(id => ({ id }))]; this.renderChildren(); } });
-    }, { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-children-add";
+    }, { icon: "plus", mods: ["quiet", "small"] }).dataset.focusKey = "editor-children-add";
   }
 
   // Related tasks: the ones this task stores (removable here) and the ones stored on the other task (removed from that
@@ -16106,7 +14336,7 @@ class TaskEditorModal extends BoardModal {
       pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id, ...this.incoming], multiple: true, selected: this.related, title: t("Related tasks"), applyLabel: t("Apply"),
         describe: this.reasons("related", task => [this.id, task.id]),
         onApply: ids => { this.related = [...this.related.filter(id => ids.includes(id)), ...ids.filter(id => !this.related.includes(id))].slice(0, 100); this.touch("related"); this.renderRelated(); } });
-    }, { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-related-add";
+    }, { icon: "plus", mods: ["quiet", "small"] }).dataset.focusKey = "editor-related-add";
   }
 
   renderDecision() {
@@ -16134,7 +14364,7 @@ class TaskEditorModal extends BoardModal {
       removeLabel: "Remove prerequisite", run: (label, action, control) => this.attempt(label, action, control),
       onMove: this.locked ? null : order => { this.blockedBy = order; this.touch("blockedBy"); this.renderBlocked(); },
       onRemove: this.locked ? null : id => { this.blockedBy = this.blockedBy.filter(item => item !== id); this.touch("blockedBy"); this.renderBlocked(); } });
-    if (!this.locked) kitButton(box, "Add prerequisites", () => this.addPrerequisites(), { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-blocked-add";
+    if (!this.locked) kitButton(box, "Add prerequisites", () => this.addPrerequisites(), { icon: "plus", mods: ["quiet", "small"] }).dataset.focusKey = "editor-blocked-add";
   }
 
   addPrerequisites() {
@@ -16156,14 +14386,13 @@ class TaskEditorModal extends BoardModal {
     const record = this.candidate, path = record.source?.path || record.values.note || "";
     const from = element(this.hero, "p", "orbit-ui-meta orbit-board-convert-from");
     element(from, "span", "", "Source:");
-    const link = button(from, "", () => { void this.attempt("Open source", async () => {
+    const link = kit.button(from, { label: [friendly(fileName(path)), ...breadcrumb(record)].filter(Boolean).join(" › "), variant: "link", onClick: () => { void this.attempt("Open source", async () => {
       const api = this.plugin.provider();
       if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
       await api.workspace.openSource(record.id);
       this.close();
-    }); }, "orbit-board-path-link orbit-ui-meta-plain");
-    link.textContent = [friendly(fileName(path)), ...breadcrumb(record)].filter(Boolean).join(" › ");
-    link.title = t("Open source");
+    }); } });
+    link.classList.add("orbit-ui-meta-plain");
   }
 
   // The source block, read-only and rendered, as a quote above the form; long blocks clamp. It follows source edits.
@@ -16522,11 +14751,9 @@ class TaskDetailModal extends BoardModal {
     const sourceGone = value.note && value.note !== record.source?.path ? deletedDocument(this.app, value.note) : null;
     if (sourceGone) chip(this.chips, value.sourceId ? "Source deleted" : "Document deleted", "gray");
     if (path && !(sourceGone && path === value.note)) {
-      const link = button(this.meta, "", () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); }, "orbit-board-path-link");
-      link.textContent = friendly(path.replace(/\.md$/i, ""));
-      link.title = t("Open source");
+      kit.button(this.meta, { label: friendly(path.replace(/\.md$/i, "")), variant: "link", onClick: () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); } });
     } else if (path) {
-      const gone = element(this.meta, "del", "orbit-board-path-link is-deleted");
+      const gone = element(this.meta, "del", "orbit-board-deleted-path");
       gone.textContent = friendly(path.replace(/\.md$/i, ""));
       gone.title = t("{path} was deleted", { path: friendly(path.replace(/\.md$/i, "")) });
     }
@@ -16770,8 +14997,9 @@ class TaskDetailModal extends BoardModal {
     const editable = writable && !native && !inline;
     const list = element(this.side, "dl", "orbit-ui-props orbit-board-props");
     const row = (field, label, fill) => {
-      element(list, "dt", "", label);
+      element(list, "dt", "", label).dataset.field = field;
       const cell = element(list, "dd");
+      cell.dataset.field = field;
       if (record.conflicts?.[field]) chip(cell, "Unresolved", "red"); else fill(cell);
       return cell;
     };
@@ -16827,16 +15055,16 @@ class TaskDetailModal extends BoardModal {
     const find = id => snapshot.tasks.find(task => task.id === id) || { id };
     const links = (cell, records) => {
       for (const item of records) {
-        const link = button(cell, "", () => { void this.attempt("Task details", async () => { await this.plugin.openTask(item.id); this.close(); }); }, "orbit-board-relation");
-        link.textContent = item.values ? taskTitle(item) : t("Unavailable task");
+        const link = kit.button(cell, { label: item.values ? plainTitle(item) : t("Unavailable task"), variant: "quiet", disabled: !item.values,
+          onClick: () => { void this.attempt("Task details", async () => { await this.plugin.openTask(item.id); this.close(); }); } });
+        link.classList.add("orbit-board-relation");
         if (item.values) { const status = statusChip(item); chip(link, status.text, status.tone, true); }
-        link.disabled = !item.values;
       }
     };
     // Removing a single relation and choosing one: a quiet × and a quiet button after the value.
     const removeButton = (cell, label, action, key) => {
-      const remove = button(cell, "", action, "orbit-ui-icon-btn mod-small orbit-board-prop-remove");
-      setIcon(remove, "x"); remove.setAttribute("aria-label", t("Remove {name}", { name: label })); remove.dataset.focusKey = key;
+      const remove = kit.iconButton(cell, { icon: "x", label: t("Remove {name}", { name: label }), size: "small", onClick: action });
+      remove.classList.add("orbit-board-prop-remove"); remove.dataset.focusKey = key;
     };
     if (value.parentId || editable) row("parentId", "Parent task", cell => {
       if (value.parentId) {
@@ -16862,8 +15090,8 @@ class TaskDetailModal extends BoardModal {
       let team = null;
       try { team = api?.team?.() || null; } catch { team = null; }
       const open = (parent, id, decision) => {
-        const link = button(parent, "", () => { void this.attempt("Open decision", () => this.plugin.openDecision(id)); }, "orbit-board-relation");
-        link.textContent = fieldValue("decisionId", id, snapshot);
+        const link = kit.button(parent, { label: fieldValue("decisionId", id, snapshot), variant: "quiet", onClick: () => { void this.attempt("Open decision", () => this.plugin.openDecision(id)); } });
+        link.classList.add("orbit-board-relation");
         link.dataset.focusKey = `prop-decision-${id}`;
         if (decision) { const state = decisionState(decision, ballots, { team }); chip(link, state.label, state.tone); }
         return link;
@@ -16946,7 +15174,7 @@ class TaskDetailModal extends BoardModal {
       : `[[${path.replace(/\.md$/i, "")}${subpath}|${alias}]]`;
     if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
     await globalThis.navigator.clipboard.writeText(link);
-    const label = control.querySelector?.(".orbit-board-button-label");
+    const label = control.querySelector?.(".orbit-ui-btn-label");
     if (label) { label.textContent = t("Copied"); setTimeout(() => { label.textContent = t("Copy link"); }, 1600); }
   }
 
@@ -16995,7 +15223,8 @@ const { setIcon } = require("obsidian");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const { observedItem, stable, changedPair } = __orbitUse("orbit-collab-core/history-store.js");
 const { documentEvents, documentLifecycle } = __orbitUse("orbit-collab-core/notifications.js");
-const { TASK_FIELDS, element, errorText, relativeTime, dateTime, fieldLabel, followTasks, documentLinks, noteName } = __orbitUse("orbit-board/src/ui.js");
+const { relativeTime } = __orbitUse("orbit-collab-core/ui-kit.js");
+const { TASK_FIELDS, element, errorText, dateTime, fieldLabel, followTasks, documentLinks, noteName } = __orbitUse("orbit-board/src/ui.js");
 
 // Audit actions worth showing in a task's history; intents and internal bookkeeping stay hidden. A reconcile is listed
 // because the device that wrote it leaves the task out of its next observation.
@@ -17813,6 +16042,1383 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
 module.exports = { compactRecord, compactedFrom, dropDuplicates, compactHistory };
 
 },
+"orbit-board/src/decisions-panel.js": (module, exports) => {
+"use strict";
+
+// Decisions tab (OrbitBoardView methods mixed in by plugin.js) and the linked-decision dialog used while Orbit Decisions is off.
+// A review decision (linked from a page's orbit_review_decision) carries a review chip, the page and its trajectory;
+// archived decisions leave the lanes for one collapsed group at the end of Closed, and older (packed) ones load on request.
+// Also the Board's helpers for settled history: by-ID loading of a packed record and the row that shows older items.
+const { Component, TFile } = require("obsidian");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+const { openTrajectory, reviewsByDecision, stateChip, REVIEW_STATES } = __orbitUse("orbit-collab-core/trajectory.js");
+// computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
+const { PRIORITIES, tallyDecision, decisionState: computedState } = __orbitUse("orbit-collab-core/core.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip } = __orbitUse("orbit-board/src/ui.js");
+const { rowList, itemRow, kindIcon, threadLast } = __orbitUse("orbit-board/src/rows.js");
+const { BoardModal, kitButton } = __orbitUse("orbit-board/src/modals.js");
+const { PRIORITY_TONES } = __orbitUse("orbit-collab-core/pickers.js");
+
+// Settled decisions and threads wait in packs (Identity's storage tiers) until something needs them; lists show only
+// loaded records, and Identity builds before the tiers have neither isCold, coldTopics nor thaw. A by-ID view loads a
+// packed record itself, one thaw per record at a time. A failure is kept until something retries, so a missing pack
+// is not read again on every render. Identity fires orbit-collab:changed after a thaw; Board renders from that.
+const thawing = new Map();
+function coldRecord(plugin, kind, id) {
+  const api = plugin.provider(), key = `${kind}/${id}`;
+  if (!id || typeof api?.isCold !== "function" || typeof api.thaw !== "function") return null;
+  const known = thawing.get(key);
+  if (known?.api === api) return known;
+  try { if (!api.isCold(kind, id)) return null; } catch { return null; }
+  const state = { api, loading: true, error: "" };
+  thawing.set(key, state);
+  state.promise = api.thaw({ keys: [key] }).then(() => { state.loading = false; }, error => { state.loading = false; state.error = errorText(error); throw error; })
+    .finally(() => plugin.notify());
+  state.promise.catch(() => {});
+  return state;
+}
+function retryCold(plugin, kind, id) { thawing.delete(`${kind}/${id}`); plugin.notify(); }
+// Explicit actions (opening a linked decision) wait for a packed record and try a failed one again.
+async function warmRecord(plugin, kind, id) {
+  if (thawing.get(`${kind}/${id}`)?.loading === false) thawing.delete(`${kind}/${id}`);
+  await coldRecord(plugin, kind, id)?.promise;
+}
+// Packed topics a spec names, newest first; index facts only (kind, id, last, records, status or path and taskId).
+function coldTopics(plugin, spec) {
+  const api = plugin.provider();
+  if (typeof api?.coldTopics !== "function" || typeof api.thaw !== "function") return [];
+  try { return api.coldTopics(spec)?.topics || []; } catch { return []; }
+}
+async function thawTopics(plugin, specs) {
+  const api = plugin.provider();
+  if (typeof api?.thaw !== "function") throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+  for (const spec of specs) await api.thaw(spec);
+}
+// One quiet full-width row at the end of a list loads its packed items for this session. It names how many only while
+// no filter narrows the list (cold topics carry no content to filter), stays busy across redraws until the thaw
+// settles, and the list redraws from orbit-collab:changed. Keyboard focus then moves to the first item that appeared,
+// in the row's own group (`near`) when one did; errors go to the view's status line, and an info line says so when the
+// filters hide everything that was loaded.
+function olderRow(view, parent, { key, label, countLabel, count, items, near = "", narrowed, thaw }) {
+  const loading = view.olderLoading ||= new Set();
+  const row = kit.button(parent, { label: count ? t(countLabel, { count }) : t(label), icon: "history", variant: "quiet", onClick: () => {
+    if (loading.has(key)) return;
+    const doc = row.ownerDocument, focused = doc.activeElement === row, before = new Set([...view.board.querySelectorAll(items)].map(node => node.dataset.focusKey));
+    loading.add(key); paint(true);
+    void view.plugin.run(label, async () => {
+      try { await thaw(); } finally { loading.delete(key); }
+      if (view.renderDeferred || view.plugin.dragged) return;
+      // Drawn now, so the rows the thaw added can take focus.
+      view.refreshSafely?.(true);
+      const shown = node => !node.disabled && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
+      const listed = [...view.board.querySelectorAll(items)], added = listed.filter(node => !before.has(node.dataset.focusKey));
+      if (!added.length && narrowed) view.showStatus?.(t("Older items loaded. None match the current filters."), "info");
+      // The row left with the render that brought the items; focus it had (and lost) goes to the first new one.
+      const first = (near && added.find(node => node.closest?.(near) && shown(node))) || added.find(shown) || listed.filter(shown).at(-1);
+      if (focused && (!doc.activeElement || doc.activeElement === doc.body)) first?.focus?.();
+    }, null, view);
+  } });
+  row.classList.add("orbit-board-older");
+  row.dataset.focusKey = `older:${key}`;
+  // Busy: the kit's spinner and a loading label; aria-disabled rather than disabled, so keyboard focus stays on the row.
+  const paint = busy => {
+    const text = row.querySelector(".orbit-ui-btn-label");
+    if (text) text.textContent = busy ? t("Loading…") : count ? t(countLabel, { count }) : t(label);
+    row.classList.toggle("is-loading", busy);
+    row.setAttribute("aria-busy", String(busy));
+    if (busy) row.setAttribute("aria-disabled", "true"); else row.removeAttribute("aria-disabled");
+  };
+  paint(loading.has(key));
+  return row;
+}
+
+const activity = record => record.history?.at(-1)?.at || "";
+const byTitle = (a, b) => friendly(a.values.title).localeCompare(friendly(b.values.title));
+const rank = record => PRIORITIES.indexOf(record.values.priority || "none");
+// ISO timestamps sort as text; decisions without a deadline go last.
+const deadline = record => record.values.closesAt || "9999";
+// Sort keys from the view's display popover; closed decisions never sort by priority.
+const ORDER = {
+  priority: (a, b) => rank(b) - rank(a) || activity(b).localeCompare(activity(a)) || byTitle(a, b),
+  deadline: (a, b) => deadline(a).localeCompare(deadline(b)) || rank(b) - rank(a) || byTitle(a, b),
+  updated: (a, b) => activity(b).localeCompare(activity(a)) || byTitle(a, b),
+};
+
+// The team's settings for the computed vote (Identity's api.team(): decision format and tie-breaker), or null (format 1).
+function teamOf(plugin) { try { return plugin?.provider?.()?.team?.() || null; } catch { return null; } }
+
+// A decision's state as every device computes it from the records (core decisionState): Draft / Voting / Closed
+// (草稿 / 投票中 / 已结束), a vote past its effective deadline being closed like one its owner ended, with what it still
+// waits for (`note`: a tie for the tie-breaker; a deadline that moved, or that passed, while nobody or too few voted) and
+// the computed vote (`vote`). Nothing is written when a deadline passes. `name` shows a login.
+function decisionState(record, ballots = [], { team = null, now = Date.now(), name = login => `@${login}` } = {}) {
+  if (conflicted(record)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null };
+  let vote = null;
+  try { vote = Array.isArray(record.values.options) ? computedState(record, ballots, { team, now }) : null; } catch { vote = null; }
+  const phase = vote?.phase || (record.values.status === "open" ? "voting" : record.values.status);
+  const note = !vote ? null
+    : phase === "ended" && vote.waiting === "tiebreak" ? { text: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || record.values.owner) }), tone: "orange" }
+      : phase === "ended" && vote.waiting === "owner" ? { text: t(vote.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline"), tone: "orange" }
+        : phase === "voting" && vote.extensions > 0 ? { text: t(vote.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}",
+          { date: shortDateTime(vote.deadline) }), tone: "orange" } : null;
+  if (phase === "draft") return { key: "draft", label: "Draft", tone: "gray", vote, note };
+  if (phase === "voting") return { key: "open", label: "Voting", tone: "accent", vote, note };
+  return { key: "closed", label: "Closed", tone: "green", vote, note };
+}
+
+function shortDateTime(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return friendly(value);
+  const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
+  try { return date.toLocaleString(language() === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...year }); }
+  catch { return date.toLocaleString(); }
+}
+
+// Only well-formed definitions are tallied; the shared tally rejects invalid ballots itself.
+function tally(record, ballots) {
+  try { return Array.isArray(record.values.options) && !conflicted(record) ? tallyDecision(record, ballots) : null; } catch { return null; }
+}
+
+// The result's label: the stored outcome, or the computed one of a vote that ended at its deadline (`outcome`).
+function outcomeLabel(record, outcome = record.values.outcome) {
+  const value = record.values;
+  if (!outcome) return "";
+  return friendly(value.options?.find(option => option.id === outcome)?.label || t(outcome === "other" ? "Other" : "Unavailable option"));
+}
+
+// A closed multiple-choice vote's result is its final counts: "A 3 · B 2 · C 0 …", most votes first (ties keep the
+// option order), as on the decision's own card.
+function countsLine(value, result, limit = 3) {
+  const plain = text => friendly(text).replace(/[*_~`>#$[\]]/g, "").replace(/\s+/g, " ").trim();
+  const ids = [...(value.options || []).map(option => option.id), ...(value.allowOther ? ["other"] : [])];
+  const counts = ids.map((id, index) => ({ index, count: result.counts?.[id] || 0,
+    label: id === "other" ? t("Other") : plain(value.options.find(option => option.id === id)?.label || "") })).sort((a, b) => b.count - a.count || a.index - b.index);
+  const short = text => text.length > 24 ? `${text.slice(0, 24)}…` : text;
+  return counts.slice(0, limit).map(item => `${short(item.label)} ${item.count}`).join(" · ") + (counts.length > limit ? " …" : "");
+}
+
+// Whether a vote waits for `actor` to act (reminders.js's rules): a tie or an unanswered end for its tie-breaker (the
+// team's, else the owner), or, for the owner, a running vote without a deadline that every voter has answered.
+function decisionWaits(record, actor, state, { team = null, members = [] } = {}) {
+  const value = record.values, vote = state?.vote;
+  if (!actor || !vote) return false;
+  if (vote.waiting && (team?.tieBreaker || value.owner) === actor) return true;
+  if (state.key !== "open" || value.owner !== actor || vote.deadline) return false;
+  const voted = new Set((vote.tally?.ballots || []).filter(item => !item.preEdit).map(item => item.actor));
+  const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
+  return everyone.length > 0 && everyone.every(login => voted.has(login));
+}
+// "Related to me" for a decision (relevance.md): a draft I own; a running vote I may vote in and have not; a vote that
+// waits for me; a closed vote I owned or voted in. Comments are not a relation. `state` is decisionState's.
+function decisionRelated(record, actor, { ballots = [], state, team = null, members = [] } = {}) {
+  if (!actor || !state || conflicted(record)) return false;
+  const value = record.values, own = value.owner === actor;
+  const ballot = ballots.find(item => item.id === `${record.id}--${actor}`);
+  const voted = Boolean(ballot && !conflicted(ballot) && !ballot.values?.withdrawn);
+  if (state.key === "draft") return own;
+  if (decisionWaits(record, actor, state, { team, members })) return true;
+  if (state.key === "open") return (!value.eligible?.length || value.eligible.includes(actor)) && !voted;
+  return own || voted;
+}
+
+// Every decision linked to a task: its own linked decision (decisionId) first, then decisions that link the task
+// through their taskId or their links (decision format 2), newest change first.
+function linkedDecisions(snapshot, task) {
+  const decisions = snapshot?.decisions || [], own = task?.values?.decisionId || "", found = [];
+  if (own) found.push({ id: own, record: decisions.find(record => record.id === own) || null, own: true });
+  const linking = decisions.filter(record => record.id !== own && (record.values?.taskId === task?.id
+    || (Array.isArray(record.values?.links) && record.values.links.some(link => link.kind === "task" && link.target === task?.id))));
+  for (const record of linking.sort((a, b) => activity(b).localeCompare(activity(a)) || a.id.localeCompare(b.id))) found.push({ id: record.id, record, own: false });
+  return found;
+}
+
+// A decision's state as one icon (drafts dashed, votes half full, closed ones checked), in the status icons' tones.
+const STATE_ICONS = { draft: "backlog", open: "in-progress", closed: "done" };
+
+const decisionsPanel = {
+  // One list: Active (drafts and running votes), Closed (with older decisions on request) and Archived, which starts
+  // folded. A row: state, title (priority, a tie and a page review as marks), what it waits for or its result, votes,
+  // voters; Vote, details, trajectory and the menu on hover.
+  renderDecisions(snapshot) {
+    const query = this.state.filters.query.trim().toLocaleLowerCase(), context = this.decisionContext(snapshot), ballots = context.ballots;
+    const records = snapshot.decisions.filter(record => this.decisionMatches(record, snapshot, context, this.state.filters.assignee, query));
+    const sort = ORDER[this.sortFor?.("decisions")] ? this.sortFor("decisions") : "priority";
+    const app = this.app || this.plugin.app;
+    // Review decisions by id, from the pages that link them.
+    this.reviewIndex = reviewsByDecision(app);
+    const filtered = records.length < snapshot.decisions.length, live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
+    // Settled decisions not loaded yet; drafts among them join Active once loaded. Their state is computed only once
+    // they are loaded (a pack's index keeps the stored status).
+    const older = coldTopics(this.plugin, { kind: "decision" }).length, narrowed = Boolean(this.state.filters.assignee || (this.filtersOf("decisions").priority || []).length || query);
+    // Every vote's state as computed for this snapshot: a vote past its effective deadline is in Closed like one its
+    // owner ended.
+    const now = context.now;
+    this.decisionStates = context.states;
+    const done = record => this.decisionStates.get(record.id)?.key === "closed";
+    // At the next effective deadline a vote moves to Closed: compute the states and draw again then.
+    clearTimeout(this.decisionTimer);
+    const next = Math.min(...[...this.decisionStates.values()].filter(state => state.key === "open" && state.vote?.deadline).map(state => Date.parse(state.vote.deadline)).filter(time => time > now));
+    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.countsKey = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
+    const groups = [
+      ["active", "Active decisions", live.filter(record => !done(record)), "vote"],
+      ["closed", "Closed", live.filter(done), "circle-check"],
+      ["archived", "Archived", archived, "archive"],
+    ];
+    if (!records.length && !older) {
+      kit.empty(this.board, { icon: "vote", text: t(filtered ? "No decisions match the current filters." : "No active decisions. Type /decision in a note to start one.") });
+      return;
+    }
+    const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 188px 52px 64px", compact: this.opt("density", "decisions") === "compact", className: "is-decisions" });
+    for (const [id, label, items, icon] of groups) {
+      const showOlder = id === "closed" && older;
+      if (!items.length && !showOlder) continue;
+      const order = id === "archived" ? (a, b) => String(b.archived?.at || "").localeCompare(String(a.archived?.at || "")) || byTitle(a, b)
+        : id === "closed" && sort === "priority" ? ORDER.updated : ORDER[sort];
+      items.sort((a, b) => Number(conflicted(b)) - Number(conflicted(a)) || order(a, b));
+      const group = this.tabGroup(list, { key: `decisions:${id}`, title: t(label), icon, count: items.length, folded: id === "archived", build: body => {
+        this.pageRows(body, `decisions:${id}`, items, record => this.renderDecisionRow(body, record, snapshot, ballots));
+        if (showOlder) olderRow(this, body, { key: "decisions", label: "Show older decisions", countLabel: "Show {count} older decisions",
+          count: narrowed ? 0 : older, items: ".orbit-board-decision", near: '[data-group="closed"]', narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "decision" }]) });
+      } });
+      group.el.dataset.group = id;
+    }
+  },
+
+  renderDecisionRow(parent, record, snapshot, ballots = []) {
+    const value = record.values, archived = Boolean(record.archived), app = this.app || this.plugin.app;
+    const state = this.decisionStates?.get(record.id) || decisionState(record, ballots, { team: teamOf(this.plugin), name: login => this.memberLabel?.(login) || `@${login}` });
+    const closed = state.key === "closed", review = this.reviewIndex?.get(record.id) || null, doc = parent.ownerDocument;
+    const open = () => { void this.plugin.run("Open decision", () => this.openDecisionDocument(record), null, this); };
+    const row = itemRow(parent, { focusKey: `${record.id}-card`, className: "orbit-board-decision", onOpen: open });
+    row.dataset.status = archived ? "archived" : state.key;
+    row.dataset.priority = closed || archived || state.key === "conflict" ? "none" : value.priority || "none";
+    row.classList.toggle("is-closed", closed || archived);
+    // A decision archived because its page was deleted names that reason instead of Archived.
+    const pageGone = archived && record.archived?.derived === "document-deleted";
+    const label = archived ? (pageGone ? "Document deleted" : "Archived") : state.label;
+    const iconCell = kit.cell(row, "mod-icon orbit-board-cell is-kind");
+    if (archived) kindIcon(iconCell, "archive", t(label));
+    else if (state.key === "conflict") kindIcon(iconCell, "triangle-alert", t(label), "red");
+    else kindIcon(iconCell, kit.statusIcon(doc.createElement("span"), STATE_ICONS[state.key]), t(label));
+    const title = kit.cell(row, "mod-title orbit-board-cell is-title");
+    kit.el(title, "span", "orbit-board-title", friendly(value.title) || t("Unresolved decision")).title = friendly(value.title);
+    const marks = kit.el(title, "span", "orbit-board-marks");
+    if (!closed && !archived && state.key !== "conflict" && PRIORITY_TONES[value.priority]) kit.priorityIcon(marks, value.priority).setAttribute("aria-label", t("Priority: {priority}", { priority: t(titleCase(value.priority)) }));
+    // The counts up to the effective deadline.
+    const result = state.key === "draft" || archived ? null : state.vote?.tally || null;
+    if (!closed && result?.result?.tied?.length) kit.el(marks, "span", "orbit-board-mark is-warning", t("Tied"));
+    // The reviewed page of a review decision: its review state; the row opens the page.
+    if (review && !archived) {
+      const page = kit.el(marks, "button", "orbit-board-mark");
+      page.type = "button"; page.dataset.focusKey = `${record.id}-page`;
+      kindIcon(page, "file-check-2"); kit.el(page, "span", "", t(REVIEW_STATES[review.state]?.label || "Page review"));
+      page.setAttribute("aria-label", t("{field}: {value}", { field: t("Page review"), value: friendly(review.title) }));
+      page.addEventListener("click", event => { event.stopPropagation(); void this.plugin.run("Open document", () => this.plugin.openNote(review.path), page, this); });
+    }
+    if (!archived) this.discussion(row, record, "decision", "", marks);
+    kit.cell(row, "mod-meta orbit-board-cell is-state", this.decisionText(record, state, result, { archived, pageGone })).title = state.note?.text || "";
+    const total = value.eligible?.length || (snapshot.members || []).length;
+    kit.cell(row, "mod-num orbit-board-cell is-votes", result ? total ? `${result.voters}/${total}` : String(result.voters) : "")
+      .setAttribute("aria-label", result ? total ? t("{count}/{total} voted", { count: result.voters, total }) : t("{count} voted", { count: result.voters }) : "");
+    const people = value.eligible?.length ? value.eligible : value.owner ? [value.owner] : [];
+    this.renderPeople(kit.cell(row, "mod-icon orbit-board-cell is-people"), archived ? [] : people, snapshot, { max: 3 });
+    const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
+    // Voting stays where it was: the decision's dialog, opened at its ballot.
+    if (state.key === "open" && snapshot.actor && (!value.eligible?.length || value.eligible.includes(snapshot.actor)) && !review) {
+      kit.button(actions, { label: t("Vote"), icon: "vote", variant: "soft", size: "small", onClick: () => { void this.plugin.run("Vote", () => this.plugin.openDecision(record.id, { ballot: true }), null, this); } }).dataset.focusKey = `${record.id}-vote`;
+    }
+    const icon = (name, text, key, action) => {
+      const control = kit.iconButton(actions, { icon: name, label: t(text), size: "small", onClick: event => { void this.plugin.run(text, () => action(event, control), control, this); } });
+      control.dataset.focusKey = `${record.id}-${key}`;
+      return control;
+    };
+    if (review) icon("git-graph", "Review trajectory", "trajectory", () => openTrajectory(app, review.path));
+    icon("panel-right-open", "Open details", "open", () => this.plugin.openDecision(record.id));
+    const own = Boolean(snapshot.actor) && (value.owner === snapshot.actor || adminState(app).admin) && typeof this.plugin.provider()?.archive === "function";
+    // Menus open straight from the click: a run's closing refresh would redraw the row and close the menu.
+    if (own) {
+      const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, more, this) });
+      more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`;
+    }
+    row.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, row, this); });
+    threadLast(row);
+    return row;
+  },
+
+  // What a decision waits for or what it ended with, in one short text.
+  decisionText(record, state, result, { archived, pageGone }) {
+    const value = record.values;
+    if (archived) {
+      const at = record.archived.at || "", name = record.archived.actor ? this.memberLabel?.(record.archived.actor) || `@${record.archived.actor}` : "";
+      return pageGone ? (name ? t("{name} deleted its page {time}", { name, time: kit.relativeTime(at) }) : t("Its page was deleted {time}", { time: kit.relativeTime(at) }))
+        : t("{name} archived {time}", { name: name || "", time: kit.relativeTime(at) });
+    }
+    if (state.key === "conflict") return t("Decision needs resolution");
+    if (state.key === "closed") {
+      // The result its owner recorded, or the one the votes (or a tie-break) gave at the deadline.
+      const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
+      if (label) return t("Outcome: {label}", { label });
+      if (value.mode === "multiple" && result) return t("Result: {counts}", { counts: countsLine(value, result) });
+      return state.note?.text || t("No recorded outcome");
+    }
+    if (state.note) return state.note.text;
+    if (state.key === "draft") return t("Draft");
+    // When voting ends (the effective deadline; a moved one is named by the note instead).
+    const deadline = state.vote?.deadline || value.closesAt;
+    return deadline ? t("Closes {date}", { date: shortDateTime(deadline) }) : t("No deadline");
+  },
+
+  // Card menu: details, the reviewed page and its trajectory, and archiving for the decision's owner and the team's
+  // admins (archive flags are separate files every build reads, so an admin needs no readiness gate here).
+  decisionMenu(record, review, snapshot) {
+    const app = this.app || this.plugin.app, api = this.plugin.provider();
+    // A decision archived because its page was deleted stays archived while the page is deleted: no Unarchive here.
+    const own = Boolean(snapshot.actor) && (record.values.owner === snapshot.actor || adminState(app).admin) && typeof api?.archive === "function"
+      && record.archived?.derived !== "document-deleted";
+    return [
+      { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openDecision(record.id) },
+      ...(review ? [{ title: "Open document", icon: "file-text", action: () => this.plugin.openNote(review.path) },
+        { title: "Review trajectory", icon: "git-graph", action: () => openTrajectory(app, review.path) }] : []),
+      ...(own ? ["separator", record.archived ? { title: "Unarchive", icon: "archive-restore", action: () => this.archiveDecision(record, false) }
+        : { title: "Archive", icon: "archive", action: () => this.archiveDecision(record, true) }] : []),
+    ];
+  },
+
+  // Archiving keeps the decision readable with its votes and discussion, but frozen and listed apart; only its owner
+  // (or an admin) can.
+  async archiveDecision(record, archive) {
+    const api = await this.plugin.readyProvider(true);
+    if (typeof api.archive !== "function") throw new Error("Update Orbit Identity to archive decisions.");
+    const current = api.get("decision", record.id);
+    if (!current) throw new Error("The linked decision is not available in this journal.");
+    if (archive) await api.archive("decision", record.id, { expectedHeads: current.heads });
+    else await api.unarchive("decision", record.id);
+    this.showStatus?.(t(archive ? "Archived. Find it under Archived at the end of Closed." : "Unarchived. The decision is back in its lane."), "success");
+  },
+
+  // Display name of a member for short phrases such as who archived a decision.
+  memberLabel(login) {
+    if (!login) return t("Unknown");
+    try { return this.plugin.snapshot().members.find(member => member.id === login)?.values?.label || login; } catch { return login; }
+  },
+
+  // The decision's own note (its generated reference), else a note that embeds its block, else the linked task's source;
+  // with none of these, its details. A review decision's document is the page it reviews.
+  async openDecisionDocument(record) {
+    const app = this.app || this.plugin.app, vault = app.vault;
+    const review = this.reviewIndex?.get(record.id) || reviewsByDecision(app).get(record.id);
+    if (review) return this.plugin.openNote(review.path);
+    const api = app.plugins?.plugins?.["orbit-decisions"]?.api;
+    let found = typeof api?.locate === "function" ? await api.locate(record.id) : null;
+    if (!found) {
+      const path = `${place("decisions")}/${record.id}.md`;
+      if (vault?.getAbstractFileByPath?.(path)) found = { path, line: 0 };
+    }
+    const file = found && vault?.getAbstractFileByPath?.(found.path);
+    if (file instanceof TFile) { await app.workspace.getLeaf(false).openFile(file, found.line ? { eState: { line: found.line } } : {}); return; }
+    const task = record.values.taskId ? this.plugin.provider()?.get("task", record.values.taskId) : null;
+    if (task && taskLocation(task)) return openTaskLocation(this.plugin, task);
+    return this.plugin.openDecision(record.id);
+  },
+};
+
+// Read-only summary of a linked decision while Orbit Decisions is disabled: chips, options with counts, properties.
+class DecisionSummaryModal extends BoardModal {
+  constructor(plugin, id) {
+    super(plugin);
+    this.id = id;
+  }
+
+  onOpen() {
+    this.mount("Linked decision", "narrow");
+    this.chips = element(this.hero, "div", "orbit-board-dialog-chips");
+    this.banner = this.statusLine();
+    this.body = element(this.contentEl, "div", "orbit-board-summary-body");
+    const { start, end } = this.footer();
+    this.footerStart = start; this.footerEnd = end;
+    this.showError = () => { this.signature = null; this.update(); };
+    this.watch(() => this.update());
+    this.update();
+  }
+
+  update() {
+    const snapshot = this.plugin.snapshot();
+    const record = snapshot.decisions.find((decision) => decision.id === this.id);
+    let ballots = [];
+    try { ballots = this.plugin.provider()?.list("ballot") || []; } catch { ballots = []; }
+    const review = reviewsByDecision(this.app).get(this.id) || null;
+    // A packed (settled) decision loads first: the dialog says so, then shows it, instead of calling it unavailable.
+    const cold = record ? null : coldRecord(this.plugin, "decision", this.id);
+    const signature = JSON.stringify([record?.heads, record?.values, record?.conflicts, record?.archived, review?.state, ballots.length, snapshot.available, this.error, cold && [cold.loading, cold.error]]);
+    if (signature === this.signature) return;
+    this.signature = signature;
+    for (const part of [this.chips, this.body, this.footerStart, this.footerEnd]) part.replaceChildren();
+    if (this.markdownOwner) this.renderOwner.removeChild(this.markdownOwner);
+    this.markdownOwner = new Component(); this.renderOwner.addChild(this.markdownOwner);
+    if (!record) {
+      if (cold?.loading) this.setStatus(this.banner, "Loading decision", "info");
+      else if (cold?.error) {
+        this.setStatus(this.banner, t("{field}: {value}", { field: t("Could not load this decision"), value: cold.error }), "error");
+        kitButton(this.footerStart, "Retry", () => retryCold(this.plugin, "decision", this.id), { icon: "refresh-cw", mods: ["quiet"] });
+      } else this.setStatus(this.banner, snapshot.available ? "The linked decision is not available in this journal." : snapshot.reason);
+      return;
+    }
+    this.setStatus(this.banner, this.error || "Enable Orbit Decisions to vote or manage this decision.", this.error ? "error" : "info");
+    // The vote as computed now, with its counts up to the effective deadline.
+    const value = record.values, state = decisionState(record, ballots, { team: teamOf(this.plugin) }), result = state.vote?.tally || tally(record, ballots);
+    const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
+    this.heading.textContent = friendly(value.title) || t("Decision needs resolution");
+    chip(this.chips, state.label, state.tone);
+    if (state.note && !record.archived) chip(this.chips, state.note.text, state.note.tone, true);
+    if (record.archived) chip(this.chips, record.archived.derived === "document-deleted" ? "Document deleted" : "Archived", "gray");
+    if (review) { chip(this.chips, "Page review", "cyan"); stateChip(this.chips, review.state); }
+    if (PRIORITY_TONES[value.priority] && state.key !== "closed") chip(this.chips, titleCase(value.priority), PRIORITY_TONES[value.priority]);
+    if (state.key === "closed" && label) chip(this.chips, t("Outcome: {label}", { label }), "green", true);
+    const options = element(this.body, "section", "orbit-ui-modal-section");
+    element(options, "h3", "orbit-ui-modal-section-title", "Options");
+    const list = element(options, "ul", "orbit-board-summary-options");
+    for (const option of [...(value.options || []), ...(value.allowOther ? [{ id: "other", label: t("Other") }] : [])]) {
+      const item = element(list, "li");
+      element(item, "span", "orbit-board-summary-option").textContent = friendly(option.label);
+      if (result) element(item, "span", "orbit-ui-count", String(result.counts[option.id] || 0));
+    }
+    const facts = element(this.body, "section", "orbit-ui-modal-section");
+    element(facts, "h3", "orbit-ui-modal-section-title", "Details");
+    const properties = element(facts, "dl", "orbit-ui-props");
+    for (const [field, label, text] of [
+      ["mode", "Voting mode", value.mode === "multiple" ? "Multiple choices" : "Single choice"],
+      ["closesAt", "Deadline", value.closesAt ? shortDateTime(value.closesAt) : "No deadline"],
+      ["quorum", "Quorum", String(value.quorum ?? "—")],
+      ["eligible", "Eligible voters", value.eligible?.length ? value.eligible.map((login) => `@${login}`).join(", ") : "All identified members"],
+      ["owner", "Owner", value.owner ? `@${value.owner}` : "Unknown"],
+    ]) {
+      element(properties, "dt", "", label);
+      const cell = element(properties, "dd");
+      cell.textContent = record.conflicts?.[field] ? t("Unresolved") : t(text);
+    }
+    if (value.rationale) {
+      const note = element(this.body, "section", "orbit-ui-modal-section");
+      element(note, "h3", "orbit-ui-modal-section-title", state.key === "closed" ? "Outcome rationale" : "Context");
+      renderMarkdown(this.app, element(note, "div", "orbit-ui-markdown"), value.rationale, "", this.markdownOwner);
+    }
+    renderConflicts(this.body, record, snapshot);
+    if (value.taskId) kitButton(this.footerStart, "Open linked task", () => { void this.attempt("Open linked task", () => this.plugin.openTask(value.taskId)); }, { icon: "list-checks", mods: ["quiet"] });
+    if (review) {
+      kitButton(this.footerStart, "Open document", () => { void this.attempt("Open document", async () => { await this.plugin.openNote(review.path); this.close(); }); }, { icon: "file-text", mods: ["quiet"] });
+      kitButton(this.footerStart, "Review trajectory", () => { void this.attempt("Review trajectory", () => openTrajectory(this.app, review.path)); }, { icon: "git-graph", mods: ["quiet"] });
+    }
+    const open = this.primary = kitButton(this.footerEnd, "Open voting controls", () => { void this.attempt("Open voting controls", async () => {
+      const api = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
+      if (api?.version !== 1 || typeof api.openDecision !== "function") throw new Error("Enable Orbit Decisions to vote or manage this decision.");
+      await api.openDecision(this.id);
+      this.close();
+    }, open); }, { icon: "vote", mods: ["primary"] });
+  }
+}
+
+module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow, linkedDecisions, decisionState,
+  decisionRelated, decisionWaits };
+
+},
+"orbit-board/src/modals.js": (module, exports) => {
+"use strict";
+
+// BoardModal base class (the shared kit dialog skeleton) and the small Board dialogs: saved view and scan scope.
+const { Modal, Component } = require("obsidian");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { newId } = __orbitUse("orbit-collab-core/core.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+const { element, input, conflicted, copy, changedFields, assertUnchanged, errorText } = __orbitUse("orbit-board/src/ui.js");
+
+// The kit's button (orbit-collab-core/ui-kit.js) with a translated label; `mods` are its variants (primary, soft, quiet,
+// danger, link) and size (small, large), and flush hangs a quiet button's padding at the start of a line.
+const VARIANTS = ["primary", "soft", "quiet", "danger", "link"];
+function kitButton(parent, label, onClick, { icon = "", mods = [], title = "" } = {}) {
+  const node = kit.button(parent, { label: label ? t(label) : "", icon: icon || undefined, variant: mods.filter(mod => VARIANTS.includes(mod)).join(" "),
+    size: mods.includes("small") ? "small" : mods.includes("large") ? "large" : undefined, onClick: onClick || undefined, tooltip: title ? t(title) : undefined });
+  if (mods.includes("flush")) node.classList.add("mod-flush");
+  return node;
+}
+
+// Kit form field: a muted label above the control that `build` appends, then optional help.
+function kitField(parent, label, build, { wide = false, help = "", className = "", field = "" } = {}) {
+  const wrap = element(parent, "label", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
+  // `field` names the field for scripts and the members' guide (data-field), whatever the interface language.
+  if (field) wrap.dataset.field = field;
+  element(wrap, "span", "orbit-ui-field-label", label);
+  const control = build(wrap);
+  if (help) element(wrap, "span", "orbit-ui-field-help", help);
+  return control;
+}
+
+let dialogSerial = 0;
+class BoardModal extends Modal {
+  constructor(plugin) {
+    super(plugin.app);
+    this.plugin = plugin;
+    this.disposed = false;
+    this.renderOwner = new Component(); this.renderOwner.load();
+  }
+
+  // Kit skeleton: size "wide" | "narrow" | "" (760px). The hero carries the title; sections follow; a sticky footer ends the body.
+  mount(title, size = "") {
+    this.disposed = false;
+    this.modalEl.classList.add("orbit-ui-modal", "orbit-board-dialog");
+    if (size) this.modalEl.classList.add(`mod-${size}`);
+    this.contentEl.classList.add("orbit-board-modal");
+    this.hero = element(this.contentEl, "header", "orbit-ui-modal-hero");
+    this.heading = element(this.hero, "h2", "orbit-board-dialog-title", title);
+    // Named by its visible heading: Obsidian shows an aria-label on the dialog as a hover tooltip.
+    this.heading.id = `orbit-board-dialog-title-${++dialogSerial}`;
+    this.modalEl.removeAttribute("aria-label");
+    this.modalEl.setAttribute("aria-labelledby", this.heading.id);
+    this.plugin.modals.add(this);
+    this.bindPrimaryKey();
+  }
+
+  // Cmd/Ctrl+Enter runs the footer's primary action. A focused comment composer keeps the shortcut for posting.
+  bindPrimaryKey() {
+    if (this.primaryKeyBound) return;
+    this.primaryKeyBound = true;
+    const run = () => {
+      const active = this.contentEl.ownerDocument?.activeElement;
+      if (active?.closest?.(".orbit-discussion")) return false;
+      if (this.primary && !this.primary.disabled && this.contentEl.contains(this.primary)) this.primary.click();
+      return true;
+    };
+    // Key names are identifiers, not UI text, so they stay out of the translation catalogs (single quotes).
+    if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', () => { run(); return false; });
+    else this.modalEl.addEventListener?.("keydown", event => {
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && run()) event.preventDefault();
+    });
+  }
+
+  // Footer: secondary and destructive actions start, cancel and one primary action end.
+  footer(parent = this.contentEl) {
+    const bar = element(parent, "footer", "orbit-ui-modal-footer orbit-board-dialog-footer");
+    const start = element(bar, "div", "orbit-board-dialog-actions");
+    element(bar, "span", "orbit-ui-spacer");
+    const end = element(bar, "div", "orbit-board-dialog-actions");
+    return { bar, start, end };
+  }
+
+  // One status line per dialog: errors from explicit actions and read-only reasons, never a toast.
+  statusLine(parent = this.contentEl) {
+    const node = element(parent, "div", "orbit-ui-banner orbit-board-dialog-status");
+    node.setAttribute("role", "status");
+    node.hidden = true;
+    return node;
+  }
+
+  setStatus(node, message, tone = "warning") {
+    if (!node) return;
+    node.textContent = message ? t(message) : "";
+    node.dataset.tone = tone;
+    node.hidden = !message;
+  }
+
+  // Explicit actions report errors in the dialog's status line; `plugin.run` keeps the busy state.
+  attempt(label, action, control) {
+    return this.plugin.run(label, async () => {
+      this.error = "";
+      try { await action(); }
+      catch (error) { this.error = t("{field}: {value}", { field: t(label), value: errorText(error) }); }
+      if (!this.disposed) this.showError?.(this.error);
+    }, control);
+  }
+
+  watch(callback) {
+    this.unsubscribe?.();
+    this.unsubscribe = this.plugin.subscribe(() => {
+      if (!this.disposed) callback();
+    });
+  }
+
+  onClose() {
+    this.disposed = true;
+    this.unsubscribe?.();
+    this.plugin.modals.delete(this);
+    this.renderOwner.unload();
+    this.contentEl.replaceChildren();
+  }
+}
+
+class SaveViewModal extends BoardModal {
+  constructor(plugin, view) {
+    super(plugin);
+    this.view = view;
+    this.state = copy(view.state);
+    this.previous = plugin.snapshot().views.find((record) => record.id === view.selectedViewId);
+    if (this.previous) this.previous = copy(this.previous);
+  }
+
+  onOpen() {
+    this.mount("Save a shared view", "narrow");
+    element(this.hero, "p", "orbit-board-dialog-lead", "Saves the current filters, grouping and sort for the whole team; @me means each reader.");
+    const form = element(this.contentEl, "form", "orbit-board-dialog-form");
+    this.name = kitField(form, "View name", wrap => input(wrap, "text", this.previous?.values.name || ""), { field: "name" });
+    this.name.required = true;
+    this.name.placeholder = t("For example: Open tasks this week");
+    const own = this.previous && this.previous.values.owner === this.plugin.snapshot().actor && !conflicted(this.previous);
+    const row = element(form, "label", "orbit-board-check-row");
+    // Updating applies only while a saved view is selected.
+    row.hidden = !this.previous;
+    this.overwrite = input(row, "checkbox", false);
+    const text = element(row, "span", "orbit-board-check-text");
+    element(text, "span", "", "Update the selected view");
+    element(text, "span", "orbit-ui-field-help", own ? "Only its owner can update it. Leave unchecked to save a copy." : "You can't update this view, so a copy will be saved.");
+    this.overwrite.disabled = !own;
+    element(form, "p", "orbit-ui-field-help", "Shared views are visible to all collaborators; names and filters are not private.");
+    // Filters a shared view cannot carry for every build (several values in one field, members, due dates) stay here.
+    if (this.view.unshared?.length) kit.el(form, "p", "orbit-ui-field-help orbit-board-save-local",
+      t("These filters stay on this device and are not saved in the shared view: {fields}.", { fields: this.view.unshared.join(language() === "en" ? ", " : "、") }));
+    this.banner = this.statusLine(form);
+    const { end } = this.footer(form);
+    kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
+    this.save = this.primary = kitButton(end, "Save view", null, { mods: ["primary"] });
+    this.save.type = "submit";
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      void this.attempt("Save view", () => this.submit(), this.save);
+    });
+    const update = () => {
+      const snapshot = this.plugin.snapshot();
+      if (!this.error) this.setStatus(this.banner, snapshot.canWrite ? "" : snapshot.reason);
+      this.save.disabled = !snapshot.canWrite || this.save.dataset.busy === "true";
+    };
+    this.showError = message => message ? this.setStatus(this.banner, message, "error") : update();
+    this.watch(update);
+    update();
+    this.name.focus();
+  }
+
+  async submit() {
+    const api = await this.plugin.readyProvider(true);
+    const name = this.name.value.trim();
+    if (!name) throw new Error("Enter a view name.");
+    const draft = { name, filters: this.state.filters, groupBy: this.state.groupBy, sortBy: this.state.sortBy };
+    let id = newId();
+    let patch = draft;
+    if (this.overwrite.checked) {
+      if (!this.previous) throw new Error("Choose a view to update first.");
+      id = this.previous.id;
+      const current = api.get("view", id);
+      if (!current || current.values.owner !== api.getActor() || conflicted(current)) throw new Error("This view is unavailable, conflicted or belongs to another member. Save a copy instead.");
+      patch = changedFields(this.previous.values, draft);
+      assertUnchanged(this.previous.values, current.values, Object.keys(patch));
+    }
+    if (Object.keys(patch).length) await api.mutate("view", id, patch);
+    // No toast: the saved view becomes the selected view in the Board header.
+    this.view.selectedViewId = id;
+    this.plugin.notify();
+    this.close();
+  }
+}
+
+// Scan scope (watched folders): one vault-relative folder per line.
+class ScopeModal extends BoardModal {
+  onOpen() {
+    this.mount("Scan scope", "narrow");
+    const service = this.plugin.provider()?.workspace;
+    element(this.hero, "p", "orbit-board-dialog-lead", t("The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.", { path: place("tasks") }));
+    this.banner = this.statusLine();
+    if (!service) { this.setStatus(this.banner, "Update and enable Orbit Identity first.", "error"); return; }
+    const form = element(this.contentEl, "form", "orbit-board-dialog-form");
+    const area = (label, help, value, rows, placeholder, field) => kitField(form, label, wrap => {
+      const node = element(wrap, "textarea", "orbit-board-folder-list");
+      node.rows = rows; node.value = value.join("\n"); node.spellcheck = false;
+      node.placeholder = t(placeholder);
+      return node;
+    }, { help, field });
+    // The empty folder ("") is the whole vault; it shows as an empty list, and an empty list saves as the whole vault.
+    const whole = service.scope.watchedFolders.includes("");
+    const watched = area("Include folders", "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.",
+      whole ? [] : service.scope.watchedFolders, 6, "Whole vault. Or one folder per line, for example Projects/Launch", "include");
+    const excluded = area("Exclude folders", "Subfolders to skip inside the included folders.", service.scope.excludedFolders, 3, "One folder per line, for example Projects/Launch", "exclude");
+    this.showError = message => this.setStatus(this.banner, message, "error");
+    const { end } = this.footer(form);
+    kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
+    const save = this.primary = kitButton(end, "Save and scan", null, { mods: ["primary"] });
+    save.type = "submit";
+    const lines = node => node.value.split("\n").map(path => path.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      void this.attempt("Save and scan", async () => {
+        const api = await this.plugin.readyProvider(true), folders = lines(watched);
+        await api.workspace.configure({ version: 1, watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
+        this.close();
+      }, save);
+    });
+    watched.focus();
+  }
+}
+
+module.exports = { BoardModal, SaveViewModal, ScopeModal, kitButton, kitField };
+
+},
+"orbit-board/src/mentions-panel.js": (module, exports) => {
+"use strict";
+
+// Mentions & requests tab (round Feature 12, 0.1.0-dev.6): OrbitBoardView methods applied by plugin.js. One folding
+// group per source document (folded until the member opens it, as this device remembers), one row per mention: what it
+// is (its block kind), where (the heading trail), its text, whom it names and when Notify told the reader. Converting
+// and linking it to a task are its hover actions; its menu holds the rest. Promotion records a personal task and never
+// rewrites the source; a converted or linked mention then lives in Tasks and leaves this tab. "Latest mention" orders
+// documents, and the top-level entries inside them, by the newest time Notify notified the reader about a mention
+// (re-sent rounds count); documents Notify has no time for follow by activity. "Title" orders documents by file name;
+// entries keep document order. A group draws its rows when first opened, a page at a time.
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { conflicted, friendly, richText, hierarchy, assigneesOf, errorText, collator, openMenu, MENTION_KINDS } = __orbitUse("orbit-board/src/ui.js");
+const { rowList, itemRow, kindIcon, timeCell, threadLast } = __orbitUse("orbit-board/src/rows.js");
+
+// Granularity follows the scanned Markdown structure; decision requests keep their own kind.
+const GRANULARITY = { heading: ["Section", "heading"], list: ["List", "list"], paragraph: ["Paragraph", "pilcrow"], blockquote: ["Quote", "quote"], document: ["Document", "file-text"] };
+const MAX_DEPTH = 3;
+
+function granularity(record) {
+  if (record.nativeKind === "request") return ["request", "Request", "vote"];
+  const structure = Object.hasOwn(GRANULARITY, record.source?.structure) ? record.source.structure : "paragraph";
+  return [structure, ...GRANULARITY[structure]];
+}
+// With the Title sort, pages whose names begin with a date (YYYY-MM-DD, YYYYMMDD or YYYY-MM) come first, newest first;
+// 0 leaves two other names to the title order (0.1.0).
+const DATED = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
+function dateOf(name) {
+  const match = DATED.exec(String(name || ""));
+  return match ? `${match[1]}${match[2] ?? match[4] ?? match[6]}${match[3] ?? match[5] ?? "00"}` : "";
+}
+function datedFirst(a, b) {
+  const left = dateOf(a), right = dateOf(b);
+  if (!left && !right) return 0;
+  if (!left || !right) return left ? -1 : 1;
+  return left === right ? 0 : left < right ? 1 : -1;
+}
+
+function fileName(path) {
+  return String(path || "").split("/").at(-1).replace(/\.md$/i, "");
+}
+// Breadcrumbs and row text are plain: no Markdown punctuation, link targets, block IDs or Orbit markers.
+function plain(text) {
+  return friendly(String(text ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/\s+\^[\w-]+\s*$/, "")
+    .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").replace(/^#+\s*/, "").replace(/\s+/g, " ")).trim();
+}
+function headingTrail(record) {
+  const headings = Array.isArray(record.source?.headings) ? record.source.headings : [];
+  return headings.map(item => plain(typeof item === "string" ? item : item?.text ?? item?.title ?? "")).filter(Boolean);
+}
+// The group header already names the file, so the trail drops a first heading that repeats the file name.
+function breadcrumb(record) {
+  const trail = headingTrail(record), name = plain(fileName(record.source?.path || record.values?.note)).toLocaleLowerCase();
+  return trail.length && trail[0].toLocaleLowerCase() === name ? trail.slice(1) : trail;
+}
+// A block's text as plain lines: list markers, task boxes, quote marks and headings' hashes left out.
+function textLines(record) {
+  return String(record.source?.text || richText(record, true) || "").split("\n")
+    .map(line => plain(line.replace(/^\s*>\s?/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, ""))).filter(Boolean);
+}
+// Notify's latest mention notification per record ID (api.mentionTimes, 0.0.9+), or null without it: the order then
+// falls back to activity silently.
+function notifyTimes(app, ids) {
+  try {
+    const api = app?.plugins?.plugins?.["orbit-notify"]?.api;
+    if (typeof api?.mentionTimes !== "function") return null;
+    const times = api.mentionTimes(ids);
+    return times instanceof Map ? times : null;
+  } catch { return null; }
+}
+function mentionText(record) {
+  return [record.values?.title, record.source?.text, record.source?.path, ...headingTrail(record), ...assigneesOf(record)].join("\n").toLocaleLowerCase();
+}
+
+// Top-level entries (with the rows nested under them: children and deeper list items) newest first by their latest
+// notification time; a tie keeps document order (the sort is stable).
+function newestFirst(items, timeOf) {
+  const chunks = [];
+  for (const item of items) {
+    if (!chunks.length || (item.depth === 0 && !(item.record.source?.depth > 0))) chunks.push({ items: [], time: 0 });
+    const chunk = chunks.at(-1); chunk.items.push(item); chunk.time = Math.max(chunk.time, timeOf(item.record.id));
+  }
+  return chunks.sort((a, b) => b.time - a.time).flatMap(chunk => chunk.items);
+}
+
+const mentionsPanel = {
+  renderMentions(tasks, snapshot) {
+    const groups = new Map();
+    for (const record of tasks) {
+      const path = record.source?.path || record.values.note || "";
+      if (!groups.has(path)) groups.set(path, []);
+      groups.get(path).push(record);
+    }
+    const byTitle = (this.sortFor?.("mentions") || "activity") === "title", names = collator();
+    const timeOf = this.mentionClock(tasks.map(record => record.id), byTitle);
+    const ordered = [...groups].map(([path, records]) => {
+      const notified = Math.max(0, ...records.map(record => timeOf(record.id)));
+      return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot) };
+    }).sort((a, b) => (byTitle ? datedFirst(fileName(a.path), fileName(b.path)) || names.compare(fileName(a.path), fileName(b.path))
+      : Number(!a.notified) - Number(!b.notified) || b.notified - a.notified || b.activity - a.activity) || a.path.localeCompare(b.path));
+    if (!tasks.length) { kit.empty(this.board, { icon: "at-sign", text: t("No mentions match these filters. Choose All or clear the search.") }); return; }
+    // Kind | heading trail and text | people | when; convert, link and the menu show on hover.
+    const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 64px 76px", compact: this.opt("density", "mentions") === "compact", className: "is-mentions" });
+    list.style.setProperty("--orbit-ui-detail-col", "2 / -1");
+    for (const { path, records } of ordered) this.renderMentionGroup(list, path, records, snapshot, timeOf, byTitle);
+  },
+
+  // The notification time of each shown mention (0 when Notify has none), and the key mentionTimesChanged compares.
+  mentionClock(ids, byTitle) {
+    const times = notifyTimes(this.app || this.plugin.app, ids);
+    const timeOf = id => { const value = Number(times?.get(id)); return Number.isFinite(value) && value > 0 ? value : 0; };
+    this.mentionIds = byTitle ? null : ids;
+    this.mentionTimesKey = byTitle ? "" : ids.map(id => timeOf(id)).join(",");
+    return timeOf;
+  },
+
+  // Notify's rows changed: only a Mentions tab ordered by latest mention whose times moved redraws.
+  mentionTimesChanged() {
+    if (this.mode !== "mentions" || !this.mentionIds || !this.board) return;
+    const times = notifyTimes(this.app || this.plugin.app, this.mentionIds);
+    const key = this.mentionIds.map(id => { const value = Number(times?.get(id)); return Number.isFinite(value) && value > 0 ? value : 0; }).join(",");
+    if (key !== this.mentionTimesKey) this.refreshSafely(true);
+  },
+
+  // Most recent activity: the source file's modification time or the latest comment on one of its mentions.
+  mentionActivity(records, snapshot) {
+    const path = records[0].source?.path || "", ids = new Set(records.map(record => record.id));
+    let latest = Number(this.app.vault?.getAbstractFileByPath?.(path)?.stat?.mtime) || 0;
+    for (const comment of snapshot.comments || []) {
+      if (ids.has(comment.values?.taskId)) latest = Math.max(latest, Date.parse(comment.history?.at(-1)?.at || "") || 0);
+    }
+    return latest;
+  },
+
+  // One folding group per document: file icon, file name, folder and count; Source document properties (priority and
+  // permission) open from its header. Rows follow the document, or newest notification first.
+  renderMentionGroup(list, path, records, snapshot, timeOf, byTitle) {
+    const first = records[0], folder = path.split("/").slice(0, -1).join("/");
+    const api = this.plugin.provider(), editable = first.source && !first.source.managed && typeof api?.workspace?.updateDocument === "function";
+    const handle = this.tabGroup(list, { key: `mentions:${path}`, title: friendly(fileName(path)) || t("Untitled document"), icon: "file-text", count: records.length, folded: true,
+      actions: editable ? [{ icon: "sliders-horizontal", label: t("Source document properties"), onClick: event => kit.popover(event.currentTarget || event.target, panel => {
+        panel.classList.add("orbit-board-doc-popover");
+        this.plugin.documentControls(panel, first, { compact: true });
+      }, { width: 300 }) }] : [],
+      build: body => {
+        const ordered = [...records].sort((a, b) => (a.source?.line || 0) - (b.source?.line || 0));
+        const items = byTitle ? hierarchy(ordered) : newestFirst(hierarchy(ordered), timeOf);
+        this.pageRows(body, `mentions:${path}`, items, ({ record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id)), item => item.record.id);
+      } });
+    if (folder) {
+      const where = kit.el(handle.header.querySelector(".orbit-ui-group-toggle"), "span", "orbit-board-group-folder", friendly(folder));
+      handle.header.querySelector(".orbit-ui-count")?.before(where);
+    }
+    handle.el.dataset.group = path;
+  },
+
+  // A mention: its kind, the heading trail and its first line (the rest on a second line), whom it names, when Notify
+  // told the reader; convert and link on hover. A document card (the whole note assigned) names how many tasks it holds.
+  renderMentionRow(body, record, snapshot, depth, notified) {
+    const [kind, label, icon] = granularity(record), lines = textLines(record), trail = breadcrumb(record).join(" › ");
+    const row = itemRow(body, { focusKey: `${record.id}-row`, className: "orbit-board-mention", onOpen: () => this.openMention(record) });
+    row.dataset.kind = kind; row.style.setProperty("--orbit-board-depth", String(depth));
+    kindIcon(kit.cell(row, "mod-icon orbit-board-cell is-kind"), icon, t(label));
+    const title = kit.cell(row, "mod-title orbit-board-cell is-title");
+    if (trail && kind !== "document") kit.el(title, "span", "orbit-board-trail", trail);
+    const text = kind === "document" ? friendly(fileName(record.source?.path)) : lines[0] || plain(record.values.title) || trail;
+    kit.el(title, "span", "orbit-board-title", text).title = lines.join("\n") || text;
+    const marks = kit.el(title, "span", "orbit-board-marks");
+    if (kind === "document") {
+      const count = snapshot.tasks.filter(item => !MENTION_KINDS.includes(item.nativeKind) && (item.parentId || item.values.parentId) === record.id).length;
+      if (count) {
+        const show = kit.button(marks, { label: t("Contains {count} tasks", { count }), icon: "list-checks", variant: "quiet", size: "small", tooltip: t("Show this document's tasks"),
+          onClick: event => { event.stopPropagation(); this.showDocumentTasks(record.source?.path || ""); } });
+        show.dataset.focusKey = `${record.id}-tasks`;
+      }
+    }
+    this.discussion(row, record, "task", "", marks);
+    this.renderPeople(kit.cell(row, "mod-icon orbit-board-cell is-people"), assigneesOf(record), snapshot, { max: 3 });
+    timeCell(row, notified);
+    const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions"), blocked = !snapshot.canWrite || conflicted(record);
+    const convert = kit.iconButton(actions, { icon: "list-plus", label: t("Convert to task"), size: "small", onClick: () => this.attemptMention(record.id, "Convert to task", () => this.plugin.promote(record)) });
+    convert.disabled = blocked; convert.dataset.focusKey = `${record.id}-promote`;
+    const link = kit.iconButton(actions, { icon: "link", label: t("Link to task"), size: "small", onClick: () => this.attemptMention(record.id, "Link to task", () => this.plugin.linkMention(record)) });
+    link.disabled = blocked; link.dataset.focusKey = `${record.id}-link`;
+    const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, [
+      { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openTask(record.id) },
+      { title: "Open source", icon: "file-text", action: () => this.openMention(record) },
+      "separator",
+      { title: "Propose decision", icon: "vote", disabled: blocked, action: () => this.attemptMention(record.id, "Propose decision", () => this.plugin.propose(record.id)) },
+    ], event, more, this) });
+    more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`;
+    const failure = this.mentionErrors?.get(record.id), rest = lines.slice(kind === "document" ? 0 : 1).join(" ");
+    if (failure) {
+      const line = kit.cell(row, "mod-detail orbit-board-cell is-error");
+      kit.el(line, "span", "orbit-board-cell-text", failure.text);
+      if (!failure.shown) { line.setAttribute("role", "alert"); failure.shown = true; }
+      kit.iconButton(line, { icon: "x", label: t("Dismiss"), size: "small", onClick: () => { this.mentionErrors.delete(record.id); this.refreshSafely(true); } }).dataset.focusKey = `${record.id}-dismiss`;
+    } else if (rest && this.opt("density", "mentions") !== "compact") kit.cell(row, "mod-detail orbit-board-cell", rest);
+    threadLast(row);
+    return row;
+  },
+
+  // The row opens the source at its line; failures stay on the row.
+  openMention(record) {
+    return this.attemptMention(record.id, "Open source", async () => {
+      const api = this.plugin.provider();
+      if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+      await api.workspace.openSource(record.id);
+    });
+  },
+
+  showDocumentTasks(path) {
+    this.setSearch(path);
+    this.selectTab("tasks", "");
+  },
+
+  // Row actions report failures on the row itself, never in a corner toast; the row redraws only when its error changed.
+  async attemptMention(id, label, action) {
+    try { await action(); if (this.mentionErrors?.delete(id)) this.refreshSafely(true); }
+    catch (error) { (this.mentionErrors ||= new Map()).set(id, { text: t("{field}: {value}", { field: t(label), value: errorText(error) }) }); this.refreshSafely(true); }
+  },
+};
+
+module.exports = { mentionsPanel, MENTION_KINDS, mentionText, breadcrumb, headingTrail, fileName };
+
+},
+"orbit-collab-core/reveal.js": (module, exports) => {
+"use strict";
+
+// Opens a note at a target and flashes it: the one navigation every Orbit surface uses (Notify rows, Board cards, comment
+// threads, decisions). A target is found again by content when the note changed after it was recorded, so a position
+// follows its text (R7). Lines are 0-based and offsets refer to the LF-normalized text without a BOM (excerpt.normalize),
+// like CodeMirror lines minus one and Obsidian's eState line.
+//
+// Content keys let a record find its text again without storing the text: `lineKey(line)` and `blockKey(lines)` are
+// short SHA-256 digests of the text with Orbit markers removed and all whitespace runs collapsed, so indentation, trailing
+// spaces, re-wrapped markers and moves never change them, while any edit of the words does.
+const { createHash } = require("node:crypto");
+const { normalize, lineStarts, lineAt, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+
+const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
+// The highlight of a document change: longer, in green, lines and words (changes.js).
+const CHANGE_MS = 6000, CHANGE = "orbit-change-flash";
+const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const KEY = /^[0-9a-f]{16}$/;
+
+// Normalized line text, the shape both keys hash; blank lines and marker-only lines give "".
+const keyText = line => String(line ?? "").replace(MARKERS, " ").replace(/\s+/g, " ").trim();
+const hash = text => createHash("sha256").update(text).digest("hex").slice(0, 16);
+function lineKey(line) { const text = keyText(line); return text ? hash(text) : ""; }
+// A block key covers several lines (an array, or text split at line breaks); blank lines inside do not count.
+function blockKey(lines) {
+  const list = Array.isArray(lines) ? lines : String(lines ?? "").split("\n");
+  const text = list.map(keyText).filter(Boolean).join("\n");
+  return text ? hash(text) : "";
+}
+// The keys of lines start..end (inclusive) of a note: the first line's key and the key of the widened block.
+function contentKeys(text, start, end = start) {
+  const source = normalize(text), lines = source.split("\n");
+  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return {};
+  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
+  let first = start; while (first < lines.length - 1 && !keyText(lines[first]) && first < (span?.end ?? start)) first++;
+  const result = {}, line = lineKey(lines[first]), block = span ? blockKey(lines.slice(span.start, span.end + 1)) : "";
+  if (line) result.lineKey = line;
+  if (block) result.blockKey = block;
+  return result;
+}
+
+const integer = value => Number.isSafeInteger(value) && value >= 0;
+const nearest = (hits, line) => hits.length ? hits.reduce((best, hit) => Math.abs(hit - line) < Math.abs(best - line) ? hit : best) : null;
+const sameQuote = (a, b) => a === b || normalize(a).replace(/\s+/g, " ").trim() === normalize(b).replace(/\s+/g, " ").trim();
+// The first line of the note body: past front matter and blank lines.
+function topLine(lines) {
+  let start = 0;
+  if (lines[0] === "---") { let end = 1; while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++; if (end < lines.length) start = end + 1; }
+  while (start < lines.length - 1 && !lines[start].trim()) start++;
+  return start;
+}
+
+// Resolves a target against the note text: { from, to, line, endLine, range, exact, found } where `range` says the
+// target is a character range (flashed as marked text) and not whole lines; `found` names the rule that matched.
+function resolveTarget(text, target = {}) {
+  const source = normalize(text), lines = source.split("\n"), starts = lineStarts(source), last = lines.length - 1;
+  const hint = integer(target.line) ? Math.min(target.line, last) : integer(target.from) && target.from <= source.length ? lineAt(starts, target.from) : 0;
+  const span = (lineFrom, lineTo, found, exact) => {
+    const widened = widenLines(source, lineFrom, lineTo) || { start: lineFrom, end: lineTo };
+    const start = Math.min(widened.start, lineFrom), end = Math.max(widened.end, lineTo);
+    return { from: starts[start], to: starts[end] + lines[end].length, line: start, endLine: end, range: false, exact, found };
+  };
+  const ranged = (from, to, found, exact) => ({ from, to, line: lineAt(starts, from), endLine: lineAt(starts, Math.max(from, to - 1)), range: true, exact, found });
+  const length = integer(target.endLine) && integer(target.line) && target.endLine >= target.line ? target.endLine - target.line : 0;
+  const quote = typeof target.quote === "string" && target.quote.trim() ? normalize(target.quote) : "";
+
+  // 1. Offsets, proven by the quote when one is given.
+  // An empty range (a whole-page anchor) is no position: the rules below place it.
+  if (integer(target.from) && integer(target.to) && target.to > target.from && target.to <= source.length) {
+    if (!quote || sameQuote(source.slice(target.from, target.to), quote)) return ranged(target.from, target.to, "range", true);
+  }
+  // 2. A block ID at a line end.
+  const blockId = typeof target.blockId === "string" ? target.blockId.replace(/^\^/, "").trim() : "";
+  if (blockId && /^[A-Za-z0-9-]+$/.test(blockId)) {
+    const pattern = new RegExp(`(?:^|\\s)\\^${blockId}\\s*$`), hits = lines.map((line, index) => pattern.test(line) ? index : -1).filter(index => index >= 0);
+    const hit = nearest(hits, hint);
+    if (hit !== null) return span(hit, hit, "blockId", hits.length === 1 && (!integer(target.line) || hit === target.line));
+  }
+  // 3. Content keys: the line key names the line; the block key confirms it or, alone, names the block.
+  const wantLine = typeof target.lineKey === "string" && KEY.test(target.lineKey) ? target.lineKey : "";
+  const wantBlock = typeof target.blockKey === "string" && KEY.test(target.blockKey) ? target.blockKey : "";
+  if (wantLine || wantBlock) {
+    const list = blocks(source), blockOf = new Map(), blockHits = [];
+    for (const block of list) {
+      if (!wantBlock) break;
+      if (blockKey(lines.slice(block.start, block.end + 1)) === wantBlock) blockHits.push(block);
+    }
+    // A widened block can span several parsed blocks (an item and its continuation); try the pairs too when needed.
+    if (wantBlock && !blockHits.length) for (let index = 0; index + 1 < list.length; index++) {
+      const a = list[index], b = list[index + 1];
+      if (blockKey(lines.slice(a.start, b.end + 1)) === wantBlock) blockHits.push({ start: a.start, end: b.end });
+    }
+    for (const block of blockHits) for (let line = block.start; line <= block.end; line++) blockOf.set(line, block);
+    if (wantLine) {
+      const hits = lines.map((line, index) => lineKey(line) === wantLine ? index : -1).filter(index => index >= 0);
+      const inBlock = hits.filter(index => blockOf.has(index)), hit = nearest(inBlock.length ? inBlock : hits, hint);
+      if (hit !== null) {
+        const block = blockOf.get(hit), exact = hit === target.line && (!wantBlock || Boolean(block));
+        return block ? span(hit, Math.max(hit, block.end), "key", exact) : span(hit, hit + Math.min(length, last - hit), "key", exact);
+      }
+    }
+    if (blockHits.length) {
+      const hit = blockHits.reduce((best, block) => Math.abs(block.start - hint) < Math.abs(best.start - hint) ? block : best);
+      return span(hit.start, hit.end, "key", hit.start === target.line);
+    }
+  }
+  // 4. The quoted text, unique or nearest to the hint.
+  if (quote) {
+    const hits = []; for (let at = source.indexOf(quote); at >= 0 && hits.length < 500; at = source.indexOf(quote, at + 1)) hits.push(at);
+    if (hits.length) {
+      const at = hits.reduce((best, hit) => Math.abs(lineAt(starts, hit) - hint) < Math.abs(lineAt(starts, best) - hint) ? hit : best);
+      return ranged(at, at + quote.length, "quote", false);
+    }
+  }
+  // 5. The recorded line (clamped), unless it is blank; 6. a heading; 7. the top of the note.
+  const contentGiven = Boolean(quote || wantLine || wantBlock || blockId);
+  if (integer(target.line)) {
+    let line = Math.min(target.line, last);
+    while (line < last && !lines[line].trim()) line++;
+    while (line > 0 && !lines[line].trim()) line--;
+    if (lines[line].trim()) return span(line, Math.min(last, Math.max(line, line + length)), "line", !contentGiven && line === target.line);
+  }
+  const heading = typeof target.heading === "string" ? target.heading.replace(/^#+\s*/, "").trim() : "";
+  if (heading) {
+    const hit = lines.findIndex(line => { const match = HEADING.exec(line); return match && match[2].replace(MARKERS, "").trim() === heading; });
+    if (hit >= 0) return span(hit, hit, "heading", !contentGiven);
+  }
+  const top = topLine(lines);
+  return span(top, top, "top", false);
+}
+
+// The flash style, once per document (popout windows have their own).
+function ensureStyle(doc) {
+  // A bundle from before the change highlight may have added the style first: its copy lacks the change rules.
+  const existing = doc?.getElementById?.(STYLE_ID);
+  if (!doc || (existing && existing.textContent.includes(CHANGE))) return;
+  existing?.remove?.();
+  const style = doc.createElement("style");
+  style.id = STYLE_ID;
+  style.textContent = `@keyframes orbit-reveal-fade {
+  0%, 35% { background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent); }
+  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
+}
+.${FLASH} { animation: orbit-reveal-fade var(--orbit-reveal-ms, ${FLASH_MS}ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
+.cm-line.${FLASH} { border-radius: 0; }
+/* Document changes (changes.js): what another member added or changed, in green, for a few seconds. */
+@keyframes orbit-change-fade {
+  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }
+  100% { background-color: transparent; }
+}
+.${CHANGE} { animation: orbit-change-fade var(--orbit-reveal-ms, ${CHANGE_MS}ms) ease-out forwards; border-radius: 3px; }
+.cm-line.${CHANGE} { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }
+.${CHANGE}.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }
+@keyframes orbit-change-word {
+  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }
+  100% { background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .${CHANGE}, .${CHANGE}.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }
+  .${FLASH} { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+  .cm-line.${FLASH} { outline: none; }
+}`;
+  (doc.head || doc.documentElement)?.appendChild(style);
+}
+
+// Flashes an element (row, card, comment): scrolls it into view and adds the shared flash class for flashMs.
+function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
+  if (!element?.classList) return false;
+  ensureStyle(element.ownerDocument);
+  try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
+  element.classList.remove(className);
+  void element.offsetWidth; // Restart the animation when the same element flashes twice.
+  element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
+  element.classList.add(className);
+  clearTimeout(element.__orbitRevealTimer);
+  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(className); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
+  return true;
+}
+
+// CodeMirror flash: one StateField per bundle, installed into a view on first use through StateEffect.appendConfig.
+// The CodeMirror modules are Obsidian's host copies; requiring them lazily keeps this module loadable in Node.
+let editorFlash = null;
+function flashKit() {
+  if (editorFlash) return editorFlash;
+  const { StateEffect, StateField } = require("@codemirror/state");
+  const { EditorView, Decoration } = require("@codemirror/view");
+  const set = StateEffect.define();
+  const field = StateField.define({
+    create: () => Decoration.none,
+    update(value, transaction) {
+      value = value.map(transaction.changes);
+      for (const effect of transaction.effects) if (effect.is(set)) value = effect.value;
+      return value;
+    },
+    provide: source => EditorView.decorations.from(source),
+  });
+  editorFlash = { set, field, EditorView, Decoration, StateEffect, installed: new WeakSet() };
+  return editorFlash;
+}
+function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = true) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "﻿" ? 1 : 0;
+  ensureStyle(cm.dom?.ownerDocument);
+  if (!kit.installed.has(cm)) {
+    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
+    kit.installed.add(cm);
+  }
+  const clamp = value => Math.max(0, Math.min(doc.length, value + shift));
+  const decorations = [], first = Math.min(doc.lines, line + 1), lastLine = Math.min(doc.lines, endLine + 1);
+  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } };
+  if (range && to > from) decorations.push(kit.Decoration.mark({ class: FLASH, ...style }).range(clamp(from), clamp(to)));
+  else for (let number = first; number <= lastLine; number++) decorations.push(kit.Decoration.line({ class: FLASH, ...style }).range(doc.line(number).from));
+  const anchor = clamp(range ? from : doc.line(first).from);
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(anchor, { y: "center" }));
+  cm.dispatch({ effects });
+  // Rendered blocks (tables, math, embeds) replace their lines in Live Preview; flash their widgets too.
+  const win = cm.dom?.ownerDocument?.defaultView || globalThis;
+  win.requestAnimationFrame?.(() => {
+    for (const widget of cm.contentDOM?.querySelectorAll?.(".cm-embed-block, .cm-table-widget, .math-block, .cm-callout") || []) {
+      let pos = -1; try { pos = cm.posAtDOM(widget); } catch { continue; }
+      if (pos >= clamp(range ? from : doc.line(first).from) && pos <= clamp(range ? to : doc.line(lastLine).to)) flashElement(widget, { flashMs, scroll: false });
+    }
+  });
+  clearTimeout(cm.__orbitRevealTimer);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+}
+
+// Change highlights in Source and Live Preview: whole lines ({ lines: [0-based] }) and word ranges ({ marks: [{ line,
+// from, to }] with columns in that line), fading over flashMs; the first one is scrolled into the middle. Returns how many
+// decorations were placed.
+function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
+  ensureStyle(cm.dom?.ownerDocument);
+  if (!kit.installed.has(cm)) {
+    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
+    kit.installed.add(cm);
+  }
+  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } }, decorations = [], starts = [];
+  for (const line of new Set(lines)) {
+    if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
+    const from = doc.line(line + 1).from;
+    decorations.push(kit.Decoration.line({ class: CHANGE, ...style }).range(from)); starts.push(from);
+  }
+  for (const mark of marks) {
+    if (!Number.isInteger(mark?.line) || mark.line < 0 || mark.line >= doc.lines) continue;
+    const info = doc.line(mark.line + 1), lead = mark.line === 0 ? shift : 0;
+    const from = Math.min(info.to, info.from + lead + mark.from), to = Math.min(info.to, info.from + lead + mark.to);
+    if (to > from) { decorations.push(kit.Decoration.mark({ class: `${CHANGE} is-word`, ...style }).range(from, to)); starts.push(from); }
+  }
+  if (!decorations.length) return 0;
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(Math.min(...starts), { y: "center" }));
+  cm.dispatch({ effects });
+  clearTimeout(cm.__orbitRevealTimer);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+  return decorations.length;
+}
+// Change highlights in Reading view: the rendered sections that hold any of the lines (0-based), the first one scrolled
+// into view. Sections render lazily, so the first line is scrolled to first and the rest are found as they appear.
+async function flashSections(view, lines, flashMs = CHANGE_MS) {
+  const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
+  if (!wanted.length) return 0;
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
+  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  try { view.previewMode?.applyScroll?.(wanted[0]); } catch { /* Older hosts scroll through eState only. */ }
+  ensureStyle(view.containerEl?.ownerDocument);
+  const started = Date.now(), done = new Set();
+  let first = true;
+  while (Date.now() - started < 1000) {
+    await frame();
+    for (const section of view.previewMode?.renderer?.sections || []) {
+      const span = sectionLines(section), el = section?.el;
+      if (!span || !el || done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(line => line >= span.start && line <= span.end)) continue;
+      done.add(el);
+      flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE }); first = false;
+    }
+    if (done.size && Date.now() - started > 300) break;
+  }
+  return done.size;
+}
+// A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
+const sectionLines = section => {
+  const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
+  return Number.isInteger(start) ? { start, end: Number.isInteger(end) ? end : start } : null;
+};
+// Reading view: the rendered sections that cover the lines, once lazy rendering made them exist (at most about a second).
+async function flashPreview(view, { line, endLine }, flashMs) {
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
+  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  try { view.previewMode?.applyScroll?.(line); } catch { /* Older hosts scroll through eState only. */ }
+  const started = Date.now();
+  let sections = [];
+  while (Date.now() - started < 1000) {
+    await frame();
+    const all = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, lines: sectionLines(section) })).filter(section => section.el && section.lines);
+    sections = all.filter(section => section.lines.end >= line && section.lines.start <= endLine && section.el.isConnected && section.el.offsetHeight > 0);
+    if (sections.length) break;
+    if (Date.now() - started > 600 && all.length) {
+      // The nearest rendered section stands in for one that never appeared.
+      const shown = all.filter(section => section.el.isConnected && section.el.offsetHeight > 0);
+      const best = shown.reduce((pick, section) => !pick || Math.abs(section.lines.start - line) < Math.abs(pick.lines.start - line) ? section : pick, null);
+      if (best) { sections = [best]; break; }
+    }
+  }
+  sections.forEach((section, index) => flashElement(section.el, { flashMs, scroll: index === 0, block: "center" }));
+  return sections.length > 0;
+}
+
+// Where a note opens (0.1.0). `newLeaf` takes a mode: falsy or "reuse" (a leaf that shows the note, else the most recent
+// main-area Markdown or empty leaf unless pinned, else a new tab), "current" (that most recent leaf even when another
+// tab shows the note; a new tab when it is pinned), true or "tab" (a new tab), "split" or "window". A leaf that shows the
+// note counts also while it is a deferred background tab that has not loaded yet; leaves in the main area come first.
+const MODES = new Set(["reuse", "current", "tab", "split", "window"]);
+function leafMode(newLeaf) { return newLeaf === true ? "tab" : MODES.has(newLeaf) ? newLeaf : "reuse"; }
+function leafFor(app, file, newLeaf) {
+  const workspace = app.workspace, mode = leafMode(newLeaf);
+  if (mode === "reuse") {
+    const showing = (workspace.getLeavesOfType?.("markdown") || []).filter(leaf => {
+      if (leaf.view?.file?.path === file.path) return true;
+      try { return leaf.getViewState?.()?.state?.file === file.path; } catch { return false; }
+    });
+    const main = showing.find(leaf => leaf.getRoot?.() === workspace.rootSplit);
+    if (main || showing[0]) return main || showing[0];
+  }
+  if (mode === "reuse" || mode === "current") {
+    const recent = workspace.getMostRecentLeaf?.(workspace.rootSplit) || workspace.getMostRecentLeaf?.();
+    const type = recent?.view?.getViewType?.();
+    const pinned = recent && (recent.pinned === true || recent.getViewState?.().pinned === true);
+    if (recent && !pinned && recent.getRoot?.() === workspace.rootSplit && (mode === "current" || ["markdown", "empty"].includes(type))) return recent;
+  }
+  return workspace.getLeaf(mode === "split" || mode === "window" ? mode : "tab");
+}
+// The mode of one click: a modifier click (Cmd/Ctrl, with Alt for a split and Shift for a window: Obsidian's Keymap) or
+// a middle click opens apart whatever the setting; otherwise the member's setting ("reuse", "current" or "tab").
+function clickMode(event, setting = "reuse") {
+  if (event && event.button === 1) return "tab";
+  let mod = false;
+  try { mod = event ? require("obsidian").Keymap?.isModEvent?.(event) : false; } catch { mod = false; }
+  if (mod) return mod === true ? "tab" : MODES.has(mod) ? mod : "tab";
+  return MODES.has(setting) ? setting : "reuse";
+}
+// openPlace(app, target, { mode, event, ...options }): the one way a surface opens a place in a note by a click, in the
+// leaf that clickMode(event, mode) names; target and options as revealInNote's.
+function openPlace(app, target, { mode = "reuse", event = null, ...options } = {}) {
+  return revealInNote(app, target, { ...options, newLeaf: clickMode(event, mode) });
+}
+
+// Folded headings and collapsed callouts that hide lines line..endLine are opened first, so the flash can be seen.
+function unfoldEditor(cm, from, to) {
+  try {
+    const { foldedRanges, unfoldEffect } = require("@codemirror/language"), effects = [];
+    foldedRanges(cm.state).between(0, cm.state.doc.length, (start, end) => { if (start <= to && end >= from) effects.push(unfoldEffect.of({ from: start, to: end })); });
+    if (effects.length) cm.dispatch({ effects });
+  } catch { /* A host without the fold API. */ }
+  expandCallouts(cm.contentDOM, element => { try { const pos = cm.posAtDOM(element); return pos >= from - 1 && pos <= to; } catch { return false; } });
+}
+// A collapsed callout in Live Preview or Reading view: a click on its title opens it, as the member's own click would.
+function expandCallouts(root, within) {
+  for (const callout of root?.querySelectorAll?.(".callout.is-collapsed") || []) {
+    if (!within(callout)) continue;
+    try { callout.querySelector(".callout-title")?.click(); } catch { /* Decoration only. */ }
+  }
+}
+// Reading view: when the line's section is hidden (zero height) under a folded heading, the nearest folded heading above
+// it opens through its own fold toggle; a collapsed callout that holds the line opens too.
+function unfoldPreview(view, line) {
+  const sections = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, span: sectionLines(section) })).filter(item => item.el && item.span);
+  const own = sections.find(item => item.span.start <= line && item.span.end >= line);
+  if (own && !own.el.offsetHeight) {
+    const folded = sections.filter(item => item.span.start < line && item.el.offsetHeight > 0 && item.el.querySelector?.(".is-collapsed .heading-collapse-indicator, .heading-collapse-indicator.is-collapsed")).at(-1);
+    try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch { /* Decoration only. */ }
+  }
+  if (own) expandCallouts(own.el, () => true);
+}
+const nextFrame = win => new Promise(resolve => (win?.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+// Whether the document position is inside the editor's visible area.
+function inView(cm, pos) {
+  try { const at = cm.coordsAtPos(pos), box = cm.scrollDOM.getBoundingClientRect(); return Boolean(at) && at.top >= box.top && at.bottom <= box.bottom; } catch { return true; }
+}
+
+// Opens `path` and lands on the target in the leaf leafFor picks (`newLeaf`, above). Opens what hides the target (a
+// folded heading, a collapsed callout), scrolls it into the vertical middle, flashes it, checks one frame later that it
+// is still in view (Obsidian's own scroll to the opened line may land later) and resolves
+// { ok: true, from, to, exact, line, endLine, found } (offsets in LF-normalized text; lines 0-based; exact=false when found
+// again by content or fell back; found is "range" | "blockId" | "key" | "quote" | "line" | "heading" | "top"). The leaf
+// is the result's non-enumerable `leaf`. Throws Error(user-facing message) only when the file itself is unavailable.
+async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {},
+  { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
+  const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
+  if (!file || file.children !== undefined || typeof file.extension !== "string") throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
+  const leaf = leafFor(app, file, newLeaf);
+  try { await leaf.loadIfDeferred?.(); } catch { /* Opened below. */ }
+  const already = leaf.view?.file?.path === file.path;
+  // Resolve against the saved text first, to open Reading view at the right line; the editor text, which may hold unsaved
+  // edits, decides the final place in Source and Live Preview.
+  let text;
+  try { text = await app.vault.cachedRead(file); } catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
+  const target = { line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading };
+  let found = resolveTarget(text, target);
+  if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });
+  if (focus) { try { app.workspace.setActiveLeaf(leaf, { focus: true }); } catch { /* Older host signature. */ } }
+  try { await app.workspace.revealLeaf?.(leaf); } catch { /* Revealing is cosmetic. */ }
+  const view = leaf.view, mode = view?.getMode?.();
+  if (mode === "source" && view.editor?.cm) {
+    const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
+    if (live !== normalize(text)) found = resolveTarget(live, target);
+    const span = () => { const doc = cm.state.doc, first = Math.min(doc.lines, found.line + 1), last = Math.min(doc.lines, found.endLine + 1); return [doc.line(first).from, doc.line(last).to]; };
+    try { unfoldEditor(cm, ...span()); } catch { /* Nothing folded. */ }
+    const scroll = () => cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, found.range ? found.from : span()[0]), { y: "center" }) });
+    if (flash) flashEditor(cm, found, flashMs); else scroll();
+    // A leaf that was just revealed or opened may not have its final size yet: one frame later, scroll again if needed.
+    await nextFrame(cm.dom?.ownerDocument?.defaultView);
+    try { if (!inView(cm, Math.min(cm.state.doc.length, found.range ? found.from : span()[0]))) scroll(); } catch { /* Destroyed editor. */ }
+  } else if (mode === "preview") {
+    if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch { /* Scroll below. */ } }
+    try { unfoldPreview(view, found.line); } catch { /* Nothing folded. */ }
+    if (flash) await flashPreview(view, found, flashMs);
+    else { try { view.previewMode?.applyScroll?.(found.line); } catch { /* Opened at the line already. */ } }
+  } else if (already) {
+    try { view?.setEphemeralState?.({ line: found.line }); } catch { /* Unknown view: the note is open. */ }
+  }
+  const result = { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
+  Object.defineProperty(result, "leaf", { value: leaf, enumerable: false });
+  return result;
+}
+
+module.exports = { revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
+
+},
 "orbit-collab-core/live-editor.js": (module, exports) => {
 "use strict";
 // Obsidian-like Markdown composer. Prefers the host's own embedded Markdown editor (Live
@@ -18108,6 +17714,7 @@ module.exports = { liveMarkdown };
 // typed date (year, month and day). Only dates from 2000-01-01 to 2100-12-31 commit.
 const { Platform, Scope, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 
 const MIN = "2000-01-01", MAX = "2100-12-31", DAY = 86400000;
 const pad = number => String(number).padStart(2, "0");
@@ -18212,12 +17819,6 @@ function create(doc, tag, className = "", text) {
   return node;
 }
 const append = (parent, tag, className, text) => parent.appendChild(create(parent.ownerDocument, tag, className, text));
-function iconButton(parent, icon, label, action) {
-  const control = append(parent, "button", "orbit-ui-icon-btn mod-small");
-  control.type = "button"; setIcon?.(control, icon); control.setAttribute("aria-label", label);
-  control.addEventListener("click", action);
-  return control;
-}
 
 let current = null; // At most one picker is open at a time.
 let fieldSerial = 0;
@@ -18243,9 +17844,9 @@ class DatePicker {
     this.quick.setAttribute("role", "group"); this.quick.setAttribute("aria-label", t("Quick choices"));
     this.renderQuick();
     const calendar = append(body, "div", "orbit-ui-date-picker-calendar"), head = append(calendar, "div", "orbit-ui-date-picker-month");
-    this.prev = iconButton(head, "chevron-left", t("Previous month"), () => this.shift(-1));
+    this.prev = kit.iconButton(head, { icon: "chevron-left", label: t("Previous month"), size: "small", onClick: () => this.shift(-1) });
     this.title = append(head, "div", "orbit-ui-date-picker-month-title");
-    this.next = iconButton(head, "chevron-right", t("Next month"), () => this.shift(1));
+    this.next = kit.iconButton(head, { icon: "chevron-right", label: t("Next month"), size: "small", onClick: () => this.shift(1) });
     this.grid = append(calendar, "div", "orbit-ui-date-picker-grid");
     this.grid.setAttribute("role", "grid");
     this.renderMonth();
@@ -18294,29 +17895,22 @@ class DatePicker {
     this.root.style.top = `${Math.round(top)}px`;
   }
 
+  // Quick choices are the kit's popover rows (ui-kit.js): the label, the date as the hint and a check mark on the date
+  // that is set; Clear follows in a section of its own.
   renderQuick() {
     this.quick.replaceChildren();
-    const base = today(), weekend = weekday(base) > 4;
+    const base = today(), weekend = weekday(base) > 4, section = kit.popSection(this.quick);
     const choices = [["Today", base], ["Tomorrow", addDays(base, 1)],
       // On a weekend this week's Friday has passed, so the choice offers next Friday instead.
       weekend ? ["Next Friday", addDays(base, 11 - weekday(base))] : ["This Friday", addDays(base, 4 - weekday(base))],
       ["Next Monday", addDays(base, 7 - weekday(base))], ["In one week", addDays(base, 7)], ["In two weeks", addDays(base, 14)]];
     for (const [label, date] of choices) {
-      const value = iso(date), option = append(this.quick, "button", "orbit-ui-date-picker-option");
-      option.type = "button";
-      append(option, "span", "orbit-ui-date-picker-option-label", t(label));
-      append(option, "span", "orbit-ui-date-picker-option-date", formatDate(value, { relative: false }));
-      option.classList.toggle("is-selected", value === this.value);
+      const value = iso(date);
+      const option = kit.popRow(section, { label: t(label), hint: formatDate(value, { relative: false }), checked: value === this.value, onClick: () => this.pick(value) });
       if (value === this.value) option.setAttribute("aria-current", "true");
-      option.addEventListener("click", () => this.pick(value));
     }
     if (!this.value) return;
-    append(this.quick, "div", "orbit-ui-date-picker-divider");
-    const clear = append(this.quick, "button", "orbit-ui-date-picker-option mod-clear");
-    clear.type = "button";
-    setIcon?.(append(clear, "span", "orbit-ui-date-picker-option-icon"), "x");
-    append(clear, "span", "orbit-ui-date-picker-option-label", t("Clear"));
-    clear.addEventListener("click", () => { this.close({ focus: true }); this.onClear?.(); });
+    kit.popRow(kit.popSection(this.quick), { label: t("Clear"), icon: "x", onClick: () => { this.close({ focus: true }); this.onClear?.(); } });
   }
 
   // Six Monday-first weeks, so the popover keeps its height; one roving tab stop on the active day.
@@ -18486,6 +18080,1645 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
 }
 
 module.exports = { openDatePicker, dateField, formatDate, parseDate };
+
+},
+"orbit-board/src/whiteboard-panel.js": (module, exports) => {
+"use strict";
+
+// Whiteboard layout of the Tasks tab (0.1.0-dev.5): OrbitBoardView methods applied by plugin.js. The visible formal
+// tasks (the tab's filters apply) are cards on a plane that pans and zooms; their parents, prerequisites and related
+// tasks are the edges of one SVG overlay. Only cards near the visible area are in the DOM. Dragging a card moves it on an
+// 8 px grid; dragging from a card's handle to another card connects them, and a small menu asks which relation. Every
+// edge edit is a task write (ui.js addRelation / removeRelation). Positions are this device's file in the store
+// (Identity's `board.layout.get` returns the team's fold, `board.layout.set` writes this device's moves), saved five
+// seconds after the last move and when the view closes. Tasks without a position take automatic places in free space,
+// to the right of the placed cards (wbAutoPlaces), which are saved only when a member moves the task or chooses Tidy
+// layout.
+const { Menu } = require("obsidian");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const graph = __orbitUse("orbit-collab-core/task-graph.js");
+const { statusChip } = __orbitUse("orbit-collab-core/pickers.js");
+const { element, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, addRelation, removeRelation, errorText, plainTitleOf } = __orbitUse("orbit-board/src/ui.js");
+
+const CARD = { width: 240, height: 96 }, GRID = 8, MARGIN = 240, MIN_ZOOM = 0.25, MAX_ZOOM = 2, SAVE_DELAY = 5000, GAP = 32, COLUMNS = 8;
+const SVG = "http://www.w3.org/2000/svg";
+// The relations a connection can make, in the menu's order: the target becomes a subtask, waits for the source, or is
+// related to it.
+const CONNECT = [["parent", "As subtask", "list-tree"], ["blocks", "Finish this first", "arrow-right"], ["related", "Relate", "link"]];
+const snap = value => Math.round(value / GRID) * GRID;
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const finite = value => typeof value === "number" && Number.isFinite(value);
+
+const whiteboardPanel = {
+  // The view's whiteboard state outlives redraws: pan and zoom, the team's positions (`folded`), this device's moves not
+  // saved yet (`pending`), refusals shown on cards.
+  wbState() {
+    return this.wb ||= { x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), errors: new Map(), selected: "", unsupported: false, loading: null, timer: 0 };
+  },
+
+  renderWhiteboard(tasks, snapshot) {
+    const wb = this.wbState(), doc = this.board.ownerDocument;
+    this.board.classList.remove("is-scroll", "is-list", "is-lanes"); this.board.classList.add("is-whiteboard");
+    const nodes = tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind));
+    Object.assign(wb, { nodes, byId: new Map(nodes.map(task => [task.id, task])), snapshot, auto: new Map(), autoKey: "",
+      edges: graph.edgesOf(nodes), cycles: graph.cycleKeys(snapshot.tasks), cards: new Map() });
+    // The whiteboard's controls live in the header's second row (view-options.js), where the progress is otherwise.
+    const bar = this.wbBar || element(this.board, "div", "orbit-board-wb-bar");
+    bar.replaceChildren();
+    const icon = (name, label, action, key) => {
+      const control = kit.iconButton(bar, { icon: name, label: t(label), size: "small", onClick: action });
+      control.dataset.focusKey = `wb-${key}`;
+      return control;
+    };
+    wb.notice = element(bar, "span", "orbit-board-wb-notice");
+    icon("zoom-out", "Zoom out", () => this.wbZoom(wb.zoom / 1.25), "zoom-out");
+    wb.zoomLabel = element(bar, "span", "orbit-board-wb-zoom");
+    icon("zoom-in", "Zoom in", () => this.wbZoom(wb.zoom * 1.25), "zoom-in");
+    kit.button(bar, { label: t("Fit to window"), icon: "scan", variant: "quiet", size: "small", onClick: () => this.wbFit() }).dataset.focusKey = "wb-fit";
+    // Tidy layout asks once: the first press arms it, a second within a few seconds writes the automatic positions.
+    const tidy = kit.button(bar, { label: t("Tidy layout"), icon: "layout-grid", variant: "quiet", size: "small", onClick: () => {
+      const label = tidy.querySelector(".orbit-ui-btn-label");
+      if (!wb.armed) { wb.armed = true; if (label) label.textContent = t("Press again to arrange every task shown"); setTimeout(() => { wb.armed = false; if (tidy.isConnected && label) label.textContent = t("Tidy layout"); }, 4000); return; }
+      wb.armed = false; void this.wbTidy();
+    } });
+    tidy.dataset.focusKey = "wb-tidy";
+    const viewport = wb.viewport = element(this.board, "div", "orbit-board-wb-viewport");
+    viewport.tabIndex = 0; viewport.setAttribute("role", "application"); viewport.setAttribute("aria-label", t("Whiteboard"));
+    const layer = wb.layer = element(viewport, "div", "orbit-board-wb-layer");
+    const svg = wb.svg = doc.createElementNS?.(SVG, "svg") || element(layer, "div");
+    svg.setAttribute("class", "orbit-board-wb-edges");
+    if (svg.parentNode !== layer) layer.appendChild(svg);
+    if (!nodes.length) element(viewport, "p", "orbit-ui-empty orbit-board-empty", "No tasks match these filters. Clear the search or choose All.");
+    this.wbEvents(viewport);
+    this.wbNotice();
+    this.wbApply();
+    void this.wbLoad();
+  },
+
+  // Where a task sits: this device's unsaved move, else the team's fold, else its automatic place (wbAutoPlaces, kept
+  // current by wbApply).
+  wbPosition(id) {
+    const wb = this.wb;
+    return wb.pending.get(id) || wb.folded.get(id) || wb.auto.get(id) || { x: 0, y: 0 };
+  },
+
+  // The places of the shown tasks without a position: arranged on their own (wbArrange) and set to the right of the
+  // placed cards, top-aligned with them, so none covers a placed card. Computed again only when the shown tasks or the
+  // placed cards' extent change; nothing is written.
+  wbAutoPlaces() {
+    const wb = this.wb, placed = [], free = [];
+    for (const task of wb.nodes) (wb.pending.has(task.id) || wb.folded.has(task.id) ? placed : free).push(task);
+    const boxes = placed.map(task => wb.pending.get(task.id) || wb.folded.get(task.id));
+    const right = boxes.length ? Math.max(...boxes.map(place => place.x + CARD.width)) : 0, top = boxes.length ? Math.min(...boxes.map(place => place.y)) : 0;
+    const key = JSON.stringify([free.map(task => task.id), boxes.length ? [right, top] : null]);
+    if (wb.autoKey === key) return wb.auto;
+    const dx = boxes.length ? snap(right + GAP) : 0, dy = boxes.length ? snap(top) : 0, places = new Map();
+    for (const [id, place] of this.wbArrange(free)) places.set(id, { x: place.x + dx, y: place.y + dy });
+    wb.autoKey = key; wb.auto = places;
+    return places;
+  },
+
+  // An arrangement of `tasks` from (0, 0), in a stable order (when each was created, then its ID): the tasks a relation
+  // connects in layered columns (parents and prerequisites on the left, task-graph.js), the others in a grid of up to
+  // eight columns below them.
+  wbArrange(tasks) {
+    const stable = [...tasks].sort((a, b) => String(a.values.createdAt || "").localeCompare(String(b.values.createdAt || "")) || a.id.localeCompare(b.id));
+    const linked = new Set(graph.edgesOf(stable).flatMap(edge => [edge.from, edge.to]));
+    const places = graph.layered(this.wb.snapshot.tasks, stable.filter(task => linked.has(task.id)).map(task => task.id), CARD);
+    let below = 0;
+    for (const place of places.values()) below = Math.max(below, place.y + CARD.height + GAP);
+    const loose = stable.filter(task => !linked.has(task.id)), columns = Math.max(1, Math.min(COLUMNS, Math.ceil(Math.sqrt(loose.length))));
+    loose.forEach((task, index) => places.set(task.id, { x: snap((index % columns) * (CARD.width + GAP)), y: snap(below + Math.floor(index / columns) * (CARD.height + GAP)) }));
+    return places;
+  },
+
+  // The team's positions (Identity's board.layout.get). Without the request (an older Identity) positions stay in
+  // memory for this session and a note says so.
+  async wbLoad() {
+    const wb = this.wbState(), api = this.plugin.provider();
+    if (wb.loading || !api) return;
+    if (typeof api.request !== "function") { wb.unsupported = true; this.wbNotice(); return; }
+    wb.loading = (async () => {
+      try {
+        const result = await api.request({ operation: "board.layout.get" }), folded = new Map();
+        for (const node of Array.isArray(result?.nodes) ? result.nodes : []) if (typeof node?.id === "string" && finite(node.x) && finite(node.y)) folded.set(node.id, { x: node.x, y: node.y, at: String(node.at || "") });
+        const changed = JSON.stringify([...folded]) !== JSON.stringify([...wb.folded]);
+        wb.folded = folded; wb.unsupported = false;
+        if (changed && wb.viewport?.isConnected) this.wbApply();
+      } catch (error) {
+        if (/Unknown Identity request operation/.test(String(error?.message || ""))) wb.unsupported = true;
+        else this.plugin.logger?.warn?.("board.layout-read-failed", { error: error?.name || 'Error' });
+      } finally { wb.loading = null; this.wbNotice(); }
+    })();
+    return wb.loading;
+  },
+
+  wbNotice() {
+    const wb = this.wb;
+    if (!wb?.notice) return;
+    wb.notice.textContent = wb.unsupported ? t("The layout is not saved: update Orbit Identity to share it.") : "";
+    wb.notice.hidden = !wb.unsupported;
+  },
+
+  // Moves a card (also the e2e harness's entry point): the position snaps to the grid and is saved five seconds after
+  // the last move.
+  wbMove(id, x, y) {
+    const wb = this.wbState();
+    wb.pending.set(id, { id, x: snap(x), y: snap(y), at: new Date().toISOString() });
+    clearTimeout(wb.timer);
+    wb.timer = setTimeout(() => { void this.wbSave(); }, SAVE_DELAY);
+    if (wb.viewport?.isConnected) this.wbApply();
+  },
+
+  // Writes this device's unsaved moves (board.layout.set merges them into this device's file). Kept in memory when the
+  // request is missing or fails; a later save tries again.
+  async wbSave() {
+    const wb = this.wb;
+    clearTimeout(wb?.timer);
+    if (!wb?.pending.size || wb.unsupported) { this.wbNotice(); return false; }
+    const api = this.plugin.provider(), nodes = [...wb.pending.values()].sort((a, b) => a.id.localeCompare(b.id));
+    if (typeof api?.request !== "function") { wb.unsupported = Boolean(api); this.wbNotice(); return false; }
+    try {
+      await api.request({ operation: "board.layout.set", nodes });
+      for (const node of nodes) { if (wb.pending.get(node.id) === node) wb.pending.delete(node.id); wb.folded.set(node.id, node); }
+      return true;
+    } catch (error) {
+      if (/Unknown Identity request operation/.test(String(error?.message || ""))) wb.unsupported = true;
+      else {
+        this.plugin.logger?.warn?.("board.layout-write-failed", { nodes: nodes.length, error: error?.name || 'Error' });
+        this.showStatus?.(t("{field}: {value}", { field: t("Save layout"), value: errorText(error) }));
+      }
+      this.wbNotice();
+      return false;
+    }
+  },
+
+  // Tidy layout: every shown task arranged anew (wbArrange) becomes this device's newest entries, so the team sees them.
+  async wbTidy() {
+    const wb = this.wb, at = new Date().toISOString(), places = this.wbArrange(wb.nodes);
+    for (const task of wb.nodes) { const place = places.get(task.id); if (place) wb.pending.set(task.id, { id: task.id, x: place.x, y: place.y, at }); }
+    this.wbApply();
+    await this.wbSave();
+  },
+
+  wbZoom(zoom, cx, cy) {
+    const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
+    const next = clamp(zoom, MIN_ZOOM, MAX_ZOOM), px = cx ?? box.width / 2, py = cy ?? box.height / 2;
+    // The point under the pointer (or the centre) stays where it is.
+    wb.x = px - (px - wb.x) * next / wb.zoom; wb.y = py - (py - wb.y) * next / wb.zoom; wb.zoom = next;
+    this.wbApply();
+  },
+
+  wbFit() {
+    const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
+    if (!wb.nodes.length || !box.width) return;
+    this.wbAutoPlaces();
+    const places = wb.nodes.map(task => this.wbPosition(task.id));
+    const left = Math.min(...places.map(p => p.x)), top = Math.min(...places.map(p => p.y));
+    const right = Math.max(...places.map(p => p.x + CARD.width)), bottom = Math.max(...places.map(p => p.y + CARD.height));
+    wb.zoom = clamp(Math.min((box.width - 48) / (right - left), (box.height - 48) / (bottom - top)), MIN_ZOOM, MAX_ZOOM);
+    wb.x = (box.width - (right - left) * wb.zoom) / 2 - left * wb.zoom; wb.y = (box.height - (bottom - top) * wb.zoom) / 2 - top * wb.zoom;
+    this.wbApply();
+  },
+
+  // Applies pan and zoom, then draws the cards near the visible area (and removes the others) and the edges.
+  wbApply() {
+    const wb = this.wb;
+    if (!wb?.layer) return;
+    this.wbAutoPlaces();
+    wb.layer.style.transform = `translate(${wb.x}px, ${wb.y}px) scale(${wb.zoom})`;
+    wb.zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
+    const box = wb.viewport.getBoundingClientRect?.() || { width: 1200, height: 800 };
+    const view = { left: (-wb.x - MARGIN) / wb.zoom, top: (-wb.y - MARGIN) / wb.zoom, right: (box.width - wb.x + MARGIN) / wb.zoom, bottom: (box.height - wb.y + MARGIN) / wb.zoom };
+    wb.view = view;
+    const inView = place => place.x + CARD.width >= view.left && place.x <= view.right && place.y + CARD.height >= view.top && place.y <= view.bottom;
+    for (const task of wb.nodes) {
+      const place = this.wbPosition(task.id), card = wb.cards.get(task.id);
+      if (!inView(place)) { if (card && !card.classList.contains("is-moving")) { card.remove(); wb.cards.delete(task.id); } continue; }
+      const shown = card || this.wbCard(task);
+      shown.style.left = `${place.x}px`; shown.style.top = `${place.y}px`;
+    }
+    this.wbEdges();
+  },
+
+  // A card: title, status, people and due date; the handle on its right edge starts a connection.
+  wbCard(task) {
+    const wb = this.wb, value = task.values, snapshot = wb.snapshot;
+    const card = element(wb.layer, "article", "orbit-board-wb-card orbit-ui-card");
+    card.dataset.taskId = task.id; card.dataset.focusKey = `${task.id}-wb`; card.tabIndex = 0; card.dataset.status = value.status || "";
+    element(card, "div", "orbit-board-wb-title").textContent = plainTitleOf(task);
+    const meta = element(card, "div", "orbit-board-wb-meta");
+    const status = statusChip(task), state = element(meta, "span", "orbit-ui-chip"); state.textContent = status.text; state.dataset.tone = status.tone;
+    if (value.due) { const due = element(meta, "span", "orbit-ui-chip orbit-board-due"); due.textContent = dueLabel(value.due); due.dataset.tone = isOverdue(value) ? "red" : "gray"; }
+    if (assigneesOf(task).length) this.renderPeople(meta, assigneesOf(task), snapshot, { max: 3 });
+    const error = wb.errors.get(task.id);
+    if (error) { const line = element(card, "p", "orbit-board-wb-error"); line.textContent = error; line.setAttribute("role", "alert"); }
+    const handle = element(card, "span", "orbit-board-wb-handle");
+    handle.setAttribute("aria-label", t("Drag to another card to connect them"));
+    card.addEventListener("dblclick", () => { void this.plugin.run("Open details", () => this.plugin.openTask(task.id), null, this); });
+    card.addEventListener("keydown", event => { if (event.key === 'Enter' && event.target === card) { event.preventDefault(); void this.plugin.run("Open details", () => this.plugin.openTask(task.id), null, this); } });
+    card.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      event.stopPropagation();
+      if (event.target === handle) this.wbConnectDrag(event, task); else this.wbMoveDrag(event, card, task);
+    });
+    wb.cards.set(task.id, card);
+    return card;
+  },
+
+  // Dragging a card: it follows the pointer and lands on the grid. A press without movement selects nothing.
+  wbMoveDrag(event, card, task) {
+    const wb = this.wb, start = this.wbPosition(task.id), from = { x: event.clientX, y: event.clientY };
+    let moved = false;
+    card.setPointerCapture?.(event.pointerId);
+    const move = next => {
+      const dx = (next.clientX - from.x) / wb.zoom, dy = (next.clientY - from.y) / wb.zoom;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      if (!moved) { moved = true; card.classList.add("is-moving"); this.plugin.dragged = "whiteboard"; }
+      wb.pending.set(task.id, { id: task.id, x: start.x + dx, y: start.y + dy, at: "" });
+      card.style.left = `${start.x + dx}px`; card.style.top = `${start.y + dy}px`;
+      this.wbEdges();
+    };
+    const end = next => {
+      card.removeEventListener("pointermove", move); card.removeEventListener("pointerup", end); card.removeEventListener("pointercancel", end);
+      card.classList.remove("is-moving");
+      if (!moved) return;
+      this.plugin.dragged = null;
+      const place = wb.pending.get(task.id);
+      if (next.type === "pointercancel") { wb.pending.delete(task.id); this.wbApply(); } else this.wbMove(task.id, place.x, place.y);
+      this.plugin.notify();
+    };
+    card.addEventListener("pointermove", move); card.addEventListener("pointerup", end); card.addEventListener("pointercancel", end);
+  },
+
+  // Dragging from a handle: a line follows the pointer; released over another card, a menu asks which relation.
+  wbConnectDrag(event, task) {
+    const wb = this.wb, doc = wb.viewport.ownerDocument, start = this.wbPosition(task.id);
+    const line = doc.createElementNS?.(SVG, "path");
+    if (!line) return;
+    line.setAttribute("class", "orbit-board-wb-draft"); wb.svg.appendChild(line);
+    const point = next => { const box = wb.viewport.getBoundingClientRect(); return { x: (next.clientX - box.left - wb.x) / wb.zoom, y: (next.clientY - box.top - wb.y) / wb.zoom }; };
+    const move = next => { const p = point(next); line.setAttribute("d", `M ${start.x + CARD.width} ${start.y + CARD.height / 2} L ${p.x} ${p.y}`); };
+    const end = next => {
+      doc.removeEventListener("pointermove", move); doc.removeEventListener("pointerup", end);
+      line.remove();
+      const target = doc.elementFromPoint?.(next.clientX, next.clientY)?.closest?.(".orbit-board-wb-card")?.dataset.taskId;
+      if (!target || target === task.id || typeof Menu !== "function") return;
+      const menu = new Menu();
+      for (const [kind, label, glyph] of CONNECT) menu.addItem(item => item.setTitle(t(label)).setIcon(glyph).onClick(() => { void this.connectTasks(kind, task.id, target); }));
+      menu.showAtMouseEvent(next);
+    };
+    doc.addEventListener("pointermove", move); doc.addEventListener("pointerup", end);
+  },
+
+  // Adds a relation (also the e2e harness's entry point): `parent` makes `to` a subtask of `from`, `blocks` makes `to`
+  // wait for `from`, `related` relates them. A refusal shows on the card that would change; returns { ok, error }.
+  async connectTasks(kind, from, to) {
+    return this.wbEdit(to, () => addRelation(this.plugin, kind, from, to));
+  },
+
+  async wbEdit(cardId, action) {
+    const wb = this.wbState();
+    try { await action(); wb.errors.delete(cardId); return { ok: true, error: "" }; }
+    catch (error) { const text = errorText(error); wb.errors.set(cardId, text); return { ok: false, error: text }; }
+    finally {
+      const card = wb.cards?.get(cardId);
+      if (card) { card.remove(); wb.cards.delete(cardId); if (wb.viewport?.isConnected) this.wbApply(); }
+    }
+  },
+
+  // The edges among the shown tasks: parent solid, prerequisites with an arrow in the warning colour, related dashed; an
+  // edge on a cycle in the error colour. A click selects an edge; ✕ or Delete removes it.
+  wbEdges() {
+    const wb = this.wb, svg = wb.svg, doc = svg.ownerDocument;
+    if (typeof doc.createElementNS !== "function") return;
+    svg.replaceChildren();
+    wb.remove?.remove(); wb.remove = null;
+    const defs = doc.createElementNS(SVG, "defs"), marker = doc.createElementNS(SVG, "marker"), tip = doc.createElementNS(SVG, "path");
+    for (const [key, value] of Object.entries({ id: `${this.uid}-arrow`, viewBox: "0 0 10 10", refX: "10", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse" })) marker.setAttribute(key, value);
+    tip.setAttribute("d", "M 0 0 L 10 5 L 0 10 z"); tip.setAttribute("class", "orbit-board-wb-tip");
+    marker.appendChild(tip); defs.appendChild(marker); svg.appendChild(defs);
+    const view = wb.view;
+    for (const edge of wb.edges) {
+      if (!wb.byId.has(edge.from) || !wb.byId.has(edge.to)) continue;
+      const a = this.wbPosition(edge.from), b = this.wbPosition(edge.to);
+      const x1 = a.x + CARD.width, y1 = a.y + CARD.height / 2, x2 = b.x, y2 = b.y + CARD.height / 2;
+      if (Math.max(x1, x2) < view.left || Math.min(x1, x2) > view.right || Math.max(y1, y2) < view.top || Math.min(y1, y2) > view.bottom) continue;
+      const bend = Math.max(40, Math.abs(x2 - x1) / 2), d = `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
+      const path = doc.createElementNS(SVG, "path"), cycle = wb.cycles.has(edge.key);
+      path.setAttribute("d", d);
+      path.setAttribute("class", `orbit-board-wb-edge is-${edge.kind}${cycle ? " is-cycle" : ""}${wb.selected === edge.key ? " is-selected" : ""}`);
+      if (edge.kind === "blocks") path.setAttribute("marker-end", `url(#${this.uid}-arrow)`);
+      const title = doc.createElementNS(SVG, "title");
+      title.textContent = cycle ? t("This relation is part of a cycle of subtasks and prerequisites.") : t({ parent: "Subtask", blocks: "Prerequisite", related: "Related task" }[edge.kind]);
+      path.appendChild(title);
+      path.addEventListener("pointerdown", event => { event.stopPropagation(); wb.selected = wb.selected === edge.key ? "" : edge.key; this.wbEdges(); wb.viewport.focus?.({ preventScroll: true }); });
+      svg.appendChild(path);
+      if (wb.selected === edge.key) {
+        const remove = wb.remove = kit.iconButton(wb.layer, { icon: "x", label: t("Remove relation"), size: "small", onClick: () => { void this.wbRemoveEdge(edge); } });
+        remove.classList.add("orbit-board-wb-remove");
+        remove.style.left = `${(x1 + x2) / 2 - 12}px`; remove.style.top = `${(y1 + y2) / 2 - 12}px`;
+      }
+    }
+  },
+
+  async wbRemoveEdge(edge) {
+    this.wb.selected = "";
+    return this.wbEdit(edge.to, () => removeRelation(this.plugin, edge.kind, edge.from, edge.to));
+  },
+
+  // Pan by dragging the background or scrolling; Ctrl/Cmd + wheel zooms around the pointer; Delete removes the
+  // selected edge.
+  wbEvents(viewport) {
+    const wb = this.wb;
+    viewport.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      if (wb.selected) { wb.selected = ""; this.wbEdges(); }
+      const from = { x: event.clientX - wb.x, y: event.clientY - wb.y };
+      viewport.setPointerCapture?.(event.pointerId);
+      viewport.classList.add("is-panning");
+      const move = next => { wb.x = next.clientX - from.x; wb.y = next.clientY - from.y; wb.layer.style.transform = `translate(${wb.x}px, ${wb.y}px) scale(${wb.zoom})`; };
+      const end = () => { viewport.removeEventListener("pointermove", move); viewport.removeEventListener("pointerup", end); viewport.classList.remove("is-panning"); this.wbApply(); };
+      viewport.addEventListener("pointermove", move); viewport.addEventListener("pointerup", end);
+    });
+    viewport.addEventListener("wheel", event => {
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) {
+        const box = viewport.getBoundingClientRect();
+        this.wbZoom(wb.zoom * Math.exp(-event.deltaY * 0.002), event.clientX - box.left, event.clientY - box.top);
+      } else { wb.x -= event.deltaX; wb.y -= event.deltaY; this.wbApply(); }
+    }, { passive: false });
+    viewport.addEventListener("keydown", event => {
+      if (!['Delete', 'Backspace'].includes(event.key) || !wb.selected) return;
+      const edge = wb.edges.find(item => item.key === wb.selected);
+      if (!edge) return;
+      event.preventDefault(); void this.wbRemoveEdge(edge);
+    });
+  },
+};
+
+module.exports = { whiteboardPanel, CARD };
+
+},
+"orbit-board/src/posts-panel.js": (module, exports) => {
+"use strict";
+
+// Discussions tab ("讨论", round Feature 12), the home of every comment thread: OrbitBoardView methods applied by
+// plugin.js. Topics are grouped by document like the Mentions tab (one folding group per note: file icon, name, folder
+// and count, folded until the member opens it, as this device remembers; topics without a document form one group per
+// kind), newest comment first. A row says what the topic is (its kind), what it is about (a task's or decision's title,
+// a document thread's passage under its heading trail), its latest comment on a second line, who talks and when; its
+// thread opens inline under the row from the comment count, and Reply and Resolve show on hover. The Filter popover
+// narrows by kind and to the note last open in an editor, Display chooses unresolved, resolved or all threads, and the
+// Board search narrows by text. A click on a row goes where the topic lives: a document thread to its passage in the
+// note, a task or mention to the task details, a decision to its details.
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { flashElement } = __orbitUse("orbit-collab-core/reveal.js");
+const {
+  element, conflicted, friendly, errorText, commentsPlaceholder, commentsApi, collator, adminState, MENTION_KINDS, assigneesOf,
+} = __orbitUse("orbit-board/src/ui.js");
+const { rowList, itemRow, kindIcon, timeCell, threadLast } = __orbitUse("orbit-board/src/rows.js");
+const { olderRow, coldTopics, thawTopics } = __orbitUse("orbit-board/src/decisions-panel.js");
+const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = __orbitUse("orbit-collab-core/notifications.js");
+
+// Each kind: its name and icon.
+const KIND_ICONS = { task: ["Task", "list-checks"], mention: ["Mention", "at-sign"], decision: ["Decision", "vote"], document: ["Document", "file-text"] };
+// Latest comments kept visible while an opened thread is folded.
+const PEEK = 2;
+// A comment's first line as plain text, for the row's second line.
+const plainLine = text => friendly(String(text || "").replace(/<!--[\s\S]*?-->/g, "").replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`|^#+\s*|^\s*(?:[-*+>]|\d+[.)])\s+/gm, "")).split("\n").map(line => line.trim()).filter(Boolean).join(" ");
+const stamp = record => String(record?.history?.at?.(-1)?.at || "");
+const newest = (a, b) => a < b ? 1 : a > b ? -1 : 0;
+const fileName = path => String(path || "").split("/").at(-1).replace(/\.md$/i, "");
+
+// Mentions and requests are task-kind comment topics whose source is a mention block.
+function sectionOf(topic) {
+  if (MENTION_KINDS.includes(topic.kind) || topic.kind === "task" && MENTION_KINDS.includes(topic.record?.nativeKind)) return "mention";
+  return ["decision", "document"].includes(topic.kind) ? topic.kind : "task";
+}
+// The newest live comment's creation time (edits and resolution do not count; legacy deleted markers are not comments).
+// A topic with no live comment left (deleted a moment ago) keeps the provider's last activity.
+const createdAt = record => String(record?.history?.[0]?.at || "");
+function lastActivity(topic) {
+  const live = (topic.comments || []).filter(comment => !comment.values?.deleted);
+  return live.length ? live.reduce((latest, comment) => createdAt(comment) > latest ? createdAt(comment) : latest, "") : String(topic.lastActivity || "");
+}
+// The newest live comment (by its creation), for the row's second line.
+function latestComment(topic) {
+  const live = (topic.comments || []).filter(comment => !comment.values?.deleted && !conflicted(comment) && comment.values?.owner);
+  return live.reduce((latest, comment) => !latest || createdAt(comment) > createdAt(latest) ? comment : latest, null);
+}
+// Avatars show who is talking, most recent first; conflicted and deleted bodies stay out of the summary.
+function authorsOf(topic) {
+  const ordered = topic.comments.filter(comment => comment.values.owner && !conflicted(comment) && !comment.values.deleted).sort((a, b) => newest(stamp(a), stamp(b)));
+  return [...new Set(ordered.map(comment => comment.values.owner))];
+}
+// Every kind has a state (comments.js topicState): resolved when each live root comment of the topic is resolved; a
+// document thread has one root. Providers before 0.0.6 report no `roots`: there only a document thread resolves.
+const resolvedOf = topic => Array.isArray(topic.roots) ? Boolean(topic.resolved) : topic.topicKind === "document" && Boolean(topic.resolved ?? topic.record?.values?.resolved);
+// The roots a click changes and who may click: Resolve takes the actor's own unresolved roots (only a comment's owner
+// writes it), Reopen the actor's own resolved roots. A topic resolves at once only when the actor owns every open
+// root; otherwise the label says that the others' comments stay open. The topic's person in charge (a task's owner
+// or assignee, a decision's owner) closes the whole discussion instead (`close`): their own open roots resolve and,
+// unless one of them is already the topic's newest comment, a resolved closing note becomes the newest root (`note`;
+// comments.js topicState). While a closing note holds, only its author's Reopen changes the state (it reopens that
+// note); everyone else reopens the discussion by commenting. The team's admins are in `responsible` for task and decision
+// topics (comments.js, 0.0.9), so they close those the same way. A document thread started by someone else: an admin
+// resolves or reopens its root (`admin`; the journal writes it in the root owner's name with an admin receipt).
+function resolveTargets(topic, actor, admin = false) {
+  if (!actor) return null;
+  const resolved = resolvedOf(topic);
+  const roots = Array.isArray(topic.roots) ? topic.roots : topic.topicKind === "document" && topic.record?.values
+    ? [{ id: topic.id, owner: topic.record.values.owner, resolved: Boolean(topic.record.values.resolved), heads: topic.record.heads }] : [];
+  if (topic.closedBy) {
+    const closing = [...roots].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")) || a.id.localeCompare(b.id)).at(-1);
+    return topic.closedBy === actor && closing ? { resolved: true, roots: [closing], partial: false, close: false, note: false } : null;
+  }
+  const changing = roots.filter(root => root.resolved === resolved), own = changing.filter(root => root.owner === actor);
+  if (!resolved && own.length < changing.length && topic.topicKind !== "document" && Array.isArray(topic.responsible) && topic.responsible.includes(actor)) {
+    const latest = topic.latest, last = Boolean(latest && !latest.values?.parentId && own.some(root => root.id === latest.id));
+    return { resolved: false, roots: own, partial: false, close: true, note: !last };
+  }
+  if (!own.length) {
+    if (!admin || topic.topicKind !== "document" || !changing.length) return null;
+    return { resolved, roots: changing, partial: false, close: false, note: false, admin: true };
+  }
+  return { resolved, roots: own, partial: !resolved && own.length < changing.length, close: false, note: false };
+}
+// The document a topic belongs to: a thread's note, a mention's or task's source note, a journal task's linked note.
+function documentOf(topic) {
+  if (topic.topicKind === "decision") return "";
+  return topic.path || topic.source?.path || topic.originalPath || topic.record?.values?.note || "";
+}
+// Position in its document: attached threads and sourced items by place; moved, ambiguous or detached ones last.
+function placeOf(topic) {
+  const source = topic.source || {};
+  if (topic.topicKind === "document") {
+    if (source.status !== undefined && !["attached", "pending"].includes(source.status)) return { order: Number.MAX_SAFE_INTEGER, lost: true };
+    return { order: Number.isFinite(source.from) ? source.from : Number.isFinite(source.line) ? source.line * 1000 : Number.MAX_SAFE_INTEGER - 1, lost: false };
+  }
+  return { order: Number.isFinite(topic.record?.source?.line) ? topic.record.source.line * 1000 : Number.MAX_SAFE_INTEGER - 1, lost: false };
+}
+// Breadcrumb inside a group: the heading path; the group header already names the file.
+function headingTrail(topic, path) {
+  const file = friendly(fileName(path)).trim(), parts = (topic.headings || topic.record?.source?.headings || [])
+    .map(part => friendly(typeof part === "string" ? part : part?.text ?? "").trim()).filter(Boolean);
+  if (parts[0] && parts[0] === file) parts.shift();
+  return parts.join(" › ");
+}
+// Topics tied to a deleted page leave the tab while it stays deleted (Posts has no archived view): a document thread on
+// the page (Orbit Comments archives it; the lifecycle is checked too, for a Comments build that does not yet) and the
+// discussion of a document-bound decision of that page. A restored page brings them back. Moved pages are followed.
+function withoutDeletedPages(app, topics) {
+  const lifecycle = documentLifecycle(app);
+  if (!lifecycle || !Array.isArray(topics)) return topics || [];
+  return topics.filter(topic => {
+    const kind = topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task");
+    if (kind === "document") return !deletedThread(app, topic.id, lifecycle) && !(topic.path && deletedDocument(app, topic.path, lifecycle));
+    if (kind === "decision") return !(topic.record && !topic.record.archived && boundDecision(app, topic.record, lifecycle));
+    return true;
+  });
+}
+// Whether a topic concerns `login` (relevance.md, Posts): they wrote a live comment in it, another member mentioned them
+// in a live comment, or they own the topic's record or are assigned to it (a decision's eligible voters). Mentions in
+// the record's own text are not a relation. `mentionsOf(comment)` gives the logins a comment mentions.
+function postRelated(topic, login, mentionsOf) {
+  const live = (topic.comments || []).filter(comment => !comment.values?.deleted && !conflicted(comment));
+  if (live.some(comment => comment.values.owner === login || (comment.values.owner !== login && mentionsOf(comment).includes(login)))) return true;
+  const record = topic.record, value = record?.values || {};
+  if (value.owner === login) return true;
+  const kind = topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task");
+  if (kind === "decision") return (value.eligible || []).includes(login);
+  return kind === "task" && Boolean(record) && assigneesOf(record).includes(login);
+}
+// Opens a document thread at its passage through Orbit Comments (reveal takes { topicId, commentId } since 2026-10-22;
+// earlier builds take the topic ID alone and have no displayQuote).
+function revealThread(comments, topicId, commentId = "") {
+  return typeof comments?.displayQuote === "function" ? comments.reveal({ topicId, commentId }) : comments.reveal(topicId);
+}
+
+const postsPanel = {
+  renderPosts(snapshot) {
+    const comments = commentsApi(this.app || this.plugin.app), filter = this.state.filters.assignee;
+    if (typeof comments?.topics !== "function") { commentsPlaceholder(this.board); return; }
+    // The provider hides threads whose source moved into an archive; their journal entries stay.
+    let found;
+    try { found = this.postTopics(snapshot, filter, this.state.filters.query); }
+    catch (error) { kit.empty(this.board, { icon: "triangle-alert", text: errorText(error) }); return; }
+    // A topic left with nothing to read (all of it deleted) is not listed, except right after the member deleted it:
+    // then its row stays where it was, also when a deletion receipt hid the whole thread, and its thread offers Undo.
+    const service = this.plugin.provider()?.comments;
+    const pending = topic => { try { return typeof service?.pendingUndo === "function" && service.pendingUndo((topic.comments || []).map(comment => comment.id)); } catch { return null; } };
+    const live = topic => topic.comments?.some(comment => !comment.values.deleted);
+    const listed = found.filter(topic => live(topic) || pending(topic))
+      .map(topic => ({ ...topic, topicKind: topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task"), section: sectionOf(topic), last: lastActivity(topic), ghost: !live(topic) }));
+    const keys = new Set(listed.map(topic => `${topic.topicKind}:${topic.id}`));
+    for (const [key, topic] of this.postsShown || []) if (!keys.has(key) && pending(topic)) listed.push({ ...topic, ghost: true });
+    this.postsShown = new Map(listed.map(topic => [`${topic.topicKind}:${topic.id}`, topic.ghost && this.postsShown?.get(`${topic.topicKind}:${topic.id}`) || topic]));
+    const filters = this.filtersOf("posts"), kinds = filters.kind || [], state = this.opt("state", "posts");
+    const here = filters.here?.length ? this.plugin.lastNote || "" : "";
+    const shown = listed.filter(topic => (state === "all" || resolvedOf(topic) === (state === "resolved")) && (!here || documentOf(topic) === here) && (!kinds.length || kinds.includes(topic.section)));
+    // Older discussions wait in packs; one row loads both threads and decisions. Without a member or search filter
+    // the row names how many discussions they add under the chosen kinds (an old task thread joins its task's row).
+    const older = this.olderPosts(snapshot, kinds), narrowed = Boolean(filter || this.state.filters.query.trim());
+    if (!shown.length) kit.empty(this.board, { icon: "messages-square", text: t(listed.length ? "No discussions match these filters." : "No discussions match this member or search.") });
+    else {
+      // Kind | what and where (the latest comment below) | people | when; Reply and Resolve show on hover.
+      const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 64px 76px", compact: this.opt("density", "posts") === "compact", className: "is-posts" });
+      list.style.setProperty("--orbit-ui-detail-col", "2 / -1");
+      this.renderPostGroups(list, shown, snapshot, comments);
+    }
+    if (older) olderRow(this, element(this.board, "div", "orbit-board-older-row"), { key: "posts", label: "Show older discussions", countLabel: "Show {count} older discussions",
+      count: narrowed ? 0 : older, items: ".orbit-board-post", narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "thread" }, { kind: "decision" }]) });
+  },
+
+  // One folding group per document (topics without a document: one per kind), newest comment first.
+  renderPostGroups(list, topics, snapshot, comments) {
+    const groups = new Map();
+    for (const topic of topics) {
+      const path = documentOf(topic), key = path ? `doc:${path}` : `kind:${topic.section}`;
+      if (!groups.has(key)) groups.set(key, { key, path, section: topic.section, topics: [] });
+      groups.get(key).topics.push(topic);
+    }
+    const names = collator();
+    const ordered = [...groups.values()].map(group => ({ ...group, last: group.topics.reduce((latest, topic) => topic.last > latest ? topic.last : latest, "") }))
+      .sort((a, b) => newest(a.last, b.last) || Number(!a.path) - Number(!b.path) || names.compare(fileName(a.path), fileName(b.path)));
+    for (const group of ordered) this.renderPostGroup(list, group, snapshot, comments);
+  },
+
+  renderPostGroup(list, group, snapshot, comments) {
+    const key = `posts:${group.key}`;
+    // Folded until the member unfolds it, or until an opener (Board API openThread) asks for one of its topics.
+    if (this.focusPost && group.topics.some(topic => topic.topicKind === this.focusPost.kind && topic.id === this.focusPost.id)) this.setFolded(key, false, "posts");
+    const title = group.path ? friendly(fileName(group.path)) || t("Untitled document") : t({ decision: "Decisions", mention: "Mentions" }[group.section] || "Tasks");
+    const count = group.topics.filter(topic => !topic.ghost).length;
+    const handle = this.tabGroup(list, { key, title, icon: group.path ? "file-text" : KIND_ICONS[group.section]?.[1] || "list-checks", count, folded: true, build: body => {
+      const placed = group.topics.map(topic => ({ topic, place: placeOf(topic) }))
+        .sort((a, b) => newest(a.topic.last, b.topic.last) || (group.path ? a.place.order - b.place.order : 0));
+      this.pageRows(body, key, placed, ({ topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place), ({ topic }) => `${topic.topicKind}:${topic.id}`);
+    } });
+    handle.el.dataset.group = group.key;
+    const folder = group.path.split("/").slice(0, -1).join("/");
+    if (folder) handle.header.querySelector(".orbit-ui-count")?.before(kit.el(handle.header.querySelector(".orbit-ui-group-toggle"), "span", "orbit-board-group-folder", friendly(folder)));
+  },
+
+  // Packed discussions by the row each would add: a decision with comments, a task's comments (a mention's, when the
+  // task is one), or a document thread. Index facts only; a soft-deleted thread may still count.
+  olderPosts(snapshot, kinds = []) {
+    const topics = [...coldTopics(this.plugin, { kind: "thread" }), ...coldTopics(this.plugin, { kind: "decision" })];
+    if (!topics.length) return 0;
+    const keys = new Set(), tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
+    for (const topic of topics) {
+      if (topic.kind === "decision" && !(topic.records || []).some(([record]) => record === "comment")) continue;
+      const section = topic.kind === "decision" ? "decision" : !topic.taskId ? "document" : MENTION_KINDS.includes(tasks.get(topic.taskId)?.nativeKind) ? "mention" : "task";
+      if (!kinds.length || kinds.includes(section)) keys.add(topic.kind === "decision" ? `decision:${topic.id}` : topic.taskId ? `task:${topic.taskId}` : `document:${topic.id}`);
+    }
+    return keys.size;
+  },
+
+  renderPostTopic(parent, topic, snapshot, comments, place = { lost: false }) {
+    const { id, section, topicKind: kind } = topic, path = documentOf(topic), key = `${kind}:${id}`, api = this.plugin.provider();
+    const record = kind === "document" || !topic.record ? { id, values: { title: topic.title, note: path }, source: topic.source } : topic.record;
+    const navigate = this.postTarget(topic, comments);
+    const row = itemRow(parent, { focusKey: `${key}-open`, className: "orbit-board-post orbit-board-thread", onOpen: navigate ? () => { void this.plugin.run("Open discussion", navigate, null, this); } : null });
+    row.dataset.kind = section; row.classList.toggle("is-ghost", Boolean(topic.ghost)); row.classList.toggle("is-resolved", resolvedOf(topic));
+    const [label, icon] = KIND_ICONS[section] || KIND_ICONS.task;
+    kindIcon(kit.cell(row, "mod-icon orbit-board-cell is-kind"), icon, t(label));
+    const title = kit.cell(row, "mod-title orbit-board-cell is-title");
+    // A document thread is about its passage (under its heading trail); other topics about their item.
+    const trail = kind === "decision" ? "" : headingTrail(topic, path);
+    if (trail) kit.el(title, "span", "orbit-board-trail", trail);
+    const about = kind === "document" ? plainLine(topic.record?.values?.anchor?.quote) || t(topic.record?.values?.anchor?.kind === "document" ? "Whole document" : "Passage")
+      : plainLine(topic.title) || t("Untitled topic");
+    kit.el(title, "span", "orbit-board-title", about).title = about;
+    const marks = kit.el(title, "span", "orbit-board-marks");
+    if (place.lost) kindIcon(marks, "triangle-alert", t("Passage not found"), "orange");
+    if (resolvedOf(topic)) kindIcon(marks, "circle-check", t("Resolved"), "green");
+    // The thread opens inline under the row from its comment count; it keeps its own drafts and fold state here.
+    const thread = this.postThread(row, record, kind, comments, marks);
+    const authors = authorsOf(topic);
+    this.renderPeople(kit.cell(row, "mod-icon orbit-board-cell is-people"), authors, snapshot, { max: 3 });
+    timeCell(row, topic.last);
+    const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
+    // Reply opens the thread's composer at its end (a document thread takes replies; other topics new comments). An
+    // archived decision's discussion is read-only, and a thread deleted a moment ago takes nothing new.
+    const readOnly = topic.ghost || (kind === "decision" && Boolean(topic.record?.archived));
+    if (typeof thread?.compose === "function" && !readOnly) kit.iconButton(actions, { icon: "message-square-plus", label: t(kind === "document" ? "Reply" : "Write a comment"), size: "small", onClick: () => thread.compose() }).dataset.focusKey = `${key}-reply`;
+    // Resolve and Reopen for every kind, as in the thread's hover actions: the owners of the roots that would change
+    // write them (a document thread's starter; in a task or decision topic each member their own conversations).
+    const admin = adminState(this.app || this.plugin.app);
+    const targets = !readOnly && typeof api?.comments?.resolve === "function" ? resolveTargets(topic, api?.getActor?.(), admin.admin) : null;
+    if (targets) {
+      const { resolved, roots, partial, close, note } = targets;
+      // The topic's revision is read before each write: a document thread's root is the topic itself.
+      const revisionNow = () => { try { return api.comments.revision?.(kind, id) || {}; } catch { return {}; } };
+      const text = resolved ? "Reopen" : close ? "Resolve discussion" : partial ? "Resolve my comments" : "Mark as resolved";
+      const control = kit.iconButton(actions, { icon: resolved ? "rotate-ccw" : "check-circle-2", label: t(text), size: "small", onClick: () => { void this.plugin.run(text, async () => {
+        for (const root of roots) {
+          const current = kind === "document" ? null : api.get?.("comment", root.id);
+          await api.comments.resolve(root.id, !resolved, { ...revisionNow(), expectedHeads: kind === "document" ? root.heads : current?.heads || root.heads });
+        }
+        if (note) {
+          // The closing note: a new root of the person in charge, resolved at once, so it is the topic's newest root.
+          const added = await api.comments.add({ topicKind: kind, topicId: id, text: t("Marked this discussion as resolved."), ...revisionNow() });
+          const written = added?.id ? api.get?.("comment", added.id) || added : null;
+          if (written) await api.comments.resolve(written.id, true, { ...revisionNow(), expectedHeads: written.heads || [] });
+        }
+        this.plugin.notify();
+      }, control, this); } });
+      control.dataset.focusKey = `${key}-resolve`;
+      if (partial) control.setAttribute("aria-label", t("Resolve your comments; the others' comments stay open until their authors resolve them."));
+      if (close) control.setAttribute("aria-label", t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it."));
+      if (targets.admin) control.setAttribute("aria-label", t(resolved ? "Reopen this thread as an admin." : "Resolve this thread as an admin."));
+    }
+    // The latest comment on a second line: who said what.
+    const latest = latestComment(topic);
+    if (latest && this.opt("density", "posts") !== "compact") {
+      const line = kit.cell(row, "mod-detail orbit-board-cell is-latest");
+      kit.el(line, "span", "orbit-board-latest-author", this.memberLabel?.(latest.values.owner) || `@${latest.values.owner}`);
+      kit.el(line, "span", "", plainLine(latest.values.text));
+    }
+    threadLast(row);
+    return row;
+  },
+
+  // Where a row leads (the navigation matrix): a document thread to its passage in the note, a task or mention to the
+  // task details, a decision to its details.
+  postTarget(topic, comments) {
+    const { id, topicKind: kind } = topic;
+    if (kind === "document") return typeof comments?.reveal === "function" ? () => revealThread(comments, id) : null;
+    if (!topic.record) return null;
+    return kind === "decision" ? () => this.plugin.openDecision(id) : () => this.plugin.openTask(id);
+  },
+
+  // Shows one topic's row (Board API openThread): its group is open (renderPostGroup), the row scrolls into view and
+  // flashes, and its thread opens at `commentId` when given. Returns the row, or null when the tab does not list it.
+  revealPost(kind, id, commentId = "") {
+    const row = [...this.board.querySelectorAll(".orbit-board-post")].find(node => node.dataset.orbitTopicId === id && node.dataset.orbitTopicKind === kind);
+    if (!row) return null;
+    if (this.focusPost?.kind === kind && this.focusPost.id === id) this.focusPost = null;
+    flashElement(row, { block: "center" });
+    const thread = this.discussions.get(`${kind}:${id}:posts`)?.cleanup;
+    if (commentId && typeof thread?.focus === "function" && thread.focus.length >= 1) setTimeout(() => thread.focus(commentId), 120);
+    return row;
+  },
+
+  // The view's discussion() hook protocol (hosts reused across renders, unused ones disposed by renderData). Posts
+  // keep their own drafts and fold state, so folding a thread here does not change it on a task row. The thread's
+  // toggle (its comment count) joins the row's marks.
+  postThread(row, record, kind, comments, marks) {
+    row.dataset.orbitTopicId = record.id; row.dataset.orbitTopicKind = kind;
+    const key = `${kind}:${record.id}:posts`, sourcePath = record.source?.path || record.values.note || "";
+    let entry = this.discussions.get(key);
+    if (entry && (entry.sourcePath !== sourcePath || entry.api !== comments)) { entry.cleanup(); this.discussions.delete(key); entry = null; }
+    if (!entry) {
+      const host = element(row, "div", "orbit-board-discussion-slot orbit-board-post-body");
+      this.plugin.postDrafts ||= new Map();
+      const cleanup = comments.renderDiscussion(host, { app: this.app || this.plugin.app, owner: this, topicKind: kind, topicId: record.id, sourcePath,
+        drafts: this.plugin.postDrafts, notify: () => this.plugin.notify(), collapsed: true, peek: PEEK, foldStyle: "link" });
+      entry = { host, cleanup, sourcePath, api: comments }; this.discussions.set(key, entry);
+    } else { row.appendChild(entry.host); entry.cleanup.refresh?.(); }
+    if (marks && entry.cleanup.toggle) { marks.appendChild(entry.cleanup.toggle); entry.cleanup.toggle.dataset.focusKey = `${key}-comment`; entry.host.classList.add("has-external-toggle"); }
+    entry.used = true;
+    return entry.cleanup;
+  },
+};
+
+module.exports = { postsPanel, revealThread, withoutDeletedPages, postRelated };
+
+},
+"orbit-board/src/tasks-panel.js": (module, exports) => {
+"use strict";
+
+// Tasks tab (round Feature 12, 0.1.0-dev.6): OrbitBoardView methods applied by plugin.js. Four layouts:
+// - List (default): flat rows in folding groups. Status and priority icons, the title with its marks (subtasks, parent,
+//   prerequisites, related tasks, documents, comments), then fixed columns for labels, project, dates, due and people,
+//   so a property sits at the same x in every row. Status, priority, due date and assignees change in place through
+//   popovers, without opening the task.
+// - Table: the same rows under a sticky header whose columns sort, with the fields and their order from Display.
+// - Board: columns by the grouping with compact cards, dragged between columns.
+// - Whiteboard: whiteboard-panel.js.
+// The list and the table keep their rows across redraws of one frame (layout, grouping, fields, density): rows are keyed
+// by task and drawn again only when what they show changed, so an edit in place, a sync or a new filter touches only
+// the rows it concerns. An edit shows at once and stays until the task's revision changes.
+const { setIcon } = require("obsidian");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { openDatePicker } = __orbitUse("orbit-collab-core/date-picker.js");
+const { PAGE, nextCount, sentinel } = __orbitUse("orbit-collab-core/windowed-list.js");
+const { STATUSES } = __orbitUse("orbit-collab-core/core.js");
+const {
+  DRAG_TYPE, OTHER_ASSIGNEES, element, titleCase, conflicted, same, copy, plainTitleOf, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees,
+  between, isOverdue, dueLabel, hierarchy, subtaskProgress, taskLocation, openTaskLocation, openMenu, selectionWithin, fieldValue, rank, nextRank,
+  MENTION_KINDS, descendantsOf, documentLinks, noteName, relationRefusal, relatedTasks, friendly,
+} = __orbitUse("orbit-board/src/ui.js");
+const { TaskEditorModal } = __orbitUse("orbit-board/src/task-modals.js");
+const { pickTasks, taskItem } = __orbitUse("orbit-collab-core/pickers.js");
+const { warmRecord, linkedDecisions } = __orbitUse("orbit-board/src/decisions-panel.js");
+const { deletedDocument } = __orbitUse("orbit-collab-core/notifications.js");
+const { NATURAL } = __orbitUse("orbit-board/src/view-options.js");
+
+// Clicks on these keep their own behavior and never open the task.
+const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
+// A drop on the middle of a row or card (this share of its height, centred) makes the dragged task its subtask; nearer
+// the edges it reorders.
+const INTO = 0.5;
+const MAX_DEPTH = 3;
+const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
+// Column widths: fixed, so the same property is at the same x in every row. Each is a variable, so a narrow Board can
+// fold a column to nothing (styles/10-board.css) while every row keeps the same tracks.
+const WIDTHS = { status: "24px", priority: "24px", title: "minmax(0, 1fr)", labels: "132px", project: "112px", created: "76px", updated: "76px", due: "76px", assignees: "64px", actions: "28px" };
+const TABLE_WIDTHS = { status: "112px", priority: "96px", title: "minmax(160px, 1fr)", labels: "132px", project: "120px", created: "88px", updated: "88px", due: "92px", assignees: "112px", actions: "28px" };
+// The list puts the dates and people at the right edge.
+const LIST_ORDER = ["labels", "project", "created", "updated", "due", "assignees"];
+const SORT_OF = { title: "title", priority: "priority", due: "due", created: "created", updated: "updated" };
+const COLUMN_LABELS = { status: "Status", title: "Title", priority: "Priority", labels: "Labels", project: "Project", due: "Due date", assignees: "Assigned to", created: "Created", updated: "Updated" };
+// Inline todo lines take their parent from their list indentation in the note; a task patch cannot set it.
+const inlineTask = task => Boolean(task?.source && !task.source.managed && !task.source.documentTask);
+// Tasks kept in a member task document live in their member's folder: the member's own are theirs by design.
+const ownTaskFile = (path, actor) => Boolean(actor) && String(path || "").toLowerCase().includes(`(@${String(actor).toLowerCase()})/`);
+const holder = doc => doc.createElement("span");
+
+// Group membership as rendered: a member group lists every task that names the member; other groups compare one field.
+function inGroup(task, field, key) {
+  if (field === "none") return true;
+  if (field === "status") return task.values.archived ? key === "archived" : (task.values.status || "") === key;
+  if (field === "assignee") return assigneesOf(task).length ? assigneesOf(task).includes(key) : key === "";
+  if (field === "priority") return (task.values.priority || "none") === key;
+  return (task.values[field] || "") === key;
+}
+// The patch that moves a card into the group `to`. Between member groups only the two groups' members change: the task
+// leaves the group it came from (`from`; null when unknown) and joins `to`, and everyone else stays assigned. A journal
+// task holds one assignee. Into Archived a task is archived; out of it, it takes that column's status.
+function groupPatch(task, field, from, to) {
+  if (field === "none") return {};
+  if (field === "status") return to === "archived" ? { archived: true } : { status: to, ...(task.values.archived ? { archived: false } : {}) };
+  if (field !== "assignee") return { [field]: to };
+  if (!task.source) return { assignee: to };
+  return { assignees: [...new Set([...assigneesOf(task).filter(login => from === null || login !== from), ...(to ? [to] : [])])] };
+}
+// The parent a row is drawn under in its group ("" at the top level): only a parent in the same group nests it.
+function drawnParent(record, ids) {
+  const parentId = record.values.parentId;
+  return parentId && parentId !== record.id && ids.has(parentId) ? parentId : "";
+}
+// "Due" text for a row: today, tomorrow and yesterday in words, else a short date.
+function dueText(value) {
+  const today = new Date(), day = offset => { const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
+  if (value === day(0)) return t("Today");
+  if (value === day(1)) return t("Tomorrow");
+  if (value === day(-1)) return t("Yesterday");
+  return dueLabel(value);
+}
+
+const tasksPanel = {
+  // The groups of the current grouping: [key, name, icon] (icon a Lucide name or an element). Status groups follow
+  // Show done and Show canceled (an explicit status filter shows its statuses too); Archived appears when filtered for.
+  groupEntries(snapshot, includeOther = false, tasks = null) {
+    const field = this.state.groupBy, doc = this.contentEl?.ownerDocument;
+    const statuses = this.filtersOf("tasks").status || [];
+    if (field === "status") {
+      const shown = id => !["done", "canceled"].includes(id) || statuses.includes(id) || this.opt(id === "done" ? "showDone" : "showCanceled", "tasks");
+      return [...STATUSES.filter(shown).map(id => [id, titleCase(id), doc ? kit.statusIcon(holder(doc), id) : null]),
+        ...(statuses.includes("archived") ? [["archived", "Archived", "archive"]] : [])];
+    }
+    if (field === "priority") return PRIORITY_ORDER.map(id => [id, titleCase(id), doc ? kit.priorityIcon(holder(doc), id) : null]);
+    if (field === "project") {
+      const projects = [...new Set((tasks || []).map(task => task.values.project || "").filter(Boolean))].sort((a, b) => a.localeCompare(b, language() === "en" ? "en" : "zh-CN"));
+      return [...projects.map(id => [id, id, "folder"]), ["", "No project", "folder-x"]];
+    }
+    if (field === "none") return [["", "", null]];
+    const members = memberEntries(snapshot), entries = [["", "Unassigned", "user-x"], ...members.map(([id, label]) => [id, label, null])];
+    const known = new Set(members.map(([id]) => id));
+    if (includeOther && snapshot.tasks.some(task => hasOnlyUnregisteredAssignees(task, known))) entries.push([OTHER_ASSIGNEES, "Other assignments", "users"]);
+    return entries;
+  },
+
+  // Group names are catalog words except member labels and projects, which are user content.
+  groupName(key, label) {
+    const field = this.state.groupBy;
+    return field === "assignee" && key && key !== OTHER_ASSIGNEES || field === "project" && key ? friendly(label) : t(label);
+  },
+
+  renderTasks(tasks, snapshot) {
+    const layout = this.layout;
+    if (layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
+    // Done and canceled tasks fold their subtrees out of the status groups only as the grouping says.
+    const groups = this.taskGroups(tasks, snapshot, layout === "table");
+    if (layout === "board") this.renderLanes(groups, snapshot);
+    else this.renderTaskRows(groups, snapshot, layout);
+  },
+
+  // The groups and their rows: [{ key, name, icon, other, items: [{ record, depth, children, folded, sig }] }]. Children
+  // follow a parent in the same group; a folded parent hides its subtree.
+  taskGroups(tasks, snapshot, flat = false) {
+    const field = flat ? "none" : this.state.groupBy, members = new Set(memberEntries(snapshot).map(([id]) => id));
+    const all = new Map(snapshot.tasks.map(record => [record.id, record])), now = Date.now();
+    // Edits not written yet show on their rows until the task's revision changes (or after 15 seconds).
+    for (const [id, edit] of this.optimistic) if (!all.has(id) || !same(all.get(id).heads, edit.heads) || now - edit.at > 15000) this.optimistic.delete(id);
+    const shown = tasks.map(record => {
+      const edit = this.optimistic.get(record.id);
+      return edit ? { ...record, values: { ...record.values, ...edit.values }, ...(edit.assignees ? { assignees: edit.assignees } : {}) } : record;
+    });
+    const entries = flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
+    return entries.map(([key, label, icon]) => {
+      const other = !flat && field === "assignee" && key === OTHER_ASSIGNEES;
+      const records = shown.filter(task => other ? hasOnlyUnregisteredAssignees(task, members) : inGroup(task, field, key));
+      const ids = new Set(records.map(record => record.id)), childCount = new Map(), siblings = new Map();
+      for (const record of records) {
+        const parentId = drawnParent(record, ids);
+        if (parentId) childCount.set(parentId, (childCount.get(parentId) || 0) + 1);
+        if (!siblings.has(parentId)) siblings.set(parentId, []);
+        siblings.get(parentId).push(record);
+      }
+      const items = [];
+      let hiddenBelow = Infinity;
+      for (const { record, depth } of hierarchy(records)) {
+        if (depth > hiddenBelow) continue;
+        hiddenBelow = Infinity;
+        const children = childCount.get(record.id) || 0, folded = Boolean(children && this.folded.get(`children:${record.id}`));
+        items.push({ record, depth: Math.min(depth, MAX_DEPTH), children, folded, groupKey: key, siblings: siblings.get(drawnParent(record, ids)) || [],
+          parent: !depth && record.values.parentId && record.values.parentId !== record.id ? all.get(record.values.parentId) || null : null });
+        if (folded) hiddenBelow = depth;
+      }
+      return { key, name: flat ? "" : this.groupName(key, label), icon, other, items, count: records.length };
+    });
+  },
+
+  // ---- List and table ----
+  columns(layout) {
+    const fields = this.opt("fields", "tasks");
+    if (layout === "table") return ["status", "title", ...fields, "actions"];
+    return ["status", ...(fields.includes("priority") ? ["priority"] : []), "title", ...LIST_ORDER.filter(id => fields.includes(id)), "actions"];
+  },
+
+  renderTaskRows(groups, snapshot, layout) {
+    const table = layout === "table", columns = this.columns(layout), widths = table ? TABLE_WIDTHS : WIDTHS;
+    let list = this.taskList;
+    if (!list) {
+      const root = kit.rows(this.board, { cols: columns.map(id => `var(--orbit-board-w-${id}, ${widths[id]})`).join(" ") });
+      root.classList.add("orbit-board-rows", `is-${layout}`);
+      root.classList.toggle("mod-compact", this.opt("density", "tasks") === "compact");
+      if (table) root.classList.add("orbit-ui-table");
+      list = this.taskList = { root, head: null, groups: new Map(), columns, layout, empty: null,
+        dispose() { for (const entry of this.groups.values()) entry.end.disconnect(); this.groups.clear(); } };
+    }
+    if (table) this.tableHead(list, columns);
+    const ctx = { list, columns, layout, snapshot, writable: snapshot.canWrite };
+    const shown = groups.filter(group => group.items.length);
+    // Groups in order; each keeps its section and its rows.
+    const wanted = new Set(shown.map(group => group.key));
+    for (const [key, entry] of list.groups) if (!wanted.has(key)) { entry.end.disconnect(); entry.el.remove(); list.groups.delete(key); }
+    let anchor = list.head ? list.head.nextSibling : list.root.firstChild;
+    for (const group of shown) {
+      const entry = list.groups.get(group.key) || this.taskGroup(list, group, ctx);
+      entry.group = group;
+      if (entry.header) {
+        entry.handle.setCount(group.count);
+        const title = entry.header.querySelector(".orbit-ui-group-title");
+        if (title && title.textContent !== group.name) title.textContent = group.name;
+      }
+      if (entry.el !== anchor) list.root.insertBefore(entry.el, anchor || null);
+      anchor = entry.el.nextSibling;
+      if (!entry.folded) this.fillGroup(entry, ctx);
+    }
+    // Empty groups of the status grouping: one quiet line whose names take drops.
+    this.emptyGroups(list, groups, ctx);
+    if (!shown.length && !list.empty) list.empty = kit.empty(list.root, { icon: "list-checks", text: t("No tasks match these filters. Clear the search or choose All.") });
+    else if (shown.length && list.empty) { list.empty.remove(); list.empty = null; }
+  },
+
+  // The table's sticky header: each sortable column sorts by it, a second click reverses the order.
+  tableHead(list, columns) {
+    let head = list.head;
+    if (!head) { head = list.head = kit.el(list.root, "div", "orbit-ui-thead"); list.root.prepend(head); head.setAttribute("role", "row"); }
+    const sort = this.state.sortBy, direction = this.direction(), key = JSON.stringify([columns, sort, direction, language()]);
+    if (head.dataset.key === key) return;
+    head.dataset.key = key; head.replaceChildren();
+    for (const id of columns) {
+      const label = id === "actions" ? "" : t(COLUMN_LABELS[id]), sortable = SORT_OF[id];
+      const className = `orbit-ui-th is-${id}${["due", "created", "updated"].includes(id) ? " mod-num" : ""}`;
+      const th = sortable ? kit.el(head, "button", className, label) : kit.el(head, "span", className, label);
+      th.setAttribute("role", "columnheader");
+      if (!sortable) continue;
+      th.type = "button"; th.dataset.focusKey = `th-${id}`;
+      if (sort === sortable) th.setAttribute("aria-sort", direction === "asc" ? "ascending" : "descending");
+      th.addEventListener("click", () => {
+        if (this.state.sortBy === sortable) this.setOpt("dir", this.direction() === "asc" ? "desc" : "asc", "tasks");
+        else { this.setOpt("sort", sortable, "tasks"); this.setOpt("dir", NATURAL[sortable], "tasks"); }
+        this.renderData();
+      });
+    }
+  },
+
+  // A group's section: a folding header (status icon or avatar, name, count, + to add a task to it) over its rows. The
+  // table and No grouping have one group without a header.
+  taskGroup(list, group, ctx) {
+    const doc = this.contentEl.ownerDocument, field = this.state.groupBy, plainGroup = ctx.layout === "table" || field === "none";
+    const foldKey = `${field}:${group.key}`, entry = { key: group.key, rows: new Map(), drawn: Math.max(PAGE, this.pages.get(`tasks:${foldKey}`) || 0), folded: false };
+    if (plainGroup) {
+      entry.el = entry.body = kit.el(list.root, "div", "orbit-board-group-rows");
+      entry.body.setAttribute("role", "rowgroup");
+    } else {
+      let icon = group.icon;
+      if (!icon && field === "assignee" && group.key) icon = this.plugin.provider()?.renderPerson?.(holder(doc), group.key) || "user";
+      const label = t("Add task to {label}", { label: group.name });
+      entry.folded = this.isFolded(foldKey, "tasks");
+      entry.handle = kit.group(list.root, { key: group.key, title: group.name, icon, count: group.count, open: !entry.folded,
+        actions: group.other || group.key === "archived" || !ctx.writable ? [] : [{ icon: "plus", label, onClick: () => this.openEditor(null, this.groupDefaults(group.key)) }],
+        onToggle: open => { entry.folded = !open; this.setFolded(foldKey, !open, "tasks"); if (open) this.fillGroup(entry, { ...ctx, snapshot: this.plugin.snapshot() }); } });
+      entry.el = entry.handle.el; entry.header = entry.handle.header; entry.body = entry.handle.body;
+      entry.el.dataset.group = group.key;
+      entry.header.querySelector(".orbit-ui-group-toggle").dataset.focusKey = `group:${foldKey}`;
+      entry.body.setAttribute("role", "list");
+    }
+    entry.end = sentinel(entry.body, { root: this.board, more: () => { entry.drawn = nextCount(entry.drawn, entry.group.items.length); this.fillGroup(entry, { ...ctx, snapshot: this.plugin.snapshot() }); },
+      label: left => t("Show {count} more", { count: left }) });
+    entry.pageKey = `tasks:${foldKey}`;
+    this.acceptDrops(entry.el, entry.body, group.key, group.other);
+    list.groups.set(group.key, entry);
+    return entry;
+  },
+
+  // The rows of one group, a page at a time, reusing every row whose task is still listed; a row is drawn again only
+  // when its signature (what it shows) changed.
+  fillGroup(entry, ctx) {
+    const items = entry.group.items, targets = this.focusTargets || [];
+    const wanted = targets.length ? items.findIndex(item => targets.some(target => target.includes(item.record.id))) : -1;
+    const count = Math.min(items.length, Math.max(PAGE, entry.drawn, wanted + 1));
+    entry.drawn = count;
+    if (count > PAGE) this.pages.set(entry.pageKey, count); else this.pages.delete(entry.pageKey);
+    const shown = items.slice(0, count), keep = new Set(shown.map(item => item.record.id));
+    for (const [id, node] of entry.rows) if (!keep.has(id)) { node.remove(); entry.rows.delete(id); }
+    let index = 0;
+    for (const item of shown) {
+      item.sig = this.rowSignature(item, ctx);
+      let node = entry.rows.get(item.record.id);
+      if (!node) { node = this.makeTaskRow(entry.body, item, ctx); entry.rows.set(item.record.id, node); }
+      if (node.dataset.sig !== item.sig) this.fillTaskRow(node, item, ctx);
+      node.orbitItem = item;
+      const at = entry.body.children[index];
+      if (at !== node) entry.body.insertBefore(node, at || entry.end.el);
+      index++;
+    }
+    entry.end.update(items.length - count);
+  },
+
+  // Everything a row shows, so an unchanged row is left alone.
+  rowSignature(item, ctx) {
+    const record = item.record, value = record.values, lock = this.taskLock(record, ctx.snapshot);
+    return JSON.stringify([record.heads, value.title, value.status, value.archived, value.priority, value.labels, value.project, value.due, isOverdue(value),
+      assigneesOf(record), subtaskProgress(record, ctx.snapshot.tasks), this.blockers(record, ctx.snapshot).length, relatedTasks(ctx.snapshot, record).length,
+      documentLinks(record).length, item.parent?.values?.title || "", item.depth, item.children, item.folded, lock?.text || "", ctx.columns, language(),
+      ctx.columns.includes("created") ? value.createdAt : "", ctx.columns.includes("updated") ? this.updatedAt(record) : 0]);
+  },
+
+  // The open prerequisites of a task (a done or canceled one no longer blocks).
+  blockers(record, snapshot) {
+    const ids = record.values.blockedBy || [];
+    return ids.length ? snapshot.tasks.filter(task => ids.includes(task.id) && !["done", "canceled"].includes(task.values.status)) : [];
+  },
+
+  // A row's frame: its cells and edit controls are made once, so a popover anchored to one stays open while the row
+  // takes new values. Handlers read the row's current item.
+  makeTaskRow(body, item, ctx) {
+    const row = kit.el(body, "div", "orbit-ui-row is-action orbit-board-row orbit-board-task-row");
+    row.setAttribute("role", ctx.layout === "table" ? "row" : "listitem"); row.tabIndex = 0;
+    row.cells = new Map();
+    for (const id of ctx.columns) {
+      const className = { status: "mod-icon", priority: "mod-icon", title: "mod-title", labels: "mod-chips", project: "mod-meta", created: "mod-num", updated: "mod-num", due: "mod-num", assignees: "mod-icon", actions: "mod-actions" }[id];
+      const cell = kit.cell(row, `${className} orbit-board-cell is-${id}`);
+      if (ctx.layout === "table" && ["status", "priority"].includes(id)) cell.classList.replace("mod-icon", "mod-meta");
+      if (ctx.writable && ["status", "priority", "due", "assignees"].includes(id)) {
+        const control = kit.el(cell, "button", `orbit-ui-btn mod-quiet mod-small orbit-board-cell-edit${ctx.layout !== "table" && ["status", "priority"].includes(id) ? " mod-icon" : ""}`);
+        control.type = "button"; control.setAttribute("aria-haspopup", "dialog");
+        control.addEventListener("click", event => { event.stopPropagation(); this.editCell(id, control, row); });
+        cell.control = control;
+      }
+      if (id === "actions") {
+        const more = kit.iconButton(cell, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => { event.stopPropagation(); openMenu(this.plugin, this.taskMenu(row.orbitItem.record, this.plugin.snapshot()), event, more, this); } });
+        more.setAttribute("aria-haspopup", "menu"); cell.control = more;
+      }
+      row.cells.set(id, cell);
+    }
+    row.addEventListener("click", event => {
+      const task = row.orbitItem?.record;
+      if (!task || event.target.closest?.(INTERACTIVE) || selectionWithin(row)) return;
+      void this.runTask("Open source", () => this.openCard(task));
+    });
+    row.addEventListener("keydown", event => this.rowKey(event, row));
+    row.addEventListener("contextmenu", event => {
+      const task = row.orbitItem?.record;
+      if (!task || event.target.closest?.("input, textarea")) return;
+      event.preventDefault(); openMenu(this.plugin, this.taskMenu(task, this.plugin.snapshot()), event, row, this);
+    });
+    this.dragSource(row, () => row.orbitItem);
+    return row;
+  },
+
+  fillTaskRow(row, item, ctx) {
+    const record = item.record, value = record.values, snapshot = ctx.snapshot, lock = this.taskLock(record, snapshot), table = ctx.layout === "table";
+    // Focus keys name the task, not its group, so focus follows a task that a status change moved to another group.
+    const key = record.id, status = value.archived ? "archived" : value.status || "todo", priority = value.priority || "none";
+    row.dataset.sig = item.sig; row.dataset.taskId = record.id; row.dataset.status = status; row.dataset.priority = priority; row.dataset.focusKey = `${key}-row`;
+    row.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
+    row.style.setProperty("--orbit-board-depth", String(item.depth));
+    // An inline to-do keeps its note's order, parent and statuses, so no drop could change it: it is not draggable (its
+    // status and people change in place). It can still hold subtasks dropped onto it.
+    row.draggable = ctx.writable && !lock && !inlineTask(record);
+    // An inline todo line keeps its priority and has no due date: those belong to its note.
+    const inline = inlineTask(record) ? { text: t("Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.") } : null;
+    for (const [id, cell] of row.cells) {
+      const control = cell.control;
+      if (id === "actions") { control.dataset.focusKey = `${key}-more`; continue; }
+      const target = control || cell;
+      if (control) control.dataset.focusKey = `${key}-${id}`;
+      // A refused edit stays visible: the control is disabled and its tooltip says why, naming the note's owners.
+      const refused = ["priority", "due"].includes(id) ? lock || inline : lock;
+      target.replaceChildren();
+      if (id === "status") {
+        if (status === "archived") { const box = kit.el(target, "span", "orbit-ui-status"); setIcon(box, "archive"); } else kit.statusIcon(target, status);
+        if (table) kit.el(target, "span", "orbit-board-cell-text", t(titleCase(status)));
+        this.cellLabel(target, t("{field}: {value}", { field: t("Status"), value: t(titleCase(status)) }), refused);
+      } else if (id === "priority") {
+        kit.priorityIcon(target, priority);
+        if (table) kit.el(target, "span", "orbit-board-cell-text", t(titleCase(priority)));
+        this.cellLabel(target, t("{field}: {value}", { field: t("Priority"), value: t(titleCase(priority)) }), refused);
+      } else if (id === "title") this.titleCell(cell, item, ctx);
+      else if (id === "labels") {
+        const labels = value.labels || [];
+        for (const label of labels.slice(0, 2)) kit.el(cell, "span", "orbit-ui-chip", friendly(label)).title = friendly(label);
+        if (labels.length > 2) kit.el(cell, "span", "orbit-board-more", `+${labels.length - 2}`).title = labels.slice(2).map(friendly).join(", ");
+      } else if (id === "project") { cell.textContent = friendly(value.project || ""); cell.title = friendly(value.project || ""); }
+      else if (id === "created" || id === "updated") {
+        const at = id === "created" ? Date.parse(value.createdAt || "") : this.updatedAt(record);
+        cell.textContent = Number.isFinite(at) && at > 0 ? kit.relativeTime(at) : "";
+        if (Number.isFinite(at) && at > 0) cell.title = new Date(at).toLocaleString();
+      } else if (id === "due") {
+        const late = isOverdue(value);
+        target.classList.toggle("is-overdue", late);
+        if (value.due) kit.el(target, "span", "orbit-board-cell-text", dueText(value.due));
+        else if (control && !refused) { const icon = kit.el(target, "span", "orbit-board-cell-empty"); setIcon(icon, "calendar"); }
+        this.cellLabel(target, value.due ? t("Due {date}", { date: value.due }) : t("Set due date"), refused);
+      } else if (id === "assignees") {
+        const people = assigneesOf(record);
+        if (people.length) this.renderPeople(target, people, snapshot, { max: table ? 2 : 3 });
+        else if (control && !refused) { const icon = kit.el(target, "span", "orbit-board-cell-empty"); setIcon(icon, "user-plus"); }
+        if (table && people.length === 1) kit.el(target, "span", "orbit-board-cell-text", this.memberLabel(people[0]));
+        this.cellLabel(target, people.length ? t("{field}: {value}", { field: t("Assigned to"), value: people.map(login => this.memberLabel(login)).join(language() === "en" ? ", " : "、") }) : t("Assign members"), refused);
+      }
+    }
+  },
+
+  // The accessible name and tooltip of an edit control (or of a plain cell when the Board is read-only). A refused
+  // control stays focusable (aria-disabled), so its tooltip still says why.
+  cellLabel(node, text, refused) {
+    const button = node.tagName === "BUTTON";
+    node.setAttribute("aria-label", refused && button ? `${text} · ${refused.text}` : text);
+    if (!button) return;
+    if (refused) node.setAttribute("aria-disabled", "true"); else node.removeAttribute("aria-disabled");
+  },
+
+  // Title, then its marks: subtasks (folds them), parent, prerequisites, related tasks, documents and the comment toggle.
+  titleCell(cell, item, ctx) {
+    const record = item.record, snapshot = ctx.snapshot;
+    if (item.children) {
+      const fold = kit.iconButton(cell, { icon: item.folded ? "chevron-right" : "chevron-down", size: "small", label: t(item.folded ? "Show {count} subtasks" : "Hide {count} subtasks", { count: item.children }),
+        onClick: event => { event.stopPropagation(); this.folded.set(`children:${record.id}`, !item.folded); this.renderData(); } });
+      fold.classList.add("orbit-board-fold"); fold.setAttribute("aria-expanded", String(!item.folded)); fold.dataset.focusKey = `${record.id}-fold`;
+    }
+    const title = kit.el(cell, "span", "orbit-board-title", plainTitleOf(record));
+    title.title = plainTitleOf(record);
+    const marks = kit.el(cell, "span", "orbit-board-marks");
+    const mark = (icon, text, tip, onClick) => {
+      const node = onClick ? kit.el(marks, "button", "orbit-board-mark") : kit.el(marks, "span", "orbit-board-mark");
+      if (onClick) { node.type = "button"; node.addEventListener("click", event => { event.stopPropagation(); onClick(event, node); }); }
+      setIcon(kit.el(node, "span", "orbit-board-mark-icon"), icon);
+      if (text) kit.el(node, "span", "", text);
+      node.setAttribute("aria-label", tip);
+      return node;
+    };
+    const progress = subtaskProgress(record, snapshot.tasks);
+    if (progress.total) mark("list-tree", `${progress.done}/${progress.total}`, t("{done} of {total} subtasks done", progress)).classList.toggle("is-done", progress.done === progress.total);
+    if (item.parent) mark("corner-left-up", "", t("Subtask of {title}", { title: plainTitleOf(item.parent) }), () => { void this.runTask("Open source", () => this.openCard(item.parent)); });
+    const blockers = this.blockers(record, snapshot);
+    if (blockers.length) mark("ban", String(blockers.length), t("Blocked by {count}: {titles}", { count: blockers.length, titles: blockers.map(plainTitleOf).join(language() === "en" ? ", " : "、") })).classList.add("is-blocked");
+    const related = relatedTasks(snapshot, record);
+    if (related.length) mark("link-2", String(related.length), t("{count} related tasks", { count: related.length }));
+    const documents = documentLinks(record);
+    if (documents.length) {
+      mark("paperclip", String(documents.length), documents.map(noteName).join(language() === "en" ? ", " : "、"), (event, node) => openMenu(this.plugin, documents.map(path => {
+        const gone = deletedDocument(this.app || this.plugin.app, path);
+        return { title: "Open linked note", label: noteName(path) + (gone ? ` · ${t("Deleted")}` : ""), icon: gone ? "file-x" : "file-text", disabled: Boolean(gone), action: () => this.plugin.openNote(path) };
+      }), event, node, this));
+    }
+    this.discussion(cell.parentNode, record, "task", item.groupKey, marks);
+    const toggle = marks.querySelector(".orbit-discussion-toggle");
+    if (toggle) marks.appendChild(toggle);
+  },
+
+  // Opens the editor of one property of the row's task.
+  editCell(id, control, row) {
+    const item = row.orbitItem, task = item?.record;
+    if (!task || control.getAttribute("aria-disabled") === "true") return;
+    if (id === "status") this.pickStatus(control, task);
+    else if (id === "priority") this.pickPriority(control, task);
+    else if (id === "due") openDatePicker(control, { value: task.values.due || "", onPick: date => this.editTask(task, { due: date }, control, "Change due date"),
+      onClear: () => this.editTask(task, { due: "" }, control, "Change due date") });
+    else if (id === "assignees") this.pickAssignees(control, task);
+  },
+
+  pickStatus(anchor, task) {
+    const doc = anchor.ownerDocument, current = task.values.archived ? "archived" : task.values.status;
+    const ids = inlineTask(task) ? ["todo", "done"] : [...STATUSES, ...(!task.source || task.source.managed ? ["archived"] : [])];
+    kit.popover(anchor, (panel, close) => {
+      const section = kit.popSection(panel);
+      for (const id of ids) {
+        kit.popRow(section, { label: t(titleCase(id)), icon: id === "archived" ? "archive" : kit.statusIcon(holder(doc), id), checked: id === current, onClick: () => {
+          close();
+          if (id === current) return;
+          this.editTask(task, id === "archived" ? { archived: true } : { status: id, ...(task.values.archived ? { archived: false } : {}) }, anchor, "Change status");
+        } });
+      }
+    }, { width: 200 });
+  },
+
+  pickPriority(anchor, task) {
+    const doc = anchor.ownerDocument, current = task.values.priority || "none";
+    kit.popover(anchor, (panel, close) => {
+      const section = kit.popSection(panel);
+      for (const id of PRIORITY_ORDER) {
+        kit.popRow(section, { label: t(titleCase(id)), icon: kit.priorityIcon(holder(doc), id), checked: id === current, onClick: () => {
+          close();
+          if (id !== current) this.editTask(task, { priority: id }, anchor, "Change priority");
+        } });
+      }
+    }, { width: 200 });
+  },
+
+  // Members as a searchable list of choices. A task kept in a note takes several (each click adds or removes one and
+  // the popover stays); a journal task takes one.
+  pickAssignees(anchor, task) {
+    const snapshot = this.plugin.snapshot(), doc = anchor.ownerDocument, several = Boolean(task.source), chosen = new Set(assigneesOf(task));
+    const ids = [...new Set([...memberEntries(snapshot).map(([id]) => id), ...chosen])];
+    kit.popover(anchor, (panel, close) => {
+      const field = kit.search(panel, { placeholder: t("Find a member…"), onInput: text => { const query = text.trim().toLocaleLowerCase(); for (const row of rows) row.hidden = Boolean(query) && !row.dataset.search.includes(query); } });
+      field.el.classList.remove("mod-expand"); field.el.classList.add("orbit-board-pop-search");
+      const list = kit.popSection(panel), rows = [];
+      for (const id of ids) {
+        const label = this.memberLabel(id), avatar = this.plugin.provider()?.renderPerson?.(holder(doc), id) || "user";
+        const row = kit.popRow(list, { label, icon: avatar, hint: label === id ? "" : `@${id}`, checked: chosen.has(id), onClick: () => {
+          const add = !chosen.has(id);
+          if (!several) { close(); this.editAssignees(task, add ? [id] : [], anchor); return; }
+          if (add) chosen.add(id); else chosen.delete(id);
+          row.setAttribute("aria-pressed", String(add));
+          this.editAssignees(task, [...chosen], anchor, { login: id, add });
+        } });
+        row.dataset.search = `${label} ${id}`.toLocaleLowerCase();
+        rows.push(row);
+      }
+    }, { width: 248 });
+  },
+
+  // An edit in place: the row shows the new values at once; the write checks the task as displayed (a field that
+  // changed since is not overwritten), the member's permission and the folder rules, and a refusal puts the row back.
+  editTask(task, values, control, label) {
+    this.optimistic.set(task.id, { heads: task.heads, values: { ...(this.optimistic.get(task.id)?.values || {}), ...values }, assignees: this.optimistic.get(task.id)?.assignees, at: Date.now() });
+    this.refreshSafely(true);
+    const shown = Object.fromEntries(Object.keys(values).map(field => [field, field === "archived" ? Boolean(task.values.archived) : task.values[field] ?? ""]));
+    const toggle = inlineTask(task) && "status" in values;
+    this.queueEdit(label, async () => {
+      const { api, current } = await this.editable(task.id);
+      for (const [field, value] of Object.entries(shown)) {
+        const now = field === "archived" ? Boolean(current.values.archived) : current.values[field] ?? "";
+        if (!same(now, value) && !(field === "priority" && (now || "none") === (value || "none"))) throw new Error("The task changed since it was displayed. Review it and try again.");
+      }
+      if (toggle) { if ((current.values.status === "done") !== (values.status === "done")) await api.workspace.toggleTask(current.id, current.heads); return; }
+      await api.mutate("task", current.id, values, { expectedHeads: current.heads });
+    }, task.id);
+  },
+  // Assignees as a set operation on the task as it is now: one member joins or leaves; the others stay.
+  editAssignees(task, people, control, { login, add } = {}) {
+    const previous = this.optimistic.get(task.id);
+    this.optimistic.set(task.id, { heads: task.heads, values: { ...(previous?.values || {}), ...(task.source ? {} : { assignee: people[0] || "" }) }, assignees: [...people], at: Date.now() });
+    this.refreshSafely(true);
+    this.queueEdit("Assign members", async () => {
+      const { api, current } = await this.editable(task.id), now = assigneesOf(current);
+      const next = login ? (add ? [...new Set([...now, login])] : now.filter(id => id !== login)) : people;
+      if (same(next, now)) return;
+      await api.mutate("task", current.id, current.source ? { assignees: next } : { assignee: next[0] || "" }, { expectedHeads: current.heads });
+    }, task.id);
+  },
+  // Edits run one after another, so quick clicks land in order; each reads the task again first.
+  queueEdit(label, action, id) {
+    this.editQueue = (this.editQueue || Promise.resolve()).then(() => this.plugin.run(label, action, null, this)).then(ok => {
+      if (!ok) { this.optimistic.delete(id); this.refreshSafely(true); }
+    });
+    return this.editQueue;
+  },
+  async editable(id) {
+    const api = await this.plugin.readyProvider(true), current = api.get("task", id);
+    if (!current || conflicted(current)) throw new Error("This task is no longer available.");
+    if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    const lock = this.taskLock(current, this.plugin.snapshot());
+    if (lock) throw new Error(lock.text);
+    return { api, current };
+  },
+
+  // Why the member may not change this task here, or null: a read-only Board, conflicts, the task's permission, or a
+  // note the folder rules refuse while the team enforces them (Identity's api.access). Tasks in the member's own task
+  // document are theirs by design.
+  taskLock(task, snapshot) {
+    if (!snapshot.canWrite) return { text: t(snapshot.reason || "Read-only") };
+    if (conflicted(task)) return { text: t("Normal edits are blocked until all conflicts are explicitly resolved.") };
+    if (!canEdit(task, snapshot.actor)) return { text: t("You do not have permission to edit this item.") };
+    const path = task.source?.path;
+    if (!path || (task.source.personal && ownTaskFile(path, snapshot.actor))) return null;
+    let verdict = null;
+    try { verdict = this.plugin.provider()?.access?.can?.("edit", path) || null; } catch { verdict = null; }
+    if (!verdict || verdict.ok || !verdict.enforced || verdict.reason === "unknown") return null;
+    const names = (verdict.owners || []).map(login => `@${this.memberLabel(login)}`).join(language() === "en" ? ", " : "、");
+    return { text: names ? t("{owners} in charge · you cannot edit this note", { owners: names }) : t("You cannot edit this note"), owners: verdict.owners || [] };
+  },
+
+  // Rows: Enter opens like a click, ↑ and ↓ move between rows, Alt+↑ and Alt+↓ reorder in Manual order.
+  rowKey(event, row) {
+    if (event.target !== row) return;
+    const item = row.orbitItem, task = item?.record;
+    if (!task) return;
+    if (event.key === 'Enter') { event.preventDefault(); void this.runTask("Open source", () => this.openCard(task)); return; }
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const step = event.key === 'ArrowUp' ? -1 : 1;
+    if (!event.altKey) {
+      const rows = [...this.board.querySelectorAll(".orbit-board-row, .orbit-board-card")].filter(node => node.getClientRects?.().length !== 0);
+      rows[rows.indexOf(row) + step]?.focus();
+      return;
+    }
+    this.keyMove(item, step, row.dataset.focusKey);
+  },
+  keyMove(item, step, focusKey) {
+    const task = item.record, lock = this.taskLock(task, this.plugin.snapshot());
+    const blocked = lock ? lock.text : item.groupKey === OTHER_ASSIGNEES ? "Other assignments is a display group, not a member. Choose a member or Unassigned."
+      : task.source && !task.source.managed ? "Inline tasks follow their source order." : "";
+    if (blocked) { this.showStatus?.(t("{field}: {value}", { field: t("Move task"), value: t(blocked) })); return; }
+    if (this.sortFor("tasks") !== "rank") { this.useManualOrder("Switched to Manual order. Press again to move.", true); return; }
+    const siblings = item.siblings, index = siblings.findIndex(record => record.id === task.id);
+    if (index + step < 0 || index + step >= siblings.length) return;
+    this.pendingFocusKey = focusKey;
+    void this.runTask("Move task", () => this.move(task.id, item.groupKey, step < 0 ? siblings[index - 1]?.id || null : siblings[index + 2]?.id || null, task.heads, true));
+  },
+
+  // The defaults a group's + gives a new task.
+  groupDefaults(key) {
+    const field = this.state.groupBy;
+    if (field === "none") return {};
+    if (field === "assignee") return { assignee: key, assignees: key ? [key] : [] };
+    return { [field]: key };
+  },
+
+  // Empty groups of the list: one muted line naming them; each name is also a drop target for its group.
+  emptyGroups(list, groups, ctx) {
+    list.emptyLine?.remove(); list.emptyLine = null;
+    if (ctx.layout === "table" || this.state.groupBy !== "status") return;
+    const empty = groups.filter(group => !group.items.length && !group.other && group.key !== "archived");
+    if (!empty.length || !groups.some(group => group.items.length)) return;
+    const line = list.emptyLine = element(list.root, "p", "orbit-board-empty-groups");
+    element(line, "span", "orbit-board-empty-groups-label").textContent = t("No tasks: {groups}").split("{groups}")[0];
+    empty.forEach((group, index) => {
+      const target = element(line, "span", "orbit-board-empty-group");
+      target.textContent = `${group.name}${index < empty.length - 1 ? (language() === "en" ? ", " : "、") : ""}`;
+      target.dataset.group = group.key;
+      this.acceptDrops(target, null, group.key, false);
+    });
+  },
+
+  // ---- Board (kanban) ----
+  // One column per group, each scrolling on its own; compact cards a page at a time; drag between columns.
+  renderLanes(groups, snapshot) {
+    this.board.classList.remove("is-scroll"); this.board.classList.add("is-lanes");
+    const field = this.state.groupBy, doc = this.contentEl.ownerDocument;
+    for (const group of groups) {
+      if (group.other && !group.items.length) continue;
+      const lane = element(this.board, "section", "orbit-board-lane");
+      lane.dataset.group = group.key;
+      const header = element(lane, "header", "orbit-board-lane-header");
+      let icon = group.icon;
+      if (!icon && field === "assignee" && group.key) icon = this.plugin.provider()?.renderPerson?.(holder(doc), group.key) || "user";
+      const box = kit.el(header, "span", "orbit-board-lane-icon");
+      if (typeof icon === "string") setIcon(box, icon); else if (icon) box.appendChild(icon);
+      const title = kit.el(header, "h3", "orbit-board-lane-title", group.name || t("Tasks"));
+      title.id = `${this.uid}-lane-${this.board.children.length}`; lane.setAttribute("aria-labelledby", title.id);
+      kit.el(header, "span", "orbit-ui-count", String(group.count));
+      kit.el(header, "span", "orbit-ui-spacer");
+      if (!group.other && group.key !== "archived" && snapshot.canWrite) {
+        const add = kit.iconButton(header, { icon: "plus", label: t("Add task to {label}", { label: group.name || t("Tasks") }), size: "small", onClick: () => this.openEditor(null, this.groupDefaults(group.key)) });
+        add.dataset.focusKey = `add:${field}:${group.key}`;
+      }
+      const body = element(lane, "div", "orbit-board-lane-body"); body.setAttribute("role", "list");
+      const pager = this.pageRows(body, `tasks:${field}:${group.key}`, group.items, item => this.renderCard(body, item, snapshot), item => item.record.id);
+      body.nextHidden = () => pager.next()?.record.id || null;
+      if (!group.items.length) element(body, "div", "orbit-board-drop-zone", "Drop here");
+      this.acceptDrops(lane, body, group.key, group.other);
+    }
+  },
+
+  // A compact card: the title (two lines at most) and one line of marks and people. A click opens its source (details
+  // for Orbit's own task notes); ⋯ and right-click open its menu; it drags between columns.
+  renderCard(parent, item, snapshot) {
+    const task = item.record, value = task.values, field = this.state.groupBy, fields = this.opt("fields", "tasks");
+    const card = element(parent, "article", "orbit-board-card orbit-ui-card");
+    card.dataset.taskId = task.id; card.dataset.priority = value.priority || "none"; card.dataset.status = value.status || ""; card.dataset.focusKey = `${task.id}-card`;
+    card.tabIndex = 0; card.setAttribute("role", "listitem"); card.orbitItem = item;
+    card.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
+    card.style.setProperty("--orbit-board-depth", String(item.depth));
+    const lock = this.taskLock(task, snapshot);
+    card.draggable = snapshot.canWrite && !lock && !inlineTask(task);
+    this.dragSource(card, () => card.orbitItem);
+    card.addEventListener("keydown", event => this.rowKey(event, card));
+    card.addEventListener("click", event => { if (event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return; void this.runTask("Open source", () => this.openCard(task)); });
+    card.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.taskMenu(task, snapshot), event, card, this); });
+    const head = kit.el(card, "div", "orbit-board-card-head");
+    if (field !== "status") { const status = value.archived ? null : kit.statusIcon(head, value.status); if (!status) setIcon(kit.el(head, "span", "orbit-ui-status"), "archive"); }
+    kit.el(head, "span", "orbit-board-card-title", plainTitleOf(task)).title = plainTitleOf(task);
+    const more = kit.iconButton(head, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => { event.stopPropagation(); openMenu(this.plugin, this.taskMenu(task, snapshot), event, more, this); } });
+    more.classList.add("orbit-board-card-more"); more.dataset.focusKey = `${task.id}-more`; more.setAttribute("aria-haspopup", "menu");
+    const meta = kit.el(card, "div", "orbit-board-card-meta");
+    if (fields.includes("priority") && field !== "priority" && (value.priority || "none") !== "none") kit.priorityIcon(meta, value.priority).setAttribute("aria-label", t("Priority: {priority}", { priority: t(titleCase(value.priority)) }));
+    if (fields.includes("due") && value.due) {
+      const due = kit.el(meta, "span", "orbit-board-card-due", dueText(value.due));
+      due.classList.toggle("is-overdue", isOverdue(value)); due.title = t("Due {date}", { date: value.due });
+    }
+    const progress = subtaskProgress(task, snapshot.tasks);
+    if (progress.total) { const node = kit.el(meta, "span", "orbit-board-mark"); setIcon(kit.el(node, "span", "orbit-board-mark-icon"), "list-tree"); kit.el(node, "span", "", `${progress.done}/${progress.total}`); node.title = t("{done} of {total} subtasks done", progress); }
+    if (fields.includes("labels")) for (const label of (value.labels || []).slice(0, 1)) kit.el(meta, "span", "orbit-ui-chip", friendly(label));
+    if (fields.includes("project") && field !== "project" && value.project) kit.el(meta, "span", "orbit-board-card-project", friendly(value.project)).title = friendly(value.project);
+    // The discussion mark and the people end the line together, also when a narrow card wraps them to a second line.
+    const end = kit.el(meta, "span", "orbit-board-card-end");
+    const comment = kit.el(end, "span", "orbit-board-marks");
+    this.discussion(card, task, "task", item.groupKey, comment);
+    if (fields.includes("assignees") && assigneesOf(task).length) this.renderPeople(end, assigneesOf(task), snapshot, { max: 3 });
+    return card;
+  },
+
+  // ---- Menus and actions ----
+  // The task's menu (⋯ and right-click). Entries stay listed when disabled, so permissions are visible.
+  taskMenu(task, snapshot) {
+    const value = task.values, lock = this.taskLock(task, snapshot), writable = !lock;
+    // Every decision linked to the task (its own, and those that link it): one entry, or one per decision by name.
+    const linked = linkedDecisions(snapshot, task);
+    const decisions = linked.length === 1 ? [{ title: "View linked decision", icon: "vote", action: () => this.openLinkedDecision(linked[0].id) }]
+      : linked.map(entry => ({ title: "View linked decision", label: t("Decision: {title}", { title: fieldValue("decisionId", entry.id, snapshot) }), icon: "vote", action: () => this.openLinkedDecision(entry.id) }));
+    return [
+      { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openTask(task.id) },
+      taskLocation(task) && { title: "Open source", icon: "file-text", action: () => openTaskLocation(this.plugin, task) },
+      "separator",
+      { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
+      { title: "Add subtask", icon: "list-plus", disabled: !snapshot.canWrite || !canEdit(task, snapshot.actor), action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }) },
+      // The keyboard way to what dropping a row on another row (or on a group's free space) does.
+      !MENTION_KINDS.includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
+      value.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || inlineTask(task), action: () => this.unnestTask(task.id, task.heads) },
+      ...decisions,
+      !value.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
+      { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
+      // Inline todos live in their source line, which has no archive flag.
+      (!task.source || task.source.managed) && "separator",
+      (!task.source || task.source.managed) && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive",
+        disabled: !writable, action: () => this.archiveTask(task, !value.archived) },
+    ].filter(Boolean);
+  },
+
+  // A packed (settled) linked decision loads before its dialog opens, so the dialog shows it at once; a pack that
+  // cannot be read is reported in the status line under "View linked decision".
+  async openLinkedDecision(id) {
+    await warmRecord(this.plugin, "decision", id);
+    return this.plugin.openDecision(id);
+  },
+
+  async copyTaskLink(task) {
+    const clipboard = this.contentEl?.ownerDocument?.defaultView?.navigator?.clipboard;
+    if (!clipboard) throw new Error("Copying is unavailable here.");
+    await clipboard.writeText(this.plugin.taskLink(task.id));
+    this.showStatus?.(t("Link copied"), "success");
+  },
+
+  async archiveTask(task, archived) {
+    const api = await this.plugin.readyProvider(true), current = api.get("task", task.id);
+    if (!current || conflicted(current)) throw new Error("This task is no longer available.");
+    if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    await api.mutate("task", task.id, { archived }, { expectedHeads: task.heads });
+  },
+
+  // A row opens its source document at the task line. Member task files and task notes are Orbit's data format, not
+  // reading material, so those rows open details instead ("Open source" stays in details and the ⋯ menu); a journal
+  // task without a source or note opens its details too.
+  openCard(task) {
+    return taskLocation(task) && !task.source?.managed ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
+  },
+
+  // Reordering needs Manual order; switching is kept on this device and announced inline.
+  useManualOrder(message, render = false) {
+    this.setOpt("sort", "rank", "tasks");
+    this.showStatus?.(t(message), "info");
+    if (render) this.renderData();
+  },
+
+  // ---- Drag and drop ----
+  dragSource(node, itemOf) {
+    node.addEventListener("dragstart", event => {
+      const item = itemOf(), task = item?.record;
+      if (!task || !node.draggable || !event.dataTransfer || event.target !== node) { event.preventDefault(); return; }
+      this.plugin.dragged = task.id; this.plugin.dragHeads = [...task.heads]; this.plugin.dragLane = item.groupKey;
+      event.dataTransfer.setData(DRAG_TYPE, task.id);
+      event.dataTransfer.effectAllowed = "move";
+      node.classList.add("is-dragging");
+    });
+    node.addEventListener("dragend", () => {
+      this.plugin.dragged = null; this.plugin.dragHeads = null; this.plugin.dragLane = null;
+      node.classList.remove("is-dragging");
+      this.dropLine?.remove();
+      this.clearDropInto();
+      for (const target of this.board.querySelectorAll(".is-drop-target")) target.classList.remove("is-drop-target");
+      this.plugin.notify();
+    });
+  },
+
+  // The row or card that a drop would make the dragged task's parent: an accent outline and a short hint.
+  markDropInto(card) {
+    if (this.dropInto === card) return;
+    this.clearDropInto();
+    if (!card) return;
+    this.dropInto = card; card.classList.add("is-drop-into"); card.dataset.dropHint = t("Make subtask");
+  },
+  clearDropInto() {
+    if (this.dropInto) { this.dropInto.classList.remove("is-drop-into"); delete this.dropInto.dataset.dropHint; }
+    this.dropInto = null;
+  },
+
+  // Groups and columns accept dragged rows and cards; a line shows where one lands. On the middle of a row or card the
+  // drop makes the task its subtask; below the last one (the group's free space) a subtask becomes a top-level task.
+  acceptDrops(container, body, key, other) {
+    if (other) return;
+    const itemsOf = () => body ? [...body.children].filter(node => node.dataset?.taskId && node.dataset.taskId !== this.plugin.dragged) : [];
+    const slot = event => {
+      const items = itemsOf(), index = items.findIndex(node => { const box = node.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
+      const into = items.find(node => {
+        const box = node.getBoundingClientRect(), edge = box.height * (1 - INTO) / 2;
+        return event.clientX >= box.left && event.clientX <= box.right && event.clientY > box.top + edge && event.clientY < box.bottom - edge;
+      }) || null;
+      const last = items.at(-1)?.getBoundingClientRect(), free = !body || !items.length || (Boolean(last) && event.clientY > last.bottom);
+      return { items, index: index < 0 ? items.length : index, into, free };
+    };
+    container.addEventListener("dragover", event => {
+      if (!this.plugin.dragged || !this.plugin.snapshot().canWrite) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      container.classList.add("is-drop-target");
+      if (!body || !body.offsetParent) return;
+      const { items, index, into } = slot(event), doc = body.ownerDocument;
+      this.markDropInto(into);
+      if (into) { this.dropLine?.remove(); return; }
+      const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });
+      if (line.parentNode !== body) body.appendChild(line);
+      const gap = parseFloat(doc.defaultView?.getComputedStyle?.(body).rowGap) || 0, below = items[index], above = items[index - 1];
+      // Kept inside the scroll box: above the first row the line would otherwise be clipped.
+      line.style.top = `${Math.max(2, below ? below.offsetTop - gap / 2 - 1 : above ? above.offsetTop + above.offsetHeight + gap / 2 - 1 : 6)}px`;
+    });
+    container.addEventListener("dragleave", event => {
+      if (container.contains(event.relatedTarget)) return;
+      container.classList.remove("is-drop-target");
+      if (body && this.dropInto && body.contains(this.dropInto)) this.clearDropInto();
+      if (body && this.dropLine?.parentNode === body) this.dropLine.remove();
+    });
+    container.addEventListener("drop", event => {
+      event.preventDefault();
+      container.classList.remove("is-drop-target");
+      this.dropLine?.remove();
+      this.clearDropInto();
+      const id = this.plugin.dragged, expectedHeads = this.plugin.dragHeads, from = this.plugin.dragLane ?? null;
+      this.plugin.dragged = null; this.plugin.dragHeads = null; this.plugin.dragLane = null;
+      if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
+      const { items, index, into, free } = slot(event);
+      if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads, key, from)); return; }
+      void this.runTask("Move task", () => this.dropTask(id, key, items[index]?.dataset.taskId || body?.nextHidden?.() || null, expectedHeads, free, from));
+    });
+  },
+
+  // The field that drops and moves may change: the grouping in the list and the board; none in the table, which is one
+  // flat list (a drop there reorders, nests or lifts a subtask, and never changes status, people, priority or project).
+  dropField() {
+    return this.layout === "table" ? "none" : this.state.groupBy;
+  },
+
+  // Within its own group a drop reorders (switching to Manual order first); into another group it changes the field.
+  // `free`: the drop landed in the group's free space, where a subtask becomes a top-level task again.
+  dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null, field = this.dropField()) {
+    const task = this.plugin.snapshot().tasks.find(record => record.id === id);
+    const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
+    if (task && inGroup(task, field, groupKey)) {
+      if (unparent) return this.move(id, groupKey, null, expectedHeads, true, { parentId: "" }, null, field);
+      if (task.source && !task.source.managed) throw new Error("Inline tasks follow their source order.");
+      if (this.sortFor("tasks") !== "rank") this.useManualOrder("Switched to Manual order so cards can be dragged into place.");
+      return this.move(id, groupKey, beforeId, expectedHeads, true, {}, null, field);
+    }
+    return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {}, from, field);
+  },
+
+  // A drop on another task: the dragged task becomes its subtask, last among its subtasks (where ranks apply), and
+  // follows its parent into the group it was dropped in (the maintainer's choice, 2026-10-29): the field the view groups
+  // by takes the group's value, as a move between groups does (in the table, which has no groups, no field follows).
+  // `laneKey` is the group of the drop; from the menu it is the parent's own value. An empty assignee group and the
+  // Other assignments group never change the assignees. Never
+  // onto itself or one of its own subtasks, never onto a mention, and never for an inline todo line (its parent is its
+  // list indentation).
+  async nestTask(id, parentId, expectedHeads, laneKey = null, from = null, field = this.dropField()) {
+    const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
+    if (!snapshot.canWrite) throw new Error(snapshot.reason);
+    const task = api.get("task", id), parent = api.get("task", parentId);
+    if (!task || conflicted(task)) throw new Error("The task is missing or has unresolved conflicts. Refresh and resolve it before moving.");
+    if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    if (!expectedHeads || !same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
+    if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
+    if (!parent || conflicted(parent) || MENTION_KINDS.includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
+    if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
+    const lane = laneKey ?? (field === "assignee" ? assigneesOf(parent)[0] || "" : field === "status" ? parent.values.status : parent.values[field] || "");
+    const follow = !["none"].includes(field) && !inGroup(task, field, lane) && (field === "status" ? STATUSES.includes(lane) : field !== "assignee" || (Boolean(lane) && lane !== OTHER_ASSIGNEES));
+    if (task.values.parentId === parentId && !follow) return;
+    const patch = { parentId, ...(follow ? groupPatch(task, field, from, lane) : {}) };
+    if (!task.source || task.source.managed) {
+      const siblings = snapshot.tasks.filter(record => record.id !== id && record.values.parentId === parentId && !conflicted(record));
+      if (siblings.length && Math.max(...siblings.map(rank)) >= rank(task)) patch.rank = nextRank(siblings);
+    }
+    await api.mutate("task", id, patch, { expectedHeads });
+    this.plugin.notify();
+  },
+
+  // Errors of explicit row actions go to the view's inline status line, never to a corner toast.
+  runTask(label, action, control) {
+    return this.plugin.run(label, action, control, this);
+  },
+
+  openEditor(record, defaults = {}) {
+    new TaskEditorModal(this.plugin, record, defaults, { manualRank: this.state.sortBy === "rank" }).open();
+  },
+
+  chooseParent(task) {
+    const snapshot = this.plugin.snapshot();
+    const tasks = snapshot.tasks.filter(record => !MENTION_KINDS.includes(record.nativeKind) && !conflicted(record));
+    pickTasks(this.app, { tasks, exclude: [task.id], selected: task.values.parentId ? [task.values.parentId] : [], title: t("Make subtask of…"),
+      describe: record => { const reason = relationRefusal(snapshot, "parent", record.id, task.id); return reason ? { ...taskItem(record), disabled: true, hint: reason } : taskItem(record); },
+      onApply: id => { if (id) void this.runTask("Make subtask", () => this.nestTask(task.id, id, task.heads)); } });
+  },
+
+  async unnestTask(id, expectedHeads) {
+    const api = await this.plugin.readyProvider(true), task = api.get("task", id);
+    if (!task || conflicted(task)) throw new Error("The task is missing or has unresolved conflicts. Refresh and resolve it before moving.");
+    if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    if (!same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
+    if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
+    if (task.values.parentId) await api.mutate("task", id, { parentId: "" }, { expectedHeads });
+    this.plugin.notify();
+  },
+
+  // `extra`: fields the drop also changes (parentId "" when a subtask lands in a group's free space). `from`: the member
+  // group the task was dragged from. The new rank sits between the task's drawn siblings around the drop position (the
+  // tasks drawn under the same parent), so a drop between nested rows never ranks it among unrelated tasks.
+  async move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}, from = null, field = this.dropField()) {
+    if (groupKey === OTHER_ASSIGNEES) throw new Error("Other assignments is a display group, not a member. Choose a member or Unassigned.");
+    const state = copy(this.state);
+    const api = await this.plugin.readyProvider(true);
+    if (!same(state, copy(this.state))) throw new Error("The board filters, grouping or sort changed during the move. Retry in the current view.");
+    const task = api.get("task", id);
+    if (!task || conflicted(task)) throw new Error("The task is missing or has unresolved conflicts. Refresh and resolve it before moving.");
+    if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    if (!expectedHeads || !same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
+    const snapshot = this.plugin.snapshot();
+    if (!snapshot.canWrite) throw new Error(snapshot.reason);
+    if (field === "status" && !STATUSES.includes(groupKey) && groupKey !== "archived") throw new Error("Unknown status column.");
+    if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
+    const patch = { ...(rankOnly || inGroup(task, field, groupKey) ? {} : groupPatch(task, field, from, groupKey)), ...(task.values.parentId ? extra : {}) };
+    if (this.state.sortBy === "rank" && (!task.source || task.source.managed)) {
+      const group = this.visibleTasks(snapshot).filter(record => inGroup(record, field, groupKey));
+      const ids = new Set(group.map(record => record.id));
+      const order = hierarchy(group).map(item => item.record).filter(record => record.id !== id);
+      const index = beforeId ? order.findIndex(record => record.id === beforeId) : order.length;
+      if (index < 0) throw new Error("The target position changed or is filtered out. Retry the move.");
+      const level = patch.parentId === "" ? "" : drawnParent(task, ids);
+      const before = order.slice(0, index).filter(record => drawnParent(record, ids) === level).at(-1);
+      const after = order.slice(index).find(record => drawnParent(record, ids) === level);
+      const value = between(before, after);
+      if (value !== task.values.rank) patch.rank = value;
+    }
+    if (Object.keys(patch).length) await api.mutate("task", id, patch, { expectedHeads });
+    this.plugin.notify();
+  },
+};
+
+module.exports = { tasksPanel, inGroup, groupPatch, inlineTask };
 
 },
 "orbit-collab-core/windowed-list.js": (module, exports) => {
@@ -18967,10 +20200,12 @@ module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLog
 },
 "orbit-collab-core/bases-view.js": (module, exports) => {
 "use strict";
-const { BasesView, Notice, setIcon } = require("obsidian");
+const { BasesView, Notice } = require("obsidian");
 const { safePath, within } = __orbitUse("orbit-collab-core/markdown.js");
 const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { statusChip } = __orbitUse("orbit-collab-core/pickers.js");
 // The members chosen for a row's task, saved against the task as it is now: the heads of a member task note change with
 // any block in it, so the check is that the assignees are still the ones the picker started from. Failures show a
 // Notice (a Base has no inline status line).
@@ -18992,10 +20227,12 @@ function registerBoardBase(plugin) {
       super(controller); this.type = "orbit-board"; this.plugin = plugin; this.root = parent.createDiv("orbit-board orbit-bases-view");
       for (const name of ["orbit-workspace:changed", "orbit-identity:changed"]) this.registerEvent(plugin.app.workspace.on(name, () => this.onDataUpdated()));
     }
+    // The UI kit's rows (ui-kit.js) on one grid: the done box, the title (the row opens the task on click or Enter), the
+    // state chip, the assignees and, on hover, the button that opens the task's note.
     onDataUpdated() {
       const api = plugin.provider(); this.root.empty();
-      if (!api?.workspace) { this.root.createEl("p", { text: t("Enable Orbit Identity to connect these notes to the board.") }); return; }
-      const fragment = this.root.ownerDocument.createDocumentFragment();
+      if (!api?.workspace) { kit.empty(this.root, { icon: "list-checks", text: t("Enable Orbit Identity to connect these notes to the board.") }); return; }
+      const fragment = this.root.ownerDocument.createDocumentFragment(), list = kit.rows(fragment, { cols: "16px minmax(0, 1fr) auto auto 24px" });
       let count = 0;
       const indexed = new Map(api.workspace.list().filter(record => record.source.managed).map(record => [record.source.path, record]));
       for (const group of this.data?.groupedData || []) {
@@ -19005,8 +20242,9 @@ function registerBoardBase(plugin) {
           if (!safePath(path) || !within(path, place("tasks"))) continue;
           const task = indexed.get(path);
           if (!task || ++count > 500) continue;
-          const row = this.root.ownerDocument.createElement("div"); row.className = "orbit-bases-row";
-          const checkbox = row.createEl("input", { type: "checkbox" }); checkbox.checked = task.values.status === "done"; checkbox.setAttribute("aria-label", t("Toggle {title}", { title: task.values.title }));
+          const row = kit.row(list, { onOpen: () => { void plugin.openTask(task.id).catch(e => new Notice(t(e.message))); } });
+          row.classList.add("orbit-bases-row");
+          const checkbox = kit.cell(row, "mod-icon").createEl("input", { type: "checkbox" }); checkbox.checked = task.values.status === "done"; checkbox.setAttribute("aria-label", t("Toggle {title}", { title: task.values.title }));
           // Explicit-action errors only: a Base has no inline status line.
           checkbox.addEventListener("change", async () => {
             checkbox.disabled = true;
@@ -19014,19 +20252,20 @@ function registerBoardBase(plugin) {
             catch (error) { new Notice(t(error.message)); checkbox.checked = !checkbox.checked; }
             finally { checkbox.disabled = false; }
           });
-          const link = row.createEl("button", { cls: "orbit-board-card-title", text: task.values.title });
-          link.addEventListener("click", () => { void plugin.openTask(task.id).catch(e => new Notice(t(e.message))); });
-          row.createSpan({ cls: "orbit-board-chip", text: t(task.values.status) });
-          const people = row.createSpan({ cls: "orbit-board-people" });
-          for (const id of task.assignees.length ? task.assignees : [""]) api.renderPerson(people, id, { onClick: () => plugin.provider().pickMembers(task.assignees, selected => assign(plugin, task, selected)) });
-          const source = row.createEl("button", { cls: "clickable-icon" }); source.setAttribute("aria-label", t("Open task note")); setIcon(source, "arrow-up-right");
-          source.addEventListener("click", () => { void plugin.provider().workspace.openSource(task.id).catch(e => new Notice(t(e.message))); });
-          fragment.appendChild(row);
+          kit.cell(row, "mod-title", task.values.title);
+          // The state's label in its tone (the row showed the raw status ID before).
+          const state = statusChip(task);
+          kit.el(kit.cell(row, "mod-chips"), "span", "orbit-ui-chip", state.text).dataset.tone = state.tone;
+          const pick = () => plugin.provider().pickMembers(task.assignees, selected => assign(plugin, task, selected)), people = kit.cell(row, "mod-icon");
+          if (task.assignees.length) kit.avatarStack(people, task.assignees, { renderPerson: (to, login) => api.renderPerson(to, login, { onClick: pick }) });
+          else api.renderPerson(people, "", { onClick: pick });
+          kit.iconButton(kit.cell(row, "mod-actions"), { icon: "arrow-up-right", label: t("Open task note"), size: "small",
+            onClick: () => { void plugin.provider().workspace.openSource(task.id).catch(e => new Notice(t(e.message))); } });
         }
       }
       this.root.appendChild(fragment);
-      if (count > 500) this.root.createEl("p", { text: t("Showing 500 task notes. Narrow this Base's filters to show the remaining results.") });
-      if (!count) this.root.createEl("p", { text: t("No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.") });
+      if (count > 500) this.root.createEl("p", { cls: "orbit-ui-meta", text: t("Showing 500 task notes. Narrow this Base's filters to show the remaining results.") });
+      if (!count) kit.empty(this.root, { icon: "list-checks", text: t("No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.") });
     }
     onunload() { this.root.remove(); }
   }

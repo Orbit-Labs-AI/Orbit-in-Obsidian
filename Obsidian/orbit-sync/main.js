@@ -43,6 +43,9 @@ const { place, storePath, followLayout } = __orbitUse("orbit-collab-core/store-l
 const { reloadAccountStates } = __orbitUse("orbit-collab-core/account-state.js");
 const { rootNames, spellAs } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { createLogger } = __orbitUse("orbit-collab-core/diagnostics.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { reviewRequester } = __orbitUse("orbit-collab-core/review-state.js");
+const { KEEP_DAYS } = __orbitUse("orbit-sync/src/engine-local.js");
 // Conflict records go to the active store layout's conflicts folder; the resolver lists both while legacy ones remain.
 const CONFLICT_FOLDERS = () => [storePath(1, "conflicts"), storePath(2, "conflicts")], HOUR = 3600000, DAY = 24 * HOUR;
 // The store root may be spelled collaboration/ or Collaboration/ (vault-paths.js): compared without regard to case.
@@ -55,9 +58,12 @@ const ACTIVE_MS = 2 * 60000;
 const quietRaw = (path, configDir) => path === ".git" || path.startsWith(".git/") || path.startsWith(`${configDir}/workspace`)
   || (path.startsWith(`${configDir}/plugins/`) && !/\/(?:main\.js|manifest\.json|styles\.css)$/.test(path));
 const DEFAULTS = { enabled: true, gitBinary: "", fetchSeconds: 10, letObsidianGit: false, obsidianGit: null, branch: "", upstream: "" };
-// A composition (an input method building a character) in an editor is waited for this long before a pull rewrites the
-// note or merged text is written into it; the section under the cursor is read again at most this often per note.
-const COMPOSE_WAIT_MS = 3000, SECTION_MS = 500;
+// The section under the cursor is read again at most this often per note while the person types.
+const SECTION_MS = 500;
+// Whether an input method is composing in an editor view (CodeMirror's `composing`: a composition that has changed the
+// text at least once). Read without waiting: a pull waits for its next try instead (engine.js composeWait), and a merged
+// text is not written then (writeThroughEditor).
+const composingIn = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
 const bytesText = bytes => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
 const STATE = {
   idle: ["refresh-cw", "Sync starting"], syncing: ["refresh-cw", "Syncing…"], synced: ["check", "Synced {time}"], offline: ["wifi-off", "Offline"],
@@ -68,14 +74,61 @@ const STATE = {
 // Set by the settings sync around a planned reload of Orbit Sync: the unload is not the user turning Orbit Sync off.
 const RELOADING = Symbol.for("orbit-sync.reloading");
 const clock = at => { try { return new Date(at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }); } catch { return new Date(at).toTimeString().slice(0, 5); } };
+// The smallest single change that turns `current` into `text`: { from, to, insert } in UTF-16 offsets of `current`, from
+// the first to the last differing character; its ends never fall inside a surrogate pair.
+function smallestChange(current, text) {
+  let start = 0, endA = current.length, endB = text.length;
+  const max = Math.min(endA, endB);
+  while (start < max && current.charCodeAt(start) === text.charCodeAt(start)) start++;
+  while (endA > start && endB > start && current.charCodeAt(endA - 1) === text.charCodeAt(endB - 1)) { endA--; endB--; }
+  const high = code => code >= 0xd800 && code <= 0xdbff, low = code => code >= 0xdc00 && code <= 0xdfff;
+  if (start > 0 && high(current.charCodeAt(start - 1)) && (low(current.charCodeAt(start)) || low(text.charCodeAt(start)))) start--;
+  if (endA < current.length && low(current.charCodeAt(endA)) && endA > start && high(current.charCodeAt(endA - 1))) { endA++; endB++; }
+  else if (endA < current.length && low(current.charCodeAt(endA)) && (endB === start || high(text.charCodeAt(endB - 1)))) { endA++; endB++; }
+  return { from: start, to: endA, insert: text.slice(start, endB) };
+}
 
 function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); if (className) element.className = className;
   if (text !== undefined) element.textContent = text; parent.appendChild(element); return element;
 }
-function button(parent, label, onClick, className = "") {
-  const element = node(parent, "button", label, `orbit-ui-btn ${className}`.trim()); element.type = "button";
-  element.addEventListener("click", event => { event.stopPropagation(); onClick(event); }); return element;
+// A kit button (ui-kit.js button()): `variant` and `size` as the kit names them, `hook` becomes data-action (for tests
+// and the guide's screenshots). A click does not reach the row or card behind it.
+function button(parent, label, onClick, { variant = "", size, hook } = {}) {
+  const element = kit.button(parent, { label, variant, size, onClick: event => { event.stopPropagation(); onClick(event); } });
+  if (hook) element.dataset.action = hook;
+  return element;
+}
+// Gives a kit button a data-action hook and returns it.
+const hooked = (element, hook) => { element.dataset.action = hook; return element; };
+// What a held change did, in the status panel's list (engine-access.js entry.action).
+const HELD_ACTION = { edit: "Changed", create: "New file", delete: "Deleted file", move: "Moved" };
+
+// 「放弃我的修改」 asks first: the member's version is kept in .git/orbit-sync/kept/ before the team's version comes back
+// (清理同步的本机文件 removes copies older than KEEP_DAYS days). `item` is one held change, or an array for 全部放弃.
+class DiscardModal extends Modal {
+  constructor(plugin, item, onDone) { super(plugin.app); this.plugin = plugin; this.item = item; this.onDone = onDone; }
+  onOpen() {
+    this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-discard");
+    const items = Array.isArray(this.item) ? this.item : [this.item], item = items[0], body = this.contentEl;
+    this.titleEl.setText(items.length > 1 ? t("Discard {count} changes?", { count: items.length }) : t("Discard your change?"));
+    kit.el(body, "p", "", items.length > 1 ? t("Each file goes back to the team's version: moved files return to where they were and new files go away.")
+      : item.action === "move" ? t("{from} goes back to where it was and {path} goes away.", { from: item.from, path: item.path })
+        : item.action === "create" ? t("{path} goes away.", { path: item.path })
+          : t("The team's version of {path} comes back.", { path: item.path }));
+    kit.el(body, "p", "orbit-ui-meta", t("Your version is saved in .git/orbit-sync/kept/ first. Clean up Orbit Sync's files on this device removes copies older than {days} days.", { days: KEEP_DAYS }));
+    const error = kit.el(body, "p", "orbit-sync-error"); error.setAttribute("role", "alert");
+    const footer = kit.el(body, "div", "orbit-ui-modal-footer");
+    kit.el(footer, "span", "orbit-ui-spacer");
+    hooked(kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() }), "keep");
+    const busy = on => { confirm.disabled = on; confirm.classList.toggle("is-loading", on); if (on) confirm.setAttribute("aria-busy", "true"); else confirm.removeAttribute("aria-busy"); };
+    const confirm = hooked(kit.button(footer, { label: items.length > 1 ? t("Discard all") : t("Discard my change"), variant: "primary danger", onClick: async () => {
+      busy(true); error.textContent = "";
+      try { await this.plugin.discardHeld(items.length > 1 ? items.map(entry => entry.path) : item.path); this.close(); this.onDone?.(); }
+      catch (failure) { error.textContent = t(failure?.message || "Sync failed"); busy(false); }
+    } }), "confirm-discard");
+  }
+  onClose() { this.contentEl.replaceChildren(); }
 }
 
 // Status details, calm and short: one headline with the state, one line of facts, the open conflicts as compact cards,
@@ -127,9 +180,23 @@ class SyncPanel extends Modal {
       for (const path of info.heldDeletes.paths || []) node(node(list, "li"), "span", path, "orbit-sync-list-path");
       if (info.heldDeletes.count > (info.heldDeletes.paths || []).length) node(box, "p", t("and {count} more", { count: info.heldDeletes.count - info.heldDeletes.paths.length }), "orbit-ui-meta");
       const actions = node(box, "div", undefined, "orbit-sync-panel-actions");
-      button(actions, t("Restore the files"), act(() => plugin.deletions("restore")), "mod-small");
-      button(actions, t("Confirm deletion"), act(() => plugin.deletions("confirm")), "mod-small mod-warning");
+      button(actions, t("Restore the files"), act(() => plugin.deletions("restore")), { size: "small", hook: "restore-deletions" });
+      button(actions, t("Confirm deletion"), act(() => plugin.deletions("confirm")), { variant: "primary danger", size: "small", hook: "confirm-deletions" });
     }
+    if (info.heldAccess?.length || info.accessNotes?.length || info.accessError) this.renderHeld(section(t("Not synced: no permission"), info.heldTotal || info.heldAccess?.length || 0), info, act);
+    if (info.waitingMerge?.length) {
+      // Merges into an open note that have waited two minutes for a pause in typing (engine-access.js deferEditorMerge).
+      const box = section(t("Waiting to merge"), info.waitingMerge.length);
+      kit.el(box, "p", "orbit-ui-meta", t("The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment."));
+      const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto" });
+      for (const item of info.waitingMerge) {
+        const row = kit.row(list);
+        kit.cell(row, "mod-title", item.path).setAttribute("title", item.path);
+        kit.cell(row, "mod-num", kit.relativeTime(item.since));
+        kit.button(kit.cell(row, "mod-actions"), { label: t("Merge now"), variant: "quiet", size: "small", onClick: act(() => plugin.mergeDeferred(item.path)) });
+      }
+    }
+    if (info.crossed?.length) this.renderCrossed(section(t("Commits that crossed the edit rules"), info.crossed.length), info.crossed, act);
     if (info.skipped.length) {
       const box = section(t("Not synced"), info.skipped.length), list = node(box, "ul", undefined, "orbit-sync-list");
       for (const item of info.skipped.slice(0, 50)) { const row = node(list, "li"); node(row, "span", item.count > 1 ? t("{path} ({count} files)", { path: item.path, count: item.count }) : item.path, "orbit-sync-list-path"); node(row, "span", t(item.reason), "orbit-sync-list-reason"); }
@@ -147,7 +214,7 @@ class SyncPanel extends Modal {
     if (plugin.layoutSync?.pendingTeam) {
       const line = node(root, "div", undefined, "orbit-sync-panel-notice");
       node(line, "span", plugin.layoutSync.blocked ? t(plugin.layoutSync.blocked) : t("Team layout updated · applies at the next start"), "orbit-ui-meta");
-      button(line, t("Apply now"), act(() => plugin.layoutSync.applyTeamNow()), "mod-small mod-quiet");
+      button(line, t("Apply now"), act(() => plugin.layoutSync.applyTeamNow()), { variant: "quiet", size: "small", hook: "apply-layout" });
     }
     const config = info.config;
     if (config && (config.problems?.length || config.pending?.length)) {
@@ -162,13 +229,83 @@ class SyncPanel extends Modal {
       node(details, "pre", info.detail.slice(0, 1200), "orbit-sync-error-text");
     }
     this.errorEl.textContent = ""; root.appendChild(this.errorEl);
+    // The kit's footer order: the other actions on the left (a stale lock's removal, pausing or resuming), then the
+    // spacer and the primary action, Sync now.
     const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
+    if (info.staleLock) button(footer, t("Remove stale lock"), act(() => plugin.engine?.removeStaleLock()), { variant: "danger", hook: "remove-lock" });
+    if (info.paused) button(footer, t("Resume"), act(() => plugin.resume()), { hook: "resume" });
+    else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)), { variant: "quiet", hook: "pause" });
     node(footer, "span", undefined, "orbit-ui-spacer");
-    if (info.staleLock) button(footer, t("Remove stale lock"), act(() => plugin.engine?.removeStaleLock()), "mod-warning");
-    if (info.paused) button(footer, t("Resume"), act(() => plugin.resume()));
-    else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)), "mod-quiet");
-    const now = button(footer, t("Sync now"), act(() => plugin.syncNow()), "mod-primary");
+    const now = button(footer, t("Sync now"), act(() => plugin.syncNow()), { variant: "primary", hook: "sync-now" });
     now.disabled = ["syncing", "busy", "off", "unsupported"].includes(info.state);
+  }
+  // The changes the edit rules hold on this device (engine-access.js), one row each: the note, who is in charge, what
+  // the change did, since when, and the two ways out on hover or focus; then what that handling did by itself (notes),
+  // and a failure of its last step or of the last read of the rules file.
+  renderHeld(box, info, act) {
+    const plugin = this.plugin, members = plugin.identity()?.getMembers?.() || [], held = info.heldAccess || [];
+    const name = login => `@${members.find(member => member.id === login)?.label || login}`;
+    const failed = { error: info.accessError?.error || "Error", file: info.accessError?.file || "" }, kind = info.accessError?.kind;
+    if (info.accessError) kit.el(box, "p", "orbit-sync-error", kind === "read" ? (info.accessError.kept ? t("The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.", failed)
+      : t("The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.", failed))
+      : kind !== "step" ? t("{file} could not be read and was kept beside it; Orbit Sync started a new one.", failed)
+        : info.accessError.kept ? t("The edit rules could not be checked at the last sync ({error}); the changes held before stay held, and the next sync checks again.", failed)
+          : t("The edit rules could not be checked at the last sync ({error}); nothing is held for them until the next sync checks again.", failed));
+    if (held.length) kit.el(box, "p", "orbit-ui-meta", held.every(item => item.reason === "account") ? t("These changes wait until this device knows your account; then the edit rules decide.")
+      : t("These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off."));
+    const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto auto auto" });
+    list.classList.add("orbit-sync-held");
+    const ask = typeof plugin.app.plugins?.plugins?.["orbit-identity"]?.access?.askToEdit === "function";
+    for (const item of held) {
+      const row = kit.row(list), label = item.from ? `${item.from} → ${item.path}` : item.path;
+      const title = kit.cell(row, "mod-title", label);
+      title.setAttribute("title", label);
+      const notes = [item.guess ? t("paired by file name") : "", item.orphan ? t("the team deleted or moved this note; your version stays here as a new file") : "",
+        item.conflicts ? t("{count} conflicts with the team's version, recorded when it syncs", { count: item.conflicts }) : ""].filter(Boolean);
+      if (notes.length) kit.el(title, "div", "orbit-ui-meta", notes.join(" · "));
+      kit.cell(row, "mod-meta", item.reason === "account" ? t("account not known yet") : item.reason === "merge" ? t("merging the team's change")
+        : item.owners.length ? t("{owners} in charge", { owners: item.owners.map(name).join("、") }) : "");
+      kit.cell(row, "mod-meta", item.mixed ? t("{action} (held whole)", { action: t(HELD_ACTION[item.action] || "Changed") }) : t(HELD_ACTION[item.action] || "Changed"));
+      kit.cell(row, "mod-num", kit.relativeTime(item.since));
+      const actions = kit.cell(row, "mod-actions");
+      if (item.reason === "rules" && ask && item.owners.length) hooked(kit.button(actions, { label: t("Ask to edit"), variant: "quiet", size: "small", onClick: act(() => plugin.askToEdit(item.path)) }), "ask");
+      if (item.reason === "merge") continue;
+      if (item.action === "delete") hooked(kit.button(actions, { label: t("Restore the file"), variant: "quiet", size: "small", onClick: act(() => plugin.discardHeld(item.path)) }), "restore");
+      else hooked(kit.button(actions, { label: t("Discard my change"), variant: "quiet danger", size: "small", onClick: () => new DiscardModal(plugin, item, () => this.render()).open() }), "discard");
+    }
+    if ((info.heldTotal || 0) > held.length) kit.el(box, "p", "orbit-ui-meta", t("and {count} more", { count: info.heldTotal - held.length }));
+    if (held.some(item => item.mixed)) kit.el(box, "p", "orbit-ui-meta", t("A change marked “held whole” also holds a part that could sync on its own (a vote, a review step, a link update): a change goes out whole or not at all."));
+    // 全部放弃: every listed change at once (one confirmation; each version is kept first).
+    const all = held.filter(item => item.reason !== "merge");
+    if (all.length > 1) hooked(kit.button(kit.el(box, "div", "orbit-sync-panel-actions"), { label: t("Discard all {count}", { count: all.length }), variant: "quiet danger", size: "small", onClick: () => new DiscardModal(plugin, all, () => this.render()).open() }), "discard-all");
+    const notes = info.accessNotes || [];
+    if (notes.length) {
+      const box2 = kit.el(box, "div", "orbit-sync-access-notes");
+      for (const note of notes.slice(0, 10)) {
+        kit.el(box2, "p", "orbit-ui-meta", note.kind === "restored" ? t("{path}: the team changed this file, so the pull brought it back; your deletion no longer applies.", { path: note.path })
+          : note.kind === "orphan" ? t("{path}: the team deleted or moved this note; your version stays here as a new file, still held.", { path: note.path })
+            : t("{path}: a newer file took its place during a pull; your version was saved in {folder}.", { path: note.path, folder: note.kept || ".git/orbit-sync/kept/" }));
+      }
+      hooked(kit.button(kit.el(box2, "div", "orbit-sync-panel-actions"), { label: t("Got it"), variant: "quiet", size: "small", onClick: act(() => plugin.accessRequest({ action: "dismiss" })) }), "dismiss");
+    }
+  }
+  // On a maintainer's device: pulled commits that crossed the rules (devices on older builds, or Git by hand). Nothing
+  // was undone; the maintainer decides, and 知道了 clears the list.
+  renderCrossed(box, crossed, act) {
+    kit.el(box, "p", "orbit-ui-meta", t("These commits came from devices that do not check the edit rules (older builds, or Git by hand). Nothing was undone; decide yourself what to do."));
+    const list = kit.rows(box, { cols: "auto auto minmax(0, 1fr) auto auto" });
+    list.classList.add("orbit-sync-crossed");
+    for (const item of crossed.slice(0, 20)) {
+      const row = kit.row(list);
+      kit.cell(row, "mod-meta orbit-sync-sha", item.commit.slice(0, 8));
+      kit.cell(row, "mod-meta", `@${item.author}`);
+      kit.cell(row, "mod-title", item.path).setAttribute("title", item.path);
+      kit.cell(row, "mod-meta", t(HELD_ACTION[item.action] || "Changed"));
+      kit.cell(row, "mod-num", kit.relativeTime(item.at));
+    }
+    if (crossed.length > 20) kit.el(box, "p", "orbit-ui-meta", t("and {count} more", { count: crossed.length - 20 }));
+    const actions = kit.el(box, "div", "orbit-sync-panel-actions");
+    hooked(kit.button(actions, { label: t("Got it"), variant: "quiet", size: "small", onClick: act(() => this.plugin.accessRequest({ action: "clear" })) }), "clear");
   }
 }
 
@@ -195,8 +332,8 @@ class CleanupModal extends Modal {
     if (result.items.length > 50) node(root, "p", t("and {count} more", { count: result.items.length - 50 }), "orbit-ui-meta");
     const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
     node(footer, "span", undefined, "orbit-ui-spacer");
-    if (dryRun && result.count) button(footer, t("Clean up"), () => { void this.show(false); }, "mod-primary");
-    else button(footer, t("Close"), () => this.close(), "mod-quiet");
+    if (dryRun && result.count) button(footer, t("Clean up"), () => { void this.show(false); }, { variant: "primary", hook: "clean-up" });
+    else button(footer, t("Close"), () => this.close(), { variant: "quiet", hook: "close" });
   }
 }
 
@@ -210,14 +347,14 @@ class SyncSettings extends PluginSettingTab {
     new Setting(container).setName(t("Git sync")).setHeading();
     new Setting(container).setName(t("Sync this vault with Git")).setDesc(t("Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device."))
       .addToggle(control => control.setValue(local.enabled).onChange(value => save({ enabled: value })));
-    new Setting(container).setName(t("Status")).setDesc(plugin.statusText(plugin.statusInfo()))
-      .addButton(control => control.setButtonText(t("Details")).onClick(() => plugin.openPanel()));
+    const status = new Setting(container).setName(t("Status")).setDesc(plugin.statusText(plugin.statusInfo()));
+    button(status.controlEl, t("Details"), () => plugin.openPanel(), { hook: "details" });
     new Setting(container).setName(t("Check for changes every (seconds)")).setDesc(t("Your own edits sync three seconds after you stop typing, whatever this says."))
-      .addSlider(slider => slider.setLimits(5, 120, 5).setValue(local.fetchSeconds).setDynamicTooltip().onChange(value => { clearTimeout(this.fetchTimer); this.fetchTimer = setTimeout(() => save({ fetchSeconds: value }), 400); }));
+      .addSlider(slider => { slider.sliderEl.dataset.field = "fetch-seconds"; slider.setLimits(5, 120, 5).setValue(local.fetchSeconds).setDynamicTooltip().onChange(value => { clearTimeout(this.fetchTimer); this.fetchTimer = setTimeout(() => save({ fetchSeconds: value }), 400); }); });
     new Setting(container).setName(t("Git program")).setDesc(t("Leave empty to use git from the system path. On Windows, Git for Windows is found automatically."))
-      .addText(control => control.setPlaceholder("git").setValue(local.gitBinary).onChange(value => { clearTimeout(this.gitTimer); this.gitTimer = setTimeout(() => save({ gitBinary: value.trim() }), 800); }));
+      .addText(control => { control.inputEl.dataset.field = "git-binary"; control.setPlaceholder("git").setValue(local.gitBinary).onChange(value => { clearTimeout(this.gitTimer); this.gitTimer = setTimeout(() => save({ gitBinary: value.trim() }), 800); }); });
     new Setting(container).setName(t("Synced branch")).setDesc(t("Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then."))
-      .addText(control => control.setPlaceholder("collab").setValue(local.branch || "").onChange(value => { clearTimeout(this.branchTimer); this.branchTimer = setTimeout(() => save({ branch: value.trim(), upstream: "" }), 800); }));
+      .addText(control => { control.inputEl.dataset.field = "branch"; control.setPlaceholder("collab").setValue(local.branch || "").onChange(value => { clearTimeout(this.branchTimer); this.branchTimer = setTimeout(() => save({ branch: value.trim(), upstream: "" }), 800); }); });
     new Setting(container).setName(t("Let Obsidian Git sync this device")).setDesc(t("Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops."))
       .addToggle(control => control.setValue(local.letObsidianGit).onChange(value => save({ letObsidianGit: value })));
     try { plugin.configSync?.renderSettings?.(container); } catch (error) { node(container, "p", t(error?.message || "Team settings are unavailable."), "orbit-sync-error"); }
@@ -400,6 +537,15 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         saveEditors: () => this.saveEditors(),
         editors: list => this.editorSession(list),
         onDeletionsHeld: report => { new Notice(t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count: report.count }), 15000); },
+        // The edit rules (Tools/obsidian/access.json) for this device's commit, and on a maintainer's device for the list
+        // of pulled commits that crossed them (engine-access.js); config-sync.js reads the maintainers' version only.
+        access: () => this.configSync?.access?.() || null,
+        // The rules this device read last, without Git, for the error path of the commit step.
+        accessFallback: () => this.configSync?.accessFallback?.() || null,
+        accessAudit: () => this.configSync?.accessAudit?.() || null,
+        onAccessHeld: report => this.onAccessHeld(report),
+        // What the exemptions need from the team: the member root, the roster, the journal's decisions, review requests.
+        accessContext: () => this.accessContext(),
         afterIntegrate: input => this.afterIntegrate(input),
         filterCommit: paths => (this.configSync?.filterCommit ? this.configSync.filterCommit(paths) : { stage: paths, revert: [] }),
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
@@ -430,6 +576,54 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (active) paths.add(active);
     return [...paths];
   }
+  // What the edit rules' exemptions need to know about the team (engine-access.js accessContext): the member root as the
+  // maintainers committed it, Identity's roster, each decision of its journal ({ exists, deleted, owner, deletedBy }, or
+  // null while Identity cannot tell: not ready, or the record still packed) and who asked for a page's review
+  // (review-state.js reviewRequester). `key` changes whenever an answer can.
+  async accessContext() {
+    const api = this.identity();
+    let memberRoot = "", members = [], revision = "";
+    try { memberRoot = (await this.configSync?.memberRoot?.()) || ""; } catch { memberRoot = ""; }
+    try { members = (api?.getMembers?.() || []).map(member => ({ id: member.id, label: member.label })); revision = String(api?.journalRevision?.() || ""); } catch { members = []; }
+    const decisionOf = id => {
+      if (!api || typeof id !== "string") return null;
+      try {
+        if (api.isCold?.("decision", id)) return null;
+        const record = api.get("decision", id);
+        if (record) {
+          return { exists: true, deleted: false, archived: Boolean(record.archived), owner: String(record.values?.owner || ""), rationale: String(record.values?.rationale || ""),
+            options: Array.isArray(record.values?.options) ? record.values.options.map(option => String(option?.id || "")) : [] };
+        }
+        const hidden = api.hidden?.("decision", id);
+        return hidden ? { exists: true, deleted: true, owner: "", deletedBy: String(hidden.actor || "") } : { exists: false };
+      } catch { return null; }
+    };
+    const requesterOf = info => {
+      try {
+        const decision = api && info?.decisionId ? api.get("decision", info.decisionId) : null;
+        return decision ? reviewRequester(info, decision, api.get("ballot", `${decision.id}--${decision.values?.owner}`)) : "";
+      } catch { return ""; }
+    };
+    return { memberRoot, members, decisionOf, requesterOf, key: `${memberRoot}\0${revision}\0${members.map(member => `${member.id}:${member.label}`).join(",")}` };
+  }
+  // A change the edit rules hold: one notice per batch, at most one a minute; the status bar and the panel keep the list.
+  onAccessHeld(report) {
+    const now = Date.now();
+    if (now - (this.accessNoticeAt || 0) >= 60000) {
+      this.accessNoticeAt = now;
+      new Notice(t("{count} of your changes are not synced: you have no permission to change them there. See the sync status.", { count: report.count }), 12000);
+    }
+    this.render();
+  }
+  // Obsidian renamed or moved a file or folder: the engine remembers each file's old and new path, so the link updates
+  // that Obsidian then makes in other notes are recognized as such (engine-access.js). A folder lists its files.
+  noteRename(file, old) {
+    if (!this.engine || typeof old !== "string" || typeof file?.path !== "string") return;
+    const pairs = [];
+    const walk = folder => { for (const child of folder.children || []) { if (pairs.length >= 5000) return; if (Array.isArray(child.children)) walk(child); else pairs.push([`${old}${child.path.slice(file.path.length)}`, child.path]); } };
+    if (Array.isArray(file.children)) walk(file); else pairs.push([old, file.path]);
+    this.engine.noteRenames(pairs);
+  }
   // One notice per private sort that moved or removed something, and one per session for credentials left in place.
   onPrivateSorted(report) {
     const folder = `${report.folder}/`;
@@ -457,70 +651,130 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   // save can write the old text over the pulled note. editorSession and the engine's settleEditors close that gap.
   markdownViews() { return this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).filter(view => view instanceof MarkdownView && view.file && view.editor); }
   async saveEditors() { for (const view of this.markdownViews()) { try { await view.save(); } catch { /* A view that cannot save keeps its text; the next cycle retries. */ } } }
-  // Waits, for a bounded time, while an input method composes a character in one of the views: a file change or a
-  // replaced range under a composition breaks it.
-  async composed(views) {
-    const busy = () => views.some(view => { try { return view.editor?.cm?.composing === true; } catch { return false; } });
-    for (const until = Date.now() + COMPOSE_WAIT_MS; busy() && Date.now() < until;) await new Promise(resolve => window.setTimeout(resolve, 50));
-  }
   // The engine's hooks.editors (engine.js openEditors): the open editors of the notes a fast-forward is about to rewrite.
   // `list()` gives those paths and is asked only when a note is open. From here on every text that Obsidian saves for
   // these notes is remembered (its own two-second save cannot be cancelled from outside): a save that slips in between
-  // Git's check and Git's write is the only copy of what was typed. The editors are not saved here: text typed since the
-  // commit stays in the editor and is merged after the pull, while a save would make Git refuse the fast-forward for
-  // every keystroke and turn steady typing into failed retries. A composition is waited for, for a bounded time.
-  // Returns null without such an editor, else { paths, read, write, close } for settleEditors; `read` gives text null
-  // for a note that was closed meanwhile (closing saves it), and `write` then writes the file.
+  // Git's check and Git's write is the only copy of what was typed once the editor reloads Git's version. The editors are
+  // not saved here: text typed since the commit stays in the editor and is merged after the pull, while a save would make
+  // Git refuse the fast-forward for every keystroke and turn steady typing into failed retries. Returns null without such
+  // an editor, else { paths, composing, read, write, close } for the engine's integrate and settleEditors.
+  //
+  // What the merge needs to know about each editor (Obsidian 1.14 and 1.15, TextFileView): a save sets lastSavedData to
+  // the editor's text before it writes; taking in text from outside (loadFileInternal, after the file watcher reports a
+  // write) sets lastSavedData to the disk text it read and then, unless nothing changed, calls setViewData. So the
+  // session notes each save (a modify event after which lastSavedData changed) and, through a wrapper on the view's own
+  // setViewData for the session's length, each time a view took in text from outside, with the disk text it took in. The
+  // editor's text holds every save made before it, unless such a reload came after the save and replaced it.
   async editorSession(list) {
     const views = this.markdownViews();
     if (!views.length) return null;
     const changing = new Set(await list()), open = new Map();
     for (const view of views) if (changing.has(view.file.path)) open.set(view.file.path, [...(open.get(view.file.path) || []), view]);
     if (!open.size) return null;
-    const all = [...open.values()].flat();
-    await this.composed(all);
-    const seen = new Map([...open.keys()].map(path => [path, []]));
+    // No wait for an input method here: this runs under the vault lock. `composing()` names the notes an input method is
+    // composing in, and the engine then does not pull in this cycle (engine.js composeWait); a write never lands in a
+    // composition either (writeThroughEditor answers "changed", and the merge waits for the next commit step).
+    // saves: per note, the texts Obsidian saved during the pull, in order. state: per view, the disk text it held when
+    // the pull began (`start`), the last lastSavedData this session accounted for (`seen`) and its last reload from
+    // outside (`reload`: how many saves came before it, and the disk text it took in).
+    const saves = new Map([...open.keys()].map(path => [path, []])), state = new Map(), wrapped = [];
+    for (const [path, items] of open) {
+      for (const view of items) {
+        const start = typeof view.lastSavedData === "string" ? view.lastSavedData : null, entry = { start, seen: start, reload: null };
+        state.set(view, entry);
+        const original = view.setViewData;
+        if (typeof original !== "function") continue;
+        const own = Object.prototype.hasOwnProperty.call(view, "setViewData");
+        const wrapper = function (...args) {
+          try { const text = typeof view.lastSavedData === "string" ? view.lastSavedData : null; entry.reload = { at: saves.get(path).length, base: text }; entry.seen = text; } catch { /* Noting only. */ }
+          return original.apply(this, args);
+        };
+        try { view.setViewData = wrapper; wrapped.push({ view, own, original, wrapper }); } catch { /* Without the wrapper, read() falls back below. */ }
+      }
+    }
     const ref = this.app.vault.on("modify", file => {
-      const texts = seen.get(file?.path);
+      const texts = saves.get(file?.path);
       if (!texts) return;
       for (const view of open.get(file.path)) {
-        const text = typeof view.lastSavedData === "string" ? view.lastSavedData : null;
-        if (text !== null && texts.at(-1) !== text && texts.length < 20) texts.push(text);
+        const entry = state.get(view), text = typeof view.lastSavedData === "string" ? view.lastSavedData : null;
+        // Unchanged: an outside write (the view takes it in later, if at all). Changed: the view saved this text.
+        if (text === null || text === entry.seen) continue;
+        entry.seen = text;
+        if (texts.at(-1) !== text && texts.length < 20) texts.push(text);
       }
     });
     const live = path => (open.get(path) || []).find(view => view.file?.path === path && view.editor && view.containerEl?.isConnected);
     return {
       paths: [...open.keys()],
-      read: async path => { const view = live(path); return { text: view ? view.getViewData() : null, seen: [...seen.get(path)] }; },
-      write: async (path, text) => {
-        const view = live(path);
-        if (view) return this.writeThroughEditor(view, text);
+      // The notes of this session in an open view of which an input method is composing at this moment.
+      composing: () => [...open].filter(([path, items]) => items.some(view => view.file?.path === path && view.containerEl?.isConnected && composingIn(view))).map(([path]) => path),
+      // { text, seen, base }: the editor's text (null for a note closed meanwhile: closing saved it, so every save counts),
+      // the saves a reload from outside may have taken out of the editor (those before its last reload), and the
+      // editor's baseline (the disk text it took in at that reload, else when the pull began): engine-access.js mergeOpen
+      // applies the editor's own changes since that baseline, so an undo or a deletion made after a save stays made. A
+      // reload the wrapper did not see (lastSavedData is none of the texts this session knows) counts as one after the
+      // last save.
+      read: async path => {
+        const view = live(path), texts = saves.get(path) || [];
+        if (!view) return { text: null, seen: [...texts] };
+        const entry = state.get(view), saved = typeof view.lastSavedData === "string" ? view.lastSavedData : null;
+        if (saved !== null && saved !== entry.seen && !texts.includes(saved)) return { text: view.getViewData(), seen: [...texts], base: saved };
+        return { text: view.getViewData(), seen: entry.reload ? texts.slice(0, entry.reload.at) : [], base: entry.reload ? entry.reload.base : entry.start };
+      },
+      // write(path, text, from): `from` is the editor's text the merge was computed from (null for a closed note). The
+      // answer is true (written), false (could not write) or "changed" (an open view of the note holds other text now, or
+      // an input method is composing: nothing was written, and the engine merges again from the current text).
+      write: async (path, text, from = null) => {
+        const views = (open.get(path) || []).filter(view => view.file?.path === path && view.editor && view.containerEl?.isConnected);
+        if (views.length) return this.writeThroughEditor(views[0], text, from, views);
         const file = this.app.vault.getAbstractFileByPath(path);
         if (!file || file.children) return false;
         await this.app.vault.modify(file, text);
         return true;
       },
-      close: () => { this.app.vault.offref(ref); },
+      close: () => {
+        this.app.vault.offref(ref);
+        for (const item of wrapped) {
+          try { if (item.view.setViewData === item.wrapper) { if (item.own) item.view.setViewData = item.original; else delete item.view.setViewData; } } catch { /* The view is gone. */ }
+        }
+      },
     };
   }
-  // Puts merged text into an open note the way typing would: one replaced range, as small as possible, so the cursor, the
-  // selection and the undo history stay; then the view saves, and Obsidian knows the file's content as its own. A note in
-  // reading view has no cursor to keep and takes the text whole.
-  async writeThroughEditor(view, text) {
-    await this.composed([view]);
+  // Puts merged text into an open note (`views`: every open view of it, `view` the one written to). `from` is the text
+  // the merge was computed from: the check and the change happen in one synchronous step, so text typed after the merge
+  // read the editor is never replaced. When an input method is composing in a view of the note, or any view holds other
+  // text than `from` (typing since the read; another pane's typing that Obsidian has not copied over yet), nothing is
+  // written and the answer is "changed": the engine merges again from the current text. Otherwise the change is the
+  // smallest one, one range from the first to the last differing character (never the whole document, never splitting a
+  // surrogate pair), dispatched to the editor's CodeMirror view without scrolling: Obsidian's Editor.replaceRange scrolls
+  // the cursor into view, while a plain dispatch maps the cursor and the selection through the change and leaves the
+  // scroll where it is, as Obsidian's own reload does (its editor `set` dispatches a minimal range with userEvent "set"),
+  // and as that reload, a composition elsewhere is not touched. Obsidian copies the change to other panes of the note
+  // itself. A note in reading view has no cursor to keep and takes the text through setViewData, as before. Then the view
+  // saves. Returns true, or "changed". It never waits for an input method (it runs under the vault lock): a composition
+  // gives up this try at once.
+  async writeThroughEditor(view, text, from = null, views = [view]) {
+    // Compared as the engine reads the editor (engine-access.js lf): LF line breaks, no byte-order mark.
+    const lf = value => String(value).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+    // From here to the change nothing awaits: no keystroke can come in between.
+    if (views.some(composingIn)) return "changed";
     const editing = typeof view.getMode !== "function" || view.getMode() === "source", editor = view.editor;
     const current = editing ? editor.getValue() : view.getViewData();
+    if (from !== null && (lf(current) !== from || views.some(item => item !== view && lf(item.getViewData()) !== from))) return "changed";
     if (current !== text && !editing) view.setViewData(text, false);
     else if (current !== text) {
-      let start = 0, endA = current.length, endB = text.length;
-      const max = Math.min(endA, endB);
-      while (start < max && current.charCodeAt(start) === text.charCodeAt(start)) start++;
-      while (endA > start && endB > start && current.charCodeAt(endA - 1) === text.charCodeAt(endB - 1)) { endA--; endB--; }
-      editor.replaceRange(text.slice(start, endB), editor.offsetToPos(start), editor.offsetToPos(endA));
+      const change = smallestChange(current, text), cm = editor.cm;
+      if (cm && typeof cm.dispatch === "function") cm.dispatch({ changes: { from: change.from, to: change.to, insert: change.insert }, userEvent: "orbit-sync.merge" });
+      else editor.replaceRange(change.insert, editor.offsetToPos(change.from), editor.offsetToPos(change.to));
     }
     await view.save();
-    // The view saves nothing when it believes the file already holds this text; the file must hold it either way.
-    try { if ((await this.app.vault.adapter.read(view.file.path)).replace(/\r\n/g, "\n") !== text) await this.app.vault.modify(view.file, text); } catch { /* The next cycle sees the difference and merges again. */ }
+    // The view saves nothing when it believes the file already holds its text (its lastSavedData), and the file must hold
+    // what the editor holds either way. Then the view is told what the file really holds and saves itself: its own save
+    // writes the editor's text as it is at that moment, so nothing typed meanwhile is replaced from outside.
+    try {
+      const disk = lf(await this.app.vault.adapter.read(view.file.path)), now = view.getViewData();
+      if (disk !== lf(now) && view.lastSavedData === now) { view.lastSavedData = disk; await view.save(); }
+    } catch { /* The next cycle sees the difference and merges again. */ }
     return true;
   }
   // Presence is read inside the cycle (one `git log`); the team settings apply on their own queue after it, so a slow
@@ -581,7 +835,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     }));
     this.registerEvent(this.app.workspace.on("layout-change", () => { this.tracker.keepOpen(new Set(this.markdownViews().map(view => view.file.path)), Date.now()); this.renderPresence(); }));
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.renderPresence()));
-    this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); }));
+    this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); this.noteRename(file, old); }));
     // Presence pills age out; refreshed only while the window shows and someone is (or was just) editing.
     this.registerInterval(window.setInterval(() => { if (document.visibilityState === "visible" && (this.presence.size?.() !== 0 || this.pillsShown)) this.renderPresence(); }, 20000));
   }
@@ -695,20 +949,30 @@ module.exports = class OrbitSyncPlugin extends Plugin {
 
   // Status for the bar, the panel, Notify and agents.
   statusInfo() {
-    const engine = this.engine?.status() || { state: "off", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null, paused: null, branch: "", upstream: "" };
+    const engine = this.engine?.status() || { state: "off", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], paused: null, branch: "", upstream: "" };
     const state = (!this.local.enabled || this.local.letObsidianGit) && engine.state !== "unsupported" ? (engine.paused ? "paused" : "off") : engine.state;
-    let config = null;
+    let config = null, access = { enforce: false, problem: "" };
     try { config = this.configSync?.status?.() || null; } catch { config = null; }
+    try { access = this.configSync?.accessStatus?.() || access; } catch { /* No rules known. */ }
     return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "",
       // A pulled tools/obsidian/layout.json waits for the next start or "Apply now".
-      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam), teamLayoutBlocked: this.layoutSync?.blocked || "" };
+      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam), teamLayoutBlocked: this.layoutSync?.blocked || "",
+      // The edit rules as this device believes them: whether the team enforces them, and why not when the file is unusable.
+      access };
   }
   statusText(info) {
     const [, label] = STATE[info.state] || STATE.idle;
     let text = t(label, { time: info.at ? clock(info.at) : "" });
     if (info.state === "offline" && info.unpushed) text = t("Offline · {count} unpushed", { count: info.unpushed });
     if (["blocked", "unsupported", "error", "auth"].includes(info.state) && info.message && info.message !== "Sync failed") text = t(info.message);
+    // A pull that waits for a pause in typing says so (engine-access.js settleDeferredForPull).
+    if (info.state === "waiting" && info.message && info.message !== "Waiting for another Git process") text = t(info.message);
     if (info.heldDeletes?.count) text += ` · ${t("{count} deletions waiting", { count: info.heldDeletes.count })}`;
+    // Changes the edit rules hold on this device (never hidden: they show here until they sync or are discarded).
+    const held = info.heldAccess || [], total = info.heldTotal || held.length;
+    if (held.length) text += ` · ${held.every(item => item.reason === "account") ? t("{count} changes wait for this device's account", { count: total }) : t("{count} changes not synced: no permission", { count: total })}`;
+    if (info.waitingMerge?.length) text += ` · ${t("{count} notes wait to merge the team's change: pause typing for a moment", { count: info.waitingMerge.length })}`;
+    if (info.crossed?.length) text += ` · ${t("{count} commits crossed the edit rules", { count: info.crossed.length })}`;
     if (info.skipped?.length) text += ` · ${t("{count} files not synced", { count: info.skipped.length })}`;
     if (info.conflicts) text += ` · ${t("{count} conflicts kept", { count: info.conflicts })}`;
     // Changes to maintainer-managed files kept aside in the last hour.
@@ -722,15 +986,17 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const info = this.statusInfo(), [icon] = STATE[info.state] || STATE.idle;
     const digest = JSON.stringify([info.state, info.message, info.detail, info.ahead, info.behind, info.conflicts, info.skipped?.length, info.setAside?.length,
       info.paused, info.staleLock, info.heldDeletes?.count, info.teamLayoutPending, info.teamLayoutBlocked, info.kept?.at, Math.floor((info.at || 0) / 60000), info.config?.state,
-      info.config?.problems?.length, info.config?.pending?.length, info.config?.message, this.lastError, language()]);
+      info.config?.problems?.length, info.config?.pending?.length, info.config?.message, this.lastError, language(),
+      (info.heldAccess || []).map(item => `${item.path}\0${item.reason}\0${item.mixed ? 1 : 0}\0${item.conflicts || 0}\0${item.orphan ? 1 : 0}`), info.heldTotal, (info.accessNotes || []).length,
+      info.accessError?.at, (info.waitingMerge || []).map(item => item.path), (info.crossed || []).length, info.access?.problem]);
     if (digest === this.renderDigest) return;
     this.renderDigest = digest;
     this.statusIcon.replaceChildren();
     try { setIcon(this.statusIcon, info.conflicts ? "git-merge" : icon); } catch { /* Icons are decoration. */ }
     this.statusEl.classList.toggle("is-syncing", info.state === "syncing");
-    this.statusEl.classList.toggle("mod-warning", ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count));
+    this.statusEl.classList.toggle("mod-warning", ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count) || Boolean(info.heldAccess?.length) || Boolean(info.waitingMerge?.length));
     const full = this.statusText(info);
-    this.statusLabel.textContent = info.state === "synced" && !info.conflicts && !info.skipped?.length ? clock(info.at) : full;
+    this.statusLabel.textContent = info.state === "synced" && !info.conflicts && !info.skipped?.length && !info.heldAccess?.length && !info.waitingMerge?.length ? clock(info.at) : full;
     this.statusEl.setAttribute("aria-label", full);
     this.markActive();
     this.app.workspace.trigger("orbit-sync:changed", info);
@@ -771,6 +1037,76 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     else throw new Error("action must be confirm or restore.");
     return this.statusInfo();
   }
+  // The rules as this device believes them, read before a request answers: the commit step reads them only when there
+  // is something to commit, so without this `access.enforce` could still show the state before a pull. Parsed once per
+  // change of the file (config-sync.js accessFile), so this costs nothing in between.
+  async readAccess() { try { await this.configSync?.accessFile?.(); } catch { /* The status keeps the last state read. */ } }
+  // 放弃我的修改 / 恢复文件 for one change the edit rules hold, or several (an array of paths; engine-access.js
+  // discardHeld): the member's version goes to .git/orbit-sync/kept/<time>/ first, then the team's version comes back.
+  // The panel asks for a confirmation first.
+  async discardHeld(path) {
+    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    const result = await this.engine.discardHeld(path);
+    this.render();
+    return result;
+  }
+  // 立即合并 for a note whose merge waits for a pause in typing (engine-access.js mergeDeferred).
+  async mergeDeferred(path) {
+    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    const result = await this.engine.mergeDeferred(path);
+    this.render();
+    return result;
+  }
+  // 申请编辑 from the sync status: Orbit Identity's request to the first owner (a Board task that links the note), the
+  // same one the bar above a note the member may not edit sends.
+  async askToEdit(path) {
+    const entry = this.engine?.heldEntry?.(path);
+    if (!entry) throw new Error(t("This change is no longer held."));
+    const host = this.app.plugins?.plugins?.["orbit-identity"]?.access;
+    if (typeof host?.askToEdit !== "function") throw new Error(t("Orbit Identity is needed to ask for edit access."));
+    const owner = entry.owners[0] || "";
+    await host.askToEdit(entry.ruled || entry.path, owner);
+    return { path: entry.ruled || entry.path, owner };
+  }
+  // sync.access: the held changes (the first 200, `total` all of them), what their handling did by itself (`notes`) and,
+  // on a maintainer's device, the commits that crossed the rules (`list`, the default); `discard`, `restore` (a held
+  // deletion), `keep` (leave it held: it goes out by itself once the rules allow it) and `ask` (申请编辑) act on one held
+  // change by `path` (`discard` also on several: `paths`); `dismiss` empties the notes; `clear` empties the maintainers'
+  // list.
+  async accessRequest({ action = "list", path, paths } = {}) {
+    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    await this.readAccess();
+    const list = () => {
+      const info = this.statusInfo();
+      return { enforce: info.access.enforce, problem: info.access.problem, held: info.heldAccess || [], total: info.heldTotal || (info.heldAccess || []).length,
+        notes: info.accessNotes || [], error: info.accessError || null, waiting: info.waitingMerge || [], crossed: info.crossed || [] };
+    };
+    if (action === "list") return list();
+    if (action === "clear") {
+      if (this.configSync?.role !== "maintainer") throw new Error("Only a maintainer's device lists, and clears, the commits that crossed the edit rules.");
+      await this.engine.clearCrossed();
+      return list();
+    }
+    if (action === "dismiss") { this.engine.clearAccessNotes(); this.render(); return list(); }
+    if (action === "merge") {
+      if (typeof path !== "string" || !path) throw new Error("sync.access merge needs the path of a note that waits to merge.");
+      return { ...list(), result: await this.mergeDeferred(path) };
+    }
+    if (action === "discard" && Array.isArray(paths)) {
+      const wanted = paths.filter(item => typeof item === "string" && item);
+      if (!wanted.length || wanted.some(item => !this.engine.heldEntry(item))) throw new Error("sync.access discard: every path must name a held change.");
+      return { ...list(), result: await this.discardHeld(wanted) };
+    }
+    if (!["discard", "restore", "keep", "ask"].includes(action)) throw new Error("action must be list, discard, restore, keep, ask, merge, dismiss or clear.");
+    if (typeof path !== "string" || !path) throw new Error(`sync.access ${action} needs the path of a held change.`);
+    const entry = this.engine.heldEntry(path);
+    if (!entry) throw new Error(`No change is held at ${path}.`);
+    if (action === "keep") return { ...list(), kept: path };
+    if (action === "ask") return { ...list(), asked: await this.askToEdit(path) };
+    if (action === "restore" && entry.action !== "delete") throw new Error("restore brings back a held deletion; use discard for other changes.");
+    const result = await this.discardHeld(path);
+    return { ...list(), result };
+  }
   // What Orbit Sync left on this device and no longer needs (engine-local.js cleanupLocal for the Git folder, config-sync.js
   // cleanup for the configuration folder): { dryRun, count, bytes, items: [{ kind, path, bytes }] }. A dry run only lists.
   async cleanup({ dryRun = true } = {}) {
@@ -807,7 +1143,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     const strip = ({ config, ...info }) => ({ ...info, config: config ? { state: config.state, message: config.message } : null });
     switch (input.operation) {
-      case "sync.status": return { ...strip(this.statusInfo()), conflicts: this.api.conflicts() };
+      case "sync.status": await this.readAccess(); return { ...strip(this.statusInfo()), conflicts: this.api.conflicts() };
       case "sync.pause": {
         const minutes = input.minutes === undefined ? 60 : Number(input.minutes);
         if (!Number.isFinite(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw new Error("minutes must be between 0 (until resumed) and 10080.");
@@ -818,7 +1154,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       // dryRun is true unless the request says false: a cleanup never removes anything by accident.
       case "sync.cleanup": return this.cleanup({ dryRun: input.dryRun !== false });
       case "sync.deletions": return strip(await this.deletions(input.action));
-      default: throw new Error(`Unknown operation ${input.operation}. Use sync.status, sync.pause, sync.resume, sync.now, sync.cleanup or sync.deletions.`);
+      case "sync.access": return this.accessRequest({ action: input.action === undefined ? "list" : input.action, path: input.path });
+      default: throw new Error(`Unknown operation ${input.operation}. Use sync.status, sync.pause, sync.resume, sync.now, sync.cleanup, sync.deletions or sync.access.`);
     }
   }
 };
@@ -1307,9 +1644,9 @@ module.exports = {
   "Not connected": "未连接",
   "Connected to GitHub": "已连接 GitHub",
   "Try again": "重试",
-  "Updated {time}": "{time}更新",
-  "updated {time}": "{time}更新",
-  "opened {time}": "{time}创建",
+  "Updated {time}": "更新于 {time}",
+  "updated {time}": "更新于 {time}",
+  "opened {time}": "创建于 {time}",
   "Nothing here involves you.": "这里没有与你相关的条目。",
   "Nothing here.": "这里没有条目。",
   "No page of this project is published yet.": "这个项目还没有发布过页面。",
@@ -1395,6 +1732,7 @@ module.exports = {
   "Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages.": "标识（小写字母、数字和连字符）、名称、库中的文件夹、仓库（owner/name），以及可选的发布页面所在的仓库文件夹。",
   "Name": "名称",
   "Vault folder": "库中的文件夹",
+  "docs/human/<language>": "docs/human/<语言>",
   // Bindings file.
   "Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.": "项目标识“{id}”须为 1 到 40 个小写字母、数字或连字符。",
   "Project {id} must be an object.": "项目 {id} 必须是一个对象。",
@@ -1428,6 +1766,8 @@ module.exports = {
   "Only Markdown pages can be published.": "只能发布 Markdown 页面。",
   "This page is not inside a project folder bound to a repository.": "这个页面不在已绑定仓库的项目文件夹中。",
   "This page is waiting for review. Publish it after the review.": "这个页面正在等待审阅，请在审阅后发布。",
+  "You cannot edit this page, so you cannot publish it. In charge: {owners}.": "你没有这个页面的编辑权限，不能发布。负责人：{owners}。",
+  "You cannot edit this page, so you cannot publish it.": "你没有这个页面的编辑权限，不能发布。",
   "Choose a repository path that ends in .md.": "请选择以 .md 结尾的仓库路径。",
   "That pull request is no longer open.": "这个拉取请求已经关闭。",
   "The default branch was not found.": "找不到默认分支。",
@@ -1477,7 +1817,8 @@ module.exports = {
 "orbit-collab-core/locales/changes.js": (module, exports) => {
 "use strict";
 
-// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights.
+// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights. 0.1.0-dev.6: the changes
+// view in a tab (the history rail, the member filter, the range and display switches).
 module.exports = {
   // Notify: a task you created was completed (Activity, kind task).
   "{name} completed your task {item}": "{name} 完成了你的任务{item}",
@@ -1485,23 +1826,50 @@ module.exports = {
   // Comments: the changes button beside the comment chip and in the open rail's header.
   "Show changes by other members": "查看其他成员的修改",
   "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
-  // The diff view.
-  "Changes to {name}": "「{name}」的修改",
-  "Changes": "修改",
-  "Loading changes…": "正在读取修改…",
-  "No other member has changed this note yet.": "还没有其他成员修改过这篇笔记。",
+  // The changes view: title, toolbar and history rail.
+  "Changes to {name}": "「{name}」的改动",
+  "Changes": "改动",
+  "Loading changes…": "正在读取改动…",
   "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
   "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
   "This change is unavailable.": "这次修改已无法读取。",
   "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
-  "Since you last looked": "自上次查看以来",
-  "Changes since you last looked": "自上次查看以来的修改",
-  "{count} changes": "{count} 次修改",
-  "New": "新",
-  "{name} · {time}": "{name} · {time}",
+  "Enable Orbit Identity to see the changes of a note.": "请先启用 Orbit Identity，再查看笔记的改动。",
+  "Range": "范围",
+  "Since last look": "自上次查看",
+  "Last 7 days": "7 天",
+  "Content": "内容",
+  "Body text": "正文",
+  "With properties": "含属性",
+  "Diff layout": "对比方式",
+  "Unified": "单栏",
+  "Side by side": "并排",
   "Highlight in the note": "在笔记中高亮",
+  "Only changes by {name}": "只看 {name} 的改动",
+  "History of changes": "改动记录",
+  "Since you last looked": "自上次查看以来",
+  "Changes since you last looked": "自上次查看以来的改动",
+  "{count} changes": "{count} 次修改",
+  "Show {count} older changes": "再显示 {count} 次更早的改动",
+  "No changes to this note yet.": "这篇笔记还没有改动记录。",
+  "Nothing changed since you last looked.": "自上次查看以来没有新的改动。",
+  "Nothing changed in the last 7 days.": "最近 7 天没有改动。",
+  "Show all changes": "查看全部改动",
+  // What a change did, on the second line of its node.
+  "Created the note": "创建了这篇笔记",
+  "Added: {text}": "添加「{text}」",
+  "Changed to: {text}": "改为「{text}」",
+  "Removed: {text}": "删除「{text}」",
+  "Changed properties: {keys}": "修改属性：{keys}",
+  "Renamed to: {name}": "重命名为「{name}」",
+  "No difference": "没有差异",
+  // The diff.
   "{count} unchanged lines": "{count} 行未改动",
+  "{count} unchanged lines. Show {more} more.": "{count} 行未改动，点击再显示 {more} 行。",
   "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
+  "Only properties changed; the text is the same.": "只改了属性，正文没有改动。",
+  "No changes by the chosen members here.": "所选成员在这里没有改动。",
+  "Nothing to highlight: these changes are no longer in the note, or only properties changed.": "没有可高亮的段落：这些改动已不在笔记中，或只改了属性。",
 };
 
 },
@@ -1909,6 +2277,65 @@ module.exports = {
   "Removed {count} items, {size}.": "已清理 {count} 项，{size}。",
   "could not be removed": "无法删除",
   "Clean up": "清理",
+  // Feature 12: commit-time edit rules (access.json). A refused change stays on the device, held in place.
+  "{count} changes not synced: no permission": "{count} 处修改没有权限，未同步",
+  "{count} changes wait for this device's account": "{count} 处修改等待确认账号",
+  "{count} commits crossed the edit rules": "{count} 个提交越过了编辑规则",
+  "{count} of your changes are not synced: you have no permission to change them there. See the sync status.": "你有 {count} 处修改没有权限，未同步。可在同步状态中查看。",
+  "Not synced: no permission": "没有权限，未同步",
+  "These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off.":
+    "这些修改保留在你的设备上，没有同步给团队。负责人给你权限或团队关闭规则后，会自动同步。",
+  "These changes wait until this device knows your account; then the edit rules decide.": "这台设备确认你的账号之前，这些修改先不同步；确认后按编辑规则处理。",
+  "account not known yet": "尚未确认账号",
+  "merging the team's change": "正在合并团队的修改",
+  "{owners} in charge": "由 {owners} 负责",
+  "{action} (held whole)": "{action}（整份保留）",
+  "New file": "新建",
+  "Deleted file": "删除",
+  "Moved": "移动",
+  "Restore the file": "恢复文件",
+  "Discard my change": "放弃我的修改",
+  "Discard your change?": "放弃你的修改？",
+  "The team's version of {path} comes back.": "{path} 会恢复成团队的版本。",
+  "{path} goes away.": "{path} 会被移除。",
+  "{from} goes back to where it was and {path} goes away.": "{from} 会回到原来的位置，{path} 会被移除。",
+  "Your version is saved in .git/orbit-sync/kept/ first. Clean up Orbit Sync's files on this device removes copies older than {days} days.": "你的版本会先保存到 .git/orbit-sync/kept/。「清理同步的本机文件」会删除超过 {days} 天的副本。",
+  "Discard {count} changes?": "放弃这 {count} 处修改？",
+  "Each file goes back to the team's version: moved files return to where they were and new files go away.": "每个文件都会恢复成团队的版本：移动过的文件回到原来的位置，新建的文件会被移除。",
+  "Discard all": "全部放弃",
+  "Discard all {count}": "全部放弃（{count} 处）",
+  "paired by file name": "按文件名配对",
+  "the team deleted or moved this note; your version stays here as a new file": "团队删除或移动了这篇笔记；你的版本作为新文件留在原处",
+  "{count} conflicts with the team's version, recorded when it syncs": "与团队版本有 {count} 处冲突，同步时一并记录",
+  "{path}: the team changed this file, so the pull brought it back; your deletion no longer applies.": "{path}：团队修改了这个文件，拉取时已恢复；你的删除不再生效。",
+  "{path}: the team deleted or moved this note; your version stays here as a new file, still held.": "{path}：团队删除或移动了这篇笔记；你的版本作为新文件留在原处，仍未同步。",
+  "{path}: a newer file took its place during a pull; your version was saved in {folder}.": "{path}：拉取期间原位置出现了更新的文件；你的版本已保存到 {folder}。",
+  "The edit rules could not be checked at the last sync ({error}); the changes held before stay held, and the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；之前未同步的修改继续保留，下次同步会再检查。",
+  "The edit rules could not be checked at the last sync ({error}); nothing is held for them until the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；下次同步重新检查之前，不会因编辑规则暂留任何修改。",
+  "{file} could not be read and was kept beside it; Orbit Sync started a new one.": "无法读取 {file}，已在旁边另存一份；Orbit 同步已重新开始记录。",
+  "The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.": "无法读取编辑规则（{file}，{error}）；此前读到的规则继续有效，下次同步会再次读取。",
+  "The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.": "无法读取编辑规则（{file}，{error}）；在能读取之前，不会因编辑规则暂留任何修改。",
+  "The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步沿用上次读到的规则。",
+  // Second review of the edit rules: merges that wait for a pause in typing.
+  "{count} notes wait to merge the team's change: pause typing for a moment": "{count} 篇笔记等待合并团队的修改：停止输入片刻即可",
+  "Waiting to merge": "等待合并",
+  "The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment.": "你输入时团队修改了这些笔记。你的内容保持原样；只要停止输入片刻，团队的修改就会合并进来，笔记随即同步。",
+  "Merge now": "立即合并",
+  "A note you are typing in was changed again by the team; it merges and syncs as soon as you pause typing.": "你正在输入的笔记又被团队修改了；停止输入片刻就会合并并同步。",
+  "This note does not wait for a merge.": "这篇笔记没有在等待合并。",
+  "The team changed a note you are typing in: it syncs as soon as the input method has finished.": "团队修改了你正在输入的笔记：输入法完成当前输入后即同步。",
+  "A change marked “held whole” also holds a part that could sync on its own (a vote, a review step, a link update): a change goes out whole or not at all.":
+    "标有「整份保留」的修改里也有可以单独同步的部分（投票、审阅步骤、链接更新），但一处修改要么整份同步，要么整份保留。",
+  "Commits that crossed the edit rules": "越过编辑规则的提交",
+  "These commits came from devices that do not check the edit rules (older builds, or Git by hand). Nothing was undone; decide yourself what to do.":
+    "这些提交来自不检查编辑规则的设备（旧版本，或手动用 Git 提交）。没有撤销任何内容，请自行决定如何处理。",
+  "This change is no longer held.": "这处修改已不再保留。",
+  "This change is not held.": "这处修改没有被保留。",
+  "Orbit Identity is needed to ask for edit access.": "申请编辑需要 Orbit Identity。",
+  "Sync is paused; resume it, then discard the change.": "同步已暂停；请先恢复同步，再放弃修改。",
+  "The file changed while it was being kept aside. Try again.": "另存时文件又被修改了，请再试一次。",
+  "The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步不会因编辑规则暂留任何修改。",
+  "The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.": "编辑规则（{path}）无效；修复之前，Orbit 同步不会因编辑规则暂留任何修改。",
 };
 
 },
@@ -2017,7 +2444,6 @@ module.exports = {
   "Orbit notifications": "Orbit 通知",
   "Notifications": "通知",
   "To-do": "待办",
-  "{count} unread": "{count} 条未读",
   // The status bar's to-do count and its tooltip.
   "To-do {count}": "待办 {count}",
   "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
@@ -2132,6 +2558,7 @@ module.exports = {
   "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
   "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
   "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
+  "Orbit Notify is unloading.": "Orbit Notify 正在停用。",
   "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
   "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
   "Identity changed before snoozing.": "推迟前身份已改变。",
@@ -2255,29 +2682,86 @@ module.exports = {
   "Loading team activity…": "正在读取团队动态…",
   "Team activity is unavailable.": "团队动态暂时无法读取。",
   "Team activity needs a vault that is a Git repository with commits.": "团队动态需要一个已有提交的 Git 仓库。",
-  "Since your last visit": "自上次访问",
+  "Since your last visit": "自上次查看",
   "7 days": "7 天",
   "By member": "按成员",
   "By folder": "按文件夹",
   "Include my own": "包括我自己的",
   "Mark all as seen": "全部标为已看",
-  "Since {time}": "自 {time} 起",
-  "Nothing new since your last visit.": "自上次访问以来没有新动态。",
+  "Nothing new since your last visit.": "自上次查看以来没有新动态。",
   "Nothing new in this range.": "这段时间没有新动态。",
   "And older changes: only the newest {count} commits were read.": "还有更早的改动：只读取了最新的 {count} 个提交。",
   "Releases": "版本发布",
   "Tasks and decisions": "任务与决策",
   "Written by an agent": "Agent 撰写",
-  "Created the page": "新建",
-  "Deleted the page": "删除",
-  "Edited {count} times": "修改 {count} 次",
-  "Completed the task": "完成了任务",
-  "Closed the decision": "结束了决策",
-  "Closed the decision: {outcome}": "结束了决策：{outcome}",
-  "Released an update": "发布了更新",
   "View changes": "查看改动",
   "Show team activity on start": "启动时显示团队动态",
-  "After the first sync of a session, the team activity board opens as a tab when others changed something since your last visit.": "每次启动后第一次同步完成时，如果自上次访问以来别人有改动，团队动态会在新标签页中打开。",
+  // Team activity, redesigned on the UI kit (0.1.0-dev.6): the toolbar, the filters and the row sentences. A sentence is
+  // the actor's name followed by one of these templates; {item} is the page, task or decision, which the row emphasizes.
+  "30 days": "30 天",
+  "By day": "按日期",
+  "Search titles…": "搜索标题…",
+  "Type": "类型",
+  "Search": "搜索",
+  "Fold all": "全部折叠",
+  "Unfold all": "全部展开",
+  "Default types": "默认类型",
+  "{names}, with yours": "{names}，含我自己的",
+  "Clear filters": "清除筛选",
+  "Nothing here matches these filters.": "没有符合筛选条件的动态。",
+  "Show the last 7 days": "查看 7 天内的动态",
+  "Show the last 30 days": "查看 30 天内的动态",
+  "After the first sync of a session, team activity opens as a tab when it has something to show you since your last visit (with the filters you chose there).": "每次启动后第一次同步完成时，如果自上次查看以来有要给你看的动态（按你在团队动态中设置的筛选），团队动态会在新标签页中打开。",
+  "Pages": "页面",
+  "New pages": "新建页面",
+  "Page edits": "修改页面",
+  "Moves and renames": "移动与重命名",
+  "Deleted pages": "删除页面",
+  "Attachments": "附件",
+  "New comments": "新评论",
+  "Replies": "回复",
+  "Resolved comments": "解决评论",
+  "New decisions": "新决策",
+  "Votes": "投票",
+  "New tasks": "新任务",
+  "Assignments": "分配任务",
+  "Completed tasks": "完成任务",
+  "Review requests": "请求审阅",
+  "Approvals": "审阅通过",
+  "Requests for changes": "要求修改",
+  "created {item}": "新建了{item}",
+  "edited {item}": "修改了{item}",
+  "moved {item}": "移动了{item}",
+  "renamed {item}": "重命名了{item}",
+  "deleted {item}": "删除了{item}",
+  "deleted {count} pages": "删除了 {count} 个页面",
+  "created {count} files in {item}": "在{item}新建了 {count} 个文件",
+  "edited {count} files in {item}": "在{item}修改了 {count} 个文件",
+  "added the attachment {item}": "添加了附件{item}",
+  "added {count} attachments to {item}": "在{item}添加了 {count} 个附件",
+  "commented on {item}": "评论了{item}",
+  "replied in {item}": "在{item}回复了评论",
+  "resolved a comment on {item}": "解决了{item}的评论",
+  "started the decision {item}": "发起了决策{item}",
+  "voted “{option}” on {item}": "投票「{option}」{item}",
+  "closed the decision {item}": "结束了决策{item}",
+  "created the task {item}": "新建了任务{item}",
+  "assigned {item} to {name}": "把{item}分配给 {name}",
+  "completed {item}": "完成了任务{item}",
+  "asked for a review of {item}": "请求审阅{item}",
+  "approved {item}": "通过了审阅{item}",
+  "requested changes to {item}": "要求修改{item}",
+  "released {item}": "发布了{item}",
+  // The second line of a row: what changed, from where it moved, who the task is for.
+  "{count} times": "{count} 次",
+  "Added “{text}”": "添加「{text}」",
+  "Removed “{text}”": "删除「{text}」",
+  "Was “{name}”": "原名「{name}」",
+  "From {path}": "原位置：{path}",
+  "Assignee: {name}": "负责人：{name}",
+  // Sending a page's mentions again writes into the page, so it follows the folder rules (0.1.0-dev.6).
+  "{owners} in charge of this page: only they can send its mentions again.": "此页面由 {owners} 负责，只有他们可以重新发送提及。",
+  "You may not edit this page, so you cannot send its mentions again.": "你没有这个页面的编辑权限，不能重新发送提及。",
 };
 
 },
@@ -3799,7 +4283,7 @@ module.exports = {
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
   "Save settings": "保存设置",
   "Unsaved changes.": "有未保存的更改。",
-  "The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志每 5 秒检查一次，窗口获得焦点时也会检查。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
+  "The journal refreshes when its store files change and when Git updates; a check every minute covers the rest and pauses while the window is hidden. Window focus rereads only the Git identity. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志在存储文件变化和 Git 更新时刷新，另外每分钟检查一次，窗口隐藏时暂停。窗口获得焦点时只重新读取 Git 身份。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
   "Open Identity and members to review the problem and refresh.": "打开“身份与成员”查看问题并刷新。",
   "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
   "No GitHub noreply identity yet.": "尚未识别 GitHub noreply 身份。",
@@ -3974,11 +4458,11 @@ module.exports = {
   "Every member": "所有成员",
   "Owners only": "仅负责人",
   "Duty": "职责",
-  "You may edit here.": "你可以在这里编辑。",
-  "You cannot edit here.": "你不能在这里编辑。",
-  "You could not edit here once the team enforces the rules; for now it is a notice.": "团队启用规则后你将不能在这里编辑；目前只是提示。",
-  "The team enforces these rules.": "团队已启用这些规则。",
-  "The rules are shown, not enforced.": "这些规则目前只显示，不强制执行。",
+  // The owners dialog's one notice: what holds for the member here, and whether the team enforces the rules.
+  "The team enforces these rules: you may edit here.": "团队已启用这些规则：你可以在这里编辑。",
+  "The team enforces these rules: you cannot edit here.": "团队已启用这些规则：你不能在这里编辑。",
+  "These rules are only shown for now; once the team enforces them, you may still edit here.": "这些规则目前只显示、不强制执行；团队启用后你仍可以在这里编辑。",
+  "These rules are only shown for now; once the team enforces them, you cannot edit here.": "这些规则目前只显示、不强制执行；团队启用后你将不能在这里编辑。",
   "This note's own policy": "本笔记自己的权限",
   "Owner: {owner} · Permission: {permission}": "所有者：{owner} · 权限：{permission}",
   "This is a collaboration guard, not confidentiality: every member's device holds the whole vault. Keep confidential material in the private folder.": "这是协作约束，不是保密：每位成员的设备上都有完整的库。需要保密的内容放在私有文件夹。",
@@ -3989,6 +4473,8 @@ module.exports = {
   "What the owners are responsible for here": "负责人在这里负责什么",
   "Remove rule": "移除规则",
   "Save rule": "保存规则",
+  // The dialog's history tab: its own key, because "History" reads 历史记录 in the dialogs catalog.
+  "Edit history": "历史",
   "Reading the history…": "正在读取历史…",
   "No changes here yet.": "这里还没有改动。",
   "{who} · {when} · permission change": "{who} · {when} · 权限变更",
@@ -4012,12 +4498,14 @@ module.exports = {
   "The team activity board lists what changed since your last visit.": "团队动态列出你上次查看之后的变化。",
   "Getting started": "新手指南",
   "Full guide": "完整指南",
+  // The guide's closing button has a key of its own: "Done" is the Board's task status (已完成) in the shared catalogs.
+  "Close the guide": "关闭指南",
   "New members": "新成员",
   "Full guide page": "完整指南页面",
   "The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link.": "新手指南中“完整指南”打开的库内笔记，例如 知识与指南/使用说明.md。留空则不显示链接。",
   "Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.": "谁负责哪些文件夹，来自 {path}。这是界面中的协作约束，不是保密：每位成员的设备上都有完整的库。",
   "Enforce the rules": "启用规则",
-  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, and Orbit Split View refuses to create, move, rename or delete there. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 也会拒绝在那里新建、移动、重命名或删除。已设置 {count} 条规则。",
+  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 会拒绝在那里新建、移动、重命名或删除，Orbit Sync 会把这类修改留在成员的设备上、不同步给团队，这类页面也不能发布到仓库。已设置 {count} 条规则。",
   "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
   "The index folder, which no build uses any more": "已没有版本使用的索引文件夹",
 };
@@ -4039,8 +4527,7 @@ module.exports = {
   "Resolve thread": "解决讨论",
   "Reopen thread": "重新打开讨论",
   "Orbit Board": "Orbit 看板",
-  // Board shell: View options ("显示"), row-2 controls and the overflow menu.
-  "View options": "显示",
+  // Board shell: the header's two rows, the Display and Filter popovers and the overflow menu.
   "Layout": "布局",
   "Board": "看板",
   "Filter": "筛选",
@@ -4048,15 +4535,12 @@ module.exports = {
   "Newest first": "最新在前",
   "Recently updated": "最近更新",
   "Latest activity": "最近动态",
-  "Show backlog and canceled": "显示待规划和已取消",
-  "Mentions as circles": "提及显示为头像",
   "More actions": "更多操作",
   "Export visible items to Canvas": "将可见条目导出为白板",
   "Scan scope…": "扫描范围…",
   "Apply shared view": "应用共享视图",
   "Save current view…": "保存当前视图…",
   "{field}: {value}": "{field}：{value}",
-  "Remove filter: {field}": "移除筛选：{field}",
   "Workspace": "工作空间",
   "Open Orbit Board": "打开 Orbit 看板",
   "Open board": "打开看板",
@@ -4064,28 +4548,22 @@ module.exports = {
   "Refresh board": "刷新看板",
   "Refresh shared tasks": "刷新共享任务",
   "Refresh watched folders": "刷新扫描范围",
-  "Switch list / board layout": "切换列表／看板布局",
   "Open task Bases": "打开任务 Bases",
   "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
   "Configure watched folders": "设置扫描范围",
   "Workspace lists": "看板标签页",
-  "Search workspace items": "搜索看板条目",
   "Search tasks…": "搜索任务…",
   "Search mentions…": "搜索提及…",
   "Search decisions…": "搜索决策…",
   "Search discussions…": "搜索讨论…",
   "Filter by member": "按成员筛选",
-  "Filters, grouping and saved views": "筛选、分组与已保存视图",
   "Group by": "分组",
   "Assignee": "负责人",
   "Sort": "排序",
-  "Manual rank": "手动排序",
   "Member": "成员",
   "Label": "标签",
   "Project": "项目",
   "Cycle": "周期",
-  "Shared view": "共享视图",
-  "Unsaved view": "未保存的视图",
   "Save view…": "保存视图…",
   "Reset filters": "重置筛选",
   "{done} / {count} complete": "已完成 {done} / {count}",
@@ -4097,10 +4575,6 @@ module.exports = {
   "All projects": "全部项目",
   "All cycles": "全部周期",
   "Unnamed view": "未命名视图",
-  "Saved view has conflicts; current filters kept.": "共享视图存在冲突，已保留当前筛选。",
-  "Shared": "与共享视图一致",
-  "Modified locally": "已在本机修改，尚未保存",
-  "Filters stay local until saved": "保存视图前，筛选只在本机生效",
   "Needs resolution": "待解决冲突",
   "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "这些任务的字段被同时修改而产生冲突，暂不计入看板统计和筛选。请先解决冲突，再移动或编辑。",
   "Other assignments": "其他负责人",
@@ -4127,7 +4601,6 @@ module.exports = {
   "Edit task": "编辑任务",
   "Move task": "移动任务",
   "Propose decision": "发起决策",
-  "Choose Manual rank to reorder": "选择“手动排序”后可调整顺序",
   "Unavailable selection": "不可用的选项",
   "Unavailable task": "不可用的任务",
   "Unavailable decision": "不可用的决策",
@@ -4279,7 +4752,38 @@ module.exports = {
   "Open task note": "打开任务笔记",
   "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
   "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
-  "Team view · changes this session are not saved": "团队视图 · 本次调整不保存",
+  // Board views (0.1.0-dev.6): layouts, grouping, sort direction, fields, density, filters and the team's default view.
+  "Display": "显示",
+  "Table": "表格",
+  "No grouping": "不分组",
+  "Created": "创建时间",
+  "Updated": "更新时间",
+  "Order": "顺序",
+  "Ascending": "升序",
+  "Descending": "降序",
+  "Fields": "字段",
+  "Density": "密度",
+  "Comfortable": "舒适",
+  "Compact": "紧凑",
+  "Show done": "显示已完成",
+  "Show canceled": "显示已取消",
+  "Due today": "今天到期",
+  "Due within 7 days": "7 天内到期",
+  "No due date": "无截止日期",
+  "No project": "无项目",
+  "Read-only": "只读",
+  "Save as team default": "设为团队默认",
+  "Saved as the team's default view.": "已设为团队默认视图。",
+  "Only a maintainer can change the team's default view.": "只有维护者可以修改团队默认视图。",
+  "These filters stay on this device and are not saved in the shared view: {fields}.": "这些筛选只保留在本机，不保存到共享视图：{fields}。",
+  "Blocked by {count}: {titles}": "有 {count} 项前置任务未完成：{titles}",
+  "{count} related tasks": "{count} 项关联任务",
+  // What "Related to me" (与我相关) includes on each tab: relevance.js and the panels' rules.
+  "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).": "与我相关：分给你的任务，以及你创建的、正等你处理的任务（待验收，或还没有负责人）。",
+  "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.": "与我相关：本身点名你的提及；打开“含 @all”后也包括提到所有人的提及。",
+  "Related to me: pages waiting for you to review them or to revise them.": "与我相关：等你审阅或等你修改的页面。",
+  "Related to me: your drafts, votes you may still answer, votes waiting for you, and closed votes you took part in.": "与我相关：你的草稿、你还能投票的进行中投票、等你处理的投票，以及你参与过的已结束投票。",
+  "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.": "与我相关：你评论过的讨论、其他成员在评论中提到你的讨论，以及你负责或被分配的条目的讨论。",
 };
 
 },
@@ -4422,6 +4926,11 @@ module.exports = {
   "Outcome: {label}": "结果：{label}",
   "Details": "详情",
   "Context": "背景",
+
+  // Orbit Projects: an issue's or a pull request's state, in GitHub's Chinese words. The shared "Open" (打开, a verb) and
+  // "Closed" (已结束, a vote) do not fit, so these context keys exist; in English the view shows the plain word.
+  "GitHub state: Open": "未关闭",
+  "GitHub state: Closed": "已关闭",
 };
 
 },
@@ -4625,1123 +5134,521 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
 module.exports = { normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
 
 },
-"orbit-collab-core/diagnostics.js": (module, exports) => {
+"orbit-sync/src/engine-local.js": (module, exports) => {
 "use strict";
-// Structured diagnostics that agents can read (Orbit Collab 0.1.0). Every suite plugin reports errors, warnings and slow
-// operations as JSON objects, one per line (JSONL), so an agent can find a defect or a slow path across all devices with
-// one filter instead of a member's description.
-//
-// One sink per Obsidian app (`app.orbitDiagnostics`) collects the records of every suite plugin. Each plugin bundles its
-// own copy of this module, so the sink is a plain versioned object that any copy can use. The sink keeps the last records
-// in memory (a ring that `recent()` returns) and hands the records worth keeping to a writer that the store's owner
-// (Orbit Identity) configures; until then they wait in memory. The writer appends them to
-// <store>/log/diagnostics/<YYYY-MM>/<login>--<device>.jsonl: one file per device and month, one writer per file, so Git
-// merges never meet two writers.
-//
-// Record (JSONL, schema v1):
-//   {"v":1,"ts":"2026-11-09T04:00:00.000Z","login":"yhyfhgs","device":"dd0a0f1d","plugin":"orbit-sync",
-//    "build":"0.0.9+2026.11.09-dev.4","level":"perf","event":"sync.cycle","ms":312,"data":{"phase":"merge"}}
-// Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and is among the
-// three slowest records of its event in a flush (SLOWEST), and otherwise counted in the `perf.summary` record of that
-// flush; info stays in memory unless `keep: true`.
-// The files stay bounded (fileWriter): above three quarters of a month file's size limit only errors, warnings and kept
-// info records are written, and the writing device removes its own files of months that ended over three months ago.
-// A perf record never includes time the device slept (sleepGuard).
-// Privacy: callers MUST NOT pass note text, front matter values, tokens or e-mail addresses. Vault paths, counts, timings,
-// error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
-// Before a record is kept, the sink redacts local details that error messages and stacks carry: the vault's absolute path
-// becomes `<vault>` (configure's `base`), the home directory `~`, and anything shaped like an e-mail address `<email>`.
-// Credentials go too, which a Git error message can carry: the user part of a URL (`https://user:token@host/…`,
-// `https://token@host/…`) becomes `<credentials>`, and a GitHub token (`ghp_…`, `gho_…`, `github_pat_…`) `<token>`.
 
-const SINK_VERSION = 1;
-const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
-const DEFAULTS = Object.freeze({
-  slowMs: 250, // a perf record at or above this many milliseconds is kept on its own
-  ringSize: 500, // records kept in memory for recent()
-  flushMs: 30 * 60 * 1000, // regular flush while records wait
-  urgentMs: 60 * 1000, // flush this soon after an error or a warning
-  maxPerFlush: 200, // records written per flush; the rest is counted in one "diagnostics.dropped" record
-  maxPending: 1000, // records waiting for a writer; older ones are dropped first
-});
-const MAX_STRING = 300, MAX_MESSAGE = 500, MAX_STACK = 2000, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30;
-// Per flush and event the slowest perf records are written, the rest only counted. A device's month file takes perf
-// records up to PERF_BYTES and everything else up to FILE_BYTES, so errors and warnings always have room; a device keeps
-// its files of the current month and the KEEP_MONTHS before it. A perf record that spans a sleep of the device (the wall
-// clock ran SLEEP_MS or more ahead of the monotonic one) is dropped.
-const SLOWEST = 3, FILE_BYTES = 4 * 1048576, PERF_BYTES = 3 * 1048576, KEEP_MONTHS = 3, SLEEP_MS = 60 * 1000;
-const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+// Device-local housekeeping of the engine: Git's maintenance at an idle moment, and the cleanup of what Orbit Sync leaves
+// inside the Git folder. The methods run as methods of the engine (engine.js mixes this class in), so `this` is the
+// SyncEngine. Nothing here touches a tracked file, a ref or the working tree.
+const nodePath = require("node:path");
+const { KEPT_DIR } = __orbitUse("orbit-sync/src/protection.js");
+const { MOVES_LOG } = __orbitUse("orbit-sync/src/private-sort.js");
 
-const now = () => Date.now();
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
-// The user part of a URL's authority (everything between `scheme://` and `@`), and GitHub's token shapes (personal,
-// OAuth, user, server and refresh tokens, and fine-grained personal tokens), also when a cut string holds only a part.
-const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi, TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_[A-Za-z0-9_]{4,})/g;
-function homeDirectory() {
-  try { const home = require("os").homedir(); if (typeof home === "string" && home.length > 1) return home; } catch { /* No os module. */ }
-  try { const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof home === "string" && home.length > 1) return home; } catch { /* No process. */ }
-  return "";
-}
-// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then the
-// credentials of URLs (before e-mails, which would take `token@host` and the host with it), tokens and e-mails.
-function redactor(base, home) {
-  const pairs = [];
-  for (const [path, mark] of [[base, "<vault>"], [home, "~"]]) {
-    if (typeof path !== "string" || path.length < 2) continue;
-    const trimmed = path.replace(/[\\/]+$/, "");
-    for (const form of new Set([trimmed, trimmed.replace(/\\/g, "/")])) if (form.length > 1) pairs.push([form, mark]);
+const DAY = 24 * 3600000, MAINTAIN_DELAY_MS = 30000, STALE_MS = 10 * 60000;
+// Kept-aside versions older than this, and conflict copies under the configuration folder (config-sync.js), go.
+const KEEP_DAYS = 30, MOVES_MAX_BYTES = 1048576;
+const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json", INDEX = "orbit-sync-index-";
+
+class LocalPart {
+  // Fetches run without Git's automatic maintenance, so a repack never starts in the middle of a cycle. Instead, at most
+  // once a day and only while the person is away, `git maintenance run --auto` and a commit graph with changed-path
+  // filters run under the vault lock (no cycle runs beside them; one that comes waits). The commit graph also speeds up
+  // the history reads of the other Orbit plugins (`git log -- <path>`). Called after a synced cycle of an idle device.
+  planMaintenance() {
+    if (this.stopped || this.maintainTimer || (this.maintainedAt !== undefined && this.clock.now() - this.maintainedAt < DAY)) return;
+    this.maintainTimer = this.clock.setTimeout(() => { this.maintainTimer = null; void this.maintain().catch(() => {}); }, MAINTAIN_DELAY_MS);
   }
-  pairs.sort((a, b) => b[0].length - a[0].length);
-  return text => {
-    let out = text;
-    for (const [path, mark] of pairs) if (out.includes(path)) out = out.split(path).join(mark);
-    if (out.includes("@")) out = out.replace(URL_USER, "$1<credentials>@");
-    if (out.includes("_")) out = out.replace(TOKEN, "<token>");
-    return out.includes("@") ? out.replace(EMAIL, "<email>") : out;
-  };
-}
-// Applies `scrub` to every string of a cleaned value (clean() output: plain JSON within the size limits).
-function scrubDeep(value, scrub) {
-  if (typeof value === "string") return scrub(value);
-  if (Array.isArray(value)) return value.map(item => scrubDeep(item, scrub));
-  if (value && typeof value === "object") { const out = {}; for (const [key, item] of Object.entries(value)) out[key] = scrubDeep(item, scrub); return out; }
-  return value;
-}
-const iso = time => new Date(time).toISOString();
-const monthOf = time => iso(time).slice(0, 7);
-const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
-
-// A JSON-safe copy of `value` within the size limits above.
-function clean(value, depth = 0) {
-  if (value === null || value === undefined) return value === null ? null : undefined;
-  if (typeof value === "string") return cut(value, MAX_STRING);
-  if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
-  if (typeof value === "boolean") return value;
-  if (value instanceof Error) return errorFields(value);
-  if (depth >= MAX_DEPTH) return Array.isArray(value) ? `[${value.length} items]` : "{…}";
-  if (Array.isArray(value)) {
-    const items = value.slice(0, MAX_ITEMS).map(item => clean(item, depth + 1));
-    if (value.length > MAX_ITEMS) items.push(`… ${value.length - MAX_ITEMS} more`);
-    return items;
-  }
-  if (typeof value === "object") {
-    const result = {};
-    for (const [key, item] of Object.entries(value).slice(0, MAX_KEYS)) {
-      const copy = clean(item, depth + 1);
-      if (copy !== undefined) result[cut(key, 60)] = copy;
+  async maintain({ force = false } = {}) {
+    if (this.stopped || this.running || (!force && this.isActive())) return false;
+    await this.locate();
+    const file = this.gitFile(MAINTAINED.split("/").join(nodePath.sep));
+    if (this.maintainedAt === undefined) {
+      try { this.maintainedAt = Number(JSON.parse(await this.fs.readFile(file, "utf8")).at) || 0; } catch { this.maintainedAt = 0; }
     }
-    return result;
-  }
-  return cut(String(value), MAX_STRING);
-}
-function errorFields(error) {
-  if (!error || typeof error !== "object") return { message: cut(String(error), MAX_MESSAGE) };
-  const fields = { name: cut(String(error.name || "Error"), 60), message: cut(String(error.message || ""), MAX_MESSAGE) };
-  if (error.code !== undefined) fields.code = cut(String(error.code), 60);
-  if (typeof error.stack === "string") fields.stack = cut(error.stack, MAX_STACK);
-  return fields;
-}
-
-// The records worth writing of one flush: every record that is not a perf record, of each event the SLOWEST perf
-// records, and one `perf.summary` that also counts the perf records left out ({n, total, max, slow: how many of them
-// were at or above slowMs}). The order of the kept records stays; applying it twice changes nothing.
-function thin(records) {
-  const byEvent = new Map(), kept = new Set(), summaries = [];
-  for (const record of records) {
-    if (record?.level !== "perf") continue;
-    if (record.event === "perf.summary") { summaries.push(record); continue; }
-    if (!byEvent.has(record.event)) byEvent.set(record.event, []);
-    byEvent.get(record.event).push(record);
-  }
-  let data = null;
-  const count = (event, entry) => {
-    data ||= {};
-    const sum = data[event] || (data[event] = { n: 0, total: 0, max: 0 });
-    sum.n += Number(entry.n) || 0; sum.total += Number(entry.total) || 0; sum.max = Math.max(sum.max, Number(entry.max) || 0);
-    if (entry.slow || sum.slow) sum.slow = (sum.slow || 0) + (Number(entry.slow) || 0);
-  };
-  for (const summary of summaries) for (const [event, entry] of Object.entries(summary.data || {})) count(event, entry || {});
-  for (const [event, list] of byEvent) {
-    const slowest = [...list].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, SLOWEST);
-    for (const record of slowest) kept.add(record);
-    for (const record of list) if (!kept.has(record)) count(event, { n: 1, total: record.ms || 0, max: record.ms || 0, slow: 1 });
-  }
-  const out = records.filter(record => record?.level !== "perf" || kept.has(record));
-  const from = summaries.at(-1) || records.at(-1);
-  if (data) out.push({ v: 1, ts: from.ts, login: from.login, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data });
-  return out;
-}
-
-// Whether a perf record of `ms` milliseconds, ending now, spans a sleep of the device. Between two calls a sleep shows as
-// the wall clock running ahead of the monotonic one (performance.now stands still while macOS or Linux sleeps; where it
-// does not, as on Windows, nothing is detected). A caller that measured with the wall clock (Date.now) across the sleep
-// reports a duration at least as long as the sleep, from before it began: that record says nothing about the code.
-function sleepGuard(wallClock = now, ticks = () => (typeof performance !== "undefined" && performance.now ? performance.now() : NaN)) {
-  let wall = wallClock(), mono = ticks(), sleep = null;
-  return ms => {
-    const nextWall = wallClock(), nextMono = ticks(), gap = (nextWall - wall) - (nextMono - mono);
-    if (gap >= SLEEP_MS) sleep = { until: nextWall, ms: gap };
-    wall = nextWall; mono = nextMono;
-    return Boolean(sleep) && ms >= sleep.ms && nextWall - ms <= sleep.until - sleep.ms;
-  };
-}
-
-// The shared sink of an app, created by the first plugin that asks for it.
-function sinkOf(app) {
-  const holder = app && typeof app === "object" ? app : null;
-  const existing = holder?.orbitDiagnostics;
-  if (existing && existing.version === SINK_VERSION) return existing;
-  const sink = createSink();
-  if (holder && !existing) {
-    try { Object.defineProperty(holder, "orbitDiagnostics", { value: sink, configurable: true, writable: true }); }
-    catch { holder.orbitDiagnostics = sink; }
-  }
-  return sink;
-}
-
-function createSink(options = {}) {
-  const settings = { ...DEFAULTS, ...options };
-  const ring = [], pending = [], summary = new Map(), plugins = new Set();
-  let writer = null, identity = { login: "", device: "" }, timer = null, timerAt = 0, flushing = null, dropped = 0;
-  const home = homeDirectory();
-  let scrub = redactor("", home);
-  let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, dropped: 0 };
-
-  function schedule(delay) {
-    if (!writer || !pending.length && !summary.size) return;
-    const at = now() + delay;
-    if (timer && timerAt <= at) return;
-    if (timer) clearTimeout(timer);
-    timerAt = at;
-    timer = setTimeout(() => { timer = null; timerAt = 0; void sink.flush(); }, delay);
-    timer?.unref?.();
-  }
-  function remember(record) {
-    ring.push(record);
-    if (ring.length > settings.ringSize) ring.splice(0, ring.length - settings.ringSize);
-  }
-  function keep(record) {
-    pending.push(record);
-    if (pending.length > settings.maxPending) { dropped += pending.length - settings.maxPending; pending.splice(0, pending.length - settings.maxPending); }
-  }
-  function count(event, ms) {
-    const entry = summary.get(event) || { n: 0, total: 0, max: 0 };
-    entry.n += 1; entry.total += ms; entry.max = Math.max(entry.max, ms);
-    summary.set(event, entry);
-  }
-
-  const sink = {
-    version: SINK_VERSION,
-    settings,
-    // Adds one record. `record` holds plugin, build, level, event and optionally ms, data and keep.
-    push(record) {
-      const level = LEVELS.includes(record?.level) ? record.level : "info";
-      const time = now();
-      const entry = { v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-        plugin: cut(String(record?.plugin || "orbit"), 40), build: record?.build ? cut(String(record.build), 64) : undefined,
-        level, event: cut(String(record?.event || "event"), 80) };
-      if (Number.isFinite(record?.ms)) entry.ms = Math.round(record.ms);
-      if (record?.data !== undefined) entry.data = scrubDeep(clean(record.data), scrub);
-      counts[level] += 1;
-      remember(entry);
-      if (level === "error" || level === "warn") { keep(entry); schedule(settings.urgentMs); }
-      else if (level === "perf") {
-        if (entry.ms >= settings.slowMs) { keep(entry); schedule(settings.flushMs); }
-        else count(entry.event, entry.ms || 0);
-      } else if (record?.keep) { keep(entry); schedule(settings.flushMs); }
-      return entry;
-    },
-    // The store's owner tells the sink who this device is and how to append lines for a month:
-    // write(month, text) appends `text` (JSONL lines, each ending in "\n") to that month's file of this device.
-    // `base` (optional) is the vault's absolute path (adapter.getBasePath()), redacted from records as `<vault>`.
-    configure({ login, device, write, base } = {}) {
-      identity = { login: typeof login === "string" ? login : "", device: typeof device === "string" ? device.slice(0, 8) : "" };
-      writer = typeof write === "function" ? write : null;
-      if (typeof base === "string" && base) {
-        scrub = redactor(base, home);
-        // Records kept before the vault was known are redacted again.
-        for (const entry of [...pending, ...ring]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
-      }
-      for (const entry of pending) { entry.login ??= identity.login || undefined; entry.device ??= identity.device || undefined; }
-      schedule(settings.urgentMs);
-    },
-    configured() { return !!writer; },
-    attach(plugin) { plugins.add(String(plugin)); },
-    // The last plugin that detaches flushes what waits; the sink stays for the next one.
-    async detach(plugin) {
-      plugins.delete(String(plugin));
-      if (!plugins.size) { if (timer) clearTimeout(timer); timer = null; timerAt = 0; await sink.flush(); }
-    },
-    // Writes the waiting records (and the perf summary) through the writer. Never throws.
-    async flush() {
-      if (flushing) return flushing;
-      if (!writer || !pending.length && !summary.size && !dropped) return 0;
-      flushing = (async () => {
-        const time = now(), waiting = pending.splice(0);
-        if (summary.size) {
-          const data = {};
-          for (const [event, entry] of summary) data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
-          summary.clear();
-          waiting.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-            plugin: "orbit", level: "perf", event: "perf.summary", data });
-        }
-        // Of each event only the slowest perf records are written, so slow paths never crowd out errors.
-        const all = thin(waiting), batch = all.slice(0, settings.maxPerFlush);
-        for (const entry of batch) if (entry.event === "perf.summary") entry.data = clean(entry.data);
-        dropped += all.length - batch.length;
-        if (dropped) {
-          batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-            plugin: "orbit", level: "warn", event: "diagnostics.dropped", data: { count: dropped } });
-          counts.dropped += dropped; dropped = 0;
-        }
-        const byMonth = new Map();
-        for (const entry of batch) {
-          const month = monthOf(Date.parse(entry.ts) || time);
-          byMonth.set(month, `${byMonth.get(month) || ""}${JSON.stringify(entry)}\n`);
-        }
-        let written = 0;
-        for (const [month, text] of byMonth) {
-          // A writer may leave lines out (fileWriter) and then answers with the number it wrote.
-          try { const count = await writer(month, text); written += Number.isInteger(count) ? count : text.split("\n").length - 1; }
-          catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: scrubDeep(errorFields(error), scrub) }); }
-        }
-        counts.written += written;
-        return written;
-      })();
-      try { return await flushing; } finally { flushing = null; }
-    },
-    // The newest records in memory, newest last. filter: { level, plugin, event (prefix), since (ISO) }.
-    recent(limit = 100, filter = {}) {
-      const since = filter.since ? Date.parse(filter.since) : NaN;
-      const rows = ring.filter(entry => (!filter.level || entry.level === filter.level)
-        && (!filter.plugin || entry.plugin === filter.plugin)
-        && (!filter.event || entry.event.startsWith(filter.event))
-        && (!Number.isFinite(since) || Date.parse(entry.ts) >= since));
-      return rows.slice(-Math.max(1, Math.min(Number(limit) || 100, settings.ringSize)));
-    },
-    stats() { return { ...counts, pending: pending.length, summarized: summary.size, plugins: [...plugins], configured: !!writer }; },
-  };
-  return sink;
-}
-
-// A plugin's logger. `build` is the suite build this plugin reports (Identity's `<version>+<BUILD>`, else the manifest version).
-function createLogger(app, { plugin, build } = {}) {
-  const sink = sinkOf(app), name = String(plugin || "orbit"), asleep = sleepGuard();
-  sink.attach(name);
-  // A perf record that spans a sleep of the device is not recorded at all.
-  const push = (level, event, extra = {}) => level === "perf" && asleep(Number(extra.ms) || 0) ? null : sink.push({ plugin: name, build, level, event, ...extra });
-  const logger = {
-    sink,
-    info(event, data, { keep = false } = {}) { return push("info", event, { data, keep }); },
-    warn(event, data) { return push("warn", event, { data }); },
-    error(event, error, data) { return push("error", event, { data: data === undefined ? { error: errorFields(error) } : { ...clean(data), error: errorFields(error) } }); },
-    perf(event, ms, data) { return push("perf", event, { ms, data }); },
-    // Measures from now until end(); returns the elapsed milliseconds.
-    span(event, data) {
-      const start = typeof performance !== "undefined" && performance.now ? performance.now() : now();
-      let ended = false;
-      return {
-        end(extra) {
-          if (ended) return 0;
-          ended = true;
-          const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
-          const ms = stop - start;
-          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra } });
-          return ms;
-        },
-      };
-    },
-    // Runs `work` and records how long it took; an error is recorded and thrown again.
-    async time(event, work, data) {
-      const span = logger.span(event, data);
-      try { return await work(); }
-      catch (error) { logger.error(`${event}.failed`, error, data); throw error; }
-      finally { span.end(); }
-    },
-    async dispose() { await sink.detach(name); },
-  };
-  return logger;
-}
-
-// The path of a device's diagnostics file for a month, relative to the store's log folder: diagnostics/<YYYY-MM>/<login>--<device>.jsonl.
-function diagnosticsFile(month, login, device) {
-  if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
-  const who = String(login || "unknown").toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 39) || "unknown";
-  const id = String(device || "device").replace(/[^A-Za-z0-9-]/g, "").slice(0, 36) || "device";
-  return `diagnostics/${month}/${who}--${id}.jsonl`;
-}
-
-
-// The writer that the store's owner gives the sink (`configure({write})`): it appends a flush's lines to this device's
-// file of a month and keeps the files bounded. `adapter` is the vault's adapter; `folder()` returns the store's
-// diagnostics place now; `check(path)` runs before a path is touched and throws when it must not be (the store is
-// moving, the path leaves the vault); `mkdir(path)` creates the parent folders of a new file. The writer
-// - thins the lines again (thin), for a sink that an earlier build of another plugin created and that is still in use;
-// - writes no perf line once the file has reached PERF_BYTES, and nothing above FILE_BYTES (the write then fails, as
-//   before), so errors and warnings keep their room for the rest of the month;
-// - once per month and session removes this device's own files of months before the KEEP_MONTHS that precede it.
-// It resolves with the number of lines written.
-function fileWriter({ adapter, folder, login, device, check = () => {}, mkdir = async () => {} }) {
-  let pruned = "";
-  const own = month => diagnosticsFile(month, login, device).slice("diagnostics/".length);
-  return async (month, text) => {
-    const root = folder(), path = `${root}/${own(month)}`;
-    await check(path);
-    const exists = await adapter.exists(path), size = exists && typeof adapter.stat === "function" ? Number((await adapter.stat(path))?.size) || 0 : 0;
-    if (size > FILE_BYTES) throw new Error("This month's diagnostics file is full.");
-    const parsed = [];
-    for (const line of String(text).split("\n")) { if (!line) continue; try { parsed.push(JSON.parse(line)); } catch { /* A line that is not JSON is not a record. */ } }
-    const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf"), lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
-    if (lines && exists) await adapter.append(path, lines);
-    else if (lines) { await mkdir(path); await adapter.write(path, lines); }
-    if (pruned !== month && typeof adapter.list === "function" && typeof adapter.remove === "function") {
-      pruned = month;
+    if (!force && this.clock.now() - this.maintainedAt < DAY) return false;
+    return this.exclusive(async () => {
+      if (this.stopped || await this.pausedUntil() || (await this.heldLocks()).length) return false;
+      const started = this.clock.now();
+      // Written first: a maintenance that fails or is cut short is tried again tomorrow, not after every cycle.
+      this.maintainedAt = started;
+      try { await this.fs.mkdir(nodePath.dirname(file), { recursive: true }); await this.fs.writeFile(file, JSON.stringify({ at: started }) + "\n"); } catch { /* Remembered for this session. */ }
+      let failed = "";
       try {
-        const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS, oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
-        for (const sub of (await adapter.list(root)).folders || []) {
-          const name = sub.slice(sub.lastIndexOf("/") + 1), old = `${root}/${name}/${own(month).slice(month.length + 1)}`;
-          if (!MONTH.test(name) || name >= oldest) continue;
-          await check(old);
-          if (await adapter.exists(old)) await adapter.remove(old);
-        }
-      } catch { /* Old files are removed with a later month's first write. */ }
-    }
-    return records.length;
-  };
-}
-
-module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean, thin, sleepGuard, fileWriter, FILE_BYTES, PERF_BYTES, KEEP_MONTHS };
-
-},
-"orbit-collab-core/vault-paths.js": (module, exports) => {
-"use strict";
-// The agent folders of a team vault and the names they had before (Orbit Collab 0.1.0, TeamHub's restructure of
-// 2026-11-09). TeamHub capitalizes its agent folders like Archive: memory/ became Memory/, guides/ and materials/ became
-// Guides/, tools/ became Tools/, and so on. Members update at different times, and on macOS and Windows a renamed folder
-// can keep its old spelling on a device whose copy still holds an untracked file in it (Git writes the new files into the
-// folder that is already there). So code never assumes one spelling: it asks the vault which folder exists and compares the
-// first segment of a path without regard to case.
-//
-// Pure helpers with no Obsidian imports: plugins pass the names of the vault root's children (`rootNames(app)`), Node tools
-// (Orbit Sync's engine, the agent bridge, tests) pass `fs.readdirSync(vaultRoot)`.
-
-// Every agent folder by key: the current name first, then earlier names that a vault may still use, newest first.
-const AGENT_FOLDERS = Object.freeze({
-  archive: Object.freeze(["Archive"]),
-  attachments: Object.freeze(["Attachments", "attachments"]),
-  store: Object.freeze(["Collaboration", "collaboration"]),
-  guides: Object.freeze(["Guides", "guides", "materials"]),
-  memory: Object.freeze(["Memory", "memory"]),
-  templates: Object.freeze(["Templates", "templates"]),
-  tools: Object.freeze(["Tools", "tools"]),
-});
-// Folders inside an agent folder that code addresses. They keep lowercase technical names in every layout.
-const TEAM_CONFIG = "obsidian"; // <tools>/obsidian: shared plugin settings, team layout, sync.json
-const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]); // <attachments>/Inbox: files dropped into notes wait here
-
-const lower = value => String(value).toLowerCase();
-const firstSegment = path => String(path || "").split("/")[0];
-
-function namesOf(key) {
-  const names = AGENT_FOLDERS[key];
-  if (!names) throw new Error(`Unknown agent folder ${key}.`);
-  return names;
-}
-// The spelling this vault uses for an agent folder: the child of the vault root whose name matches one of the folder's
-// names without regard to case (the current name wins over an earlier one), else the current name.
-function resolveTop(rootNames, key) {
-  const names = namesOf(key), present = new Map();
-  for (const name of rootNames || []) if (typeof name === "string" && !present.has(lower(name))) present.set(lower(name), name);
-  for (const name of names) if (present.has(lower(name))) return present.get(lower(name));
-  return names[0];
-}
-// The names of the vault root's children in an Obsidian app (folders and files), without touching the disk.
-function rootNames(app) {
-  const children = app?.vault?.getRoot?.()?.children;
-  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
-}
-// <tools>/obsidian as this vault spells it.
-function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
-// A file in <tools>/obsidian, for example teamConfigPath(names, "sync.json").
-function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
-// <attachments>/Inbox as this vault spells it (the inbox keeps the spelling of its parent's generation).
-function attachmentInbox(rootNamesList) {
-  const top = resolveTop(rootNamesList, "attachments");
-  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
-}
-// Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
-// Scope checks ask this for every excluded folder of every path, so the names are looked up in one map.
-const AGENT_KEYS = new Map();
-for (const [key, names] of Object.entries(AGENT_FOLDERS)) for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
-function agentFolderOf(path) {
-  const top = lower(firstSegment(path));
-  if (!top) return null;
-  return AGENT_KEYS.get(top) ?? null;
-}
-// Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
-  const [pathTop, ...pathRest] = path.split("/"), [folderTop, ...folderRest] = folder.split("/");
-  if (lower(pathTop) !== lower(folderTop)) return false;
-  const rest = pathRest.join("/"), wanted = folderRest.join("/");
-  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
-}
-// The same path with its first segment spelled as the vault spells that agent folder (for vault lookups by exact path).
-function spellAs(path, rootNamesList) {
-  const key = agentFolderOf(path);
-  if (!key) return path;
-  const segments = String(path).split("/");
-  segments[0] = resolveTop(rootNamesList, key);
-  return segments.join("/");
-}
-
-module.exports = {
-  AGENT_FOLDERS, TEAM_CONFIG, ATTACHMENT_INBOX,
-  resolveTop, rootNames, teamConfigFolder, teamConfigPath, attachmentInbox, agentFolderOf, within, spellAs,
-};
-
-},
-"orbit-collab-core/account-state.js": (module, exports) => {
-"use strict";
-
-// Account state: what one member's devices must agree on (read marks, archived to-dos, snoozes, delivered banners, the
-// start of the activity feed, the last workspace), shared through Git like every collaboration record. Each account,
-// plugin namespace and device writes one file, `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`, so no
-// two devices ever write the same file and Git never conflicts on it. Reading folds the files of one account and
-// namespace key by key: the newest write wins, a tie goes to the greater device ID, and `null` deletes a key (the
-// tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
-// IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
-// collaboration records, not secrets.
-const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { place } = __orbitUse("orbit-collab-core/store-layout.js");
-
-const ACCOUNTS_ROOT_OF = () => place("accounts");
-const SCHEMA = 1;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
-const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
-const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
-// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
-// account never reaches MAX_BYTES, where readers would ignore the file.
-const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
-// A write that failed is tried again after these delays (the last one repeats) until one succeeds.
-const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
-
-const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
-const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
-const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-// JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
-function validValue(value) {
-  // The common values need no round trip: flags, finite numbers and short strings are JSON as they are.
-  if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && value.length * 6 + 2 <= MAX_VALUE)) return true;
-  try {
-    const text = JSON.stringify(value);
-    return typeof text === "string" && text.length <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
-  } catch { return false; }
-}
-
-// Strict: the file's own login, namespace and device (also in its name), and entries `key: [value, atMs]`.
-function validateFile(value, name = "") {
-  const fail = () => { throw new Error("Invalid account state file."); };
-  if (!isObject(value) || value.schema !== SCHEMA || !LOGIN.test(value.login) || !NAMESPACE.test(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
-  if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
-  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.namespace || match[2] !== value.device) fail(); }
-  const entries = Object.entries(value.entries);
-  if (entries.length > MAX_ENTRIES) fail();
-  for (const [key, entry] of entries) {
-    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) fail();
-  }
-  return value;
-}
-
-// Newest write wins; the same millisecond goes to the greater device ID, so every device folds to the same value.
-function newer(a, b) { return !b || a.at > b.at || (a.at === b.at && a.device > b.device); }
-// Whether two entries of one device's file are the same write.
-function sameEntry(a, b) { return Boolean(a && b) && a.at === b.at && (a.value === b.value || (typeof a.value === "object" && JSON.stringify(a.value) === JSON.stringify(b.value))); }
-// The keys whose entry differs between two readings of one file (either may be missing).
-function changedKeys(before, after) {
-  const keys = new Set();
-  for (const [key, entry] of after || []) if (!sameEntry(entry, before?.get(key))) keys.add(key);
-  for (const key of before?.keys() || []) if (!after?.has(key)) keys.add(key);
-  return keys;
-}
-
-class AccountState {
-  // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
-  // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
-  // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
-  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
-  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:"); they
-  // still expire by age. forever: keys and key prefixes that never expire and that trimming never drops (a mark that must
-  // hold for good, such as "onboarding.v1" or "visit:"), with no need to `touch` them. Every store of one namespace must
-  // name the same ones, on every device, because a reader applies its own retention to the other devices' files; a build
-  // that does not know them ignores such an entry once it is older than its own retention.
-  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
-  // until a write succeeds.
-  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], forever = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
-    if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
-    if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
-    if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
-    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
-    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
-    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
-    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
-      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
-    this.forever = Array.isArray(forever) ? forever.filter(prefix => typeof prefix === "string" && prefix) : [];
-    this.keep = [...(Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : []), ...this.forever];
-    this.lastError = null; this.trimmed = false; this.failures = 0; this.retrying = false; this.foldedAt = 0;
-    // The text and stat of this device's file as this device last wrote it: its own write is not read back (read).
-    this.ownText = null; this.ownStat = null;
-    this.own = new Map();      // key -> { value, at } written by this device
-    this.others = new Map();   // file name -> Map(key -> { value, at, device })
-    this.merged = new Map();   // key -> { value, at, device }
-    this.generations = new Map();
-    this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
-    LIVE.add(this);
-  }
-  // The store layout switched: Git deleted the legacy files (so `others` lost them) and wrote the new ones before the
-  // marker, while name() still matched layout 1. Every file of the account is read again from the current folder, and
-  // keys whose merged value changed are reported like remote changes.
-  async reload() {
-    if (this.disposed) return;
-    for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
-    const before = this.merged;
-    this.others.clear(); this.loading = null;
-    await this.load();
-    if (this.disposed) return;
-    const changed = new Set();
-    for (const key of new Set([...before.keys(), ...this.merged.keys()])) if (JSON.stringify(before.get(key)?.value ?? null) !== JSON.stringify(this.merged.get(key)?.value ?? null)) changed.add(key);
-    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
-  }
-  get adapter() { return this.app.vault.adapter; }
-  get folder() { return accountFolder(this.login); }
-  get path() { return accountPath(this.login, this.namespace, this.device); }
-  get fileName() { return `${this.namespace}--${this.device}.json`; }
-  name(path) {
-    const prefix = `${this.folder}/`;
-    if (typeof path !== "string" || !path.startsWith(prefix)) return "";
-    const name = path.slice(prefix.length), match = FILE.exec(name);
-    return match && match[1] === this.namespace ? name : "";
-  }
-  retentionFor(key) {
-    for (const prefix of this.forever) if (key.startsWith(prefix)) return Infinity;
-    for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms;
-    return this.retention;
-  }
-  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
-
-  // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
-  // the folder through vault events. Safe to call again: it returns the same promise.
-  load() {
-    if (!this.loading) this.loading = (async () => {
-      this.watch();
-      if (this.disposed || !await this.adapter.exists(this.folder)) return;
-      const files = ((await this.adapter.list(this.folder)).files || []).filter(path => this.name(path));
-      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
-      this.fold();
-    })().catch(() => { this.loading = null; });
-    return this.loading;
-  }
-  watch() {
-    if (this.refs.length || typeof this.app.vault?.on !== "function") return;
-    const changed = (file, oldPath) => {
-      if (this.disposed) return;
-      if (oldPath && this.name(oldPath)) void this.forget(oldPath);
-      if (file?.path && this.name(file.path)) void this.read(file.path);
-    };
-    for (const event of ["create", "modify", "rename"]) this.refs.push(this.app.vault.on(event, changed));
-    this.refs.push(this.app.vault.on("delete", file => { if (!this.disposed && file?.path && this.name(file.path)) void this.forget(file.path); }));
-  }
-  // An unreadable, oversized or invalid file counts as empty; it never breaks the consumer.
-  async read(path, notify = true) {
-    const name = this.name(path);
-    if (!name || this.disposed) return;
-    const generation = (this.generations.get(name) || 0) + 1;
-    this.generations.set(name, generation);
-    let file = null;
-    try {
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
-      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Account state file too large.");
-      // This device's own write comes back as a vault event: the file holds what memory holds, so it is not read
-      // (its stat is the written one) or at least not parsed and folded again (its text is the written one).
-      const own = name === this.fileName && this.ownText !== null;
-      if (own && stat && this.ownStat && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime) return;
-      const raw = await this.adapter.read(path);
-      if (own && raw === this.ownText) return;
-      if (raw.length > MAX_BYTES) throw new Error("Account state file too large.");
-      file = validateFile(JSON.parse(raw), name);
-      if (file.login !== this.login) file = null;
-    } catch { file = null; }
-    if (this.disposed || this.generations.get(name) !== generation) return;
-    const entries = new Map();
-    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
-    if (name === this.fileName) {
-      // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
-      const seeded = new Set();
-      for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) { this.own.set(key, { value: entry.value, at: entry.at }); seeded.add(key); }
-      if (notify) this.fold(false, seeded); return;
-    }
-    const before = this.others.get(name);
-    this.others.set(name, entries);
-    if (notify) this.fold(true, changedKeys(before, entries));
-  }
-  async forget(path) {
-    const name = this.name(path);
-    if (!name || name === this.fileName) return;
-    this.generations.set(name, (this.generations.get(name) || 0) + 1);
-    const gone = this.others.get(name);
-    if (this.others.delete(name)) this.fold(true, new Set(gone.keys()));
-  }
-  // Recomputes the merged view; reports the keys whose value changed when other files caused it. With `keys` only those
-  // keys are merged again (a write or one changed file touches few of up to 20,000); once a day, and without `keys`,
-  // everything is, which also lets entries that expired meanwhile go.
-  fold(remote = false, keys = null) {
-    const now = this.clock(), changed = new Set();
-    if (keys && now - this.foldedAt < DAY) {
-      for (const key of keys) {
-        const mine = this.own.get(key);
-        let top = mine && !this.expired(key, mine.at) ? { ...mine, device: this.device } : undefined;
-        for (const entries of this.others.values()) { const entry = entries.get(key); if (entry && !this.expired(key, entry.at) && newer(entry, top)) top = entry; }
-        if (JSON.stringify(this.merged.get(key)?.value ?? null) !== JSON.stringify(top?.value ?? null)) changed.add(key);
-        if (top) this.merged.set(key, top); else this.merged.delete(key);
-      }
-    } else {
-      const next = new Map();
-      const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
-      for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
-      for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
-      for (const key of new Set([...this.merged.keys(), ...next.keys()])) {
-        const a = this.merged.get(key), b = next.get(key);
-        if (JSON.stringify(a?.value ?? null) !== JSON.stringify(b?.value ?? null)) changed.add(key);
-      }
-      this.merged = next; this.foldedAt = now;
-    }
-    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
-    return changed;
-  }
-
-  // Merged reads. A deleted key reads as undefined.
-  get(key) { const entry = this.merged.get(key); return entry && entry.value !== null ? entry.value : undefined; }
-  has(key) { return this.get(key) !== undefined; }
-  stamp(key) { return this.merged.get(key)?.at || 0; }
-  // Map(key -> { value, at, device }) of the live keys that start with `prefix`.
-  entries(prefix = "") {
-    const out = new Map();
-    for (const [key, entry] of this.merged) if (entry.value !== null && key.startsWith(prefix)) out.set(key, entry);
-    return out;
-  }
-
-  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
-  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
-  // the merged value is ignored, so the newer one stays.
-  set(key, value, at) { return this.setMany({ [key]: value }, at); }
-  delete(key, at) { return this.setMany({ [key]: null }, at); }
-  // Refreshes the time of a live key so retention keeps it (at most once a day).
-  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
-  setMany(values, at) {
-    if (this.disposed || !isObject(values)) return false;
-    const explicit = at !== undefined && at !== null, now = this.clock();
-    const changed = new Set();
-    for (const [key, value] of Object.entries(values)) {
-      if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
-      if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
-      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
-      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
-      if (explicit && current && current.at > stamp) continue;
-      if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
-        // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
-        if (stamp - current.at < DAY) continue;
-      }
-      this.own.set(key, { value, at: stamp }); changed.add(key);
-    }
-    if (!changed.size) return false;
-    this.fold(false, changed);
-    this.schedule();
-    return true;
-  }
-  schedule() {
-    this.dirty = true;
-    // A new write does not wait for a pending retry: it is written after the usual pause, with what waited.
-    if ((this.timer && !this.retrying) || this.disposed) return;
-    clearTimeout(this.timer); this.retrying = false;
-    this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.debounce);
-  }
-  // Writes this device's file now if anything changed. The text goes to a temporary name first (`*.tmp` stays out of
-  // Git), then replaces the file in one rename, so a reader never sees half a file.
-  // A write that fails is tried again by itself (RETRY_MS), so a mark never waits for the member's next action; the
-  // failure is reported once, not once per attempt.
-  flush() {
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    this.retrying = false;
-    this.writing = this.writing.then(async () => {
-      if (!this.dirty) return;
-      this.dirty = false;
-      const now = this.clock();
-      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
-      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
-      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
-      // once per session through onError, and the newest marks always stay.
-      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
-      const byAge = [...this.own].filter(([key]) => !kept(key))
-        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
-      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
-      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
-      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
-        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
-      }
-      const keys = [...this.own.keys()].sort(), entries = {};
-      for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
-      const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
-      // One entry per line, keys sorted: a change touches only its own lines in Git.
-      const lines = keys.map(key => line([key, this.own.get(key)]));
-      const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
-      if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
-      await this.writeText(text);
-      if (dropped) this.fold();
-      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
-      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
-      this.lastError = null; this.failures = 0;
-    }).catch(error => {
-      this.dirty = true;
-      if (!this.failures || this.lastError?.message !== error?.message) this.report(error);
-      this.lastError = error;
-      if (!this.timer && !this.disposed) { this.retrying = true; this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, RETRY_MS[Math.min(this.failures, RETRY_MS.length - 1)]); }
-      this.failures++;
+        // In the foreground: a detached repack would outlive the lock.
+        await this.git.run(["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false", "maintenance", "run", "--auto", "--quiet"]);
+        await this.git.run(["commit-graph", "write", "--reachable", "--changed-paths"]);
+      } catch (error) { failed = String(error?.name || "Error"); }
+      try {
+        const ms = this.clock.now() - started;
+        if (failed) this.log?.warn?.("sync.maintenance-failed", { ms, error: failed }); else this.log?.perf?.("sync.maintenance", ms);
+      } catch { /* Diagnostics only. */ }
+      return !failed;
     });
-    return this.writing;
   }
-  report(error, level = "error") {
-    console[level]("Orbit account state", error);
-    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
-  }
-  async writeText(text) {
-    const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
-    assertPhysicalPath(base, path);
-    for (const folder of [ACCOUNTS_ROOT_OF(), this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
-    try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
-    this.ownText = text; this.ownStat = null;
-    let written = false;
-    if (base) {
-      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
+
+  // What Orbit Sync left in the Git folder and no longer needs: [{ kind, path, bytes }], and with dryRun false it is
+  // removed, under the vault lock. kept: folders of kept-aside versions older than KEEP_DAYS, and empty ones. moves: the
+  // start of the private move log beyond MOVES_MAX_BYTES (the newest lines stay). index: merge indexes a crash left.
+  // lock: lock files of a killed Git (heldLocks: old, and no Git process of this repository runs). legacy: the
+  // held-deletes.json of an early 0.1.0 development build.
+  async cleanupLocal({ dryRun = true } = {}) {
+    await this.locate();
+    const work = async () => {
+      const items = [], now = this.clock.now(), fs = this.fs;
+      const shown = file => `.git/${nodePath.relative(this.gitDir, file).split(nodePath.sep).join("/")}`;
+      const sizeOf = async file => {
+        let stat;
+        try { stat = await fs.lstat(file); } catch { return 0; }
+        if (!stat.isDirectory()) return stat.size;
+        let total = 0;
+        for (const name of await fs.readdir(file).catch(() => [])) total += await sizeOf(nodePath.join(file, name));
+        return total;
+      };
+      const remove = async (kind, file, bytes, recursive = false) => {
+        items.push({ kind, path: shown(file), bytes });
+        if (dryRun) return;
+        try { if (recursive) await fs.rm(file, { recursive: true, force: true }); else await fs.unlink(file); }
+        catch (error) { items.at(-1).error = String(error?.code || "error"); }
+      };
+      // Kept folders are named by their UTC time (protection.js keptFolder), with "-" for ":".
+      const keptRoot = this.gitFile(KEPT_DIR.split("/").join(nodePath.sep));
+      for (const name of await fs.readdir(keptRoot).catch(() => [])) {
+        const folder = nodePath.join(keptRoot, name);
+        let at = Date.parse(name.replace(/T(\d\d)-(\d\d)-(\d\d)/, "T$1:$2:$3"));
+        if (!Number.isFinite(at)) { try { at = (await fs.stat(folder)).mtimeMs; } catch { continue; } }
+        const bytes = await sizeOf(folder), empty = !(await fs.readdir(folder).catch(() => [""])).length;
+        if (empty || now - at > KEEP_DAYS * DAY) await remove("kept", folder, bytes, true);
+      }
+      const moves = this.gitFile(MOVES_LOG.split("/").join(nodePath.sep));
       try {
-        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
-        await fs.promises.writeFile(temporary, text, "utf8");
-        try { await fs.promises.rename(temporary, target); written = true; }
-        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
-      } catch { written = false; }
-    }
-    if (!written) await adapter.write(path, text);
-    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
-    try { this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(path) || null : null; } catch { this.ownStat = null; }
-  }
-  // Writes what is pending, then stops watching. A consumer calls it on unload and when the actor changes.
-  async dispose() {
-    if (this.disposed) return;
-    try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
-    this.disposed = true; LIVE.delete(this);
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
-    this.refs = []; this.others.clear(); this.merged.clear();
+        const size = (await fs.stat(moves)).size;
+        if (size > MOVES_MAX_BYTES) {
+          const text = await fs.readFile(moves, "utf8"), lines = text.split("\n").filter(Boolean), keep = [];
+          let bytes = 0;
+          for (let index = lines.length - 1; index >= 0; index--) { bytes += Buffer.byteLength(lines[index], "utf8") + 1; if (bytes > MOVES_MAX_BYTES) break; keep.unshift(lines[index]); }
+          const next = keep.length ? `${keep.join("\n")}\n` : "";
+          items.push({ kind: "moves", path: shown(moves), bytes: size - Buffer.byteLength(next, "utf8") });
+          if (!dryRun) { const temp = `${moves}.tmp`; await fs.writeFile(temp, next, "utf8"); await fs.rename(temp, moves); }
+        }
+      } catch { /* No log. */ }
+      for (const name of (await fs.readdir(this.gitDir).catch(() => [])).filter(item => item.startsWith(INDEX))) {
+        const file = this.gitFile(name);
+        try { const stat = await fs.stat(file); if (now - stat.mtimeMs > STALE_MS) await remove("index", file, stat.size); } catch { /* Gone already. */ }
+      }
+      for (const lock of (await this.heldLocks()).filter(item => item.stale)) await remove("lock", lock.file, 0);
+      const legacy = this.gitFile(HELD_DELETES.split("/").join(nodePath.sep));
+      try { await remove("legacy", legacy, (await fs.stat(legacy)).size); } catch { /* None. */ }
+      if (!dryRun && items.some(item => item.kind === "lock") && this.state.staleLock) this.set({ staleLock: false });
+      return items;
+    };
+    return dryRun ? work() : this.exclusive(work);
   }
 }
 
-// This device's ID: Orbit Identity's (it also names the device readiness record), else the same local-storage key.
-function deviceIdOf(app) {
-  try { const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* Identity not ready. */ }
-  try {
-    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
-    return DEVICE.test(stored || "") ? stored : null;
-  } catch { return null; }
-}
-
-// Every live account state of this bundle, so a store layout switch reloads them all (reloadAccountStates).
-const LIVE = new Set();
-function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
-module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
-// Read at access time: the place follows the vault's store layout.
-Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
+module.exports = { LocalPart, KEEP_DAYS, DAY };
 
 },
-"orbit-collab-core/store-layout.js": (module, exports) => {
+"orbit-sync/src/private-sort.js": (module, exports) => {
 "use strict";
-// Where the suite keeps its records (Orbit Collab 0.0.6). Layout 1 keeps every record flat in Agent/collaboration/, as
-// every build before 0.0.6 does. Layout 2 is the store at the vault root, collaboration/, grouped by what the records are:
-//
-//   collaboration/
-//     store.json        the layout marker (below)
-//     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
-//     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
-//     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
-//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
-//                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/), diagnostics/<YYYY-MM>/
-//                       (JSONL diagnostics per device, from 0.1.0), explorer/<YYYY-MM>/ (Orbit Split View's history, JSONL
-//                       per device, from 0.1.0; layout 1: explorer-history/)
-//     catalog.json      a machine-readable map of the store for agents (from 0.1.0)
-//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/,
-//                       boards/ (whiteboard positions, one JSONL file per device, from 0.1.0)
-//     reports/          agent run reports
-//
-// A vault uses layout 2 once collaboration/store.json exists. The maintainer's device writes it last, after it moved the
-// store (store.migrate), so every build reads the layout from the vault itself and every device agrees after one pull.
-// Builds before 0.0.6 know only layout 1, so the move waits until every member runs a build that reads layout 2.
-// In layout 2 the journal events and the history observations sit in one folder per month: the UTC month of the record's
-// own time (`at`), so every device files a record in the same folder.
-// Pure path helpers with no Obsidian imports: Orbit Sync's engine, the agent bridge and Node tests use them as well.
 
-const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", LAYOUTS = Object.freeze([1, 2]);
-// The store root's spelling in this vault (Orbit Collab 0.1.0). Stage 2 of TeamHub's restructure renames collaboration/ to
-// Collaboration/ (a case-only rename by the maintainer's agent), and a device may keep the old spelling on disk for a while,
-// so code never assumes one: the root is the vault root's child whose name is "collaboration" without regard to case
-// (resolveStoreRoot), else "collaboration", which every build before 0.1.0 reads. Paths are compared with the first
-// segment case-insensitive (within below); exact lookups (Obsidian's index, writes) use the resolved spelling.
-// Nothing in code renames the folder, and store.json keeps its schema.
-let rootName = ROOT;
-const lowerRoot = ROOT.toLowerCase();
-// The root spelling for a vault root's child names (plugins: vault-paths.rootNames(app); Node: fs.readdirSync(vaultRoot)).
-function resolveStoreRoot(names) {
-  for (const name of names || []) if (typeof name === "string" && name.toLowerCase() === lowerRoot) return name;
-  return ROOT;
+// Ignored files into the vault's private folder (Orbit Collab 0.1.0, TeamHub Feature 10). Git moves only the files that it
+// tracks: when the team moves or renames a folder, a file that a device ignores stays at its old path and keeps the old
+// folder on that device, also at the top level (a Finder .DS_Store alone is enough). protection.json names the vault's
+// private top-level folder (`privateFolder`; TeamHub: 私有), which Git ignores as a whole and no Orbit plugin scans. The
+// engine (engine.js sortPrivate) moves a member's ignored files there under their old paths and removes the folders that
+// only system files kept.
+//
+// The rules mirror TeamHub's `python3 Tools/teamhub.py private` (Tools/teamhub/commands/private.py); change both together.
+// Pure rules here: no Obsidian imports, no Git, no file system.
+
+// System files: deleted only together with a folder that holds nothing else (compared in lower case).
+const SYSTEM_NAMES = new Set([".ds_store", "thumbs.db", "desktop.ini", "icon\r"]);
+const SYSTEM_FOLDER = "__pycache__";
+// Editor swap and temp files and Office lock files stay where they are.
+const EDITOR = /^(?:~\$.*|.*\.(?:swp|swo|swx|tmp))$/i;
+// Credentials are reported, never moved: they do not belong in the vault at all.
+const SECRET = /^(?:\.env(?:\..+)?|.+\.(?:pem|key))$/i;
+const SECRET_EXAMPLE = ".env.example";
+// Hidden folders that hold a member's private originals move like other files; every other hidden folder is tool state.
+const PRIVATE_HIDDEN = new Set([".private-originals"]);
+// Dependency trees stay: moving one breaks the project that installed it, and it can hold tens of thousands of files.
+const DEPENDENCIES = new Set(["node_modules", "bower_components"]);
+// A *.key file at least this large is a Keynote document; a smaller one is read to tell a key from a document, so an
+// evicted cloud copy of a large file is never downloaded for the check.
+const KEYNOTE_MIN_BYTES = 65536;
+// Obsidian Git's list of conflicted files, at the vault root.
+const CONFLICT_LIST = "conflict-files-obsidian-git.md";
+const ARCHIVE = "archive";
+// TeamHub's private folder. The engine never commits a path inside a top-level folder of this name, or of the name that
+// protection.json gives, whatever the ignore rules say: one broken .gitignore line must not publish every member's
+// private files.
+const PRIVATE_FALLBACK = "私有";
+// The local record of every move and removal, inside the Git folder, so it never syncs.
+const MOVES_LOG = "orbit-sync/private-moves.jsonl";
+// Files open in a tab wait this long before the next try; runs that failed wait longer each time (RETRY_STEPS), so a
+// file that can never move (locked, read-only, on another volume) costs one run a day, not one every few minutes.
+const RETRY_MS = 5 * 60000;
+const RETRY_STEPS = [5 * 60000, 15 * 60000, 60 * 60000, 24 * 60 * 60000];
+
+const nfc = value => String(value).normalize("NFC");
+// The key that identifies a path on any disk: NFC (macOS may keep NFD names) and lower case (macOS and Windows ignore it).
+const pathKey = value => nfc(value).toLowerCase();
+
+// move, secret, system or stay for an ignored path. A trailing / marks a folder that Git lists as a whole: a nested
+// repository or a linked worktree, which stays (moving it would break its Git data and the tools that use it).
+function kindOf(path) {
+  if (String(path).endsWith("/")) return "stay";
+  const parts = String(path).split("/"), name = parts.pop(), folders = parts;
+  const lower = name.toLowerCase();
+  if (folders.includes(SYSTEM_FOLDER) || SYSTEM_NAMES.has(lower) || lower.endsWith(".pyc")) return "system";
+  if (folders.some(part => DEPENDENCIES.has(part))) return "stay";
+  if (folders.some(part => part.startsWith(".") && !PRIVATE_HIDDEN.has(part))) return "stay";
+  if (path === CONFLICT_LIST || EDITOR.test(name)) return "stay";
+  if (SECRET.test(name) && lower !== SECRET_EXAMPLE) return "secret";
+  if (name.startsWith(".") && !PRIVATE_HIDDEN.has(name)) return "stay";
+  return "move";
 }
-// Sets this copy's root spelling; returns whether it changed. Only case variants of "collaboration" are accepted.
-function setStoreRoot(name) {
-  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) throw new Error(`Invalid Orbit store root ${name}.`);
-  const changed = name !== rootName; rootName = name; return changed;
+
+// The first bytes of a *.key file that make it a Keynote document (a ZIP archive), not a private key.
+function isZip(bytes) { return Boolean(bytes) && bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04; }
+
+// The top-level entries that Git is asked about: not hidden, not Archive (any case), not the private folder itself.
+function topLevelNames(names, privateFolder) {
+  const own = pathKey(privateFolder);
+  return names.filter(name => typeof name === "string" && name && !name.startsWith(".") && name.toLowerCase() !== ARCHIVE && pathKey(name) !== own);
 }
-const storeRootName = () => rootName;
-// The names of an Obsidian vault root's children, without touching the disk.
-const childNames = app => { try { const children = app?.vault?.getRoot?.()?.children; return Array.isArray(children) ? children.map(child => child?.name) : []; } catch { return []; } };
-// Follows the vault's spelling from Obsidian's index; returns whether it changed.
-function followRoot(app) { const names = childNames(app); return names.length ? setStoreRoot(resolveStoreRoot(names)) : false; }
-const markerPath = () => `${rootName}/store.json`;
-// Every place in the store by key: [layout 1, layout 2], relative to the layout's root. Folders have no trailing slash.
-const PLACES = Object.freeze({
-  readme: ["README.md", "README.md"],
-  scope: ["settings.json", "team/scope.json"],
-  team: ["team.json", "team/team.json"],
-  members: ["members.json", "team/members.json"],
-  memberFolders: ["member-folders", "team/folders"],
-  tasks: ["tasks", "records/tasks"],
-  tasksBase: ["tasks.base", "records/tasks.base"],
-  decisions: ["decisions", "records/decisions"],
-  canvases: ["canvases", "records/canvases"],
-  releases: ["releases", "records/releases"],
-  events: ["events", "log/events"],
-  history: ["history", "log/history"],
-  packs: ["packs", "log/packs/events"],
-  historyPacks: ["history/packs", "log/packs/history"],
-  purged: ["purged", "log/purged"],
-  flags: ["flags", "log/flags"],
-  admin: ["admin", "log/admin"],
-  // Document lifecycle records (document-lifecycle.js): deletions, restorations and moves that rename detection misses.
-  documents: ["documents", "log/documents"],
-  accounts: ["accounts", "state/accounts"],
-  devices: ["devices", "state/devices"],
-  anchors: ["anchors", "state/anchors"],
-  index: ["index", "state/index"],
-  conflicts: ["conflicts", "state/conflicts"],
-  reports: ["reports", "reports"],
-  // Diagnostics (diagnostics.js, from Orbit Collab 0.1.0): <place>/<YYYY-MM>/<login>--<device>.jsonl, one JSONL file per
-  // device and month, appended by that device's Identity. Builds before 0.1.0 never read this folder.
-  diagnostics: ["diagnostics", "log/diagnostics"],
-  // The store catalog (store-catalog.js, from Orbit Collab 0.1.0): a machine-readable map of these places for agents,
-  // written by the maintainers' devices when it differs. Builds before 0.1.0 never read it.
-  catalog: ["catalog.json", "catalog.json"],
-  // Places of Orbit Collab 0.1.0-dev.5. Builds before it never read or list them: they resolve places by key, so a
-  // path below an unknown place is only "inside the store" to them.
-  // Orbit Split View's change history: <place>/<YYYY-MM>/<device>.jsonl, one JSON Lines file per device and month,
-  // appended by that device.
-  explorer: ["explorer-history", "log/explorer"],
-  // Whiteboard positions (Board): <place>/default/<login>--<device>.jsonl, one file per device; a device rewrites only
-  // its own.
-  boards: ["boards", "state/boards"],
+
+// <privateFolder>/<path>, or "<stem> (n)<suffix>" beside it for n = 2, 3, …; `taken(candidate)` (may be async) says
+// whether a path is in use on disk or already planned.
+async function destination(path, privateFolder, taken) {
+  const rel = String(path).replace(/\/$/, ""), cut = rel.lastIndexOf("/");
+  const folder = cut >= 0 ? rel.slice(0, cut) : "", name = rel.slice(cut + 1), dot = name.lastIndexOf(".");
+  const [stem, suffix] = path.endsWith("/") || name.startsWith(".") || dot <= 0 ? [name, ""] : [name.slice(0, dot), name.slice(dot)];
+  const base = folder ? `${privateFolder}/${folder}/` : `${privateFolder}/`;
+  for (let number = 1; number < 10000; number += 1) {
+    const candidate = base + (number === 1 ? name : `${stem} (${number})${suffix}`);
+    if (!(await taken(candidate))) return candidate;
+  }
+  throw Object.assign(new Error("no free name"), { code: "ENAMES" });
+}
+
+// Every folder that holds an ignored path (each ancestor, the top level included), deepest first.
+function candidateFolders(paths) {
+  const folders = new Set();
+  for (const path of paths) {
+    const parts = String(path).replace(/\/$/, "").split("/");
+    if (!String(path).endsWith("/")) parts.pop();
+    for (let depth = 1; depth <= parts.length; depth += 1) folders.add(parts.slice(0, depth).join("/"));
+  }
+  const depth = folder => folder.split("/").length;
+  return [...folders].sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+// The folders of `folders` whose parent is not among them, in name order.
+function topmost(folders) {
+  const chosen = new Set(folders);
+  return folders.filter(folder => !chosen.has(folder.slice(0, Math.max(0, folder.lastIndexOf("/"))))).sort();
+}
+
+module.exports = { SYSTEM_NAMES, SYSTEM_FOLDER, KEYNOTE_MIN_BYTES, MOVES_LOG, PRIVATE_FALLBACK, RETRY_MS, RETRY_STEPS, nfc, pathKey, kindOf, isZip, topLevelNames, destination, candidateFolders, topmost };
+
+},
+"orbit-sync/src/protection.js": (module, exports) => {
+"use strict";
+
+// Protected paths on members' devices (Orbit Collab 0.1.0). The team file <tools>/obsidian/protection.json names the files
+// and folders that only the maintainers change (the agent rules, guides, memory, templates, tools) and whether members may
+// add top-level entries. On a member's device Orbit Sync never commits a change there: the member's version is kept
+// aside outside the vault (.git/orbit-sync/kept/<UTC time>/<path>, never deleted automatically) and the team's version
+// comes back from HEAD. Pulls and merges of the maintainers' changes are never held back. Old builds never read the file.
+//
+//   {"schema":1,"paths":["AGENTS.md","Guides/","Tools/"],"allow":["Memory/Members/{login}.md","Memory/Members/{login}/"],
+//    "topLevel":true,"gitHook":false,"privateFolder":"私有"}
+//
+// `privateFolder` (optional, every device and role) names the vault's private top-level folder: Orbit Sync moves the
+// files that Git ignores into it (private-sort.js). Older builds ignore the key.
+//
+// Pure rules here (no Obsidian imports, no Git): the engine applies them (engine.js protect), ConfigSync reads the file.
+
+const SCHEMA = 1, MAX_ENTRIES = 200, MAX_LENGTH = 200;
+// The kept versions, inside the Git folder so they never sync and never show in the vault.
+const KEPT_DIR = "orbit-sync/kept";
+const lower = value => String(value).toLowerCase();
+
+function validEntry(value) {
+  if (typeof value !== "string" || !value || value.length > MAX_LENGTH || value.startsWith("/") || value.includes("\\") || /[\u0000-\u001f]/.test(value)) return false;
+  const parts = value.replace(/\/$/, "").split("/");
+  return parts.every(part => part && part !== "." && part !== "..");
+}
+
+// protection.json text → { schema, paths, allow, topLevel, gitHook, privateFolder }, or { error, detail } when it cannot be
+// used. A newer schema is reported as such: this build is too old to read it, and nothing is protected. `privateFolder` is
+// one visible folder name at the vault root ("" without one).
+function parseProtection(text) {
+  let raw;
+  try { raw = JSON.parse(text); } catch (error) { return { error: "invalid", detail: error.message }; }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "invalid", detail: "not an object" };
+  if (raw.schema !== SCHEMA) return Number.isInteger(raw.schema) && raw.schema > SCHEMA ? { error: "newer", schema: raw.schema } : { error: "invalid", detail: "schema" };
+  const list = key => raw[key] === undefined ? [] : Array.isArray(raw[key]) && raw[key].length <= MAX_ENTRIES && raw[key].every(validEntry) ? [...raw[key]] : null;
+  const paths = list("paths"), allow = list("allow");
+  if (!paths) return { error: "invalid", detail: "paths" };
+  if (!allow) return { error: "invalid", detail: "allow" };
+  if (raw.topLevel !== undefined && typeof raw.topLevel !== "boolean") return { error: "invalid", detail: "topLevel" };
+  if (raw.gitHook !== undefined && typeof raw.gitHook !== "boolean") return { error: "invalid", detail: "gitHook" };
+  // A bad privateFolder only turns the private sort off (privateFolderInvalid); it never costs the protection rules. One
+  // trailing "/" is accepted, as folder entries elsewhere in the file end with one.
+  let privateFolder = "", privateFolderInvalid = false;
+  if (raw.privateFolder !== undefined && raw.privateFolder !== "") {
+    const value = typeof raw.privateFolder === "string" ? raw.privateFolder.replace(/\/$/, "") : null;
+    if (value && validEntry(value) && !value.includes("/") && !value.startsWith(".") && value === value.trim()) privateFolder = value;
+    else privateFolderInvalid = true;
+  }
+  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true, privateFolder, privateFolderInvalid };
+}
+
+// One entry as a matcher: a folder ("Guides/") matches everything below it, a file matches itself. Comparisons ignore case
+// (the first segment must; the rest does too, which only ever protects more).
+const matcher = entry => ({ text: lower(entry), folder: entry.endsWith("/") });
+const matches = (path, item) => { const value = lower(path); return item.folder ? value.startsWith(item.text) : value === item.text; };
+
+// The rules for one device: `{login}` in allow entries becomes the device's verified login; without a login those entries
+// allow nothing.
+function rulesFor(parsed, login) {
+  if (!parsed || parsed.error) return null;
+  const who = typeof login === "string" && /^[a-z0-9-]{1,39}$/i.test(login) ? login : "";
+  const allow = parsed.allow.filter(entry => who || !entry.includes("{login}")).map(entry => matcher(entry.replace(/\{login\}/g, who)));
+  return { paths: parsed.paths.map(matcher), allow, topLevel: parsed.topLevel, gitHook: parsed.gitHook, login: who };
+}
+// Whether a change to `path` is the maintainers' alone under these rules.
+function isProtected(path, rules) {
+  if (!rules || typeof path !== "string" || !path) return false;
+  return rules.paths.some(item => matches(path, item)) && !rules.allow.some(item => matches(path, item));
+}
+const topOf = path => String(path).split("/")[0];
+
+// The folder for one refusal batch: .git/orbit-sync/kept/<UTC time>, with a time that every file system accepts.
+function keptFolder(now) { return `${KEPT_DIR}/${new Date(now).toISOString().replace(/:/g, "-")}`; }
+
+// ---- The optional managed pre-commit hook (gitHook: true) ----
+
+const HOOK_MARK = "# orbit-sync managed pre-commit hook";
+const shellQuote = value => `'${String(value).replace(/'/g, "'\\''")}'`;
+// A POSIX sh hook (Git for Windows runs hooks with its own sh) that refuses a commit touching protected paths, or adding a
+// top-level entry, unless the committer is a maintainer (GitHub noreply login). Orbit Sync's own commits carry
+// ORBIT_SYNC_COMMIT=1 and are let through: they never contain such changes. Patterns are lowercased ASCII; a path with a
+// newline in its name is not checked.
+function hookScript(rules, maintainers) {
+  // A case pattern: the literal text in single quotes (no glob characters count there), then `*` for a folder.
+  const pattern = item => `${shellQuote(item.text)}${item.folder ? "*" : ""}`;
+  const cases = (items, action) => items.length ? `  case "$lower" in\n${items.map(item => `    ${pattern(item)}) ${action} ;;`).join("\n")}\n  esac\n` : "";
+  const allow = cases(rules.allow, "continue");
+  const deny = cases(rules.paths, 'bad="$bad$nl  $path"; continue');
+  const list = maintainers.map(login => lower(login)).filter(login => /^[a-z0-9-]{1,39}$/.test(login));
+  return `#!/bin/sh
+${HOOK_MARK} (protection.json). Orbit Sync rewrites this file; turn gitHook off in protection.json to remove it.
+[ -n "$ORBIT_SYNC_COMMIT" ] && exit 0
+# Merges, cherry-picks and reverts carry other people's changes: never refused here.
+gitdir=$(git rev-parse --git-dir 2>/dev/null)
+for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do [ -n "$gitdir" ] && [ -e "$gitdir/$state" ] && exit 0; done
+email=$(git var GIT_COMMITTER_IDENT 2>/dev/null | sed -n 's/.*<\\(.*\\)>.*/\\1/p' | tr '[:upper:]' '[:lower:]')
+login=$(printf '%s' "$email" | sed -n 's/^\\([0-9]*+\\)\\{0,1\\}\\([^@]*\\)@users\\.noreply\\.github\\.com$/\\2/p')
+for maintainer in ${list.join(" ") || "''"}; do [ -n "$login" ] && [ "$login" = "$maintainer" ] && exit 0; done
+bad=""
+nl='
+'
+tops=$(git ls-tree --name-only -z HEAD 2>/dev/null | tr '\\000' '\\n' | tr '[:upper:]' '[:lower:]')
+# NUL-separated pairs (status, path), so no name is quoted; no globbing of names with * or ?.
+set -f
+IFS='
+'
+next=""
+for field in $(git diff --cached --name-status --no-renames -z | tr '\\000' '\\n'); do
+  if [ -z "$next" ]; then next=$(printf '%s' "$field" | cut -c1); continue; fi
+  status=$next; next=""; path=$field
+  lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
+${allow}${deny}${rules.topLevel ? `  if [ "$status" = "A" ]; then
+    top=$(printf '%s' "$lower" | cut -d/ -f1)
+    printf '%s\\n' "$tops" | grep -Fqx -- "$top" || bad="$bad$nl  $path (new top-level entry)"
+  fi
+` : ""}done
+[ -z "$bad" ] && exit 0
+echo "These files are managed by the maintainers (${list.map(login => `@${login}`).join(", ")}); this commit was refused:$bad" >&2
+echo "Ask a maintainer to make this change." >&2
+exit 1
+`;
+}
+
+// The paths held when protection.json cannot be read and no rules were read yet: the agent files and folders, first
+// segments without regard to case (matching ignores case throughout).
+const FALLBACK = Object.freeze({ schema: SCHEMA, paths: ["AGENTS.md", "README.md", ".agents/", ".github/", ".gitignore", ".gitattributes", ".ignore", ".split-explorer", "guides/", "memory/", "templates/", "tools/"],
+  allow: ["memory/members/{login}.md", "memory/members/{login}/"], topLevel: false, gitHook: false });
+
+module.exports = { FALLBACK, SCHEMA, KEPT_DIR, HOOK_MARK, parseProtection, rulesFor, isProtected, topOf, keptFolder, hookScript, validEntry };
+
+},
+"orbit-collab-core/review-state.js": (module, exports) => {
+"use strict";
+// Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
+const { loginList } = __orbitUse("orbit-collab-core/markdown.js");
+const { documentAuthors } = __orbitUse("orbit-collab-core/document-metadata.js");
+
+const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MARKER = "> [!danger] Agent 撰写";
+// Text written into shared pages and journal records is fixed Chinese, never the reader's interface language.
+const BANNERS = Object.freeze({
+  pending: who => `待 ${who} 审阅`, "changes-requested": who => `${who} 要求修改`,
+  revised: who => `已修改，待 ${who} 复审`, approved: who => `${who} 已审阅通过`,
 });
-// The group folders of layout 2, each with its README, in the order the store's README lists them.
-const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-// Places whose records layout 2 files by month (admin receipts by the time of the event they name, document lifecycle
-// records by the time of the commit they describe).
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
-const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const OPTIONS = Object.freeze([{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }]);
+// Allowed steps. Reviewers give verdicts (approved, changes-requested) and may reopen an approved page; anyone who may
+// edit the page reports a revision.
+const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
+  "changes-requested": ["revised", "approved"], approved: ["pending"] });
+const VERDICTS = ["approved", "changes-requested", "pending"];
 
-// Whether `path` is `folder` or inside it. A layout 2 store path compares its first segment without regard to case, so
-// collaboration/x and Collaboration/x are the same place; everything else compares exactly.
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string") return false;
-  if (path === folder || path.startsWith(`${folder}/`)) return true;
-  const cut = folder.indexOf("/"), top = cut < 0 ? folder : folder.slice(0, cut);
-  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
-  const rest = path.slice(top.length), wanted = folder.slice(top.length);
-  return rest === wanted || rest.startsWith(`${wanted}/`);
+// Review state of one page from its front matter, or null when the page is not an agent page under review.
+// A page set back to status: review by hand is pending again in the same round (only Orbit moves the round on); a page
+// whose status a person cleared counts as approved while orbit_review has a value, and is not under review otherwise.
+function reviewState(frontmatter) {
+  if (!frontmatter || frontmatter.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers")) return null;
+  const reviewers = loginList(frontmatter.orbit_reviewers);
+  if (!reviewers.length) return null;
+  const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
+  const open = frontmatter.status === "review";
+  const state = open ? (declared && declared !== "approved" ? declared : "pending") : declared ? "approved" : "";
+  if (!state) return null;
+  const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
+  // Each reported revision starts a new round, so a re-review is a new to-do and a new banner.
+  const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
+  return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
 }
-// The same path with a layout 2 store root spelled the canonical way ("collaboration"), for comparisons with fixed patterns.
-function canonicalPath(path) {
-  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) return path;
-  return `${ROOT}${path.slice(lowerRoot.length)}`;
+// The member whose agent asked for a page's review: the owner of its review decision (`decision`, a clean journal
+// record, with the owner's own `ballot` when there is one). A reviewer who owns the decision asked for the review only
+// when the decision existed before their first verdict: a verdict on a page without a decision creates it together with
+// that ballot (review.js decisionFor), owned by the reviewer.
+function reviewRequester(info, decision, ballot) {
+  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
+  const owner = decision.values.owner;
+  if (typeof owner !== "string" || !owner) return "";
+  if (!info.reviewers.includes(owner)) return owner;
+  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
 }
-// `built` (a store path) with the root segment spelled like `path`'s, so a path read from Git compares with one built here.
-function spelledLike(path, built) {
-  if (typeof path !== "string" || typeof built !== "string") return built;
-  const top = path.split("/")[0];
-  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot ? `${top}${built.slice(lowerRoot.length)}` : built;
+// Whom a page under review waits for, the suite's one rule (Board's 审阅 tab, Split View's 待审阅 list and Notify's review
+// to-dos all use it, so their counts agree): its reviewers while it is pending or revised; after a request for changes
+// its authors, or, when it names no member author (an agent page keeps `Author: []`), the member who asked for the
+// review, so that a request for changes is never nobody's. Nobody once it is approved.
+function waitsFor(info, actor, requester = "") {
+  if (!info || !actor) return false;
+  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
+  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
 }
-function rootOf(layout) {
-  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
-  return layout === 2 ? rootName : LEGACY_ROOT;
+function bannerLine(state, reviewers, actor = "") {
+  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
+  return `${MARKER} · ${BANNERS[state](who)}`;
 }
-// The full vault path of a place in a layout.
-function storePath(layout, key) {
-  const place = PLACES[key];
-  if (!place) throw new Error(`Unknown Orbit store place ${key}.`);
-  return `${rootOf(layout)}/${place[layout - 1]}`;
+// Replaces the first body line when it is the agent banner, else inserts the banner there. Everything else is kept.
+function withBanner(raw, line) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const front = /^(?:﻿)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw), start = front ? front[0].length : 0;
+  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  if (first.startsWith(MARKER)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
+  return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
 }
-// Every place of a layout as { key: path }.
-function storePaths(layout) { return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)]))); }
-// The UTC month (YYYY-MM) of an ISO time, or "" when the time is not one.
-function monthOf(at) {
-  const time = typeof at === "string" ? Date.parse(at) : NaN;
-  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 7) : "";
+
+module.exports = { reviewState, reviewRequester, waitsFor, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+
+},
+"orbit-collab-core/document-metadata.js": (module, exports) => {
+"use strict";
+
+// Keep this module independent of core/markdown: both consume these helpers.
+const { normalizePriority } = __orbitUse("orbit-collab-core/permissions.js");
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
+function normalizedLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(login) ? login : null;
 }
-// Where a record file goes: `<place>/<id>.json`, and in layout 2 `<place>/<YYYY-MM>/<id>.json` for monthly places.
-// A record without a valid time cannot be filed by month and fails.
-function recordPath(layout, key, id, at, extension = "json") {
-  const base = storePath(layout, key);
-  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
-  const month = monthOf(at);
-  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
-  return `${base}/${month}/${id}.${extension}`;
+function authorValues(fm) {
+  // Presence, not truthiness, is authoritative. Author: [] deliberately has no authors.
+  const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
+  return Array.isArray(value) ? value : [value];
 }
-// Whether a folder name is a month folder of a monthly place.
-const monthFolder = name => MONTH.test(String(name || ""));
-// The layout a vault uses, from Obsidian's vault index (synchronous; plugins call it after the vault loaded).
-function layoutOf(app) {
-  try {
-    followRoot(app);
-    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
-    return file && file.extension === "json" ? 2 : 1;
-  } catch { return 1; }
+function documentAuthors(fm = {}) {
+  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
 }
-// The same from the adapter (asynchronous; for code that runs before the vault index, and for Node adapters).
-// `names` (the vault root's children) sets the root spelling first; without them the adapter lists the vault root.
-async function layoutAt(adapter, names = null) {
-  try {
-    let list = names;
-    if (!list && typeof adapter?.list === "function") { try { const listing = await adapter.list(""); list = [...(listing?.folders || []), ...(listing?.files || [])].map(path => String(path).split("/").filter(Boolean).at(-1)); } catch { list = null; } }
-    if (list && list.length) setStoreRoot(resolveStoreRoot(list));
-    return (await adapter.exists(markerPath())) ? 2 : 1;
-  } catch { return 1; }
-}
-// Whether a path lies inside the store, in either layout (both may exist while a vault moves).
-function inStore(path) { return within(path, LEGACY_ROOT) || within(path, ROOT); }
-// Whether a path lies inside the store of one layout.
-function inLayout(path, layout) { return within(path, rootOf(layout)); }
-// Which place a path belongs to: { layout, key, rest } with `rest` the path below the place (month folder included),
-// or null outside the store. Longer places win, so history/packs is not history.
-function placeOf(path) {
-  if (typeof path !== "string") return null;
-  for (const layout of [2, 1]) {
-    const root = rootOf(layout);
-    if (!within(path, root)) continue;
-    const relative = path === root ? "" : path.slice(root.length + 1);
-    let best = null;
-    for (const [key, place] of Object.entries(PLACES)) {
-      const folder = place[layout - 1];
-      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
-      best = { key, folder };
-    }
-    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
-    return { layout, key: "", rest: relative };
+function canonicalAuthors(fm = {}) {
+  // Writers must not silently discard malformed contributors while appending.
+  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
+    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
   }
-  return null;
+  const values = authorValues(fm);
+  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
+  return [...new Set(values.map(normalizedLogin))];
 }
-// The layout 2 path of a layout 1 file, for the move. `at` is the record's own time; monthly records (events and
-// history observations) need it, every other file keeps its name below its new place. Files outside the known places
-// keep their path below the new root. Returns "" for paths outside the legacy store.
-function migratedPath(legacyPath, at = "") {
-  const place = placeOf(legacyPath);
-  if (!place || place.layout !== 1) return "";
-  if (!place.key) return `${rootOf(2)}/${place.rest}`;
-  const base = storePath(2, place.key);
-  if (!place.rest) return base;
-  if (MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest) && place.rest !== "README.json") {
-    const month = monthOf(at);
-    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
-    return `${base}/${month}/${place.rest}`;
+function documentOwner(fm = {}) {
+  // Invalid explicit ownership fails closed; contributors never grant ownership.
+  if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
+  if (has(fm, "Author")) return null;
+  return normalizedLogin(fm?.orbit_author);
+}
+function documentLogins(value) {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  return [...new Set(values.map(normalizedLogin).filter(Boolean))];
+}
+function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
+// Shared document policy record for canEdit/assertCanEdit. Absent orbit_permission means team, as for tasks;
+// contributor (Author) edits pass "owner" as the stricter fallback.
+function documentPolicy(fm = {}, fallback = "team") {
+  fm = fm || {};
+  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
+    assignees: documentLogins(fm.orbit_assignees) };
+}
+
+module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy };
+
+},
+"orbit-collab-core/permissions.js": (module, exports) => {
+"use strict";
+
+// Local collaboration guards, not authentication or a repository ACL.
+// One model for documents (orbit_permission/orbit_editors/orbit_priority), tasks and decisions.
+const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+// The team's admins (its maintainers) may edit every item. One resolver per bundle, registered by the plugin early in
+// onload; without one nobody is admin. It must be cheap and never throw; a throw counts as "not admin".
+let adminResolver = null;
+function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
+function isAdmin(login) {
+  if (!adminResolver || typeof login !== "string" || !login) return false;
+  try { return adminResolver(login) === true; } catch { return false; }
+}
+function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
+// `admin: false` asks for the member's own rights: background work (reconciling, projecting) never acts on an admin's
+// rights alone, so an admin's device writes into others' protected items only when the admin asks it to.
+function canEdit(record, actor, { admin = true } = {}) {
+  if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
+  const value = record.values || record;
+  if (value.owner === actor || (admin && isAdmin(actor))) return true;
+  const mode = value.permission || "team";
+  if (mode === "team") return true;
+  if (mode !== "participants") return false;
+  return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
+}
+// Permission and editor policy changes stay with the owner (and the team's admins).
+function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
+function assertCanEdit(record, actor, patch = {}) {
+  if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
+  const value = record.values || record;
+  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
+    throw new Error("Only the owner can change permissions.");
   }
-  return `${base}/${place.rest}`;
 }
-
-
-// The layout this copy of the core works in. Every plugin bundles its own copy of this module and sets it from the vault
-// when it loads (followLayout), so code that resolves a place at call time (place, recordAt, storeRoot) follows a switch
-// without a reload. Node code (tests, the agent bridge) keeps layout 1 unless it sets another one.
-let active = 1;
-const currentLayout = () => active;
-function setLayout(layout) { rootOf(layout); const changed = layout !== active; active = layout; return changed; }
-const storeRoot = () => rootOf(active);
-const place = key => storePath(active, key);
-const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
-// Whether a path is a store record of the active layout: `<place>/<id>.<extension>`, and in layout 2 also below a month
-// folder of a monthly place. Returns the file name (`<id>.<extension>`) or "".
-function recordName(key, path) {
-  const base = place(key);
-  if (typeof path !== "string" || path === base || !within(path, base)) return "";
-  const rest = path.slice(base.length + 1), parts = rest.split("/");
-  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
-  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
-}
-// The vault file of a record by ID in the active layout (Obsidian's index), or null. In layout 2 a monthly record may sit
-// in any month folder, so the month folders are looked through when the record's time is not known.
-function recordFile(app, key, id, extension = "json") {
-  try {
-    const vault = app.vault, base = place(key);
-    if (active !== 2 || !MONTHLY.includes(key)) return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
-    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
-      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
-      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
-      if (file) return file;
-    }
-  } catch { /* An unloading vault has no index. */ }
-  return null;
-}
-// Sets the layout from the vault at load and follows it afterwards: when collaboration/store.json appears or goes (the
-// move on this device, or a pull), the layout changes at once and `onSwitch(layout)` refreshes what the plugin cached.
-// The marker is the last file of the move, so every moved file is already there when it appears. A plugin that must not
-// register vault events before the layout is ready calls initLayout in onload and watchLayout later.
-async function initLayout(app) {
-  // Obsidian's index answers at once when it already lists the marker; the adapter confirms it.
-  setLayout(layoutOf(app));
-  const names = childNames(app);
-  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-  return active;
-}
-function watchLayout(plugin, onSwitch = null) {
-  const app = plugin.app;
-  let checking = Promise.resolve();
-  const check = () => (checking = checking.then(async () => {
-    const before = rootName, names = childNames(app);
-    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-    if (!layoutChanged && before === rootName) return;
-    try { await onSwitch?.(active); } catch (error) { console.error("Orbit: switching the store layout", error); }
-  }));
-  plugin.layoutCheck = check;
-  // The marker appearing or going, or the store root itself renamed (a case-only rename in stage 2), checks again.
-  const relevant = path => typeof path === "string" && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
-  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") for (const name of ["create", "delete", "rename"]) {
-    plugin.registerEvent(app.vault.on(name, (file, old) => { if (relevant(file?.path) || relevant(old)) void check(); }));
-  }
-  return check;
-}
-async function followLayout(plugin, onSwitch = null) {
-  watchLayout(plugin, onSwitch);
-  return initLayout(plugin.app);
-}
-
-module.exports = { LEGACY_ROOT, ROOT, LAYOUTS, resolveStoreRoot, setStoreRoot, storeRootName, followRoot, markerPath, canonicalPath, spelledLike, within, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
-  layoutOf, layoutAt, inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile, initLayout, watchLayout, followLayout };
-// The marker as this vault spells the root, read at access time (`const { MARKER } = require(...)` keeps the spelling
-// it read; call markerPath() instead).
-Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
+module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
 
 },
 "orbit-collab-core/markdown.js": (module, exports) => {
@@ -6273,94 +6180,372 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
 module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, ownPeople, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
-"orbit-collab-core/document-metadata.js": (module, exports) => {
+"orbit-collab-core/vault-paths.js": (module, exports) => {
 "use strict";
+// The agent folders of a team vault and the names they had before (Orbit Collab 0.1.0, TeamHub's restructure of
+// 2026-11-09). TeamHub capitalizes its agent folders like Archive: memory/ became Memory/, guides/ and materials/ became
+// Guides/, tools/ became Tools/, and so on. Members update at different times, and on macOS and Windows a renamed folder
+// can keep its old spelling on a device whose copy still holds an untracked file in it (Git writes the new files into the
+// folder that is already there). So code never assumes one spelling: it asks the vault which folder exists and compares the
+// first segment of a path without regard to case.
+//
+// Pure helpers with no Obsidian imports: plugins pass the names of the vault root's children (`rootNames(app)`), Node tools
+// (Orbit Sync's engine, the agent bridge, tests) pass `fs.readdirSync(vaultRoot)`.
 
-// Keep this module independent of core/markdown: both consume these helpers.
-const { normalizePriority } = __orbitUse("orbit-collab-core/permissions.js");
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
-function normalizedLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(login) ? login : null;
+// Every agent folder by key: the current name first, then earlier names that a vault may still use, newest first.
+const AGENT_FOLDERS = Object.freeze({
+  archive: Object.freeze(["Archive"]),
+  attachments: Object.freeze(["Attachments", "attachments"]),
+  store: Object.freeze(["Collaboration", "collaboration"]),
+  guides: Object.freeze(["Guides", "guides", "materials"]),
+  memory: Object.freeze(["Memory", "memory"]),
+  templates: Object.freeze(["Templates", "templates"]),
+  tools: Object.freeze(["Tools", "tools"]),
+});
+// Folders inside an agent folder that code addresses. They keep lowercase technical names in every layout.
+const TEAM_CONFIG = "obsidian"; // <tools>/obsidian: shared plugin settings, team layout, sync.json
+const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]); // <attachments>/Inbox: files dropped into notes wait here
+
+const lower = value => String(value).toLowerCase();
+const firstSegment = path => String(path || "").split("/")[0];
+
+function namesOf(key) {
+  const names = AGENT_FOLDERS[key];
+  if (!names) throw new Error(`Unknown agent folder ${key}.`);
+  return names;
 }
-function authorValues(fm) {
-  // Presence, not truthiness, is authoritative. Author: [] deliberately has no authors.
-  const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
-  return Array.isArray(value) ? value : [value];
+// The spelling this vault uses for an agent folder: the child of the vault root whose name matches one of the folder's
+// names without regard to case (the current name wins over an earlier one), else the current name.
+function resolveTop(rootNames, key) {
+  const names = namesOf(key), present = new Map();
+  for (const name of rootNames || []) if (typeof name === "string" && !present.has(lower(name))) present.set(lower(name), name);
+  for (const name of names) if (present.has(lower(name))) return present.get(lower(name));
+  return names[0];
 }
-function documentAuthors(fm = {}) {
-  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
+// The names of the vault root's children in an Obsidian app (folders and files), without touching the disk.
+function rootNames(app) {
+  const children = app?.vault?.getRoot?.()?.children;
+  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
 }
-function canonicalAuthors(fm = {}) {
-  // Writers must not silently discard malformed contributors while appending.
-  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
-    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
-  }
-  const values = authorValues(fm);
-  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
-  return [...new Set(values.map(normalizedLogin))];
+// <tools>/obsidian as this vault spells it.
+function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
+// A file in <tools>/obsidian, for example teamConfigPath(names, "sync.json").
+function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
+// <attachments>/Inbox as this vault spells it (the inbox keeps the spelling of its parent's generation).
+function attachmentInbox(rootNamesList) {
+  const top = resolveTop(rootNamesList, "attachments");
+  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
 }
-function documentOwner(fm = {}) {
-  // Invalid explicit ownership fails closed; contributors never grant ownership.
-  if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
-  if (has(fm, "Author")) return null;
-  return normalizedLogin(fm?.orbit_author);
+// Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
+// Scope checks ask this for every excluded folder of every path, so the names are looked up in one map.
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
+function agentFolderOf(path) {
+  const top = lower(firstSegment(path));
+  if (!top) return null;
+  return AGENT_KEYS.get(top) ?? null;
 }
-function documentLogins(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
-  return [...new Set(values.map(normalizedLogin).filter(Boolean))];
+// Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
+  const [pathTop, ...pathRest] = path.split("/"), [folderTop, ...folderRest] = folder.split("/");
+  if (lower(pathTop) !== lower(folderTop)) return false;
+  const rest = pathRest.join("/"), wanted = folderRest.join("/");
+  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
 }
-function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
-// Shared document policy record for canEdit/assertCanEdit. Absent orbit_permission means team, as for tasks;
-// contributor (Author) edits pass "owner" as the stricter fallback.
-function documentPolicy(fm = {}, fallback = "team") {
-  fm = fm || {};
-  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
-    assignees: documentLogins(fm.orbit_assignees) };
+// The same path with its first segment spelled as the vault spells that agent folder (for vault lookups by exact path).
+function spellAs(path, rootNamesList) {
+  const key = agentFolderOf(path);
+  if (!key) return path;
+  const segments = String(path).split("/");
+  segments[0] = resolveTop(rootNamesList, key);
+  return segments.join("/");
 }
 
-module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy };
+module.exports = {
+  AGENT_FOLDERS, TEAM_CONFIG, ATTACHMENT_INBOX,
+  resolveTop, rootNames, teamConfigFolder, teamConfigPath, attachmentInbox, agentFolderOf, within, spellAs,
+};
 
 },
-"orbit-collab-core/permissions.js": (module, exports) => {
+"orbit-collab-core/store-layout.js": (module, exports) => {
 "use strict";
+// Where the suite keeps its records (Orbit Collab 0.0.6). Layout 1 keeps every record flat in Agent/collaboration/, as
+// every build before 0.0.6 does. Layout 2 is the store at the vault root, collaboration/, grouped by what the records are:
+//
+//   collaboration/
+//     store.json        the layout marker (below)
+//     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
+//     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
+//     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
+//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
+//                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/), diagnostics/<YYYY-MM>/
+//                       (JSONL diagnostics per device, from 0.1.0), explorer/<YYYY-MM>/ (Orbit Split View's history, JSONL
+//                       per device, from 0.1.0; layout 1: explorer-history/)
+//     catalog.json      a machine-readable map of the store for agents (from 0.1.0)
+//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/,
+//                       boards/ (whiteboard positions, one JSONL file per device, from 0.1.0)
+//     reports/          agent run reports
+//
+// A vault uses layout 2 once collaboration/store.json exists. The maintainer's device writes it last, after it moved the
+// store (store.migrate), so every build reads the layout from the vault itself and every device agrees after one pull.
+// Builds before 0.0.6 know only layout 1, so the move waits until every member runs a build that reads layout 2.
+// In layout 2 the journal events and the history observations sit in one folder per month: the UTC month of the record's
+// own time (`at`), so every device files a record in the same folder.
+// Pure path helpers with no Obsidian imports: Orbit Sync's engine, the agent bridge and Node tests use them as well.
 
-// Local collaboration guards, not authentication or a repository ACL.
-// One model for documents (orbit_permission/orbit_editors/orbit_priority), tasks and decisions.
-const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-// The team's admins (its maintainers) may edit every item. One resolver per bundle, registered by the plugin early in
-// onload; without one nobody is admin. It must be cheap and never throw; a throw counts as "not admin".
-let adminResolver = null;
-function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
-function isAdmin(login) {
-  if (!adminResolver || typeof login !== "string" || !login) return false;
-  try { return adminResolver(login) === true; } catch { return false; }
+const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", LAYOUTS = Object.freeze([1, 2]);
+// The store root's spelling in this vault (Orbit Collab 0.1.0). Stage 2 of TeamHub's restructure renames collaboration/ to
+// Collaboration/ (a case-only rename by the maintainer's agent), and a device may keep the old spelling on disk for a while,
+// so code never assumes one: the root is the vault root's child whose name is "collaboration" without regard to case
+// (resolveStoreRoot), else "collaboration", which every build before 0.1.0 reads. Paths are compared with the first
+// segment case-insensitive (within below); exact lookups (Obsidian's index, writes) use the resolved spelling.
+// Nothing in code renames the folder, and store.json keeps its schema.
+let rootName = ROOT;
+const lowerRoot = ROOT.toLowerCase();
+// The root spelling for a vault root's child names (plugins: vault-paths.rootNames(app); Node: fs.readdirSync(vaultRoot)).
+function resolveStoreRoot(names) {
+  for (const name of names || []) if (typeof name === "string" && name.toLowerCase() === lowerRoot) return name;
+  return ROOT;
 }
-function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
-// `admin: false` asks for the member's own rights: background work (reconciling, projecting) never acts on an admin's
-// rights alone, so an admin's device writes into others' protected items only when the admin asks it to.
-function canEdit(record, actor, { admin = true } = {}) {
-  if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
-  const value = record.values || record;
-  if (value.owner === actor || (admin && isAdmin(actor))) return true;
-  const mode = value.permission || "team";
-  if (mode === "team") return true;
-  if (mode !== "participants") return false;
-  return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
+// Sets this copy's root spelling; returns whether it changed. Only case variants of "collaboration" are accepted.
+function setStoreRoot(name) {
+  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) throw new Error(`Invalid Orbit store root ${name}.`);
+  const changed = name !== rootName; rootName = name; return changed;
 }
-// Permission and editor policy changes stay with the owner (and the team's admins).
-function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
-function assertCanEdit(record, actor, patch = {}) {
-  if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
-  const value = record.values || record;
-  if (["permission", "editors"].some(field => Object.prototype.hasOwnProperty.call(patch, field)) && value.owner !== actor && !isAdmin(actor)) {
-    throw new Error("Only the owner can change permissions.");
+const storeRootName = () => rootName;
+// The names of an Obsidian vault root's children, without touching the disk.
+const childNames = app => { try { const children = app?.vault?.getRoot?.()?.children; return Array.isArray(children) ? children.map(child => child?.name) : []; } catch { return []; } };
+// Follows the vault's spelling from Obsidian's index; returns whether it changed.
+function followRoot(app) { const names = childNames(app); return names.length ? setStoreRoot(resolveStoreRoot(names)) : false; }
+const markerPath = () => `${rootName}/store.json`;
+// Every place in the store by key: [layout 1, layout 2], relative to the layout's root. Folders have no trailing slash.
+const PLACES = Object.freeze({
+  readme: ["README.md", "README.md"],
+  scope: ["settings.json", "team/scope.json"],
+  team: ["team.json", "team/team.json"],
+  members: ["members.json", "team/members.json"],
+  memberFolders: ["member-folders", "team/folders"],
+  tasks: ["tasks", "records/tasks"],
+  tasksBase: ["tasks.base", "records/tasks.base"],
+  decisions: ["decisions", "records/decisions"],
+  canvases: ["canvases", "records/canvases"],
+  releases: ["releases", "records/releases"],
+  events: ["events", "log/events"],
+  history: ["history", "log/history"],
+  packs: ["packs", "log/packs/events"],
+  historyPacks: ["history/packs", "log/packs/history"],
+  purged: ["purged", "log/purged"],
+  flags: ["flags", "log/flags"],
+  admin: ["admin", "log/admin"],
+  // Document lifecycle records (document-lifecycle.js): deletions, restorations and moves that rename detection misses.
+  documents: ["documents", "log/documents"],
+  accounts: ["accounts", "state/accounts"],
+  devices: ["devices", "state/devices"],
+  anchors: ["anchors", "state/anchors"],
+  index: ["index", "state/index"],
+  conflicts: ["conflicts", "state/conflicts"],
+  reports: ["reports", "reports"],
+  // Diagnostics (diagnostics.js, from Orbit Collab 0.1.0): <place>/<YYYY-MM>/<login>--<device>.jsonl, one JSONL file per
+  // device and month, appended by that device's Identity. Builds before 0.1.0 never read this folder.
+  diagnostics: ["diagnostics", "log/diagnostics"],
+  // The store catalog (store-catalog.js, from Orbit Collab 0.1.0): a machine-readable map of these places for agents,
+  // written by the maintainers' devices when it differs. Builds before 0.1.0 never read it.
+  catalog: ["catalog.json", "catalog.json"],
+  // Places of Orbit Collab 0.1.0-dev.5. Builds before it never read or list them: they resolve places by key, so a
+  // path below an unknown place is only "inside the store" to them.
+  // Orbit Split View's change history: <place>/<YYYY-MM>/<device>.jsonl, one JSON Lines file per device and month,
+  // appended by that device.
+  explorer: ["explorer-history", "log/explorer"],
+  // Whiteboard positions (Board): <place>/default/<login>--<device>.jsonl, one file per device; a device rewrites only
+  // its own.
+  boards: ["boards", "state/boards"],
+});
+// The group folders of layout 2, each with its README, in the order the store's README lists them.
+const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
+// Places whose records layout 2 files by month (admin receipts by the time of the event they name, document lifecycle
+// records by the time of the commit they describe).
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+
+// Whether `path` is `folder` or inside it. A layout 2 store path compares its first segment without regard to case, so
+// collaboration/x and Collaboration/x are the same place; everything else compares exactly.
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string") return false;
+  if (path === folder || path.startsWith(`${folder}/`)) return true;
+  const cut = folder.indexOf("/"), top = cut < 0 ? folder : folder.slice(0, cut);
+  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
+  const rest = path.slice(top.length), wanted = folder.slice(top.length);
+  return rest === wanted || rest.startsWith(`${wanted}/`);
+}
+// The same path with a layout 2 store root spelled the canonical way ("collaboration"), for comparisons with fixed patterns.
+function canonicalPath(path) {
+  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) return path;
+  return `${ROOT}${path.slice(lowerRoot.length)}`;
+}
+// `built` (a store path) with the root segment spelled like `path`'s, so a path read from Git compares with one built here.
+function spelledLike(path, built) {
+  if (typeof path !== "string" || typeof built !== "string") return built;
+  const top = path.split("/")[0];
+  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot ? `${top}${built.slice(lowerRoot.length)}` : built;
+}
+function rootOf(layout) {
+  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
+  return layout === 2 ? rootName : LEGACY_ROOT;
+}
+// The full vault path of a place in a layout.
+function storePath(layout, key) {
+  const place = PLACES[key];
+  if (!place) throw new Error(`Unknown Orbit store place ${key}.`);
+  return `${rootOf(layout)}/${place[layout - 1]}`;
+}
+// Every place of a layout as { key: path }.
+function storePaths(layout) { return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)]))); }
+// The UTC month (YYYY-MM) of an ISO time, or "" when the time is not one.
+function monthOf(at) {
+  const time = typeof at === "string" ? Date.parse(at) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 7) : "";
+}
+// Where a record file goes: `<place>/<id>.json`, and in layout 2 `<place>/<YYYY-MM>/<id>.json` for monthly places.
+// A record without a valid time cannot be filed by month and fails.
+function recordPath(layout, key, id, at, extension = "json") {
+  const base = storePath(layout, key);
+  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
+  const month = monthOf(at);
+  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
+  return `${base}/${month}/${id}.${extension}`;
+}
+// Whether a folder name is a month folder of a monthly place.
+const monthFolder = name => MONTH.test(String(name || ""));
+// The layout a vault uses, from Obsidian's vault index (synchronous; plugins call it after the vault loaded).
+function layoutOf(app) {
+  try {
+    followRoot(app);
+    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
+    return file && file.extension === "json" ? 2 : 1;
+  } catch { return 1; }
+}
+// The same from the adapter (asynchronous; for code that runs before the vault index, and for Node adapters).
+// `names` (the vault root's children) sets the root spelling first; without them the adapter lists the vault root.
+async function layoutAt(adapter, names = null) {
+  try {
+    let list = names;
+    if (!list && typeof adapter?.list === "function") { try { const listing = await adapter.list(""); list = [...(listing?.folders || []), ...(listing?.files || [])].map(path => String(path).split("/").filter(Boolean).at(-1)); } catch { list = null; } }
+    if (list && list.length) setStoreRoot(resolveStoreRoot(list));
+    return (await adapter.exists(markerPath())) ? 2 : 1;
+  } catch { return 1; }
+}
+// Whether a path lies inside the store, in either layout (both may exist while a vault moves).
+function inStore(path) { return within(path, LEGACY_ROOT) || within(path, ROOT); }
+// Whether a path lies inside the store of one layout.
+function inLayout(path, layout) { return within(path, rootOf(layout)); }
+// Which place a path belongs to: { layout, key, rest } with `rest` the path below the place (month folder included),
+// or null outside the store. Longer places win, so history/packs is not history.
+function placeOf(path) {
+  if (typeof path !== "string") return null;
+  for (const layout of [2, 1]) {
+    const root = rootOf(layout);
+    if (!within(path, root)) continue;
+    const relative = path === root ? "" : path.slice(root.length + 1);
+    let best = null;
+    for (const [key, place] of Object.entries(PLACES)) {
+      const folder = place[layout - 1];
+      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
+      best = { key, folder };
+    }
+    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
+    return { layout, key: "", rest: relative };
   }
+  return null;
 }
-module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChangePolicy, assertCanEdit, configurePermissions, isAdmin };
+// The layout 2 path of a layout 1 file, for the move. `at` is the record's own time; monthly records (events and
+// history observations) need it, every other file keeps its name below its new place. Files outside the known places
+// keep their path below the new root. Returns "" for paths outside the legacy store.
+function migratedPath(legacyPath, at = "") {
+  const place = placeOf(legacyPath);
+  if (!place || place.layout !== 1) return "";
+  if (!place.key) return `${rootOf(2)}/${place.rest}`;
+  const base = storePath(2, place.key);
+  if (!place.rest) return base;
+  if (MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest) && place.rest !== "README.json") {
+    const month = monthOf(at);
+    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
+    return `${base}/${month}/${place.rest}`;
+  }
+  return `${base}/${place.rest}`;
+}
+
+
+// The layout this copy of the core works in. Every plugin bundles its own copy of this module and sets it from the vault
+// when it loads (followLayout), so code that resolves a place at call time (place, recordAt, storeRoot) follows a switch
+// without a reload. Node code (tests, the agent bridge) keeps layout 1 unless it sets another one.
+let active = 1;
+const currentLayout = () => active;
+function setLayout(layout) { rootOf(layout); const changed = layout !== active; active = layout; return changed; }
+const storeRoot = () => rootOf(active);
+const place = key => storePath(active, key);
+const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
+// Whether a path is a store record of the active layout: `<place>/<id>.<extension>`, and in layout 2 also below a month
+// folder of a monthly place. Returns the file name (`<id>.<extension>`) or "".
+function recordName(key, path) {
+  const base = place(key);
+  if (typeof path !== "string" || path === base || !within(path, base)) return "";
+  const rest = path.slice(base.length + 1), parts = rest.split("/");
+  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
+  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
+}
+// The vault file of a record by ID in the active layout (Obsidian's index), or null. In layout 2 a monthly record may sit
+// in any month folder, so the month folders are looked through when the record's time is not known.
+function recordFile(app, key, id, extension = "json") {
+  try {
+    const vault = app.vault, base = place(key);
+    if (active !== 2 || !MONTHLY.includes(key)) return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
+    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
+      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
+      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
+      if (file) return file;
+    }
+  } catch { /* An unloading vault has no index. */ }
+  return null;
+}
+// Sets the layout from the vault at load and follows it afterwards: when collaboration/store.json appears or goes (the
+// move on this device, or a pull), the layout changes at once and `onSwitch(layout)` refreshes what the plugin cached.
+// The marker is the last file of the move, so every moved file is already there when it appears. A plugin that must not
+// register vault events before the layout is ready calls initLayout in onload and watchLayout later.
+async function initLayout(app) {
+  // Obsidian's index answers at once when it already lists the marker; the adapter confirms it.
+  setLayout(layoutOf(app));
+  const names = childNames(app);
+  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+  return active;
+}
+function watchLayout(plugin, onSwitch = null) {
+  const app = plugin.app;
+  let checking = Promise.resolve();
+  const check = () => (checking = checking.then(async () => {
+    const before = rootName, names = childNames(app);
+    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+    if (!layoutChanged && before === rootName) return;
+    try { await onSwitch?.(active); } catch (error) { console.error("Orbit: switching the store layout", error); }
+  }));
+  plugin.layoutCheck = check;
+  // The marker appearing or going, or the store root itself renamed (a case-only rename in stage 2), checks again.
+  const relevant = path => typeof path === "string" && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
+  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") for (const name of ["create", "delete", "rename"]) {
+    plugin.registerEvent(app.vault.on(name, (file, old) => { if (relevant(file?.path) || relevant(old)) void check(); }));
+  }
+  return check;
+}
+async function followLayout(plugin, onSwitch = null) {
+  watchLayout(plugin, onSwitch);
+  return initLayout(plugin.app);
+}
+
+module.exports = { LEGACY_ROOT, ROOT, LAYOUTS, resolveStoreRoot, setStoreRoot, storeRootName, followRoot, markerPath, canonicalPath, spelledLike, within, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
+  layoutOf, layoutAt, inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile, initLayout, watchLayout, followLayout };
+// The marker as this vault spells the root, read at access time (`const { MARKER } = require(...)` keeps the spelling
+// it read; call markerPath() instead).
+Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
 
 },
 "orbit-collab-core/personal-tasks.js": (module, exports) => {
@@ -9172,60 +9357,6 @@ for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF
 }
 
 },
-"orbit-collab-core/review-state.js": (module, exports) => {
-"use strict";
-// Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
-const { loginList } = __orbitUse("orbit-collab-core/markdown.js");
-const { documentAuthors } = __orbitUse("orbit-collab-core/document-metadata.js");
-
-const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MARKER = "> [!danger] Agent 撰写";
-// Text written into shared pages and journal records is fixed Chinese, never the reader's interface language.
-const BANNERS = Object.freeze({
-  pending: who => `待 ${who} 审阅`, "changes-requested": who => `${who} 要求修改`,
-  revised: who => `已修改，待 ${who} 复审`, approved: who => `${who} 已审阅通过`,
-});
-const OPTIONS = Object.freeze([{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }]);
-// Allowed steps. Reviewers give verdicts (approved, changes-requested) and may reopen an approved page; anyone who may
-// edit the page reports a revision.
-const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
-  "changes-requested": ["revised", "approved"], approved: ["pending"] });
-const VERDICTS = ["approved", "changes-requested", "pending"];
-
-// Review state of one page from its front matter, or null when the page is not an agent page under review.
-// A page set back to status: review by hand is pending again in the same round (only Orbit moves the round on); a page
-// whose status a person cleared counts as approved while orbit_review has a value, and is not under review otherwise.
-function reviewState(frontmatter) {
-  if (!frontmatter || frontmatter.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers")) return null;
-  const reviewers = loginList(frontmatter.orbit_reviewers);
-  if (!reviewers.length) return null;
-  const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
-  const open = frontmatter.status === "review";
-  const state = open ? (declared && declared !== "approved" ? declared : "pending") : declared ? "approved" : "";
-  if (!state) return null;
-  const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
-  // Each reported revision starts a new round, so a re-review is a new to-do and a new banner.
-  const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
-  return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
-}
-function bannerLine(state, reviewers, actor = "") {
-  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
-  return `${MARKER} · ${BANNERS[state](who)}`;
-}
-// Replaces the first body line when it is the agent banner, else inserts the banner there. Everything else is kept.
-function withBanner(raw, line) {
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  const front = /^(?:﻿)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw), start = front ? front[0].length : 0;
-  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
-  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
-  if (first.startsWith(MARKER)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
-  return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
-}
-
-module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
-
-},
 "orbit-collab-core/comment-anchor.js": (module, exports) => {
 "use strict";
 
@@ -9562,6 +9693,1416 @@ function commentTopic(values) {
 module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
 
 },
+"orbit-collab-core/ui-kit.js": (module, exports) => {
+"use strict";
+// The Orbit UI kit's helpers (round Feature 12, 0.1.0-dev.6): plain DOM builders for the kit classes in Orbit
+// Identity's stylesheet (`orbit-ui-*`), so every surface draws buttons, toolbars, popovers and rows the same way.
+// A helper returns DOM, registers nothing on the window or the document while nothing is open, and leaves cleanup to the
+// caller's view: a popover adds its listeners when it opens and removes them when it closes, and nothing keeps a timer
+// while nothing is shown. Text reaches the helpers translated by the caller's t(); the kit's own words (More, Clear,
+// Remove, relative times) come from the shared catalogs.
+//
+//   el(parent, tag, className?, text?)                                    → element
+//   button(parent, { label, icon?, trailingIcon?, variant?, size?, onClick, tooltip?, disabled?, pressed?, kbd? }) → button
+//     variant "primary", "soft", "quiet", "danger", "link", or "primary danger" for a red fill; size "small" or
+//     "large". A button without a label is square (`mod-icon`) and is named by `tooltip`. `trailingIcon` follows the
+//     label (a menu trigger's "chevron-down"). A labelled button that discloses something (a section, a thread, a
+//     menu) sets aria-expanded; "true" draws it open: a pressed surface and its trailing chevron turned over.
+//   inlineLink(parent, { label, onClick, action?, tooltip?, disabled? }) → span: a link inside a sentence that wraps
+//     with it (role link; with `action` role button). A <button> cannot wrap: browsers lay it out as one block.
+//   iconButton(parent, { icon, label, onClick, size?, pressed?, expand?, badge? }) → button
+//     `label` is the aria-label, which Obsidian shows as the tooltip; with `expand` it is the label that slides out.
+//   segmented(parent, { options: [{ id, label?, icon?, count? }], value, onChange, iconsOnly?, label? })
+//     → { el, set(id), setCount(id, n) }: a radio group whose thumb glides to the chosen option.
+//   toolbar(parent, { sub? }) → { el, start, end, fit() }: controls with data-fold="n" fold into More, lowest n first.
+//   search(parent, { placeholder, value, onInput, delay? }) → { el, input, set(text) }
+//   filterChip(parent, { icon?, field, value, onOpen, onRemove }) → chip; onOpen(anchor)
+//   valueChip(parent, { icon?, value, title?, onOpen?, onRemove? }) → chip: a filter chip without a field name; it
+//     opens only with onOpen (else its value is text) and has × only with onRemove.
+//   popover(anchor, build, { placement?, width? }) → { close, el }; build(panel, close)
+//   popSection(panel, title?) → section
+//   popRow(section, { label, icon?, hint?, checked?, onClick? }) → row; row.control is the slot on its right
+//   switchControl(parent, { value, onChange, label }) → switch
+//   group(parent, { key, title, icon?, count?, open, onToggle, actions? }) → { el, header, body, setCount(n), setOpen(open) }
+//   rows(parent, { cols }) → list; row(list, { selected?, onOpen? }) → row; cell(row, className?, text?) → cell
+//   avatarStack(parent, logins, { renderPerson, max? }) → element
+//   avatarFilter(parent, { logins, selected?, onChange, renderPerson, name?, label?, max?, title? })
+//     → { el, get(), set(logins), update(logins) }: members' avatars that toggle (aria-pressed) to filter a view; past
+//     `max` a +n button lists the rest in a popover; Clear ends the filter. renderPerson(parent, login, { onClick })
+//     draws an avatar button (Identity's renderPerson does).
+//   statusIcon(parent, status), priorityIcon(parent, priority) → element
+//   spinner(parent), empty(parent, { icon, text, action? }) → element
+//   relativeTime(ms, now?) → 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日
+const { setIcon, Scope } = require("obsidian");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+
+function el(parent, tag, className, text) {
+  const node = parent.ownerDocument.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  parent.appendChild(node);
+  return node;
+}
+// The control's icon as its own child: setIcon fills an element, so the SVG moves out of a scratch holder.
+function glyph(parent, name, className) {
+  if (!name) return null;
+  const holder = parent.ownerDocument.createElement("span");
+  try { setIcon?.(holder, name); } catch { return null; }
+  const svg = holder.querySelector("svg");
+  if (!svg) return null;
+  if (className) svg.classList.add(className);
+  svg.setAttribute("aria-hidden", "true");
+  parent.appendChild(svg);
+  return svg;
+}
+// An icon by name, or an element the caller drew (a status icon, an avatar), in a box of its own.
+function iconBox(parent, icon, className) {
+  const box = el(parent, "span", className);
+  box.setAttribute("aria-hidden", "true");
+  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch { /* Icons are decoration. */ } }
+  else if (icon?.nodeType === 1) box.appendChild(icon);
+  return box;
+}
+const countText = value => (value === undefined || value === null || value === false ? "" : String(value));
+const nameOf = node => (node.getAttribute("aria-label") || node.querySelector(".orbit-ui-btn-label, .orbit-ui-segmented-label")?.textContent || node.textContent || "").trim();
+
+const VARIANTS = new Set(["primary", "soft", "quiet", "danger", "link"]);
+function button(parent, { label = "", icon, trailingIcon, variant, size, onClick, tooltip, disabled = false, pressed, kbd } = {}) {
+  const node = el(parent, "button", "orbit-ui-btn");
+  node.type = "button";
+  for (const name of String(variant || "").split(/\s+/)) if (VARIANTS.has(name)) node.classList.add(`mod-${name}`);
+  if (size === "small" || size === "large") node.classList.add(`mod-${size}`);
+  glyph(node, icon);
+  if (label) el(node, "span", "orbit-ui-btn-label", label); else if (!trailingIcon) node.classList.add("mod-icon");
+  if (kbd) el(node, "kbd", "orbit-ui-kbd", kbd);
+  // A trailing chevron turns over while the button is expanded (the stylesheet reads aria-expanded).
+  if (trailingIcon) glyph(node, trailingIcon, "orbit-ui-btn-trail")?.classList.toggle("orbit-ui-btn-chevron", /^chevron-/.test(trailingIcon));
+  // Obsidian shows an aria-label as the tooltip (its own setTooltip sets the same attribute).
+  if (tooltip) node.setAttribute("aria-label", tooltip);
+  if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
+  node.disabled = Boolean(disabled);
+  if (onClick) node.addEventListener("click", onClick);
+  return node;
+}
+
+function iconButton(parent, { icon, label = "", onClick, size, pressed, expand = false, badge } = {}) {
+  const node = el(parent, "button", `orbit-ui-icon-btn${size === "small" ? " mod-small" : ""}${expand ? " mod-expand" : ""}`);
+  node.type = "button";
+  glyph(node, icon);
+  // An expanding button is named by the label it shows on hover, so no tooltip repeats it; a plain one by aria-label.
+  if (expand) el(node, "span", "orbit-ui-btn-label", label);
+  else if (label) node.setAttribute("aria-label", label);
+  if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
+  if (badge !== undefined) el(node, "span", "orbit-ui-btn-badge", countText(badge)).setAttribute("aria-hidden", "true");
+  if (onClick) node.addEventListener("click", onClick);
+  return node;
+}
+
+// A link inside a sentence: it takes the sentence's font and wraps with it, its underline and focus ring following each
+// line. A span with role "link" (Enter follows it), or with `action` role "button" (Enter and Space), because browsers
+// lay a <button> out as one inline block that moves to the next line whole.
+function inlineLink(parent, { label = "", onClick, action = false, tooltip, disabled = false } = {}) {
+  const node = el(parent, "span", "orbit-ui-link", label);
+  node.setAttribute("role", action ? "button" : "link");
+  node.tabIndex = disabled ? -1 : 0;
+  if (disabled) node.setAttribute("aria-disabled", "true");
+  if (tooltip) node.setAttribute("aria-label", tooltip);
+  const activate = event => { if (node.getAttribute("aria-disabled") !== "true") onClick?.(event); };
+  node.addEventListener("click", activate);
+  node.addEventListener("keydown", event => {
+    if (event.key === "Enter" || (action && event.key === " ")) { event.preventDefault(); activate(event); }
+  });
+  return node;
+}
+
+// A radio group with one tab stop: arrows move and choose, as native radios do. The selected option's offset and width
+// go to --orbit-ui-thumb-x/-w, so the ::before thumb glides; one ResizeObserver keeps them right when counts or labels
+// change the options' widths. Until it has measured, the selected option draws itself (older markup does the same).
+function segmented(parent, { options = [], value, onChange, iconsOnly = false, label } = {}) {
+  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}`);
+  root.setAttribute("role", "radiogroup");
+  if (label) root.setAttribute("aria-label", label);
+  const items = new Map();
+  let current;
+  for (const option of options) {
+    const item = el(root, "button");
+    item.type = "button"; item.dataset.id = String(option.id); item.setAttribute("role", "radio");
+    glyph(item, option.icon);
+    if (iconsOnly) item.setAttribute("aria-label", option.label ?? String(option.id));
+    else if (option.label !== undefined) el(item, "span", "orbit-ui-segmented-label", option.label);
+    if (!iconsOnly && option.count !== undefined) el(item, "span", "orbit-ui-count", countText(option.count));
+    item.addEventListener("click", () => choose(option.id));
+    items.set(option.id, item);
+  }
+  const place = () => {
+    const item = items.get(current);
+    if (!item?.offsetWidth) { root.classList.remove("has-thumb"); return; }
+    root.style.setProperty("--orbit-ui-thumb-x", `${item.offsetLeft}px`);
+    root.style.setProperty("--orbit-ui-thumb-w", `${item.offsetWidth}px`);
+    root.classList.add("has-thumb");
+  };
+  function set(id) {
+    current = id;
+    for (const [key, item] of items) {
+      const on = key === id;
+      item.classList.toggle("is-active", on); item.setAttribute("aria-checked", String(on)); item.tabIndex = on ? 0 : -1;
+    }
+    if (!items.has(id) && items.size) items.values().next().value.tabIndex = 0;
+    if (root.isConnected) place();
+  }
+  function choose(id, focus = false) {
+    const changed = id !== current;
+    set(id);
+    if (focus) items.get(id)?.focus();
+    if (changed) onChange?.(id);
+  }
+  function setCount(id, value) {
+    const item = items.get(id);
+    if (!item || iconsOnly) return;
+    (item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count")).textContent = countText(value);
+  }
+  root.addEventListener("keydown", event => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!step && event.key !== "Home" && event.key !== "End") return;
+    const list = [...items].filter(([, item]) => !item.disabled && item.getClientRects().length);
+    const index = list.findIndex(([, item]) => item === event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const [id] = event.key === "Home" ? list[0] : event.key === "End" ? list.at(-1) : list[(index + step + list.length) % list.length];
+    choose(id, true);
+  });
+  const Observer = root.ownerDocument.defaultView?.ResizeObserver;
+  if (Observer) new Observer(place).observe(root);
+  set(value);
+  return { el: root, set, setCount };
+}
+
+// One row: what you look at on the left (start), the actions on the right (end). When the row is too narrow, controls
+// marked data-fold="n" hide (lowest n first) and a More button lists them; the row never wraps. fit() runs on resize
+// (one ResizeObserver on the row) and after focus moves, because a search field widens while it has focus; call it
+// after adding or relabelling controls. An expanding button's label needs room to slide out, so the widest closed label
+// is kept free. A sub row (row 2) hides while it is empty and never folds.
+function toolbar(parent, { sub = false } = {}) {
+  const root = el(parent, "div", `orbit-ui-toolbar${sub ? " mod-sub" : ""}`);
+  const start = el(root, "div", "orbit-ui-toolbar-start");
+  el(root, "span", "orbit-ui-spacer");
+  const end = el(root, "div", "orbit-ui-toolbar-end");
+  if (sub) return { el: root, start, end, fit() {} };
+  const win = root.ownerDocument.defaultView || globalThis;
+  let more = null, folded = [], scheduled = false;
+  // Width still to come: a search field opening or closing (its CSS width), and the widest label that may slide out.
+  const growth = () => {
+    let grow = 0, label = 0;
+    for (const field of root.querySelectorAll(".orbit-ui-search.mod-expand")) {
+      if (field.closest(".is-folded")) continue;
+      const style = win.getComputedStyle(field), open = field.matches(":focus-within, .has-value");
+      const target = open ? parseFloat(style.getPropertyValue("--orbit-ui-search-width")) || 200 : parseFloat(style.getPropertyValue("--orbit-ui-control")) || 28;
+      grow += target - field.getBoundingClientRect().width;
+    }
+    for (const text of root.querySelectorAll(".orbit-ui-icon-btn.mod-expand:not(.is-folded) > .orbit-ui-btn-label")) label = Math.max(label, text.scrollWidth - text.clientWidth);
+    return grow + label;
+  };
+  const need = () => start.scrollWidth + end.scrollWidth + 8 + growth();
+  function fit() {
+    scheduled = false;
+    // A popover anchored in this row stays where it opened; the row fits again once focus comes back to it.
+    if (!root.isConnected || !root.clientWidth || root.querySelector("[aria-expanded='true']")) return;
+    for (const node of folded) node.classList.remove("is-folded");
+    folded = [];
+    if (more) more.hidden = true;
+    const room = root.clientWidth;
+    if (need() <= room) return;
+    more ||= moreButton();
+    more.hidden = false;
+    // More goes last, but before a trailing primary action, which always stays at the row's end. It moves only when it
+    // is not in its place yet: a move takes it out of the document for a moment, which drops its focus and the click in
+    // progress on it (a press on More moves the focus into the row, and the row fits again before the button is up).
+    const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
+    if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
+    const candidates = [...start.children, ...end.children].filter(node => node !== more && node.dataset.fold !== undefined && !node.hidden)
+      .sort((a, b) => (Number(a.dataset.fold) || 0) - (Number(b.dataset.fold) || 0));
+    for (const node of candidates) {
+      if (need() <= room) break;
+      node.classList.add("is-folded"); folded.push(node);
+    }
+    if (!folded.length) more.hidden = true;
+  }
+  const schedule = () => { if (!scheduled) { scheduled = true; win.requestAnimationFrame(fit); } };
+  function moreButton() {
+    const node = iconButton(end, { icon: "more-horizontal", label: t("More"), onClick: () => openMore(node) });
+    node.classList.add("orbit-ui-toolbar-more"); node.setAttribute("aria-haspopup", "dialog");
+    return node;
+  }
+  // The folded controls as rows; a folded segmented control as a section of choices. A chosen row clicks the control,
+  // and a popover that the control opens anchors to More while the control is folded.
+  const openMore = anchor => popover(anchor, (panel, close) => {
+    const actions = popSection(panel);
+    for (const node of folded) {
+      if (node.classList.contains("orbit-ui-segmented")) {
+        const section = popSection(panel, node.getAttribute("aria-label") || "");
+        for (const option of node.querySelectorAll(":scope > button")) {
+          popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), checked: option.classList.contains("is-active"),
+            onClick: () => { close(); option.click(); } });
+        }
+      } else popRow(actions, { label: nameOf(node), icon: node.querySelector("svg")?.cloneNode(true), onClick: () => { close(); node.click(); } });
+    }
+    if (!actions.childElementCount) actions.remove();
+  }, { placement: "bottom-end" });
+  const Observer = win.ResizeObserver;
+  if (Observer) new Observer(() => fit()).observe(root);
+  root.addEventListener("focusin", schedule);
+  root.addEventListener("focusout", schedule);
+  return { el: root, start, end, fit };
+}
+
+// An icon button that widens into a field while it has focus or text. Typing reports after `delay` ms (none by
+// default) and never mid-composition, so an input method's pinyin is not searched; Escape clears, then leaves.
+function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {}) {
+  const root = el(parent, "div", "orbit-ui-search mod-expand");
+  iconBox(root, "search", "orbit-ui-search-icon");
+  const input = el(root, "input", "orbit-ui-search-input");
+  input.type = "search"; input.placeholder = placeholder; input.spellcheck = false; input.autocomplete = "off";
+  if (placeholder) input.setAttribute("aria-label", placeholder);
+  const win = root.ownerDocument.defaultView || globalThis;
+  let timer = 0, composing = false;
+  const emit = () => { win.clearTimeout(timer); timer = 0; onInput?.(input.value); };
+  const set = text => { input.value = String(text ?? ""); root.classList.toggle("has-value", Boolean(input.value)); };
+  const changed = () => {
+    root.classList.toggle("has-value", Boolean(input.value));
+    if (composing) return;
+    win.clearTimeout(timer);
+    if (delay > 0) timer = win.setTimeout(emit, delay); else emit();
+  };
+  const clear = iconButton(root, { icon: "x", label: t("Clear"), size: "small", onClick: () => { set(""); emit(); input.focus(); } });
+  clear.classList.add("orbit-ui-search-clear"); clear.tabIndex = -1;
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; changed(); });
+  input.addEventListener("input", changed);
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing || composing) return;
+    event.preventDefault(); event.stopPropagation();
+    if (input.value) { set(""); emit(); } else input.blur();
+  });
+  set(value);
+  return { el: root, input, set };
+}
+
+// [icon field: value ×]; the chip opens the field's popover (onOpen receives the anchor), × removes the filter.
+function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } = {}) {
+  const chip = el(parent, "span", "orbit-ui-filter-chip");
+  const open = el(chip, "button", "orbit-ui-filter-chip-open");
+  open.type = "button";
+  glyph(open, icon);
+  el(open, "span", "orbit-ui-filter-chip-field", field);
+  el(open, "span", "orbit-ui-filter-chip-value", value);
+  if (onOpen) open.addEventListener("click", () => onOpen(open)); else open.disabled = true;
+  const remove = el(chip, "button", "orbit-ui-filter-chip-remove");
+  remove.type = "button"; remove.setAttribute("aria-label", t("Remove {name}", { name: field }));
+  glyph(remove, "x");
+  remove.addEventListener("click", event => { event.stopPropagation(); onRemove?.(); });
+  return chip;
+}
+// [icon value ×] without a field name: a chosen value that shows what it is by itself (a member, a label, a state).
+// The value opens the popover only with onOpen, else it is text; × appears only with onRemove. `title` names the chip
+// (its tooltip, and the name of its buttons).
+function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
+  const chip = el(parent, "span", "orbit-ui-filter-chip mod-value");
+  const open = el(chip, onOpen ? "button" : "span", "orbit-ui-filter-chip-open");
+  glyph(open, icon);
+  el(open, "span", "orbit-ui-filter-chip-value", value);
+  if (onOpen) { open.type = "button"; open.addEventListener("click", () => onOpen(open)); if (title) open.setAttribute("aria-label", title); }
+  else if (title) chip.title = title;
+  if (!onOpen && !onRemove) chip.classList.add("is-static");
+  if (onRemove) {
+    const remove = el(chip, "button", "orbit-ui-filter-chip-remove");
+    remove.type = "button"; remove.setAttribute("aria-label", t("Remove {name}", { name: title || value }));
+    glyph(remove, "x");
+    remove.addEventListener("click", event => { event.stopPropagation(); onRemove(); });
+  }
+  return chip;
+}
+
+// One popover at a time, fixed to the window 8px from its anchor (above it when there is no room below), inside the
+// window. It closes on Escape (a pushed keymap scope, so a dialog around it stays open), on a pointer press outside it
+// and its anchor, and when its anchor leaves the document; Escape and close() return focus to the anchor. Calling
+// popover() again for the open anchor closes it, so the anchor's click toggles. A folded toolbar control anchors to
+// More. Listeners and the observer exist only while it is open.
+const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
+let openPopover = null;
+function popover(anchor, build, { placement = "bottom-start", width } = {}) {
+  if (openPopover && openPopover.anchor === anchor) { openPopover.close(); return openPopover; }
+  openPopover?.close({ focus: false });
+  const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app;
+  const panel = doc.createElement("div");
+  panel.className = "orbit-ui-popover"; panel.tabIndex = -1; panel.setAttribute("role", "dialog");
+  if (width) panel.style.width = `${width}px`;
+  let closed = false, scope = null, observer = null, composing = false;
+  const target = () => (anchor.getClientRects().length ? anchor
+    : anchor.closest?.(".orbit-ui-toolbar")?.querySelector(":scope > .orbit-ui-toolbar-end > .orbit-ui-toolbar-more:not([hidden])") || anchor);
+  const handle = { anchor, el: panel, close };
+  function place() {
+    if (closed) return;
+    if (!anchor.isConnected) { close({ focus: false }); return; }
+    const box = target().getBoundingClientRect(), margin = 8, gap = 8, [side, align] = placement.split("-");
+    const wide = panel.offsetWidth, tall = panel.offsetHeight, right = win.innerWidth - margin, bottom = win.innerHeight - margin;
+    const below = box.bottom + gap, above = box.top - gap - tall, fitsBelow = below + tall <= bottom, fitsAbove = above >= margin;
+    const roomier = box.top > win.innerHeight - box.bottom;
+    const up = side === "top" ? fitsAbove || !fitsBelow && roomier : !fitsBelow && (fitsAbove || roomier);
+    const top = Math.max(margin, Math.min(up ? above : below, bottom - tall));
+    const left = Math.max(margin, Math.min(align === "end" ? box.right - wide : box.left, right - wide));
+    panel.style.left = `${Math.round(left)}px`; panel.style.top = `${Math.round(top)}px`;
+    panel.dataset.side = up ? "top" : "bottom";
+  }
+  const focusables = () => [...panel.querySelectorAll(FOCUSABLE)].filter(node => node.tabIndex >= 0 && !node.disabled && node.getClientRects().length);
+  const onPointer = event => { if (!panel.contains(event.target) && !anchor.contains(event.target) && !target().contains(event.target)) close({ focus: false }); };
+  const onScroll = event => { if (!panel.contains(event.target)) place(); };
+  const onKey = event => {
+    if (event.key === "Escape" && !scope && !event.isComposing && !composing) { event.preventDefault(); event.stopPropagation(); close(); return; }
+    if (event.key === "Tab") {
+      const items = focusables(), first = items[0], last = items.at(-1), active = doc.activeElement;
+      if (!items.length) { event.preventDefault(); return; }
+      if (event.shiftKey ? active === first || active === panel : active === last) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
+      return;
+    }
+    // Up and down walk the rows of a list of choices, as in a menu.
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const rows = [...panel.querySelectorAll("button.orbit-ui-pop-row:not(:disabled)")], index = rows.indexOf(doc.activeElement);
+    if (index < 0) return;
+    event.preventDefault();
+    rows[(index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
+  };
+  function close({ focus = true } = {}) {
+    if (closed) return;
+    const back = target();
+    closed = true;
+    if (openPopover === handle) openPopover = null;
+    panel.remove();
+    doc.removeEventListener("pointerdown", onPointer, true);
+    doc.removeEventListener("scroll", onScroll, true);
+    win.removeEventListener("resize", place);
+    observer?.disconnect();
+    if (scope) app.keymap.popScope(scope);
+    anchor.setAttribute("aria-expanded", "false");
+    if (focus && back.isConnected) back.focus({ preventScroll: true });
+  }
+  build?.(panel, () => close());
+  if (closed) return handle;
+  // Inside a dialog the popover joins its modal container, like the date picker, so the dialog's scrolling body never
+  // clips it and the dialog does not treat it as outside.
+  (anchor.closest?.(".modal-container") || doc.body).appendChild(panel);
+  openPopover = handle;
+  anchor.setAttribute("aria-expanded", "true");
+  panel.addEventListener("keydown", onKey);
+  panel.addEventListener("compositionstart", () => { composing = true; });
+  panel.addEventListener("compositionend", () => { composing = false; });
+  doc.addEventListener("pointerdown", onPointer, true);
+  doc.addEventListener("scroll", onScroll, true);
+  win.addEventListener("resize", place);
+  // Obsidian's keymap sees keys first (a capturing window listener), so a dialog would close on Escape before the
+  // popover heard it; a scope pushed on top takes Escape and passes every other key to the app's scope.
+  if (typeof Scope === "function" && app?.keymap && app.scope) {
+    scope = new Scope(app.scope);
+    scope.register([], "Escape", event => { if (composing || event?.isComposing) return true; close(); return false; });
+    app.keymap.pushScope(scope);
+  }
+  // The anchor can change size while it opens (an expanding label) and the content can grow; both move the panel.
+  const Observer = win.ResizeObserver;
+  if (Observer) { observer = new Observer(() => place()); observer.observe(panel); observer.observe(target()); }
+  place();
+  (focusables()[0] || panel).focus({ preventScroll: true });
+  return handle;
+}
+
+function popSection(panel, title) {
+  const section = el(panel, "div", "orbit-ui-pop-section");
+  if (title) el(section, "div", "orbit-ui-pop-title", title);
+  return section;
+}
+// A row of a popover: label on the left, a control on the right (row.control). With onClick the row is a button; with
+// `checked` it is a choice whose check mark follows aria-pressed. A row whose control is a switch toggles it on click.
+function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
+  const row = el(section, onClick ? "button" : "div", "orbit-ui-pop-row");
+  if (onClick) { row.type = "button"; row.addEventListener("click", onClick); }
+  if (icon) iconBox(row, icon, "orbit-ui-pop-icon");
+  el(row, "span", "orbit-ui-pop-label", label);
+  if (hint) el(row, "span", "orbit-ui-pop-hint", hint);
+  row.control = el(row, "span", "orbit-ui-pop-control");
+  if (checked !== undefined) { row.setAttribute("aria-pressed", String(Boolean(checked))); glyph(row.control, "check", "orbit-ui-pop-check"); }
+  if (!onClick) row.addEventListener("click", event => { if (!row.control.contains(event.target)) row.control.querySelector(".orbit-ui-switch")?.click(); });
+  return row;
+}
+
+// A switch named by visually hidden text, not aria-label, so Obsidian shows no tooltip beside a visible row label.
+function switchControl(parent, { value = false, onChange, label = "" } = {}) {
+  const node = el(parent, "button", "orbit-ui-switch");
+  node.type = "button"; node.setAttribute("role", "switch"); node.setAttribute("aria-checked", String(Boolean(value)));
+  if (label) el(node, "span", "orbit-ui-sr", label);
+  node.addEventListener("click", () => {
+    const next = node.getAttribute("aria-checked") !== "true";
+    node.setAttribute("aria-checked", String(next));
+    onChange?.(next);
+  });
+  return node;
+}
+
+// A collapsible group: the header toggles (chevron, icon, title, count), hover actions sit on its right, and the body
+// folds by its grid row (0fr ↔ 1fr). onToggle(open, key) lets the view remember the state; setOpen() folds or unfolds
+// without calling it, for "fold all".
+let groupSerial = 0;
+function group(parent, { key = "", title = "", icon, count, open = true, onToggle, actions = [] } = {}) {
+  const root = el(parent, "section", "orbit-ui-group");
+  if (key) root.dataset.key = key;
+  const header = el(root, "div", "orbit-ui-group-header");
+  const toggle = el(header, "button", "orbit-ui-group-toggle");
+  toggle.type = "button";
+  iconBox(toggle, "chevron-right", "orbit-ui-group-chevron");
+  if (icon) iconBox(toggle, icon, "orbit-ui-group-icon");
+  el(toggle, "span", "orbit-ui-group-title", title);
+  const counter = el(toggle, "span", "orbit-ui-count");
+  if (actions.length) {
+    const bar = el(header, "span", "orbit-ui-group-actions");
+    for (const action of actions) iconButton(bar, { icon: action.icon, label: action.label, size: "small", onClick: action.onClick });
+  }
+  const outer = el(root, "div", "orbit-ui-group-body"), body = el(outer, "div", "orbit-ui-group-inner");
+  outer.id = `orbit-ui-group-${++groupSerial}`;
+  toggle.setAttribute("aria-controls", outer.id);
+  const setOpen = next => { root.classList.toggle("is-open", Boolean(next)); toggle.setAttribute("aria-expanded", String(Boolean(next))); };
+  const setCount = value => { counter.textContent = countText(value); };
+  toggle.addEventListener("click", () => { const next = !root.classList.contains("is-open"); setOpen(next); onToggle?.(next, key); });
+  setOpen(open); setCount(count);
+  return { el: root, header, body, setCount, setOpen };
+}
+
+// Rows on one grid: the list sets --orbit-ui-cols once and every row and header shares the columns.
+function rows(parent, { cols } = {}) {
+  const list = el(parent, "div", "orbit-ui-rows");
+  list.setAttribute("role", "list");
+  if (cols) list.style.setProperty("--orbit-ui-cols", cols);
+  return list;
+}
+// A row opens on click and on Enter, except from its own controls and except when the click ends a text selection.
+function row(list, { selected = false, onOpen } = {}) {
+  const node = el(list, "div", `orbit-ui-row${selected ? " is-selected" : ""}`);
+  node.setAttribute("role", "listitem");
+  if (selected) node.setAttribute("aria-current", "true");
+  if (onOpen) {
+    node.tabIndex = 0; node.classList.add("is-action");
+    node.addEventListener("click", event => {
+      const selection = node.ownerDocument.getSelection?.();
+      if (event.target.closest?.("button, a, input, select, textarea, label, [contenteditable='true']")) return;
+      if (selection && !selection.isCollapsed && node.contains(selection.anchorNode)) return;
+      onOpen(event);
+    });
+    node.addEventListener("keydown", event => { if (event.key === "Enter" && event.target === node) { event.preventDefault(); onOpen(event); } });
+  }
+  return node;
+}
+function cell(rowNode, className, text) { return el(rowNode, "span", `orbit-ui-cell${className ? ` ${className}` : ""}`, text); }
+
+function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
+  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
+  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
+  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
+  return stack;
+}
+// A filter by member: their avatars in a row, each a toggle (aria-pressed); several may be chosen, and while any is the
+// others dim. Past `max` avatars the first max - 1 show and +n lists the rest in a popover with check marks (it stays
+// open while you choose); Clear ends the filter. onChange gets the chosen logins. update() takes a new list of members
+// and drops the chosen ones that left; set() chooses without calling onChange.
+function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
+  const root = el(parent, "div", "orbit-ui-avatar-filter");
+  root.setAttribute("role", "group");
+  if (title) root.setAttribute("aria-label", title);
+  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
+  const sync = () => {
+    root.classList.toggle("is-filtered", chosen.size > 0);
+    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
+    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
+    if (clear) clear.hidden = chosen.size === 0;
+  };
+  const changed = () => { sync(); onChange?.([...chosen]); };
+  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
+  const render = () => {
+    root.replaceChildren(); avatars = new Map();
+    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
+    rest = list.slice(shown.length);
+    for (const login of shown) {
+      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
+      if (!node) continue;
+      node.removeAttribute("title"); node.dataset.login = login;
+      if (label) node.setAttribute("aria-label", label(login));
+      avatars.set(login, node);
+    }
+    more = null;
+    if (rest.length) {
+      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title || t("Members") });
+      more.classList.add("orbit-ui-avatar-filter-more");
+      const anchor = more;
+      anchor.addEventListener("click", () => popover(anchor, panel => {
+        const section = popSection(panel, title || t("Members"));
+        for (const login of rest) {
+          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
+          item.dataset.login = login;
+        }
+      }, { placement: "bottom-end" }));
+    }
+    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
+    sync();
+  };
+  const update = next => {
+    list = [...new Set((next || []).filter(Boolean))];
+    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
+    render();
+  };
+  update(logins);
+  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
+}
+
+// Status and priority marks: inline 14px SVG drawn in currentColor, one tone each (the stylesheet picks it from
+// data-status or data-priority); the check, cross and exclamation are cut out in --orbit-ui-icon-cut.
+const SVG_NS = "http://www.w3.org/2000/svg";
+const RING = ["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }];
+const CUT = { fill: "none", class: "orbit-ui-icon-cut", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" };
+const STATUS_SHAPES = {
+  backlog: [["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-dasharray": "1.6 1.28" }]],
+  todo: [RING],
+  "in-progress": [RING, ["path", { d: "M7 7V3.5a3.5 3.5 0 0 1 0 7z", fill: "currentColor" }]],
+  "in-review": [RING, ["path", { d: "M7 7V3.5a3.5 3.5 0 1 1-3.5 3.5z", fill: "currentColor" }]],
+  done: [["circle", { cx: 7, cy: 7, r: 6.25, fill: "currentColor" }], ["path", { d: "M4.4 7.2 6.2 9l3.4-3.6", ...CUT }]],
+  canceled: [["circle", { cx: 7, cy: 7, r: 6.25, fill: "currentColor" }], ["path", { d: "m5.1 5.1 3.8 3.8m0-3.8-3.8 3.8", ...CUT }]],
+};
+const BARS = [[1.5, 8.5, 3.5], [5.75, 5.5, 6.5], [10, 2.5, 9.5]];
+const PRIORITY_LEVELS = { low: 1, medium: 2, high: 3 };
+function priorityShapes(priority) {
+  if (priority === "urgent") return [["rect", { x: 1, y: 1, width: 12, height: 12, rx: 3, fill: "currentColor" }], ["path", { d: "M7 3.9v3.6", ...CUT, "stroke-width": 1.6 }], ["circle", { cx: 7, cy: 10.1, r: .95, class: "orbit-ui-icon-cut-fill" }]];
+  if (!PRIORITY_LEVELS[priority]) return [3, 7, 11].map(cx => ["circle", { cx, cy: 7, r: 1.15, fill: "currentColor" }]);
+  return BARS.map(([x, y, height], index) => ["rect", { x, y, width: 2.5, height, rx: .75, fill: "currentColor", ...(index >= PRIORITY_LEVELS[priority] ? { class: "is-off" } : {}) }]);
+}
+function drawIcon(parent, className, shapes) {
+  const box = el(parent, "span", className), doc = parent.ownerDocument, svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 14 14"); svg.setAttribute("width", "14"); svg.setAttribute("height", "14"); svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attributes] of shapes) {
+    const shape = doc.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attributes)) shape.setAttribute(name, String(value));
+    svg.appendChild(shape);
+  }
+  box.appendChild(svg);
+  return box;
+}
+function statusIcon(parent, status) {
+  const known = Object.hasOwn(STATUS_SHAPES, status) ? status : "todo";
+  const box = drawIcon(parent, "orbit-ui-status", STATUS_SHAPES[known]);
+  box.dataset.status = known;
+  return box;
+}
+function priorityIcon(parent, priority) {
+  const known = priority === "urgent" || Object.hasOwn(PRIORITY_LEVELS, priority) ? priority : "none";
+  const box = drawIcon(parent, "orbit-ui-priority", priorityShapes(known));
+  box.dataset.priority = known;
+  return box;
+}
+
+function spinner(parent) {
+  const node = el(parent, "span", "orbit-ui-spinner");
+  node.setAttribute("aria-hidden", "true");
+  return node;
+}
+// Icon, one sentence, one action ({ label, icon?, variant?, onClick }).
+function empty(parent, { icon, text = "", action } = {}) {
+  const box = el(parent, "div", "orbit-ui-empty");
+  if (icon) iconBox(box, icon, "orbit-ui-empty-icon");
+  el(box, "p", "orbit-ui-empty-text", text);
+  if (action) button(box, action);
+  return box;
+}
+
+// 刚刚, 5 分钟前, 2 小时前 (today), 昨天 14:20, 11月9日, 2025年11月9日; in English Just now, 5m ago, 2h ago,
+// Yesterday 14:20, Nov 9, Nov 9, 2025. A later time today reads as its clock time. Formatters are made once per language.
+const formats = new Map();
+function format(lang, kind) {
+  const key = `${lang}:${kind}`;
+  if (!formats.has(key)) {
+    formats.set(key, kind === "relative" ? new Intl.RelativeTimeFormat(lang, { numeric: "always", style: "narrow" })
+      : kind === "clock" ? new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        : new Intl.DateTimeFormat(lang, { month: lang === "en" ? "short" : "long", day: "numeric", ...(kind === "year" ? { year: "numeric" } : {}) }));
+  }
+  return formats.get(key);
+}
+function relativeTime(ms, now = Date.now()) {
+  const time = typeof ms === "string" ? Date.parse(ms) : Number(ms);
+  if (!Number.isFinite(time) || time <= 0) return "";
+  const lang = language(), ago = now - time, date = new Date(time), today = new Date(now);
+  if (Math.abs(ago) < 45000) return t("Just now");
+  // Chinese puts a space between the number and the unit, as the rest of the interface does: 5 分钟前.
+  const relative = (value, unit) => { const text = format(lang, "relative").format(-value, unit); return lang === "en" ? text : text.replace(/(\d)(?=[^\d\s.,])/gu, "$1 "); };
+  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  try {
+    if (ago > 0 && ago < 3600000) return relative(Math.max(1, Math.floor(ago / 60000)), "minute");
+    if (sameDay(date, today)) return ago > 0 ? relative(Math.floor(ago / 3600000), "hour") : format(lang, "clock").format(date);
+    if (sameDay(date, new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))) return `${t("Yesterday")} ${format(lang, "clock").format(date)}`;
+    return format(lang, date.getFullYear() === today.getFullYear() ? "day" : "year").format(date);
+  } catch { return date.toLocaleString(); }
+}
+
+module.exports = {
+  el, button, iconButton, segmented, toolbar, search, filterChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
+  avatarStack, statusIcon, priorityIcon, spinner, empty, relativeTime,
+  // Added in 0.1.0-dev.6 by the kit sweep.
+  inlineLink, valueChip, avatarFilter,
+};
+
+},
+"orbit-collab-core/diagnostics.js": (module, exports) => {
+"use strict";
+// Structured diagnostics that agents can read (Orbit Collab 0.1.0). Every suite plugin reports errors, warnings and slow
+// operations as JSON objects, one per line (JSONL), so an agent can find a defect or a slow path across all devices with
+// one filter instead of a member's description.
+//
+// One sink per Obsidian app (`app.orbitDiagnostics`) collects the records of every suite plugin. Each plugin bundles its
+// own copy of this module, so the sink is a plain versioned object that any copy can use. The sink keeps the last records
+// in memory (a ring that `recent()` returns) and hands the records worth keeping to a writer that the store's owner
+// (Orbit Identity) configures; until then they wait in memory. The writer appends them to
+// <store>/log/diagnostics/<YYYY-MM>/<login>--<device>.jsonl: one file per device and month, one writer per file, so Git
+// merges never meet two writers.
+//
+// Record (JSONL, schema v1):
+//   {"v":1,"ts":"2026-11-09T04:00:00.000Z","login":"yhyfhgs","device":"dd0a0f1d","plugin":"orbit-sync",
+//    "build":"0.0.9+2026.11.09-dev.4","level":"perf","event":"sync.cycle","ms":312,"data":{"phase":"merge"}}
+// Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and is among the
+// three slowest records of its event in a flush (SLOWEST), and otherwise counted in the `perf.summary` record of that
+// flush; info stays in memory unless `keep: true`.
+// The files stay bounded (fileWriter): above three quarters of a month file's size limit only errors, warnings and kept
+// info records are written, and the writing device removes its own files of months that ended over three months ago.
+// A perf record never includes time the device slept (sleepGuard).
+// Privacy: callers MUST NOT pass note text, front matter values, tokens or e-mail addresses. Vault paths, counts, timings,
+// error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
+// Before a record is kept, the sink redacts local details that error messages and stacks carry: the vault's absolute path
+// becomes `<vault>` (configure's `base`), the home directory `~`, and anything shaped like an e-mail address `<email>`.
+// Credentials go too, which a Git error message can carry: the user part of a URL (`https://user:token@host/…`,
+// `https://token@host/…`) becomes `<credentials>`, and a GitHub token (`ghp_…`, `gho_…`, `github_pat_…`) `<token>`.
+
+const SINK_VERSION = 1;
+const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
+const DEFAULTS = Object.freeze({
+  slowMs: 250, // a perf record at or above this many milliseconds is kept on its own
+  ringSize: 500, // records kept in memory for recent()
+  flushMs: 30 * 60 * 1000, // regular flush while records wait
+  urgentMs: 60 * 1000, // flush this soon after an error or a warning
+  maxPerFlush: 200, // records written per flush; the rest is counted in one "diagnostics.dropped" record
+  maxPending: 1000, // records waiting for a writer; older ones are dropped first
+});
+const MAX_STRING = 300, MAX_MESSAGE = 500, MAX_STACK = 2000, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30;
+// Per flush and event the slowest perf records are written, the rest only counted. A device's month file takes perf
+// records up to PERF_BYTES and everything else up to FILE_BYTES, so errors and warnings always have room; a device keeps
+// its files of the current month and the KEEP_MONTHS before it. A perf record that spans a sleep of the device (the wall
+// clock ran SLEEP_MS or more ahead of the monotonic one) is dropped.
+const SLOWEST = 3, FILE_BYTES = 4 * 1048576, PERF_BYTES = 3 * 1048576, KEEP_MONTHS = 3, SLEEP_MS = 60 * 1000;
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+
+const now = () => Date.now();
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+// The user part of a URL's authority (everything between `scheme://` and `@`), and GitHub's token shapes (personal,
+// OAuth, user, server and refresh tokens, and fine-grained personal tokens), also when a cut string holds only a part.
+const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi, TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_[A-Za-z0-9_]{4,})/g;
+function homeDirectory() {
+  try { const home = require("os").homedir(); if (typeof home === "string" && home.length > 1) return home; } catch { /* No os module. */ }
+  try { const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof home === "string" && home.length > 1) return home; } catch { /* No process. */ }
+  return "";
+}
+// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then the
+// credentials of URLs (before e-mails, which would take `token@host` and the host with it), tokens and e-mails.
+function redactor(base, home) {
+  const pairs = [];
+  for (const [path, mark] of [[base, "<vault>"], [home, "~"]]) {
+    if (typeof path !== "string" || path.length < 2) continue;
+    const trimmed = path.replace(/[\\/]+$/, "");
+    for (const form of new Set([trimmed, trimmed.replace(/\\/g, "/")])) if (form.length > 1) pairs.push([form, mark]);
+  }
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  return text => {
+    let out = text;
+    for (const [path, mark] of pairs) if (out.includes(path)) out = out.split(path).join(mark);
+    if (out.includes("@")) out = out.replace(URL_USER, "$1<credentials>@");
+    if (out.includes("_")) out = out.replace(TOKEN, "<token>");
+    return out.includes("@") ? out.replace(EMAIL, "<email>") : out;
+  };
+}
+// Applies `scrub` to every string of a cleaned value (clean() output: plain JSON within the size limits).
+function scrubDeep(value, scrub) {
+  if (typeof value === "string") return scrub(value);
+  if (Array.isArray(value)) return value.map(item => scrubDeep(item, scrub));
+  if (value && typeof value === "object") { const out = {}; for (const [key, item] of Object.entries(value)) out[key] = scrubDeep(item, scrub); return out; }
+  return value;
+}
+const iso = time => new Date(time).toISOString();
+const monthOf = time => iso(time).slice(0, 7);
+const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
+
+// A JSON-safe copy of `value` within the size limits above.
+function clean(value, depth = 0) {
+  if (value === null || value === undefined) return value === null ? null : undefined;
+  if (typeof value === "string") return cut(value, MAX_STRING);
+  if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
+  if (typeof value === "boolean") return value;
+  if (value instanceof Error) return errorFields(value);
+  if (depth >= MAX_DEPTH) return Array.isArray(value) ? `[${value.length} items]` : "{…}";
+  if (Array.isArray(value)) {
+    const items = value.slice(0, MAX_ITEMS).map(item => clean(item, depth + 1));
+    if (value.length > MAX_ITEMS) items.push(`… ${value.length - MAX_ITEMS} more`);
+    return items;
+  }
+  if (typeof value === "object") {
+    const result = {};
+    for (const [key, item] of Object.entries(value).slice(0, MAX_KEYS)) {
+      const copy = clean(item, depth + 1);
+      if (copy !== undefined) result[cut(key, 60)] = copy;
+    }
+    return result;
+  }
+  return cut(String(value), MAX_STRING);
+}
+function errorFields(error) {
+  if (!error || typeof error !== "object") return { message: cut(String(error), MAX_MESSAGE) };
+  const fields = { name: cut(String(error.name || "Error"), 60), message: cut(String(error.message || ""), MAX_MESSAGE) };
+  if (error.code !== undefined) fields.code = cut(String(error.code), 60);
+  if (typeof error.stack === "string") fields.stack = cut(error.stack, MAX_STACK);
+  return fields;
+}
+
+// The records worth writing of one flush: every record that is not a perf record, of each event the SLOWEST perf
+// records, and one `perf.summary` that also counts the perf records left out ({n, total, max, slow: how many of them
+// were at or above slowMs}). The order of the kept records stays; applying it twice changes nothing.
+function thin(records) {
+  const byEvent = new Map(), kept = new Set(), summaries = [];
+  for (const record of records) {
+    if (record?.level !== "perf") continue;
+    if (record.event === "perf.summary") { summaries.push(record); continue; }
+    if (!byEvent.has(record.event)) byEvent.set(record.event, []);
+    byEvent.get(record.event).push(record);
+  }
+  let data = null;
+  const count = (event, entry) => {
+    data ||= {};
+    const sum = data[event] || (data[event] = { n: 0, total: 0, max: 0 });
+    sum.n += Number(entry.n) || 0; sum.total += Number(entry.total) || 0; sum.max = Math.max(sum.max, Number(entry.max) || 0);
+    if (entry.slow || sum.slow) sum.slow = (sum.slow || 0) + (Number(entry.slow) || 0);
+  };
+  for (const summary of summaries) for (const [event, entry] of Object.entries(summary.data || {})) count(event, entry || {});
+  for (const [event, list] of byEvent) {
+    const slowest = [...list].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, SLOWEST);
+    for (const record of slowest) kept.add(record);
+    for (const record of list) if (!kept.has(record)) count(event, { n: 1, total: record.ms || 0, max: record.ms || 0, slow: 1 });
+  }
+  const out = records.filter(record => record?.level !== "perf" || kept.has(record));
+  const from = summaries.at(-1) || records.at(-1);
+  if (data) out.push({ v: 1, ts: from.ts, login: from.login, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data });
+  return out;
+}
+
+// Whether a perf record of `ms` milliseconds, ending now, spans a sleep of the device. Between two calls a sleep shows as
+// the wall clock running ahead of the monotonic one (performance.now stands still while macOS or Linux sleeps; where it
+// does not, as on Windows, nothing is detected). A caller that measured with the wall clock (Date.now) across the sleep
+// reports a duration at least as long as the sleep, from before it began: that record says nothing about the code.
+function sleepGuard(wallClock = now, ticks = () => (typeof performance !== "undefined" && performance.now ? performance.now() : NaN)) {
+  let wall = wallClock(), mono = ticks(), sleep = null;
+  return ms => {
+    const nextWall = wallClock(), nextMono = ticks(), gap = (nextWall - wall) - (nextMono - mono);
+    if (gap >= SLEEP_MS) sleep = { until: nextWall, ms: gap };
+    wall = nextWall; mono = nextMono;
+    return Boolean(sleep) && ms >= sleep.ms && nextWall - ms <= sleep.until - sleep.ms;
+  };
+}
+
+// The shared sink of an app, created by the first plugin that asks for it.
+function sinkOf(app) {
+  const holder = app && typeof app === "object" ? app : null;
+  const existing = holder?.orbitDiagnostics;
+  if (existing && existing.version === SINK_VERSION) return existing;
+  const sink = createSink();
+  if (holder && !existing) {
+    try { Object.defineProperty(holder, "orbitDiagnostics", { value: sink, configurable: true, writable: true }); }
+    catch { holder.orbitDiagnostics = sink; }
+  }
+  return sink;
+}
+
+function createSink(options = {}) {
+  const settings = { ...DEFAULTS, ...options };
+  const ring = [], pending = [], summary = new Map(), plugins = new Set();
+  let writer = null, identity = { login: "", device: "" }, timer = null, timerAt = 0, flushing = null, dropped = 0;
+  const home = homeDirectory();
+  let scrub = redactor("", home);
+  let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, dropped: 0 };
+
+  function schedule(delay) {
+    if (!writer || !pending.length && !summary.size) return;
+    const at = now() + delay;
+    if (timer && timerAt <= at) return;
+    if (timer) clearTimeout(timer);
+    timerAt = at;
+    timer = setTimeout(() => { timer = null; timerAt = 0; void sink.flush(); }, delay);
+    timer?.unref?.();
+  }
+  function remember(record) {
+    ring.push(record);
+    if (ring.length > settings.ringSize) ring.splice(0, ring.length - settings.ringSize);
+  }
+  function keep(record) {
+    pending.push(record);
+    if (pending.length > settings.maxPending) { dropped += pending.length - settings.maxPending; pending.splice(0, pending.length - settings.maxPending); }
+  }
+  function count(event, ms) {
+    const entry = summary.get(event) || { n: 0, total: 0, max: 0 };
+    entry.n += 1; entry.total += ms; entry.max = Math.max(entry.max, ms);
+    summary.set(event, entry);
+  }
+
+  const sink = {
+    version: SINK_VERSION,
+    settings,
+    // Adds one record. `record` holds plugin, build, level, event and optionally ms, data and keep.
+    push(record) {
+      const level = LEVELS.includes(record?.level) ? record.level : "info";
+      const time = now();
+      const entry = { v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
+        plugin: cut(String(record?.plugin || "orbit"), 40), build: record?.build ? cut(String(record.build), 64) : undefined,
+        level, event: cut(String(record?.event || "event"), 80) };
+      if (Number.isFinite(record?.ms)) entry.ms = Math.round(record.ms);
+      if (record?.data !== undefined) entry.data = scrubDeep(clean(record.data), scrub);
+      counts[level] += 1;
+      remember(entry);
+      if (level === "error" || level === "warn") { keep(entry); schedule(settings.urgentMs); }
+      else if (level === "perf") {
+        if (entry.ms >= settings.slowMs) { keep(entry); schedule(settings.flushMs); }
+        else count(entry.event, entry.ms || 0);
+      } else if (record?.keep) { keep(entry); schedule(settings.flushMs); }
+      return entry;
+    },
+    // The store's owner tells the sink who this device is and how to append lines for a month:
+    // write(month, text) appends `text` (JSONL lines, each ending in "\n") to that month's file of this device.
+    // `base` (optional) is the vault's absolute path (adapter.getBasePath()), redacted from records as `<vault>`.
+    configure({ login, device, write, base } = {}) {
+      identity = { login: typeof login === "string" ? login : "", device: typeof device === "string" ? device.slice(0, 8) : "" };
+      writer = typeof write === "function" ? write : null;
+      if (typeof base === "string" && base) {
+        scrub = redactor(base, home);
+        // Records kept before the vault was known are redacted again.
+        for (const entry of [...pending, ...ring]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
+      }
+      for (const entry of pending) { entry.login ??= identity.login || undefined; entry.device ??= identity.device || undefined; }
+      schedule(settings.urgentMs);
+    },
+    configured() { return !!writer; },
+    attach(plugin) { plugins.add(String(plugin)); },
+    // The last plugin that detaches flushes what waits; the sink stays for the next one.
+    async detach(plugin) {
+      plugins.delete(String(plugin));
+      if (!plugins.size) { if (timer) clearTimeout(timer); timer = null; timerAt = 0; await sink.flush(); }
+    },
+    // Writes the waiting records (and the perf summary) through the writer. Never throws.
+    async flush() {
+      if (flushing) return flushing;
+      if (!writer || !pending.length && !summary.size && !dropped) return 0;
+      flushing = (async () => {
+        const time = now(), waiting = pending.splice(0);
+        if (summary.size) {
+          const data = {};
+          for (const [event, entry] of summary) data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
+          summary.clear();
+          waiting.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
+            plugin: "orbit", level: "perf", event: "perf.summary", data });
+        }
+        // Of each event only the slowest perf records are written, so slow paths never crowd out errors.
+        const all = thin(waiting), batch = all.slice(0, settings.maxPerFlush);
+        for (const entry of batch) if (entry.event === "perf.summary") entry.data = clean(entry.data);
+        dropped += all.length - batch.length;
+        if (dropped) {
+          batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
+            plugin: "orbit", level: "warn", event: "diagnostics.dropped", data: { count: dropped } });
+          counts.dropped += dropped; dropped = 0;
+        }
+        const byMonth = new Map();
+        for (const entry of batch) {
+          const month = monthOf(Date.parse(entry.ts) || time);
+          byMonth.set(month, `${byMonth.get(month) || ""}${JSON.stringify(entry)}\n`);
+        }
+        let written = 0;
+        for (const [month, text] of byMonth) {
+          // A writer may leave lines out (fileWriter) and then answers with the number it wrote.
+          try { const count = await writer(month, text); written += Number.isInteger(count) ? count : text.split("\n").length - 1; }
+          catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: scrubDeep(errorFields(error), scrub) }); }
+        }
+        counts.written += written;
+        return written;
+      })();
+      try { return await flushing; } finally { flushing = null; }
+    },
+    // The newest records in memory, newest last. filter: { level, plugin, event (prefix), since (ISO) }.
+    recent(limit = 100, filter = {}) {
+      const since = filter.since ? Date.parse(filter.since) : NaN;
+      const rows = ring.filter(entry => (!filter.level || entry.level === filter.level)
+        && (!filter.plugin || entry.plugin === filter.plugin)
+        && (!filter.event || entry.event.startsWith(filter.event))
+        && (!Number.isFinite(since) || Date.parse(entry.ts) >= since));
+      return rows.slice(-Math.max(1, Math.min(Number(limit) || 100, settings.ringSize)));
+    },
+    stats() { return { ...counts, pending: pending.length, summarized: summary.size, plugins: [...plugins], configured: !!writer }; },
+  };
+  return sink;
+}
+
+// A plugin's logger. `build` is the suite build this plugin reports (Identity's `<version>+<BUILD>`, else the manifest version).
+function createLogger(app, { plugin, build } = {}) {
+  const sink = sinkOf(app), name = String(plugin || "orbit"), asleep = sleepGuard();
+  sink.attach(name);
+  // A perf record that spans a sleep of the device is not recorded at all.
+  const push = (level, event, extra = {}) => level === "perf" && asleep(Number(extra.ms) || 0) ? null : sink.push({ plugin: name, build, level, event, ...extra });
+  const logger = {
+    sink,
+    info(event, data, { keep = false } = {}) { return push("info", event, { data, keep }); },
+    warn(event, data) { return push("warn", event, { data }); },
+    error(event, error, data) { return push("error", event, { data: data === undefined ? { error: errorFields(error) } : { ...clean(data), error: errorFields(error) } }); },
+    perf(event, ms, data) { return push("perf", event, { ms, data }); },
+    // Measures from now until end(); returns the elapsed milliseconds.
+    span(event, data) {
+      const start = typeof performance !== "undefined" && performance.now ? performance.now() : now();
+      let ended = false;
+      return {
+        end(extra) {
+          if (ended) return 0;
+          ended = true;
+          const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
+          const ms = stop - start;
+          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra } });
+          return ms;
+        },
+      };
+    },
+    // Runs `work` and records how long it took; an error is recorded and thrown again.
+    async time(event, work, data) {
+      const span = logger.span(event, data);
+      try { return await work(); }
+      catch (error) { logger.error(`${event}.failed`, error, data); throw error; }
+      finally { span.end(); }
+    },
+    async dispose() { await sink.detach(name); },
+  };
+  return logger;
+}
+
+// The path of a device's diagnostics file for a month, relative to the store's log folder: diagnostics/<YYYY-MM>/<login>--<device>.jsonl.
+function diagnosticsFile(month, login, device) {
+  if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
+  const who = String(login || "unknown").toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 39) || "unknown";
+  const id = String(device || "device").replace(/[^A-Za-z0-9-]/g, "").slice(0, 36) || "device";
+  return `diagnostics/${month}/${who}--${id}.jsonl`;
+}
+
+
+// The writer that the store's owner gives the sink (`configure({write})`): it appends a flush's lines to this device's
+// file of a month and keeps the files bounded. `adapter` is the vault's adapter; `folder()` returns the store's
+// diagnostics place now; `check(path)` runs before a path is touched and throws when it must not be (the store is
+// moving, the path leaves the vault); `mkdir(path)` creates the parent folders of a new file. The writer
+// - thins the lines again (thin), for a sink that an earlier build of another plugin created and that is still in use;
+// - writes no perf line once the file has reached PERF_BYTES, and nothing above FILE_BYTES (the write then fails, as
+//   before), so errors and warnings keep their room for the rest of the month;
+// - once per month and session removes this device's own files of months before the KEEP_MONTHS that precede it.
+// It resolves with the number of lines written.
+function fileWriter({ adapter, folder, login, device, check = () => {}, mkdir = async () => {} }) {
+  let pruned = "";
+  const own = month => diagnosticsFile(month, login, device).slice("diagnostics/".length);
+  return async (month, text) => {
+    const root = folder(), path = `${root}/${own(month)}`;
+    await check(path);
+    const exists = await adapter.exists(path), size = exists && typeof adapter.stat === "function" ? Number((await adapter.stat(path))?.size) || 0 : 0;
+    if (size > FILE_BYTES) throw new Error("This month's diagnostics file is full.");
+    const parsed = [];
+    for (const line of String(text).split("\n")) { if (!line) continue; try { parsed.push(JSON.parse(line)); } catch { /* A line that is not JSON is not a record. */ } }
+    const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf"), lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
+    if (lines && exists) await adapter.append(path, lines);
+    else if (lines) { await mkdir(path); await adapter.write(path, lines); }
+    if (pruned !== month && typeof adapter.list === "function" && typeof adapter.remove === "function") {
+      pruned = month;
+      try {
+        const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS, oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
+        for (const sub of (await adapter.list(root)).folders || []) {
+          const name = sub.slice(sub.lastIndexOf("/") + 1), old = `${root}/${name}/${own(month).slice(month.length + 1)}`;
+          if (!MONTH.test(name) || name >= oldest) continue;
+          await check(old);
+          if (await adapter.exists(old)) await adapter.remove(old);
+        }
+      } catch { /* Old files are removed with a later month's first write. */ }
+    }
+    return records.length;
+  };
+}
+
+module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean, thin, sleepGuard, fileWriter, FILE_BYTES, PERF_BYTES, KEEP_MONTHS };
+
+},
+"orbit-collab-core/account-state.js": (module, exports) => {
+"use strict";
+
+// Account state: what one member's devices must agree on (read marks, archived to-dos, snoozes, delivered banners, the
+// start of the activity feed, the last workspace), shared through Git like every collaboration record. Each account,
+// plugin namespace and device writes one file, `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`, so no
+// two devices ever write the same file and Git never conflicts on it. Reading folds the files of one account and
+// namespace key by key: the newest write wins, a tie goes to the greater device ID, and `null` deletes a key (the
+// tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
+// IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
+// collaboration records, not secrets.
+const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+
+const ACCOUNTS_ROOT_OF = () => place("accounts");
+const SCHEMA = 1;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
+const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
+const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
+// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
+// account never reaches MAX_BYTES, where readers would ignore the file.
+const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
+// A write that failed is tried again after these delays (the last one repeats) until one succeeds.
+const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
+
+const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
+const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+// JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
+function validValue(value) {
+  // The common values need no round trip: flags, finite numbers and short strings are JSON as they are.
+  if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && value.length * 6 + 2 <= MAX_VALUE)) return true;
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === "string" && text.length <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
+  } catch { return false; }
+}
+
+// Strict: the file's own login, namespace and device (also in its name), and entries `key: [value, atMs]`.
+function validateFile(value, name = "") {
+  const fail = () => { throw new Error("Invalid account state file."); };
+  if (!isObject(value) || value.schema !== SCHEMA || !LOGIN.test(value.login) || !NAMESPACE.test(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
+  if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
+  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.namespace || match[2] !== value.device) fail(); }
+  const entries = Object.entries(value.entries);
+  if (entries.length > MAX_ENTRIES) fail();
+  for (const [key, entry] of entries) {
+    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) fail();
+  }
+  return value;
+}
+
+// Newest write wins; the same millisecond goes to the greater device ID, so every device folds to the same value.
+function newer(a, b) { return !b || a.at > b.at || (a.at === b.at && a.device > b.device); }
+// Whether two entries of one device's file are the same write.
+function sameEntry(a, b) { return Boolean(a && b) && a.at === b.at && (a.value === b.value || (typeof a.value === "object" && JSON.stringify(a.value) === JSON.stringify(b.value))); }
+// The keys whose entry differs between two readings of one file (either may be missing).
+function changedKeys(before, after) {
+  const keys = new Set();
+  for (const [key, entry] of after || []) if (!sameEntry(entry, before?.get(key))) keys.add(key);
+  for (const key of before?.keys() || []) if (!after?.has(key)) keys.add(key);
+  return keys;
+}
+
+class AccountState {
+  // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
+  // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
+  // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
+  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
+  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:"); they
+  // still expire by age. forever: keys and key prefixes that never expire and that trimming never drops (a mark that must
+  // hold for good, such as "onboarding.v1" or "visit:"), with no need to `touch` them. Every store of one namespace must
+  // name the same ones, on every device, because a reader applies its own retention to the other devices' files; a build
+  // that does not know them ignores such an entry once it is older than its own retention.
+  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
+  // until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], forever = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+    if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
+    if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
+    if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
+    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
+    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
+    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
+    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
+      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.forever = Array.isArray(forever) ? forever.filter(prefix => typeof prefix === "string" && prefix) : [];
+    this.keep = [...(Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : []), ...this.forever];
+    this.lastError = null; this.trimmed = false; this.failures = 0; this.retrying = false; this.foldedAt = 0;
+    // The text and stat of this device's file as this device last wrote it: its own write is not read back (read).
+    this.ownText = null; this.ownStat = null;
+    this.own = new Map();      // key -> { value, at } written by this device
+    this.others = new Map();   // file name -> Map(key -> { value, at, device })
+    this.merged = new Map();   // key -> { value, at, device }
+    this.generations = new Map();
+    this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+    LIVE.add(this);
+  }
+  // The store layout switched: Git deleted the legacy files (so `others` lost them) and wrote the new ones before the
+  // marker, while name() still matched layout 1. Every file of the account is read again from the current folder, and
+  // keys whose merged value changed are reported like remote changes.
+  async reload() {
+    if (this.disposed) return;
+    for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    const before = this.merged;
+    this.others.clear(); this.loading = null;
+    await this.load();
+    if (this.disposed) return;
+    const changed = new Set();
+    for (const key of new Set([...before.keys(), ...this.merged.keys()])) if (JSON.stringify(before.get(key)?.value ?? null) !== JSON.stringify(this.merged.get(key)?.value ?? null)) changed.add(key);
+    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+  }
+  get adapter() { return this.app.vault.adapter; }
+  get folder() { return accountFolder(this.login); }
+  get path() { return accountPath(this.login, this.namespace, this.device); }
+  get fileName() { return `${this.namespace}--${this.device}.json`; }
+  name(path) {
+    const prefix = `${this.folder}/`;
+    if (typeof path !== "string" || !path.startsWith(prefix)) return "";
+    const name = path.slice(prefix.length), match = FILE.exec(name);
+    return match && match[1] === this.namespace ? name : "";
+  }
+  retentionFor(key) {
+    for (const prefix of this.forever) if (key.startsWith(prefix)) return Infinity;
+    for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms;
+    return this.retention;
+  }
+  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
+
+  // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
+  // the folder through vault events. Safe to call again: it returns the same promise.
+  load() {
+    if (!this.loading) this.loading = (async () => {
+      this.watch();
+      if (this.disposed || !await this.adapter.exists(this.folder)) return;
+      const files = ((await this.adapter.list(this.folder)).files || []).filter(path => this.name(path));
+      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
+      this.fold();
+    })().catch(() => { this.loading = null; });
+    return this.loading;
+  }
+  watch() {
+    if (this.refs.length || typeof this.app.vault?.on !== "function") return;
+    const changed = (file, oldPath) => {
+      if (this.disposed) return;
+      if (oldPath && this.name(oldPath)) void this.forget(oldPath);
+      if (file?.path && this.name(file.path)) void this.read(file.path);
+    };
+    for (const event of ["create", "modify", "rename"]) this.refs.push(this.app.vault.on(event, changed));
+    this.refs.push(this.app.vault.on("delete", file => { if (!this.disposed && file?.path && this.name(file.path)) void this.forget(file.path); }));
+  }
+  // An unreadable, oversized or invalid file counts as empty; it never breaks the consumer.
+  async read(path, notify = true) {
+    const name = this.name(path);
+    if (!name || this.disposed) return;
+    const generation = (this.generations.get(name) || 0) + 1;
+    this.generations.set(name, generation);
+    let file = null;
+    try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
+      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Account state file too large.");
+      // This device's own write comes back as a vault event: the file holds what memory holds, so it is not read
+      // (its stat is the written one) or at least not parsed and folded again (its text is the written one).
+      const own = name === this.fileName && this.ownText !== null;
+      if (own && stat && this.ownStat && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime) return;
+      const raw = await this.adapter.read(path);
+      if (own && raw === this.ownText) return;
+      if (raw.length > MAX_BYTES) throw new Error("Account state file too large.");
+      file = validateFile(JSON.parse(raw), name);
+      if (file.login !== this.login) file = null;
+    } catch { file = null; }
+    if (this.disposed || this.generations.get(name) !== generation) return;
+    const entries = new Map();
+    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
+    if (name === this.fileName) {
+      // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
+      const seeded = new Set();
+      for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) { this.own.set(key, { value: entry.value, at: entry.at }); seeded.add(key); }
+      if (notify) this.fold(false, seeded); return;
+    }
+    const before = this.others.get(name);
+    this.others.set(name, entries);
+    if (notify) this.fold(true, changedKeys(before, entries));
+  }
+  async forget(path) {
+    const name = this.name(path);
+    if (!name || name === this.fileName) return;
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    const gone = this.others.get(name);
+    if (this.others.delete(name)) this.fold(true, new Set(gone.keys()));
+  }
+  // Recomputes the merged view; reports the keys whose value changed when other files caused it. With `keys` only those
+  // keys are merged again (a write or one changed file touches few of up to 20,000); once a day, and without `keys`,
+  // everything is, which also lets entries that expired meanwhile go.
+  fold(remote = false, keys = null) {
+    const now = this.clock(), changed = new Set();
+    if (keys && now - this.foldedAt < DAY) {
+      for (const key of keys) {
+        const mine = this.own.get(key);
+        let top = mine && !this.expired(key, mine.at) ? { ...mine, device: this.device } : undefined;
+        for (const entries of this.others.values()) { const entry = entries.get(key); if (entry && !this.expired(key, entry.at) && newer(entry, top)) top = entry; }
+        if (JSON.stringify(this.merged.get(key)?.value ?? null) !== JSON.stringify(top?.value ?? null)) changed.add(key);
+        if (top) this.merged.set(key, top); else this.merged.delete(key);
+      }
+    } else {
+      const next = new Map();
+      const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
+      for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
+      for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
+      for (const key of new Set([...this.merged.keys(), ...next.keys()])) {
+        const a = this.merged.get(key), b = next.get(key);
+        if (JSON.stringify(a?.value ?? null) !== JSON.stringify(b?.value ?? null)) changed.add(key);
+      }
+      this.merged = next; this.foldedAt = now;
+    }
+    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+    return changed;
+  }
+
+  // Merged reads. A deleted key reads as undefined.
+  get(key) { const entry = this.merged.get(key); return entry && entry.value !== null ? entry.value : undefined; }
+  has(key) { return this.get(key) !== undefined; }
+  stamp(key) { return this.merged.get(key)?.at || 0; }
+  // Map(key -> { value, at, device }) of the live keys that start with `prefix`.
+  entries(prefix = "") {
+    const out = new Map();
+    for (const [key, entry] of this.merged) if (entry.value !== null && key.startsWith(prefix)) out.set(key, entry);
+    return out;
+  }
+
+  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
+  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
+  // the merged value is ignored, so the newer one stays.
+  set(key, value, at) { return this.setMany({ [key]: value }, at); }
+  delete(key, at) { return this.setMany({ [key]: null }, at); }
+  // Refreshes the time of a live key so retention keeps it (at most once a day).
+  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
+  setMany(values, at) {
+    if (this.disposed || !isObject(values)) return false;
+    const explicit = at !== undefined && at !== null, now = this.clock();
+    const changed = new Set();
+    for (const [key, value] of Object.entries(values)) {
+      if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
+      if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
+      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
+      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
+      if (explicit && current && current.at > stamp) continue;
+      if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
+        // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
+        if (stamp - current.at < DAY) continue;
+      }
+      this.own.set(key, { value, at: stamp }); changed.add(key);
+    }
+    if (!changed.size) return false;
+    this.fold(false, changed);
+    this.schedule();
+    return true;
+  }
+  schedule() {
+    this.dirty = true;
+    // A new write does not wait for a pending retry: it is written after the usual pause, with what waited.
+    if ((this.timer && !this.retrying) || this.disposed) return;
+    clearTimeout(this.timer); this.retrying = false;
+    this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.debounce);
+  }
+  // Writes this device's file now if anything changed. The text goes to a temporary name first (`*.tmp` stays out of
+  // Git), then replaces the file in one rename, so a reader never sees half a file.
+  // A write that fails is tried again by itself (RETRY_MS), so a mark never waits for the member's next action; the
+  // failure is reported once, not once per attempt.
+  flush() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.retrying = false;
+    this.writing = this.writing.then(async () => {
+      if (!this.dirty) return;
+      this.dirty = false;
+      const now = this.clock();
+      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
+      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
+      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
+      // once per session through onError, and the newest marks always stay.
+      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
+      const byAge = [...this.own].filter(([key]) => !kept(key))
+        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
+      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
+      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
+      }
+      const keys = [...this.own.keys()].sort(), entries = {};
+      for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
+      const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
+      // One entry per line, keys sorted: a change touches only its own lines in Git.
+      const lines = keys.map(key => line([key, this.own.get(key)]));
+      const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
+      if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
+      await this.writeText(text);
+      if (dropped) this.fold();
+      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
+      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
+      this.lastError = null; this.failures = 0;
+    }).catch(error => {
+      this.dirty = true;
+      if (!this.failures || this.lastError?.message !== error?.message) this.report(error);
+      this.lastError = error;
+      if (!this.timer && !this.disposed) { this.retrying = true; this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, RETRY_MS[Math.min(this.failures, RETRY_MS.length - 1)]); }
+      this.failures++;
+    });
+    return this.writing;
+  }
+  report(error, level = "error") {
+    console[level]("Orbit account state", error);
+    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
+  }
+  async writeText(text) {
+    const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
+    assertPhysicalPath(base, path);
+    for (const folder of [ACCOUNTS_ROOT_OF(), this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
+    this.ownText = text; this.ownStat = null;
+    let written = false;
+    if (base) {
+      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
+      try {
+        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
+        await fs.promises.writeFile(temporary, text, "utf8");
+        try { await fs.promises.rename(temporary, target); written = true; }
+        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
+      } catch { written = false; }
+    }
+    if (!written) await adapter.write(path, text);
+    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
+    try { this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(path) || null : null; } catch { this.ownStat = null; }
+  }
+  // Writes what is pending, then stops watching. A consumer calls it on unload and when the actor changes.
+  async dispose() {
+    if (this.disposed) return;
+    try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
+    this.disposed = true; LIVE.delete(this);
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
+    this.refs = []; this.others.clear(); this.merged.clear();
+  }
+}
+
+// This device's ID: Orbit Identity's (it also names the device readiness record), else the same local-storage key.
+function deviceIdOf(app) {
+  try { const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* Identity not ready. */ }
+  try {
+    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
+    return DEVICE.test(stored || "") ? stored : null;
+  } catch { return null; }
+}
+
+// Every live account state of this bundle, so a store layout switch reloads them all (reloadAccountStates).
+const LIVE = new Set();
+function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
+module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
+// Read at access time: the place follows the vault's store layout.
+Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
+
+},
 "orbit-sync/src/config-sync.js": (module, exports) => {
 "use strict";
 
@@ -9586,6 +11127,8 @@ const policy = __orbitUse("orbit-sync/src/config-policy.js");
 const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = __orbitUse("orbit-sync/src/config-apply.js");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { parseProtection, rulesFor, hookScript, HOOK_MARK, FALLBACK } = __orbitUse("orbit-sync/src/protection.js");
+const access = __orbitUse("orbit-collab-core/access.js");
+const { createHash } = require("node:crypto");
 const trust = __orbitUse("orbit-sync/src/trust.js");
 const { NOREPLY } = __orbitUse("orbit-sync/src/login.js");
 const { TAKEOVER } = __orbitUse("orbit-sync/src/takeover.js");
@@ -9593,8 +11136,13 @@ const { KEEP_DAYS, DAY } = __orbitUse("orbit-sync/src/engine-local.js");
 // After a failed read of protection.json the next try waits this long (1, 5, then every 15 minutes).
 const PROTECTION_RETRY_MS = [60000, 300000, 900000];
 const { scrubText } = __orbitUse("orbit-sync/src/engine.js");
-// protectionFile() when Git could not read protection.json (not the same as a missing file).
+// protectionFile() and auditFile() when Git could not read the file (not the same as a missing file).
 const READ_FAILED = Symbol("protection read failed");
+// The rules this member's device read last, with the commit they came from (device-local, in the Git folder): a Git
+// failure at the first read of a session keeps them instead of holding nothing. Only a read that succeeded is kept
+// there (a file absent from the maintainers' commit counts: it is "no rules"); a failed read never is.
+const ACCESS_LAST = "orbit-sync/access-last.json";
+const { memberRootOf } = __orbitUse("orbit-sync/src/access-guard.js");
 
 const STATE_FILE = "config-state.json";
 const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
@@ -9675,6 +11223,8 @@ class ConfigSync {
     this.headTops = null;       // HEAD's top-level names (the spelling Git commands need), refreshed when they change
     this.fileCache = new Map(); // path → { key: mtime and size, value }: configuration files are parsed again only after a change
     this.protectionCache = undefined; // parsed protection.json, null without one; undefined: read it next time
+    this.accessCache = undefined; // { stamp, value, problem }: access.json as this device may believe it; undefined: read it next time
+    this.accessFailed = null;     // { error, path, at } while the last read of access.json failed (access() hands it to the engine)
     this.warned = new Set();
   }
   get log() { return this.plugin.log || null; }
@@ -9807,15 +11357,30 @@ class ConfigSync {
     return result;
   }
   // The text of a shared file this device may use: the working copy on a maintainer's device or without Git, else the
-  // last version a maintainer committed (null when there is none).
+  // last version a maintainer committed. null means there is none: no history, no maintainer's commit, or the file
+  // absent from that commit (a maintainer deleted it). A read that fails for any other reason throws (authorship's
+  // `git log`; a `git show` that a lock, a full disk, a timeout or a killed process ended), so that no caller takes a
+  // passing Git error for a missing file: a missing sync.json shares every setting, a missing protection.json or
+  // access.json holds nothing.
   async trustedText(path) {
-    const exists = await this.adapter.exists(path).catch(() => false);
-    if (!this.git || this.deviceTrusted()) return exists ? this.adapter.read(path) : null;
+    if (!this.git || this.deviceTrusted()) return (await this.adapter.exists(path)) ? this.adapter.read(path) : null;
     const who = await this.authorship(path);
     if (who.untracked) return null;
     if (!who.trusted) this.reportUntrusted(path, who.login, false);
     if (!who.sha) return null;
-    try { return (await this.git.run(["show", `${who.sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); } catch { return null; }
+    return this.textAt(who.sha, path);
+  }
+  // `path` in commit `sha` as text, or null when Git's own answer is that the commit has no such path (ls-tree lists
+  // nothing for it). Every other failure throws. The Git wrapper never returns output that was cut short: a kill, a
+  // timeout or a full buffer rejects.
+  async textAt(sha, path) {
+    try { return (await this.git.run(["show", `${sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); }
+    catch (error) {
+      let listed = null;
+      try { listed = await this.git.text(["ls-tree", "-z", "--name-only", sha, "--", path], { ok: [0] }); } catch { /* The read failed; the first error says why. */ }
+      if (listed === "") return null;
+      throw error;
+    }
   }
   async trustedJson(path) {
     const text = await this.trustedText(path);
@@ -9876,7 +11441,7 @@ class ConfigSync {
     if (policy.stable(this.sync) !== policy.stable(parsed)) this.teamSettingsChanged();
     this.sync = parsed; this.syncError = null;
     // A maintainer-written description names the maintainers that later changes are checked against.
-    if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); this.protectionCache = undefined; }
+    if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); this.protectionCache = undefined; this.accessCache = undefined; this.auditCache = undefined; this.memberRootCache = undefined; }
   }
 
   resolveRole() {
@@ -10000,6 +11565,161 @@ class ConfigSync {
     this.protectionCache = parsed; this.lastProtection = parsed;
     return parsed;
   }
+
+  // ---- Edit rules (access.json; Orbit Collab 0.1.0-dev.6) ----
+
+  // The rules for this device's next commit (engine-access.js holdAccess): { rules, admins, actor, key }, or null when
+  // nothing is held for them: on a maintainer's device (the trust list that decides who changes team files), while
+  // `enforce` is off, and without a usable file. A missing file means no rules; an unreadable or invalid one fails open
+  // with a status problem that names it, never closed: a broken rules file must not stop the team's sync. `actor` is ""
+  // while the device's account is not known (the engine then holds a change only where the rules keep some members out).
+  // After a failed read the answer carries `readError` ({ error, path, at }; with `rules: null` when no rules were read
+  // before): the rules decided by accessFile stay in force, and the engine names the failure (accessError "read").
+  async access() {
+    if (!this.sync && !this.syncError) await this.readSync();
+    this.resolveRole();
+    if (this.role === "maintainer") return null;
+    const state = await this.accessFile();
+    const failed = this.accessFailed ? { readError: { ...this.accessFailed } } : null;
+    if (!state?.enforce) return failed ? { rules: null, ...failed } : null;
+    return { rules: state.rules, admins: this.maintainerList(), actor: this.role === "member" && !this.roleAssumed && this.login ? String(this.login).toLowerCase() : "", key: state.key, ...failed };
+  }
+  // For the audit of pulled commits on a maintainer's device (engine-access.js checkCrossed): null on a member's device
+  // (or one whose role is only assumed), { pending: true } while the role is not known yet or Git could not tell which
+  // version is the maintainers' (the audit waits and keeps its cursor), { enforce: false, admins } while no maintainer
+  // ever committed the file, else { path, admins, enforce, rules, key }: the engine judges each commit by the
+  // maintainers' version among its ancestors (rulesByCommit), and enforce/rules are the current one. Only maintainers'
+  // commits of access.json count (trust.js), as on members' devices: a member's version that a pull just wrote into this
+  // device's working copy never judges.
+  async accessAudit() {
+    if (!this.sync && !this.syncError) await this.readSync();
+    this.resolveRole();
+    if (this.role === "unknown") return { pending: true };
+    if (this.role !== "maintainer" || this.roleAssumed) return null;
+    const path = this.teamPath("access.json");
+    let who;
+    try { who = await this.authorship(path); } catch { return { pending: true }; }
+    if (who.untracked || !who.sha) return { enforce: false, admins: this.maintainerList() };
+    const state = await this.auditFile();
+    if (state === READ_FAILED) return { pending: true };
+    return { path, admins: this.maintainerList(), enforce: Boolean(state?.enforce), rules: state?.rules || null, key: state?.key || "" };
+  }
+  async auditFile() {
+    if (!this.git) return null;
+    if (!this.headTops) await this.refreshHeadTops();
+    const path = this.teamPath("access.json");
+    let who;
+    try { who = await this.authorship(path); } catch { return READ_FAILED; }
+    if (who.untracked || !who.sha) return null;
+    if (this.auditCache?.sha === who.sha) return this.auditCache.value;
+    // Absent from the maintainers' last commit of it (they deleted it): no rules, not a failed read that keeps the audit
+    // waiting.
+    let text;
+    try { text = await this.textAt(who.sha, path); } catch { return READ_FAILED; }
+    const parsed = text == null ? null : access.parseAccess(text, { privateFolder: await this.privateFolder() });
+    const value = !parsed || parsed.errors.some(item => item.path === "") ? null : { enforce: parsed.enforce, rules: parsed.rules, key: createHash("sha1").update(text).digest("hex") };
+    this.auditCache = { sha: who.sha, value };
+    return value;
+  }
+  // The team's member root for the Board's pages (access-guard.js boardPage): Identity's shared `memberRoot` setting as
+  // the maintainers last committed it (plugins/orbit-identity.json, read like every shared settings file), checked as
+  // member-folders.js layoutOf checks it; "" while Git cannot tell (the Board's pages are then judged like any note).
+  async memberRoot() {
+    if (this.memberRootCache !== undefined) return this.memberRootCache;
+    let shared;
+    try { shared = await this.trustedJson(this.teamPath("plugins/orbit-identity.json")); } catch { return ""; }
+    this.memberRootCache = memberRootOf(shared && typeof shared === "object" ? shared : null);
+    return this.memberRootCache;
+  }
+  maintainerList() { return [...(this.sync?.maintainers || this.trustedMaintainers())].map(login => String(login).toLowerCase()); }
+  // access.json as this device may believe it, parsed once per change: { enforce, rules, key } or null. On a member's
+  // device that is the version the last maintainer commit wrote (trustedText reads it from Git with `git show`), never
+  // the working copy: editing the local file grants nothing, and a member's commit of it counts for nothing either. The
+  // parse is kept until a pull changes the file or the maintainers change (afterIntegrate, readSync). A maintainer's
+  // device reads its own working copy (what Identity just wrote there) and parses it again when its time or size changes.
+  // A failed read (any Git failure; trustedText tells it apart from a file absent in the maintainers' commit) says
+  // nothing about the file: the rules read last in this session stay in force (as protection() keeps its last rules),
+  // else the ones kept on this device; nothing is stored, the failure is named (accessFailed, which access() hands to
+  // the engine), and the next commit step reads again. Only without any rules read yet does nothing get held; a missing
+  // or invalid file fails open.
+  async accessFile() {
+    if (!this.headTops) await this.refreshHeadTops();
+    const path = this.teamPath("access.json"), trusted = this.deviceTrusted();
+    let stamp = trusted ? "trusted:" : "member";
+    if (trusted) { try { const stat = await this.adapter.stat(path); stamp += stat ? `${stat.mtime}:${stat.size}` : "none"; } catch { stamp += "none"; } }
+    const cached = this.accessCache;
+    if (cached && cached.stamp === stamp) return cached.value;
+    let text;
+    try { text = await this.trustedText(path); }
+    catch (error) {
+      this.warnOnce("access.unreadable", { path, error: scrubText(messageOf(error), [[this.adapter?.getBasePath?.(), "<vault>"]]).slice(0, 200) });
+      const last = this.lastAccess || await this.lastAccessOnDevice();
+      const problem = last ? t("The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.", { path })
+        : t("The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.", { path });
+      this.problems.set("access", problem);
+      this.accessCache = undefined;
+      this.accessFailed = { error: error?.code === "TIMEOUT" ? "timeout" : String(error?.name || "Error"), path, at: this.accessFailed?.at || Date.now() };
+      this.accessSeen = Boolean(last?.value?.enforce);
+      this.plugin.render?.();
+      return last ? last.value : null;
+    }
+    this.accessFailed = null;
+    let value = null, problem = "";
+    if (text != null) {
+      const parsed = access.parseAccess(text, { privateFolder: await this.privateFolder() });
+      // A file-level error (not JSON, another schema, a bad `enforce` or `rules`, too large, too many rules) leaves no
+      // rules; one invalid rule is only skipped (Identity reports those).
+      if (parsed.errors.some(item => item.path === "")) {
+        problem = t("The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.", { path });
+        this.warnOnce("access.invalid-file", { path, reasons: parsed.errors.map(item => item.reason).slice(0, 5) });
+      } else value = { enforce: parsed.enforce, rules: parsed.rules, key: createHash("sha1").update(text).digest("hex") };
+    }
+    if (problem) this.problems.set("access", problem); else this.problems.delete("access");
+    const changed = !cached || cached.value?.key !== value?.key || (cached.problem || "") !== problem;
+    this.accessCache = { stamp, value, problem };
+    // What a later Git failure keeps, in this session and on this device (a missing or invalid file is kept as "no rules").
+    this.lastAccess = { value };
+    if (!trusted) await this.keepAccessOnDevice(text);
+    this.accessSeen = Boolean(value?.enforce);
+    if (changed) this.plugin.render?.();
+    return value;
+  }
+  // The rules text this member's device read last, with the maintainers' commit it came from, in
+  // .git/orbit-sync/access-last.json (written through the engine's atomic writer, only when it changed).
+  async keepAccessOnDevice(text) {
+    const engine = this.plugin.engine;
+    if (typeof engine?.writeJson !== "function") return;
+    const key = text == null ? "" : createHash("sha1").update(text).digest("hex");
+    if (this.accessKept === key) return;
+    let sha = "";
+    try { sha = (await this.authorship(this.teamPath("access.json")))?.sha || ""; } catch { sha = ""; }
+    try { await engine.writeJson(ACCESS_LAST, { schema: 1, sha, text: text ?? null, at: Date.now() }); this.accessKept = key; } catch { /* Kept at the next read. */ }
+  }
+  // The rules kept on this device by keepAccessOnDevice, parsed: { value, device: true }, or null without any.
+  async lastAccessOnDevice() {
+    const engine = this.plugin.engine;
+    if (typeof engine?.readJson !== "function") return null;
+    let kept = null;
+    try { kept = (await engine.readJson(ACCESS_LAST))?.value || null; } catch { kept = null; }
+    if (!kept || kept.schema !== 1 || !Object.hasOwn(kept, "text")) return null;
+    if (typeof kept.text !== "string") return { value: null, device: true };
+    const parsed = access.parseAccess(kept.text, { privateFolder: await this.privateFolder() });
+    if (parsed.errors.some(item => item.path === "")) return { value: null, device: true };
+    return { value: { enforce: parsed.enforce, rules: parsed.rules, key: createHash("sha1").update(kept.text).digest("hex") }, device: true };
+  }
+  // For the engine's error path (engine.js accessStep): the rules this device read last, in this session or kept on the
+  // device, without any Git process; null on a maintainer's device, while they are not enforced, or without any.
+  async accessFallback() {
+    this.resolveRole();
+    if (this.role === "maintainer") return null;
+    const last = this.lastAccess || await this.lastAccessOnDevice();
+    if (!last?.value?.enforce) return null;
+    return { rules: last.value.rules, admins: this.maintainerList(), actor: this.role === "member" && !this.roleAssumed && this.login ? String(this.login).toLowerCase() : "", key: last.value.key };
+  }
+  // For the status: whether the team enforces the rules as this device last read them (a pull that changes the file is
+  // read at the next commit step), and why not when the file cannot be used.
+  accessStatus() { return { enforce: Boolean(this.accessSeen), problem: this.problems.get("access") || "" }; }
+
   // The managed pre-commit hook (protection.json gitHook, members' devices only): installed, rewritten or removed so that
   // agents committing with Git meet the same rule. An existing hook of someone else and core.hooksPath are respected: the
   // hook is then not installed (a diagnostics warning), never overwritten.
@@ -10152,8 +11872,13 @@ class ConfigSync {
     if (!paths.length) return;
     this.trustCache.clear();
     await this.noteTops(paths);
-    // A pulled protection.json (or sync.json, which names the maintainers) is read again at the next commit.
+    // A pulled protection.json (or sync.json, which names the maintainers) is read again at the next commit, and so is a
+    // pulled access.json: the edit rules are parsed once per change of the file.
     if (paths.some(path => ["protection", "sync"].includes(policy.classify(path, this.configDir)?.file))) this.protectionCache = undefined;
+    if (paths.some(path => ["access", "sync"].includes(policy.classify(path, this.configDir)?.file))) this.accessCache = undefined;
+    // The member root comes from Identity's shared settings (memberRoot); the audit's rules from the maintainers' last
+    // commit of access.json, keyed by that commit.
+    if (paths.some(path => /(?:^|\/)plugins\/orbit-identity\.json$/i.test(path) || policy.classify(path, this.configDir)?.file === "sync")) this.memberRootCache = undefined;
     // The commit that still had a plugin's previous build, should the new one not load (rollbackBuild).
     for (const path of paths) {
       const kind = policy.classify(path, this.configDir);
@@ -10931,6 +12656,1158 @@ async function restoreValues(app, values) { return values ? applyValues(app, val
 module.exports = { takeOver, restoreObsidianGit, restoreValues, fileStore, TAKEOVER };
 
 },
+"orbit-sync/src/access-guard.js": (module, exports) => {
+"use strict";
+
+// Commit-time edit rules, the pure part (Orbit Collab 0.1.0-dev.6). orbit-collab-core/access.js decides whether a member
+// may change a path; this file decides what the engine never judges (files Orbit itself manages), what a note's own
+// policy says in the committed version, and which changes to a note the member may not edit are still published because
+// a writer of the suite wrote them on the member's behalf. No Obsidian imports and no Git: engine-access.js applies these
+// rules to a commit, and the offline tests run them directly.
+//
+// The one rule of this file: a change to a note the member may not edit is published only when every difference between
+// the committed text and the member's text is one of the exempt kinds below, each recognized as the exact bytes a named
+// writer of the suite produces for an action the member may take. A change with an exempt part and any other part is
+// held as a whole. A rule here can be wrong in two ways. Too narrow, it holds a change that could have gone out: the
+// member's text stays on the device, listed in the sync status, and goes out by itself once the rules allow it (or the
+// member discards it), so nothing is lost. Too wide, it publishes a change the rules refuse. Each rule is therefore as
+// narrow as the bytes its writer produces, and everything the device cannot verify (an unknown decision, an unknown
+// member list, an unknown review requester) is held.
+const props = __orbitUse("orbit-collab-core/properties.js");
+const { diffKeys } = __orbitUse("orbit-collab-core/diff.js");
+const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
+const { documentOwner, documentLogins } = __orbitUse("orbit-collab-core/document-metadata.js");
+const { reviewState, waitsFor, bannerLine, withBanner, MOVES, VERDICTS } = __orbitUse("orbit-collab-core/review-state.js");
+// Decisions' own reader of fences, comments and front matter (placement.js layout), so a block is exempt only where
+// Decisions itself would put one.
+const { layout } = __orbitUse("orbit-decisions/src/placement.js");
+
+// ---- Files the rules never judge ----
+
+// The attachment index that TeamHub's `teamhub.py attachments` rebuilds (any spelling of the attachments folder).
+const ATTACHMENT_INDEX = /^attachments\/清单\.json$/i;
+// Why Orbit manages `path` itself ("store" or "index"), or "" for a path the rules judge. The collaboration store holds
+// the journal (votes, comments, tasks, decisions), account and device state, conflict records and every other record;
+// the attachment index is generated. Holding either would stop the suite's own writes. Member Board pages are not here:
+// they are judged by boardPage with the team's member root and the committed page's kind (engine-access.js).
+function managedPath(path) {
+  if (typeof path !== "string" || !path) return "";
+  if (inStore(path)) return "store";
+  if (ATTACHMENT_INDEX.test(path)) return "index";
+  return "";
+}
+// A member's Board page exactly where the suite puts it (member-folders.js folderPaths, personal-tasks.js): a file
+// `任务与待办.md`, `个人看板.md` or `已完成任务 <YYYY> Q<n>.md` directly in a folder "<alias> (@<login>)" directly under the
+// team's member root (Identity's team setting `memberRoot`). → { login, folder, page } or null (`folder` is the folder's
+// name). The name alone never counts: a folder named like a member folder anywhere else is judged like any other folder,
+// and the engine also requires the folder to be the one folderPaths gives that member (memberFolderOk).
+const LOGIN_TAIL = / \(@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)\)$/i;
+function boardPage(path, memberRoot) {
+  if (typeof path !== "string" || typeof memberRoot !== "string" || !memberRoot) return null;
+  const root = memberRoot.replace(/\/+$/, "");
+  if (path.length <= root.length + 1 || path.slice(0, root.length).toLowerCase() !== root.toLowerCase() || path[root.length] !== "/") return null;
+  const rest = path.slice(root.length + 1).split("/");
+  if (rest.length !== 2) return null;
+  const login = LOGIN_TAIL.exec(rest[0])?.[1], page = rest[1];
+  if (!login || !(page === "任务与待办.md" || page === "个人看板.md" || /^已完成任务 \d{4} Q[1-4]\.md$/.test(page))) return null;
+  return { login: login.toLowerCase(), folder: rest[0], page };
+}
+// Whether a Board page's folder is a real member folder: the folder that member-folders.js folderPaths names for a member
+// of the team, "<label> (@<login>)" with the member's own label (compared as member-folders.js compares paths: NFKC,
+// without regard to case). `members`: Identity's roster ([{ id, label }]).
+const folderKey = value => String(value).normalize("NFKC").toLowerCase();
+function memberFolderOk(board, members) {
+  if (!board || !Array.isArray(members)) return false;
+  const member = members.find(item => item && item.id === board.login);
+  return Boolean(member && typeof member.label === "string" && member.label) && folderKey(board.folder) === folderKey(`${member.label} (@${member.id})`);
+}
+// The team's member root as Identity reads it (member-folders.js layoutOf, the same check of a safe folder path): the
+// shared `memberRoot` setting, else 团队/成员与分工. The engine passes the maintainers' committed shared settings, so a
+// member's own setting cannot move the root.
+const DEFAULT_MEMBER_ROOT = "团队/成员与分工";
+function memberRootOf(settings) {
+  const value = settings && typeof settings === "object" ? settings.memberRoot : undefined;
+  const safe = typeof value === "string" && value.length > 0 && value.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(value)
+    && value.split("/").every(part => part && part === part.trim() && part !== "." && part !== ".." && !part.startsWith("."));
+  return safe ? value : DEFAULT_MEMBER_ROOT;
+}
+// The `orbit_kind` that the committed version of a Board page must carry for its edit to count as Board data:
+// personal-tasks for the task list and its period pages, personal-board for the board page (member-folders.js writes
+// both, personal-tasks.js keeps them).
+const boardKind = page => (page === "个人看板.md" ? "personal-board" : "personal-tasks");
+
+// ---- Text ----
+
+const MAX_TEXT = 2 * 1048576, MAX_LINE = 4096;
+const decoder = new TextDecoder("utf-8", { fatal: true });
+// A file's text with LF line breaks and no byte-order mark, or null for a file that is not text (a NUL byte, invalid
+// UTF-8) or larger than 2 MiB: such a change is never exempt. Line endings and the mark are not content, so a change
+// that only converts them is no difference here (Git's own filters treat them the same way on Windows).
+function textOf(value) {
+  if (value === null || value === undefined) return null;
+  const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value), "utf8");
+  if (bytes.length > MAX_TEXT || bytes.includes(0)) return null;
+  let text;
+  try { text = decoder.decode(bytes); } catch { return null; }
+  return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+}
+// properties.parse, only for a front matter block whose lines are all shorter than MAX_LINE: the reader's key pattern
+// takes time quadratic in a long line, and members' pulled notes reach it on a maintainer's device. A longer line makes
+// the block "refused", which compares it as raw text.
+function parsed(text) {
+  const span = props.span(text);
+  if (span && span.lines.some(line => line.length > MAX_LINE)) return { span, entries: [], frontmatter: {}, refused: "long" };
+  return props.parse(text);
+}
+
+// ---- Front matter ----
+
+const LEGACY_PEOPLE = ["orbit_author", "author", "authors"];
+// A note's front matter as canonical values (properties.js: legacy keys folded, values canonical), so formatting, key
+// order and the normalization Orbit's writer applies on every write are never a difference. { has, values: Map(key →
+// JSON text), raw, body, fm }: `body` starts after the closing `---` line and its line break, so a front matter block
+// added to a note without one leaves the body as it was. A block this reader refuses (a repeated key, a comment, a line
+// that is no key, a line too long) is compared as raw text: any difference there is a refused change.
+function frontOf(text) {
+  const span = props.span(text);
+  if (!span) return { has: false, values: new Map(), raw: "", body: text, fm: {}, lines: 0 };
+  const end = span.to + (text[span.to] === "\n" ? 1 : 0), raw = text.slice(0, end), body = text.slice(end), lines = raw.split("\n").length - 1;
+  const read = parsed(text);
+  if (read.refused) return { has: true, refused: true, values: new Map(), raw, body, fm: {}, lines };
+  const fm = props.normalizeValues(props.migrate(read.frontmatter).frontmatter).frontmatter;
+  // `Author: []` and no Author say the same here: the canonical writer drops an empty Author on notes in the Agent
+  // section (properties.migrate), so a review step there must not look like a change of contributors. Not when a legacy
+  // attribution key is present, where the presence of Author decides who owns the note (document-metadata.js).
+  if (Array.isArray(fm.Author) && !fm.Author.length && !LEGACY_PEOPLE.some(key => Object.hasOwn(read.frontmatter, key))) delete fm.Author;
+  const values = new Map(Object.entries(fm).map(([key, value]) => [key, JSON.stringify(value)]));
+  // A value this reader cannot read stays as written: its lines are its value.
+  for (const entry of read.entries) if (!entry.known) values.set(entry.key, `raw:${entry.lines.join("\n")}`);
+  return { has: true, values, raw, body, fm, lines };
+}
+const sameValues = (x, y) => x.size === y.size && [...x].every(([key, value]) => y.get(key) === value);
+// The committed note's own policy ({ owner, permission, editors, assignees }, as Identity's api.access reads it from
+// the metadata cache), or null without readable front matter. The engine passes HEAD's text, never the member's: a
+// member who adds themselves to `orbit_editors` in their own copy grants themselves nothing.
+function notePolicy(text) {
+  const value = textOf(text);
+  if (value === null) return null;
+  const read = parsed(value);
+  if (!read.span || read.refused) return null;
+  const fm = read.frontmatter;
+  return { owner: documentOwner(fm) || "", permission: typeof fm.orbit_permission === "string" && fm.orbit_permission ? fm.orbit_permission : "team",
+    editors: documentLogins(fm.orbit_editors), assignees: documentLogins(fm.orbit_assignees) };
+}
+// The `orbit_kind` of a note's committed front matter, or "".
+function noteKind(text) {
+  const value = textOf(text);
+  if (value === null) return "";
+  const read = parsed(value);
+  return !read.span || read.refused || typeof read.frontmatter.orbit_kind !== "string" ? "" : read.frontmatter.orbit_kind;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const valueOf = text => (text === undefined || text.startsWith("raw:") ? undefined : JSON.parse(text));
+// The one front matter key that a writer of the suite changes alone on a note the member may not edit:
+//   orbit_notify_round   Orbit Notify's 再次发送提及 (orbit-notify/src/plugin.js resendMentions) raises it by exactly one
+//                        through processFrontMatter. Every receiving device checks again that the raiser may re-send the
+//                        page's mentions (orbit-collab-core/activity.js mayResend, on the page before the commit), so
+//                        a raise by anyone else announces nothing.
+// No other key qualifies. Identity's Author and `updated` contribution follows typed edits in an editor, which is
+// read-only on such a note, and is held with the edit anyway; nothing in the suite writes orbit_notify_senders or
+// orbit_notify_rewrites; review keys move only as a whole review step (reviewMove below).
+function keyExempt(key, before, after) {
+  if (key !== "orbit_notify_round") return false;
+  const now = valueOf(after), was = valueOf(before), round = Number.isSafeInteger(was) && was > 0 ? was : 0;
+  return Number.isSafeInteger(now) && now === round + 1;
+}
+
+// ---- A review step, as the review service writes it ----
+
+// Whether `after` is exactly what Orbit's review service (orbit-collab-core/review.js step and ensureDecision) writes
+// into `before` for a move the actor may make. A step patches the front matter through the canonical writer
+// (properties.plan) and puts the banner (review-state.js bannerLine for the new state, the reviewers, the actor) on the
+// first body line (withBanner); the move must be in MOVES for the page's state, a verdict (approved, changes-requested,
+// pending) only by one of the page's reviewers, a reported revision only by an author or, on a page without a member
+// author, by the member who asked for the review (`requester`, review-state.js reviewRequester, which the engine reads
+// from the journal; a string, or a function of the page's review state). Who may move is review-state.js waitsFor for
+// the page's state, and a reviewer may also approve a page waiting for its authors or reopen an approved one (MOVES).
+// A page's review decision changes only as review.js decisionFor changes it: where the page has none, or its decision
+// is deleted or archived (replaceable), to the page's own review decision (pageDecision), by a verdict or by
+// review.request (ensureDecision), the latter by an author or, without one, by the new decision's owner. `path` is the
+// page's vault path. → the state moved to, "request", or "".
+function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
+  if (!actor) return "";
+  const old = parsed(before), next = parsed(after);
+  if (!old.span || old.refused || !next.span || next.refused) return "";
+  const info = reviewState(old.frontmatter);
+  if (!info) return "";
+  const ask = id => { try { return typeof id === "string" && UUID.test(id) ? decisionOf?.(id) || null : null; } catch { return null; } };
+  const newDecision = id => replaceable(info.decisionId, ask) && pageDecision(ask(id), path);
+  const nextDecision = next.frontmatter.orbit_review_decision, target = frontOf(after);
+  const same = text => { const made = frontOf(text); return !made.refused && sameValues(made.values, target.values) && made.body === target.body; };
+  let asked = "";
+  try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch { asked = ""; }
+  const author = info.authors.includes(actor) || (!info.authors.length && Boolean(asked) && asked === actor);
+  for (const to of MOVES[info.state] || []) {
+    if (VERDICTS.includes(to) ? !info.reviewers.includes(actor) : !(author && waitsFor(info, actor, asked))) continue;
+    const patch = { orbit_review: to, ...(to === "revised" || to === "pending" ? { orbit_review_round: info.round + 1 } : {}), status: to === "approved" ? undefined : "review" };
+    if (VERDICTS.includes(to) && nextDecision !== (info.decisionId || undefined)) { if (!newDecision(nextDecision)) continue; patch.orbit_review_decision = nextDecision; }
+    const planned = props.plan(before, { patch });
+    if (planned.refused) continue;
+    if (same(withBanner(planned.text, bannerLine(to, info.reviewers, actor)))) return to;
+  }
+  // review.request: only orbit_review_decision changes, to the page's new review decision.
+  if (nextDecision !== (info.decisionId || undefined) && newDecision(nextDecision) && (info.authors.includes(actor) || (!info.authors.length && ask(nextDecision).owner === actor))) {
+    const planned = props.plan(before, { patch: { orbit_review_decision: nextDecision } });
+    if (!planned.refused && same(planned.text)) return "request";
+  }
+  return "";
+}
+
+// The page's own review decision, as review.js decisionFor creates it: a live decision whose rationale links the page
+// (`审阅 [[<path without .md>|<title>]]`) and whose options are the review's two (review-state.js OPTIONS: approve,
+// revise). `decision`: decisionOf's answer.
+function pageDecision(decision, path) {
+  if (!decision || decision.exists !== true || decision.deleted || decision.archived || typeof path !== "string" || !path) return false;
+  const link = path.replace(/\.md$/i, "");
+  return typeof decision.rationale === "string" && decision.rationale.startsWith(`审阅 [[${link}|`) && Array.isArray(decision.options) && decision.options.join(",") === "approve,revise";
+}
+// Whether the review service may give a page a new decision: it has none, or its decision is unknown to the journal,
+// deleted or archived. A journal that cannot tell (`ask` gives null) keeps the decision.
+function replaceable(id, ask) {
+  if (!id) return true;
+  const decision = ask(id);
+  return Boolean(decision) && (decision.exists !== true || decision.deleted === true || decision.archived === true);
+}
+
+// ---- Body: decision blocks, as Orbit Decisions writes them ----
+
+// A decision block exactly as Orbit Decisions writes it (blocks.js decisionBlock: the fence, `{"id":"<uuid>"}` from
+// JSON.stringify, the closing fence), optionally under the @ line that decision.create puts above it (agent.js
+// mentionLine: "@所有人", or "@alice @bob"). Votes and comments themselves live in the collaboration store and write
+// nothing into the note.
+const FENCE = "```orbit-decision", CLOSE = "```", DECISION_ID = /^\{"id":"([0-9a-f-]{36})"\}$/;
+const MENTION = /^(?:@所有人|@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?: @[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)*)$/;
+// The decision blocks among `lines` ({ id, mention }: the block's ID and its @ line or "") and the count of other lines
+// that are not blank.
+function decisionScan(lines) {
+  const blocks = [];
+  let other = 0;
+  for (let index = 0; index < lines.length;) {
+    const mention = lines[index].length <= 2000 && MENTION.test(lines[index]) && lines[index + 1] === FENCE ? lines[index] : "";
+    const at = mention ? index + 1 : index, id = DECISION_ID.exec(lines[at + 1] || "")?.[1];
+    if (lines[at] === FENCE && id && UUID.test(id) && lines[at + 2] === CLOSE) { blocks.push({ id, mention }); index = at + 3; continue; }
+    if (lines[index].trim()) other++;
+    index++;
+  }
+  return { blocks, other };
+}
+// An @ line names only "@所有人" or members of the team (`members`, the logins Identity lists): any other word on it would
+// be text the member may not write into the note.
+const mentionOk = (mention, members) => !mention || mention === "@所有人" || (members instanceof Set && members.size > 0 && mention.split(" ").every(word => members.has(word.slice(1))));
+// A stretch of lines put in (`added`) or taken out (`removed`) that holds nothing but decision blocks, at a line that
+// is not inside front matter, a code fence or a comment of the committed text (`blocked`, `at` the index of the line
+// before the stretch, -1 at the top). `decisionOf(id)` answers from the journal: { exists, deleted, owner, deletedBy },
+// or null while the device cannot tell (the journal is not ready, or the record is still packed). Put in: every block
+// names a live decision and its @ line names real members. Taken out: Decisions takes a block out only in the vote's
+// Undo (plugin.js undoStart → blocks.js removePlacement), which deletes the vote first and is offered to the member who
+// started it; so every block's decision is the actor's own, or was deleted by the actor. Anything else is held.
+function decisionStretch(lines, { added, blocked, at, actor, members, decisionOf }) {
+  const scan = decisionScan(lines);
+  if (!scan.blocks.length || scan.other || (at >= 0 && blocked[at])) return false;
+  return scan.blocks.every(block => {
+    let decision = null;
+    try { decision = decisionOf?.(block.id) || null; } catch { decision = null; }
+    if (!decision || decision.exists !== true) return false;
+    if (added) return !decision.deleted && mentionOk(block.mention, members);
+    return Boolean(actor) && (decision.owner === actor || (decision.deleted === true && decision.deletedBy === actor));
+  });
+}
+
+// ---- Links that follow a rename ----
+
+// One link of a line: a wiki link or embed ([[target#sub|text]], ![[…]]), a Markdown link or image ([text](target
+// "title"), ![alt](<target>); one level of parentheses inside the target) or a Canvas node's "file" value.
+const LINK = /(!?)\[\[([^[\]\n]+)\]\]|(!?)\[([^[\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))*)\)|"file"\s*:\s*"((?:[^"\\\n]|\\.)*)"/g;
+function splitTarget(target) {
+  const hash = target.indexOf("#");
+  return hash < 0 ? { dest: target, sub: "" } : { dest: target.slice(0, hash), sub: target.slice(hash) };
+}
+function linkOf(match) {
+  if (match[2] !== undefined) {
+    // A table cell escapes the pipe: [[target\|text]].
+    const inner = match[2], pipe = inner.search(/\\?\|/);
+    const target = pipe < 0 ? inner : inner.slice(0, pipe), text = pipe < 0 ? null : inner.slice(pipe).replace(/^\\?\|/, "");
+    return { kind: `wiki${match[1]}`, ...splitTarget(target), text, title: "", pipe: pipe < 0 ? "" : inner.slice(pipe, pipe + (inner[pipe] === "\\" ? 2 : 1)) };
+  }
+  if (match[5] !== undefined) {
+    const inside = match[5].trim();
+    let target, title = "";
+    if (inside.startsWith("<")) { const end = inside.indexOf(">"); target = end < 0 ? inside : inside.slice(1, end); title = end < 0 ? "" : inside.slice(end + 1).trim(); }
+    else { const space = inside.search(/\s/); target = space < 0 ? inside : inside.slice(0, space); title = space < 0 ? "" : inside.slice(space).trim(); }
+    // %20 and the like; an encoded `#` stays encoded, so it never reads as a heading.
+    let decoded = target;
+    try { decoded = decodeURI(target); } catch { decoded = target; }
+    return { kind: `md${match[3]}`, ...splitTarget(decoded), text: match[4], title, pipe: "" };
+  }
+  let dest = match[6];
+  try { dest = JSON.parse(`"${match[6]}"`); } catch { dest = match[6]; }
+  return { kind: "canvas", dest, sub: "", text: null, title: "", pipe: "" };
+}
+function tokens(line) {
+  const parts = [], links = [];
+  let at = 0;
+  for (const match of line.matchAll(LINK)) { parts.push(line.slice(at, match.index)); at = match.index + match[0].length; links.push(linkOf(match)); }
+  parts.push(line.slice(at));
+  return { parts, links };
+}
+const nameOf = path => String(path).split("/").pop();
+const stemOf = path => nameOf(path).replace(/\.md$/i, "");
+// Whether a link destination names `file` (a vault path): its last segments, with or without `.md`, compared without
+// regard to case as Obsidian resolves links; leading ./ and ../ are dropped, since a relative link names the file by its
+// trailing segments too.
+function namesFile(dest, file) {
+  let value = String(dest || "").replace(/\\/g, "/").trim();
+  while (/^\.{1,2}\//.test(value)) value = value.replace(/^\.{1,2}\//, "");
+  value = value.replace(/^\/+/, "").toLowerCase();
+  if (!value) return false;
+  const full = String(file).toLowerCase(), bare = full.replace(/\.md$/, "");
+  return [full, bare].some(candidate => candidate === value || candidate.endsWith(`/${value}`));
+}
+// A lookup over renames [{ from, to }] (vault paths of files, each one the member may make at both ends):
+// follows(oldDest, newDest) → the rename that changed one destination into the other, or null. A rename counts only when
+// its old name is a file of the committed tree (`tracked`, HEAD's paths) and the old destination resolved to that file
+// and to no other: every tracked file the destination can name (a bare stem names every file of that name) is that one.
+// So renaming a note of one's own never retargets a link that pointed to someone else's note of the same name.
+function renameIndex(pairs = [], { tracked = null } = {}) {
+  const byName = new Map();
+  for (const pair of pairs) {
+    if (!pair || typeof pair.from !== "string" || typeof pair.to !== "string" || pair.from === pair.to || !tracked?.has?.(pair.from)) continue;
+    const key = stemOf(pair.from).toLowerCase();
+    if (!byName.has(key)) byName.set(key, []);
+    byName.get(key).push(pair);
+  }
+  let byStem = null;
+  const named = dest => {
+    if (!byStem) { byStem = new Map(); for (const file of tracked) { const key = stemOf(file).toLowerCase(); if (!byStem.has(key)) byStem.set(key, []); byStem.get(key).push(file); } }
+    return (byStem.get(stemOf(dest).toLowerCase()) || []).filter(file => namesFile(dest, file));
+  };
+  return (oldDest, newDest) => {
+    for (const pair of byName.get(stemOf(oldDest).toLowerCase()) || []) {
+      if (!namesFile(oldDest, pair.from) || !namesFile(newDest, pair.to)) continue;
+      const resolved = named(oldDest);
+      if (resolved.length === 1 && resolved[0] === pair.from) return pair;
+    }
+    return null;
+  };
+}
+// Whether two versions of one line differ only in link destinations that follow a rename (renameIndex): every text
+// around the links is the same, each link keeps its kind, heading or block reference, title, pipe and display text, and
+// each changed destination names the rename's old file before and its new file after.
+function linkOnly(before, after, follows) {
+  if (before === after || typeof follows !== "function") return false;
+  const x = tokens(before), y = tokens(after);
+  if (!x.links.length || x.links.length !== y.links.length || x.parts.some((part, index) => part !== y.parts[index])) return false;
+  let changed = false;
+  for (let index = 0; index < x.links.length; index++) {
+    const a = x.links[index], b = y.links[index];
+    if (a.kind !== b.kind || a.sub !== b.sub || a.title !== b.title || a.pipe !== b.pipe || a.text !== b.text) return false;
+    if (a.dest === b.dest) continue;
+    if (!follows(a.dest, b.dest)) return false;
+    changed = true;
+  }
+  return changed;
+}
+
+// ---- The whole change ----
+
+// Judges a change to a note the member may not edit. `before`: the committed version (HEAD); `after`: the member's
+// file; `actor`: the member's login ("" while the device's account is not known: then nothing that names the actor is
+// exempt); `follows`: renameIndex over the renames the member may make; `members`: a Set of the team's logins;
+// `decisionOf(id)`: { exists, deleted, archived, owner, deletedBy, rationale, options } from the journal, or null when
+// the device cannot know; `requester`: who asked for this page's review; `path`: the note's vault path. Returns { exempt, mixed, kinds }: `exempt` when every difference is exempt, `mixed` when some were
+// and something else was not (the change is held as a whole), `kinds` the exempt kinds found (links, review, properties,
+// decision).
+function judgeChange({ before, after, actor = "", follows = null, members = null, decisionOf = null, requester = "", path = "" }) {
+  const a = textOf(before), b = textOf(after), kinds = new Set();
+  if (a === null || b === null) return { exempt: false, mixed: false, kinds: [] };
+  if (a === b) return { exempt: true, mixed: false, kinds: [] };
+  let refused = false;
+  // 1. Lines that differ only in links following a rename go back to their committed form, wherever they are (front
+  // matter link properties too). Lines are paired one for one inside each changed stretch of equal length.
+  const was = a.split("\n"), now = b.split("\n"), relinked = [...now];
+  for (const hunk of diffKeys(was, now)) {
+    if (hunk.a1 - hunk.a0 !== hunk.b1 - hunk.b0) continue;
+    for (let index = 0; index < hunk.a1 - hunk.a0; index++) {
+      if (linkOnly(was[hunk.a0 + index], now[hunk.b0 + index], follows)) { relinked[hunk.b0 + index] = was[hunk.a0 + index]; kinds.add("links"); }
+    }
+  }
+  const c = relinked.join("\n");
+  if (c === a) return { exempt: true, mixed: false, kinds: [...kinds] };
+  // Never a way to grant oneself the right: a change after which the note's own policy names the member as its owner or
+  // an editor, when the committed version did not, is refused whatever else it is.
+  const grants = doc => Boolean(doc && actor) && (doc.owner === actor || doc.editors.includes(actor));
+  if (grants(notePolicy(c)) && !grants(notePolicy(a))) return { exempt: false, mixed: kinds.size > 0, kinds: [...kinds] };
+  // 2. A whole review step (or a request for review) accounts for every remaining difference, or for none.
+  if (reviewMove(a, c, { actor, requester, decisionOf, path })) return { exempt: true, mixed: false, kinds: [...kinds, "review"] };
+  // 3. Front matter, key by key in canonical form.
+  const old = frontOf(a), next = frontOf(c);
+  if (old.refused || next.refused) { if (old.raw !== next.raw) refused = true; }
+  else {
+    for (const key of new Set([...old.values.keys(), ...next.values.keys()])) {
+      const x = old.values.get(key), y = next.values.get(key);
+      if (x === y) continue;
+      if (keyExempt(key, x, y)) kinds.add("properties"); else refused = true;
+    }
+  }
+  // 4. The body, stretch by stretch: decision blocks put in, or taken out again by their owner.
+  if (old.body !== next.body) {
+    const x = old.body.split("\n"), y = next.body.split("\n");
+    const blocked = layout(a.split("\n")).blocked, offset = old.has ? old.lines : 0;
+    for (const hunk of diffKeys(x, y)) {
+      const gone = x.slice(hunk.a0, hunk.a1), added = y.slice(hunk.b0, hunk.b1), at = offset + hunk.a0 - 1;
+      const context = { blocked, at, actor, members, decisionOf };
+      if (!gone.length && decisionStretch(added, { ...context, added: true })) { kinds.add("decision"); continue; }
+      if (!added.length && decisionStretch(gone, { ...context, added: false })) { kinds.add("decision"); continue; }
+      // Held; a decision block inside the stretch still counts as the exempt part of a mixed change.
+      if (decisionScan(added).blocks.length || decisionScan(gone).blocks.length) kinds.add("decision");
+      refused = true;
+    }
+  }
+  return { exempt: !refused, mixed: refused && kinds.size > 0, kinds: [...kinds] };
+}
+
+module.exports = { managedPath, boardPage, boardKind, memberFolderOk, memberRootOf, DEFAULT_MEMBER_ROOT, noteKind, textOf, frontOf, notePolicy, judgeChange, reviewMove, linkOnly, renameIndex, namesFile, decisionScan, keyExempt };
+
+},
+"orbit-decisions/src/placement.js": (module, exports) => {
+"use strict";
+// Where an agent's vote goes in a page (decision.create with insert): after line N (1-based; 0 is the top of the body,
+// after the front matter), after the paragraph or list that holds the one line matching `after`, at the end of the one
+// section whose heading matches `heading`, or at the end of the page. A mention line, when given, sits directly above
+// the block, and blank lines keep it apart from the text around it. Matches inside front matter, code fences (also
+// indented ones, as in a list item, quoted ones and ~~~ fences), HTML comments and Obsidian %% comments never count; no match or several matches are
+// refused. blockedAt applies the same rule to a cursor (the slash menu, Turn into a vote and the commands). Pure: text
+// in, text and the fence's line out.
+
+const { fenceOpener, fenceCloses, fenceLeft } = __orbitUse("orbit-decisions/src/fences.js");
+
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+// Front matter opens on the first line, also after a byte order mark.
+const opensFrontMatter = lines => lines.length > 0 && lines[0].replace(/^\uFEFF/, "") === "---";
+// Obsidian comments: an odd number of %% on a line opens or closes a comment block (an even number stays inline).
+const marks = line => (line.match(/%%/g) || []).length;
+
+function refuse(code, message) { return Object.assign(new Error(message), { code }); }
+
+// For each line, whether a block placed after it would land inside front matter, a code fence (fences.js) or a comment
+// (HTML or Obsidian %%); and the index of the first body line.
+function layout(lines) {
+  const blocked = lines.map(() => false);
+  let index = 0, body = 0;
+  if (opensFrontMatter(lines)) {
+    const end = lines.indexOf("---", 1);
+    if (end > 0) { for (; index < end; index++) blocked[index] = true; index = body = end + 1; }
+  }
+  let fence = null, comment = false, hidden = false;
+  for (; index < lines.length; index++) {
+    const line = lines[index];
+    // A fence inside a quote or callout ends with it.
+    if (fence && fenceLeft(fence, line)) fence = null;
+    const opener = fence ? null : fenceOpener(line);
+    if (fence) {
+      const closes = fenceCloses(fence, line);
+      blocked[index] = !closes;
+      if (closes) fence = null;
+    } else if (comment) {
+      if (line.includes("-->")) comment = false; else blocked[index] = true;
+    } else if (hidden) {
+      if (marks(line) % 2) hidden = false; else blocked[index] = true;
+    } else if (opener) { fence = opener; blocked[index] = true; }
+    else if (line.lastIndexOf("<!--") > line.lastIndexOf("-->")) { comment = true; blocked[index] = true; }
+    else if (marks(line) % 2) { hidden = true; blocked[index] = true; }
+  }
+  return { blocked, body };
+}
+
+// Whether a block put in at the end of `before` (the note's text up to the cursor's line, that line included) would land
+// inside front matter (also one still open), a code fence or a comment.
+function blockedAt(before) {
+  const lines = String(before ?? "").split(/\r?\n/);
+  if (opensFrontMatter(lines) && lines.indexOf("---", 1) < 0) return true;
+  return layout(lines).blocked[lines.length - 1] === true;
+}
+
+const headingOf = line => { const match = HEADING.exec(line); return match ? { level: match[1].length, text: match[2].trim() } : null; };
+
+// One line among the candidates: an exact (trimmed) match wins over a partial one; none or several are refused.
+function unique(indices, exact, partial, what) {
+  const exactly = indices.filter(exact), loosely = exactly.length ? exactly : indices.filter(partial);
+  if (!loosely.length) throw refuse("not-found", `No ${what} matches in this page.`);
+  if (loosely.length > 1) throw refuse("ambiguous", `${loosely.length} ${what}s match (lines ${loosely.slice(0, 5).map(index => index + 1).join(", ")}). Use a longer text or a line number.`);
+  return loosely[0];
+}
+
+// The index after which the block goes; -1 places it before the first line.
+function anchorIndex(lines, insert, { blocked, body }) {
+  const free = lines.map((_, index) => index).filter(index => index >= body && !blocked[index]), open = new Set(free);
+  const lastText = () => { let end = lines.length - 1; while (end >= body && !lines[end].trim()) end--; return Math.max(end, body - 1); };
+  const modes = ["line", "after", "heading"].filter(key => insert[key] !== undefined);
+  if (modes.length > 1) throw refuse("invalid", "Give at most one of insert.line, insert.after and insert.heading.");
+  if (!modes.length) return lastText();
+  if (modes[0] === "line") {
+    const line = insert.line;
+    if (!Number.isSafeInteger(line) || line < 0 || line > lines.length) throw refuse("invalid", `insert.line must be a whole number from 0 to ${lines.length}.`);
+    if (line === 0) return body - 1;
+    if (line - 1 < body - 1) throw refuse("invalid", "insert.line points into the front matter.");
+    if (blocked[line - 1]) throw refuse("invalid", "insert.line points into a code block or a comment.");
+    return line - 1;
+  }
+  if (modes[0] === "after") {
+    const needle = typeof insert.after === "string" ? insert.after.trim() : "";
+    if (!needle) throw refuse("invalid", "insert.after needs the text of a line.");
+    const index = unique(free, i => lines[i].trim() === needle, i => lines[i].includes(needle), "line");
+    if (headingOf(lines[index])) return index;
+    // The end of the paragraph or list that holds the line, so the block never splits it.
+    let end = index;
+    while (end + 1 < lines.length && lines[end + 1].trim() && !headingOf(lines[end + 1]) && !fenceOpener(lines[end + 1]) && !blocked[end + 1]) end++;
+    return end;
+  }
+  const needle = typeof insert.heading === "string" ? insert.heading.trim().replace(/^#{1,6}[ \t]+/, "") : "";
+  if (!needle) throw refuse("invalid", "insert.heading needs the text of a heading.");
+  const headings = free.filter(index => headingOf(lines[index]));
+  const index = unique(headings, i => headingOf(lines[i]).text === needle, i => headingOf(lines[i]).text.toLocaleLowerCase().includes(needle.toLocaleLowerCase()), "heading");
+  // The section ends before the next heading of the same or a higher level; trailing blank lines stay after the block.
+  const level = headingOf(lines[index]).level;
+  let next = index + 1;
+  while (next < lines.length && !(open.has(next) && headingOf(lines[next]) && headingOf(lines[next]).level <= level)) next++;
+  let end = next - 1;
+  while (end > index && !lines[end].trim()) end--;
+  return end;
+}
+
+// raw: the page text; insert: {line?|after?|heading?}; block: the fenced reference; mention: "" or a line of mentions.
+// Returns { text, line } with the 1-based line of the fence opener.
+function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
+  const source = String(raw ?? ""), eol = source.includes("\r\n") ? "\r\n" : "\n", trailing = /\r?\n$/.test(source);
+  const lines = source ? source.split(/\r?\n/) : [];
+  if (trailing) lines.pop();
+  const index = anchorIndex(lines, insert || {}, layout(lines));
+  const insertion = [...(mention ? [mention] : []), ...String(block).split("\n")];
+  const before = index >= 0 && lines[index].trim() ? [""] : [], after = index + 1 < lines.length && lines[index + 1].trim() ? [""] : [];
+  const next = [...lines.slice(0, index + 1), ...before, ...insertion, ...after, ...lines.slice(index + 1)];
+  return { text: next.join(eol) + (trailing || !source ? eol : ""), line: index + 1 + before.length + (mention ? 1 : 0) + 1 };
+}
+
+module.exports = { placeBlock, layout, blockedAt };
+
+},
+"orbit-decisions/src/fences.js": (module, exports) => {
+"use strict";
+// Fenced code blocks as Obsidian renders them, one parser for every place that looks for decision blocks (homes.js, the
+// note finder locate, references pasted into Browse decisions) or keeps a new block out of code (placement.js): ``` or
+// ~~~ fences of three or more, at the top level, indented (in a list item) or behind > markers (quotes and callouts).
+// A fence closes with the same character, at least as long, at the same quote depth; a line of a shallower quote depth
+// ends the quote, and with it the fence. Pure: text in, blocks out.
+
+const QUOTE = /^(?:[ \t]{0,3}>[ \t]?)*/;
+const MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+
+// A line without its quote markers: { depth, rest }.
+function unquote(line) {
+  const prefix = QUOTE.exec(line)[0];
+  return { depth: (prefix.match(/>/g) || []).length, rest: line.slice(prefix.length) };
+}
+
+// The fence a line opens, or null: { depth, indent, marker, info }. A backtick fence's info string has no backticks.
+function fenceOpener(line) {
+  const { depth, rest } = unquote(line), match = MARKER.exec(rest);
+  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
+  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
+}
+
+// Whether `line` closes the fence `open`.
+function fenceCloses(open, line) {
+  const { depth, rest } = unquote(line), match = MARKER.exec(rest);
+  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
+}
+
+// Whether `line` lies outside the quote that holds the fence `open` (so the fence ended before it).
+const fenceLeft = (open, line) => unquote(line).depth < open.depth;
+
+// Every fenced block of a text: { line, end, info, body } with the 0-based lines of its opener and closer (end is the last
+// line of its quote or of the text when it never closes) and its content without quote markers and the opener's indent.
+function fencedBlocks(text) {
+  const lines = String(text ?? "").replace(/^﻿/, "").split(/\r?\n/), blocks = [];
+  for (let index = 0; index < lines.length; index++) {
+    const open = fenceOpener(lines[index]);
+    if (!open) continue;
+    const body = [];
+    let end = index + 1;
+    for (; end < lines.length; end++) {
+      if (fenceLeft(open, lines[end])) { end--; break; }
+      if (fenceCloses(open, lines[end])) break;
+      const rest = unquote(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
+      body.push(rest.slice(Math.min(indent, open.indent)));
+    }
+    end = Math.min(end, lines.length - 1);
+    blocks.push({ line: index, end, info: open.info, body: body.join("\n") });
+    index = end;
+  }
+  return blocks;
+}
+
+// Whether a fence's info string names a decision block (its first word, as Obsidian picks the code block processor).
+const isDecisionFence = info => String(info || "").split(/\s+/)[0] === "orbit-decision";
+
+// The `orbit-decision` blocks of a text with the decision ID each names: [{ line, id }] (0-based fence line). A block
+// whose content is not a decision reference is left out.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function decisionBlocks(text) {
+  const found = [];
+  for (const block of fencedBlocks(text)) {
+    if (!isDecisionFence(block.info)) continue;
+    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch { /* Not a reference. */ }
+  }
+  return found;
+}
+
+module.exports = { fenceOpener, fenceCloses, fenceLeft, fencedBlocks, decisionBlocks, isDecisionFence };
+
+},
+"orbit-collab-core/diff.js": (module, exports) => {
+"use strict";
+
+// Myers O(ND) diff, shared by the activity classifier (activity.js), Notify's edit excerpts and document changes
+// (changes.js). Inputs are arrays of keys (normalized lines, words); the result is hunks of half-open ranges
+// { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1). Past MAX_EDITS edits, the region between the common prefix and
+// suffix becomes one hunk, so a huge rewrite never costs more than a bounded amount of work.
+const MAX_EDITS = 1000;
+
+function diffKeys(a, b, maxEdits = MAX_EDITS) {
+  const ids = new Map(), intern = key => { let id = ids.get(key); if (id === undefined) { id = ids.size; ids.set(key, id); } return id; };
+  const A = Int32Array.from(a, intern), B = Int32Array.from(b, intern);
+  let start = 0, endA = A.length, endB = B.length;
+  while (start < endA && start < endB && A[start] === B[start]) start++;
+  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
+  const n = endA - start, m = endB - start, whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n && !m) return [];
+  if (!n || !m) return whole;
+  const max = Math.min(n + m, maxEdits), offset = max + 1, v = new Int32Array(2 * max + 3), trace = [];
+  for (let d = 0; d <= max; d++) {
+    trace.push(v.slice(offset - d - 1, offset + d + 2));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1, y = x - k;
+      while (x < n && y < m && A[start + x] === B[start + y]) { x++; y++; }
+      v[offset + k] = x;
+      if (x >= n && y >= m) return hunks(trace, d, n, m, start);
+    }
+  }
+  return whole;
+}
+function hunks(trace, edits, n, m, start) {
+  const matches = []; let x = n, y = m;
+  for (let d = edits; d > 0; d--) {
+    const window = trace[d], at = k => window[k + d + 1], k = x - y;
+    const previous = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1, px = at(previous), py = px - previous;
+    const sx = previous === k - 1 ? px + 1 : px, sy = sx - k;
+    while (x > sx && y > sy) { x--; y--; matches.push([x, y]); }
+    x = px; y = py;
+  }
+  while (x > 0 && y > 0) { x--; y--; matches.push([x, y]); }
+  const result = []; let pa = 0, pb = 0;
+  for (const [i, j] of matches.reverse()) {
+    if (i > pa || j > pb) result.push({ a0: start + pa, a1: start + i, b0: start + pb, b1: start + j });
+    pa = i + 1; pb = j + 1;
+  }
+  if (pa < n || pb < m) result.push({ a0: start + pa, a1: start + n, b0: start + pb, b1: start + m });
+  return result;
+}
+
+// Words for word-level highlights: runs of letters or digits, single CJK characters (Chinese has no spaces), runs of
+// white space and single other characters. Joined again they give the text back exactly.
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
+function words(text) { return String(text ?? "").match(WORD) || []; }
+// The changed character ranges of two lines (or blocks): { removed: [[from, to]] in a, added: [[from, to]] in b }.
+// White space never counts as a change on its own.
+function wordRanges(a, b, maxEdits = 400) {
+  const left = words(a), right = words(b), removed = [], added = [];
+  const offsets = list => { const starts = [0]; for (const word of list) starts.push(starts.at(-1) + word.length); return starts; };
+  const sa = offsets(left), sb = offsets(right);
+  const push = (list, starts, tokens, from, to) => {
+    while (from < to && !tokens[from].trim()) from++;
+    while (to > from && !tokens[to - 1].trim()) to--;
+    if (to > from) list.push([starts[from], starts[to]]);
+  };
+  for (const h of diffKeys(left, right, maxEdits)) { push(removed, sa, left, h.a0, h.a1); push(added, sb, right, h.b0, h.b1); }
+  return { removed, added };
+}
+// A line diff for display: hunks over the raw lines with their word ranges where a hunk replaced lines one for one or
+// a few for a few. Lines compare with trailing white space and CR removed.
+function lineDiff(before, after) {
+  const a = String(before ?? "").replace(/\r\n?/g, "\n").split("\n"), b = String(after ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const key = line => line.replace(/\s+$/, "");
+  const list = diffKeys(a.map(key), b.map(key));
+  for (const h of list) {
+    const gone = h.a1 - h.a0, fresh = h.b1 - h.b0;
+    h.words = null;
+    // Pair the replaced lines in order; a long block keeps whole-line highlights (cheap, and clearer).
+    if (gone && fresh && gone <= 40 && fresh <= 40) {
+      h.words = [];
+      for (let i = 0; i < Math.min(gone, fresh); i++) h.words.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(a[h.a0 + i], b[h.b0 + i]) });
+    }
+  }
+  return { a, b, hunks: list };
+}
+
+module.exports = { diffKeys, words, wordRanges, lineDiff, MAX_EDITS };
+
+},
+"orbit-collab-core/properties.js": (module, exports) => {
+"use strict";
+// Document properties (front matter): one model for the whole suite, the same one that TeamHub's Guides/14-metadata.md
+// describes for people and agents. ORDER is the canonical order; keys that it does not list keep their relative order
+// after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under lowercase keys). LEGACY_KEYS
+// are keys that older builds and workflows wrote and that the model replaces; migrate() folds them into the canonical
+// keys. Pure functions only: callers decide when to write. `editor-width` (a note's own text width, 0–100, read by
+// Identity's text width) sits last, where older builds already keep unlisted keys.
+//
+// The canonical text (serialize, plan) is what Obsidian's own writer emits for the same values (Obsidian 1.15 writes
+// front matter with the `yaml` package: block lists indented by two spaces, `[]` for an empty list, plain scalars where
+// YAML reads them back as the same string, double quotes otherwise), so a later Properties-panel edit never flips the
+// format back. TeamHub's tool tests run the same golden cases (orbit-identity/test/properties-golden.json) against its
+// Python writer: a rule changed here changes there too.
+
+const ORDER = Object.freeze([
+  "added", "updated", "created",
+  "Author", "Agent",
+  "origin", "status",
+  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
+  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
+  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
+  "orbit_document_id",
+  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
+  "workspace",
+  "aliases", "tags", "cssclasses",
+  "sources",
+  "editor-width",
+  // Keys added in 0.1.0 go last: builds that do not know them keep unknown keys after every listed one, so any other
+  // place would make two builds reorder a note back and forth.
+  "orbit_related", "orbit_published",
+]);
+const TYPES = Object.freeze({
+  added: "date", updated: "date", created: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
+  orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
+  orbit_kind: "text", orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
+  orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
+  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
+  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", workspace: "text",
+  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
+  "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
+});
+// Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
+// one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
+const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
+const LATEST_KEYS = Object.freeze(["updated"]);
+// The fields each kind of document carries. `required` are the keys a complete note of that kind has (only reported
+// when missing, never guessed); `optional` may appear. Agent files take only dates (memory facts add `sources`).
+const KINDS = Object.freeze({
+  human: { required: ["added", "updated", "Author"], optional: ["created", "orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "editor-width", "orbit_related", "orbit_published"] },
+  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["created", "status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_published"] },
+  "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
+  "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
+});
+// Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
+// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
+// page carries no status (other values, such as review or draft, stay).
+const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+// Value rules of the canonical form, by key.
+const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
+const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
+const LOGIN_VALUES = new Set(["orbit_owner", "orbit_member"]);
+const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
+const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+// A front matter block longer than this is not looked at (the same limit as the editor's front matter scan).
+const MAX_LINES = 2000;
+const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
+const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
+function login(value) {
+  if (typeof value !== "string") return null;
+  const id = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(id) ? id : null;
+}
+// The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
+const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+// A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
+function ordered(frontmatter) {
+  const keys = Object.keys(frontmatter || {});
+  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
+  const result = {};
+  for (const key of sorted) result[key] = frontmatter[key];
+  return result;
+}
+// Reorders the object that Obsidian's processFrontMatter passes in place (it serializes in insertion order). Returns true
+// when the order changed.
+function reorder(frontmatter) {
+  if (!frontmatter || typeof frontmatter !== "object") return false;
+  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
+  if (before.every((key, index) => key === after[index])) return false;
+  for (const key of before) delete frontmatter[key];
+  for (const key of after) frontmatter[key] = next[key];
+  return true;
+}
+// The kind of a note from its path and front matter. `section` is Split Explorer's section of the note ("human",
+// "agent" or null when unknown); a note in the Agent section is an agent file unless it is a member board page.
+function kindOf(frontmatter = {}, { section = null } = {}) {
+  if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
+  if (section === "agent") return "agent-file";
+  if (frontmatter?.origin === "agent") return "agent-page";
+  return "human";
+}
+// Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
+// changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
+// modified. Never guesses: valid legacy values join the canonical list (deduplicated in lower case, the canonical list's
+// order first), invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and
+// empty contributor lists go. `location` is the section that the note's location gives without its own `workspace`
+// property: a `workspace` value equal to it says nothing and goes (with an unknown location it stays).
+function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
+  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
+  const fold = (target, sources, valid) => {
+    const present = sources.filter(key => has(fm, key));
+    if (!present.length) return;
+    const values = present.flatMap(key => listOf(fm[key]));
+    if (values.some(value => !valid(value))) { kept.push(...present); return; }
+    const existing = has(fm, target) ? listOf(fm[target]) : null;
+    // Logins compare in lower case, so `Author: [sample-reviewer]` and `author: samplereviewer03` are one person.
+    const base = target === "Author" && existing?.every(value => login(value)) ? existing.map(login) : existing || [];
+    const merged = [...new Set([...base, ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
+    if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
+    for (const key of present) drop(key);
+  };
+  if (kind === "agent-file") {
+    for (const key of ["orbit_author", "author", "authors"]) drop(key);
+    for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
+  } else {
+    // Legacy scalar ownership survives as orbit_owner when nothing else names an owner.
+    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
+    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
+  }
+  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
+  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
+  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
+  if (kind === "member-board") drop("origin");
+  if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
+  if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
+  // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
+  if (has(fm, "tags")) {
+    const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
+    if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
+  }
+  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
+}
+// The required keys a note of `kind` lacks (absent, or present without a value).
+function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
+  return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key) || frontmatter[key] === null || frontmatter[key] === undefined);
+}
+
+// ---- Canonical values ----
+
+function validDate(text) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return false;
+  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
+  return date.getUTCFullYear() === +match[1] && date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3];
+}
+// `YYYY-MM-DD`; a time after it goes; `YYYY/MM/DD` and `YYYY.MM.DD` convert; anything else is undefined (kept as written).
+function dateValue(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  if (typeof value !== "string") return undefined;
+  const text = value.trim(), slashed = /^(\d{4})[/.](\d{2})[/.](\d{2})$/.exec(text);
+  const date = slashed ? `${slashed[1]}-${slashed[2]}-${slashed[3]}` : /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : "";
+  return validDate(date) ? date : undefined;
+}
+// Lower-case logins without `@`, first occurrence kept; a text splits on commas and spaces when every part is a login.
+// One invalid entry leaves the whole field as written (undefined).
+function loginListValue(value, key) {
+  const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
+  const ids = items.map(item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all" ? "all" : login(item));
+  return ids.every(Boolean) ? [...new Set(ids)] : undefined;
+}
+// Other lists: a scalar becomes a one-item list; `tags` also splits a text on commas and spaces and drops a leading `#`.
+function textListValue(value, key) {
+  const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
+  if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
+  if (key !== "tags") return items;
+  const tags = items.map(item => item.trim().replace(/^#/, ""));
+  return tags.every(Boolean) ? tags : undefined;
+}
+// The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
+// (the value stays as written).
+function canonicalValue(key, value) {
+  if (value === null || value === undefined || value === "") return SET_KEYS.includes(key) ? [] : null;
+  if (DATE_KEYS.has(key)) return dateValue(value);
+  if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
+  if (SET_KEYS.includes(key)) return textListValue(value, key);
+  if (LOGIN_VALUES.has(key)) return typeof value === "string" ? login(value) || undefined : undefined;
+  if (NUMBER_KEYS.has(key)) {
+    const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+    return Number.isSafeInteger(number) ? number : undefined;
+  }
+  if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
+  return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
+}
+// Canonical values for the standard keys of `frontmatter` (other keys pass through). Returns { frontmatter, changes,
+// kept }: `changes` lists { key, what: "value" | "removed" } for keys whose value changed or that went (an empty or null
+// optional key), `kept` the standard keys left as written because a person must look at them. A required list that is
+// empty stays `[]`.
+function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
+  const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
+  for (const key of Object.keys(fm)) {
+    if (!ORDER.includes(key)) continue;
+    const next = canonicalValue(key, fm[key]);
+    if (next === undefined) { kept.push(key); continue; }
+    const empty = next === null || (Array.isArray(next) && !next.length);
+    if (empty && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
+    if (next === null) { kept.push(key); continue; }
+    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
+  }
+  return { frontmatter: fm, changes, kept };
+}
+
+// ---- Text: the front matter span, a reader for its values, and the canonical writer ----
+
+// The front matter of a note's text: { bom, eol, to, lines }: `to` is the offset right after the closing `---` (its line
+// break and the body follow untouched), `lines` the lines in between without their line breaks, `eol` the opening
+// line's line break. null when the text has no front matter.
+function span(text) {
+  if (typeof text !== "string") return null;
+  const bom = text.startsWith("﻿") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
+  if (!open) return null;
+  const lines = [];
+  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
+    let end = text.indexOf("\n", at);
+    const last = end < 0;
+    if (last) end = text.length;
+    const line = text.slice(at, end).replace(/\r$/, "");
+    if (line === "---") return { bom: Boolean(bom), eol: open[1], to: at + 3, lines };
+    if (last) return null;
+    lines.push(line);
+    at = end + 1;
+  }
+  return null;
+}
+const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
+const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
+const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/, SPECIAL = /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+const resolves = text => NULL.test(text) || BOOL.test(text) || INT.test(text) || OCT.test(text) || HEX.test(text) || FLOAT.test(text) || SPECIAL.test(text);
+// A plain scalar as YAML 1.2's core schema reads it (Obsidian's reader).
+function plainValue(text) {
+  if (text === "" || NULL.test(text)) return null;
+  if (BOOL.test(text)) return /^t/i.test(text);
+  if (INT.test(text) || FLOAT.test(text)) return Number(text);
+  if (OCT.test(text)) return parseInt(text.slice(2), 8);
+  if (HEX.test(text)) return parseInt(text.slice(2), 16);
+  if (SPECIAL.test(text)) return /nan/i.test(text) ? NaN : text.startsWith("-") ? -Infinity : Infinity;
+  return text;
+}
+// One scalar, in block context or as a flow item: { value, rest } with the text that follows it, or null when this
+// reader does not know its form (anchors, tags, block scalars, nested collections, control characters).
+function scalarOf(text, flow = false) {
+  if (text.startsWith('"')) {
+    let end = 1;
+    while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+    if (end >= text.length) return null;
+    const raw = text.slice(0, end + 1);
+    if (/[\x00-\x1f]/.test(raw) || /\\[^"\\/bfnrtu]/.test(raw)) return null;
+    try { return { value: JSON.parse(raw), rest: text.slice(end + 1) }; } catch { return null; }
+  }
+  if (text.startsWith("'")) {
+    const match = /^'((?:[^']|'')*)'/.exec(text);
+    return match ? { value: match[1].replace(/''/g, "'"), rest: text.slice(match[0].length) } : null;
+  }
+  if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
+  const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
+  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
+  // `a: b` inside a plain value is not YAML; the value stays as written.
+  if (/:(?:[ \t]|$)/.test(plain)) return null;
+  return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
+}
+const commentOnly = rest => /^[ \t]*#/.test(rest);
+// The value of one entry from the text after its `key:` and its further lines: { value }, { comment: true }, or {} when
+// this reader does not know the form.
+function valueOf(inline, more) {
+  const text = inline.trim();
+  if (!text) {
+    if (!more.length) return { value: null };
+    const items = [];
+    for (const line of more) {
+      const match = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line);
+      if (!match) return {};
+      const item = match[1] === undefined ? { value: null, rest: "" } : scalarOf(match[1]);
+      if (!item) return {};
+      if (commentOnly(item.rest)) return { comment: true };
+      if (item.rest.trim()) return {};
+      items.push(item.value);
+    }
+    return { value: items };
+  }
+  if (more.length) return {};
+  if (text.startsWith("[")) {
+    const items = [];
+    let rest = text.slice(1).trimStart();
+    if (rest.startsWith("]")) rest = rest.slice(1);
+    else for (;;) {
+      const item = scalarOf(rest, true);
+      if (!item) return {};
+      items.push(item.value);
+      rest = item.rest.trimStart();
+      if (rest.startsWith(",")) { rest = rest.slice(1).trimStart(); continue; }
+      if (!rest.startsWith("]")) return {};
+      rest = rest.slice(1);
+      break;
+    }
+    if (commentOnly(rest)) return { comment: true };
+    return rest.trim() ? {} : { value: items };
+  }
+  const item = scalarOf(text);
+  if (!item) return {};
+  if (commentOnly(item.rest)) return { comment: true };
+  return item.rest.trim() ? {} : { value: item.value };
+}
+// Reads a note's front matter. Returns { span, entries, frontmatter, refused }: `entries` are { key, lines, known } in
+// file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
+// read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
+// comment on a standard or legacy key) or "syntax" (a line that starts no entry).
+function parse(text) {
+  const block = span(text), result = { span: block, entries: [], frontmatter: {}, refused: "" };
+  if (!block) return result;
+  let blank = [];
+  for (const line of block.lines) {
+    if (!line.trim()) { blank.push(line); continue; }
+    const entry = result.entries.at(-1);
+    if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
+      if (!entry) { result.refused = "syntax"; return result; }
+      // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
+      entry.lines.push(...blank, line); blank = [];
+      continue;
+    }
+    blank = [];
+    if (line.startsWith("#")) { result.refused = "comment"; return result; }
+    // A key starts with an ordinary character: a flow mapping or sequence (`{`, `[`), a complex key (`?`), an anchor, alias,
+    // tag, block scalar, directive or reserved indicator at the start of a line is not a key this reader rewrites.
+    const match = /^([^\s:#'"{}[\],?&*!|>%@`][^:]*?)[ \t]*:(?:[ \t]+(.*)|)$/.exec(line);
+    if (!match) { result.refused = "syntax"; return result; }
+    result.entries.push({ key: match[1], inline: match[2] || "", lines: [line], known: false });
+  }
+  const seen = new Set();
+  for (const entry of result.entries) {
+    if (seen.has(entry.key)) { result.refused = "duplicate"; return result; }
+    seen.add(entry.key);
+    const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
+    delete entry.inline;
+    if (read.comment && (ORDER.includes(entry.key) || LEGACY_KEYS.includes(entry.key))) { result.refused = "comment"; return result; }
+    entry.known = has(read, "value");
+    if (entry.known) result.frontmatter[entry.key] = read.value;
+  }
+  return result;
+}
+// Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
+// and no single quote).
+function scalarText(value) {
+  if (value === null) return "";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  const text = String(value);
+  const plain = text !== "" && !/[\r\n]/.test(text) && !resolves(text)
+    && !/^[\t ,[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|:[ \t]|[ \t]#|[\t :]$/.test(text);
+  if (plain) return text;
+  return text.includes('"') && !text.includes("'") ? `'${text}'` : JSON.stringify(text);
+}
+// The lines of one key in canonical form.
+function entryLines(key, value) {
+  if (value instanceof Date) value = dateValue(value);
+  if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map(item => `  - ${scalarText(item)}`)] : [`${key}: []`];
+  if (value !== null && typeof value === "object") throw new Error(`The property ${key} holds a nested value.`);
+  const text = scalarText(value);
+  return [text ? `${key}: ${text}` : `${key}:`];
+}
+// Canonical front matter for a new note: `---`, the keys in canonical order, `---`, each line ending in `\n`. Values are
+// written as given (creators pass canonical values); a nested object is refused.
+function serialize(frontmatter = {}) {
+  const lines = Object.entries(ordered(frontmatter)).flatMap(([key, value]) => entryLines(key, value));
+  return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
+}
+// Why plan() leaves a note alone, in words for the interface (callers translate them).
+const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
+  syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties" });
+const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
+// The canonical form of a note's text. Options: `section` (Split Explorer's section, "human" or "agent"; null when
+// unknown), `location` (the section the location gives without the note's own `workspace`), `path` (for the report and
+// the drawing rule), `patch` ({ key: value } for standard keys, undefined removes one: a writer's own change, applied
+// before the values become canonical) and `fill` (also add what the note itself proves: `updated` from `added`,
+// `Author: []` on an agent page).
+// Returns { path, kind, changed, text, to, insert, frontmatter, changes, missing, kept, refused }: `insert` followed by
+// the original text from `to` is `text`, so the body after the closing `---` is never touched. `changes` lists
+// { key, what } with what "legacy", "patch", "fill", "value", "removed" or "format" (key null for "order", "bom" and
+// "blank"); `kept` names the standard keys left as written; `refused` why nothing was planned ("duplicate", "comment",
+// "syntax", "drawing", or "value" when a patch would replace a value this reader cannot read). Dates and people are
+// never guessed: missing required keys are only reported. Planning the result again changes nothing.
+function plan(text, { section = null, location = null, path = "", patch = null, fill = false } = {}) {
+  const source = typeof text === "string" ? text : "";
+  const read = parse(source), block = read.span;
+  const result = { path, kind: null, changed: false, text: source, to: 0, insert: "", frontmatter: read.frontmatter, changes: [], missing: [], kept: [], refused: read.refused };
+  if (read.refused) return result;
+  const keys = read.entries.map(entry => entry.key);
+  if (drawing(path, keys)) { result.refused = "drawing"; return result; }
+  const unread = new Set(read.entries.filter(entry => !entry.known).map(entry => entry.key));
+  if (patch && Object.keys(patch).some(key => unread.has(key))) { result.refused = "value"; return result; }
+  const migrated = migrate(read.frontmatter, { kind: kindOf(read.frontmatter, { section }), location });
+  const fm = migrated.frontmatter, changes = migrated.changes.map(key => ({ key, what: "legacy" }));
+  for (const key of Object.keys(patch || {})) {
+    if (!ORDER.includes(key)) throw new Error(`Only standard properties can be patched: ${key}`);
+    const before = JSON.stringify(fm[key]);
+    if (patch[key] === undefined) delete fm[key]; else fm[key] = patch[key];
+    if (JSON.stringify(fm[key]) !== before && !changes.some(item => item.key === key)) changes.push({ key, what: "patch" });
+  }
+  const kind = kindOf(fm, { section });
+  if (fill) {
+    if (!has(fm, "updated") && dateValue(fm.added)) { fm.updated = dateValue(fm.added); changes.push({ key: "updated", what: "fill" }); }
+    if (kind === "agent-page" && !has(fm, "Author")) { fm.Author = []; changes.push({ key: "Author", what: "fill" }); }
+  }
+  const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
+  for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
+  // Standard keys in canonical form (as written when kept or unread), every other key as written, in canonical order.
+  const original = new Map(read.entries.map(entry => [entry.key, entry]));
+  const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
+  const lines = [];
+  for (const key of names) {
+    // A kept value that a legacy fold or a patch replaced is written anew all the same.
+    const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
+    const own = Boolean(entry) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
+    const written = own ? entry.lines : entryLines(key, next[key]);
+    if (entry && !own && !changes.some(item => item.key === key) && written.join("\n") !== entry.lines.join("\n")) changes.push({ key, what: "format" });
+    if (ORDER.includes(key) && (kept.has(key) || unread.has(key))) result.kept.push(key);
+    lines.push(...written);
+  }
+  if (keys.filter(key => names.includes(key)).join("\n") !== names.filter(key => keys.includes(key)).join("\n")) changes.push({ key: null, what: "order" });
+  if (block?.bom) changes.push({ key: null, what: "bom" });
+  if (block && block.lines.length !== read.entries.reduce((sum, entry) => sum + entry.lines.length, 0)) changes.push({ key: null, what: "blank" });
+  Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
+  if (!block && !lines.length) return result;
+  const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
+  result.to = block ? block.to : 0;
+  result.insert = `---${eol}${lines.map(line => `${line}${eol}`).join("")}---${block ? "" : eol}`;
+  result.text = result.insert + source.slice(result.to);
+  result.changed = result.text !== source;
+  result.changes = result.changed ? changes : [];
+  return result;
+}
+
+module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login,
+  dateValue, normalizeValues, span, parse, serialize, plan, REFUSALS };
+
+},
 "orbit-sync/src/engine.js": (module, exports) => {
 "use strict";
 
@@ -10951,6 +13828,7 @@ const { pathKey, PRIVATE_FALLBACK } = __orbitUse("orbit-sync/src/private-sort.js
 const { ProtectPart } = __orbitUse("orbit-sync/src/engine-protect.js");
 const { PrivatePart } = __orbitUse("orbit-sync/src/engine-private.js");
 const { LocalPart } = __orbitUse("orbit-sync/src/engine-local.js");
+const { AccessPart, SyncWait, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS } = __orbitUse("orbit-sync/src/engine-access.js");
 const markerPath = () => (typeof layoutModule.markerPath === "function" ? layoutModule.markerPath() : layoutModule.MARKER);
 // The store root is collaboration/ in store layout 2 and becomes Collaboration/ in TeamHub (a case-only rename after every
 // device runs Orbit Collab 0.1.0); a device may keep either spelling on disk while Git has the other. Store rules compare
@@ -10983,8 +13861,11 @@ const IDLE_FETCH_MS = 60000, FULL_CHECK_MS = 120000, PAUSE_POLL_MS = 60000;
 // The fetch interval grows while nothing happens (no pulled commit, no commit of this device, no vault event, the person
 // not coming back): [quiet for less than, factor]. Any activity brings it back to fetchMs at once.
 const QUIET_STEPS = [[2 * 60000, 1], [10 * 60000, 2], [30 * 60000, 3], [Infinity, 6]], MAX_ACTIVE_FETCH_MS = 60000, MAX_IDLE_FETCH_MS = 300000;
+// A pull that waits (for a pause in typing, or for an input method to finish) is tried again this much later; for an input
+// method it waits at most COMPOSE_WAIT_MS in a row (composeWait).
+const WAIT_RETRY = 3000, COMPOSE_WAIT_MS = 10000;
 // Phases slower than this are recorded on their own in the diagnostics; faster ones only count in the summary.
-const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, private: 2000, cycle: 15000 };
+const SLOW = { fetch: 5000, push: 5000, merge: 2000, commit: 2000, integrate: 3000, protect: 1000, access: 1000, private: 2000, cycle: 15000 };
 const SUMMARY_MS = 30 * 60000;
 // Reasons that always run a full status; MANUAL ones also commit waiting store-state changes at once.
 const FORCED = new Set(["startup", "manual", "resume", "lock removed"]), MANUAL = new Set(["manual", "resume"]);
@@ -11130,8 +14011,12 @@ class SyncEngine {
     this.clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), random: Math.random, ...clock };
     // conflictFolder may be a function: the folder of the store layout active when a record is written.
     this.settings = { fetchMs: 10000, conflictFolder: () => place("conflicts"), maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
-    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, heldDeletes: null, privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
-    this.held = new Set();
+    // heldAccess: the changes the edit rules hold on this device (engine-access.js; the first 200, heldTotal all of them),
+    // accessNotes what that handling did by itself, accessError a failure of its last step; waitingMerge: merges into an
+    // open note that have waited two minutes for a pause in typing; crossed: on a maintainer's device, pulled commits that
+    // crossed the rules.
+    this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], kept: null, heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], privateSort: null, paused: null, next: 0, branch: "", upstream: "", staleLock: false };
+    this.held = new Set(); this.accessHeld = new Map();
     // The private sort (sortPrivate): due at startup; `privateSeen` is the folder of the last run ("" while it is off).
     this.privateDue = true; this.privateSeen = ""; this.privateRetryAt = 0; this.privateFailures = 0; this.privateLogged = new Set();
     this.failures = 0; this.running = null; this.again = false; this.stopped = true; this.timer = null; this.touchTimer = null; this.firstTouch = 0;
@@ -11143,6 +14028,8 @@ class SyncEngine {
     // for the person and the ones the person confirmed.
     this.lastActivity = this.clock.now(); this.privateNames = new Set([pathKey(PRIVATE_FALLBACK)]);
     this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null;
+    // Since when pulls have waited for an input method without a break (composeWait; 0: they do not wait).
+    this.composeSince = 0;
     // Diagnostics (orbit-collab-core/diagnostics.js logger, optional) and the counters of the periodic summary.
     this.log = this.settings.log || null; this.phase = ""; this.lastFailure = "";
     this.resetStats();
@@ -11152,7 +14039,12 @@ class SyncEngine {
   }
   // Counts one Git process (the plugin's execFile wrapper calls it).
   countGit() { this.stats.git += 1; }
-  status() { return { ...this.state, skipped: [...this.state.skipped], setAside: [...this.state.setAside], running: Boolean(this.running) }; }
+  status() {
+    return { ...this.state, skipped: [...this.state.skipped], setAside: [...this.state.setAside], heldAccess: this.state.heldAccess.map(item => ({ ...item, owners: [...item.owners] })),
+      accessNotes: (this.state.accessNotes || []).map(item => ({ ...item })), accessError: this.state.accessError ? { ...this.state.accessError } : null,
+      waitingMerge: (this.state.waitingMerge || []).map(item => ({ ...item })),
+      crossed: this.state.crossed.map(item => ({ ...item })), running: Boolean(this.running) };
+  }
   set(patch) {
     // A remote URL with a user or token in an error text never reaches the panel, sync.status or orbit-sync:changed.
     if (typeof patch.detail === "string" && patch.detail) patch = { ...patch, detail: scrubCredentials(patch.detail) };
@@ -11405,6 +14297,12 @@ class SyncEngine {
         if (behind) {
           try { await this.step("integrate", () => this.integrate(repo, ahead)); }
           catch (error) {
+            // A note whose editor merge waited was merged before this pull (settleDeferredForPull): commit it, then
+            // integrate again, the pull merging with that commit as with any local change.
+            if (error?.commitFirst && dirty++ < 3) {
+              await this.hooks.saveEditors?.(); await this.onBranch(repo); await this.step("commit", () => this.commitLocal(repo, { flush: true }));
+              counts = await this.counts(repo); continue;
+            }
             // Text typed after the commit blocks the fast-forward: commit it too and try again, without another fetch
             // (what was fetched is still there to integrate, and the editor is exposed for a shorter time).
             // Files this device does not commit (held settings, skipped files) are set aside first, so they cannot block
@@ -11436,6 +14334,8 @@ class SyncEngine {
       }
       if (pushed) { counts = await this.counts(repo); await this.guardRemote(repo, this.lastTips.remote); }
       if (reason !== "hot") await this.sortPrivateStep(reason, repo);
+      // The audit of pulled commits, once its delay is over and the device's role is known (engine-access.js checkCrossed).
+      if (this.auditDue && this.clock.now() >= (this.auditAfter || 0)) { try { await this.checkCrossed(""); } catch (error) { try { this.log?.warn?.("sync.access-audit-failed", { error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } } }
       this.failures = 0; this.lastFailure = "";
       this.set({ state: "synced", message: "", detail: "", at: this.clock.now(), ...counts });
       return this.settings.fetchMs;
@@ -11465,6 +14365,8 @@ class SyncEngine {
     this.resetStats();
   }
   async fail(error) {
+    // A pull that waits for a pause in typing (engine-access.js settleDeferredForPull): no error, back in a few seconds.
+    if (error?.wait) { this.set({ state: "waiting", message: error.message, detail: error.detail || "" }); return WAIT_RETRY; }
     if (error instanceof SyncStop) {
       this.set({ state: error.state, message: error.message, detail: error.detail });
       if (error.state !== "paused") this.record("sync.stopped", { state: error.state, message: error.message, phase: this.phase });
@@ -11494,6 +14396,9 @@ class SyncEngine {
     return ERROR_RETRY;
   }
   // One diagnostics record per distinct failure (a device offline for an hour writes one line, not one per retry).
+  // A fetch or push that failed because the network is down (kind "offline": "SSL connection timeout", "Error in the
+  // HTTP2 framing layer", a host that does not resolve) is the normal state of a laptop on the move, not a failure that
+  // needs a person: it is kept at level info, with the same fields, so `level: "error"` lists only what needs someone.
   record(event, data, error = null) {
     if (!this.log) return;
     const key = `${event}:${data?.kind || data?.state || ""}:${data?.phase || ""}:${String(error?.message || data?.message || "").slice(0, 120)}`;
@@ -11501,7 +14406,10 @@ class SyncEngine {
     this.lastFailure = key;
     try {
       const roots = [[this.root, "<vault>"], [this.gitDir, "<git>"], [homeDir(), "~"]], scrub = value => scrubText(value, roots);
-      if (error) this.log.error?.(event, { name: String(error?.name || "Error"), message: scrub(error?.message || error), code: error?.code ?? undefined }, { ...data, args: scrub(data?.args || ""), stderr: scrub(error?.stderr || "").slice(0, 300) });
+      const fields = error ? { name: String(error?.name || "Error"), message: scrub(error?.message || error), code: error?.code ?? undefined } : null;
+      const details = error ? { ...data, args: scrub(data?.args || ""), stderr: scrub(error?.stderr || "").slice(0, 300) } : null;
+      if (error && data?.kind === "offline") this.log.info?.(event, { ...details, error: fields }, { keep: true });
+      else if (error) this.log.error?.(event, fields, details);
       else this.log.warn?.(event, { ...data, message: data?.message === undefined ? undefined : scrub(data.message) });
     } catch { /* Diagnostics only. */ }
   }
@@ -11662,8 +14570,24 @@ class SyncEngine {
   // file returns to the committed version so the pull can proceed. Nothing of the member's is lost.
   // hooks.keepsLocal(path) === true: the hook's owner already keeps this device's version elsewhere (a member's
   // appearance overrides) and writes it again after the pull, so a tracked path only returns to HEAD, without a copy.
+  // Changes the edit rules hold are never set aside: nothing may write the team's version over a note that may be open in
+  // an editor (engine-access.js stageHeldForPull keeps them out of the fast-forward's way); a pull they still block fails
+  // and is tried again.
   async setAside(message) {
-    const paths = overwrittenPaths(message).filter(path => this.held.has(path));
+    // Paths the edit rules hold (by lowercase name too: Git names a pulled file that collides by letter case under its
+    // own spelling), and paths whose editor merge waits for typing (settled before the pull, never set aside here).
+    const access = new Map(), typing = new Set();
+    for (const entry of this.accessHeld?.values() || []) {
+      for (const path of [entry.path, entry.from].filter(Boolean)) { if (entry.reason === "typing") typing.add(path); else access.set(path.toLowerCase(), path); }
+    }
+    const named = overwrittenPaths(message);
+    // A change the edit rules hold that the pull still cannot pass (engine-access.js stageHeldForPull could not prepare
+    // it: a symbolic link or folder pulled at its path, a letter-case twin, a move aside that failed): the member's
+    // version goes to .git/orbit-sync/kept/ first, then the team's version comes back, and a status note says where, so
+    // the device keeps pulling (keepHeldForPull).
+    const blocked = [...new Set(named.map(path => access.get(path.toLowerCase())).filter(Boolean))];
+    if (blocked.length) await this.keepHeldForPull(blocked);
+    const paths = named.filter(path => this.held.has(path) && !access.has(path.toLowerCase()) && !typing.has(path));
     if (!paths.length) return [];
     const inHead = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...paths], { ok: [0, 128] }));
     const login = await this.localLogin(), now = new Date(this.clock.now()), moved = [];
@@ -11721,11 +14645,16 @@ class SyncEngine {
     // Cleared before Git looks, so an event during the status marks the next cycle again.
     this.dirty = false; this.lastFull = this.clock.now();
     await this.readPrivateNames();
+    // A held file whose merge with a pull did not finish is merged first, before anything looks at it (engine-access.js).
+    await this.settlePending();
+    if (!this.auditState) await this.loadAudit();
     const raw = await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
     const entries = parseStatus(raw);
     if (!entries.length) {
       if (this.state.skipped.length || this.state.heldDeletes) this.set({ skipped: [], heldDeletes: null });
       this.held = new Set(); this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null; this.lazySince = 0;
+      await this.settleAccess(new Map());
+      await this.releaseHeldConflicts(new Set(), new Set());
       return 0;
     }
     // Entries a merge or `git stash pop` left unmerged: Git refuses to commit and to fast-forward while they are there, so
@@ -11824,6 +14753,9 @@ class SyncEngine {
     if (unstage.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], unstage);
     let stage = named(filtered?.stage).filter(path => !reverting.includes(path));
     stage = await this.holdDeletions(stage, candidates, tracked, raw);
+    // The edit rules (access.json) last: a change they refuse stays as it is on this device, out of the commit
+    // (engine-access.js holdAccess). Protected paths, team settings and mass deletions keep their own rules above.
+    stage = await this.accessStep(stage, candidates, tracked, entries);
     // Only store-state files changed: they wait (LAZY_MS at most) for a change worth a commit of its own.
     let deferred = new Set();
     if (stage.length && stage.every(lazyPath) && !revert.length && !flush) {
@@ -11882,6 +14814,36 @@ class SyncEngine {
     const value = { head, tracked, lower, dotFolders };
     this.trackedCache = head ? value : null;
     return value;
+  }
+  // The edit rules' step (engine-access.js holdAccess). An error there never stops the cycle: it is recorded, the status
+  // names it (accessError), and the commit goes on, holding too much rather than publishing too much: what was held
+  // stays held, a file whose merge has not finished is never committed, and every staged path that the path rules
+  // refuse is held, without the exemptions (pure, no Git). The rules are this step's, else the last ones of this session,
+  // else the ones this device read last (hooks.accessFallback, kept in .git/orbit-sync/ by config-sync.js). Only a
+  // device that never read any rules holds nothing for them.
+  async accessStep(stage, candidates, tracked, entries) {
+    try {
+      const out = await this.step("access", () => this.holdAccess(stage, candidates, tracked, entries), () => ({ held: this.accessHeld?.size || 0 }));
+      if (this.state.accessError?.kind === "step") this.set({ accessError: null });
+      return out;
+    } catch (error) {
+      try { this.log?.error?.("sync.access-failed", error, { phase: "access", rulesSeen: Boolean(this.accessRulesSeen) }); } catch { /* Diagnostics only. */ }
+      let guard = this.accessGuardNow?.rules ? this.accessGuardNow : this.lastAccessGuard?.rules ? this.lastAccessGuard : null;
+      if (!guard) { try { guard = (await this.hooks.accessFallback?.()) || null; } catch { guard = null; } }
+      const staging = new Set(stage), actionOf = this.actionOf(candidates, tracked), now = this.clock.now(), held = new Map();
+      for (const [path, item] of this.pendingHeld || []) if (staging.has(path)) held.set(path, { path, action: actionOf(path), owners: [], reason: item.kind === "editor" ? "typing" : "merge", mixed: false, since: now });
+      for (const entry of this.accessHeld?.values() || []) if (staging.has(entry.path) || (entry.from && staging.has(entry.from))) if (!held.has(entry.path)) held.set(entry.path, entry);
+      if (guard?.rules) {
+        try { for (const [path, entry] of this.pathRefusals(stage, actionOf, guard, held)) held.set(path, { ...entry, mixed: false, since: this.accessHeld?.get(path)?.since || now }); }
+        catch { for (const path of stage) if (!held.has(path)) held.set(path, { path, action: actionOf(path), owners: [], reason: "rules", mixed: false, since: now }); }
+      }
+      this.set({ accessError: { kind: "step", at: now, error: String(error?.name || "Error"), kept: Boolean(guard?.rules) } });
+      this.accessHeld = held;
+      try { this.showHeld(); } catch { /* The status catches up at the next step. */ }
+      const skip = new Set();
+      for (const entry of held.values()) { skip.add(entry.path); if (entry.from) skip.add(entry.from); }
+      return stage.filter(path => !skip.has(path));
+    }
   }
   // Mass deletions (D7). When a commit would delete more than MASS_DELETE tracked files whose content does not come back
   // among the files the same commit adds, those deletions are not staged: a folder removed by accident, a cloud drive
@@ -11984,12 +14946,34 @@ class SyncEngine {
     if (ahead) { target = await this.step("merge", () => this.mergeInMemory(repo, before), () => this.mergeTiming); this.stats.merges += 1; }
     await this.checkPause();
     await this.onBranch(repo);
-    // Open editors of the notes this fast-forward rewrites are saved and remembered first (D1), and merged afterwards.
-    const session = await this.openEditors(before, target);
-    try { await this.git.run(["merge", "--ff-only", "--quiet", target]); }
+    // The paths this fast-forward changes, asked at most once and only when an open editor or a held change needs them.
+    let changing = null;
+    const list = () => (changing ||= this.git.fields(["diff", "--name-only", "--no-renames", "-z", before, target]));
+    // Open editors of the notes this fast-forward rewrites are saved and remembered first (D1), and merged afterwards;
+    // with them the new file of a held move whose source the pull changes, which takes that change (engine-access.js).
+    const session = await this.openEditors(before, target, async () => { const paths = await list(); return [...paths, ...this.heldMoveTargets(new Set(paths))]; });
+    // An input method composing in an open note that this fast-forward rewrites: Git's write would land in the middle of
+    // a character being built. This cycle then does not pull, and nothing is written (composeWait).
+    const composing = this.composeWait(session);
+    if (composing) {
+      try { session.close?.(); } catch { /* The session only listened. */ }
+      throw new SyncWait("The team changed a note you are typing in: it syncs as soon as the input method has finished.", composing.join("\n"));
+    }
+    // A note whose editor merge waits for a pause in typing and that this pull changes again is merged and committed
+    // first (engine-access.js settleDeferredForPull: it throws to have cycleLocked commit, or to wait), never put aside.
+    // Held changes (the edit rules) that the pull changes too: the pulled version goes into the index so that the
+    // fast-forward leaves the member's files alone; they merge right after it (engine-access.js).
+    let held = null;
+    try { await this.settleDeferredForPull(list, session); held = await this.stageHeldForPull(before, target, list); }
     catch (error) { try { session?.close?.(); } catch { /* Nothing was written. */ } throw error; }
+    // --no-autostash: a member's merge.autoStash must never stash and re-apply the files this device holds.
+    try { await this.git.run(["merge", "--ff-only", "--no-autostash", "--quiet", target]); }
+    catch (error) { try { session?.close?.(); } catch { /* Nothing was written. */ } await this.unstageHeld(held); throw error; }
     this.stats.pulls += 1; this.activity();
-    await this.settleEditors(session, before);
+    // The held files first, while the editor session still records saves; settleEditors leaves them out. settleEditors
+    // runs, and closes the session, also when the held merges fail.
+    try { await this.settleHeld(held, session); }
+    finally { await this.settleEditors(session, before, held); }
     const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
     if (changed.length) {
       // A pull that deleted or moved tracked paths can leave folders that only ignored files keep: the private sort runs
@@ -12002,6 +14986,12 @@ class SyncEngine {
       }
       await this.hooks.afterIntegrate?.({ changed, before, git: this.git });
       if (changed.some(path => [1, 2].some(layout => within(path, storePath(layout, "conflicts"))))) this.hooks.onConflicts?.();
+      // New rules, or new maintainers, can publish what is held: the next cycle looks at the files again at once instead
+      // of after the two-minute safety net.
+      if (this.accessHeld?.size && changed.some(path => /(?:^|\/)obsidian\/(?:access|sync)\.json$/i.test(path))) this.dirty = true;
+      // On a maintainer's device: the pulled commits that crossed the rules (devices on older builds) are listed a few
+      // seconds later, from a kept cursor (engine-access.js noteAudit, checkCrossed).
+      try { await this.noteAudit(before); } catch (error) { try { this.log?.warn?.("sync.access-audit-failed", { error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } }
     }
     return changed;
   }
@@ -12010,59 +15000,97 @@ class SyncEngine {
   // Git's write of a pulled note and that report puts the old text back, and the next commit would undo the other
   // member's edit; a save that lands just before Git's write loses the typing instead. So the engine asks the plugin for
   // the open editors of the paths the fast-forward will change (hooks.editors(list) → null, or a session { paths,
-  // read(path) → { text, seen }, write(path, text), close() }; the hook waits a bounded time for an input composition to
-  // end and from then on records every text it sees saved; text is null for a note closed meanwhile), and settleEditors
-  // merges afterwards. `list` is called only when an editor is open, so a pull into a vault without open notes costs
-  // nothing. The editors are not saved first: unsaved typing stays in the editor and is merged afterwards.
-  async openEditors(before, target) {
+  // composing() → the paths an input method is composing in now, read(path) → { text, seen, base }, write(path, text,
+  // from), close() }; the hook waits for nothing and from then on records every text it sees saved; text is null for a
+  // note closed meanwhile), and settleEditors merges afterwards. `list` is called only when an editor is open, so a pull
+  // into a vault without open notes costs nothing. The editors are not saved first: unsaved typing stays in the editor
+  // and is merged afterwards.
+  async openEditors(before, target, list = () => this.git.fields(["diff", "--name-only", "--no-renames", "-z", before, target])) {
     if (!this.hooks.editors) return null;
     try {
-      const session = await this.hooks.editors(() => this.git.fields(["diff", "--name-only", "--no-renames", "-z", before, target]));
+      const session = await this.hooks.editors(list);
       if (session?.paths?.length) return session;
       session?.close?.();
     } catch { /* Without a session the pull proceeds as it did before. */ }
     return null;
   }
-  // After the fast-forward, per open note: base = the version Git replaced, theirs = the pulled version, ours = each text
-  // the editor held or saved since the snapshot, in order, the editor's text now last. Their three-way merge (merge.js,
-  // the same rules as a merge of two commits) is what the note must hold. It is written through the editor when the
-  // editor or the file lacks part of it; when the editor only lacks the pulled text and the file has it, Obsidian reloads
-  // the editor itself. Where the typing and the pulled change overlap, the typing stays and a conflict record keeps the
-  // other version, as in any merge. Never throws: a failure here leaves what Obsidian does on its own.
-  async settleEditors(session, before) {
+  // The notes of `session` that an input method is composing in, when the pull waits for them; null when it goes ahead.
+  // Git's write of such a note would land in the middle of a character being built (Obsidian reloads the note into the
+  // editor), which dev.5 prevented by waiting under the vault lock. Now nothing waits: the cycle ends in state "waiting"
+  // (SyncWait) after its commit step and tries again WAIT_RETRY later. A composition in a note this pull does not change
+  // holds nothing. The pull waits so for at most COMPOSE_WAIT_MS in a row and then goes ahead, as it did before: a
+  // composition that never ends (a flag left set, a candidate window left open) delays each pull by that much, never
+  // stops pulls. The next pull starts counting again.
+  composeWait(session) {
+    let paths = [];
+    try { paths = session?.composing?.() || []; } catch { paths = []; }
+    if (!paths.length) { this.composeSince = 0; return null; }
+    const now = this.clock.now();
+    if (!this.composeSince) this.composeSince = now;
+    if (now - this.composeSince < COMPOSE_WAIT_MS) return paths;
+    try { this.log?.info?.("sync.compose-wait-over", { waited: now - this.composeSince, notes: paths.length }); } catch { /* Diagnostics only. */ }
+    this.composeSince = 0;
+    return null;
+  }
+  // After the fast-forward, per open note: base = the version Git replaced, theirs = the pulled version. The session's
+  // read gives the editor's text, its baseline (the text it last took in from disk: when the pull began, or at its last
+  // reload from outside) and the texts Obsidian saved before that reload, which the reload may have taken out of the
+  // editor. engine-access.js mergeOpen merges those saves in, then the editor's own changes since its baseline, so text
+  // the member removed in the editor (an undo right after a save) stays removed and typing a reload replaced comes back;
+  // the same rules as a merge of two commits (merge.js). The result is written through the editor when the editor or the
+  // file lacks part of it; when the editor only lacks the pulled text and the file has it, Obsidian reloads the editor
+  // itself. Where the typing and the pulled change overlap, the typing stays and a conflict record keeps the other
+  // version, as in any merge. Never throws: a failure here leaves what Obsidian does on its own. A held file (`held`, from
+  // stageHeldForPull) was merged by settleHeld: the fast-forward did not write it, so the rule here, which takes the file
+  // as the pulled version, does not apply to it.
+  async settleEditors(session, before, held = null) {
     if (!session) return;
-    const lf = text => String(text).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"), buffer = text => Buffer.from(text, "utf8");
-    const at = this.clock.now(), records = [];
+    const lf = text => String(text).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+    const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
     try {
       for (const path of session.paths) {
+        if (held?.paths?.includes(path)) continue;
         try {
-          const state = await session.read(path);
-          if (!state) continue;
-          const texts = [...(Array.isArray(state.seen) ? state.seen : []), ...(typeof state.text === "string" ? [state.text] : [])].map(lf);
-          if (!texts.length) continue;
+          // Git first: from reading the editor to writing it nothing waits for a process or the disk, so no keystroke
+          // comes in between (a composition makes the write give up its try).
           const base = await this.blobAt(`${before}:${path}`), theirs = await this.blobAt("HEAD:" + path);
           // Deleted or moved by the pull: Obsidian closes or follows the editor.
           if (theirs === null) continue;
-          // editor: the open editor's text, or null when the note was closed (closing saved it; only the file counts).
-          const theirsText = lf(theirs.toString("utf8")), baseText = base === null ? null : lf(base.toString("utf8")), editor = typeof state.text === "string" ? lf(state.text) : null;
-          let merged = theirsText, conflicts = [];
-          for (const text of texts) {
-            if (text === merged || text === baseText) continue;
-            const result = mergeFile({ path, base: baseText === null ? null : buffer(baseText), ours: buffer(text), theirs: buffer(merged), now: new Date(at) });
+          const theirsText = lf(theirs.toString("utf8")), baseText = base === null ? null : lf(base.toString("utf8"));
+          // Up to EDITOR_TRIES times: read the file and the editor, merge, and write only if the editor still holds the
+          // text the merge was computed from (session.write answers "changed" otherwise, and nothing was written).
+          let finished = false, changed = false, last = null;
+          for (let attempt = 0; attempt < EDITOR_TRIES && !finished; attempt++) {
+            // Tries share a time budget per pull: past it, each note gets one try and then waits for the next commit step.
+            if (attempt) { if (this.clock.now() >= deadline) break; await this.sleep(EDITOR_RETRY_MS); }
+            let disk = null;
+            try { disk = lf(await this.fs.readFile(this.workFile(path), "utf8")); } catch { disk = null; }
+            const state = await session.read(path);
+            if (!state) { finished = true; break; }
+            // editor: the open editor's text, or null when the note was closed (closing saved it; only the file counts).
+            const seen = Array.isArray(state.seen) ? state.seen : [], editor = typeof state.text === "string" ? lf(state.text) : null;
+            if (!seen.length && editor === null) { finished = true; break; }
+            const outcome = this.mergeOpen({ path, baseText, theirsText, saves: seen, editor, editorBase: typeof state.base === "string" ? lf(state.base) : null, at });
             // A drawing or a file that is not text is never merged in an editor.
-            if (result.copies.length || result.content === null) { merged = null; break; }
-            merged = lf(result.content.toString("utf8")); conflicts = result.conflicts;
+            if (!outcome) { finished = true; break; }
+            last = outcome;
+            if (disk === outcome.text && (editor === null || editor === outcome.text || outcome.text === theirsText)) { finished = true; break; }
+            // A write that throws (an editor of another shape) defers like typing: the merge then happens before the next
+            // commit, never after it.
+            let written;
+            try { written = await session.write(path, outcome.text, editor); } catch { written = "changed"; }
+            if (written === "changed") { changed = true; continue; }
+            finished = true;
+            if (!written) break;
+            const raced = disk !== theirsText;
+            this.stats.editorMerges += 1; this.dirty = true;
+            try { this.log?.info?.("sync.editor-merge", { path, raced, conflicts: outcome.conflicts.length, saves: seen.length, tries: attempt + 1 }, { keep: raced || attempt > 0 }); } catch { /* Diagnostics only. */ }
           }
-          if (merged === null) continue;
-          let disk = null;
-          try { disk = lf(await this.fs.readFile(this.workFile(path), "utf8")); } catch { disk = null; }
-          // The other version of an overlapping passage is recorded whether or not anything has to be written.
-          for (const conflict of conflicts) records.push({ path, conflict, theirs });
-          if (disk === merged && (editor === null || editor === merged || merged === theirsText)) continue;
-          const raced = disk !== theirsText;
-          if (!(await session.write(path, merged))) continue;
-          this.stats.editorMerges += 1; this.dirty = true;
-          try { this.log?.info?.("sync.editor-merge", { path, raced, conflicts: conflicts.length }, { keep: raced }); } catch { /* Diagnostics only. */ }
+          // The other version of an overlapping passage is recorded whether or not anything had to be written.
+          if (finished && last) for (const conflict of last.conflicts) records.push({ path, conflict, theirs });
+          // Every try met new typing: the member's text stays as it is and the pulled change waits for the next commit
+          // step, which merges it before anything of the file is committed (engine-access.js deferEditorMerge).
+          else if (!finished && changed) await this.deferEditorMerge(path, before);
         } catch (error) {
           try { this.log?.warn?.("sync.editor-merge-failed", { path, error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ }
         }
@@ -12070,36 +15098,61 @@ class SyncEngine {
       if (records.length) await this.recordEditorConflicts(records, at);
     } finally { try { session.close?.(); } catch { /* The session only listened. */ } }
   }
-  // Conflict records for places where the open editor and the pulled change overlapped. No merge commit carries them:
-  // they are written into the conflicts folder of the working tree and go out with the next commit, like the note.
-  async recordEditorConflicts(list, at) {
+  // Conflict records for places where the open editor (or a held file) and the pulled change overlapped. No merge commit
+  // carries them: they are written into the conflicts folder of the working tree and go out with the next commit, like the
+  // note. `local`: the records of a held file stay in .git/orbit-sync/held-conflicts/ instead, since they quote the
+  // member's refused words, and go out with the held change (engine-access.js releaseHeldConflicts).
+  async recordEditorConflicts(list, at, { local = false } = {}) {
     try {
-      const members = (await this.hooks.members?.()) || [], oursLogin = await this.localLogin(), written = [];
-      let folder = typeof this.settings.conflictFolder === "function" ? this.settings.conflictFolder() : this.settings.conflictFolder;
-      folder = await this.spellIn("HEAD", folder);
-      await this.fs.mkdir(this.workFile(folder), { recursive: true });
-      for (const { path, conflict, theirs } of list.slice(0, 20)) {
-        const [email, name] = (await this.git.text(["log", "-1", "--format=%ae%x00%an", "HEAD", "--", path], { ok: [0, 128] })).trim().split("\0");
-        const item = { schema: 1, id: randomUUID(), path, kind: conflict.kind, at, line: conflict.line || 0, from: conflict.from || 0, to: conflict.to || 0,
-          quote: conflict.quote || "", prefix: conflict.prefix || "", suffix: conflict.suffix || "", base: conflict.base || "", ours: conflict.ours || "", theirs: conflict.theirs || "",
-          oursLogin, theirsLogin: loginOf(email, name, members), copyPath: "" };
-        if (conflict.pointer !== undefined) item.pointer = conflict.pointer;
-        // Long passages go to a copy of the other side's file, as in a merge of two commits.
-        if (["quote", "base", "ours", "theirs"].some(key => capText(item[key]) === null)) {
-          item.copyPath = copyPath(path, item.theirsLogin, new Date(at));
-          await this.fs.writeFile(this.workFile(item.copyPath), theirs);
-          for (const key of ["quote", "base", "ours", "theirs"]) item[key] = capText(item[key]) ?? "";
-        }
-        await this.fs.writeFile(this.workFile(`${folder}/${item.id}.json`), JSON.stringify(item, null, 2) + "\n");
-        written.push(item);
+      const items = await this.conflictItems(list, at);
+      if (!items.length) return;
+      if (local) {
+        await this.keepHeldConflicts(items);
+        try { this.log?.info?.("sync.conflict", { count: items.length, editor: true, held: "kept", items: items.map(entry => ({ path: entry.item.path, kind: entry.item.kind })) }, { keep: true }); } catch { /* Diagnostics only. */ }
+        return;
       }
-      if (!written.length) return;
-      this.stats.conflicts += written.length; this.dirty = true;
-      try { this.log?.info?.("sync.conflict", { count: written.length, editor: true, items: written.map(item => ({ path: item.path, kind: item.kind })) }, { keep: true }); } catch { /* Diagnostics only. */ }
-      this.hooks.onConflicts?.(written);
+      await this.writeConflicts(items);
+      this.stats.conflicts += items.length; this.dirty = true;
+      try { this.log?.info?.("sync.conflict", { count: items.length, editor: true, items: items.map(entry => ({ path: entry.item.path, kind: entry.item.kind })) }, { keep: true }); } catch { /* Diagnostics only. */ }
+      this.hooks.onConflicts?.(items.map(entry => entry.item));
     } catch (error) {
       try { this.log?.warn?.("sync.editor-conflict-failed", { error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ }
     }
+  }
+  // The records of a merge's conflicts ([{ path, conflict, theirs, theirsPath? }]) → [{ item, copy }]: `copy` is the other
+  // side's file when a passage is too long for the record (it goes to item.copyPath beside the note).
+  async conflictItems(list, at) {
+    const members = (await this.hooks.members?.()) || [], oursLogin = await this.localLogin(), items = [];
+    for (const { path, conflict, theirs, theirsPath } of list.slice(0, 20)) {
+      const [email, name] = (await this.git.text(["log", "-1", "--format=%ae%x00%an", "HEAD", "--", theirsPath || path], { ok: [0, 128] })).trim().split("\0");
+      const item = { schema: 1, id: randomUUID(), path, kind: conflict.kind, at, line: conflict.line || 0, from: conflict.from || 0, to: conflict.to || 0,
+        quote: conflict.quote || "", prefix: conflict.prefix || "", suffix: conflict.suffix || "", base: conflict.base || "", ours: conflict.ours || "", theirs: conflict.theirs || "",
+        oursLogin, theirsLogin: loginOf(email, name, members), copyPath: "" };
+      if (conflict.pointer !== undefined) item.pointer = conflict.pointer;
+      let copy = null;
+      // Long passages go to a copy of the other side's file, as in a merge of two commits.
+      if (["quote", "base", "ours", "theirs"].some(key => capText(item[key]) === null)) {
+        item.copyPath = copyPath(path, item.theirsLogin, new Date(at)); copy = theirs;
+        for (const key of ["quote", "base", "ours", "theirs"]) item[key] = capText(item[key]) ?? "";
+      }
+      items.push({ item, copy });
+    }
+    return items;
+  }
+  // Writes records into the store's conflicts folder of the working tree (and the copies beside their notes). Returns
+  // the vault paths written.
+  async writeConflicts(items) {
+    if (!items.length) return [];
+    let folder = typeof this.settings.conflictFolder === "function" ? this.settings.conflictFolder() : this.settings.conflictFolder;
+    folder = await this.spellIn("HEAD", folder);
+    await this.fs.mkdir(this.workFile(folder), { recursive: true });
+    const written = [];
+    for (const { item, copy } of items) {
+      if (item.copyPath && copy) { await this.fs.mkdir(nodePath.dirname(this.workFile(item.copyPath)), { recursive: true }); await this.fs.writeFile(this.workFile(item.copyPath), copy); written.push(item.copyPath); }
+      await this.fs.writeFile(this.workFile(`${folder}/${item.id}.json`), JSON.stringify(item, null, 2) + "\n");
+      written.push(`${folder}/${item.id}.json`);
+    }
+    return written;
   }
   // Returns the merge commit.
   async mergeInMemory(repo, before) {
@@ -12321,773 +15374,1236 @@ class SyncEngine {
   }
 }
 
-// The protection step, the private sort and the device-local housekeeping are methods of the engine kept in files of
-// their own; each method of a part class becomes a method of SyncEngine.
-for (const part of [ProtectPart, PrivatePart, LocalPart]) {
+// The protection step, the private sort, the device-local housekeeping and the edit rules are methods of the engine kept
+// in files of their own; each method of a part class becomes a method of SyncEngine.
+for (const part of [ProtectPart, PrivatePart, LocalPart, AccessPart]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(SyncEngine.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }
 
 module.exports = { deviceFile, lazyPath, scrubText, scrubCredentials, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, collapseSkipped, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, MASS_DELETE, unsharedName };
 
 },
-"orbit-sync/src/engine-local.js": (module, exports) => {
+"orbit-sync/src/engine-access.js": (module, exports) => {
 "use strict";
 
-// Device-local housekeeping of the engine: Git's maintenance at an idle moment, and the cleanup of what Orbit Sync leaves
-// inside the Git folder. The methods run as methods of the engine (engine.js mixes this class in), so `this` is the
-// SyncEngine. Nothing here touches a tracked file, a ref or the working tree.
-const nodePath = require("node:path");
-const { KEPT_DIR } = __orbitUse("orbit-sync/src/protection.js");
-const { MOVES_LOG } = __orbitUse("orbit-sync/src/private-sort.js");
-
-const DAY = 24 * 3600000, MAINTAIN_DELAY_MS = 30000, STALE_MS = 10 * 60000;
-// Kept-aside versions older than this, and conflict copies under the configuration folder (config-sync.js), go.
-const KEEP_DAYS = 30, MOVES_MAX_BYTES = 1048576;
-const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json", INDEX = "orbit-sync-index-";
-
-class LocalPart {
-  // Fetches run without Git's automatic maintenance, so a repack never starts in the middle of a cycle. Instead, at most
-  // once a day and only while the person is away, `git maintenance run --auto` and a commit graph with changed-path
-  // filters run under the vault lock (no cycle runs beside them; one that comes waits). The commit graph also speeds up
-  // the history reads of the other Orbit plugins (`git log -- <path>`). Called after a synced cycle of an idle device.
-  planMaintenance() {
-    if (this.stopped || this.maintainTimer || (this.maintainedAt !== undefined && this.clock.now() - this.maintainedAt < DAY)) return;
-    this.maintainTimer = this.clock.setTimeout(() => { this.maintainTimer = null; void this.maintain().catch(() => {}); }, MAINTAIN_DELAY_MS);
-  }
-  async maintain({ force = false } = {}) {
-    if (this.stopped || this.running || (!force && this.isActive())) return false;
-    await this.locate();
-    const file = this.gitFile(MAINTAINED.split("/").join(nodePath.sep));
-    if (this.maintainedAt === undefined) {
-      try { this.maintainedAt = Number(JSON.parse(await this.fs.readFile(file, "utf8")).at) || 0; } catch { this.maintainedAt = 0; }
-    }
-    if (!force && this.clock.now() - this.maintainedAt < DAY) return false;
-    return this.exclusive(async () => {
-      if (this.stopped || await this.pausedUntil() || (await this.heldLocks()).length) return false;
-      const started = this.clock.now();
-      // Written first: a maintenance that fails or is cut short is tried again tomorrow, not after every cycle.
-      this.maintainedAt = started;
-      try { await this.fs.mkdir(nodePath.dirname(file), { recursive: true }); await this.fs.writeFile(file, JSON.stringify({ at: started }) + "\n"); } catch { /* Remembered for this session. */ }
-      let failed = "";
-      try {
-        // In the foreground: a detached repack would outlive the lock.
-        await this.git.run(["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false", "maintenance", "run", "--auto", "--quiet"]);
-        await this.git.run(["commit-graph", "write", "--reachable", "--changed-paths"]);
-      } catch (error) { failed = String(error?.name || "Error"); }
-      try {
-        const ms = this.clock.now() - started;
-        if (failed) this.log?.warn?.("sync.maintenance-failed", { ms, error: failed }); else this.log?.perf?.("sync.maintenance", ms);
-      } catch { /* Diagnostics only. */ }
-      return !failed;
-    });
-  }
-
-  // What Orbit Sync left in the Git folder and no longer needs: [{ kind, path, bytes }], and with dryRun false it is
-  // removed, under the vault lock. kept: folders of kept-aside versions older than KEEP_DAYS, and empty ones. moves: the
-  // start of the private move log beyond MOVES_MAX_BYTES (the newest lines stay). index: merge indexes a crash left.
-  // lock: lock files of a killed Git (heldLocks: old, and no Git process of this repository runs). legacy: the
-  // held-deletes.json of an early 0.1.0 development build.
-  async cleanupLocal({ dryRun = true } = {}) {
-    await this.locate();
-    const work = async () => {
-      const items = [], now = this.clock.now(), fs = this.fs;
-      const shown = file => `.git/${nodePath.relative(this.gitDir, file).split(nodePath.sep).join("/")}`;
-      const sizeOf = async file => {
-        let stat;
-        try { stat = await fs.lstat(file); } catch { return 0; }
-        if (!stat.isDirectory()) return stat.size;
-        let total = 0;
-        for (const name of await fs.readdir(file).catch(() => [])) total += await sizeOf(nodePath.join(file, name));
-        return total;
-      };
-      const remove = async (kind, file, bytes, recursive = false) => {
-        items.push({ kind, path: shown(file), bytes });
-        if (dryRun) return;
-        try { if (recursive) await fs.rm(file, { recursive: true, force: true }); else await fs.unlink(file); }
-        catch (error) { items.at(-1).error = String(error?.code || "error"); }
-      };
-      // Kept folders are named by their UTC time (protection.js keptFolder), with "-" for ":".
-      const keptRoot = this.gitFile(KEPT_DIR.split("/").join(nodePath.sep));
-      for (const name of await fs.readdir(keptRoot).catch(() => [])) {
-        const folder = nodePath.join(keptRoot, name);
-        let at = Date.parse(name.replace(/T(\d\d)-(\d\d)-(\d\d)/, "T$1:$2:$3"));
-        if (!Number.isFinite(at)) { try { at = (await fs.stat(folder)).mtimeMs; } catch { continue; } }
-        const bytes = await sizeOf(folder), empty = !(await fs.readdir(folder).catch(() => [""])).length;
-        if (empty || now - at > KEEP_DAYS * DAY) await remove("kept", folder, bytes, true);
-      }
-      const moves = this.gitFile(MOVES_LOG.split("/").join(nodePath.sep));
-      try {
-        const size = (await fs.stat(moves)).size;
-        if (size > MOVES_MAX_BYTES) {
-          const text = await fs.readFile(moves, "utf8"), lines = text.split("\n").filter(Boolean), keep = [];
-          let bytes = 0;
-          for (let index = lines.length - 1; index >= 0; index--) { bytes += Buffer.byteLength(lines[index], "utf8") + 1; if (bytes > MOVES_MAX_BYTES) break; keep.unshift(lines[index]); }
-          const next = keep.length ? `${keep.join("\n")}\n` : "";
-          items.push({ kind: "moves", path: shown(moves), bytes: size - Buffer.byteLength(next, "utf8") });
-          if (!dryRun) { const temp = `${moves}.tmp`; await fs.writeFile(temp, next, "utf8"); await fs.rename(temp, moves); }
-        }
-      } catch { /* No log. */ }
-      for (const name of (await fs.readdir(this.gitDir).catch(() => [])).filter(item => item.startsWith(INDEX))) {
-        const file = this.gitFile(name);
-        try { const stat = await fs.stat(file); if (now - stat.mtimeMs > STALE_MS) await remove("index", file, stat.size); } catch { /* Gone already. */ }
-      }
-      for (const lock of (await this.heldLocks()).filter(item => item.stale)) await remove("lock", lock.file, 0);
-      const legacy = this.gitFile(HELD_DELETES.split("/").join(nodePath.sep));
-      try { await remove("legacy", legacy, (await fs.stat(legacy)).size); } catch { /* None. */ }
-      if (!dryRun && items.some(item => item.kind === "lock") && this.state.staleLock) this.set({ staleLock: false });
-      return items;
-    };
-    return dryRun ? work() : this.exclusive(work);
-  }
-}
-
-module.exports = { LocalPart, KEEP_DAYS, DAY };
-
-},
-"orbit-sync/src/private-sort.js": (module, exports) => {
-"use strict";
-
-// Ignored files into the vault's private folder (Orbit Collab 0.1.0, TeamHub Feature 10). Git moves only the files that it
-// tracks: when the team moves or renames a folder, a file that a device ignores stays at its old path and keeps the old
-// folder on that device, also at the top level (a Finder .DS_Store alone is enough). protection.json names the vault's
-// private top-level folder (`privateFolder`; TeamHub: 私有), which Git ignores as a whole and no Orbit plugin scans. The
-// engine (engine.js sortPrivate) moves a member's ignored files there under their old paths and removes the folders that
-// only system files kept.
+// Commit-time edit rules (Orbit Collab 0.1.0-dev.6), the engine's part. The methods run as methods of the engine
+// (engine.js mixes this class in, as it does ProtectPart), so `this` is the SyncEngine. orbit-collab-core/access.js
+// answers whether a member may change a path; access-guard.js holds the pure rules for what is never judged and which
+// changes are exempt. hooks.access() gives the rules for this device's commit, or null on a maintainer's device, while
+// `enforce` is off and without a usable rules file: then nothing here holds anything.
 //
-// The rules mirror TeamHub's `python3 Tools/teamhub.py private` (Tools/teamhub/commands/private.py); change both together.
-// Pure rules here: no Obsidian imports, no Git, no file system.
-
-// System files: deleted only together with a folder that holds nothing else (compared in lower case).
-const SYSTEM_NAMES = new Set([".ds_store", "thumbs.db", "desktop.ini", "icon\r"]);
-const SYSTEM_FOLDER = "__pycache__";
-// Editor swap and temp files and Office lock files stay where they are.
-const EDITOR = /^(?:~\$.*|.*\.(?:swp|swo|swx|tmp))$/i;
-// Credentials are reported, never moved: they do not belong in the vault at all.
-const SECRET = /^(?:\.env(?:\..+)?|.+\.(?:pem|key))$/i;
-const SECRET_EXAMPLE = ".env.example";
-// Hidden folders that hold a member's private originals move like other files; every other hidden folder is tool state.
-const PRIVATE_HIDDEN = new Set([".private-originals"]);
-// Dependency trees stay: moving one breaks the project that installed it, and it can hold tens of thousands of files.
-const DEPENDENCIES = new Set(["node_modules", "bower_components"]);
-// A *.key file at least this large is a Keynote document; a smaller one is read to tell a key from a document, so an
-// evicted cloud copy of a large file is never downloaded for the check.
-const KEYNOTE_MIN_BYTES = 65536;
-// Obsidian Git's list of conflicted files, at the vault root.
-const CONFLICT_LIST = "conflict-files-obsidian-git.md";
-const ARCHIVE = "archive";
-// TeamHub's private folder. The engine never commits a path inside a top-level folder of this name, or of the name that
-// protection.json gives, whatever the ignore rules say: one broken .gitignore line must not publish every member's
-// private files.
-const PRIVATE_FALLBACK = "私有";
-// The local record of every move and removal, inside the Git folder, so it never syncs.
-const MOVES_LOG = "orbit-sync/private-moves.jsonl";
-// Files open in a tab wait this long before the next try; runs that failed wait longer each time (RETRY_STEPS), so a
-// file that can never move (locked, read-only, on another volume) costs one run a day, not one every few minutes.
-const RETRY_MS = 5 * 60000;
-const RETRY_STEPS = [5 * 60000, 15 * 60000, 60 * 60000, 24 * 60 * 60000];
-
-const nfc = value => String(value).normalize("NFC");
-// The key that identifies a path on any disk: NFC (macOS may keep NFD names) and lower case (macOS and Windows ignore it).
-const pathKey = value => nfc(value).toLowerCase();
-
-// move, secret, system or stay for an ignored path. A trailing / marks a folder that Git lists as a whole: a nested
-// repository or a linked worktree, which stays (moving it would break its Git data and the tools that use it).
-function kindOf(path) {
-  if (String(path).endsWith("/")) return "stay";
-  const parts = String(path).split("/"), name = parts.pop(), folders = parts;
-  const lower = name.toLowerCase();
-  if (folders.includes(SYSTEM_FOLDER) || SYSTEM_NAMES.has(lower) || lower.endsWith(".pyc")) return "system";
-  if (folders.some(part => DEPENDENCIES.has(part))) return "stay";
-  if (folders.some(part => part.startsWith(".") && !PRIVATE_HIDDEN.has(part))) return "stay";
-  if (path === CONFLICT_LIST || EDITOR.test(name)) return "stay";
-  if (SECRET.test(name) && lower !== SECRET_EXAMPLE) return "secret";
-  if (name.startsWith(".") && !PRIVATE_HIDDEN.has(name)) return "stay";
-  return "move";
+// - Hold in place. A change the rules refuse is left out of the commit and nothing else happens to it: the file stays
+//   exactly as the member wrote it (modified, untracked or deleted in the working tree), never moved to kept/ and never
+//   restored, because the note may be open in an editor. status().heldAccess lists it. Every cycle that looks at the
+//   files judges it again, so a grant, `enforce` turned off or an unusable rules file publishes it without any action.
+// - Both ends of a move. A held end holds the other end too (paired by a rename this device saw, else by content, else
+//   by file name, which the status marks as a guess), so a move into a folder the member may not change never publishes
+//   the deletion of the source, and a move out of one never publishes a second copy.
+// - Pulls keep working. A pull that changes a held file never touches the member's file: the pulled version goes into
+//   the index first (Git's two-way merge then keeps that entry and leaves the working file alone), and after the
+//   fast-forward the member's text, the version it was based on and the pulled version merge by the rules of any merge
+//   (merge.js), written through the editor when the note is open. The same holds for the source of a held move: its
+//   pulled change merges into the move's new file. A pull that deletes or moves away a held note leaves the member's
+//   file where it is (it becomes a new file, still held). Where both changed the same words, the member's text stays
+//   and a conflict record keeps the other version; it stays on this device until the held change is published.
+// - Unfinished work survives a restart. .git/orbit-sync/held-merges.json keeps the base of each merge a pull started
+//   (a path is never committed before its merge finishes: publishing it unmerged would undo the pulled change), each file
+//   moved aside for a fast-forward, and each held file whose note the team deleted. Device files are written through a
+//   temporary file and a rename.
+// - Two ways out, both a person's choice: 申请编辑 (Identity's request to the owner) and 放弃我的修改 (discardHeld: the
+//   member's version goes to .git/orbit-sync/kept/<time>/ first, then the team's version comes back).
+// - Older builds. On a maintainer's device the commits that pulls bring are judged from a cursor kept in
+//   .git/orbit-sync/access-audit.json (never the history before it), with the maintainers' committed rules, and those that
+//   crossed the rules are listed in status().crossed for the maintainers to decide on; nothing is ever reverted.
+const nodePath = require("node:path");
+const { randomUUID } = require("node:crypto");
+const access = __orbitUse("orbit-collab-core/access.js");
+const { managedPath, boardPage, boardKind, memberFolderOk, noteKind, notePolicy, judgeChange, renameIndex } = __orbitUse("orbit-sync/src/access-guard.js");
+const { mergeFile } = __orbitUse("orbit-sync/src/merge.js");
+const { keptFolder } = __orbitUse("orbit-sync/src/protection.js");
+const { loginOf } = __orbitUse("orbit-sync/src/login.js");
+// A pull that waits for a pause in typing (settleDeferredForPull): the cycle ends without an error and comes back soon.
+class SyncWait extends Error {
+  constructor(message, detail = "") { super(message); this.state = "waiting"; this.detail = detail; this.wait = true; }
 }
 
-// The first bytes of a *.key file that make it a Keynote document (a ZIP archive), not a private key.
-function isZip(bytes) { return Boolean(bytes) && bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04; }
-
-// The top-level entries that Git is asked about: not hidden, not Archive (any case), not the private folder itself.
-function topLevelNames(names, privateFolder) {
-  const own = pathKey(privateFolder);
-  return names.filter(name => typeof name === "string" && name && !name.startsWith(".") && name.toLowerCase() !== ARCHIVE && pathKey(name) !== own);
-}
-
-// <privateFolder>/<path>, or "<stem> (n)<suffix>" beside it for n = 2, 3, …; `taken(candidate)` (may be async) says
-// whether a path is in use on disk or already planned.
-async function destination(path, privateFolder, taken) {
-  const rel = String(path).replace(/\/$/, ""), cut = rel.lastIndexOf("/");
-  const folder = cut >= 0 ? rel.slice(0, cut) : "", name = rel.slice(cut + 1), dot = name.lastIndexOf(".");
-  const [stem, suffix] = path.endsWith("/") || name.startsWith(".") || dot <= 0 ? [name, ""] : [name.slice(0, dot), name.slice(dot)];
-  const base = folder ? `${privateFolder}/${folder}/` : `${privateFolder}/`;
-  for (let number = 1; number < 10000; number += 1) {
-    const candidate = base + (number === 1 ? name : `${stem} (${number})${suffix}`);
-    if (!(await taken(candidate))) return candidate;
-  }
-  throw Object.assign(new Error("no free name"), { code: "ENAMES" });
-}
-
-// Every folder that holds an ignored path (each ancestor, the top level included), deepest first.
-function candidateFolders(paths) {
-  const folders = new Set();
+// The notes and canvases whose text the guard reads; other files are judged by their path alone.
+const TEXT = /\.(?:md|canvas)$/i;
+// Renames this device saw are remembered for an hour (the link updates that follow one arrive within seconds), at most
+// RENAME_MAX of them.
+const RENAME_MS = 3600000, RENAME_MAX = 5000;
+const PENDING = "orbit-sync/held-merges.json", AUDIT = "orbit-sync/access-audit.json";
+const HELD_CONFLICTS = "orbit-sync/held-conflicts", ASIDE = "orbit-sync/held-aside";
+const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20;
+// The audit of a pull's commits waits this long (settings.auditDelayMs): Orbit Identity takes in the pulled journal
+// records shortly after a pull, and a vote's block is judged by its decision.
+const AUDIT_DELAY_MS = 5000;
+// A merge into an open editor is written only if the editor still holds the text the merge read (the plugin checks it in
+// the same synchronous step as the change); else it is computed again from the current text, at most EDITOR_TRIES times,
+// EDITOR_RETRY_MS apart (enough for Obsidian to copy one pane's typing to another, 10 ms after an edit).
+const EDITOR_TRIES = 3, EDITOR_RETRY_MS = 50;
+// Tries of editor merges stop for a commit step or a pull once EDITOR_BUDGET_MS have passed (each later note gets one
+// try), so the vault lock is never held long. A merge deferred because of typing is listed in the status after
+// TYPING_LIST_MS, and after TYPING_FILE_MS it goes through the file instead of the editor (Obsidian then merges the
+// file's change into its editor itself, keeping its unsaved text).
+const EDITOR_BUDGET_MS = 1000, TYPING_LIST_MS = 120000, TYPING_FILE_MS = 600000;
+// The guard reads a blob of at most 2 MiB (a larger file is never exempt) and at most 200 blobs per Git process, so a
+// large set of held files never exceeds what one process may return.
+const BLOB_MAX = 2 * 1048576, BLOB_BATCH = 200;
+// Path lists on a command line stay below this many characters (Windows allows 32,767 for the whole line).
+const PATH_CHARS = 6000;
+// Symbolic links and submodules never take part in a merge of held files.
+const SPECIAL = new Set(["120000", "160000"]);
+const nameOf = path => String(path).split("/").pop();
+const lf = text => String(text).replace(/^﻿/, "").replace(/\r\n/g, "\n");
+const buffer = text => (text === null ? null : Buffer.from(text, "utf8"));
+const ID_FILE = /^[0-9a-f-]{36}$/;
+function chunksOf(paths, limit = PATH_CHARS) {
+  const out = [];
+  let batch = [], size = 0;
   for (const path of paths) {
-    const parts = String(path).replace(/\/$/, "").split("/");
-    if (!String(path).endsWith("/")) parts.pop();
-    for (let depth = 1; depth <= parts.length; depth += 1) folders.add(parts.slice(0, depth).join("/"));
+    if (batch.length && size + path.length + 3 > limit) { out.push(batch); batch = []; size = 0; }
+    batch.push(path); size += path.length + 3;
   }
-  const depth = folder => folder.split("/").length;
-  return [...folders].sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
+  if (batch.length) out.push(batch);
+  return out;
 }
 
-// The folders of `folders` whose parent is not among them, in name order.
-function topmost(folders) {
-  const chosen = new Set(folders);
-  return folders.filter(folder => !chosen.has(folder.slice(0, Math.max(0, folder.lastIndexOf("/"))))).sort();
-}
+class AccessPart {
+  // ---- The commit ----
 
-module.exports = { SYSTEM_NAMES, SYSTEM_FOLDER, KEYNOTE_MIN_BYTES, MOVES_LOG, PRIVATE_FALLBACK, RETRY_MS, RETRY_STEPS, nfc, pathKey, kindOf, isZip, topLevelNames, destination, candidateFolders, topmost };
-
-},
-"orbit-sync/src/protection.js": (module, exports) => {
-"use strict";
-
-// Protected paths on members' devices (Orbit Collab 0.1.0). The team file <tools>/obsidian/protection.json names the files
-// and folders that only the maintainers change (the agent rules, guides, memory, templates, tools) and whether members may
-// add top-level entries. On a member's device Orbit Sync never commits a change there: the member's version is kept
-// aside outside the vault (.git/orbit-sync/kept/<UTC time>/<path>, never deleted automatically) and the team's version
-// comes back from HEAD. Pulls and merges of the maintainers' changes are never held back. Old builds never read the file.
-//
-//   {"schema":1,"paths":["AGENTS.md","Guides/","Tools/"],"allow":["Memory/Members/{login}.md","Memory/Members/{login}/"],
-//    "topLevel":true,"gitHook":false,"privateFolder":"私有"}
-//
-// `privateFolder` (optional, every device and role) names the vault's private top-level folder: Orbit Sync moves the
-// files that Git ignores into it (private-sort.js). Older builds ignore the key.
-//
-// Pure rules here (no Obsidian imports, no Git): the engine applies them (engine.js protect), ConfigSync reads the file.
-
-const SCHEMA = 1, MAX_ENTRIES = 200, MAX_LENGTH = 200;
-// The kept versions, inside the Git folder so they never sync and never show in the vault.
-const KEPT_DIR = "orbit-sync/kept";
-const lower = value => String(value).toLowerCase();
-
-function validEntry(value) {
-  if (typeof value !== "string" || !value || value.length > MAX_LENGTH || value.startsWith("/") || value.includes("\\") || /[\u0000-\u001f]/.test(value)) return false;
-  const parts = value.replace(/\/$/, "").split("/");
-  return parts.every(part => part && part !== "." && part !== "..");
-}
-
-// protection.json text → { schema, paths, allow, topLevel, gitHook, privateFolder }, or { error, detail } when it cannot be
-// used. A newer schema is reported as such: this build is too old to read it, and nothing is protected. `privateFolder` is
-// one visible folder name at the vault root ("" without one).
-function parseProtection(text) {
-  let raw;
-  try { raw = JSON.parse(text); } catch (error) { return { error: "invalid", detail: error.message }; }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "invalid", detail: "not an object" };
-  if (raw.schema !== SCHEMA) return Number.isInteger(raw.schema) && raw.schema > SCHEMA ? { error: "newer", schema: raw.schema } : { error: "invalid", detail: "schema" };
-  const list = key => raw[key] === undefined ? [] : Array.isArray(raw[key]) && raw[key].length <= MAX_ENTRIES && raw[key].every(validEntry) ? [...raw[key]] : null;
-  const paths = list("paths"), allow = list("allow");
-  if (!paths) return { error: "invalid", detail: "paths" };
-  if (!allow) return { error: "invalid", detail: "allow" };
-  if (raw.topLevel !== undefined && typeof raw.topLevel !== "boolean") return { error: "invalid", detail: "topLevel" };
-  if (raw.gitHook !== undefined && typeof raw.gitHook !== "boolean") return { error: "invalid", detail: "gitHook" };
-  // A bad privateFolder only turns the private sort off (privateFolderInvalid); it never costs the protection rules. One
-  // trailing "/" is accepted, as folder entries elsewhere in the file end with one.
-  let privateFolder = "", privateFolderInvalid = false;
-  if (raw.privateFolder !== undefined && raw.privateFolder !== "") {
-    const value = typeof raw.privateFolder === "string" ? raw.privateFolder.replace(/\/$/, "") : null;
-    if (value && validEntry(value) && !value.includes("/") && !value.startsWith(".") && value === value.trim()) privateFolder = value;
-    else privateFolderInvalid = true;
-  }
-  return { schema: SCHEMA, paths, allow, topLevel: raw.topLevel === true, gitHook: raw.gitHook === true, privateFolder, privateFolderInvalid };
-}
-
-// One entry as a matcher: a folder ("Guides/") matches everything below it, a file matches itself. Comparisons ignore case
-// (the first segment must; the rest does too, which only ever protects more).
-const matcher = entry => ({ text: lower(entry), folder: entry.endsWith("/") });
-const matches = (path, item) => { const value = lower(path); return item.folder ? value.startsWith(item.text) : value === item.text; };
-
-// The rules for one device: `{login}` in allow entries becomes the device's verified login; without a login those entries
-// allow nothing.
-function rulesFor(parsed, login) {
-  if (!parsed || parsed.error) return null;
-  const who = typeof login === "string" && /^[a-z0-9-]{1,39}$/i.test(login) ? login : "";
-  const allow = parsed.allow.filter(entry => who || !entry.includes("{login}")).map(entry => matcher(entry.replace(/\{login\}/g, who)));
-  return { paths: parsed.paths.map(matcher), allow, topLevel: parsed.topLevel, gitHook: parsed.gitHook, login: who };
-}
-// Whether a change to `path` is the maintainers' alone under these rules.
-function isProtected(path, rules) {
-  if (!rules || typeof path !== "string" || !path) return false;
-  return rules.paths.some(item => matches(path, item)) && !rules.allow.some(item => matches(path, item));
-}
-const topOf = path => String(path).split("/")[0];
-
-// The folder for one refusal batch: .git/orbit-sync/kept/<UTC time>, with a time that every file system accepts.
-function keptFolder(now) { return `${KEPT_DIR}/${new Date(now).toISOString().replace(/:/g, "-")}`; }
-
-// ---- The optional managed pre-commit hook (gitHook: true) ----
-
-const HOOK_MARK = "# orbit-sync managed pre-commit hook";
-const shellQuote = value => `'${String(value).replace(/'/g, "'\\''")}'`;
-// A POSIX sh hook (Git for Windows runs hooks with its own sh) that refuses a commit touching protected paths, or adding a
-// top-level entry, unless the committer is a maintainer (GitHub noreply login). Orbit Sync's own commits carry
-// ORBIT_SYNC_COMMIT=1 and are let through: they never contain such changes. Patterns are lowercased ASCII; a path with a
-// newline in its name is not checked.
-function hookScript(rules, maintainers) {
-  // A case pattern: the literal text in single quotes (no glob characters count there), then `*` for a folder.
-  const pattern = item => `${shellQuote(item.text)}${item.folder ? "*" : ""}`;
-  const cases = (items, action) => items.length ? `  case "$lower" in\n${items.map(item => `    ${pattern(item)}) ${action} ;;`).join("\n")}\n  esac\n` : "";
-  const allow = cases(rules.allow, "continue");
-  const deny = cases(rules.paths, 'bad="$bad$nl  $path"; continue');
-  const list = maintainers.map(login => lower(login)).filter(login => /^[a-z0-9-]{1,39}$/.test(login));
-  return `#!/bin/sh
-${HOOK_MARK} (protection.json). Orbit Sync rewrites this file; turn gitHook off in protection.json to remove it.
-[ -n "$ORBIT_SYNC_COMMIT" ] && exit 0
-# Merges, cherry-picks and reverts carry other people's changes: never refused here.
-gitdir=$(git rev-parse --git-dir 2>/dev/null)
-for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do [ -n "$gitdir" ] && [ -e "$gitdir/$state" ] && exit 0; done
-email=$(git var GIT_COMMITTER_IDENT 2>/dev/null | sed -n 's/.*<\\(.*\\)>.*/\\1/p' | tr '[:upper:]' '[:lower:]')
-login=$(printf '%s' "$email" | sed -n 's/^\\([0-9]*+\\)\\{0,1\\}\\([^@]*\\)@users\\.noreply\\.github\\.com$/\\2/p')
-for maintainer in ${list.join(" ") || "''"}; do [ -n "$login" ] && [ "$login" = "$maintainer" ] && exit 0; done
-bad=""
-nl='
-'
-tops=$(git ls-tree --name-only -z HEAD 2>/dev/null | tr '\\000' '\\n' | tr '[:upper:]' '[:lower:]')
-# NUL-separated pairs (status, path), so no name is quoted; no globbing of names with * or ?.
-set -f
-IFS='
-'
-next=""
-for field in $(git diff --cached --name-status --no-renames -z | tr '\\000' '\\n'); do
-  if [ -z "$next" ]; then next=$(printf '%s' "$field" | cut -c1); continue; fi
-  status=$next; next=""; path=$field
-  lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
-${allow}${deny}${rules.topLevel ? `  if [ "$status" = "A" ]; then
-    top=$(printf '%s' "$lower" | cut -d/ -f1)
-    printf '%s\\n' "$tops" | grep -Fqx -- "$top" || bad="$bad$nl  $path (new top-level entry)"
-  fi
-` : ""}done
-[ -z "$bad" ] && exit 0
-echo "These files are managed by the maintainers (${list.map(login => `@${login}`).join(", ")}); this commit was refused:$bad" >&2
-echo "Ask a maintainer to make this change." >&2
-exit 1
-`;
-}
-
-// The paths held when protection.json cannot be read and no rules were read yet: the agent files and folders, first
-// segments without regard to case (matching ignores case throughout).
-const FALLBACK = Object.freeze({ schema: SCHEMA, paths: ["AGENTS.md", "README.md", ".agents/", ".github/", ".gitignore", ".gitattributes", ".ignore", ".split-explorer", "guides/", "memory/", "templates/", "tools/"],
-  allow: ["memory/members/{login}.md", "memory/members/{login}/"], topLevel: false, gitHook: false });
-
-module.exports = { FALLBACK, SCHEMA, KEPT_DIR, HOOK_MARK, parseProtection, rulesFor, isProtected, topOf, keptFolder, hookScript, validEntry };
-
-},
-"orbit-sync/src/engine-private.js": (module, exports) => {
-"use strict";
-
-// The private sort as the engine runs it (private-sort.js holds the pure rules): ignored files move into the vault's
-// private folder at the end of a cycle. The methods run as methods of the engine (engine.js mixes this class in), so
-// `this` is the SyncEngine.
-const nodePath = require("node:path");
-const { kindOf, isZip, topLevelNames, destination, candidateFolders, topmost, nfc, pathKey, KEYNOTE_MIN_BYTES, MOVES_LOG, RETRY_MS: PRIVATE_RETRY_MS, RETRY_STEPS: PRIVATE_RETRY_STEPS } = __orbitUse("orbit-sync/src/private-sort.js");
-
-class PrivatePart {
-  // Runs at the end of a cycle that synced, never a hot one, while protection.json names a private folder: at startup,
-  // after a pull that deleted tracked paths, when the folder setting changes and on a manual sync. Files open in a tab
-  // are tried again after PRIVATE_RETRY_MS; a run that failed waits longer each time (PRIVATE_RETRY_STEPS), and each kind
-  // of failure reaches the diagnostics once per session. Never stops the cycle, except for a pause or a branch change.
-  async sortPrivateStep(reason, repo = null) {
-    const folder = await this.readPrivateNames();
-    if (!folder) { this.privateDue = false; this.privateSeen = ""; this.privateFailures = 0; return null; }
-    const forced = reason === "manual";
-    if (folder !== this.privateSeen) { this.privateDue = true; this.privateRetryAt = 0; this.privateFailures = 0; }
-    if (!forced && (!this.privateDue || this.clock.now() < this.privateRetryAt)) return null;
-    await this.checkPause();
-    if (repo) await this.onBranch(repo);
-    let result;
-    try { result = await this.step("private", () => this.sortPrivate(folder)); }
-    catch (error) {
-      const code = String(error?.code || error?.name || "error").slice(0, 40);
-      result = { at: this.clock.now(), folder, moved: 0, removed: 0, secrets: 0, waiting: 0, failed: 1, errors: { [code]: 1 } };
-      this.set({ privateSort: { ...result, errors: undefined, error: code } });
-    }
-    this.privateSeen = folder;
-    if (result.failed) {
-      this.privateFailures += 1;
-      this.privateDue = true;
-      this.privateRetryAt = this.clock.now() + PRIVATE_RETRY_STEPS[Math.min(this.privateFailures, PRIVATE_RETRY_STEPS.length) - 1];
-      // A file that waits only for its tab to close keeps the short retry, whatever the backoff of the failures.
-      if (result.waiting) this.privateRetryAt = Math.min(this.privateRetryAt, this.clock.now() + PRIVATE_RETRY_MS);
-      // These files are private: diagnostics get error codes and counts, never names.
-      const signature = Object.keys(result.errors || {}).sort().join(",");
-      if (!this.privateLogged.has(signature)) {
-        this.privateLogged.add(signature);
-        try { this.log?.warn?.("private.failed", { failed: result.failed, errors: result.errors || {}, moved: result.moved, removed: result.removed, retryMinutes: Math.round((this.privateRetryAt - this.clock.now()) / 60000) }); } catch { /* Diagnostics only. */ }
+  // Applies the rules to this commit's paths (after the protected paths, the team settings and the mass-deletion guard,
+  // which keep their own rules and come first) and returns the paths to stage: the allowed ones, and the conflict records
+  // kept for a held file that goes out now. `entries` is the parsed status (staged renames name their source). Costs no
+  // Git process while the path rules refuse nothing. An error is thrown to the caller (engine.js commitLocal), which
+  // never lets it stop the cycle.
+  async holdAccess(stage, candidates, tracked, entries = []) {
+    const pending = await this.loadPending();
+    // The guard of this step, kept for accessStep's error path (R2 of the second review): an error after this point
+    // holds what these rules refuse, never publishes it.
+    this.accessGuardNow = null;
+    const guard = this.hooks.access ? await this.hooks.access() : null;
+    this.accessGuardNow = guard;
+    if (guard?.rules) { this.accessRulesSeen = true; this.lastAccessGuard = guard; }
+    // The rules file could not be read (config-sync.js accessFile): the rules read before decide, and the status names
+    // the failure (accessError "read", since its first step) until a read succeeds.
+    if (guard?.readError) {
+      const since = this.state.accessError?.kind === "read" ? this.state.accessError.at : this.clock.now();
+      this.set({ accessError: { kind: "read", at: since, error: String(guard.readError.error || "Error"), file: String(guard.readError.path || ""), kept: Boolean(guard.rules) } });
+    } else if (this.state.accessError?.kind === "read") this.set({ accessError: null });
+    const actionOf = this.actionOf(candidates, tracked);
+    const held = new Map();
+    // A file whose merge with a pull has not finished is never committed, whatever the rules say: its text is still
+    // based on the version before the pull, and committing it would undo the pulled change. It waits for the merge.
+    // A merge into an open editor that kept meeting new typing waits the same way ("typing": in the status only after
+    // TYPING_LIST_MS, in its own list); a rule that refuses the same change still shows as a rule hold.
+    for (const path of stage) if (pending.has(path)) held.set(path, { path, action: actionOf(path), owners: [], reason: pending.get(path).kind === "editor" ? "typing" : "merge", mixed: false });
+    if (guard?.rules) {
+      const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
+      const context = { rules: guard.rules, enforce: true, protection: null, admins };
+      const refused = this.pathRefusals(stage, actionOf, guard, held);
+      if (refused.size) {
+        // Renames staged by hand (git mv) count like the ones Obsidian reported (noteRenames).
+        const staged = entries.filter(entry => entry.from && "RC".includes(entry.x)).map(entry => ({ from: entry.from, to: entry.path }));
+        for (const [path, entry] of await this.judgeRefused(refused, { context, actor, guard, staged, tracked })) held.set(path, entry);
+        await this.pairMoves(held, stage, actionOf, staged);
       }
-    } else {
-      this.privateFailures = 0;
-      this.privateDue = Boolean(result.waiting);
-      this.privateRetryAt = result.waiting ? this.clock.now() + PRIVATE_RETRY_MS : 0;
     }
-    return result;
+    await this.rememberMoves(held);
+    const skip = new Set();
+    for (const entry of held.values()) { skip.add(entry.path); if (entry.from) skip.add(entry.from); }
+    const out = stage.filter(path => !skip.has(path));
+    await this.settleAccess(held);
+    out.push(...await this.releaseHeldConflicts(new Set(out), skip));
+    return out;
   }
-  // Moves each member file that Git ignores outside the hidden top-level entries, Archive/ and the private folder to
-  // <folder>/<its path> by a rename on the vault's volume (never overwriting: a taken name gets " (2)" and so on), only
-  // where Git ignores the destination, then deletes the system files of each folder that holds nothing else and removes
-  // it, up to the top level. Credentials, tool state, editor files, dependency trees, nested repositories, files on
-  // another volume and open files stay. Moves and removals are listed in .git/orbit-sync/private-moves.jsonl on this
-  // device only; status and the notice get counts. Returns the counts and the error codes.
-  async sortPrivate(folder) {
-    const started = this.clock.now();
-    // The private folder must be a real folder (or not exist yet): a file, or a symbolic link, which Git's folder rule
-    // does not ignore, stops the run before anything moves.
-    try {
-      const stat = await this.fs.lstat(this.workFile(folder));
-      if (!stat.isDirectory()) throw Object.assign(new Error("not a folder"), { code: "PRIVATE_NOT_FOLDER" });
-    } catch (error) { if (error?.code !== "ENOENT") throw error; }
-    const rootDevice = (await this.fs.stat(this.root)).dev;
-    const tops = topLevelNames(await this.fs.readdir(this.root), folder);
-    // Only the repository's own ignore rules count (.gitignore files and .git/info/exclude). An empty core.excludesFile
-    // leaves out the member's global ignore file: a personal rule such as *.log or dist/ must not move files that the
-    // team's rules do not ignore, and such a file would look ignored on this device only.
-    const listed = tops.length ? await this.git.fields(["-c", "core.excludesFile=", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...tops]) : [];
-    const kinds = new Map();
-    for (const path of new Set(listed)) {
-      let kind = kindOf(path);
-      if (kind === "secret" && /\.key$/i.test(path) && await this.keynoteFile(path)) kind = "move";
-      kinds.set(path, kind);
-    }
-    let open = new Set();
-    try { open = new Set(((await this.hooks.openPaths?.()) || []).map(pathKey)); } catch { open = new Set(); }
-    const isOpen = path => { const key = pathKey(path); return open.has(key) || [...open].some(item => item.startsWith(`${key}/`)); };
-    const moved = [], errors = {}, planned = new Set(), plan = [];
-    let waiting = 0, failed = 0;
-    const fail = error => { failed += 1; const code = String(error?.code || "error").slice(0, 40); errors[code] = (errors[code] || 0) + 1; };
-    const taken = async candidate => planned.has(pathKey(candidate)) || this.lexists(candidate);
-    for (const [path, kind] of kinds) {
-      if (kind !== "move") continue;
-      if (isOpen(path)) { waiting += 1; continue; }
-      // A file on another volume (a share or a cloud drive mounted inside the vault) stays where it is: a move off that
-      // volume would be a copy and a deletion there.
-      let stat;
-      try { stat = await this.fs.lstat(this.workFile(path)); } catch (error) { fail(error); continue; }
-      if (stat.dev !== rootDevice) { kinds.set(path, "stay"); continue; }
-      try { const target = await destination(path, folder, taken); planned.add(pathKey(target)); plan.push({ path, target }); }
-      catch (error) { fail(error); }
-    }
-    // Only a destination that Git ignores is safe: a private folder that Git shares (a wrong setting, a negated rule)
-    // would put these files into the next commit. One check for all of them; the others stay where they are.
-    const ignoredTargets = plan.length ? await this.ignoredPaths(plan.map(item => item.target)) : new Set();
-    for (const { path, target } of plan) {
-      try {
-        if (!ignoredTargets.has(nfc(target))) throw Object.assign(new Error("not ignored"), { code: "UNIGNORED" });
-        await this.fs.mkdir(nodePath.dirname(this.workFile(target)), { recursive: true });
-        if (await this.lexists(target)) throw Object.assign(new Error("taken"), { code: "EEXIST" });
-        await this.fs.rename(this.workFile(path), this.workFile(target));
-        moved.push({ from: path, to: target });
-      } catch (error) { fail(error); }
-    }
-    // Folders that only system files keep once the member files left (a file that stays or waits keeps its folder).
-    const byName = new Map([...kinds].map(([path, kind]) => [nfc(path.replace(/\/$/, "")), kind]));
-    const order = candidateFolders([...kinds.keys()]), verdict = new Map();
-    for (const item of order) {
-      let entries;
-      try {
-        // A folder on another volume (a mount point and everything below it) is never cleaned up.
-        if ((await this.fs.lstat(this.workFile(item))).dev !== rootDevice) { verdict.set(nfc(item), false); continue; }
-        entries = await this.fs.readdir(this.workFile(item), { withFileTypes: true });
-      } catch { verdict.set(nfc(item), false); continue; }
-      let empty = true;
-      for (const entry of entries) {
-        const rel = nfc(`${item}/${entry.name}`);
-        empty = entry.isDirectory() ? verdict.get(rel) === true : byName.get(rel) === "system";
-        if (!empty) break;
-      }
-      verdict.set(nfc(item), empty);
-    }
-    const removable = order.filter(item => verdict.get(nfc(item)) === true), refused = [];
-    for (const item of removable) {
-      if (refused.some(other => other.startsWith(`${item}/`))) { refused.push(item); continue; }
-      try {
-        for (const entry of await this.fs.readdir(this.workFile(item), { withFileTypes: true })) {
-          if (entry.isDirectory()) continue;
-          if (byName.get(nfc(`${item}/${entry.name}`)) !== "system") throw Object.assign(new Error("changed"), { code: "ENOTEMPTY" });
-          await this.fs.unlink(nodePath.join(this.workFile(item), entry.name));
-        }
-        await this.fs.rmdir(this.workFile(item));
-      } catch (error) { refused.push(item); fail(error); }
-    }
-    const removed = topmost(removable.filter(item => !refused.includes(item)));
-    const secrets = [...kinds.values()].filter(kind => kind === "secret").length;
-    const result = { at: started, folder, moved: moved.length, removed: removed.length, secrets, waiting, failed };
-    this.set({ privateSort: result });
-    if (moved.length || removed.length) {
-      await this.recordPrivate(started, moved, removed);
-      try { this.log?.info?.("private.sorted", { moved: moved.length, removed: removed.length, secrets, waiting, failed }, { keep: true }); } catch { /* Diagnostics only. */ }
-    }
-    if (moved.length || removed.length || secrets) { try { this.hooks.onPrivateSorted?.({ ...result }); } catch { /* The notice is a courtesy. */ } }
-    return { ...result, errors };
-  }
-  async lexists(path) {
-    try { await this.fs.lstat(this.workFile(path)); return true; }
-    catch (error) { return !["ENOENT", "ENOTDIR"].includes(error?.code); }
-  }
-  // The paths of `paths` (NFC) that Git ignores (git check-ignore, which counts a tracked path as not ignored).
-  // check-ignore refuses --literal-pathspecs, and a name that starts with ":" would read as pathspec magic: each path goes
-  // in as "./<path>", which Git echoes back as given. One path that Git cannot judge (for example one behind a symbolic
-  // link) fails the whole batch; then each path is asked about alone, and such a path counts as not ignored.
-  async ignoredPaths(paths) {
-    const batch = async list => {
-      if (!list.length) return new Set();
-      const result = await this.git.run(["-c", "core.excludesFile=", "check-ignore", "-z", "--stdin"], { input: list.map(path => `./${path}\0`).join(""), ok: [0, 1], literal: false });
-      return new Set(result.stdout.toString("utf8").split("\0").filter(Boolean).map(path => nfc(path.replace(/^\.\//, ""))));
+  // A status entry's action: "delete", "edit" (tracked in HEAD) or "create".
+  actionOf(candidates, tracked) {
+    return path => {
+      const item = candidates.get(path);
+      if (item && (item.y === "D" || (item.x === "D" && item.y === " "))) return "delete";
+      return tracked.has(path) ? "edit" : "create";
     };
-    try { return await batch(paths); }
-    catch (error) { if (error?.code !== 128) throw error; }
-    // A destination behind a symbolic link counts as not ignored without asking Git; the rest goes in one batch again.
-    const linked = new Map();
-    const throughLink = async path => {
-      const parts = path.split("/");
-      for (let depth = 1; depth < parts.length; depth += 1) {
-        const folder = parts.slice(0, depth).join("/");
-        if (!linked.has(folder)) { let link = false; try { link = (await this.fs.lstat(this.workFile(folder))).isSymbolicLink(); } catch { link = false; } linked.set(folder, link); }
-        if (linked.get(folder)) return true;
-      }
-      return false;
-    };
-    const rest = [];
-    for (const path of paths) if (!(await throughLink(path))) rest.push(path);
-    try { return await batch(rest); }
-    catch (error) { if (error?.code !== 128) throw error; }
-    const ignored = new Set();
-    for (const path of rest) {
-      const result = await this.git.run(["-c", "core.excludesFile=", "check-ignore", "-q", "--", `./${path}`], { ok: [0, 1, 128], literal: false });
-      if (result.code === 0) ignored.add(nfc(path));
-    }
-    return ignored;
   }
-  // Whether a *.key file is a Keynote document: a large one is, without reading it (an evicted cloud copy stays evicted);
-  // a small one is when it starts like a ZIP archive, not a private key.
-  async keynoteFile(path) {
-    let handle = null;
+  // The path rules alone, pure (no Git): Map path → held entry for each staged path they refuse. Without a known account
+  // (the first seconds after startup, or a device with none) every change where the rules keep some members out waits:
+  // holding it a moment is harmless, publishing it is not. `held`: paths already held for a merge are left out, but a
+  // path held only for typing is judged too, so a rule hold is never hidden behind it.
+  pathRefusals(stage, actionOf, guard, held = new Map()) {
+    const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
+    const context = { rules: guard.rules, enforce: true, protection: null, admins }, refused = new Map();
+    for (const path of stage) {
+      if ((held.has(path) && held.get(path).reason !== "typing") || managedPath(path)) continue;
+      const action = actionOf(path);
+      if (actor) {
+        const verdict = access.can(context, actor, action, path);
+        if (!verdict.ok) refused.set(path, { path, action, owners: verdict.owners, reason: "rules" });
+      } else if (access.restricts(guard.rules, path)) {
+        const owners = access.effective(guard.rules, path).owners;
+        refused.set(path, { path, action, owners: owners.length ? owners : [...admins], reason: "account" });
+      }
+    }
+    return refused;
+  }
+  // Held moves outlive a restart (held-merges.json `moves`, R4 of the second review): both ends stay one change also when
+  // nothing else can pair them any more (Obsidian's rename list is gone, the new file was edited, the names differ).
+  // Written only when the set of held moves changes.
+  async rememberMoves(held) {
+    await this.loadPending();
+    const now = new Map();
+    for (const entry of held.values()) {
+      if (entry.action !== "move" || !entry.from) continue;
+      const old = this.heldMoves.get(entry.path);
+      now.set(entry.path, { from: entry.from, at: old && old.from === entry.from ? old.at : this.clock.now(), ...(entry.guess ? { guess: true } : {}) });
+    }
+    if (JSON.stringify([...now]) === JSON.stringify([...this.heldMoves])) return;
+    this.heldMoves = now;
+    await this.writePending();
+  }
+  // The second look at what the path rules refused: Board data in a member folder, the committed note's own policy (a
+  // document can add people), and for an edit of a note or canvas the exempt kinds of access-guard.js. HEAD's blobs come
+  // in bounded `git cat-file --batch` reads; a verdict is reused while HEAD, the rules, the account, the renames, the
+  // team context (member root, roster, journal) and the file's times and size stay the same, so a held change costs
+  // nothing more in the cycles after the first. A blob that cannot be read leaves its change held, without a stored
+  // verdict, so the next cycle asks again. Returns the held entries.
+  async judgeRefused(refused, { context, actor, guard, staged, tracked }) {
+    const head = this.lastTips?.head || (await this.git.trimmed(["rev-parse", "HEAD"]));
+    const team = await this.accessContext();
+    const renames = `${this.renameVersion || 0}:${staged.length ? JSON.stringify(staged) : ""}`;
+    const keys = new Map();
+    for (const path of refused.keys()) {
+      let stamp = "-";
+      try { const stat = await this.fs.lstat(this.workFile(path)); stamp = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`; } catch { /* Deleted. */ }
+      keys.set(path, `${head}\0${guard.key || ""}\0${actor}\0${renames}\0${team.key}\0${stamp}`);
+    }
+    this.accessVerdicts ||= new Map();
+    for (const path of [...this.accessVerdicts.keys()]) if (!refused.has(path)) this.accessVerdicts.delete(path);
+    const fresh = [...refused.keys()].filter(path => this.accessVerdicts.get(path)?.key !== keys.get(path));
+    const readable = fresh.filter(path => refused.get(path).action !== "create" && TEXT.test(path));
+    let blobs = new Map(), unread = false;
+    if (readable.length) {
+      try { blobs = await this.catBlobs(readable.map(path => `${head}:${path}`)); }
+      catch (error) { unread = true; try { this.log?.warn?.("sync.access-read-failed", { count: readable.length, error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } }
+    }
+    const follows = fresh.some(path => refused.get(path).action === "edit") ? renameIndex(this.renamePairs(context, actor, staged), { tracked: this.renameTree(tracked) }) : null;
+    for (const path of fresh) {
+      const item = refused.get(path), before = blobs.get(`${head}:${path}`) || null;
+      if (unread && readable.includes(path)) continue;
+      let after = null;
+      if (item.action === "edit" && before) after = await this.readBounded(path);
+      const verdict = this.verdictOf({ path, action: item.action, before, after, actor, context, follows, team });
+      this.accessVerdicts.set(path, { key: keys.get(path), verdict });
+    }
+    const out = new Map();
+    for (const [path, item] of refused) {
+      const verdict = this.accessVerdicts.get(path)?.key === keys.get(path) ? this.accessVerdicts.get(path).verdict : null;
+      if (verdict?.held !== false) out.set(path, { ...item, mixed: Boolean(verdict?.mixed) });
+    }
+    return out;
+  }
+  // Whether a change the path rules refused is still published, for this device's commit and for the audit of pulled
+  // commits alike. → { held, mixed }.
+  verdictOf({ path, action, before, after, actor, context, follows, team }) {
+    // The Board's own pages in a real member folder directly under the team's member root (access-guard.js boardPage and
+    // memberFolderOk): an edit when the committed page is Board data, a creation only in the member's own folder.
+    const board = team.memberRoot ? boardPage(path, team.memberRoot) : null;
+    if (board && memberFolderOk(board, team.members)) {
+      if (action === "create" && actor && board.login === actor) return { held: false };
+      if (action === "edit" && before && noteKind(before) === boardKind(board.page)) return { held: false };
+    }
+    // The note's own owner and editors, from the committed version: a member who adds themselves in their own copy
+    // grants themselves nothing. Asked only after the folder refused, so a note's policy never refuses more here.
+    const doc = before && actor && /\.md$/i.test(path) ? notePolicy(before) : null;
+    if (doc && access.can(context, actor, action, path, { doc }).ok) return { held: false };
+    if (action === "edit" && before && after) {
+      const judged = judgeChange({ before, after, actor, follows, members: team.memberSet, decisionOf: team.decisionOf, requester: team.requesterOf, path });
+      return judged.exempt ? { held: false } : { held: true, mixed: judged.mixed };
+    }
+    return { held: true, mixed: false };
+  }
+  // What the exemptions need to know about the team, from the plugin (hooks.accessContext): the member root from the
+  // maintainers' committed shared settings, Identity's roster, its journal's decisions and who asked for a page's review.
+  // Anything missing makes the exemptions that need it hold (a decision block, an @ line, a Board page, a revision).
+  async accessContext() {
+    let value = null;
+    try { value = this.hooks.accessContext ? await this.hooks.accessContext() : null; } catch { value = null; }
+    const members = Array.isArray(value?.members) ? value.members : [];
+    return { memberRoot: typeof value?.memberRoot === "string" ? value.memberRoot : "", members, memberSet: new Set(members.map(item => item?.id).filter(id => typeof id === "string" && id)),
+      decisionOf: typeof value?.decisionOf === "function" ? value.decisionOf : null, requesterOf: typeof value?.requesterOf === "function" ? value.requesterOf : "",
+      key: typeof value?.key === "string" ? value.key : "" };
+  }
+  // A working file's bytes for the guard, or null when it is gone, not a file or larger than the guard reads.
+  async readBounded(path) {
     try {
       const stat = await this.fs.lstat(this.workFile(path));
-      if (!stat.isFile()) return false;
-      if (stat.size >= KEYNOTE_MIN_BYTES) return true;
-      handle = await this.fs.open(this.workFile(path), "r");
-      const bytes = Buffer.alloc(4), { bytesRead } = await handle.read(bytes, 0, 4, 0);
-      return isZip(bytes.subarray(0, bytesRead));
-    } catch { return false; }
-    finally { try { await handle?.close(); } catch { /* Closed already. */ } }
+      if (!stat.isFile() || stat.size > BLOB_MAX) return null;
+      return await this.fs.readFile(this.workFile(path));
+    } catch { return null; }
   }
-  // The local record of a sort's moves and removals (.git/orbit-sync/private-moves.jsonl), one JSON line each.
-  async recordPrivate(at, moved, removed) {
-    if (!this.gitDir) return;
-    const when = new Date(at).toISOString();
-    const lines = [...moved.map(item => JSON.stringify({ at: when, from: item.from, to: item.to })), ...removed.map(folder => JSON.stringify({ at: when, removed: folder }))];
+  // A move is held as a whole: a held end holds its other end, and the two become one entry { action: "move", path: <new>,
+  // from: <old> }. Ends pair by a rename this device saw, else by content (the new file's blob against HEAD's blob of the
+  // deleted one), else by file name (`guess`: the status says so, since two unrelated changes can share a name). The
+  // content pairing is kept while HEAD, both sets and the new files' times stay the same, so a held folder move costs no
+  // Git process in the cycles after the first.
+  async pairMoves(held, stage, actionOf, staged) {
+    const creates = [], deletes = [];
+    for (const path of stage) {
+      if (managedPath(path)) continue;
+      const action = actionOf(path);
+      if (action === "create") creates.push(path); else if (action === "delete") deletes.push(path);
+    }
+    if (!creates.length || !deletes.length || ![...creates, ...deletes].some(path => held.has(path))) return;
+    // A pair this device held before (also before a restart) first, then staged renames and Obsidian's renames.
+    const seen = new Map(), guessed = new Set();
+    for (const [to, item] of this.heldMoves || []) { seen.set(to, item.from); if (item.guess) guessed.add(to); }
+    for (const pair of staged) if (!seen.has(pair.to)) seen.set(pair.to, pair.from);
+    for (const [to, item] of this.renames || []) if (!seen.has(to)) seen.set(to, item.from);
+    const pairs = [], used = new Set(), take = (from, to, guess) => { pairs.push([from, to, guess]); used.add(from); used.add(to); };
+    const deleting = new Set(deletes);
+    for (const to of creates) { const from = seen.get(to); if (from && deleting.has(from) && !used.has(from)) take(from, to, guessed.has(to) && this.heldMoves.get(to)?.from === from); }
+    const restCreates = creates.filter(path => !used.has(path)), restDeletes = deletes.filter(path => !used.has(path));
+    if (restCreates.length && restDeletes.length && [...restCreates, ...restDeletes].some(path => held.has(path))) {
+      const stamps = [];
+      for (const path of restCreates) { try { const stat = await this.fs.lstat(this.workFile(path)); stamps.push(`${stat.mtimeMs}:${stat.size}`); } catch { stamps.push("-"); } }
+      const key = JSON.stringify([this.lastTips?.head || "", restCreates, restDeletes, stamps]);
+      if (this.pairCache?.key !== key) {
+        const found = [], taken = new Set(), hashes = await this.hashFiles(restCreates), blobs = await this.headBlobs(restDeletes);
+        const bySha = new Map(), byName = new Map();
+        for (const path of restDeletes) {
+          const sha = blobs.get(path);
+          if (sha) { if (!bySha.has(sha)) bySha.set(sha, []); bySha.get(sha).push(path); }
+          if (!byName.has(nameOf(path))) byName.set(nameOf(path), []);
+          byName.get(nameOf(path)).push(path);
+        }
+        const first = list => (list || []).find(path => !taken.has(path));
+        for (const to of restCreates) { const from = first(bySha.get(hashes.get(to))); if (from) { found.push([from, to, false]); taken.add(from); taken.add(to); } }
+        for (const to of restCreates) { if (taken.has(to)) continue; const from = first(byName.get(nameOf(to))); if (from) { found.push([from, to, true]); taken.add(from); taken.add(to); } }
+        this.pairCache = { key, pairs: found };
+      }
+      for (const [from, to, guess] of this.pairCache.pairs) if (!used.has(from) && !used.has(to)) take(from, to, guess);
+    }
+    for (const [from, to, guess] of pairs) {
+      const a = held.get(from), b = held.get(to);
+      if (!a && !b) continue;
+      held.delete(from);
+      // `ruled`: the end the rules refused (the new one when both were), which 申请编辑 asks about.
+      held.set(to, { path: to, from, ruled: b ? to : from, action: "move", owners: [...new Set([...(a?.owners || []), ...(b?.owners || [])])],
+        reason: [a?.reason, b?.reason].includes("account") ? "account" : [a?.reason, b?.reason].includes("merge") ? "merge" : "rules", mixed: false, ...(guess ? { guess: true } : {}) });
+    }
+  }
+  // The new set of held changes: keeps each entry's `since`, marks the held files whose note the team deleted (orphan),
+  // updates the status only when the set changed, reports what was newly held (one notice per batch) and what went out
+  // or was undone since.
+  async settleAccess(held) {
+    const before = this.accessHeld || new Map(), now = this.clock.now();
+    await this.loadPending();
+    for (const [path, entry] of held) {
+      const old = before.get(path);
+      entry.since = old && old.action === entry.action ? old.since : now;
+      if (this.heldOrphans.has(path)) entry.orphan = true;
+    }
+    this.accessHeld = held;
+    let orphans = false;
+    for (const path of [...this.heldOrphans.keys()]) if (!held.has(path)) { this.heldOrphans.delete(path); orphans = true; }
+    if (orphans) await this.writePending();
+    const added = [...held.keys()].filter(path => !before.has(path)), released = [...before.keys()].filter(path => !held.has(path));
+    this.showHeld();
     try {
-      const file = this.gitFile(MOVES_LOG.split("/").join(nodePath.sep));
-      await this.fs.mkdir(nodePath.dirname(file), { recursive: true });
-      await this.fs.appendFile(file, `${lines.join("\n")}\n`, "utf8");
-    } catch { /* The files are in place already; the record is a convenience. */ }
+      if (added.length) this.log?.info?.("sync.access-held", { count: held.size, added: added.length, actions: [...new Set(added.map(path => held.get(path).action))], reasons: [...new Set(added.map(path => held.get(path).reason))], paths: added.slice(0, 20) }, { keep: true });
+      if (released.length) this.log?.info?.("sync.access-released", { count: released.length, paths: released.slice(0, 20) }, { keep: true });
+    } catch { /* Diagnostics only. */ }
+    const fresh = added.filter(path => held.get(path).reason === "rules");
+    if (fresh.length) { try { this.hooks.onAccessHeld?.({ count: held.size, added: fresh.length, paths: fresh.slice(0, 5) }); } catch { /* The status keeps the list. */ } }
   }
-}
+  // The status: the first MAX_LISTED held changes, oldest first, with the total; set only when something changed. A merge
+  // into an open editor that waits for the next commit step ("typing") is no change of the member's to list.
+  showHeld() {
+    const listed = this.heldList(), total = [...(this.accessHeld?.values() || [])].filter(entry => entry.reason !== "typing").length;
+    // Merges into an open note that wait for a pause in typing: listed once they have waited TYPING_LIST_MS (R6).
+    const now = this.clock.now(), waiting = [...(this.pendingHeld || [])].filter(([, item]) => item.kind === "editor" && now - item.at >= TYPING_LIST_MS)
+      .map(([path, item]) => ({ path, since: item.at })).sort((a, b) => a.since - b.since).slice(0, MAX_LISTED);
+    if (JSON.stringify(listed) !== JSON.stringify(this.state.heldAccess || []) || total !== (this.state.heldTotal || 0) || JSON.stringify(waiting) !== JSON.stringify(this.state.waitingMerge || [])) {
+      this.set({ heldAccess: listed, heldTotal: total, waitingMerge: waiting });
+    }
+  }
+  heldList() {
+    const counts = this.heldConflictIndex || new Map();
+    return [...(this.accessHeld?.values() || [])].filter(entry => entry.reason !== "typing").sort((a, b) => a.since - b.since || a.path.localeCompare(b.path)).slice(0, MAX_LISTED)
+      .map(entry => ({ path: entry.path, action: entry.action, owners: [...(entry.owners || [])], since: entry.since, reason: entry.reason,
+        ...(entry.from ? { from: entry.from } : {}), ...(entry.mixed ? { mixed: true } : {}), ...(entry.guess ? { guess: true } : {}), ...(entry.orphan ? { orphan: true } : {}),
+        ...(counts.get(entry.path)?.length ? { conflicts: counts.get(entry.path).length } : {}) }));
+  }
+  heldEntry(path) { return [...(this.accessHeld?.values() || [])].find(entry => entry.path === path || entry.from === path) || null; }
+  // A note for the status about something the rules' handling did by itself (at most MAX_NOTES, newest first):
+  // "restored" (a pull brought back a file whose deletion was held), "orphan" (the team deleted or moved a held note; the
+  // member's version stays as a new file), "kept" (a file moved aside for a pull met a newer file at its path; the
+  // member's version went to kept/).
+  noteAccess(note) {
+    this.set({ accessNotes: [{ ...note, at: this.clock.now() }, ...(this.state.accessNotes || []).filter(item => item.path !== note.path || item.kind !== note.kind)].slice(0, MAX_NOTES) });
+  }
+  clearAccessNotes() { this.set({ accessNotes: [] }); return []; }
 
-module.exports = { PrivatePart };
+  // ---- Renames ----
 
-},
-"orbit-sync/src/engine-protect.js": (module, exports) => {
-"use strict";
+  // Renames Obsidian reported on this device ([[from, to]] vault paths of files; the plugin lists a renamed folder's
+  // files): a link that changes from one name to the other in a note the member may not edit is the link update
+  // Obsidian made, and goes out with the rename.
+  noteRenames(pairs) {
+    if (!Array.isArray(pairs) || !pairs.length) return;
+    this.renames ||= new Map();
+    const at = this.clock.now();
+    for (const pair of pairs) {
+      const [from, to] = Array.isArray(pair) ? pair : [pair?.from, pair?.to];
+      if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) continue;
+      this.renames.delete(to); this.renames.set(to, { from, at });
+    }
+    while (this.renames.size > RENAME_MAX) this.renames.delete(this.renames.keys().next().value);
+    this.renameVersion = (this.renameVersion || 0) + 1;
+  }
+  // The renames whose link updates are exempt: seen in the last hour (a chain A → B → C also as A → C, since a note may
+  // still name A) or staged in this commit, and only those the member may make at both ends. A rename the rules refuse
+  // is held itself, and the links that follow it stay held with it.
+  renamePairs(context, actor, staged = []) {
+    if (!actor) return [];
+    const now = this.clock.now(), pairs = [...staged];
+    for (const [to, item] of [...(this.renames || [])]) {
+      if (now - item.at > RENAME_MS) { this.renames.delete(to); continue; }
+      let from = item.from;
+      for (let step = 0; step < 6 && from; step++) { pairs.push({ from, to }); from = this.renames.get(from)?.from; }
+    }
+    return pairs.filter(pair => { try { return access.can(context, actor, "move", pair.from, { to: pair.to }).ok; } catch { return false; } });
+  }
+  // The tree a link update is judged against: HEAD's files, with this device's renames that an earlier commit already
+  // published taken back (the new name out, the old one in). Obsidian writes link updates after the rename itself, and a
+  // commit can come between them; the update is then judged as it would have been with the rename.
+  renameTree(tracked) {
+    const committed = [...(this.renames || [])].filter(([to, item]) => tracked.has(to) && !tracked.has(item.from));
+    if (!committed.length) return tracked;
+    const tree = new Set(tracked);
+    for (const [to, item] of committed) { tree.delete(to); tree.add(item.from); }
+    return tree;
+  }
 
-// The protection step of a commit (protection.js holds the pure rules): what a member's device does with changes to the
-// paths that only the maintainers change. The methods run as methods of the engine (engine.js mixes this class in), so
-// `this` is the SyncEngine: its Git, file system, clock, log and state.
-const nodePath = require("node:path");
-const { isProtected, topOf, keptFolder, KEPT_DIR } = __orbitUse("orbit-sync/src/protection.js");
+  // ---- Git reads ----
 
-class ProtectPart {
-  // Applies the protection rules to this commit's candidates on a member's device and removes what it handled from them.
-  // Changed or deleted files inside a protected path: the member's version goes to .git/orbit-sync/kept/<UTC time>/<path>
-  // (never deleted automatically) and the team's version comes back from HEAD. New files there move to the same place. A
-  // top-level folder that is gone (deleted or renamed) comes back from HEAD; a copy that a rename left inside another folder
-  // moves aside as well. New top-level files and folders stay where they are, uncommitted. A move whose destination is
-  // refused is refused as a whole: the source (found by content) comes back from HEAD; when no source matches, every
-  // deletion of the cycle is held. guard.hold (the role is not known yet): protected changes are only held, nothing is
-  // restored. Returns the held paths as skipped entries. Nothing is restored unless its version was kept first, and a
-  // restore that fails holds the path instead of stopping the cycle.
-  async protect(candidates, tracked, guard) {
-    const rules = guard.rules, restore = [], aside = [], held = [];
-    const lower = value => value.toLowerCase(), headTops = new Set([...tracked].map(path => lower(topOf(path))));
-    const gone = new Map();
-    const topGone = async top => { const key = lower(top); if (!gone.has(key)) gone.set(key, !(await this.exists(this.workFile(top)))); return gone.get(key); };
-    const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
-    this.loopHeld ||= new Map(); this.reportedTop ||= new Set();
-    const holdReason = guard.reason || "managed by the maintainers";
-    // A looping path stays held until HEAD's version of it changes (or the session ends).
-    const loopPaths = [...candidates.keys()].filter(path => this.loopHeld.has(path));
-    if (loopPaths.length) {
-      const blobs = await this.headBlobs(loopPaths);
-      for (const path of loopPaths) {
-        const now = blobs.get(path) || "", stored = this.loopHeld.get(path);
-        if (stored === null) this.loopHeld.set(path, now);
-        else if (stored !== now) { this.loopHeld.delete(path); this.restores?.delete(path); }
+  // Blobs by revision spec ("<commit>:<path>"): Map spec → Buffer; missing ones and blobs larger than BLOB_MAX are left
+  // out. Sizes come first (`--batch-check`), then the contents in batches of BLOB_BATCH, so one read never holds more
+  // than BLOB_BATCH × BLOB_MAX bytes. A spec with a line break cannot travel on the batch's input and is read on its own.
+  async catBlobs(specs) {
+    const out = new Map(), list = [...new Set(specs)].filter(spec => !/[\r\n]/.test(spec));
+    for (const spec of specs) if (/[\r\n]/.test(spec)) { const blob = await this.blobAt(spec); if (blob !== null && blob.length <= BLOB_MAX) out.set(spec, blob); }
+    if (!list.length) return out;
+    const checked = (await this.git.run(["cat-file", "--batch-check"], { input: Buffer.from(list.map(spec => `${spec}\n`).join(""), "utf8") })).stdout.toString("utf8").split("\n");
+    const wanted = list.filter((spec, index) => { const match = /^[0-9a-f]+ (\w+) (\d+)$/.exec(checked[index] || ""); return Boolean(match) && match[1] === "blob" && Number(match[2]) <= BLOB_MAX; });
+    for (let index = 0; index < wanted.length; index += BLOB_BATCH) {
+      const batch = wanted.slice(index, index + BLOB_BATCH);
+      const { stdout } = await this.git.run(["cat-file", "--batch"], { input: Buffer.from(batch.map(spec => `${spec}\n`).join(""), "utf8") });
+      let at = 0;
+      for (const spec of batch) {
+        const end = stdout.indexOf(10, at);
+        if (end < 0) break;
+        const match = /^[0-9a-f]+ (\w+) (\d+)$/.exec(stdout.subarray(at, end).toString("utf8"));
+        at = end + 1;
+        if (!match) continue; // "<spec> missing"
+        const size = Number(match[2]);
+        if (match[1] === "blob") out.set(spec, Buffer.from(stdout.subarray(at, at + size)));
+        at += size + 1;
       }
     }
-    for (const item of candidates.values()) {
-      const path = item.path, inHead = tracked.has(path), deleted = deletedOf(item);
-      if (isProtected(path, rules)) {
-        if (guard.hold || this.loopHeld.has(path)) held.push({ path, reason: guard.hold ? holdReason : "managed by the maintainers; it keeps changing on this device, so it stays uncommitted" });
-        else if (inHead) restore.push({ path, deleted });
-        else aside.push(path);
+    return out;
+  }
+  // A tree's entries for some paths: Map path → { mode, sha }.
+  async treeEntries(tree, paths) {
+    const out = new Map();
+    for (const batch of chunksOf(paths)) {
+      const text = await this.git.text(["ls-tree", "-z", tree, "--", ...batch], { ok: [0, 128] });
+      for (const entry of text.split("\0")) { const match = /^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(entry); if (match) out.set(match[3], { mode: match[1], sha: match[2] }); }
+    }
+    return out;
+  }
+  // Git's status of some paths, a few thousand characters of paths per process: Map path → { x, y }.
+  async statusOf(paths) {
+    const out = new Map();
+    for (const batch of chunksOf(paths)) {
+      const fields = (await this.git.text(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...batch])).split("\0");
+      for (let index = 0; index < fields.length; index++) {
+        const field = fields[index];
+        if (field.length < 4) continue;
+        if ("RC".includes(field[0]) || "RC".includes(field[1])) index++;
+        out.set(field.slice(3), { x: field[0], y: field[1] });
+      }
+    }
+    return out;
+  }
+
+  // ---- A pull that meets held changes ----
+
+  // The new files of held moves whose source the paths changed by a pull touch: their editors join the pull's editor
+  // session, since the source's pulled change merges into them. Pure.
+  heldMoveTargets(changed) {
+    const out = [];
+    for (const entry of this.accessHeld?.values() || []) if (entry.action === "move" && entry.from && changed.has(entry.from) && !changed.has(entry.path)) out.push(entry.path);
+    return out;
+  }
+  // Before the fast-forward, for each held file the pull touches (`list()` gives the paths it changes, asked once per
+  // pull). Returns null when nothing needs doing, else { paths, base, from, added, sources, aside }:
+  // - A held edit or new file that the pull changes too: the pulled version goes into the index. Git's two-way merge then
+  //   keeps that entry and never writes the file, so the member's text is not touched; settleHeld merges after the pull.
+  // - The source of a held move that the pull changes: the pulled entry goes into the index the same way, so the
+  //   fast-forward leaves the source absent, and the pulled change merges into the move's new file (`from`). When the
+  //   pull also writes the new file's path, or an earlier merge into it is unfinished, the source comes back instead
+  //   (the move then shows as a copy, and nothing is lost).
+  // - A held edit of a note the pull deletes or moves away: the member's file is moved aside within .git/orbit-sync/ for
+  //   the length of the fast-forward (Git would refuse to delete a changed file, and nothing may write the team's
+  //   version over a note open in an editor) and put back at its path right after; it is then a new file, still held.
+  // - A held deletion of a file the pull changes: the pull brings the file back, as for any change made beside a
+  //   deletion, and the status says so.
+  // The base of each merge, and each file moved aside, is written to held-merges.json before the index changes.
+  async stageHeldForPull(before, target, list) {
+    if (!this.accessHeld?.size) return null;
+    // A merge into an open note that waits for typing ("typing") is no held change: it is settled before the pull
+    // (settleDeferredForPull) and never put aside.
+    const owner = new Map();
+    for (const entry of this.accessHeld.values()) { if (entry.reason === "typing") continue; owner.set(entry.path, entry); if (entry.from) owner.set(entry.from, entry); }
+    const changed = new Set(await list()), touched = [...owner.keys()].filter(path => changed.has(path));
+    if (!touched.length) return null;
+    const status = await this.statusOf(touched);
+    const theirs = await this.treeEntries(target, touched), bases = await this.treeEntries(before, touched), pending = await this.loadPending();
+    const prep = { paths: [], base: new Map(), from: new Map(), added: [], sources: [], aside: [] }, at = this.clock.now();
+    const merge = (path, base, from = "") => {
+      prep.paths.push(path); prep.base.set(path, base); if (from) prep.from.set(path, from);
+      if (!pending.has(path)) { pending.set(path, { base, at, ...(from ? { from } : {}) }); prep.added.push(path); }
+    };
+    for (const path of touched) {
+      const entry = owner.get(path), state = status.get(path), pulled = theirs.get(path), was = bases.get(path);
+      // Clean again (the member undid the change): the file takes the pulled version as usual.
+      if (!state) continue;
+      if (pulled && SPECIAL.has(pulled.mode)) continue;
+      if (state.x === "D" || state.y === "D") {
+        if (entry.action === "move" && entry.from === path && pulled && was) {
+          if (changed.has(entry.path) || pending.has(entry.path)) { try { this.log?.info?.("sync.access-move-source-back", { path, to: entry.path }, { keep: true }); } catch { /* Diagnostics only. */ } continue; }
+          prep.sources.push({ path, mode: pulled.mode, sha: pulled.sha });
+          merge(entry.path, was.sha, path);
+        } else if (entry.action === "delete" && pulled) this.noteAccess({ path, kind: "restored" });
         continue;
       }
-      if (!rules.topLevel) continue;
-      const top = topOf(path);
-      if (!inHead && !headTops.has(lower(top))) held.push({ path, reason: "new top-level entry; only the maintainers add these", top: true });
-      else if (inHead && deleted && path.includes("/") && await topGone(top)) {
-        if (guard.hold) held.push({ path, reason: holdReason }); else restore.push({ path, deleted: true, folder: top });
-      }
+      if (!pulled) { if (was) prep.aside.push(path); continue; }
+      // An unfinished earlier merge keeps its own base: the file is still based on that version.
+      merge(path, pending.has(path) ? pending.get(path).base : was?.sha || "");
     }
-    // A folder renamed into another folder leaves a copy whose path ends with a restored path: it moves aside too.
-    const restoredDeleted = restore.filter(item => item.deleted).map(item => lower(item.path));
-    if (restoredDeleted.length) {
-      const handled = new Set([...aside, ...held.map(item => item.path)]);
-      for (const item of candidates.values()) {
-        if (handled.has(item.path) || tracked.has(item.path) || !item.path.includes("/")) continue;
-        const path = lower(item.path);
-        if (restoredDeleted.some(old => path.endsWith(`/${old}`))) aside.push(item.path);
-      }
+    if (!prep.paths.length && !prep.sources.length && !prep.aside.length) return null;
+    if (prep.added.length) await this.writePending();
+    const index = [...prep.paths.filter(path => !prep.from.has(path)).map(path => [path, theirs.get(path)]), ...prep.sources.map(item => [item.path, item])];
+    if (index.length) await this.git.run(["update-index", "-z", "--index-info"], { input: Buffer.from(index.map(([path, item]) => `${item.mode} ${item.sha}\t${path}\0`).join(""), "utf8") });
+    if (prep.aside.length) {
+      try { await this.putAside(prep); }
+      catch (error) { await this.unstageHeld(prep).catch(() => {}); throw error; }
     }
-    // A refused destination is a refused move: its source comes back from HEAD, so the team never loses the note. Only
-    // destinations refused for the first time in this cycle pair (a top-level entry reported in an earlier cycle never
-    // does); each pairs with a deleted tracked path of the same cycle by content, else by file name. Every other deletion
-    // is committed as usual; nothing is held for later.
-    const fresh = [...aside, ...held.filter(item => item.top && !this.reportedTop.has(item.path)).map(item => item.path)].filter(path => { const item = candidates.get(path); return item && !deletedOf(item); });
-    const settled = new Set([...restore.map(item => item.path), ...held.map(item => item.path), ...aside]);
-    const sources = [...candidates.values()].filter(item => tracked.has(item.path) && deletedOf(item) && !settled.has(item.path)).map(item => item.path);
-    if (fresh.length && sources.length && !guard.hold) {
-      const hashes = await this.hashFiles(fresh), blobs = await this.headBlobs(sources), bySha = new Map(), byName = new Map();
-      const nameOf = path => path.split("/").pop();
-      for (const path of sources) {
-        const sha = blobs.get(path); if (sha) bySha.set(sha, [...(bySha.get(sha) || []), path]);
-        byName.set(nameOf(path), [...(byName.get(nameOf(path)) || []), path]);
-      }
-      const take = list => { while (list?.length) { const path = list.shift(); if (!settled.has(path)) return path; } return ""; };
-      const pairs = [];
-      for (const path of fresh) { const source = take(bySha.get(hashes.get(path) || "")); if (source) { settled.add(source); pairs.push(source); } else pairs.push(null); }
-      for (const source of pairs) if (source) restore.push({ path: source, deleted: true });
-      // Without a content match every deleted source with that file name comes back: restoring one too many is harmless,
-      // committing the wrong one loses a note.
-      fresh.forEach((path, index) => {
-        if (pairs[index]) return;
-        for (const source of byName.get(nameOf(path)) || []) if (!settled.has(source)) { settled.add(source); restore.push({ path: source, deleted: true }); }
-      });
-    }
-    const now = this.clock.now(), folder = keptFolder(now);
-    if (!restore.length && !aside.length && !held.length) return [];
-    const keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
-    const target = path => nodePath.join(keptRoot, ...path.split("/"));
-    const kept = [], moved = [], failed = new Map(), copied = new Map(), keptIn = new Map();
-    // A kept copy identical to the previous kept copy of that path is not written again; the report names the folder that
-    // holds it. Each file is looked at (time and size) before it is hashed and again right before its own checkout.
-    this.keptHash ||= new Map();
-    // Every path about to be restored, deleted ones too: on a case-insensitive disk a "deleted" path can still find the
-    // member's file under another spelling (a staged case-only rename), and the checkout would overwrite it.
-    const changedPaths = restore.map(item => item.path), restoredInodes = new Set();
-    for (const path of changedPaths) {
-      try { const stat = await this.fs.stat(this.workFile(path)); if (!stat.isFile()) continue; copied.set(path, { mtimeMs: stat.mtimeMs, size: stat.size }); if (stat.ino) restoredInodes.add(`${stat.dev}:${stat.ino}`); }
-      catch { /* Gone: the checkout brings it back. */ }
-    }
-    const hashes = copied.size ? await this.hashFiles([...copied.keys()]) : new Map();
-    for (const path of [...copied.keys()]) {
+    return prep;
+  }
+  // The fast-forward failed: the index goes back to HEAD for those paths, the merges this attempt registered go (HEAD did
+  // not move; a merge an earlier pull left unfinished keeps waiting) and the files moved aside come back.
+  async unstageHeld(prep) {
+    if (!prep) return;
+    const paths = [...prep.paths.filter(path => !prep.from.has(path)), ...prep.sources.map(item => item.path)];
+    if (paths.length) { try { await this.git.chunked(["reset", "-q"], paths); } catch { /* commitLocal unstages a held path that stays staged. */ } }
+    await this.dropPending(prep.added || []);
+    if (prep.aside?.length) await this.restoreAside(prep.aside, { pulled: false });
+  }
+  // After the fast-forward: the files moved aside come back first, then each prepared file merges (mergeHeld). Conflict
+  // records of held files stay on this device (keepHeldConflicts) until the held change is published.
+  async settleHeld(prep, session) {
+    if (!prep) return;
+    if (prep.aside?.length) await this.restoreAside(prep.aside, { pulled: true });
+    if (!prep.paths.length) return;
+    const at = this.clock.now(), records = [];
+    for (const path of prep.paths) {
       try {
-        const sha = hashes.get(path) || "", previous = this.keptHash.get(path);
-        if (sha && previous?.sha === sha) keptIn.set(path, previous.folder);
-        else {
-          await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true }); await this.fs.copyFile(this.workFile(path), target(path));
-          keptIn.set(path, `.git/${folder}`);
-          if (sha) this.keptHash.set(path, { sha, folder: `.git/${folder}` });
+        const outcome = await this.mergeHeld(path, prep.base.get(path) || "", session, at, prep.from.get(path) || path);
+        records.push(...outcome.records);
+        if (outcome.done) await this.dropPending([path]);
+        try { this.log?.info?.("sync.access-merged", { path, done: outcome.done, conflicts: outcome.records.length, ...(prep.from.has(path) ? { from: prep.from.get(path) } : {}) }, { keep: true }); } catch { /* Diagnostics only. */ }
+      } catch (error) {
+        try { this.log?.warn?.("sync.access-merge-failed", { path, error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ }
+      }
+    }
+    if (records.length) await this.recordEditorConflicts(records, at, { local: true });
+  }
+  // One held file after a pull: base = the version the member's change started from, theirs = HEAD's version of
+  // `theirsPath` (the file itself, or the source of a held move), ours = the member's file and, when the note is open,
+  // the editor (mergeHeldEditor). Returns { done, records }: done false when the file changed between the read and the
+  // write (the next commit step merges again from the same base, held-merges.json). A file the member removed meanwhile
+  // has nothing left to merge. `deadline`: editor tries stop after it (one try each). `settle`: a merge through the file
+  // that is done only once the file already holds the pulled change (a write leaves it pending, and the next step checks
+  // again), for an open note whose editor may still save its older text over the file before Obsidian takes it in.
+  async mergeHeld(path, baseSha, session, at, theirsPath = path, { deadline = Infinity, settle = false } = {}) {
+    const file = this.workFile(path);
+    const theirs = await this.blobAt(`HEAD:${theirsPath}`);
+    if (theirs === null) return { done: true, records: [] };
+    const base = baseSha ? await this.blobAt(baseSha) : null;
+    if (session?.paths?.includes?.(path)) {
+      const outcome = await this.mergeHeldEditor(path, { base, theirs, theirsPath, session, at, deadline });
+      // null: the note was closed meanwhile; its file merges below.
+      if (outcome) return outcome;
+    }
+    let disk = null, stat = null;
+    try { stat = await this.fs.stat(file); disk = await this.fs.readFile(file); } catch { disk = null; }
+    if (disk === null) return { done: true, records: [] };
+    let result = mergeFile({ path, base, ours: disk, theirs, now: new Date(at) });
+    if (result.copies.length) result = mergeFile({ path, base, ours: disk, theirs, theirsLogin: await this.lastAuthor(theirsPath), now: new Date(at) });
+    if (result.content === null) return { done: true, records: [] };
+    const records = result.conflicts.map(conflict => ({ path, conflict, theirs, theirsPath }));
+    const now = await this.fs.stat(file).catch(() => null);
+    if (!now || now.mtimeMs !== stat.mtimeMs || now.size !== stat.size) return { done: false, records: [] };
+    // A drawing or binary file stays as the member has it; the pulled version becomes a copy beside it, as in any merge.
+    for (const copy of result.copies) { await this.fs.mkdir(nodePath.dirname(this.workFile(copy.path)), { recursive: true }); await this.fs.writeFile(this.workFile(copy.path), copy.content); }
+    if (!result.content.equals(disk)) {
+      await this.fs.writeFile(file, result.content);
+      if (settle) return { done: false, records: [] };
+    }
+    return { done: true, records };
+  }
+  // The same merge for an open note, written through the editor (settleEditors' rule). The member's file is their held
+  // change and always merges in; the editor's own changes since its baseline (the text it last took in from disk, which
+  // is that file once the editor has loaded or saved it) go on top, so an undo or a deletion in the editor stays made,
+  // and text the file no longer has does not come back from an editor that has not loaded the file yet. The write
+  // happens only if the editor still holds the text the merge read; else the merge runs again from the current text, at
+  // most EDITOR_TRIES times and not after `deadline`. When every try meets new typing the member's text stays and
+  // { done: false } leaves the merge for the next commit step. Returns null when the note was closed meanwhile.
+  async mergeHeldEditor(path, { base, theirs, theirsPath, session, at, deadline = Infinity }) {
+    const baseText = base === null ? null : lf(base.toString("utf8")), theirsText = lf(theirs.toString("utf8"));
+    for (let attempt = 0; attempt < EDITOR_TRIES; attempt++) {
+      if (attempt) { if (this.clock.now() >= deadline) break; await this.sleep(EDITOR_RETRY_MS); }
+      let disk;
+      try { disk = await this.fs.readFile(this.workFile(path)); } catch { return { done: true, records: [] }; }
+      const open = await session.read(path);
+      if (!open || typeof open.text !== "string") return null;
+      const diskText = lf(disk.toString("utf8")), editorText = lf(open.text);
+      const outcome = this.mergeOpen({ path, baseText, theirsText, saves: [diskText, ...(Array.isArray(open.seen) ? open.seen : [])], editor: editorText, editorBase: typeof open.base === "string" ? lf(open.base) : null, at });
+      // A drawing or a file that is not text is never merged in an editor: it stays as the member has it.
+      if (!outcome) return { done: true, records: [] };
+      const records = outcome.conflicts.map(conflict => ({ path, conflict, theirs, theirsPath }));
+      if (outcome.text === diskText && outcome.text === editorText) return { done: true, records };
+      let written;
+      try { written = await session.write(path, outcome.text, editorText); } catch { written = "changed"; }
+      if (written === "changed") continue;
+      return written ? { done: true, records } : { done: false, records: [] };
+    }
+    try { this.log?.info?.("sync.editor-merge-deferred", { path, tries: EDITOR_TRIES, held: true }, { keep: true }); } catch { /* Diagnostics only. */ }
+    return { done: false, records: [] };
+  }
+  // A merge into an open note that every try met new typing, or whose write failed (settleEditors): the member's text
+  // stays as it is and the pulled change waits for the next commit step, which merges it (settlePending, through the
+  // editor, from the version before the pull, with HEAD's version as theirs) before anything of the file is committed
+  // (holdAccess holds it as "typing"), so the member's text never goes out without the pulled change. Defined end: the
+  // status lists it after TYPING_LIST_MS with 立即合并 (mergeDeferred); after TYPING_FILE_MS the merge goes through the
+  // file, and the note is committed once the file holds the pulled change. A pull that changes the note again settles it
+  // first (settleDeferredForPull).
+  async deferEditorMerge(path, before) {
+    const pending = await this.loadPending();
+    if (pending.has(path)) return;
+    const base = (await this.treeEntries(before, [path])).get(path)?.sha || "";
+    pending.set(path, { base, at: this.clock.now(), kind: "editor" });
+    await this.writePending();
+    try { this.log?.info?.("sync.editor-merge-deferred", { path, tries: EDITOR_TRIES }, { keep: true }); } catch { /* Diagnostics only. */ }
+  }
+  // Before a fast-forward: a note whose editor merge waits and that this pull changes again (or deletes, or moves) is
+  // merged now, through its editor when open, and then committed before the pull, as dev.5 committed a note's local
+  // changes before merging a pull: the pull then merges with that commit like with any local change, so a deletion by the
+  // team becomes a "deleted" conflict record, a rename carries the text along, and the note's tab stays open. It is never
+  // put aside. Throws { commitFirst } when one was merged (cycleLocked commits and integrates again), or a "waiting" stop
+  // when one cannot be merged yet (typing continues): the pull waits a few seconds rather than lose either side.
+  async settleDeferredForPull(list, session) {
+    const pending = await this.loadPending();
+    const deferred = [...pending].filter(([, item]) => item.kind === "editor");
+    if (!deferred.length) return;
+    const changed = new Set(await list()), touched = deferred.filter(([path]) => changed.has(path));
+    if (!touched.length) return;
+    const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
+    let left = 0;
+    for (const [path, item] of touched) {
+      const late = at - item.at >= TYPING_FILE_MS;
+      const outcome = await this.mergeHeld(path, item.base, late ? null : session, at, path, { deadline, settle: late });
+      records.push(...outcome.records);
+      if (outcome.done) pending.delete(path); else left += 1;
+    }
+    await this.writePending();
+    if (records.length) await this.recordEditorConflicts(records, at, { local: true });
+    try { this.log?.info?.("sync.editor-merge-before-pull", { count: touched.length, merged: touched.length - left }, { keep: true }); } catch { /* Diagnostics only. */ }
+    if (left) throw new SyncWait("A note you are typing in was changed again by the team; it merges and syncs as soon as you pause typing.", touched.map(([path]) => path).join("\n"));
+    throw Object.assign(new Error("A merged note is committed before the pull."), { commitFirst: true });
+  }
+  // 立即合并 (the status's button for a note that waits for typing): the merge now, under the vault lock, through the
+  // editor when its texts agree (the member is clicking, not typing), else through the file (Obsidian then merges the
+  // file's change into the editor itself, keeping its unsaved text; the note is committed once the file holds the pulled
+  // change). Returns { path, merged }.
+  async mergeDeferred(path) {
+    const result = await this.exclusive(async () => {
+      await this.locate();
+      const pending = await this.loadPending(), item = pending.get(path);
+      if (!item || item.kind !== "editor") throw new Error("This note does not wait for a merge.");
+      const at = this.clock.now();
+      const session = await this.openEditors("", "", async () => [path]);
+      let outcome;
+      try { outcome = await this.mergeHeld(path, item.base, session, at, path, { deadline: at + EDITOR_BUDGET_MS }); }
+      finally { try { session?.close?.(); } catch { /* The session only listened. */ } }
+      if (!outcome.done) {
+        outcome = await this.mergeHeld(path, item.base, null, at, path, { settle: true });
+        // From now on through the file until it holds the pulled change.
+        if (!outcome.done) item.at = Math.min(item.at, at - TYPING_FILE_MS);
+      }
+      if (outcome.records.length) await this.recordEditorConflicts(outcome.records, at, { local: true });
+      if (outcome.done) pending.delete(path);
+      await this.writePending();
+      this.showHeld();
+      try { this.log?.info?.("sync.editor-merge-now", { path, done: outcome.done }, { keep: true }); } catch { /* Diagnostics only. */ }
+      return { path, merged: outcome.done };
+    });
+    await this.sync("manual");
+    return result;
+  }
+  // The text an open note must hold after a pull, for settleEditors and mergeHeldEditor. `theirsText` is the pulled
+  // version and `baseText` the version it replaced. `saves` are texts the member's side wrote that the editor may no
+  // longer hold (Obsidian's saves before the editor last took in text from outside, which that reload replaced; a held
+  // file the editor has not loaded): each merges in against `baseText`. Then the editor's own changes since its baseline
+  // (`editorBase`: the text it last took in from outside, or held when the pull began; else `baseText`) go on top, so a
+  // change the member made in the editor since (an undo, a deletion) stays made. When that baseline held part of the
+  // pulled change that the editor's text does not (a copy from another pane that had not taken in the pull yet, landing
+  // after this pane's reload), the editor's changes are taken against `baseText` instead, so the pulled change stays.
+  // Where both sides changed the same words the member's text stays. The conflicts come from one merge of the final text
+  // against the pulled version, with the same base: the places where the final text kept the member's words over a
+  // pulled change are exactly the conflicts (each step above only knows its own pair, and a later step that meets the
+  // member's words on both sides reports nothing). → { text, conflicts }, or null for a file that is not merged in an
+  // editor (a drawing, not text).
+  mergeOpen({ path, baseText, theirsText, saves = [], editor = null, editorBase = null, at }) {
+    const now = new Date(at), step = (from, ours, theirs) => {
+      const result = mergeFile({ path, base: buffer(from), ours: buffer(ours), theirs: buffer(theirs), now });
+      return result.copies.length || result.content === null ? null : lf(result.content.toString("utf8"));
+    };
+    let merged = theirsText;
+    for (const text of saves.map(lf)) {
+      if (text === merged || text === baseText) continue;
+      merged = step(baseText, text, merged);
+      if (merged === null) return null;
+    }
+    const from = editorBase ?? baseText;
+    if (editor !== null && editor !== merged && editor !== from) {
+      const before = merged;
+      merged = step(from, editor, before);
+      if (merged === null) return null;
+      if (from !== baseText) {
+        const again = step(baseText, merged, theirsText);
+        if (again !== null && again !== merged) { merged = step(baseText, editor, before); if (merged === null) return null; }
+      }
+    }
+    const conflicts = merged === theirsText ? [] : mergeFile({ path, base: buffer(baseText), ours: buffer(merged), theirs: buffer(theirsText), now }).conflicts;
+    return { text: merged, conflicts };
+  }
+  async lastAuthor(path) {
+    try {
+      const [email, name] = (await this.git.text(["log", "-1", "--format=%ae%x00%an", "HEAD", "--", path], { ok: [0, 128] })).trim().split("\0");
+      return loginOf(email, name, (await this.hooks.members?.()) || []);
+    } catch { return ""; }
+  }
+
+  // ---- Files moved aside for a fast-forward ----
+
+  // Moves each held file of `prep.aside` into .git/orbit-sync/held-aside/<id> (a rename; a copy and a removal across
+  // volumes). The record is written first, so a quit at any point finds the file again (settlePending).
+  async putAside(prep) {
+    const dir = this.gitFile(ASIDE.split("/").join(nodePath.sep)), now = this.clock.now(), planned = prep.aside.map(path => ({ path, id: randomUUID() }));
+    for (const item of planned) this.heldAside.set(item.path, { file: item.id, at: now });
+    await this.writePending();
+    await this.fs.mkdir(dir, { recursive: true });
+    const moved = [];
+    for (const item of planned) {
+      try { await this.moveFile(this.workFile(item.path), nodePath.join(dir, item.id)); moved.push(item); }
+      catch (error) {
+        this.heldAside.delete(item.path);
+        try { this.log?.warn?.("sync.access-aside-failed", { path: item.path, error: String(error?.code || error?.name || "Error") }); } catch { /* Diagnostics only. */ }
+      }
+    }
+    if (moved.length !== planned.length) await this.writePending();
+    prep.aside = moved;
+    try { if (moved.length) this.log?.info?.("sync.access-aside", { count: moved.length, paths: moved.map(item => item.path).slice(0, 20) }, { keep: true }); } catch { /* Diagnostics only. */ }
+  }
+  // Puts files moved aside back at their paths. A path that holds a file again (an editor saved it meanwhile) keeps that
+  // newer file, and the member's version goes to .git/orbit-sync/kept/<time>/ instead: nothing is lost either way.
+  // `pulled`: the fast-forward went through, so the team's note is gone and the file is now a new one (orphan).
+  async restoreAside(items, { pulled }) {
+    const dir = this.gitFile(ASIDE.split("/").join(nodePath.sep)), now = this.clock.now(), orphans = [];
+    for (const { path, id } of items) {
+      const stored = nodePath.join(dir, id), file = this.workFile(path);
+      try {
+        let taken = false;
+        try { await this.fs.lstat(file); taken = true; } catch { taken = false; }
+        if (taken) {
+          const kept = nodePath.join(this.gitFile(keptFolder(now).split("/").join(nodePath.sep)), ...path.split("/"));
+          await this.fs.mkdir(nodePath.dirname(kept), { recursive: true });
+          await this.moveFile(stored, kept);
+          this.noteAccess({ path, kind: "kept", kept: `.git/${keptFolder(now)}` });
+        } else {
+          await this.fs.mkdir(nodePath.dirname(file), { recursive: true });
+          await this.moveFile(stored, file);
+          if (pulled) { this.heldOrphans.set(path, now); this.noteAccess({ path, kind: "orphan" }); orphans.push(path); }
         }
-        kept.push(path);
-      } catch (error) { copied.delete(path); if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
-    }
-    // File systems without inode numbers (ino 0) never match, so nothing is mistaken for a restored file.
-    const sameAsRestored = new Set();
-    for (const path of aside) { const stat = await this.fs.stat(this.workFile(path)).catch(() => null); if (stat?.ino && restoredInodes.has(`${stat.dev}:${stat.ino}`)) sameAsRestored.add(path); }
-    const wanted = restore.map(item => item.path).filter(path => !failed.has(path));
-    for (const path of [...wanted, ...aside]) this.noteRestore(path, now);
-    // New files move aside before anything is restored: when a member replaced a protected file by a folder of the same
-    // name, the checkout that brings the file back removes that folder, and its files must be in the kept folder by then.
-    for (const path of aside) {
-      try {
-        // The same file as a restored path (another spelling of it, found before anything moved): its version is kept
-        // already and the checkout below puts the team's text there; moving it would lose the path the checkout needs.
-        if (sameAsRestored.has(path)) continue;
-        await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true });
-        try { await this.fs.rename(this.workFile(path), target(path)); }
-        catch { await this.fs.copyFile(this.workFile(path), target(path)); await this.fs.unlink(this.workFile(path)); }
-        moved.push(path); keptIn.set(path, `.git/${folder}`);
-        await this.removeEmptyParents(path);
-      } catch (error) { if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
-    }
-    const restoring = [];
-    for (const path of wanted) {
-      // Changed since it was looked at: nothing unkept is overwritten; the path waits for the next cycle.
-      const before = copied.get(path);
-      if (before) {
-        let changed = false;
-        try { const stat = await this.fs.stat(this.workFile(path)); changed = stat.mtimeMs !== before.mtimeMs || stat.size !== before.size; } catch { changed = false; }
-        if (changed) { failed.set(path, "managed by the maintainers; changed while it was kept aside"); continue; }
+        this.heldAside.delete(path);
+      } catch (error) {
+        // Stays recorded: the next commit step tries again, and the file waits in .git/orbit-sync/held-aside/.
+        try { this.log?.warn?.("sync.access-restore-failed", { path, error: String(error?.code || error?.name || "Error") }); } catch { /* Diagnostics only. */ }
       }
-      try { await this.git.run(["checkout", "HEAD", "--", path]); restoring.push(path); }
-      catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
     }
-    // Every refused new path leaves the index, also one that was staged and then deleted.
-    if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const path of aside) failed.set(path, "managed by the maintainers; could not be kept aside"); } }
-    for (const [path, reason] of failed) if (!held.some(item => item.path === path)) held.push({ path, reason });
-    for (const path of [...restore.map(item => item.path), ...aside, ...held.map(item => item.path)]) candidates.delete(path);
-    // New top-level entries stay and come up again every cycle: each is reported once per session.
-    const top = held.filter(item => item.top).map(item => item.path), refusedCount = restoring.length + moved.length;
-    const newTop = top.filter(path => !this.reportedTop.has(path));
-    if (refusedCount || newTop.length) {
-      // The folder that holds this batch's copies (an earlier one when every copy was identical to its last one).
-      const folders = new Set([...restoring, ...moved].map(path => keptIn.get(path)).filter(Boolean));
-      const reportFolder = folders.size === 1 ? [...folders][0] : folders.size ? `.git/${KEPT_DIR}` : `.git/${folder}`;
-      const report = { at: now, folder: reportFolder, restored: restoring, kept, moved, topLevel: top, count: refusedCount + top.length };
-      this.stats.kept += refusedCount;
-      this.set({ kept: { at: now, folder: report.folder, count: report.count, paths: [...restoring, ...moved, ...top].slice(0, 20) } });
+    await this.writePending();
+    // The team deleted (or moved away) a note whose change is held: a "deleted" conflict record, as a merge writes for a
+    // deletion against a change, kept on this device with the held change and published with it, so that publishing the
+    // member's version later never undoes the team's deletion without a word (N8 of the second review).
+    if (orphans.length) {
       try {
-        if (refusedCount) this.log?.info?.("protect.kept", { count: refusedCount, restored: restoring.length, moved: moved.length, folder: report.folder, paths: [...restoring, ...moved].slice(0, 20) }, { keep: true });
-        if (newTop.length) this.log?.info?.("protect.toplevel", { count: top.length, tops: [...new Set(top.map(topOf))].slice(0, 20) }, { keep: true });
-      } catch { /* Diagnostics only. */ }
-      try { this.hooks.onProtected?.(report); } catch { /* The notice is a courtesy; the files are already safe. */ }
-      for (const path of top) this.reportedTop.add(path);
-    }
-    if (failed.size) { try { this.log?.warn?.("protect.failed", { count: failed.size, paths: [...failed.keys()].slice(0, 20) }); } catch { /* Diagnostics only. */ } }
-    return held.map(({ path, reason }) => ({ path, reason }));
-  }
-  // Convergence guard: a protected file that comes back changed again and again (a plugin or tool rewriting it) is held
-  // from the third time in ten minutes on, until HEAD's version of it changes or the session ends.
-  noteRestore(path, now) {
-    this.restores ||= new Map(); this.loopHeld ||= new Map();
-    const times = (this.restores.get(path) || []).filter(at => now - at < 600000);
-    times.push(now); this.restores.set(path, times);
-    if (times.length >= 3 && !this.loopHeld.has(path)) {
-      this.loopHeld.set(path, null);
-      try { this.log?.warn?.("protect.loop", { path, count: times.length }); } catch { /* Diagnostics only. */ }
+        const oursLogin = await this.localLogin(), items = [];
+        for (const path of orphans) {
+          items.push({ item: { schema: 1, id: randomUUID(), path, kind: "deleted", at: now, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "",
+            oursLogin, theirsLogin: await this.lastAuthor(path), copyPath: "", deletedBy: "theirs" }, copy: null });
+        }
+        await this.keepHeldConflicts(items);
+      } catch (error) { try { this.log?.warn?.("sync.access-orphan-record-failed", { count: orphans.length, error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } }
     }
   }
-  // Removes the folders a move emptied, from the deepest up; a folder that still holds anything stops it.
-  async removeEmptyParents(path) {
-    const parts = path.split("/").slice(0, -1);
-    while (parts.length) {
-      try { await this.fs.rmdir(this.workFile(parts.join("/"))); } catch { return; }
-      parts.pop();
+  async moveFile(from, to) {
+    try { await this.fs.rename(from, to); }
+    catch (error) {
+      if (error?.code !== "EXDEV") throw error;
+      const before = await this.fs.stat(from);
+      await this.fs.copyFile(from, to);
+      const after = await this.fs.stat(to);
+      if (after.size !== before.size) throw new Error("The copy is incomplete.");
+      await this.fs.unlink(from);
     }
+  }
+
+  // ---- Device files ----
+
+  // Written through a temporary file and a rename: a quit or a power loss leaves the old file or the new one, never part.
+  async writeJson(rel, value) {
+    const file = this.gitFile(rel.split("/").join(nodePath.sep)), temp = `${file}.tmp`;
+    await this.fs.mkdir(nodePath.dirname(file), { recursive: true });
+    await this.fs.writeFile(temp, `${JSON.stringify(value, null, 2)}\n`);
+    await this.fs.rename(temp, file);
+  }
+  // { value } | { missing: true } | { unreadable: true }.
+  async readJson(rel) {
+    let text;
+    try { text = await this.fs.readFile(this.gitFile(rel.split("/").join(nodePath.sep)), "utf8"); } catch (error) { return error?.code === "ENOENT" ? { missing: true } : { unreadable: true }; }
+    try { return { value: JSON.parse(text) }; } catch { return { unreadable: true }; }
+  }
+  // An unreadable device file is kept beside (never overwritten, so a person can look at it) and named in the status.
+  async keepUnreadable(rel, kind) {
+    const file = this.gitFile(rel.split("/").join(nodePath.sep)), aside = `${file}.unreadable-${new Date(this.clock.now()).toISOString().replace(/:/g, "-")}`;
+    try { await this.fs.rename(file, aside); } catch { /* Left where it is; it is read again next session. */ }
+    this.set({ accessError: { kind, at: this.clock.now(), file: `.git/${rel}` } });
+    try { this.log?.warn?.("sync.access-file-unreadable", { file: `.git/${rel}` }); } catch { /* Diagnostics only. */ }
+  }
+  // .git/orbit-sync/held-merges.json: { schema: 1, paths: { <path>: { base, at, from? } }, aside: { <path>: { file, at } },
+  // orphans: { <path>: at } }. Read once per session.
+  async loadPending() {
+    if (this.pendingHeld) return this.pendingHeld;
+    this.pendingHeld = new Map(); this.heldAside = new Map(); this.heldOrphans = new Map(); this.heldMoves = new Map();
+    const read = await this.readJson(PENDING);
+    if (read.unreadable) await this.keepUnreadable(PENDING, "pending");
+    const value = read.value || {};
+    for (const [path, item] of Object.entries(value.paths || {})) {
+      if (typeof item?.base === "string") this.pendingHeld.set(path, { base: item.base, at: Number(item.at) || 0, ...(typeof item.from === "string" && item.from ? { from: item.from } : {}), ...(item.kind === "editor" ? { kind: "editor" } : {}) });
+    }
+    for (const [path, item] of Object.entries(value.aside || {})) if (typeof item?.file === "string" && ID_FILE.test(item.file)) this.heldAside.set(path, { file: item.file, at: Number(item.at) || 0 });
+    for (const [path, at] of Object.entries(value.orphans || {})) this.heldOrphans.set(path, Number(at) || 0);
+    for (const [to, item] of Object.entries(value.moves || {})) if (typeof item?.from === "string" && item.from) this.heldMoves.set(to, { from: item.from, at: Number(item.at) || 0, ...(item.guess ? { guess: true } : {}) });
+    return this.pendingHeld;
+  }
+  async writePending() {
+    const rel = PENDING, empty = !this.pendingHeld?.size && !this.heldAside?.size && !this.heldOrphans?.size && !this.heldMoves?.size;
+    if (empty) { await this.fs.unlink(this.gitFile(rel.split("/").join(nodePath.sep))).catch(() => {}); return; }
+    await this.writeJson(rel, { schema: 1, paths: Object.fromEntries(this.pendingHeld || []),
+      ...(this.heldAside?.size ? { aside: Object.fromEntries(this.heldAside) } : {}), ...(this.heldOrphans?.size ? { orphans: Object.fromEntries(this.heldOrphans) } : {}),
+      ...(this.heldMoves?.size ? { moves: Object.fromEntries(this.heldMoves) } : {}) });
+  }
+  async dropPending(paths) {
+    const pending = await this.loadPending();
+    let changed = false;
+    for (const path of paths) changed = pending.delete(path) || changed;
+    if (changed) await this.writePending();
+  }
+  // Work a pull started and could not finish (a save raced it, Obsidian quit): files moved aside come back, then each
+  // merge finishes against the base it started from, at the start of the next commit step, before anything looks at the
+  // files. An open note merges through its editor (hooks.editors), as during a pull.
+  async settlePending() {
+    const pending = await this.loadPending();
+    if (this.heldAside.size) {
+      const items = [...this.heldAside].map(([path, item]) => ({ path, id: item.file }));
+      const inHead = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...items.map(item => item.path)], { ok: [0, 128] }));
+      const gone = items.filter(item => !inHead.has(item.path)), kept = items.filter(item => inHead.has(item.path));
+      if (kept.length) await this.restoreAside(kept, { pulled: false });
+      if (gone.length) await this.restoreAside(gone, { pulled: true });
+    }
+    if (!pending.size) return;
+    // Editor tries share one time budget per commit step, and a merge into an open note that has waited TYPING_FILE_MS
+    // for a pause in typing goes through the file (settle: done once the file holds the pulled change).
+    const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
+    const late = item => item.kind === "editor" && at - item.at >= TYPING_FILE_MS;
+    const session = await this.openEditors("", "", async () => [...pending].filter(([, item]) => !late(item)).map(([path]) => path));
+    let changed = false;
+    try {
+      for (const [path, item] of [...pending]) {
+        try {
+          const outcome = await this.mergeHeld(path, item.base, late(item) ? null : session, at, item.from || path, { deadline, settle: late(item) });
+          records.push(...outcome.records);
+          if (outcome.done) { pending.delete(path); changed = true; }
+        } catch (error) { try { this.log?.warn?.("sync.access-merge-failed", { path, error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } }
+      }
+    } finally { try { session?.close?.(); } catch { /* The session only listened. */ } }
+    if (changed) await this.writePending();
+    if (records.length) await this.recordEditorConflicts(records, at, { local: true });
+    this.showHeld();
+  }
+
+  // ---- Conflict records of held files ----
+
+  // .git/orbit-sync/held-conflicts/<id>.json (and <id>.copy for a long passage's file): a held file's conflict records stay
+  // on this device while the held change does, since a record quotes the member's refused words. Map path → [id], read
+  // once per session.
+  async heldConflicts() {
+    if (this.heldConflictIndex) return this.heldConflictIndex;
+    const index = new Map(), dir = this.gitFile(HELD_CONFLICTS.split("/").join(nodePath.sep));
+    let names = [];
+    try { names = await this.fs.readdir(dir); } catch { names = []; }
+    for (const name of names) {
+      const match = /^([0-9a-f-]{36})\.json$/.exec(name);
+      if (!match) continue;
+      try {
+        const item = JSON.parse(await this.fs.readFile(nodePath.join(dir, name), "utf8"));
+        if (typeof item?.path === "string") { if (!index.has(item.path)) index.set(item.path, []); index.get(item.path).push(match[1]); }
+      } catch { /* A record that cannot be read stays where it is. */ }
+    }
+    this.heldConflictIndex = index;
+    return index;
+  }
+  async keepHeldConflicts(items) {
+    const index = await this.heldConflicts(), dir = this.gitFile(HELD_CONFLICTS.split("/").join(nodePath.sep));
+    await this.fs.mkdir(dir, { recursive: true });
+    for (const { item, copy } of items) {
+      if (copy) await this.fs.writeFile(nodePath.join(dir, `${item.id}.copy`), copy);
+      await this.writeJson(`${HELD_CONFLICTS}/${item.id}.json`, item);
+      if (!index.has(item.path)) index.set(item.path, []);
+      index.get(item.path).push(item.id);
+    }
+    this.showHeld();
+  }
+  // At each commit: the records of a held file that goes out now (`staging`) move into the collaboration store and are
+  // staged with it; those of a file that is neither held (`skip`) nor changed any more go (the member's words they quote
+  // are no longer in the file). Returns the store paths to stage.
+  async releaseHeldConflicts(staging, skip) {
+    const index = await this.heldConflicts();
+    if (!index.size) return [];
+    const dir = this.gitFile(HELD_CONFLICTS.split("/").join(nodePath.sep)), out = [];
+    let changed = false;
+    for (const [path, ids] of [...index]) {
+      if (skip.has(path)) continue;
+      if (staging.has(path)) {
+        const items = [];
+        for (const id of ids) {
+          try {
+            const item = JSON.parse(await this.fs.readFile(nodePath.join(dir, `${id}.json`), "utf8"));
+            let copy = null;
+            if (item.copyPath) { try { copy = await this.fs.readFile(nodePath.join(dir, `${id}.copy`)); } catch { copy = null; } }
+            items.push({ item, copy });
+          } catch { /* Unreadable: dropped below. */ }
+        }
+        try { out.push(...await this.writeConflicts(items)); }
+        catch (error) { try { this.log?.warn?.("sync.access-conflict-release-failed", { path, error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } continue; }
+        try { if (items.length) { this.log?.info?.("sync.conflict", { count: items.length, held: "released", items: items.map(entry => ({ path: entry.item.path, kind: entry.item.kind })) }, { keep: true }); this.hooks.onConflicts?.(items.map(entry => entry.item)); } } catch { /* Diagnostics only. */ }
+      }
+      for (const id of ids) { await this.fs.unlink(nodePath.join(dir, `${id}.json`)).catch(() => {}); await this.fs.unlink(nodePath.join(dir, `${id}.copy`)).catch(() => {}); }
+      index.delete(path); changed = true;
+    }
+    if (changed) this.showHeld();
+    return out;
+  }
+  async dropHeldConflicts(paths) {
+    const index = await this.heldConflicts(), dir = this.gitFile(HELD_CONFLICTS.split("/").join(nodePath.sep));
+    for (const path of paths) {
+      for (const id of index.get(path) || []) { await this.fs.unlink(nodePath.join(dir, `${id}.json`)).catch(() => {}); await this.fs.unlink(nodePath.join(dir, `${id}.copy`)).catch(() => {}); }
+      index.delete(path);
+    }
+  }
+
+  // ---- The two ways out ----
+
+  // 放弃我的修改 (and 恢复文件 for a held deletion): the held change at `path` (either end of a move; an array discards
+  // several at once) is undone on this device. Every file of the change that exists is copied to
+  // .git/orbit-sync/kept/<UTC time>/<path> first, and nothing is restored or removed unless its copy is there and the
+  // file did not change while it was copied; then the team's version comes back from HEAD (an edit, a deletion, the
+  // source of a move) and a new file goes (a creation, the new end of a move). Its local conflict records go too.
+  // Returns { path, action, kept, restored, removed, count } (the first change's path and action; count for several).
+  async discardHeld(path) {
+    const wanted = Array.isArray(path) ? path : [path];
+    const result = await this.exclusive(async () => {
+      await this.locate();
+      if (await this.pausedUntil()) throw new Error("Sync is paused; resume it, then discard the change.");
+      const entries = [...new Map(wanted.map(item => this.heldEntry(item)).filter(Boolean).map(entry => [entry.path, entry])).values()];
+      if (!entries.length) throw new Error("This change is not held.");
+      const restore = [], remove = [];
+      for (const entry of entries) {
+        if (entry.action === "move") { restore.push(entry.from); remove.push(entry.path); }
+        else if (entry.action === "create") remove.push(entry.path);
+        else restore.push(entry.path);
+      }
+      const now = this.clock.now(), folder = keptFolder(now), keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
+      const kept = [];
+      for (const item of [...restore, ...remove]) {
+        const file = this.workFile(item);
+        let before;
+        try { before = await this.fs.stat(file); } catch { continue; }
+        if (!before.isFile()) continue;
+        const copy = nodePath.join(keptRoot, ...item.split("/"));
+        await this.fs.mkdir(nodePath.dirname(copy), { recursive: true });
+        await this.fs.copyFile(file, copy);
+        const after = await this.fs.stat(file);
+        if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) throw new Error("The file changed while it was being kept aside. Try again.");
+        kept.push(item);
+      }
+      const inHead = new Set();
+      for (const batch of chunksOf(restore)) for (const item of await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...batch], { ok: [0, 128] })) inHead.add(item);
+      const back = restore.filter(item => inHead.has(item));
+      if (back.length) await this.git.chunked(["checkout", "HEAD"], back);
+      for (const item of remove) {
+        try { await this.fs.unlink(this.workFile(item)); } catch (error) { if (error?.code !== "ENOENT") throw error; }
+        await this.removeEmptyParents(item);
+      }
+      if (remove.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], remove);
+      await this.dropPending([...restore, ...remove]);
+      await this.dropHeldConflicts([...restore, ...remove]);
+      for (const entry of entries) { this.accessHeld.delete(entry.path); this.accessVerdicts?.delete(entry.path); this.heldOrphans?.delete(entry.path); this.heldMoves?.delete(entry.path); }
+      if (this.heldOrphans) await this.writePending();
+      this.showHeld();
+      try { this.log?.info?.("sync.access-discarded", { count: entries.length, actions: [...new Set(entries.map(entry => entry.action))], kept: kept.length, restored: back.length, removed: remove.length, folder: kept.length ? `.git/${folder}` : "" }, { keep: true }); } catch { /* Diagnostics only. */ }
+      return { path: entries[0].path, action: entries[0].action, count: entries.length, kept: kept.length ? `.git/${folder}` : "", restored: back, removed: remove };
+    });
+    await this.sync("manual");
+    return result;
+  }
+
+  // A held change that a pull cannot pass (engine.js setAside names it): its file is copied to
+  // .git/orbit-sync/kept/<time>/<path> first (nothing goes unless the copy is there and the file did not change while it
+  // was copied), then the team's version comes back from HEAD, or a new file goes, the change leaves the held list, and a
+  // status note ("kept") names where the member's version is. The pull then goes through. Returns the paths handled.
+  async keepHeldForPull(paths) {
+    const now = this.clock.now(), folder = keptFolder(now), keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
+    const inHead = new Set();
+    for (const batch of chunksOf(paths)) for (const item of await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...batch], { ok: [0, 128] })) inHead.add(item);
+    await this.loadPending();
+    const kept = [];
+    for (const path of paths) {
+      const file = this.workFile(path);
+      let before;
+      try { before = await this.fs.lstat(file); } catch { continue; }
+      if (!before.isFile()) continue;
+      const copy = nodePath.join(keptRoot, ...path.split("/"));
+      await this.fs.mkdir(nodePath.dirname(copy), { recursive: true });
+      await this.fs.copyFile(file, copy);
+      const after = await this.fs.lstat(file);
+      if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) continue;
+      if (inHead.has(path)) await this.git.run(["checkout", "HEAD", "--", path]);
+      else { await this.fs.unlink(file); await this.removeEmptyParents(path); }
+      for (const entry of [...(this.accessHeld?.values() || [])]) if (entry.path === path || entry.from === path) { this.accessHeld.delete(entry.path); this.heldMoves.delete(entry.path); }
+      this.pendingHeld.delete(path); this.heldOrphans.delete(path); this.accessVerdicts?.delete(path);
+      await this.dropHeldConflicts([path]);
+      this.noteAccess({ path, kind: "kept", kept: `.git/${folder}` });
+      kept.push(path);
+    }
+    if (kept.length) {
+      await this.writePending();
+      this.showHeld();
+      try { this.log?.info?.("sync.access-kept-for-pull", { count: kept.length, paths: kept.slice(0, 20), folder: `.git/${folder}` }, { keep: true }); } catch { /* Diagnostics only. */ }
+    }
+    return kept;
+  }
+
+  // ---- What older builds pushed (maintainers' devices) ----
+
+  // .git/orbit-sync/access-audit.json: { schema: 1, cursor, crossed }. `cursor` is the last commit the audit looked at;
+  // `crossed` the list the status shows, so both survive a restart. Read once per session.
+  async loadAudit() {
+    if (this.auditState) return this.auditState;
+    const read = await this.readJson(AUDIT);
+    if (read.unreadable) await this.keepUnreadable(AUDIT, "audit");
+    const value = read.value || {};
+    this.auditState = { cursor: typeof value.cursor === "string" && /^[0-9a-f]{40,64}$/.test(value.cursor) ? value.cursor : "",
+      crossed: Array.isArray(value.crossed) ? value.crossed.filter(item => item && typeof item.commit === "string" && typeof item.path === "string").slice(0, MAX_CROSSED) : [] };
+    if (this.auditState.crossed.length && !(this.state.crossed || []).length) this.set({ crossed: this.auditState.crossed.map(item => ({ ...item })) });
+    return this.auditState;
+  }
+  async writeAudit() { await this.writeJson(AUDIT, { schema: 1, cursor: this.auditState.cursor, crossed: this.auditState.crossed }); }
+  // After a pull (`before`: HEAD before it): on a maintainer's device, or while the role is not known, the audit of the
+  // pulled commits becomes due (cycleLocked runs checkCrossed once AUDIT_DELAY_MS have passed); a device without a cursor
+  // starts it at `before`, so the history before this build is never judged. Nothing at all on a member's device.
+  async noteAudit(before) {
+    let guard = null;
+    try { guard = this.hooks.accessAudit ? await this.hooks.accessAudit() : null; } catch { guard = { pending: true }; }
+    if (!guard) return;
+    const state = await this.loadAudit();
+    if (!state.cursor && before) { state.cursor = before; await this.writeAudit(); }
+    this.auditDue = true;
+    this.auditAfter = this.clock.now() + (Number.isFinite(this.settings.auditDelayMs) ? this.settings.auditDelayMs : AUDIT_DELAY_MS);
+  }
+  // At the end of a cycle while an audit is due (noteAudit), or with `before` the HEAD before a pull. hooks.accessAudit
+  // answers null on a member's device (nothing happens, no Git process), { pending: true } while the device's role is not
+  // known yet (the audit waits, keeping its cursor), and on a maintainer's device { path, admins, enforce, rules }: the
+  // rules file and the maintainers' current committed version, or { enforce: false } without any (the cursor then follows
+  // HEAD). The commits from the cursor to HEAD are judged like a member's commit here, each by the rules it was made
+  // under (rulesByCommit): devices on older builds, and commits made with Git by hand, publish without the check. Those
+  // that crossed the rules join status().crossed, newest first, at most 50. Nothing is reverted; the maintainers decide.
+  async checkCrossed(before = "") {
+    let guard = null;
+    try { guard = this.hooks.accessAudit ? await this.hooks.accessAudit() : null; } catch { guard = { pending: true }; }
+    if (!guard) { this.auditDue = false; return; }
+    const state = await this.loadAudit();
+    if (guard.pending) {
+      this.auditDue = true;
+      if (!state.cursor && before) { state.cursor = before; await this.writeAudit(); }
+      return;
+    }
+    const head = await this.git.trimmed(["rev-parse", "HEAD"]);
+    let from = state.cursor || before;
+    // A cursor that is not in HEAD's history any more (history rewritten by hand, a new clone): this pull only.
+    if (from && from !== before && from !== head) {
+      const known = await this.git.run(["merge-base", "--is-ancestor", from, head], { ok: [0, 1, 128] });
+      if (known.code !== 0) from = before;
+    }
+    this.auditDue = false;
+    const judged = guard.path || (guard.rules && guard.enforce !== false && !guard.off);
+    if (!judged || !from || from === head) { if (state.cursor !== head) { state.cursor = head; await this.writeAudit(); } return; }
+    const found = await this.auditRange(from, head, guard);
+    state.cursor = head;
+    if (found.length) {
+      const keys = new Set(found.map(item => `${item.commit}\0${item.path}`));
+      state.crossed = [...found, ...state.crossed.filter(item => !keys.has(`${item.commit}\0${item.path}`))].slice(0, MAX_CROSSED);
+      this.set({ crossed: state.crossed.map(item => ({ ...item })) });
+      try { this.log?.info?.("sync.access-crossed", { count: found.length, commits: [...new Set(found.map(item => item.commit.slice(0, 12)))].slice(0, 20), paths: found.map(item => item.path).slice(0, 20) }, { keep: true }); } catch { /* Diagnostics only. */ }
+    }
+    await this.writeAudit();
+  }
+  // The rules each of `shas` was made under: the maintainers' last version of the rules file among its ancestors (a
+  // member's version never counts, as on members' devices), so a commit made while the team did not enforce the rules is
+  // never listed, and one made before a later change of the rules is judged by the rules it was made under. Map sha →
+  // { rules } or null (not enforced, no file, an invalid file). The newest maintainer version that a commit descends
+  // from wins (the maintainers' versions, newest first, from one `git log`; one `git rev-list --ancestry-path` per
+  // version until every commit has one: usually one). Without guard.path every commit takes guard.rules.
+  async rulesByCommit(shas, head, guard) {
+    const out = new Map();
+    if (!guard.path) { for (const sha of shas) out.set(sha, guard.rules && guard.enforce !== false && !guard.off ? { rules: guard.rules } : null); return out; }
+    const admins = Array.isArray(guard.admins) ? guard.admins : [], members = (await this.hooks.members?.()) || [];
+    const versions = (await this.git.text(["log", "--no-merges", "--format=%H%x1f%ae%x1f%an", "-n", "50", head, "--", guard.path], { ok: [0, 128] })).split("\n").filter(Boolean)
+      .map(line => line.split("\x1f")).filter(([, email, name]) => admins.includes(loginOf(email, name, members, { strict: true }))).map(([sha]) => sha);
+    const left = new Set(shas);
+    for (const version of versions) {
+      if (!left.size) break;
+      const below = new Set((await this.git.text(["rev-list", "--ancestry-path", `${version}..${head}`], { ok: [0, 128] })).split("\n").filter(Boolean));
+      const rules = await this.rulesIn(version, guard.path);
+      for (const sha of [...left]) if (below.has(sha)) { out.set(sha, rules); left.delete(sha); }
+    }
+    for (const sha of left) out.set(sha, null);
+    return out;
+  }
+  // The rules of the maintainers' version of the rules file in `sha`, when that version enforces them: { rules } or null.
+  // Parsed once per version.
+  async rulesIn(sha, path) {
+    this.auditRules ||= new Map();
+    if (this.auditRules.has(sha)) return this.auditRules.get(sha);
+    let value = null;
+    const blob = await this.blobAt(`${sha}:${path}`);
+    if (blob !== null) {
+      let folder = "";
+      try { folder = (await this.hooks.privateFolder?.()) || ""; } catch { folder = ""; }
+      const parsed = access.parseAccess(blob.toString("utf8"), { privateFolder: folder });
+      if (!parsed.errors.some(item => item.path === "") && parsed.enforce) value = { rules: parsed.rules };
+    }
+    this.auditRules.set(sha, value);
+    return value;
+  }
+  // The non-merge commits of members in from..head that the rules they were made under refuse (one `git log`; the
+  // parents' blobs only for notes the path rules refuse; the parent's file list only for a commit whose link updates need
+  // it).
+  async auditRange(from, head, guard) {
+    const admins = Array.isArray(guard.admins) ? guard.admins : [];
+    const text = await this.git.text(["log", "-z", "--no-merges", "-M", "--name-status", "--format=%x1e%H%x1f%ae%x1f%an%x1f%ct%x1f", `${from}..${head}`], { ok: [0, 128] });
+    const members = (await this.hooks.members?.()) || [], commits = [];
+    for (const record of text.split("\x1e")) {
+      const fields = record.split("\x1f");
+      if (fields.length < 5) continue;
+      const [sha, email, name, time] = fields, tokens = fields.slice(4).join("\x1f").split("\0").map(item => item.replace(/^\n+/, "")).filter(Boolean), files = [];
+      for (let index = 0; index < tokens.length;) {
+        const status = tokens[index];
+        if (/^[RC]\d*$/.test(status)) { files.push({ status: status[0], from: tokens[index + 1], path: tokens[index + 2] }); index += 3; }
+        else { files.push({ status: status[0], path: tokens[index + 1] }); index += 2; }
+      }
+      commits.push({ sha, login: loginOf(email, name, members, { strict: true }), name, at: (Number(time) || 0) * 1000, files });
+    }
+    const authored = commits.filter(commit => !(commit.login && admins.includes(commit.login)));
+    if (!authored.length) return [];
+    const ruled = await this.rulesByCommit(authored.map(commit => commit.sha), head, guard);
+    const candidates = [];
+    for (const commit of authored) {
+      const rules = ruled.get(commit.sha);
+      if (!rules) continue;
+      const context = commit.context = { rules: rules.rules, enforce: true, protection: null, admins };
+      for (const file of commit.files) {
+        const ends = file.status === "R" ? [[file.from, "delete"], [file.path, "create"]] : [[file.path, file.status === "A" || file.status === "C" ? "create" : file.status === "D" ? "delete" : "edit"]];
+        for (const [path, action] of ends) {
+          if (!path || managedPath(path)) continue;
+          const ok = commit.login ? access.can(context, commit.login, action, path).ok : !access.restricts(rules.rules, path);
+          if (!ok) candidates.push({ commit, login: commit.login, author: commit.login || commit.name || "?", at: commit.at, path, action });
+        }
+      }
+    }
+    if (!candidates.length) return [];
+    // The same second look as on a member's device: Board data, the note's own policy before the commit, the exempt kinds.
+    const team = await this.accessContext();
+    const notes = candidates.filter(item => item.action !== "create" && TEXT.test(item.path));
+    const blobs = notes.length ? await this.catBlobs(notes.flatMap(item => [`${item.commit.sha}^:${item.path}`, ...(item.action === "edit" ? [`${item.commit.sha}:${item.path}`] : [])])) : new Map();
+    const trees = new Map(), found = [];
+    for (const item of candidates) {
+      const was = blobs.get(`${item.commit.sha}^:${item.path}`) || null, now = item.action === "edit" ? blobs.get(`${item.commit.sha}:${item.path}`) || null : null;
+      let follows = null;
+      if (item.action === "edit" && was && now && item.login) {
+        // The author's renames in this commit and in the older commits of the range (`commits` is newest first): a link
+        // update can come in a commit after its rename. The tree is the commit's parent with those older renames taken
+        // back, as renameTree does on a member's device.
+        const own = item.commit.files.filter(file => file.status === "R").map(file => ({ from: file.from, to: file.path }));
+        const older = commits.slice(commits.indexOf(item.commit) + 1).filter(commit => commit.login === item.login).flatMap(commit => commit.files.filter(file => file.status === "R").map(file => ({ from: file.from, to: file.path })));
+        const renames = [...own, ...older].filter(pair => { try { return access.can(item.commit.context, item.login, "move", pair.from, { to: pair.to }).ok; } catch { return false; } });
+        if (renames.length) {
+          if (!trees.has(item.commit.sha)) {
+            const tree = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", `${item.commit.sha}^`], { ok: [0, 128] }));
+            for (const pair of older) if (tree.has(pair.to) && !tree.has(pair.from)) { tree.delete(pair.to); tree.add(pair.from); }
+            trees.set(item.commit.sha, tree);
+          }
+          follows = renameIndex(renames, { tracked: trees.get(item.commit.sha) });
+        }
+      }
+      if (item.login && this.verdictOf({ path: item.path, action: item.action, before: was, after: now, actor: item.login, context: item.commit.context, follows, team }).held === false) continue;
+      found.push({ commit: item.commit.sha, author: item.author, path: item.path, action: item.action, at: item.at });
+    }
+    return found;
+  }
+  // 知道了: the maintainers have seen the list.
+  async clearCrossed() {
+    this.set({ crossed: [] });
+    const state = await this.loadAudit();
+    state.crossed = [];
+    await this.writeAudit();
+    return [];
   }
 }
 
-module.exports = { ProtectPart };
+module.exports = { AccessPart, SyncWait, PENDING, AUDIT, HELD_CONFLICTS, ASIDE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS, TYPING_LIST_MS, TYPING_FILE_MS, chunksOf };
 
 },
 "orbit-sync/src/login.js": (module, exports) => {
@@ -13594,449 +17110,574 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
 module.exports = { mergeFile, mergeText, mergeTokens, mergeJson, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension, anchored, plainYaml, flowItems };
 
 },
-"orbit-collab-core/properties.js": (module, exports) => {
+"orbit-collab-core/access.js": (module, exports) => {
 "use strict";
-// Document properties (front matter): one model for the whole suite, the same one that TeamHub's Guides/14-metadata.md
-// describes for people and agents. ORDER is the canonical order; keys that it does not list keep their relative order
-// after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under lowercase keys). LEGACY_KEYS
-// are keys that older builds and workflows wrote and that the model replaces; migrate() folds them into the canonical
-// keys. Pure functions only: callers decide when to write. `editor-width` (a note's own text width, 0–100, read by
-// Identity's text width) sits last, where older builds already keep unlisted keys.
+// Folder owners and edit permissions (Orbit Collab 0.1.0): the rules of `<Tools>/obsidian/access.json`, which only the
+// maintainers change, and one answer to "may this member edit here". Pure functions, no Obsidian imports: Identity loads
+// the file and serves the answers as `api.access`; Orbit Split View asks them before it creates, moves, renames or
+// deletes; from 0.1.0-dev.6 Orbit Sync asks them before it commits a member's change (orbit-sync/src/engine-access.js).
+// A collaboration guard, not access control: every member's device holds the whole vault.
 //
-// The canonical text (serialize, plan) is what Obsidian's own writer emits for the same values (Obsidian 1.15 writes
-// front matter with the `yaml` package: block lists indented by two spaces, `[]` for an empty list, plain scalars where
-// YAML reads them back as the same string, double quotes otherwise), so a later Properties-panel edit never flips the
-// format back. TeamHub's tool tests run the same golden cases (orbit-identity/test/properties-golden.json) against its
-// Python writer: a rule changed here changes there too.
+//   { "schema": 1, "enforce": false,
+//     "rules": { "产品与研发/Orbit/": { "owners": ["yhyfhgs"], "editors": ["alphainfix"], "duty": "Orbit 产品文档" } } }
+//
+// A rule key is a vault folder ending in "/" or one file, compared by whole segments with ASCII letters in either case.
+// `owners` are the people in charge (they may edit); `editors` who else may edit (["*"]: every member; [] owners only;
+// absent: the nearest ancestor rule's, and with none every member); `duty` what the owners are responsible for there.
+// `enforce: false` only shows who is in charge; `true` makes the interface refuse and Orbit Sync hold a refused change.
 
-const ORDER = Object.freeze([
-  "added", "updated", "created",
-  "Author", "Agent",
-  "origin", "status",
-  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
-  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
-  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
-  "orbit_document_id",
-  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
-  "workspace",
-  "aliases", "tags", "cssclasses",
-  "sources",
-  "editor-width",
-  // Keys added in 0.1.0 go last: builds that do not know them keep unknown keys after every listed one, so any other
-  // place would make two builds reorder a note back and forth.
-  "orbit_related", "orbit_published",
-]);
-const TYPES = Object.freeze({
-  added: "date", updated: "date", created: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
-  orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
-  orbit_kind: "text", orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
-  orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
-  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
-  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", workspace: "text",
-  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
-  "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
-});
-// Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
-// one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
-const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
-const LATEST_KEYS = Object.freeze(["updated"]);
-// The fields each kind of document carries. `required` are the keys a complete note of that kind has (only reported
-// when missing, never guessed); `optional` may appear. Agent files take only dates (memory facts add `sources`).
-const KINDS = Object.freeze({
-  human: { required: ["added", "updated", "Author"], optional: ["created", "orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "editor-width", "orbit_related", "orbit_published"] },
-  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["created", "status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_published"] },
-  "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
-  "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
-});
-// Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
-// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
-// page carries no status (other values, such as review or draft, stay).
-const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
-// Value rules of the canonical form, by key.
-const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
-const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
-const LOGIN_VALUES = new Set(["orbit_owner", "orbit_member"]);
-const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
-const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
+const SCHEMA = 1, MAX_RULES = 200, MAX_BYTES = 65536, MAX_DUTY = 200, MAX_PATH = 512;
+const ACTIONS = Object.freeze(["edit", "create", "rename", "move", "delete", "manage"]);
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-// A front matter block longer than this is not looked at (the same limit as the editor's front matter scan).
-const MAX_LINES = 2000;
-const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
-const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
-function login(value) {
-  if (typeof value !== "string") return null;
-  const id = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(id) ? id : null;
+const STORE_ROOTS = ["collaboration", "agent/collaboration", ".orbit-collab"];
+// ASCII letters without regard to case; other characters (Chinese folder names) compare as they are.
+const fold = text => String(text).replace(/[A-Z]/g, char => char.toLowerCase());
+const loginOf = value => typeof value === "string" ? fold(value.trim().replace(/^@/, "")) : "";
+
+// A valid rule key, or "" (`privateFolder`: the vault's private top-level folder, never a rule's place).
+function ruleKey(value, privateFolder = "") {
+  if (typeof value !== "string" || !value || value.length > MAX_PATH || value !== value.trim() || value.startsWith("/") || /[\\\u0000-\u001f]/.test(value)) return "";
+  const parts = value.replace(/\/$/, "").split("/");
+  if (parts.some(part => !part || part === "." || part === ".." || part.startsWith(".") || part !== part.trim())) return "";
+  const folded = fold(value.replace(/\/$/, ""));
+  if (STORE_ROOTS.some(root => folded === root || folded.startsWith(`${root}/`))) return "";
+  if (privateFolder && fold(parts[0]) === fold(privateFolder)) return "";
+  return value;
 }
-// The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
-const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
-// A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
-function ordered(frontmatter) {
-  const keys = Object.keys(frontmatter || {});
-  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
-  const result = {};
-  for (const key of sorted) result[key] = frontmatter[key];
-  return result;
+function loginList(value, { star = false } = {}) {
+  if (!Array.isArray(value) || value.length > 100) return null;
+  if (star && value.length === 1 && value[0] === "*") return ["*"];
+  const logins = value.map(loginOf);
+  return logins.every(login => LOGIN.test(login)) ? [...new Set(logins)].sort() : null;
 }
-// Reorders the object that Obsidian's processFrontMatter passes in place (it serializes in insertion order). Returns true
-// when the order changed.
-function reorder(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== "object") return false;
-  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
-  if (before.every((key, index) => key === after[index])) return false;
-  for (const key of before) delete frontmatter[key];
-  for (const key of after) frontmatter[key] = next[key];
-  return true;
+// One rule in its canonical shape, or null.
+function ruleOf(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(key => !["owners", "editors", "duty"].includes(key))) return null;
+  const owners = raw.owners === undefined ? [] : loginList(raw.owners);
+  const editors = raw.editors === undefined ? undefined : loginList(raw.editors, { star: true });
+  const duty = raw.duty === undefined ? "" : typeof raw.duty === "string" && raw.duty.length <= MAX_DUTY ? raw.duty.trim() : null;
+  if (!owners || editors === null || duty === null) return null;
+  return { owners, ...(editors ? { editors } : {}), ...(duty ? { duty } : {}) };
 }
-// The kind of a note from its path and front matter. `section` is Split Explorer's section of the note ("human",
-// "agent" or null when unknown); a note in the Agent section is an agent file unless it is a member board page.
-function kindOf(frontmatter = {}, { section = null } = {}) {
-  if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
-  if (section === "agent") return "agent-file";
-  if (frontmatter?.origin === "agent") return "agent-page";
-  return "human";
+
+// access.json text → { enforce, rules, errors }. Never throws: an invalid file restricts nothing (no rules, enforce
+// false) and says why in `errors`; one invalid rule is skipped and named there.
+function parseAccess(text, { privateFolder = "" } = {}) {
+  const none = errors => ({ enforce: false, rules: {}, errors });
+  if (typeof text !== "string" || !text.trim()) return none([]);
+  if (text.length > MAX_BYTES) return none([{ path: "", reason: "size" }]);
+  let raw;
+  try { raw = JSON.parse(text); } catch { return none([{ path: "", reason: "json" }]); }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || raw.schema !== SCHEMA) return none([{ path: "", reason: "schema" }]);
+  if (raw.enforce !== undefined && typeof raw.enforce !== "boolean") return none([{ path: "", reason: "enforce" }]);
+  if (raw.rules !== undefined && (!raw.rules || typeof raw.rules !== "object" || Array.isArray(raw.rules))) return none([{ path: "", reason: "rules" }]);
+  const entries = Object.entries(raw.rules || {});
+  if (entries.length > MAX_RULES) return none([{ path: "", reason: "count" }]);
+  const rules = {}, errors = [], seen = new Set();
+  for (const [key, value] of entries) {
+    const path = ruleKey(key, privateFolder), rule = path ? ruleOf(value) : null;
+    if (!path || !rule || seen.has(fold(path))) { errors.push({ path: key, reason: !path ? "path" : !rule ? "rule" : "duplicate" }); continue; }
+    seen.add(fold(path)); rules[path] = rule;
+  }
+  return { enforce: raw.enforce === true, rules, errors };
 }
-// Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
-// changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
-// modified. Never guesses: valid legacy values join the canonical list (deduplicated in lower case, the canonical list's
-// order first), invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and
-// empty contributor lists go. `location` is the section that the note's location gives without its own `workspace`
-// property: a `workspace` value equal to it says nothing and goes (with an unknown location it stays).
-function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
-  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
-  const fold = (target, sources, valid) => {
-    const present = sources.filter(key => has(fm, key));
-    if (!present.length) return;
-    const values = present.flatMap(key => listOf(fm[key]));
-    if (values.some(value => !valid(value))) { kept.push(...present); return; }
-    const existing = has(fm, target) ? listOf(fm[target]) : null;
-    // Logins compare in lower case, so `Author: [sample-reviewer]` and `author: samplereviewer03` are one person.
-    const base = target === "Author" && existing?.every(value => login(value)) ? existing.map(login) : existing || [];
-    const merged = [...new Set([...base, ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
-    if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
-    for (const key of present) drop(key);
+// The canonical text: sorted rule keys, keys inside a rule in the order owners, editors, duty, logins sorted.
+function serializeAccess({ enforce = false, rules = {} } = {}) {
+  const sorted = {};
+  for (const key of Object.keys(rules).sort()) {
+    const rule = ruleOf(rules[key]);
+    if (!ruleKey(key) || !rule) throw new Error(`Invalid access rule: ${key}`);
+    sorted[key] = rule;
+  }
+  return `${JSON.stringify({ schema: SCHEMA, enforce: enforce === true, rules: sorted }, null, 2)}\n`;
+}
+
+// Whether rule key `key` covers `path`: a folder key ("X/") covers the folder itself, given as "X" or "X/" (Orbit Split
+// View passes the folder a new item goes into without the slash), and everything below it; a file key covers itself.
+function covers(key, path) {
+  const k = fold(key), p = fold(path);
+  return k.endsWith("/") ? p.startsWith(k) || p === k.slice(0, -1) : p === k;
+}
+// The rules on a path's chain, outermost first: [[key, rule]].
+function chain(rules, path) {
+  return Object.entries(rules || {}).filter(([key]) => covers(key, path)).sort((a, b) => a[0].length - b[0].length);
+}
+// What applies at `path`: owners (the union along the chain), editors (the nearest rule's that has the key; null for
+// every member), duty (the nearest one), and the rule keys each comes from.
+function effective(rules, path) {
+  const rows = chain(rules, path), owners = [], ownerSources = [];
+  let editors = null, duty = "", editorSource = null, dutySource = null;
+  for (const [key, rule] of rows) {
+    if (rule.owners?.length) { ownerSources.push(key); for (const login of rule.owners) if (!owners.includes(login)) owners.push(login); }
+    if (Array.isArray(rule.editors)) { editors = [...rule.editors]; editorSource = key; }
+    if (rule.duty) { duty = rule.duty; dutySource = key; }
+  }
+  return { owners, editors, duty, sources: { owners: ownerSources, editors: editorSource, duty: dutySource } };
+}
+
+// Whether the rules keep some members from editing at `path`: the nearest rule that names editors does not let every
+// member in. Orbit Sync asks this while it does not know the device's account yet, and holds a change there until it
+// does (orbit-sync/src/engine-access.js); with no such rule every member may edit, as without rules.
+function restricts(rules, path) {
+  const { editors } = effective(rules, path);
+  return editors !== null && !editors.includes("*");
+}
+
+// protection.json's paths and allow entries (Orbit Sync's format): a folder entry ends in "/", `{login}` in an allow
+// entry is the actor. Letter case is ignored, as Orbit Sync does.
+function protectedFor(protection, actor, path) {
+  const list = key => Array.isArray(protection?.[key]) ? protection[key].filter(entry => typeof entry === "string" && entry) : [];
+  const hit = entry => { const text = entry.toLowerCase(), value = String(path).toLowerCase(); return text.endsWith("/") ? value.startsWith(text) || value === text.slice(0, -1) : value === text; };
+  return list("paths").some(hit) && !list("allow").filter(entry => actor || !entry.includes("{login}")).map(entry => entry.replace(/\{login\}/g, actor)).some(hit);
+}
+
+// May `actor` do `action` at `path`? `context` = { rules, enforce, protection, admins }; `options` = { doc, to }: `doc`
+// the note's own policy ({ owner, permission, editors, assignees } from orbit_owner, orbit_permission, orbit_editors,
+// orbit_assignees), `to` the other end of a move or rename (both ends are checked, the first refusal is returned).
+// → { ok, reason, owners, enforced }: reason "unknown" (no actor), "protected", "document", "folder" or "manage";
+// `enforced` is context.enforce, except that protected paths are always enforced.
+function can(context, actor, action, path, { doc = null, to = null } = {}) {
+  const admins = Array.isArray(context?.admins) ? context.admins : [], enforce = context?.enforce === true;
+  const yes = { ok: true, reason: "", owners: [], enforced: enforce };
+  if (!actor || !LOGIN.test(actor)) return { ok: false, reason: "unknown", owners: [], enforced: enforce };
+  if (admins.includes(actor)) return yes;
+  if (action === "manage") return { ok: false, reason: "manage", owners: [...admins], enforced: true };
+  if (!ACTIONS.includes(action)) throw new TypeError(`Unknown access action: ${action}`);
+  const one = target => {
+    if (typeof target !== "string" || !target) return yes;
+    if (protectedFor(context?.protection, actor, target)) return { ok: false, reason: "protected", owners: [...admins], enforced: true };
+    const found = effective(context?.rules, target);
+    if (found.owners.includes(actor)) return yes;
+    if (doc && (doc.permission === "owner" || doc.permission === "participants")) {
+      const allowed = doc.permission === "owner" ? [doc.owner] : [doc.owner, ...(doc.editors || []), ...(doc.assignees || [])];
+      if (!allowed.includes(actor)) return { ok: false, reason: "document", owners: doc.owner ? [doc.owner] : [...admins], enforced: enforce };
+    }
+    // A document can add people.
+    if (doc && (doc.owner === actor || (doc.editors || []).includes(actor))) return yes;
+    if (found.editors === null || found.editors.includes("*") || found.editors.includes(actor)) return yes;
+    return { ok: false, reason: "folder", owners: found.owners.length ? found.owners : [...admins], enforced: enforce };
   };
-  if (kind === "agent-file") {
-    for (const key of ["orbit_author", "author", "authors"]) drop(key);
-    for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
-  } else {
-    // Legacy scalar ownership survives as orbit_owner when nothing else names an owner.
-    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
-    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
-  }
-  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
-  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
-  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
-  if (kind === "member-board") drop("origin");
-  if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
-  if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
-  // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
-  if (has(fm, "tags")) {
-    const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
-    if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
-  }
-  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
-}
-// The required keys a note of `kind` lacks (absent, or present without a value).
-function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
-  return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key) || frontmatter[key] === null || frontmatter[key] === undefined);
+  const first = one(path);
+  return first.ok && to ? one(to) : first;
 }
 
-// ---- Canonical values ----
-
-function validDate(text) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (!match) return false;
-  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
-  return date.getUTCFullYear() === +match[1] && date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3];
-}
-// `YYYY-MM-DD`; a time after it goes; `YYYY/MM/DD` and `YYYY.MM.DD` convert; anything else is undefined (kept as written).
-function dateValue(value) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
-  if (typeof value !== "string") return undefined;
-  const text = value.trim(), slashed = /^(\d{4})[/.](\d{2})[/.](\d{2})$/.exec(text);
-  const date = slashed ? `${slashed[1]}-${slashed[2]}-${slashed[3]}` : /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : "";
-  return validDate(date) ? date : undefined;
-}
-// Lower-case logins without `@`, first occurrence kept; a text splits on commas and spaces when every part is a login.
-// One invalid entry leaves the whole field as written (undefined).
-function loginListValue(value, key) {
-  const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
-  const ids = items.map(item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all" ? "all" : login(item));
-  return ids.every(Boolean) ? [...new Set(ids)] : undefined;
-}
-// Other lists: a scalar becomes a one-item list; `tags` also splits a text on commas and spaces and drops a leading `#`.
-function textListValue(value, key) {
-  const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
-  if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
-  if (key !== "tags") return items;
-  const tags = items.map(item => item.trim().replace(/^#/, ""));
-  return tags.every(Boolean) ? tags : undefined;
-}
-// The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
-// (the value stays as written).
-function canonicalValue(key, value) {
-  if (value === null || value === undefined || value === "") return SET_KEYS.includes(key) ? [] : null;
-  if (DATE_KEYS.has(key)) return dateValue(value);
-  if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
-  if (SET_KEYS.includes(key)) return textListValue(value, key);
-  if (LOGIN_VALUES.has(key)) return typeof value === "string" ? login(value) || undefined : undefined;
-  if (NUMBER_KEYS.has(key)) {
-    const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
-    return Number.isSafeInteger(number) ? number : undefined;
-  }
-  if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
-  return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
-}
-// Canonical values for the standard keys of `frontmatter` (other keys pass through). Returns { frontmatter, changes,
-// kept }: `changes` lists { key, what: "value" | "removed" } for keys whose value changed or that went (an empty or null
-// optional key), `kept` the standard keys left as written because a person must look at them. A required list that is
-// empty stays `[]`.
-function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
-  for (const key of Object.keys(fm)) {
-    if (!ORDER.includes(key)) continue;
-    const next = canonicalValue(key, fm[key]);
-    if (next === undefined) { kept.push(key); continue; }
-    const empty = next === null || (Array.isArray(next) && !next.length);
-    if (empty && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
-    if (next === null) { kept.push(key); continue; }
-    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
-  }
-  return { frontmatter: fm, changes, kept };
-}
-
-// ---- Text: the front matter span, a reader for its values, and the canonical writer ----
-
-// The front matter of a note's text: { bom, eol, to, lines }: `to` is the offset right after the closing `---` (its line
-// break and the body follow untouched), `lines` the lines in between without their line breaks, `eol` the opening
-// line's line break. null when the text has no front matter.
-function span(text) {
-  if (typeof text !== "string") return null;
-  const bom = text.startsWith("﻿") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
-  if (!open) return null;
-  const lines = [];
-  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
-    let end = text.indexOf("\n", at);
-    const last = end < 0;
-    if (last) end = text.length;
-    const line = text.slice(at, end).replace(/\r$/, "");
-    if (line === "---") return { bom: Boolean(bom), eol: open[1], to: at + 3, lines };
-    if (last) return null;
-    lines.push(line);
-    at = end + 1;
-  }
+// A rule key after a rename of `from` to `to` (folder paths end in "/"), or null when the rename does not touch it.
+function renamedKey(key, from, to) {
+  const k = fold(key), f = fold(from);
+  if (k === f) return to;
+  if (f.endsWith("/") && k.startsWith(f)) return to + key.slice(from.length);
   return null;
 }
-const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
-const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
-const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/, SPECIAL = /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
-const resolves = text => NULL.test(text) || BOOL.test(text) || INT.test(text) || OCT.test(text) || HEX.test(text) || FLOAT.test(text) || SPECIAL.test(text);
-// A plain scalar as YAML 1.2's core schema reads it (Obsidian's reader).
-function plainValue(text) {
-  if (text === "" || NULL.test(text)) return null;
-  if (BOOL.test(text)) return /^t/i.test(text);
-  if (INT.test(text) || FLOAT.test(text)) return Number(text);
-  if (OCT.test(text)) return parseInt(text.slice(2), 8);
-  if (HEX.test(text)) return parseInt(text.slice(2), 16);
-  if (SPECIAL.test(text)) return /nan/i.test(text) ? NaN : text.startsWith("-") ? -Infinity : Infinity;
-  return text;
-}
-// One scalar, in block context or as a flow item: { value, rest } with the text that follows it, or null when this
-// reader does not know its form (anchors, tags, block scalars, nested collections, control characters).
-function scalarOf(text, flow = false) {
-  if (text.startsWith('"')) {
-    let end = 1;
-    while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
-    if (end >= text.length) return null;
-    const raw = text.slice(0, end + 1);
-    if (/[\x00-\x1f]/.test(raw) || /\\[^"\\/bfnrtu]/.test(raw)) return null;
-    try { return { value: JSON.parse(raw), rest: text.slice(end + 1) }; } catch { return null; }
-  }
-  if (text.startsWith("'")) {
-    const match = /^'((?:[^']|'')*)'/.exec(text);
-    return match ? { value: match[1].replace(/''/g, "'"), rest: text.slice(match[0].length) } : null;
-  }
-  if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
-  const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
-  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
-  // `a: b` inside a plain value is not YAML; the value stays as written.
-  if (/:(?:[ \t]|$)/.test(plain)) return null;
-  return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
-}
-const commentOnly = rest => /^[ \t]*#/.test(rest);
-// The value of one entry from the text after its `key:` and its further lines: { value }, { comment: true }, or {} when
-// this reader does not know the form.
-function valueOf(inline, more) {
-  const text = inline.trim();
-  if (!text) {
-    if (!more.length) return { value: null };
-    const items = [];
-    for (const line of more) {
-      const match = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line);
-      if (!match) return {};
-      const item = match[1] === undefined ? { value: null, rest: "" } : scalarOf(match[1]);
-      if (!item) return {};
-      if (commentOnly(item.rest)) return { comment: true };
-      if (item.rest.trim()) return {};
-      items.push(item.value);
+
+module.exports = { SCHEMA, ACTIONS, parseAccess, serializeAccess, effective, can, restricts, ruleKey, ruleOf, renamedKey, covers };
+
+},
+"orbit-sync/src/engine-private.js": (module, exports) => {
+"use strict";
+
+// The private sort as the engine runs it (private-sort.js holds the pure rules): ignored files move into the vault's
+// private folder at the end of a cycle. The methods run as methods of the engine (engine.js mixes this class in), so
+// `this` is the SyncEngine.
+const nodePath = require("node:path");
+const { kindOf, isZip, topLevelNames, destination, candidateFolders, topmost, nfc, pathKey, KEYNOTE_MIN_BYTES, MOVES_LOG, RETRY_MS: PRIVATE_RETRY_MS, RETRY_STEPS: PRIVATE_RETRY_STEPS } = __orbitUse("orbit-sync/src/private-sort.js");
+
+class PrivatePart {
+  // Runs at the end of a cycle that synced, never a hot one, while protection.json names a private folder: at startup,
+  // after a pull that deleted tracked paths, when the folder setting changes and on a manual sync. Files open in a tab
+  // are tried again after PRIVATE_RETRY_MS; a run that failed waits longer each time (PRIVATE_RETRY_STEPS), and each kind
+  // of failure reaches the diagnostics once per session. Never stops the cycle, except for a pause or a branch change.
+  async sortPrivateStep(reason, repo = null) {
+    const folder = await this.readPrivateNames();
+    if (!folder) { this.privateDue = false; this.privateSeen = ""; this.privateFailures = 0; return null; }
+    const forced = reason === "manual";
+    if (folder !== this.privateSeen) { this.privateDue = true; this.privateRetryAt = 0; this.privateFailures = 0; }
+    if (!forced && (!this.privateDue || this.clock.now() < this.privateRetryAt)) return null;
+    await this.checkPause();
+    if (repo) await this.onBranch(repo);
+    let result;
+    try { result = await this.step("private", () => this.sortPrivate(folder)); }
+    catch (error) {
+      const code = String(error?.code || error?.name || "error").slice(0, 40);
+      result = { at: this.clock.now(), folder, moved: 0, removed: 0, secrets: 0, waiting: 0, failed: 1, errors: { [code]: 1 } };
+      this.set({ privateSort: { ...result, errors: undefined, error: code } });
     }
-    return { value: items };
-  }
-  if (more.length) return {};
-  if (text.startsWith("[")) {
-    const items = [];
-    let rest = text.slice(1).trimStart();
-    if (rest.startsWith("]")) rest = rest.slice(1);
-    else for (;;) {
-      const item = scalarOf(rest, true);
-      if (!item) return {};
-      items.push(item.value);
-      rest = item.rest.trimStart();
-      if (rest.startsWith(",")) { rest = rest.slice(1).trimStart(); continue; }
-      if (!rest.startsWith("]")) return {};
-      rest = rest.slice(1);
-      break;
+    this.privateSeen = folder;
+    if (result.failed) {
+      this.privateFailures += 1;
+      this.privateDue = true;
+      this.privateRetryAt = this.clock.now() + PRIVATE_RETRY_STEPS[Math.min(this.privateFailures, PRIVATE_RETRY_STEPS.length) - 1];
+      // A file that waits only for its tab to close keeps the short retry, whatever the backoff of the failures.
+      if (result.waiting) this.privateRetryAt = Math.min(this.privateRetryAt, this.clock.now() + PRIVATE_RETRY_MS);
+      // These files are private: diagnostics get error codes and counts, never names.
+      const signature = Object.keys(result.errors || {}).sort().join(",");
+      if (!this.privateLogged.has(signature)) {
+        this.privateLogged.add(signature);
+        try { this.log?.warn?.("private.failed", { failed: result.failed, errors: result.errors || {}, moved: result.moved, removed: result.removed, retryMinutes: Math.round((this.privateRetryAt - this.clock.now()) / 60000) }); } catch { /* Diagnostics only. */ }
+      }
+    } else {
+      this.privateFailures = 0;
+      this.privateDue = Boolean(result.waiting);
+      this.privateRetryAt = result.waiting ? this.clock.now() + PRIVATE_RETRY_MS : 0;
     }
-    if (commentOnly(rest)) return { comment: true };
-    return rest.trim() ? {} : { value: items };
+    return result;
   }
-  const item = scalarOf(text);
-  if (!item) return {};
-  if (commentOnly(item.rest)) return { comment: true };
-  return item.rest.trim() ? {} : { value: item.value };
-}
-// Reads a note's front matter. Returns { span, entries, frontmatter, refused }: `entries` are { key, lines, known } in
-// file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
-// read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
-// comment on a standard or legacy key) or "syntax" (a line that starts no entry).
-function parse(text) {
-  const block = span(text), result = { span: block, entries: [], frontmatter: {}, refused: "" };
-  if (!block) return result;
-  let blank = [];
-  for (const line of block.lines) {
-    if (!line.trim()) { blank.push(line); continue; }
-    const entry = result.entries.at(-1);
-    if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
-      if (!entry) { result.refused = "syntax"; return result; }
-      // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
-      entry.lines.push(...blank, line); blank = [];
-      continue;
+  // Moves each member file that Git ignores outside the hidden top-level entries, Archive/ and the private folder to
+  // <folder>/<its path> by a rename on the vault's volume (never overwriting: a taken name gets " (2)" and so on), only
+  // where Git ignores the destination, then deletes the system files of each folder that holds nothing else and removes
+  // it, up to the top level. Credentials, tool state, editor files, dependency trees, nested repositories, files on
+  // another volume and open files stay. Moves and removals are listed in .git/orbit-sync/private-moves.jsonl on this
+  // device only; status and the notice get counts. Returns the counts and the error codes.
+  async sortPrivate(folder) {
+    const started = this.clock.now();
+    // The private folder must be a real folder (or not exist yet): a file, or a symbolic link, which Git's folder rule
+    // does not ignore, stops the run before anything moves.
+    try {
+      const stat = await this.fs.lstat(this.workFile(folder));
+      if (!stat.isDirectory()) throw Object.assign(new Error("not a folder"), { code: "PRIVATE_NOT_FOLDER" });
+    } catch (error) { if (error?.code !== "ENOENT") throw error; }
+    const rootDevice = (await this.fs.stat(this.root)).dev;
+    const tops = topLevelNames(await this.fs.readdir(this.root), folder);
+    // Only the repository's own ignore rules count (.gitignore files and .git/info/exclude). An empty core.excludesFile
+    // leaves out the member's global ignore file: a personal rule such as *.log or dist/ must not move files that the
+    // team's rules do not ignore, and such a file would look ignored on this device only.
+    const listed = tops.length ? await this.git.fields(["-c", "core.excludesFile=", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...tops]) : [];
+    const kinds = new Map();
+    for (const path of new Set(listed)) {
+      let kind = kindOf(path);
+      if (kind === "secret" && /\.key$/i.test(path) && await this.keynoteFile(path)) kind = "move";
+      kinds.set(path, kind);
     }
-    blank = [];
-    if (line.startsWith("#")) { result.refused = "comment"; return result; }
-    // A key starts with an ordinary character: a flow mapping or sequence (`{`, `[`), a complex key (`?`), an anchor, alias,
-    // tag, block scalar, directive or reserved indicator at the start of a line is not a key this reader rewrites.
-    const match = /^([^\s:#'"{}[\],?&*!|>%@`][^:]*?)[ \t]*:(?:[ \t]+(.*)|)$/.exec(line);
-    if (!match) { result.refused = "syntax"; return result; }
-    result.entries.push({ key: match[1], inline: match[2] || "", lines: [line], known: false });
+    let open = new Set();
+    try { open = new Set(((await this.hooks.openPaths?.()) || []).map(pathKey)); } catch { open = new Set(); }
+    const isOpen = path => { const key = pathKey(path); return open.has(key) || [...open].some(item => item.startsWith(`${key}/`)); };
+    const moved = [], errors = {}, planned = new Set(), plan = [];
+    let waiting = 0, failed = 0;
+    const fail = error => { failed += 1; const code = String(error?.code || "error").slice(0, 40); errors[code] = (errors[code] || 0) + 1; };
+    const taken = async candidate => planned.has(pathKey(candidate)) || this.lexists(candidate);
+    for (const [path, kind] of kinds) {
+      if (kind !== "move") continue;
+      if (isOpen(path)) { waiting += 1; continue; }
+      // A file on another volume (a share or a cloud drive mounted inside the vault) stays where it is: a move off that
+      // volume would be a copy and a deletion there.
+      let stat;
+      try { stat = await this.fs.lstat(this.workFile(path)); } catch (error) { fail(error); continue; }
+      if (stat.dev !== rootDevice) { kinds.set(path, "stay"); continue; }
+      try { const target = await destination(path, folder, taken); planned.add(pathKey(target)); plan.push({ path, target }); }
+      catch (error) { fail(error); }
+    }
+    // Only a destination that Git ignores is safe: a private folder that Git shares (a wrong setting, a negated rule)
+    // would put these files into the next commit. One check for all of them; the others stay where they are.
+    const ignoredTargets = plan.length ? await this.ignoredPaths(plan.map(item => item.target)) : new Set();
+    for (const { path, target } of plan) {
+      try {
+        if (!ignoredTargets.has(nfc(target))) throw Object.assign(new Error("not ignored"), { code: "UNIGNORED" });
+        await this.fs.mkdir(nodePath.dirname(this.workFile(target)), { recursive: true });
+        if (await this.lexists(target)) throw Object.assign(new Error("taken"), { code: "EEXIST" });
+        await this.fs.rename(this.workFile(path), this.workFile(target));
+        moved.push({ from: path, to: target });
+      } catch (error) { fail(error); }
+    }
+    // Folders that only system files keep once the member files left (a file that stays or waits keeps its folder).
+    const byName = new Map([...kinds].map(([path, kind]) => [nfc(path.replace(/\/$/, "")), kind]));
+    const order = candidateFolders([...kinds.keys()]), verdict = new Map();
+    for (const item of order) {
+      let entries;
+      try {
+        // A folder on another volume (a mount point and everything below it) is never cleaned up.
+        if ((await this.fs.lstat(this.workFile(item))).dev !== rootDevice) { verdict.set(nfc(item), false); continue; }
+        entries = await this.fs.readdir(this.workFile(item), { withFileTypes: true });
+      } catch { verdict.set(nfc(item), false); continue; }
+      let empty = true;
+      for (const entry of entries) {
+        const rel = nfc(`${item}/${entry.name}`);
+        empty = entry.isDirectory() ? verdict.get(rel) === true : byName.get(rel) === "system";
+        if (!empty) break;
+      }
+      verdict.set(nfc(item), empty);
+    }
+    const removable = order.filter(item => verdict.get(nfc(item)) === true), refused = [];
+    for (const item of removable) {
+      if (refused.some(other => other.startsWith(`${item}/`))) { refused.push(item); continue; }
+      try {
+        for (const entry of await this.fs.readdir(this.workFile(item), { withFileTypes: true })) {
+          if (entry.isDirectory()) continue;
+          if (byName.get(nfc(`${item}/${entry.name}`)) !== "system") throw Object.assign(new Error("changed"), { code: "ENOTEMPTY" });
+          await this.fs.unlink(nodePath.join(this.workFile(item), entry.name));
+        }
+        await this.fs.rmdir(this.workFile(item));
+      } catch (error) { refused.push(item); fail(error); }
+    }
+    const removed = topmost(removable.filter(item => !refused.includes(item)));
+    const secrets = [...kinds.values()].filter(kind => kind === "secret").length;
+    const result = { at: started, folder, moved: moved.length, removed: removed.length, secrets, waiting, failed };
+    this.set({ privateSort: result });
+    if (moved.length || removed.length) {
+      await this.recordPrivate(started, moved, removed);
+      try { this.log?.info?.("private.sorted", { moved: moved.length, removed: removed.length, secrets, waiting, failed }, { keep: true }); } catch { /* Diagnostics only. */ }
+    }
+    if (moved.length || removed.length || secrets) { try { this.hooks.onPrivateSorted?.({ ...result }); } catch { /* The notice is a courtesy. */ } }
+    return { ...result, errors };
   }
-  const seen = new Set();
-  for (const entry of result.entries) {
-    if (seen.has(entry.key)) { result.refused = "duplicate"; return result; }
-    seen.add(entry.key);
-    const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
-    delete entry.inline;
-    if (read.comment && (ORDER.includes(entry.key) || LEGACY_KEYS.includes(entry.key))) { result.refused = "comment"; return result; }
-    entry.known = has(read, "value");
-    if (entry.known) result.frontmatter[entry.key] = read.value;
+  async lexists(path) {
+    try { await this.fs.lstat(this.workFile(path)); return true; }
+    catch (error) { return !["ENOENT", "ENOTDIR"].includes(error?.code); }
   }
-  return result;
-}
-// Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
-// and no single quote).
-function scalarText(value) {
-  if (value === null) return "";
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  const text = String(value);
-  const plain = text !== "" && !/[\r\n]/.test(text) && !resolves(text)
-    && !/^[\t ,[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|:[ \t]|[ \t]#|[\t :]$/.test(text);
-  if (plain) return text;
-  return text.includes('"') && !text.includes("'") ? `'${text}'` : JSON.stringify(text);
-}
-// The lines of one key in canonical form.
-function entryLines(key, value) {
-  if (value instanceof Date) value = dateValue(value);
-  if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map(item => `  - ${scalarText(item)}`)] : [`${key}: []`];
-  if (value !== null && typeof value === "object") throw new Error(`The property ${key} holds a nested value.`);
-  const text = scalarText(value);
-  return [text ? `${key}: ${text}` : `${key}:`];
-}
-// Canonical front matter for a new note: `---`, the keys in canonical order, `---`, each line ending in `\n`. Values are
-// written as given (creators pass canonical values); a nested object is refused.
-function serialize(frontmatter = {}) {
-  const lines = Object.entries(ordered(frontmatter)).flatMap(([key, value]) => entryLines(key, value));
-  return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
-}
-// Why plan() leaves a note alone, in words for the interface (callers translate them).
-const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
-  syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties" });
-const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
-// The canonical form of a note's text. Options: `section` (Split Explorer's section, "human" or "agent"; null when
-// unknown), `location` (the section the location gives without the note's own `workspace`), `path` (for the report and
-// the drawing rule), `patch` ({ key: value } for standard keys, undefined removes one: a writer's own change, applied
-// before the values become canonical) and `fill` (also add what the note itself proves: `updated` from `added`,
-// `Author: []` on an agent page).
-// Returns { path, kind, changed, text, to, insert, frontmatter, changes, missing, kept, refused }: `insert` followed by
-// the original text from `to` is `text`, so the body after the closing `---` is never touched. `changes` lists
-// { key, what } with what "legacy", "patch", "fill", "value", "removed" or "format" (key null for "order", "bom" and
-// "blank"); `kept` names the standard keys left as written; `refused` why nothing was planned ("duplicate", "comment",
-// "syntax", "drawing", or "value" when a patch would replace a value this reader cannot read). Dates and people are
-// never guessed: missing required keys are only reported. Planning the result again changes nothing.
-function plan(text, { section = null, location = null, path = "", patch = null, fill = false } = {}) {
-  const source = typeof text === "string" ? text : "";
-  const read = parse(source), block = read.span;
-  const result = { path, kind: null, changed: false, text: source, to: 0, insert: "", frontmatter: read.frontmatter, changes: [], missing: [], kept: [], refused: read.refused };
-  if (read.refused) return result;
-  const keys = read.entries.map(entry => entry.key);
-  if (drawing(path, keys)) { result.refused = "drawing"; return result; }
-  const unread = new Set(read.entries.filter(entry => !entry.known).map(entry => entry.key));
-  if (patch && Object.keys(patch).some(key => unread.has(key))) { result.refused = "value"; return result; }
-  const migrated = migrate(read.frontmatter, { kind: kindOf(read.frontmatter, { section }), location });
-  const fm = migrated.frontmatter, changes = migrated.changes.map(key => ({ key, what: "legacy" }));
-  for (const key of Object.keys(patch || {})) {
-    if (!ORDER.includes(key)) throw new Error(`Only standard properties can be patched: ${key}`);
-    const before = JSON.stringify(fm[key]);
-    if (patch[key] === undefined) delete fm[key]; else fm[key] = patch[key];
-    if (JSON.stringify(fm[key]) !== before && !changes.some(item => item.key === key)) changes.push({ key, what: "patch" });
+  // The paths of `paths` (NFC) that Git ignores (git check-ignore, which counts a tracked path as not ignored).
+  // check-ignore refuses --literal-pathspecs, and a name that starts with ":" would read as pathspec magic: each path goes
+  // in as "./<path>", which Git echoes back as given. One path that Git cannot judge (for example one behind a symbolic
+  // link) fails the whole batch; then each path is asked about alone, and such a path counts as not ignored.
+  async ignoredPaths(paths) {
+    const batch = async list => {
+      if (!list.length) return new Set();
+      const result = await this.git.run(["-c", "core.excludesFile=", "check-ignore", "-z", "--stdin"], { input: list.map(path => `./${path}\0`).join(""), ok: [0, 1], literal: false });
+      return new Set(result.stdout.toString("utf8").split("\0").filter(Boolean).map(path => nfc(path.replace(/^\.\//, ""))));
+    };
+    try { return await batch(paths); }
+    catch (error) { if (error?.code !== 128) throw error; }
+    // A destination behind a symbolic link counts as not ignored without asking Git; the rest goes in one batch again.
+    const linked = new Map();
+    const throughLink = async path => {
+      const parts = path.split("/");
+      for (let depth = 1; depth < parts.length; depth += 1) {
+        const folder = parts.slice(0, depth).join("/");
+        if (!linked.has(folder)) { let link = false; try { link = (await this.fs.lstat(this.workFile(folder))).isSymbolicLink(); } catch { link = false; } linked.set(folder, link); }
+        if (linked.get(folder)) return true;
+      }
+      return false;
+    };
+    const rest = [];
+    for (const path of paths) if (!(await throughLink(path))) rest.push(path);
+    try { return await batch(rest); }
+    catch (error) { if (error?.code !== 128) throw error; }
+    const ignored = new Set();
+    for (const path of rest) {
+      const result = await this.git.run(["-c", "core.excludesFile=", "check-ignore", "-q", "--", `./${path}`], { ok: [0, 1, 128], literal: false });
+      if (result.code === 0) ignored.add(nfc(path));
+    }
+    return ignored;
   }
-  const kind = kindOf(fm, { section });
-  if (fill) {
-    if (!has(fm, "updated") && dateValue(fm.added)) { fm.updated = dateValue(fm.added); changes.push({ key: "updated", what: "fill" }); }
-    if (kind === "agent-page" && !has(fm, "Author")) { fm.Author = []; changes.push({ key: "Author", what: "fill" }); }
+  // Whether a *.key file is a Keynote document: a large one is, without reading it (an evicted cloud copy stays evicted);
+  // a small one is when it starts like a ZIP archive, not a private key.
+  async keynoteFile(path) {
+    let handle = null;
+    try {
+      const stat = await this.fs.lstat(this.workFile(path));
+      if (!stat.isFile()) return false;
+      if (stat.size >= KEYNOTE_MIN_BYTES) return true;
+      handle = await this.fs.open(this.workFile(path), "r");
+      const bytes = Buffer.alloc(4), { bytesRead } = await handle.read(bytes, 0, 4, 0);
+      return isZip(bytes.subarray(0, bytesRead));
+    } catch { return false; }
+    finally { try { await handle?.close(); } catch { /* Closed already. */ } }
   }
-  const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
-  for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
-  // Standard keys in canonical form (as written when kept or unread), every other key as written, in canonical order.
-  const original = new Map(read.entries.map(entry => [entry.key, entry]));
-  const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
-  const lines = [];
-  for (const key of names) {
-    // A kept value that a legacy fold or a patch replaced is written anew all the same.
-    const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
-    const own = Boolean(entry) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
-    const written = own ? entry.lines : entryLines(key, next[key]);
-    if (entry && !own && !changes.some(item => item.key === key) && written.join("\n") !== entry.lines.join("\n")) changes.push({ key, what: "format" });
-    if (ORDER.includes(key) && (kept.has(key) || unread.has(key))) result.kept.push(key);
-    lines.push(...written);
+  // The local record of a sort's moves and removals (.git/orbit-sync/private-moves.jsonl), one JSON line each.
+  async recordPrivate(at, moved, removed) {
+    if (!this.gitDir) return;
+    const when = new Date(at).toISOString();
+    const lines = [...moved.map(item => JSON.stringify({ at: when, from: item.from, to: item.to })), ...removed.map(folder => JSON.stringify({ at: when, removed: folder }))];
+    try {
+      const file = this.gitFile(MOVES_LOG.split("/").join(nodePath.sep));
+      await this.fs.mkdir(nodePath.dirname(file), { recursive: true });
+      await this.fs.appendFile(file, `${lines.join("\n")}\n`, "utf8");
+    } catch { /* The files are in place already; the record is a convenience. */ }
   }
-  if (keys.filter(key => names.includes(key)).join("\n") !== names.filter(key => keys.includes(key)).join("\n")) changes.push({ key: null, what: "order" });
-  if (block?.bom) changes.push({ key: null, what: "bom" });
-  if (block && block.lines.length !== read.entries.reduce((sum, entry) => sum + entry.lines.length, 0)) changes.push({ key: null, what: "blank" });
-  Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
-  if (!block && !lines.length) return result;
-  const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
-  result.to = block ? block.to : 0;
-  result.insert = `---${eol}${lines.map(line => `${line}${eol}`).join("")}---${block ? "" : eol}`;
-  result.text = result.insert + source.slice(result.to);
-  result.changed = result.text !== source;
-  result.changes = result.changed ? changes : [];
-  return result;
 }
 
-module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login,
-  dateValue, normalizeValues, span, parse, serialize, plan, REFUSALS };
+module.exports = { PrivatePart };
+
+},
+"orbit-sync/src/engine-protect.js": (module, exports) => {
+"use strict";
+
+// The protection step of a commit (protection.js holds the pure rules): what a member's device does with changes to the
+// paths that only the maintainers change. The methods run as methods of the engine (engine.js mixes this class in), so
+// `this` is the SyncEngine: its Git, file system, clock, log and state.
+const nodePath = require("node:path");
+const { isProtected, topOf, keptFolder, KEPT_DIR } = __orbitUse("orbit-sync/src/protection.js");
+
+class ProtectPart {
+  // Applies the protection rules to this commit's candidates on a member's device and removes what it handled from them.
+  // Changed or deleted files inside a protected path: the member's version goes to .git/orbit-sync/kept/<UTC time>/<path>
+  // (never deleted automatically) and the team's version comes back from HEAD. New files there move to the same place. A
+  // top-level folder that is gone (deleted or renamed) comes back from HEAD; a copy that a rename left inside another folder
+  // moves aside as well. New top-level files and folders stay where they are, uncommitted. A move whose destination is
+  // refused is refused as a whole: the source (found by content) comes back from HEAD; when no source matches, every
+  // deletion of the cycle is held. guard.hold (the role is not known yet): protected changes are only held, nothing is
+  // restored. Returns the held paths as skipped entries. Nothing is restored unless its version was kept first, and a
+  // restore that fails holds the path instead of stopping the cycle.
+  async protect(candidates, tracked, guard) {
+    const rules = guard.rules, restore = [], aside = [], held = [];
+    const lower = value => value.toLowerCase(), headTops = new Set([...tracked].map(path => lower(topOf(path))));
+    const gone = new Map();
+    const topGone = async top => { const key = lower(top); if (!gone.has(key)) gone.set(key, !(await this.exists(this.workFile(top)))); return gone.get(key); };
+    const deletedOf = item => item.y === "D" || (item.x === "D" && item.y === " ");
+    this.loopHeld ||= new Map(); this.reportedTop ||= new Set();
+    const holdReason = guard.reason || "managed by the maintainers";
+    // A looping path stays held until HEAD's version of it changes (or the session ends).
+    const loopPaths = [...candidates.keys()].filter(path => this.loopHeld.has(path));
+    if (loopPaths.length) {
+      const blobs = await this.headBlobs(loopPaths);
+      for (const path of loopPaths) {
+        const now = blobs.get(path) || "", stored = this.loopHeld.get(path);
+        if (stored === null) this.loopHeld.set(path, now);
+        else if (stored !== now) { this.loopHeld.delete(path); this.restores?.delete(path); }
+      }
+    }
+    for (const item of candidates.values()) {
+      const path = item.path, inHead = tracked.has(path), deleted = deletedOf(item);
+      if (isProtected(path, rules)) {
+        if (guard.hold || this.loopHeld.has(path)) held.push({ path, reason: guard.hold ? holdReason : "managed by the maintainers; it keeps changing on this device, so it stays uncommitted" });
+        else if (inHead) restore.push({ path, deleted });
+        else aside.push(path);
+        continue;
+      }
+      if (!rules.topLevel) continue;
+      const top = topOf(path);
+      if (!inHead && !headTops.has(lower(top))) held.push({ path, reason: "new top-level entry; only the maintainers add these", top: true });
+      else if (inHead && deleted && path.includes("/") && await topGone(top)) {
+        if (guard.hold) held.push({ path, reason: holdReason }); else restore.push({ path, deleted: true, folder: top });
+      }
+    }
+    // A folder renamed into another folder leaves a copy whose path ends with a restored path: it moves aside too.
+    const restoredDeleted = restore.filter(item => item.deleted).map(item => lower(item.path));
+    if (restoredDeleted.length) {
+      const handled = new Set([...aside, ...held.map(item => item.path)]);
+      for (const item of candidates.values()) {
+        if (handled.has(item.path) || tracked.has(item.path) || !item.path.includes("/")) continue;
+        const path = lower(item.path);
+        if (restoredDeleted.some(old => path.endsWith(`/${old}`))) aside.push(item.path);
+      }
+    }
+    // A refused destination is a refused move: its source comes back from HEAD, so the team never loses the note. Only
+    // destinations refused for the first time in this cycle pair (a top-level entry reported in an earlier cycle never
+    // does); each pairs with a deleted tracked path of the same cycle by content, else by file name. Every other deletion
+    // is committed as usual; nothing is held for later.
+    const fresh = [...aside, ...held.filter(item => item.top && !this.reportedTop.has(item.path)).map(item => item.path)].filter(path => { const item = candidates.get(path); return item && !deletedOf(item); });
+    const settled = new Set([...restore.map(item => item.path), ...held.map(item => item.path), ...aside]);
+    const sources = [...candidates.values()].filter(item => tracked.has(item.path) && deletedOf(item) && !settled.has(item.path)).map(item => item.path);
+    if (fresh.length && sources.length && !guard.hold) {
+      const hashes = await this.hashFiles(fresh), blobs = await this.headBlobs(sources), bySha = new Map(), byName = new Map();
+      const nameOf = path => path.split("/").pop();
+      for (const path of sources) {
+        const sha = blobs.get(path); if (sha) bySha.set(sha, [...(bySha.get(sha) || []), path]);
+        byName.set(nameOf(path), [...(byName.get(nameOf(path)) || []), path]);
+      }
+      const take = list => { while (list?.length) { const path = list.shift(); if (!settled.has(path)) return path; } return ""; };
+      const pairs = [];
+      for (const path of fresh) { const source = take(bySha.get(hashes.get(path) || "")); if (source) { settled.add(source); pairs.push(source); } else pairs.push(null); }
+      for (const source of pairs) if (source) restore.push({ path: source, deleted: true });
+      // Without a content match every deleted source with that file name comes back: restoring one too many is harmless,
+      // committing the wrong one loses a note.
+      fresh.forEach((path, index) => {
+        if (pairs[index]) return;
+        for (const source of byName.get(nameOf(path)) || []) if (!settled.has(source)) { settled.add(source); restore.push({ path: source, deleted: true }); }
+      });
+    }
+    const now = this.clock.now(), folder = keptFolder(now);
+    if (!restore.length && !aside.length && !held.length) return [];
+    const keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
+    const target = path => nodePath.join(keptRoot, ...path.split("/"));
+    const kept = [], moved = [], failed = new Map(), copied = new Map(), keptIn = new Map();
+    // A kept copy identical to the previous kept copy of that path is not written again; the report names the folder that
+    // holds it. Each file is looked at (time and size) before it is hashed and again right before its own checkout.
+    this.keptHash ||= new Map();
+    // Every path about to be restored, deleted ones too: on a case-insensitive disk a "deleted" path can still find the
+    // member's file under another spelling (a staged case-only rename), and the checkout would overwrite it.
+    const changedPaths = restore.map(item => item.path), restoredInodes = new Set();
+    for (const path of changedPaths) {
+      try { const stat = await this.fs.stat(this.workFile(path)); if (!stat.isFile()) continue; copied.set(path, { mtimeMs: stat.mtimeMs, size: stat.size }); if (stat.ino) restoredInodes.add(`${stat.dev}:${stat.ino}`); }
+      catch { /* Gone: the checkout brings it back. */ }
+    }
+    const hashes = copied.size ? await this.hashFiles([...copied.keys()]) : new Map();
+    for (const path of [...copied.keys()]) {
+      try {
+        const sha = hashes.get(path) || "", previous = this.keptHash.get(path);
+        if (sha && previous?.sha === sha) keptIn.set(path, previous.folder);
+        else {
+          await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true }); await this.fs.copyFile(this.workFile(path), target(path));
+          keptIn.set(path, `.git/${folder}`);
+          if (sha) this.keptHash.set(path, { sha, folder: `.git/${folder}` });
+        }
+        kept.push(path);
+      } catch (error) { copied.delete(path); if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
+    }
+    // File systems without inode numbers (ino 0) never match, so nothing is mistaken for a restored file.
+    const sameAsRestored = new Set();
+    for (const path of aside) { const stat = await this.fs.stat(this.workFile(path)).catch(() => null); if (stat?.ino && restoredInodes.has(`${stat.dev}:${stat.ino}`)) sameAsRestored.add(path); }
+    const wanted = restore.map(item => item.path).filter(path => !failed.has(path));
+    for (const path of [...wanted, ...aside]) this.noteRestore(path, now);
+    // New files move aside before anything is restored: when a member replaced a protected file by a folder of the same
+    // name, the checkout that brings the file back removes that folder, and its files must be in the kept folder by then.
+    for (const path of aside) {
+      try {
+        // The same file as a restored path (another spelling of it, found before anything moved): its version is kept
+        // already and the checkout below puts the team's text there; moving it would lose the path the checkout needs.
+        if (sameAsRestored.has(path)) continue;
+        await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true });
+        try { await this.fs.rename(this.workFile(path), target(path)); }
+        catch { await this.fs.copyFile(this.workFile(path), target(path)); await this.fs.unlink(this.workFile(path)); }
+        moved.push(path); keptIn.set(path, `.git/${folder}`);
+        await this.removeEmptyParents(path);
+      } catch (error) { if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
+    }
+    const restoring = [];
+    for (const path of wanted) {
+      // Changed since it was looked at: nothing unkept is overwritten; the path waits for the next cycle.
+      const before = copied.get(path);
+      if (before) {
+        let changed = false;
+        try { const stat = await this.fs.stat(this.workFile(path)); changed = stat.mtimeMs !== before.mtimeMs || stat.size !== before.size; } catch { changed = false; }
+        if (changed) { failed.set(path, "managed by the maintainers; changed while it was kept aside"); continue; }
+      }
+      try { await this.git.run(["checkout", "HEAD", "--", path]); restoring.push(path); }
+      catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
+    }
+    // Every refused new path leaves the index, also one that was staged and then deleted.
+    if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const path of aside) failed.set(path, "managed by the maintainers; could not be kept aside"); } }
+    for (const [path, reason] of failed) if (!held.some(item => item.path === path)) held.push({ path, reason });
+    for (const path of [...restore.map(item => item.path), ...aside, ...held.map(item => item.path)]) candidates.delete(path);
+    // New top-level entries stay and come up again every cycle: each is reported once per session.
+    const top = held.filter(item => item.top).map(item => item.path), refusedCount = restoring.length + moved.length;
+    const newTop = top.filter(path => !this.reportedTop.has(path));
+    if (refusedCount || newTop.length) {
+      // The folder that holds this batch's copies (an earlier one when every copy was identical to its last one).
+      const folders = new Set([...restoring, ...moved].map(path => keptIn.get(path)).filter(Boolean));
+      const reportFolder = folders.size === 1 ? [...folders][0] : folders.size ? `.git/${KEPT_DIR}` : `.git/${folder}`;
+      const report = { at: now, folder: reportFolder, restored: restoring, kept, moved, topLevel: top, count: refusedCount + top.length };
+      this.stats.kept += refusedCount;
+      this.set({ kept: { at: now, folder: report.folder, count: report.count, paths: [...restoring, ...moved, ...top].slice(0, 20) } });
+      try {
+        if (refusedCount) this.log?.info?.("protect.kept", { count: refusedCount, restored: restoring.length, moved: moved.length, folder: report.folder, paths: [...restoring, ...moved].slice(0, 20) }, { keep: true });
+        if (newTop.length) this.log?.info?.("protect.toplevel", { count: top.length, tops: [...new Set(top.map(topOf))].slice(0, 20) }, { keep: true });
+      } catch { /* Diagnostics only. */ }
+      try { this.hooks.onProtected?.(report); } catch { /* The notice is a courtesy; the files are already safe. */ }
+      for (const path of top) this.reportedTop.add(path);
+    }
+    if (failed.size) { try { this.log?.warn?.("protect.failed", { count: failed.size, paths: [...failed.keys()].slice(0, 20) }); } catch { /* Diagnostics only. */ } }
+    return held.map(({ path, reason }) => ({ path, reason }));
+  }
+  // Convergence guard: a protected file that comes back changed again and again (a plugin or tool rewriting it) is held
+  // from the third time in ten minutes on, until HEAD's version of it changes or the session ends.
+  noteRestore(path, now) {
+    this.restores ||= new Map(); this.loopHeld ||= new Map();
+    const times = (this.restores.get(path) || []).filter(at => now - at < 600000);
+    times.push(now); this.restores.set(path, times);
+    if (times.length >= 3 && !this.loopHeld.has(path)) {
+      this.loopHeld.set(path, null);
+      try { this.log?.warn?.("protect.loop", { path, count: times.length }); } catch { /* Diagnostics only. */ }
+    }
+  }
+  // Removes the folders a move emptied, from the deepest up; a folder that still holds anything stops it.
+  async removeEmptyParents(path) {
+    const parts = path.split("/").slice(0, -1);
+    while (parts.length) {
+      try { await this.fs.rmdir(this.workFile(parts.join("/"))); } catch { return; }
+      parts.pop();
+    }
+  }
+}
+
+module.exports = { ProtectPart };
 
 },
 "orbit-sync/src/git.js": (module, exports) => {
@@ -14437,6 +18078,10 @@ const SHARED_PLUGINS = `${SHARED_ROOT}/plugins`;
 const LAYOUT_FILE = `${SHARED_ROOT}/layout.json`;
 // Protected paths on members' devices (protection.js); old builds never read it.
 const PROTECTION_FILE = `${SHARED_ROOT}/protection.json`;
+// The folder owners and edit rules (orbit-collab-core/access.js, Identity writes it). From 0.1.0-dev.6 it is managed like
+// protection.json: only the version a maintainer committed counts, and a maintainer's device puts a member's commit of
+// it back, so a member's change never becomes the rules on any device (engine-access.js reads it on every commit).
+const ACCESS_FILE = `${SHARED_ROOT}/access.json`;
 // Whether two vault paths name the same file, with the first segment compared without regard to case.
 const samePath = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && inFolder(a, b);
 const DEFAULT_MAINTAINERS = Object.freeze(["yhyfhgs"]);
@@ -14460,6 +18105,7 @@ function classify(path, configDir = ".obsidian") {
   if (samePath(path, SYNC_FILE)) return { kind: "managed", file: "sync" };
   if (samePath(path, LAYOUT_FILE)) return { kind: "managed", file: "layout" };
   if (samePath(path, PROTECTION_FILE)) return { kind: "managed", file: "protection" };
+  if (samePath(path, ACCESS_FILE)) return { kind: "managed", file: "access" };
   if (path.length > SHARED_PLUGINS.length + 1 && inFolder(path, SHARED_PLUGINS)) {
     const name = path.slice(SHARED_PLUGINS.length + 1);
     return /^[^/]+\.json$/.test(name) && PLUGIN_ID.test(name.slice(0, -5)) ? { kind: "managed", file: "plugin", id: name.slice(0, -5) } : null;
@@ -14763,7 +18409,7 @@ function applyAppearance(team, overrides) {
 
 module.exports = {
   appearanceOverrides, normalizeAppearance, applyAppearance,
-  SCHEMA, SHARED_ROOT, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, PROTECTION_FILE, samePath, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
+  SCHEMA, SHARED_ROOT, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, PROTECTION_FILE, ACCESS_FILE, samePath, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
   gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END,
   classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, scrub, filterPaths,
   compareVersions, resolveStartup, clone,

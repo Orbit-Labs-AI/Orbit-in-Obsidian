@@ -37,7 +37,7 @@ const { t, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const { createLogger } = __orbitUse("orbit-collab-core/diagnostics.js");
 const { teamConfigPath, rootNames, agentFolderOf, TEAM_CONFIG } = __orbitUse("orbit-collab-core/vault-paths.js");
 const bindings = __orbitUse("orbit-projects/src/bindings.js");
-const { createCache, summary, parseItemUrl, reviewState, checksState, normalizeBase } = __orbitUse("orbit-projects/src/github.js");
+const { createCache, parseCardUrl, cardKey, cardSummary, reviewState, checksState, normalizeBase } = __orbitUse("orbit-projects/src/github.js");
 const { createConnection, openConnectDialog } = __orbitUse("orbit-projects/src/auth.js");
 const { settingsFrom, addSettingsTab } = __orbitUse("orbit-projects/src/settings.js");
 const { VIEW_TYPE, ProjectsView } = __orbitUse("orbit-projects/src/workspace-view.js");
@@ -61,8 +61,10 @@ function confirmDialog(app, text, action) {
         this.modalEl.classList.add("orbit-ui-modal", "mod-narrow");
         this.contentEl.createEl("p", { text });
         const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
-        footer.createEl("button", { cls: "orbit-ui-btn", text: t("Cancel") }).addEventListener("click", () => this.close());
+        footer.createDiv({ cls: "orbit-ui-spacer" });
+        footer.createEl("button", { cls: "orbit-ui-btn mod-quiet", text: t("Cancel") }).addEventListener("click", () => this.close());
         const ok = footer.createEl("button", { cls: "orbit-ui-btn mod-primary", text: action });
+        ok.type = "button"; ok.dataset.action = "confirm";
         ok.addEventListener("click", () => { answered = true; this.close(); });
         window.setTimeout(() => ok.focus(), 0);
       }
@@ -112,7 +114,8 @@ class OrbitProjectsPlugin extends Plugin {
       projectOf: path => this.projectOf(path),
       connected: () => this.connected(),
       open: options => this.open(options),
-      // Cards: the device cache's answer for an issue or pull request address, never a request.
+      // Cards: the device cache's answer for the address of an issue, a pull request (or one of its sub-pages), a
+      // repository or a commit, never a request.
       lookup: url => this.lookup(url),
       // Cards: one authenticated request per address and hour while connected; null otherwise or on any failure.
       fetchCard: url => this.fetchCard(url),
@@ -144,12 +147,12 @@ class OrbitProjectsPlugin extends Plugin {
     this.projectsMap = projects; this.bindingsProblem = problem;
     if (!same) { this.changed(); if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }
   }
+  // A binding without `docs` publishes pages to docs/human/<language>/ (publish.js defaultTarget).
   projects() {
-    return Object.entries(this.projectsMap).map(([id, project]) => ({ id, ...project, docs: project.docs || bindings.DEFAULT_DOCS,
-      broken: !(this.app.vault.getAbstractFileByPath(project.folder) instanceof TFolder) }));
+    return Object.entries(this.projectsMap).map(([id, project]) => ({ id, ...project, broken: !(this.app.vault.getAbstractFileByPath(project.folder) instanceof TFolder) }));
   }
   projectOf(path) { return bindings.projectOf(this.projectsMap, path); }
-  project(id) { const project = this.projectsMap[id]; return project ? { id, ...project, docs: project.docs || bindings.DEFAULT_DOCS } : null; }
+  project(id) { const project = this.projectsMap[id]; return project ? { id, ...project } : null; }
   // Writes the whole set (maintainers only), in the file's canonical text.
   async setProjects(projects) {
     if (!this.isMaintainer()) throw new Error(t("Only maintainers bind project folders."));
@@ -259,15 +262,15 @@ class OrbitProjectsPlugin extends Plugin {
     try { const adapter = this.app.vault.adapter; if (await adapter.exists(this.cachePath())) await adapter.remove(this.cachePath()); } catch { /* Nothing to remove. */ }
     this.changed();
   }
-  // Summaries of every item in the cache by "owner/name#number" (lowercase), built once per cache change.
+  // The cards of every issue, pull request, repository and commit in the cache by cardKey(), built once per cache change.
   summaries() {
     if (this.index) return this.index;
     const index = new Map();
-    const add = item => {
-      const at = parseItemUrl(item?.html_url), found = at && summary(item, at.repo);
+    const add = body => {
+      const found = cardSummary(body);
       if (!found) return;
-      const key = `${at.repo.toLowerCase()}#${found.number}`, old = index.get(key);
-      if (!old || found.updated >= old.updated) index.set(key, found);
+      const key = cardKey(found), old = index.get(key);
+      if (!old || (found.updated || "") >= (old.updated || "")) index.set(key, found);
     };
     for (const [, entry] of this.cache?.entries() || []) {
       if (Array.isArray(entry.body)) entry.body.forEach(add);
@@ -276,19 +279,25 @@ class OrbitProjectsPlugin extends Plugin {
     return (this.index = index);
   }
   lookup(url) {
-    const at = parseItemUrl(url);
-    return at && this.cache ? this.summaries().get(`${at.repo.toLowerCase()}#${at.number}`) || null : null;
+    const at = parseCardUrl(url);
+    if (!at || !this.cache) return null;
+    const index = this.summaries(), key = cardKey(at), found = index.get(key);
+    if (found || at.kind !== "commit" || at.sha.length === 40) return found || null;
+    // A short commit address: the cached commit whose full SHA starts with it.
+    for (const [other, card] of index) if (other.startsWith(key)) return card;
+    return null;
   }
   async fetchCard(url) {
-    const at = parseItemUrl(url);
+    const at = parseCardUrl(url);
     if (!at || !this.connected()) return null;
-    const key = `${at.repo.toLowerCase()}#${at.number}`;
+    const key = cardKey(at);
     if (Date.now() - (this.cardTimes.get(key) || 0) < CARD_MS) return this.lookup(url);
     this.cardTimes.set(key, Date.now());
     try {
       const client = await this.client();
       if (!client) return null;
-      return summary(await client.issue(at.repo, at.number), at.repo);
+      const body = at.kind === "repo" ? await client.repo(at.repo) : at.kind === "commit" ? await client.commit(at.repo, at.sha) : await client.issue(at.repo, at.number);
+      return cardSummary(body, at);
     } catch (error) { this.logger.warn("projects.fetch-failed", { code: errorCode(error) }); return null; }
   }
 
@@ -430,6 +439,19 @@ class OrbitProjectsPlugin extends Plugin {
     this.changed();
     return result;
   }
+  // The repository path the publish dialog proposes for a page, or null for a path that is not a page.
+  async publishTarget(path) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    return file instanceof TFile ? publish.defaultTarget(this.projectOf(path)?.docs, file.basename, await this.app.vault.read(file)) : null;
+  }
+  // Publishing writes orbit_published into the page, so it needs the right to edit it while the team enforces the folder
+  // owners' rules: Identity's answer, as its editor lock reads it ({ owners } when refused, else null; without Identity's
+  // access API nothing is refused here).
+  editRefusal(path) {
+    let verdict = null;
+    try { verdict = this.identity()?.access?.can?.("edit", path) || null; } catch { verdict = null; }
+    return verdict && !verdict.ok && verdict.enforced && verdict.reason !== "unknown" ? { owners: Array.isArray(verdict.owners) ? verdict.owners : [] } : null;
+  }
   // Row action: a Board task for the item, in the project, with the item's address in its description.
   async createTask(project, item) {
     const identity = this.identity();
@@ -500,10 +522,11 @@ module.exports = OrbitProjectsPlugin;
 "use strict";
 // Publishing a final page from the vault to its project's repository as a pull request (Orbit Projects 0.0.1).
 //
-// The pure part (prepare, slug, branchCandidates, targetPath, publishedValue, parsePublished) turns a page into the text
-// the repository gets: the suite's own front matter keys go, `%%…%%` comments go, "card" and "nocard" link titles go,
-// wiki links and relative links to vault pages become their text, and embeds become a line "(attachment: name)" and are
-// listed as not published. Fenced code and inline code are left exactly as written.
+// The pure part (prepare, slug, branchCandidates, targetPath, pageLanguage, defaultTarget, publishedValue, parsePublished)
+// turns a page into the text the repository gets: the suite's own front matter keys go, `%%…%%` comments go, "card" and
+// "nocard" link titles go with a card's width, wiki links and relative links to vault pages become their text, and
+// embeds become a line "(attachment: name)" and are listed as not published. Fenced code and inline code are left exactly
+// as written. It also proposes where the page goes: the binding's folder, or docs/human/<language>/ by the page's text.
 //
 // The rest (publishPage, openPublishDialog) talks to GitHub and Obsidian: a new branch from the default branch's head,
 // or one of the member's open pull requests whose branch starts with docs/ (so the pages of two languages go into one pull
@@ -511,7 +534,7 @@ module.exports = OrbitProjectsPlugin;
 // or merged, and a failure names the step and the branch.
 const { createHash } = require("crypto");
 const { ORDER, LEGACY_KEYS, reorder } = __orbitUse("orbit-collab-core/properties.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 
 const PROPERTY = "orbit_published";
 const BRANCH_PREFIX = "docs/";
@@ -575,7 +598,9 @@ function transformProse(text, report) {
   const attachment = name => { report.attachments.push(name); return `(attachment: ${name})`; };
   out = out.replace(/!\[\[([^\]\n]+)\]\]/g, (match, inner) => attachment(baseName(inner)));
   out = out.replace(/!\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\)/g, (match, alt, target) => (SCHEME.test(target) ? match : attachment(baseName(target))));
-  out = out.replace(/(\]\(<?[^)\s>]+>?)\s+"(?:no)?card"\)/g, (match, head) => { report.cardTitles++; return `${head})`; });
+  // "card" and "nocard" titles go, and with them a card's width at the end of the link text (`[text|480](url "card")`;
+  // as Orbit Cards reads it, two to four digits after a pipe that no backslash escapes). Other links keep their text.
+  out = out.replace(/(?:(?<!\\)\|\d{2,4})?(\]\(<?[^)\s>]+>?)\s+"(?:no)?card"\)/g, (match, head) => { report.cardTitles++; return `${head})`; });
   out = out.replace(/\[\[([^\]\n]+)\]\]/g, (match, inner) => { report.links++; return wikiText(inner); });
   out = out.replace(/(^|[^!\\])\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\)/g, (match, before, label, target) => {
     if (SCHEME.test(target) || target.startsWith("#")) return match;
@@ -616,7 +641,18 @@ function targetPath(value) {
   if (!path || path.length > 255 || /[\\\u0000-\u001f\u007f]/.test(path) || !/\.md$/i.test(path)) return null;
   return path.split("/").every(part => part && part === part.trim() && part !== "." && part !== "..") ? path : null;
 }
-const defaultTarget = (docs, fileName) => targetPath(`${String(docs || "docs").replace(/\/+$/, "")}/${String(fileName).replace(/\.md$/i, "")}.md`);
+// "zh-CN" when the page's prose (without front matter, code, comments and link targets) has more Han characters than
+// Latin words, else "en-US": a Chinese sentence with a few English names stays Chinese, and the other way round.
+function pageLanguage(raw) {
+  const source = String(raw || "").replace(/\r\n/g, "\n"), front = FRONT.exec(source);
+  const prose = segments(front ? source.slice(front[0].length) : source).filter(part => !part.code).map(part => part.text).join("\n")
+    .replace(/`[^`\n]*`/g, " ").replace(/%%[\s\S]*?%%/g, " ").replace(/\]\([^)\n]*\)/g, "]").replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
+  const han = (prose.match(/\p{Script=Han}/gu) || []).length, words = (prose.match(/\p{Script=Latin}+/gu) || []).length;
+  return han > words ? "zh-CN" : "en-US";
+}
+// The path the dialog proposes: <docs>/<file name>.md when the binding names a folder for published pages, else
+// docs/human/<language>/<file name>.md by the page's text (`raw`), where the team's repositories keep pages for people.
+const defaultTarget = (docs, fileName, raw = "") => targetPath(`${docs ? String(docs).replace(/\/+$/, "") : `docs/human/${pageLanguage(raw)}`}/${String(fileName).replace(/\.md$/i, "")}.md`);
 const publishedValue = ({ repo, path, text, pr }) => `${repo}:${path}@${textHash(text)}#${pr}`;
 function parsePublished(value) {
   const match = /^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}):(.+)@([0-9a-f]{12})#(\d+)$/.exec(String(value || ""));
@@ -631,11 +667,18 @@ async function openDocsPulls(client, repo, viewer) {
   return pulls.filter(pull => pull?.user?.login?.toLowerCase() === String(viewer).toLowerCase() && String(pull?.head?.ref || "").startsWith(BRANCH_PREFIX)
     && (!pull.head.repo || pull.head.repo.full_name === repo));
 }
-// Why a page cannot be published now, or null. `plugin` gives projectOf, frontmatterOf and connected.
+// Why a page cannot be published now, or null. `plugin` gives projectOf, frontmatterOf, editRefusal and connected. Every
+// reason is known on this device, so a refused page sends nothing to GitHub.
 function refusal(plugin, file) {
   if (!file || file.extension !== "md") return t("Only Markdown pages can be published.");
   if (!plugin.projectOf(file.path)) return t("This page is not inside a project folder bound to a repository.");
   if (String(plugin.frontmatterOf(file)?.status || "").toLowerCase() === "review") return t("This page is waiting for review. Publish it after the review.");
+  // Publishing writes orbit_published into the page: a member who may not edit it while the rules are enforced may not.
+  const denied = plugin.editRefusal?.(file.path);
+  if (denied) {
+    const owners = denied.owners.map(login => `@${login}`).join(language() === "en" ? ", " : "、");
+    return owners ? t("You cannot edit this page, so you cannot publish it. In charge: {owners}.", { owners }) : t("You cannot edit this page, so you cannot publish it.");
+  }
   if (!plugin.connected()) return t("Connect GitHub first.");
   return null;
 }
@@ -684,11 +727,12 @@ async function publishPage(plugin, file, { target, pull = null }) {
 // what is removed. Confirming calls publishPage with the chosen values.
 async function openPublishDialog(plugin, file) {
   const { Modal, Notice, Setting } = require("obsidian");
+  const kit = __orbitUse("orbit-collab-core/ui-kit.js");
   const problem = refusal(plugin, file);
   if (problem) { new Notice(problem); return null; }
   const project = plugin.projectOf(file.path), client = await plugin.client();
   if (!client) { new Notice(t("Connect GitHub first.")); return null; }
-  const { removed } = prepare(await plugin.app.vault.read(file));
+  const raw = await plugin.app.vault.read(file), { removed } = prepare(raw);
   let pulls = [];
   try { pulls = await openDocsPulls(client, project.repo, plugin.connection.state().login); } catch { pulls = []; }
   class PublishModal extends Modal {
@@ -696,12 +740,13 @@ async function openPublishDialog(plugin, file) {
       this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-projects-publish");
       this.titleEl.setText(t("Publish to the repository"));
       const el = this.contentEl;
-      let target = defaultTarget(project.docs, file.basename) || "", choice = "";
+      let target = defaultTarget(project.docs, file.basename, raw) || "", choice = "";
       new Setting(el).setName(t("Repository")).setDesc(project.repo);
       new Setting(el).setName(t("Path in the repository")).setDesc(t("The team's repositories keep pages for people under docs/human/<language>/."))
-        .addText(text => text.setValue(target).onChange(value => { target = value; }));
+        .addText(text => { text.inputEl.dataset.field = "path"; text.setValue(target).onChange(value => { target = value; }); });
       new Setting(el).setName(t("Pull request")).setDesc(t("A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.", { branch: branchCandidates(file.basename)[0] }))
         .addDropdown(dropdown => {
+          dropdown.selectEl.dataset.field = "pull";
           dropdown.addOption("", t("New branch and pull request"));
           for (const pull of pulls) dropdown.addOption(String(pull.number), `#${pull.number} ${pull.title} (${pull.head.ref})`);
           dropdown.onChange(value => { choice = value; });
@@ -715,17 +760,21 @@ async function openPublishDialog(plugin, file) {
       for (const name of removed.attachments) line(t("Not published: {name}", { name }));
       if (!list.childElementCount) line(t("The page is published as it is."));
       const status = el.createDiv({ cls: "orbit-projects-connect-status" });
+      // The suite's footer order: Cancel (quiet), then the primary action, on the right; the kit's loading state while it
+      // publishes.
       const footer = el.createDiv({ cls: "orbit-ui-modal-footer" });
-      const cancel = footer.createEl("button", { cls: "orbit-ui-btn", text: t("Cancel") });
-      const confirm = footer.createEl("button", { cls: "orbit-ui-btn mod-primary", text: t("Publish") });
-      cancel.addEventListener("click", () => this.close());
+      footer.createSpan({ cls: "orbit-ui-spacer" });
+      kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
+      const confirm = kit.button(footer, { label: t("Publish"), variant: "primary" });
+      confirm.dataset.action = "publish";
+      const busy = on => { confirm.disabled = on; confirm.classList.toggle("is-loading", on); if (on) confirm.setAttribute("aria-busy", "true"); else confirm.removeAttribute("aria-busy"); };
       confirm.addEventListener("click", async () => {
-        confirm.disabled = true; status.textContent = t("Publishing…"); status.removeAttribute("data-tone");
+        busy(true); status.textContent = t("Publishing…"); status.removeAttribute("data-tone");
         try {
           const result = await plugin.publishPage(file.path, { target, pull: pulls.find(pull => String(pull.number) === choice) || null });
           this.close();
           new Notice(t("Published to {repo} in pull request #{pr}.", { repo: result.repo, pr: result.pr }));
-        } catch (error) { status.textContent = error?.message || String(error); status.dataset.tone = "error"; confirm.disabled = false; }
+        } catch (error) { status.textContent = error?.message || String(error); status.dataset.tone = "error"; busy(false); }
       });
     }
     onClose() { this.contentEl.empty(); }
@@ -735,8 +784,667 @@ async function openPublishDialog(plugin, file) {
   return modal;
 }
 
-module.exports = { PROPERTY, BRANCH_PREFIX, prepare, textHash, slug, branchCandidates, targetPath, defaultTarget, publishedValue, parsePublished,
+module.exports = { PROPERTY, BRANCH_PREFIX, prepare, textHash, slug, branchCandidates, targetPath, pageLanguage, defaultTarget, publishedValue, parsePublished,
   openDocsPulls, refusal, publishPage, openPublishDialog };
+
+},
+"orbit-collab-core/ui-kit.js": (module, exports) => {
+"use strict";
+// The Orbit UI kit's helpers (round Feature 12, 0.1.0-dev.6): plain DOM builders for the kit classes in Orbit
+// Identity's stylesheet (`orbit-ui-*`), so every surface draws buttons, toolbars, popovers and rows the same way.
+// A helper returns DOM, registers nothing on the window or the document while nothing is open, and leaves cleanup to the
+// caller's view: a popover adds its listeners when it opens and removes them when it closes, and nothing keeps a timer
+// while nothing is shown. Text reaches the helpers translated by the caller's t(); the kit's own words (More, Clear,
+// Remove, relative times) come from the shared catalogs.
+//
+//   el(parent, tag, className?, text?)                                    → element
+//   button(parent, { label, icon?, trailingIcon?, variant?, size?, onClick, tooltip?, disabled?, pressed?, kbd? }) → button
+//     variant "primary", "soft", "quiet", "danger", "link", or "primary danger" for a red fill; size "small" or
+//     "large". A button without a label is square (`mod-icon`) and is named by `tooltip`. `trailingIcon` follows the
+//     label (a menu trigger's "chevron-down"). A labelled button that discloses something (a section, a thread, a
+//     menu) sets aria-expanded; "true" draws it open: a pressed surface and its trailing chevron turned over.
+//   inlineLink(parent, { label, onClick, action?, tooltip?, disabled? }) → span: a link inside a sentence that wraps
+//     with it (role link; with `action` role button). A <button> cannot wrap: browsers lay it out as one block.
+//   iconButton(parent, { icon, label, onClick, size?, pressed?, expand?, badge? }) → button
+//     `label` is the aria-label, which Obsidian shows as the tooltip; with `expand` it is the label that slides out.
+//   segmented(parent, { options: [{ id, label?, icon?, count? }], value, onChange, iconsOnly?, label? })
+//     → { el, set(id), setCount(id, n) }: a radio group whose thumb glides to the chosen option.
+//   toolbar(parent, { sub? }) → { el, start, end, fit() }: controls with data-fold="n" fold into More, lowest n first.
+//   search(parent, { placeholder, value, onInput, delay? }) → { el, input, set(text) }
+//   filterChip(parent, { icon?, field, value, onOpen, onRemove }) → chip; onOpen(anchor)
+//   valueChip(parent, { icon?, value, title?, onOpen?, onRemove? }) → chip: a filter chip without a field name; it
+//     opens only with onOpen (else its value is text) and has × only with onRemove.
+//   popover(anchor, build, { placement?, width? }) → { close, el }; build(panel, close)
+//   popSection(panel, title?) → section
+//   popRow(section, { label, icon?, hint?, checked?, onClick? }) → row; row.control is the slot on its right
+//   switchControl(parent, { value, onChange, label }) → switch
+//   group(parent, { key, title, icon?, count?, open, onToggle, actions? }) → { el, header, body, setCount(n), setOpen(open) }
+//   rows(parent, { cols }) → list; row(list, { selected?, onOpen? }) → row; cell(row, className?, text?) → cell
+//   avatarStack(parent, logins, { renderPerson, max? }) → element
+//   avatarFilter(parent, { logins, selected?, onChange, renderPerson, name?, label?, max?, title? })
+//     → { el, get(), set(logins), update(logins) }: members' avatars that toggle (aria-pressed) to filter a view; past
+//     `max` a +n button lists the rest in a popover; Clear ends the filter. renderPerson(parent, login, { onClick })
+//     draws an avatar button (Identity's renderPerson does).
+//   statusIcon(parent, status), priorityIcon(parent, priority) → element
+//   spinner(parent), empty(parent, { icon, text, action? }) → element
+//   relativeTime(ms, now?) → 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日
+const { setIcon, Scope } = require("obsidian");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+
+function el(parent, tag, className, text) {
+  const node = parent.ownerDocument.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  parent.appendChild(node);
+  return node;
+}
+// The control's icon as its own child: setIcon fills an element, so the SVG moves out of a scratch holder.
+function glyph(parent, name, className) {
+  if (!name) return null;
+  const holder = parent.ownerDocument.createElement("span");
+  try { setIcon?.(holder, name); } catch { return null; }
+  const svg = holder.querySelector("svg");
+  if (!svg) return null;
+  if (className) svg.classList.add(className);
+  svg.setAttribute("aria-hidden", "true");
+  parent.appendChild(svg);
+  return svg;
+}
+// An icon by name, or an element the caller drew (a status icon, an avatar), in a box of its own.
+function iconBox(parent, icon, className) {
+  const box = el(parent, "span", className);
+  box.setAttribute("aria-hidden", "true");
+  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch { /* Icons are decoration. */ } }
+  else if (icon?.nodeType === 1) box.appendChild(icon);
+  return box;
+}
+const countText = value => (value === undefined || value === null || value === false ? "" : String(value));
+const nameOf = node => (node.getAttribute("aria-label") || node.querySelector(".orbit-ui-btn-label, .orbit-ui-segmented-label")?.textContent || node.textContent || "").trim();
+
+const VARIANTS = new Set(["primary", "soft", "quiet", "danger", "link"]);
+function button(parent, { label = "", icon, trailingIcon, variant, size, onClick, tooltip, disabled = false, pressed, kbd } = {}) {
+  const node = el(parent, "button", "orbit-ui-btn");
+  node.type = "button";
+  for (const name of String(variant || "").split(/\s+/)) if (VARIANTS.has(name)) node.classList.add(`mod-${name}`);
+  if (size === "small" || size === "large") node.classList.add(`mod-${size}`);
+  glyph(node, icon);
+  if (label) el(node, "span", "orbit-ui-btn-label", label); else if (!trailingIcon) node.classList.add("mod-icon");
+  if (kbd) el(node, "kbd", "orbit-ui-kbd", kbd);
+  // A trailing chevron turns over while the button is expanded (the stylesheet reads aria-expanded).
+  if (trailingIcon) glyph(node, trailingIcon, "orbit-ui-btn-trail")?.classList.toggle("orbit-ui-btn-chevron", /^chevron-/.test(trailingIcon));
+  // Obsidian shows an aria-label as the tooltip (its own setTooltip sets the same attribute).
+  if (tooltip) node.setAttribute("aria-label", tooltip);
+  if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
+  node.disabled = Boolean(disabled);
+  if (onClick) node.addEventListener("click", onClick);
+  return node;
+}
+
+function iconButton(parent, { icon, label = "", onClick, size, pressed, expand = false, badge } = {}) {
+  const node = el(parent, "button", `orbit-ui-icon-btn${size === "small" ? " mod-small" : ""}${expand ? " mod-expand" : ""}`);
+  node.type = "button";
+  glyph(node, icon);
+  // An expanding button is named by the label it shows on hover, so no tooltip repeats it; a plain one by aria-label.
+  if (expand) el(node, "span", "orbit-ui-btn-label", label);
+  else if (label) node.setAttribute("aria-label", label);
+  if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
+  if (badge !== undefined) el(node, "span", "orbit-ui-btn-badge", countText(badge)).setAttribute("aria-hidden", "true");
+  if (onClick) node.addEventListener("click", onClick);
+  return node;
+}
+
+// A link inside a sentence: it takes the sentence's font and wraps with it, its underline and focus ring following each
+// line. A span with role "link" (Enter follows it), or with `action` role "button" (Enter and Space), because browsers
+// lay a <button> out as one inline block that moves to the next line whole.
+function inlineLink(parent, { label = "", onClick, action = false, tooltip, disabled = false } = {}) {
+  const node = el(parent, "span", "orbit-ui-link", label);
+  node.setAttribute("role", action ? "button" : "link");
+  node.tabIndex = disabled ? -1 : 0;
+  if (disabled) node.setAttribute("aria-disabled", "true");
+  if (tooltip) node.setAttribute("aria-label", tooltip);
+  const activate = event => { if (node.getAttribute("aria-disabled") !== "true") onClick?.(event); };
+  node.addEventListener("click", activate);
+  node.addEventListener("keydown", event => {
+    if (event.key === "Enter" || (action && event.key === " ")) { event.preventDefault(); activate(event); }
+  });
+  return node;
+}
+
+// A radio group with one tab stop: arrows move and choose, as native radios do. The selected option's offset and width
+// go to --orbit-ui-thumb-x/-w, so the ::before thumb glides; one ResizeObserver keeps them right when counts or labels
+// change the options' widths. Until it has measured, the selected option draws itself (older markup does the same).
+function segmented(parent, { options = [], value, onChange, iconsOnly = false, label } = {}) {
+  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}`);
+  root.setAttribute("role", "radiogroup");
+  if (label) root.setAttribute("aria-label", label);
+  const items = new Map();
+  let current;
+  for (const option of options) {
+    const item = el(root, "button");
+    item.type = "button"; item.dataset.id = String(option.id); item.setAttribute("role", "radio");
+    glyph(item, option.icon);
+    if (iconsOnly) item.setAttribute("aria-label", option.label ?? String(option.id));
+    else if (option.label !== undefined) el(item, "span", "orbit-ui-segmented-label", option.label);
+    if (!iconsOnly && option.count !== undefined) el(item, "span", "orbit-ui-count", countText(option.count));
+    item.addEventListener("click", () => choose(option.id));
+    items.set(option.id, item);
+  }
+  const place = () => {
+    const item = items.get(current);
+    if (!item?.offsetWidth) { root.classList.remove("has-thumb"); return; }
+    root.style.setProperty("--orbit-ui-thumb-x", `${item.offsetLeft}px`);
+    root.style.setProperty("--orbit-ui-thumb-w", `${item.offsetWidth}px`);
+    root.classList.add("has-thumb");
+  };
+  function set(id) {
+    current = id;
+    for (const [key, item] of items) {
+      const on = key === id;
+      item.classList.toggle("is-active", on); item.setAttribute("aria-checked", String(on)); item.tabIndex = on ? 0 : -1;
+    }
+    if (!items.has(id) && items.size) items.values().next().value.tabIndex = 0;
+    if (root.isConnected) place();
+  }
+  function choose(id, focus = false) {
+    const changed = id !== current;
+    set(id);
+    if (focus) items.get(id)?.focus();
+    if (changed) onChange?.(id);
+  }
+  function setCount(id, value) {
+    const item = items.get(id);
+    if (!item || iconsOnly) return;
+    (item.querySelector(".orbit-ui-count") || el(item, "span", "orbit-ui-count")).textContent = countText(value);
+  }
+  root.addEventListener("keydown", event => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!step && event.key !== "Home" && event.key !== "End") return;
+    const list = [...items].filter(([, item]) => !item.disabled && item.getClientRects().length);
+    const index = list.findIndex(([, item]) => item === event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const [id] = event.key === "Home" ? list[0] : event.key === "End" ? list.at(-1) : list[(index + step + list.length) % list.length];
+    choose(id, true);
+  });
+  const Observer = root.ownerDocument.defaultView?.ResizeObserver;
+  if (Observer) new Observer(place).observe(root);
+  set(value);
+  return { el: root, set, setCount };
+}
+
+// One row: what you look at on the left (start), the actions on the right (end). When the row is too narrow, controls
+// marked data-fold="n" hide (lowest n first) and a More button lists them; the row never wraps. fit() runs on resize
+// (one ResizeObserver on the row) and after focus moves, because a search field widens while it has focus; call it
+// after adding or relabelling controls. An expanding button's label needs room to slide out, so the widest closed label
+// is kept free. A sub row (row 2) hides while it is empty and never folds.
+function toolbar(parent, { sub = false } = {}) {
+  const root = el(parent, "div", `orbit-ui-toolbar${sub ? " mod-sub" : ""}`);
+  const start = el(root, "div", "orbit-ui-toolbar-start");
+  el(root, "span", "orbit-ui-spacer");
+  const end = el(root, "div", "orbit-ui-toolbar-end");
+  if (sub) return { el: root, start, end, fit() {} };
+  const win = root.ownerDocument.defaultView || globalThis;
+  let more = null, folded = [], scheduled = false;
+  // Width still to come: a search field opening or closing (its CSS width), and the widest label that may slide out.
+  const growth = () => {
+    let grow = 0, label = 0;
+    for (const field of root.querySelectorAll(".orbit-ui-search.mod-expand")) {
+      if (field.closest(".is-folded")) continue;
+      const style = win.getComputedStyle(field), open = field.matches(":focus-within, .has-value");
+      const target = open ? parseFloat(style.getPropertyValue("--orbit-ui-search-width")) || 200 : parseFloat(style.getPropertyValue("--orbit-ui-control")) || 28;
+      grow += target - field.getBoundingClientRect().width;
+    }
+    for (const text of root.querySelectorAll(".orbit-ui-icon-btn.mod-expand:not(.is-folded) > .orbit-ui-btn-label")) label = Math.max(label, text.scrollWidth - text.clientWidth);
+    return grow + label;
+  };
+  const need = () => start.scrollWidth + end.scrollWidth + 8 + growth();
+  function fit() {
+    scheduled = false;
+    // A popover anchored in this row stays where it opened; the row fits again once focus comes back to it.
+    if (!root.isConnected || !root.clientWidth || root.querySelector("[aria-expanded='true']")) return;
+    for (const node of folded) node.classList.remove("is-folded");
+    folded = [];
+    if (more) more.hidden = true;
+    const room = root.clientWidth;
+    if (need() <= room) return;
+    more ||= moreButton();
+    more.hidden = false;
+    // More goes last, but before a trailing primary action, which always stays at the row's end. It moves only when it
+    // is not in its place yet: a move takes it out of the document for a moment, which drops its focus and the click in
+    // progress on it (a press on More moves the focus into the row, and the row fits again before the button is up).
+    const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
+    if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
+    const candidates = [...start.children, ...end.children].filter(node => node !== more && node.dataset.fold !== undefined && !node.hidden)
+      .sort((a, b) => (Number(a.dataset.fold) || 0) - (Number(b.dataset.fold) || 0));
+    for (const node of candidates) {
+      if (need() <= room) break;
+      node.classList.add("is-folded"); folded.push(node);
+    }
+    if (!folded.length) more.hidden = true;
+  }
+  const schedule = () => { if (!scheduled) { scheduled = true; win.requestAnimationFrame(fit); } };
+  function moreButton() {
+    const node = iconButton(end, { icon: "more-horizontal", label: t("More"), onClick: () => openMore(node) });
+    node.classList.add("orbit-ui-toolbar-more"); node.setAttribute("aria-haspopup", "dialog");
+    return node;
+  }
+  // The folded controls as rows; a folded segmented control as a section of choices. A chosen row clicks the control,
+  // and a popover that the control opens anchors to More while the control is folded.
+  const openMore = anchor => popover(anchor, (panel, close) => {
+    const actions = popSection(panel);
+    for (const node of folded) {
+      if (node.classList.contains("orbit-ui-segmented")) {
+        const section = popSection(panel, node.getAttribute("aria-label") || "");
+        for (const option of node.querySelectorAll(":scope > button")) {
+          popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), checked: option.classList.contains("is-active"),
+            onClick: () => { close(); option.click(); } });
+        }
+      } else popRow(actions, { label: nameOf(node), icon: node.querySelector("svg")?.cloneNode(true), onClick: () => { close(); node.click(); } });
+    }
+    if (!actions.childElementCount) actions.remove();
+  }, { placement: "bottom-end" });
+  const Observer = win.ResizeObserver;
+  if (Observer) new Observer(() => fit()).observe(root);
+  root.addEventListener("focusin", schedule);
+  root.addEventListener("focusout", schedule);
+  return { el: root, start, end, fit };
+}
+
+// An icon button that widens into a field while it has focus or text. Typing reports after `delay` ms (none by
+// default) and never mid-composition, so an input method's pinyin is not searched; Escape clears, then leaves.
+function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {}) {
+  const root = el(parent, "div", "orbit-ui-search mod-expand");
+  iconBox(root, "search", "orbit-ui-search-icon");
+  const input = el(root, "input", "orbit-ui-search-input");
+  input.type = "search"; input.placeholder = placeholder; input.spellcheck = false; input.autocomplete = "off";
+  if (placeholder) input.setAttribute("aria-label", placeholder);
+  const win = root.ownerDocument.defaultView || globalThis;
+  let timer = 0, composing = false;
+  const emit = () => { win.clearTimeout(timer); timer = 0; onInput?.(input.value); };
+  const set = text => { input.value = String(text ?? ""); root.classList.toggle("has-value", Boolean(input.value)); };
+  const changed = () => {
+    root.classList.toggle("has-value", Boolean(input.value));
+    if (composing) return;
+    win.clearTimeout(timer);
+    if (delay > 0) timer = win.setTimeout(emit, delay); else emit();
+  };
+  const clear = iconButton(root, { icon: "x", label: t("Clear"), size: "small", onClick: () => { set(""); emit(); input.focus(); } });
+  clear.classList.add("orbit-ui-search-clear"); clear.tabIndex = -1;
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; changed(); });
+  input.addEventListener("input", changed);
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing || composing) return;
+    event.preventDefault(); event.stopPropagation();
+    if (input.value) { set(""); emit(); } else input.blur();
+  });
+  set(value);
+  return { el: root, input, set };
+}
+
+// [icon field: value ×]; the chip opens the field's popover (onOpen receives the anchor), × removes the filter.
+function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } = {}) {
+  const chip = el(parent, "span", "orbit-ui-filter-chip");
+  const open = el(chip, "button", "orbit-ui-filter-chip-open");
+  open.type = "button";
+  glyph(open, icon);
+  el(open, "span", "orbit-ui-filter-chip-field", field);
+  el(open, "span", "orbit-ui-filter-chip-value", value);
+  if (onOpen) open.addEventListener("click", () => onOpen(open)); else open.disabled = true;
+  const remove = el(chip, "button", "orbit-ui-filter-chip-remove");
+  remove.type = "button"; remove.setAttribute("aria-label", t("Remove {name}", { name: field }));
+  glyph(remove, "x");
+  remove.addEventListener("click", event => { event.stopPropagation(); onRemove?.(); });
+  return chip;
+}
+// [icon value ×] without a field name: a chosen value that shows what it is by itself (a member, a label, a state).
+// The value opens the popover only with onOpen, else it is text; × appears only with onRemove. `title` names the chip
+// (its tooltip, and the name of its buttons).
+function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
+  const chip = el(parent, "span", "orbit-ui-filter-chip mod-value");
+  const open = el(chip, onOpen ? "button" : "span", "orbit-ui-filter-chip-open");
+  glyph(open, icon);
+  el(open, "span", "orbit-ui-filter-chip-value", value);
+  if (onOpen) { open.type = "button"; open.addEventListener("click", () => onOpen(open)); if (title) open.setAttribute("aria-label", title); }
+  else if (title) chip.title = title;
+  if (!onOpen && !onRemove) chip.classList.add("is-static");
+  if (onRemove) {
+    const remove = el(chip, "button", "orbit-ui-filter-chip-remove");
+    remove.type = "button"; remove.setAttribute("aria-label", t("Remove {name}", { name: title || value }));
+    glyph(remove, "x");
+    remove.addEventListener("click", event => { event.stopPropagation(); onRemove(); });
+  }
+  return chip;
+}
+
+// One popover at a time, fixed to the window 8px from its anchor (above it when there is no room below), inside the
+// window. It closes on Escape (a pushed keymap scope, so a dialog around it stays open), on a pointer press outside it
+// and its anchor, and when its anchor leaves the document; Escape and close() return focus to the anchor. Calling
+// popover() again for the open anchor closes it, so the anchor's click toggles. A folded toolbar control anchors to
+// More. Listeners and the observer exist only while it is open.
+const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
+let openPopover = null;
+function popover(anchor, build, { placement = "bottom-start", width } = {}) {
+  if (openPopover && openPopover.anchor === anchor) { openPopover.close(); return openPopover; }
+  openPopover?.close({ focus: false });
+  const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app;
+  const panel = doc.createElement("div");
+  panel.className = "orbit-ui-popover"; panel.tabIndex = -1; panel.setAttribute("role", "dialog");
+  if (width) panel.style.width = `${width}px`;
+  let closed = false, scope = null, observer = null, composing = false;
+  const target = () => (anchor.getClientRects().length ? anchor
+    : anchor.closest?.(".orbit-ui-toolbar")?.querySelector(":scope > .orbit-ui-toolbar-end > .orbit-ui-toolbar-more:not([hidden])") || anchor);
+  const handle = { anchor, el: panel, close };
+  function place() {
+    if (closed) return;
+    if (!anchor.isConnected) { close({ focus: false }); return; }
+    const box = target().getBoundingClientRect(), margin = 8, gap = 8, [side, align] = placement.split("-");
+    const wide = panel.offsetWidth, tall = panel.offsetHeight, right = win.innerWidth - margin, bottom = win.innerHeight - margin;
+    const below = box.bottom + gap, above = box.top - gap - tall, fitsBelow = below + tall <= bottom, fitsAbove = above >= margin;
+    const roomier = box.top > win.innerHeight - box.bottom;
+    const up = side === "top" ? fitsAbove || !fitsBelow && roomier : !fitsBelow && (fitsAbove || roomier);
+    const top = Math.max(margin, Math.min(up ? above : below, bottom - tall));
+    const left = Math.max(margin, Math.min(align === "end" ? box.right - wide : box.left, right - wide));
+    panel.style.left = `${Math.round(left)}px`; panel.style.top = `${Math.round(top)}px`;
+    panel.dataset.side = up ? "top" : "bottom";
+  }
+  const focusables = () => [...panel.querySelectorAll(FOCUSABLE)].filter(node => node.tabIndex >= 0 && !node.disabled && node.getClientRects().length);
+  const onPointer = event => { if (!panel.contains(event.target) && !anchor.contains(event.target) && !target().contains(event.target)) close({ focus: false }); };
+  const onScroll = event => { if (!panel.contains(event.target)) place(); };
+  const onKey = event => {
+    if (event.key === "Escape" && !scope && !event.isComposing && !composing) { event.preventDefault(); event.stopPropagation(); close(); return; }
+    if (event.key === "Tab") {
+      const items = focusables(), first = items[0], last = items.at(-1), active = doc.activeElement;
+      if (!items.length) { event.preventDefault(); return; }
+      if (event.shiftKey ? active === first || active === panel : active === last) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
+      return;
+    }
+    // Up and down walk the rows of a list of choices, as in a menu.
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const rows = [...panel.querySelectorAll("button.orbit-ui-pop-row:not(:disabled)")], index = rows.indexOf(doc.activeElement);
+    if (index < 0) return;
+    event.preventDefault();
+    rows[(index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
+  };
+  function close({ focus = true } = {}) {
+    if (closed) return;
+    const back = target();
+    closed = true;
+    if (openPopover === handle) openPopover = null;
+    panel.remove();
+    doc.removeEventListener("pointerdown", onPointer, true);
+    doc.removeEventListener("scroll", onScroll, true);
+    win.removeEventListener("resize", place);
+    observer?.disconnect();
+    if (scope) app.keymap.popScope(scope);
+    anchor.setAttribute("aria-expanded", "false");
+    if (focus && back.isConnected) back.focus({ preventScroll: true });
+  }
+  build?.(panel, () => close());
+  if (closed) return handle;
+  // Inside a dialog the popover joins its modal container, like the date picker, so the dialog's scrolling body never
+  // clips it and the dialog does not treat it as outside.
+  (anchor.closest?.(".modal-container") || doc.body).appendChild(panel);
+  openPopover = handle;
+  anchor.setAttribute("aria-expanded", "true");
+  panel.addEventListener("keydown", onKey);
+  panel.addEventListener("compositionstart", () => { composing = true; });
+  panel.addEventListener("compositionend", () => { composing = false; });
+  doc.addEventListener("pointerdown", onPointer, true);
+  doc.addEventListener("scroll", onScroll, true);
+  win.addEventListener("resize", place);
+  // Obsidian's keymap sees keys first (a capturing window listener), so a dialog would close on Escape before the
+  // popover heard it; a scope pushed on top takes Escape and passes every other key to the app's scope.
+  if (typeof Scope === "function" && app?.keymap && app.scope) {
+    scope = new Scope(app.scope);
+    scope.register([], "Escape", event => { if (composing || event?.isComposing) return true; close(); return false; });
+    app.keymap.pushScope(scope);
+  }
+  // The anchor can change size while it opens (an expanding label) and the content can grow; both move the panel.
+  const Observer = win.ResizeObserver;
+  if (Observer) { observer = new Observer(() => place()); observer.observe(panel); observer.observe(target()); }
+  place();
+  (focusables()[0] || panel).focus({ preventScroll: true });
+  return handle;
+}
+
+function popSection(panel, title) {
+  const section = el(panel, "div", "orbit-ui-pop-section");
+  if (title) el(section, "div", "orbit-ui-pop-title", title);
+  return section;
+}
+// A row of a popover: label on the left, a control on the right (row.control). With onClick the row is a button; with
+// `checked` it is a choice whose check mark follows aria-pressed. A row whose control is a switch toggles it on click.
+function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
+  const row = el(section, onClick ? "button" : "div", "orbit-ui-pop-row");
+  if (onClick) { row.type = "button"; row.addEventListener("click", onClick); }
+  if (icon) iconBox(row, icon, "orbit-ui-pop-icon");
+  el(row, "span", "orbit-ui-pop-label", label);
+  if (hint) el(row, "span", "orbit-ui-pop-hint", hint);
+  row.control = el(row, "span", "orbit-ui-pop-control");
+  if (checked !== undefined) { row.setAttribute("aria-pressed", String(Boolean(checked))); glyph(row.control, "check", "orbit-ui-pop-check"); }
+  if (!onClick) row.addEventListener("click", event => { if (!row.control.contains(event.target)) row.control.querySelector(".orbit-ui-switch")?.click(); });
+  return row;
+}
+
+// A switch named by visually hidden text, not aria-label, so Obsidian shows no tooltip beside a visible row label.
+function switchControl(parent, { value = false, onChange, label = "" } = {}) {
+  const node = el(parent, "button", "orbit-ui-switch");
+  node.type = "button"; node.setAttribute("role", "switch"); node.setAttribute("aria-checked", String(Boolean(value)));
+  if (label) el(node, "span", "orbit-ui-sr", label);
+  node.addEventListener("click", () => {
+    const next = node.getAttribute("aria-checked") !== "true";
+    node.setAttribute("aria-checked", String(next));
+    onChange?.(next);
+  });
+  return node;
+}
+
+// A collapsible group: the header toggles (chevron, icon, title, count), hover actions sit on its right, and the body
+// folds by its grid row (0fr ↔ 1fr). onToggle(open, key) lets the view remember the state; setOpen() folds or unfolds
+// without calling it, for "fold all".
+let groupSerial = 0;
+function group(parent, { key = "", title = "", icon, count, open = true, onToggle, actions = [] } = {}) {
+  const root = el(parent, "section", "orbit-ui-group");
+  if (key) root.dataset.key = key;
+  const header = el(root, "div", "orbit-ui-group-header");
+  const toggle = el(header, "button", "orbit-ui-group-toggle");
+  toggle.type = "button";
+  iconBox(toggle, "chevron-right", "orbit-ui-group-chevron");
+  if (icon) iconBox(toggle, icon, "orbit-ui-group-icon");
+  el(toggle, "span", "orbit-ui-group-title", title);
+  const counter = el(toggle, "span", "orbit-ui-count");
+  if (actions.length) {
+    const bar = el(header, "span", "orbit-ui-group-actions");
+    for (const action of actions) iconButton(bar, { icon: action.icon, label: action.label, size: "small", onClick: action.onClick });
+  }
+  const outer = el(root, "div", "orbit-ui-group-body"), body = el(outer, "div", "orbit-ui-group-inner");
+  outer.id = `orbit-ui-group-${++groupSerial}`;
+  toggle.setAttribute("aria-controls", outer.id);
+  const setOpen = next => { root.classList.toggle("is-open", Boolean(next)); toggle.setAttribute("aria-expanded", String(Boolean(next))); };
+  const setCount = value => { counter.textContent = countText(value); };
+  toggle.addEventListener("click", () => { const next = !root.classList.contains("is-open"); setOpen(next); onToggle?.(next, key); });
+  setOpen(open); setCount(count);
+  return { el: root, header, body, setCount, setOpen };
+}
+
+// Rows on one grid: the list sets --orbit-ui-cols once and every row and header shares the columns.
+function rows(parent, { cols } = {}) {
+  const list = el(parent, "div", "orbit-ui-rows");
+  list.setAttribute("role", "list");
+  if (cols) list.style.setProperty("--orbit-ui-cols", cols);
+  return list;
+}
+// A row opens on click and on Enter, except from its own controls and except when the click ends a text selection.
+function row(list, { selected = false, onOpen } = {}) {
+  const node = el(list, "div", `orbit-ui-row${selected ? " is-selected" : ""}`);
+  node.setAttribute("role", "listitem");
+  if (selected) node.setAttribute("aria-current", "true");
+  if (onOpen) {
+    node.tabIndex = 0; node.classList.add("is-action");
+    node.addEventListener("click", event => {
+      const selection = node.ownerDocument.getSelection?.();
+      if (event.target.closest?.("button, a, input, select, textarea, label, [contenteditable='true']")) return;
+      if (selection && !selection.isCollapsed && node.contains(selection.anchorNode)) return;
+      onOpen(event);
+    });
+    node.addEventListener("keydown", event => { if (event.key === "Enter" && event.target === node) { event.preventDefault(); onOpen(event); } });
+  }
+  return node;
+}
+function cell(rowNode, className, text) { return el(rowNode, "span", `orbit-ui-cell${className ? ` ${className}` : ""}`, text); }
+
+function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
+  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
+  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
+  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
+  return stack;
+}
+// A filter by member: their avatars in a row, each a toggle (aria-pressed); several may be chosen, and while any is the
+// others dim. Past `max` avatars the first max - 1 show and +n lists the rest in a popover with check marks (it stays
+// open while you choose); Clear ends the filter. onChange gets the chosen logins. update() takes a new list of members
+// and drops the chosen ones that left; set() chooses without calling onChange.
+function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
+  const root = el(parent, "div", "orbit-ui-avatar-filter");
+  root.setAttribute("role", "group");
+  if (title) root.setAttribute("aria-label", title);
+  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
+  const sync = () => {
+    root.classList.toggle("is-filtered", chosen.size > 0);
+    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
+    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
+    if (clear) clear.hidden = chosen.size === 0;
+  };
+  const changed = () => { sync(); onChange?.([...chosen]); };
+  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
+  const render = () => {
+    root.replaceChildren(); avatars = new Map();
+    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
+    rest = list.slice(shown.length);
+    for (const login of shown) {
+      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
+      if (!node) continue;
+      node.removeAttribute("title"); node.dataset.login = login;
+      if (label) node.setAttribute("aria-label", label(login));
+      avatars.set(login, node);
+    }
+    more = null;
+    if (rest.length) {
+      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title || t("Members") });
+      more.classList.add("orbit-ui-avatar-filter-more");
+      const anchor = more;
+      anchor.addEventListener("click", () => popover(anchor, panel => {
+        const section = popSection(panel, title || t("Members"));
+        for (const login of rest) {
+          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
+          item.dataset.login = login;
+        }
+      }, { placement: "bottom-end" }));
+    }
+    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
+    sync();
+  };
+  const update = next => {
+    list = [...new Set((next || []).filter(Boolean))];
+    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
+    render();
+  };
+  update(logins);
+  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
+}
+
+// Status and priority marks: inline 14px SVG drawn in currentColor, one tone each (the stylesheet picks it from
+// data-status or data-priority); the check, cross and exclamation are cut out in --orbit-ui-icon-cut.
+const SVG_NS = "http://www.w3.org/2000/svg";
+const RING = ["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }];
+const CUT = { fill: "none", class: "orbit-ui-icon-cut", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" };
+const STATUS_SHAPES = {
+  backlog: [["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-dasharray": "1.6 1.28" }]],
+  todo: [RING],
+  "in-progress": [RING, ["path", { d: "M7 7V3.5a3.5 3.5 0 0 1 0 7z", fill: "currentColor" }]],
+  "in-review": [RING, ["path", { d: "M7 7V3.5a3.5 3.5 0 1 1-3.5 3.5z", fill: "currentColor" }]],
+  done: [["circle", { cx: 7, cy: 7, r: 6.25, fill: "currentColor" }], ["path", { d: "M4.4 7.2 6.2 9l3.4-3.6", ...CUT }]],
+  canceled: [["circle", { cx: 7, cy: 7, r: 6.25, fill: "currentColor" }], ["path", { d: "m5.1 5.1 3.8 3.8m0-3.8-3.8 3.8", ...CUT }]],
+};
+const BARS = [[1.5, 8.5, 3.5], [5.75, 5.5, 6.5], [10, 2.5, 9.5]];
+const PRIORITY_LEVELS = { low: 1, medium: 2, high: 3 };
+function priorityShapes(priority) {
+  if (priority === "urgent") return [["rect", { x: 1, y: 1, width: 12, height: 12, rx: 3, fill: "currentColor" }], ["path", { d: "M7 3.9v3.6", ...CUT, "stroke-width": 1.6 }], ["circle", { cx: 7, cy: 10.1, r: .95, class: "orbit-ui-icon-cut-fill" }]];
+  if (!PRIORITY_LEVELS[priority]) return [3, 7, 11].map(cx => ["circle", { cx, cy: 7, r: 1.15, fill: "currentColor" }]);
+  return BARS.map(([x, y, height], index) => ["rect", { x, y, width: 2.5, height, rx: .75, fill: "currentColor", ...(index >= PRIORITY_LEVELS[priority] ? { class: "is-off" } : {}) }]);
+}
+function drawIcon(parent, className, shapes) {
+  const box = el(parent, "span", className), doc = parent.ownerDocument, svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 14 14"); svg.setAttribute("width", "14"); svg.setAttribute("height", "14"); svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attributes] of shapes) {
+    const shape = doc.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attributes)) shape.setAttribute(name, String(value));
+    svg.appendChild(shape);
+  }
+  box.appendChild(svg);
+  return box;
+}
+function statusIcon(parent, status) {
+  const known = Object.hasOwn(STATUS_SHAPES, status) ? status : "todo";
+  const box = drawIcon(parent, "orbit-ui-status", STATUS_SHAPES[known]);
+  box.dataset.status = known;
+  return box;
+}
+function priorityIcon(parent, priority) {
+  const known = priority === "urgent" || Object.hasOwn(PRIORITY_LEVELS, priority) ? priority : "none";
+  const box = drawIcon(parent, "orbit-ui-priority", priorityShapes(known));
+  box.dataset.priority = known;
+  return box;
+}
+
+function spinner(parent) {
+  const node = el(parent, "span", "orbit-ui-spinner");
+  node.setAttribute("aria-hidden", "true");
+  return node;
+}
+// Icon, one sentence, one action ({ label, icon?, variant?, onClick }).
+function empty(parent, { icon, text = "", action } = {}) {
+  const box = el(parent, "div", "orbit-ui-empty");
+  if (icon) iconBox(box, icon, "orbit-ui-empty-icon");
+  el(box, "p", "orbit-ui-empty-text", text);
+  if (action) button(box, action);
+  return box;
+}
+
+// 刚刚, 5 分钟前, 2 小时前 (today), 昨天 14:20, 11月9日, 2025年11月9日; in English Just now, 5m ago, 2h ago,
+// Yesterday 14:20, Nov 9, Nov 9, 2025. A later time today reads as its clock time. Formatters are made once per language.
+const formats = new Map();
+function format(lang, kind) {
+  const key = `${lang}:${kind}`;
+  if (!formats.has(key)) {
+    formats.set(key, kind === "relative" ? new Intl.RelativeTimeFormat(lang, { numeric: "always", style: "narrow" })
+      : kind === "clock" ? new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        : new Intl.DateTimeFormat(lang, { month: lang === "en" ? "short" : "long", day: "numeric", ...(kind === "year" ? { year: "numeric" } : {}) }));
+  }
+  return formats.get(key);
+}
+function relativeTime(ms, now = Date.now()) {
+  const time = typeof ms === "string" ? Date.parse(ms) : Number(ms);
+  if (!Number.isFinite(time) || time <= 0) return "";
+  const lang = language(), ago = now - time, date = new Date(time), today = new Date(now);
+  if (Math.abs(ago) < 45000) return t("Just now");
+  // Chinese puts a space between the number and the unit, as the rest of the interface does: 5 分钟前.
+  const relative = (value, unit) => { const text = format(lang, "relative").format(-value, unit); return lang === "en" ? text : text.replace(/(\d)(?=[^\d\s.,])/gu, "$1 "); };
+  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  try {
+    if (ago > 0 && ago < 3600000) return relative(Math.max(1, Math.floor(ago / 60000)), "minute");
+    if (sameDay(date, today)) return ago > 0 ? relative(Math.floor(ago / 3600000), "hour") : format(lang, "clock").format(date);
+    if (sameDay(date, new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))) return `${t("Yesterday")} ${format(lang, "clock").format(date)}`;
+    return format(lang, date.getFullYear() === today.getFullYear() ? "day" : "year").format(date);
+  } catch { return date.toLocaleString(); }
+}
+
+module.exports = {
+  el, button, iconButton, segmented, toolbar, search, filterChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
+  avatarStack, statusIcon, priorityIcon, spinner, empty, relativeTime,
+  // Added in 0.1.0-dev.6 by the kit sweep.
+  inlineLink, valueChip, avatarFilter,
+};
 
 },
 "orbit-collab-core/i18n.js": (module, exports) => {
@@ -790,9 +1498,9 @@ module.exports = {
   "Not connected": "未连接",
   "Connected to GitHub": "已连接 GitHub",
   "Try again": "重试",
-  "Updated {time}": "{time}更新",
-  "updated {time}": "{time}更新",
-  "opened {time}": "{time}创建",
+  "Updated {time}": "更新于 {time}",
+  "updated {time}": "更新于 {time}",
+  "opened {time}": "创建于 {time}",
   "Nothing here involves you.": "这里没有与你相关的条目。",
   "Nothing here.": "这里没有条目。",
   "No page of this project is published yet.": "这个项目还没有发布过页面。",
@@ -878,6 +1586,7 @@ module.exports = {
   "Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages.": "标识（小写字母、数字和连字符）、名称、库中的文件夹、仓库（owner/name），以及可选的发布页面所在的仓库文件夹。",
   "Name": "名称",
   "Vault folder": "库中的文件夹",
+  "docs/human/<language>": "docs/human/<语言>",
   // Bindings file.
   "Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.": "项目标识“{id}”须为 1 到 40 个小写字母、数字或连字符。",
   "Project {id} must be an object.": "项目 {id} 必须是一个对象。",
@@ -911,6 +1620,8 @@ module.exports = {
   "Only Markdown pages can be published.": "只能发布 Markdown 页面。",
   "This page is not inside a project folder bound to a repository.": "这个页面不在已绑定仓库的项目文件夹中。",
   "This page is waiting for review. Publish it after the review.": "这个页面正在等待审阅，请在审阅后发布。",
+  "You cannot edit this page, so you cannot publish it. In charge: {owners}.": "你没有这个页面的编辑权限，不能发布。负责人：{owners}。",
+  "You cannot edit this page, so you cannot publish it.": "你没有这个页面的编辑权限，不能发布。",
   "Choose a repository path that ends in .md.": "请选择以 .md 结尾的仓库路径。",
   "That pull request is no longer open.": "这个拉取请求已经关闭。",
   "The default branch was not found.": "找不到默认分支。",
@@ -960,7 +1671,8 @@ module.exports = {
 "orbit-collab-core/locales/changes.js": (module, exports) => {
 "use strict";
 
-// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights.
+// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights. 0.1.0-dev.6: the changes
+// view in a tab (the history rail, the member filter, the range and display switches).
 module.exports = {
   // Notify: a task you created was completed (Activity, kind task).
   "{name} completed your task {item}": "{name} 完成了你的任务{item}",
@@ -968,23 +1680,50 @@ module.exports = {
   // Comments: the changes button beside the comment chip and in the open rail's header.
   "Show changes by other members": "查看其他成员的修改",
   "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
-  // The diff view.
-  "Changes to {name}": "「{name}」的修改",
-  "Changes": "修改",
-  "Loading changes…": "正在读取修改…",
-  "No other member has changed this note yet.": "还没有其他成员修改过这篇笔记。",
+  // The changes view: title, toolbar and history rail.
+  "Changes to {name}": "「{name}」的改动",
+  "Changes": "改动",
+  "Loading changes…": "正在读取改动…",
   "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
   "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
   "This change is unavailable.": "这次修改已无法读取。",
   "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
-  "Since you last looked": "自上次查看以来",
-  "Changes since you last looked": "自上次查看以来的修改",
-  "{count} changes": "{count} 次修改",
-  "New": "新",
-  "{name} · {time}": "{name} · {time}",
+  "Enable Orbit Identity to see the changes of a note.": "请先启用 Orbit Identity，再查看笔记的改动。",
+  "Range": "范围",
+  "Since last look": "自上次查看",
+  "Last 7 days": "7 天",
+  "Content": "内容",
+  "Body text": "正文",
+  "With properties": "含属性",
+  "Diff layout": "对比方式",
+  "Unified": "单栏",
+  "Side by side": "并排",
   "Highlight in the note": "在笔记中高亮",
+  "Only changes by {name}": "只看 {name} 的改动",
+  "History of changes": "改动记录",
+  "Since you last looked": "自上次查看以来",
+  "Changes since you last looked": "自上次查看以来的改动",
+  "{count} changes": "{count} 次修改",
+  "Show {count} older changes": "再显示 {count} 次更早的改动",
+  "No changes to this note yet.": "这篇笔记还没有改动记录。",
+  "Nothing changed since you last looked.": "自上次查看以来没有新的改动。",
+  "Nothing changed in the last 7 days.": "最近 7 天没有改动。",
+  "Show all changes": "查看全部改动",
+  // What a change did, on the second line of its node.
+  "Created the note": "创建了这篇笔记",
+  "Added: {text}": "添加「{text}」",
+  "Changed to: {text}": "改为「{text}」",
+  "Removed: {text}": "删除「{text}」",
+  "Changed properties: {keys}": "修改属性：{keys}",
+  "Renamed to: {name}": "重命名为「{name}」",
+  "No difference": "没有差异",
+  // The diff.
   "{count} unchanged lines": "{count} 行未改动",
+  "{count} unchanged lines. Show {more} more.": "{count} 行未改动，点击再显示 {more} 行。",
   "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
+  "Only properties changed; the text is the same.": "只改了属性，正文没有改动。",
+  "No changes by the chosen members here.": "所选成员在这里没有改动。",
+  "Nothing to highlight: these changes are no longer in the note, or only properties changed.": "没有可高亮的段落：这些改动已不在笔记中，或只改了属性。",
 };
 
 },
@@ -1392,6 +2131,65 @@ module.exports = {
   "Removed {count} items, {size}.": "已清理 {count} 项，{size}。",
   "could not be removed": "无法删除",
   "Clean up": "清理",
+  // Feature 12: commit-time edit rules (access.json). A refused change stays on the device, held in place.
+  "{count} changes not synced: no permission": "{count} 处修改没有权限，未同步",
+  "{count} changes wait for this device's account": "{count} 处修改等待确认账号",
+  "{count} commits crossed the edit rules": "{count} 个提交越过了编辑规则",
+  "{count} of your changes are not synced: you have no permission to change them there. See the sync status.": "你有 {count} 处修改没有权限，未同步。可在同步状态中查看。",
+  "Not synced: no permission": "没有权限，未同步",
+  "These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off.":
+    "这些修改保留在你的设备上，没有同步给团队。负责人给你权限或团队关闭规则后，会自动同步。",
+  "These changes wait until this device knows your account; then the edit rules decide.": "这台设备确认你的账号之前，这些修改先不同步；确认后按编辑规则处理。",
+  "account not known yet": "尚未确认账号",
+  "merging the team's change": "正在合并团队的修改",
+  "{owners} in charge": "由 {owners} 负责",
+  "{action} (held whole)": "{action}（整份保留）",
+  "New file": "新建",
+  "Deleted file": "删除",
+  "Moved": "移动",
+  "Restore the file": "恢复文件",
+  "Discard my change": "放弃我的修改",
+  "Discard your change?": "放弃你的修改？",
+  "The team's version of {path} comes back.": "{path} 会恢复成团队的版本。",
+  "{path} goes away.": "{path} 会被移除。",
+  "{from} goes back to where it was and {path} goes away.": "{from} 会回到原来的位置，{path} 会被移除。",
+  "Your version is saved in .git/orbit-sync/kept/ first. Clean up Orbit Sync's files on this device removes copies older than {days} days.": "你的版本会先保存到 .git/orbit-sync/kept/。「清理同步的本机文件」会删除超过 {days} 天的副本。",
+  "Discard {count} changes?": "放弃这 {count} 处修改？",
+  "Each file goes back to the team's version: moved files return to where they were and new files go away.": "每个文件都会恢复成团队的版本：移动过的文件回到原来的位置，新建的文件会被移除。",
+  "Discard all": "全部放弃",
+  "Discard all {count}": "全部放弃（{count} 处）",
+  "paired by file name": "按文件名配对",
+  "the team deleted or moved this note; your version stays here as a new file": "团队删除或移动了这篇笔记；你的版本作为新文件留在原处",
+  "{count} conflicts with the team's version, recorded when it syncs": "与团队版本有 {count} 处冲突，同步时一并记录",
+  "{path}: the team changed this file, so the pull brought it back; your deletion no longer applies.": "{path}：团队修改了这个文件，拉取时已恢复；你的删除不再生效。",
+  "{path}: the team deleted or moved this note; your version stays here as a new file, still held.": "{path}：团队删除或移动了这篇笔记；你的版本作为新文件留在原处，仍未同步。",
+  "{path}: a newer file took its place during a pull; your version was saved in {folder}.": "{path}：拉取期间原位置出现了更新的文件；你的版本已保存到 {folder}。",
+  "The edit rules could not be checked at the last sync ({error}); the changes held before stay held, and the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；之前未同步的修改继续保留，下次同步会再检查。",
+  "The edit rules could not be checked at the last sync ({error}); nothing is held for them until the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；下次同步重新检查之前，不会因编辑规则暂留任何修改。",
+  "{file} could not be read and was kept beside it; Orbit Sync started a new one.": "无法读取 {file}，已在旁边另存一份；Orbit 同步已重新开始记录。",
+  "The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.": "无法读取编辑规则（{file}，{error}）；此前读到的规则继续有效，下次同步会再次读取。",
+  "The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.": "无法读取编辑规则（{file}，{error}）；在能读取之前，不会因编辑规则暂留任何修改。",
+  "The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步沿用上次读到的规则。",
+  // Second review of the edit rules: merges that wait for a pause in typing.
+  "{count} notes wait to merge the team's change: pause typing for a moment": "{count} 篇笔记等待合并团队的修改：停止输入片刻即可",
+  "Waiting to merge": "等待合并",
+  "The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment.": "你输入时团队修改了这些笔记。你的内容保持原样；只要停止输入片刻，团队的修改就会合并进来，笔记随即同步。",
+  "Merge now": "立即合并",
+  "A note you are typing in was changed again by the team; it merges and syncs as soon as you pause typing.": "你正在输入的笔记又被团队修改了；停止输入片刻就会合并并同步。",
+  "This note does not wait for a merge.": "这篇笔记没有在等待合并。",
+  "The team changed a note you are typing in: it syncs as soon as the input method has finished.": "团队修改了你正在输入的笔记：输入法完成当前输入后即同步。",
+  "A change marked “held whole” also holds a part that could sync on its own (a vote, a review step, a link update): a change goes out whole or not at all.":
+    "标有「整份保留」的修改里也有可以单独同步的部分（投票、审阅步骤、链接更新），但一处修改要么整份同步，要么整份保留。",
+  "Commits that crossed the edit rules": "越过编辑规则的提交",
+  "These commits came from devices that do not check the edit rules (older builds, or Git by hand). Nothing was undone; decide yourself what to do.":
+    "这些提交来自不检查编辑规则的设备（旧版本，或手动用 Git 提交）。没有撤销任何内容，请自行决定如何处理。",
+  "This change is no longer held.": "这处修改已不再保留。",
+  "This change is not held.": "这处修改没有被保留。",
+  "Orbit Identity is needed to ask for edit access.": "申请编辑需要 Orbit Identity。",
+  "Sync is paused; resume it, then discard the change.": "同步已暂停；请先恢复同步，再放弃修改。",
+  "The file changed while it was being kept aside. Try again.": "另存时文件又被修改了，请再试一次。",
+  "The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步不会因编辑规则暂留任何修改。",
+  "The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.": "编辑规则（{path}）无效；修复之前，Orbit 同步不会因编辑规则暂留任何修改。",
 };
 
 },
@@ -1500,7 +2298,6 @@ module.exports = {
   "Orbit notifications": "Orbit 通知",
   "Notifications": "通知",
   "To-do": "待办",
-  "{count} unread": "{count} 条未读",
   // The status bar's to-do count and its tooltip.
   "To-do {count}": "待办 {count}",
   "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
@@ -1615,6 +2412,7 @@ module.exports = {
   "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
   "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
   "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
+  "Orbit Notify is unloading.": "Orbit Notify 正在停用。",
   "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
   "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
   "Identity changed before snoozing.": "推迟前身份已改变。",
@@ -1738,29 +2536,86 @@ module.exports = {
   "Loading team activity…": "正在读取团队动态…",
   "Team activity is unavailable.": "团队动态暂时无法读取。",
   "Team activity needs a vault that is a Git repository with commits.": "团队动态需要一个已有提交的 Git 仓库。",
-  "Since your last visit": "自上次访问",
+  "Since your last visit": "自上次查看",
   "7 days": "7 天",
   "By member": "按成员",
   "By folder": "按文件夹",
   "Include my own": "包括我自己的",
   "Mark all as seen": "全部标为已看",
-  "Since {time}": "自 {time} 起",
-  "Nothing new since your last visit.": "自上次访问以来没有新动态。",
+  "Nothing new since your last visit.": "自上次查看以来没有新动态。",
   "Nothing new in this range.": "这段时间没有新动态。",
   "And older changes: only the newest {count} commits were read.": "还有更早的改动：只读取了最新的 {count} 个提交。",
   "Releases": "版本发布",
   "Tasks and decisions": "任务与决策",
   "Written by an agent": "Agent 撰写",
-  "Created the page": "新建",
-  "Deleted the page": "删除",
-  "Edited {count} times": "修改 {count} 次",
-  "Completed the task": "完成了任务",
-  "Closed the decision": "结束了决策",
-  "Closed the decision: {outcome}": "结束了决策：{outcome}",
-  "Released an update": "发布了更新",
   "View changes": "查看改动",
   "Show team activity on start": "启动时显示团队动态",
-  "After the first sync of a session, the team activity board opens as a tab when others changed something since your last visit.": "每次启动后第一次同步完成时，如果自上次访问以来别人有改动，团队动态会在新标签页中打开。",
+  // Team activity, redesigned on the UI kit (0.1.0-dev.6): the toolbar, the filters and the row sentences. A sentence is
+  // the actor's name followed by one of these templates; {item} is the page, task or decision, which the row emphasizes.
+  "30 days": "30 天",
+  "By day": "按日期",
+  "Search titles…": "搜索标题…",
+  "Type": "类型",
+  "Search": "搜索",
+  "Fold all": "全部折叠",
+  "Unfold all": "全部展开",
+  "Default types": "默认类型",
+  "{names}, with yours": "{names}，含我自己的",
+  "Clear filters": "清除筛选",
+  "Nothing here matches these filters.": "没有符合筛选条件的动态。",
+  "Show the last 7 days": "查看 7 天内的动态",
+  "Show the last 30 days": "查看 30 天内的动态",
+  "After the first sync of a session, team activity opens as a tab when it has something to show you since your last visit (with the filters you chose there).": "每次启动后第一次同步完成时，如果自上次查看以来有要给你看的动态（按你在团队动态中设置的筛选），团队动态会在新标签页中打开。",
+  "Pages": "页面",
+  "New pages": "新建页面",
+  "Page edits": "修改页面",
+  "Moves and renames": "移动与重命名",
+  "Deleted pages": "删除页面",
+  "Attachments": "附件",
+  "New comments": "新评论",
+  "Replies": "回复",
+  "Resolved comments": "解决评论",
+  "New decisions": "新决策",
+  "Votes": "投票",
+  "New tasks": "新任务",
+  "Assignments": "分配任务",
+  "Completed tasks": "完成任务",
+  "Review requests": "请求审阅",
+  "Approvals": "审阅通过",
+  "Requests for changes": "要求修改",
+  "created {item}": "新建了{item}",
+  "edited {item}": "修改了{item}",
+  "moved {item}": "移动了{item}",
+  "renamed {item}": "重命名了{item}",
+  "deleted {item}": "删除了{item}",
+  "deleted {count} pages": "删除了 {count} 个页面",
+  "created {count} files in {item}": "在{item}新建了 {count} 个文件",
+  "edited {count} files in {item}": "在{item}修改了 {count} 个文件",
+  "added the attachment {item}": "添加了附件{item}",
+  "added {count} attachments to {item}": "在{item}添加了 {count} 个附件",
+  "commented on {item}": "评论了{item}",
+  "replied in {item}": "在{item}回复了评论",
+  "resolved a comment on {item}": "解决了{item}的评论",
+  "started the decision {item}": "发起了决策{item}",
+  "voted “{option}” on {item}": "投票「{option}」{item}",
+  "closed the decision {item}": "结束了决策{item}",
+  "created the task {item}": "新建了任务{item}",
+  "assigned {item} to {name}": "把{item}分配给 {name}",
+  "completed {item}": "完成了任务{item}",
+  "asked for a review of {item}": "请求审阅{item}",
+  "approved {item}": "通过了审阅{item}",
+  "requested changes to {item}": "要求修改{item}",
+  "released {item}": "发布了{item}",
+  // The second line of a row: what changed, from where it moved, who the task is for.
+  "{count} times": "{count} 次",
+  "Added “{text}”": "添加「{text}」",
+  "Removed “{text}”": "删除「{text}」",
+  "Was “{name}”": "原名「{name}」",
+  "From {path}": "原位置：{path}",
+  "Assignee: {name}": "负责人：{name}",
+  // Sending a page's mentions again writes into the page, so it follows the folder rules (0.1.0-dev.6).
+  "{owners} in charge of this page: only they can send its mentions again.": "此页面由 {owners} 负责，只有他们可以重新发送提及。",
+  "You may not edit this page, so you cannot send its mentions again.": "你没有这个页面的编辑权限，不能重新发送提及。",
 };
 
 },
@@ -3282,7 +4137,7 @@ module.exports = {
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
   "Save settings": "保存设置",
   "Unsaved changes.": "有未保存的更改。",
-  "The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志每 5 秒检查一次，窗口获得焦点时也会检查。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
+  "The journal refreshes when its store files change and when Git updates; a check every minute covers the rest and pauses while the window is hidden. Window focus rereads only the Git identity. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志在存储文件变化和 Git 更新时刷新，另外每分钟检查一次，窗口隐藏时暂停。窗口获得焦点时只重新读取 Git 身份。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
   "Open Identity and members to review the problem and refresh.": "打开“身份与成员”查看问题并刷新。",
   "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
   "No GitHub noreply identity yet.": "尚未识别 GitHub noreply 身份。",
@@ -3457,11 +4312,11 @@ module.exports = {
   "Every member": "所有成员",
   "Owners only": "仅负责人",
   "Duty": "职责",
-  "You may edit here.": "你可以在这里编辑。",
-  "You cannot edit here.": "你不能在这里编辑。",
-  "You could not edit here once the team enforces the rules; for now it is a notice.": "团队启用规则后你将不能在这里编辑；目前只是提示。",
-  "The team enforces these rules.": "团队已启用这些规则。",
-  "The rules are shown, not enforced.": "这些规则目前只显示，不强制执行。",
+  // The owners dialog's one notice: what holds for the member here, and whether the team enforces the rules.
+  "The team enforces these rules: you may edit here.": "团队已启用这些规则：你可以在这里编辑。",
+  "The team enforces these rules: you cannot edit here.": "团队已启用这些规则：你不能在这里编辑。",
+  "These rules are only shown for now; once the team enforces them, you may still edit here.": "这些规则目前只显示、不强制执行；团队启用后你仍可以在这里编辑。",
+  "These rules are only shown for now; once the team enforces them, you cannot edit here.": "这些规则目前只显示、不强制执行；团队启用后你将不能在这里编辑。",
   "This note's own policy": "本笔记自己的权限",
   "Owner: {owner} · Permission: {permission}": "所有者：{owner} · 权限：{permission}",
   "This is a collaboration guard, not confidentiality: every member's device holds the whole vault. Keep confidential material in the private folder.": "这是协作约束，不是保密：每位成员的设备上都有完整的库。需要保密的内容放在私有文件夹。",
@@ -3472,6 +4327,8 @@ module.exports = {
   "What the owners are responsible for here": "负责人在这里负责什么",
   "Remove rule": "移除规则",
   "Save rule": "保存规则",
+  // The dialog's history tab: its own key, because "History" reads 历史记录 in the dialogs catalog.
+  "Edit history": "历史",
   "Reading the history…": "正在读取历史…",
   "No changes here yet.": "这里还没有改动。",
   "{who} · {when} · permission change": "{who} · {when} · 权限变更",
@@ -3495,12 +4352,14 @@ module.exports = {
   "The team activity board lists what changed since your last visit.": "团队动态列出你上次查看之后的变化。",
   "Getting started": "新手指南",
   "Full guide": "完整指南",
+  // The guide's closing button has a key of its own: "Done" is the Board's task status (已完成) in the shared catalogs.
+  "Close the guide": "关闭指南",
   "New members": "新成员",
   "Full guide page": "完整指南页面",
   "The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link.": "新手指南中“完整指南”打开的库内笔记，例如 知识与指南/使用说明.md。留空则不显示链接。",
   "Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.": "谁负责哪些文件夹，来自 {path}。这是界面中的协作约束，不是保密：每位成员的设备上都有完整的库。",
   "Enforce the rules": "启用规则",
-  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, and Orbit Split View refuses to create, move, rename or delete there. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 也会拒绝在那里新建、移动、重命名或删除。已设置 {count} 条规则。",
+  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 会拒绝在那里新建、移动、重命名或删除，Orbit Sync 会把这类修改留在成员的设备上、不同步给团队，这类页面也不能发布到仓库。已设置 {count} 条规则。",
   "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
   "The index folder, which no build uses any more": "已没有版本使用的索引文件夹",
 };
@@ -3522,8 +4381,7 @@ module.exports = {
   "Resolve thread": "解决讨论",
   "Reopen thread": "重新打开讨论",
   "Orbit Board": "Orbit 看板",
-  // Board shell: View options ("显示"), row-2 controls and the overflow menu.
-  "View options": "显示",
+  // Board shell: the header's two rows, the Display and Filter popovers and the overflow menu.
   "Layout": "布局",
   "Board": "看板",
   "Filter": "筛选",
@@ -3531,15 +4389,12 @@ module.exports = {
   "Newest first": "最新在前",
   "Recently updated": "最近更新",
   "Latest activity": "最近动态",
-  "Show backlog and canceled": "显示待规划和已取消",
-  "Mentions as circles": "提及显示为头像",
   "More actions": "更多操作",
   "Export visible items to Canvas": "将可见条目导出为白板",
   "Scan scope…": "扫描范围…",
   "Apply shared view": "应用共享视图",
   "Save current view…": "保存当前视图…",
   "{field}: {value}": "{field}：{value}",
-  "Remove filter: {field}": "移除筛选：{field}",
   "Workspace": "工作空间",
   "Open Orbit Board": "打开 Orbit 看板",
   "Open board": "打开看板",
@@ -3547,28 +4402,22 @@ module.exports = {
   "Refresh board": "刷新看板",
   "Refresh shared tasks": "刷新共享任务",
   "Refresh watched folders": "刷新扫描范围",
-  "Switch list / board layout": "切换列表／看板布局",
   "Open task Bases": "打开任务 Bases",
   "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
   "Configure watched folders": "设置扫描范围",
   "Workspace lists": "看板标签页",
-  "Search workspace items": "搜索看板条目",
   "Search tasks…": "搜索任务…",
   "Search mentions…": "搜索提及…",
   "Search decisions…": "搜索决策…",
   "Search discussions…": "搜索讨论…",
   "Filter by member": "按成员筛选",
-  "Filters, grouping and saved views": "筛选、分组与已保存视图",
   "Group by": "分组",
   "Assignee": "负责人",
   "Sort": "排序",
-  "Manual rank": "手动排序",
   "Member": "成员",
   "Label": "标签",
   "Project": "项目",
   "Cycle": "周期",
-  "Shared view": "共享视图",
-  "Unsaved view": "未保存的视图",
   "Save view…": "保存视图…",
   "Reset filters": "重置筛选",
   "{done} / {count} complete": "已完成 {done} / {count}",
@@ -3580,10 +4429,6 @@ module.exports = {
   "All projects": "全部项目",
   "All cycles": "全部周期",
   "Unnamed view": "未命名视图",
-  "Saved view has conflicts; current filters kept.": "共享视图存在冲突，已保留当前筛选。",
-  "Shared": "与共享视图一致",
-  "Modified locally": "已在本机修改，尚未保存",
-  "Filters stay local until saved": "保存视图前，筛选只在本机生效",
   "Needs resolution": "待解决冲突",
   "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "这些任务的字段被同时修改而产生冲突，暂不计入看板统计和筛选。请先解决冲突，再移动或编辑。",
   "Other assignments": "其他负责人",
@@ -3610,7 +4455,6 @@ module.exports = {
   "Edit task": "编辑任务",
   "Move task": "移动任务",
   "Propose decision": "发起决策",
-  "Choose Manual rank to reorder": "选择“手动排序”后可调整顺序",
   "Unavailable selection": "不可用的选项",
   "Unavailable task": "不可用的任务",
   "Unavailable decision": "不可用的决策",
@@ -3762,7 +4606,38 @@ module.exports = {
   "Open task note": "打开任务笔记",
   "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
   "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
-  "Team view · changes this session are not saved": "团队视图 · 本次调整不保存",
+  // Board views (0.1.0-dev.6): layouts, grouping, sort direction, fields, density, filters and the team's default view.
+  "Display": "显示",
+  "Table": "表格",
+  "No grouping": "不分组",
+  "Created": "创建时间",
+  "Updated": "更新时间",
+  "Order": "顺序",
+  "Ascending": "升序",
+  "Descending": "降序",
+  "Fields": "字段",
+  "Density": "密度",
+  "Comfortable": "舒适",
+  "Compact": "紧凑",
+  "Show done": "显示已完成",
+  "Show canceled": "显示已取消",
+  "Due today": "今天到期",
+  "Due within 7 days": "7 天内到期",
+  "No due date": "无截止日期",
+  "No project": "无项目",
+  "Read-only": "只读",
+  "Save as team default": "设为团队默认",
+  "Saved as the team's default view.": "已设为团队默认视图。",
+  "Only a maintainer can change the team's default view.": "只有维护者可以修改团队默认视图。",
+  "These filters stay on this device and are not saved in the shared view: {fields}.": "这些筛选只保留在本机，不保存到共享视图：{fields}。",
+  "Blocked by {count}: {titles}": "有 {count} 项前置任务未完成：{titles}",
+  "{count} related tasks": "{count} 项关联任务",
+  // What "Related to me" (与我相关) includes on each tab: relevance.js and the panels' rules.
+  "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).": "与我相关：分给你的任务，以及你创建的、正等你处理的任务（待验收，或还没有负责人）。",
+  "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.": "与我相关：本身点名你的提及；打开“含 @all”后也包括提到所有人的提及。",
+  "Related to me: pages waiting for you to review them or to revise them.": "与我相关：等你审阅或等你修改的页面。",
+  "Related to me: your drafts, votes you may still answer, votes waiting for you, and closed votes you took part in.": "与我相关：你的草稿、你还能投票的进行中投票、等你处理的投票，以及你参与过的已结束投票。",
+  "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.": "与我相关：你评论过的讨论、其他成员在评论中提到你的讨论，以及你负责或被分配的条目的讨论。",
 };
 
 },
@@ -3905,6 +4780,11 @@ module.exports = {
   "Outcome: {label}": "结果：{label}",
   "Details": "详情",
   "Context": "背景",
+
+  // Orbit Projects: an issue's or a pull request's state, in GitHub's Chinese words. The shared "Open" (打开, a verb) and
+  // "Closed" (已结束, a vote) do not fit, so these context keys exist; in English the view shows the plain word.
+  "GitHub state: Open": "未关闭",
+  "GitHub state: Closed": "已关闭",
 };
 
 },
@@ -4364,7 +5244,8 @@ const { ItemView, TFile, TFolder, Vault } = require("obsidian");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const { sentinel, nextCount } = __orbitUse("orbit-collab-core/windowed-list.js");
 const { frameBatched, hiddenWindow } = __orbitUse("orbit-collab-core/schedule.js");
-const { node, button, iconButton, chip, stateChip, person, relativeTime, itemActions, renderDetail } = __orbitUse("orbit-projects/src/detail-view.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { node, button, iconButton, titleButton, chip, stateWord, stateChip, person, relativeTime, itemActions, renderDetail } = __orbitUse("orbit-projects/src/detail-view.js");
 const { parsePublished, prepare, textHash, PROPERTY } = __orbitUse("orbit-projects/src/publish.js");
 const { httpsUrl } = __orbitUse("orbit-projects/src/safe-html.js");
 const { isGitHubCom } = __orbitUse("orbit-projects/src/github.js");
@@ -4377,13 +5258,15 @@ const SCOPES = [["mine", "Related to me"], ["everyone", "Everyone"]];
 const valid = (list, value, fallback) => (list.some(([id]) => id === value) ? value : fallback);
 const lower = value => String(value || "").toLowerCase();
 
-function segmented(parent, entries, current, onPick) {
-  const group = node(parent, "div", "orbit-ui-segmented");
-  for (const [id, label] of entries) {
-    const control = button(group, t(label), () => onPick(id), "");
-    control.setAttribute("aria-pressed", String(id === current));
-  }
-  return group;
+// The kit's segmented control (ui-kit.js). `hook` names the group and each option for tests and the guide's screenshots
+// (data-tab, data-scope, data-state), independent of the visible text.
+// Open and Closed are GitHub's states here, which have words of their own (detail-view.js stateWord).
+function segmented(parent, entries, current, onPick, hook) {
+  const label = text => (hook === "state" && text !== "All" ? stateWord(text) : t(text));
+  const control = kit.segmented(parent, { options: entries.map(([id, text]) => ({ id, label: label(text) })), value: current, onChange: onPick });
+  control.el.dataset.group = hook;
+  for (const option of control.el.querySelectorAll(":scope > button")) option.dataset[hook] = option.dataset.id;
+  return control;
 }
 
 class ProjectsView extends ItemView {
@@ -4492,6 +5375,7 @@ class ProjectsView extends ItemView {
     const bar = node(header, "div", "orbit-ui-toolbar");
     if (projects.length) {
       const select = node(bar, "select", "dropdown orbit-projects-switcher");
+      select.dataset.field = "project";
       for (const item of projects) {
         const option = node(select, "option", "", `${item.name} · ${item.repo}${item.broken ? ` (${t("folder missing")})` : ""}`);
         option.value = item.id;
@@ -4531,8 +5415,8 @@ class ProjectsView extends ItemView {
       if (problem && !plugin.connection.state().connected) {
         const banner = node(body, "div", "orbit-ui-banner", problem.message); banner.dataset.tone = "error";
         const again = node(body, "div", "orbit-ui-toolbar");
-        button(again, t("Try again"), () => { void this.refresh(true); });
-        button(again, t("Connect GitHub…"), () => plugin.openConnect());
+        button(again, t("Try again"), () => { void this.refresh(true); }).dataset.action = "retry";
+        button(again, t("Connect GitHub…"), () => plugin.openConnect()).dataset.action = "connect";
       }
       this.controlsEl = node(body, "div", "orbit-projects-controls");
       this.statusEl = node(body, "div", "orbit-projects-status");
@@ -4547,22 +5431,28 @@ class ProjectsView extends ItemView {
     node(box, "p", "", t("Connect GitHub to see this project's issues and pull requests and to review with your own account."));
     const ways = node(box, "ul", "orbit-projects-ways");
     for (const text of ["Paste a token: kept in Obsidian's secret storage on this device.", "Use the GitHub CLI: the account that gh auth login signed in.", "Use the Git credential: the github.com login that syncs this vault."]) node(ways, "li", "", t(text));
-    button(box, t("Connect GitHub…"), () => this.plugin.openConnect(), "orbit-ui-btn mod-primary");
+    button(box, t("Connect GitHub…"), () => this.plugin.openConnect(), { variant: "primary", size: "" }).dataset.action = "connect";
   }
+  // Tabs, then scope, state and the text filter: the kit's segmented controls and search field. A choice redraws these
+  // rows, so a control that had the keyboard focus gets it back.
   renderControls() {
     const { tab, state, scope } = this.view, key = JSON.stringify([tab, state, scope, t("Pull requests")]);
     if (key === this.keys.controls) return;
     this.keys.controls = key;
-    const controls = this.controlsEl; controls.replaceChildren();
-    segmented(node(controls, "div", "orbit-ui-toolbar"), TABS, tab, id => this.pick({ tab: id }));
-    if (tab === "published") return;
-    const bar = node(controls, "div", "orbit-ui-toolbar");
-    segmented(bar, SCOPES, scope, id => this.pick({ scope: id }));
-    segmented(bar, STATES, state, id => this.pick({ state: id }));
-    const filter = node(bar, "input", "orbit-projects-filter");
-    filter.type = "search"; filter.placeholder = t("Filter"); filter.value = this.view.filter;
-    const apply = frameBatched(() => { this.view.filter = filter.value; this.renderList(this.current()); }, () => this.containerEl.ownerDocument.defaultView);
-    filter.addEventListener("input", () => apply());
+    const controls = this.controlsEl, active = controls.ownerDocument.activeElement;
+    const focused = controls.contains(active) ? active.closest?.("[data-group]")?.dataset.group || "" : "";
+    controls.replaceChildren();
+    segmented(node(controls, "div", "orbit-ui-toolbar"), TABS, tab, id => this.pick({ tab: id }), "tab");
+    if (tab !== "published") {
+      const bar = node(controls, "div", "orbit-ui-toolbar");
+      segmented(bar, SCOPES, scope, id => this.pick({ scope: id }), "scope");
+      segmented(bar, STATES, state, id => this.pick({ state: id }), "state");
+      const apply = frameBatched(() => this.renderList(this.current()), () => this.containerEl.ownerDocument.defaultView);
+      const filter = kit.search(bar, { placeholder: t("Filter"), value: this.view.filter, onInput: text => { this.view.filter = text; apply(); } });
+      filter.el.classList.remove("mod-expand"); filter.el.classList.add("orbit-projects-filter");
+      filter.el.dataset.group = "filter"; filter.input.dataset.field = "filter";
+    }
+    if (focused) controls.querySelector(`[data-group="${focused}"] :is([aria-checked="true"], input)`)?.focus();
   }
   // The rows of the shown list after scope and filter.
   rows(project) {
@@ -4610,7 +5500,7 @@ class ProjectsView extends ItemView {
     row.dataset.number = String(item.number);
     stateChip(row, item).classList.add("orbit-ui-list-chip");
     const main = node(row, "div", "orbit-projects-row-main");
-    const title = button(main, `${item.title} #${item.number}`, () => this.show({ project: project.id, number: item.number }), "orbit-ui-list-title");
+    const title = titleButton(main, `${item.title} #${item.number}`, () => this.show({ project: project.id, number: item.number }));
     title.title = item.title;
     const meta = node(main, "div", "orbit-ui-list-meta orbit-ui-meta");
     node(meta, "span", "", `@${item.user?.login || "?"}`);
@@ -4634,7 +5524,7 @@ class ProjectsView extends ItemView {
     const row = node(this.listEl, "div", "orbit-ui-list-row orbit-projects-row");
     chip(row, changed ? t("Changed since publishing") : t("In step"), changed ? "orange" : "green").classList.add("orbit-ui-list-chip");
     const main = node(row, "div", "orbit-projects-row-main");
-    button(main, file.basename, () => { void this.app.workspace.getLeaf(false).openFile(file); }, "orbit-ui-list-title");
+    titleButton(main, file.basename, () => { void this.app.workspace.getLeaf(false).openFile(file); });
     const meta = node(main, "div", "orbit-ui-list-meta orbit-ui-meta");
     node(meta, "span", "", `${info.repo}:${info.path}`);
     node(meta, "span", "", `#${info.pr}`);
@@ -4765,13 +5655,39 @@ function summary(item, repo) {
   return { repo, number: item.number, kind: pull ? "pull" : "issue", title: String(item.title || ""), state: merged ? "merged" : item.state === "closed" ? "closed" : "open",
     draft: Boolean(item.draft), updated: String(item.updated_at || "") };
 }
-// A web address of an issue or a pull request → { repo, number, kind }, or null. github.com only (www. allowed).
-function parseItemUrl(url) {
+// A github.com address that a card shows (www. allowed, no port), as Orbit Cards reads it: { kind: "repo", repo },
+// { kind: "commit", repo, sha } (7 to 40 hex digits, lower case) or { kind: "issue" | "pull", repo, number }, where a
+// pull request's sub-page (/pull/12/files) is the pull request; null for any other page. GitHub's own html_url of an
+// answer reads the same way.
+function parseCardUrl(url) {
   let parsed;
   try { parsed = new URL(String(url || "")); } catch { return null; }
-  if (parsed.protocol !== "https:" || !["github.com", "www.github.com"].includes(parsed.hostname)) return null;
-  const match = /^\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(issues|pull)\/(\d{1,9})\/?$/.exec(parsed.pathname);
-  return match ? { repo: `${match[1]}/${match[2]}`, number: Number(match[4]), kind: match[3] === "pull" ? "pull" : "issue" } : null;
+  if (!["https:", "http:"].includes(parsed.protocol) || parsed.port || !["github.com", "www.github.com"].includes(parsed.hostname)) return null;
+  const [owner = "", name = "", kind, ref = "", ...rest] = parsed.pathname.split("/").filter(Boolean), base = name.replace(/\.git$/i, "");
+  if (!/^[A-Za-z0-9-]{1,39}$/.test(owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(base) || /^\.{1,2}$/.test(base)) return null;
+  const repo = `${owner}/${base}`;
+  if (!kind) return { kind: "repo", repo };
+  if (kind === "commit" && /^[0-9a-f]{7,40}$/i.test(ref) && !rest.length) return { kind: "commit", repo, sha: ref.toLowerCase() };
+  if ((kind === "issues" || kind === "pull") && /^\d{1,9}$/.test(ref) && (kind === "pull" || !rest.length)) return { kind: kind === "pull" ? "pull" : "issue", repo, number: Number(ref) };
+  return null;
+}
+// One key per card in the device cache's index: "owner/name" in lower case, then "#<number>" or "@<sha>".
+const cardKey = card => `${card.repo.toLowerCase()}${card.kind === "repo" ? "" : card.kind === "commit" ? `@${card.sha}` : `#${card.number}`}`;
+// What a card shows of an answer, read as the address `at` (by default the answer's own html_url): summary()'s facts for
+// an issue or a pull request; { repo, kind: "repo", title, text, stars, language } for a repository and { repo, kind:
+// "commit", sha, title, author, updated } for a commit (the first line of the message, the author's login or name and
+// date), which are the fields Orbit Cards draws for them. null for any other answer.
+function cardSummary(body, at = parseCardUrl(body?.html_url)) {
+  if (!at || !body || typeof body !== "object" || Array.isArray(body)) return null;
+  if (at.kind === "repo") {
+    return typeof body.full_name === "string" ? { repo: body.full_name, kind: "repo", title: body.full_name, text: String(body.description || ""),
+      stars: Number(body.stargazers_count) || 0, language: String(body.language || "") } : null;
+  }
+  if (at.kind === "commit") {
+    return /^[0-9a-f]{40}$/.test(String(body.sha)) ? { repo: at.repo, kind: "commit", sha: body.sha, title: String(body.commit?.message || "").split("\n")[0],
+      author: String(body.author?.login || body.commit?.author?.name || ""), updated: String(body.commit?.author?.date || "") } : null;
+  }
+  return summary(body, at.repo);
 }
 // The latest review state per reviewer → "changes requested", "approved" or null. Comments and dismissed reviews do not count.
 function reviewState(reviews) {
@@ -4802,11 +5718,13 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
   const own = url => { try { const parsed = new URL(url); return parsed.origin === origin && (!prefix || parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`)); } catch { return false; } };
   const headersFor = (accept, etag) => ({ Accept: accept, "X-GitHub-Api-Version": API_VERSION, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(etag ? { "If-None-Match": etag } : {}) });
 
-  // One request to an URL on the base's origin. GET answers come from or go to the cache unless `fresh`.
-  async function send(method, url, { accept = JSON_TYPE, body, fresh = false } = {}) {
+  // One request to an URL on the base's origin. GET answers come from or go to the cache unless `fresh`. `pick` reduces
+  // an answer to the part that is used before it is kept (the ETag still stands for the whole answer, so a 304 keeps
+  // that part valid), under a key of its own.
+  async function send(method, url, { accept = JSON_TYPE, body, fresh = false, pick = null } = {}) {
     if (!own(url)) throw new GitHubError("invalid");
     if (method !== "GET" && !token) throw new GitHubError("auth", 401);
-    const key = `${accept === FULL_TYPE ? "full " : ""}${url}`, cached = method === "GET" && !fresh && cache ? cache.get(key) : null;
+    const key = `${accept === FULL_TYPE ? "full " : ""}${pick ? "part " : ""}${url}`, cached = method === "GET" && !fresh && cache ? cache.get(key) : null;
     let answer;
     try {
       answer = await request({ url, method, headers: { ...headersFor(accept, cached?.etag), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -4820,6 +5738,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     if (status >= 200 && status < 300) {
       let parsed = null;
       try { parsed = answer.text ? JSON.parse(answer.text) : null; } catch { throw new GitHubError("failed", status); }
+      if (pick && parsed && typeof parsed === "object") parsed = pick(parsed);
       if (method === "GET" && cache && headers.etag && !fresh) cache.set(key, { etag: headers.etag, body: parsed, at: Date.now() });
       return { body: parsed, headers };
     }
@@ -4868,6 +5787,12 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     reviews: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/reviews`, {}, { accept: FULL_TYPE }),
     files: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/files`),
     checks: (repo, sha) => { if (!/^[0-9a-f]{40}$/.test(String(sha))) throw new GitHubError("invalid"); return get(`${repoPath(repo)}/commits/${sha}/check-runs`); },
+    // A commit (a full or short SHA) without its changed files: a card needs the message, the author and the date, and
+    // a large diff would crowd the cache.
+    commit: async (repo, sha) => {
+      if (!/^[0-9a-f]{7,40}$/.test(String(sha))) throw new GitHubError("invalid");
+      return get(`${repoPath(repo)}/commits/${sha}`, {}, { pick: ({ files, ...commit }) => commit });
+    },
     addComment: async (repo, n, body) => (await send("POST", url(`${repoPath(repo)}/issues/${number(n)}/comments`), { accept: FULL_TYPE, body: { body: String(body) } })).body,
     review: async (repo, n, { event, body = "" }) => {
       if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) throw new GitHubError("invalid");
@@ -4894,7 +5819,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
 }
 
 module.exports = { DEFAULT_BASE, JSON_TYPE, FULL_TYPE, MAX_PAGES, CACHE_ENTRIES, CACHE_BYTES, GitHubError, normalizeBase, isGitHubCom, splitRepo,
-  createCache, createClient, summary, parseItemUrl, reviewState, checksState };
+  createCache, createClient, summary, parseCardUrl, cardKey, cardSummary, reviewState, checksState };
 
 },
 "orbit-projects/src/safe-html.js": (module, exports) => {
@@ -5005,8 +5930,9 @@ module.exports = { KEEP, DROP, httpsUrl, safeFragment, plainFragment, renderBody
 // (collapsed, at most 400 diff lines each), and the composer: Comment, and for an open pull request by someone else
 // Approve and Request changes. Each post asks once, "Post to GitHub as @login?". There is no merge button.
 // The small DOM helpers at the top are shared with the list (workspace-view.js).
-const { Notice, setIcon } = require("obsidian");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { Notice } = require("obsidian");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { renderBody } = __orbitUse("orbit-projects/src/safe-html.js");
 
 const MAX_DIFF_LINES = 400;
@@ -5018,25 +5944,35 @@ function node(parent, tag, className = "", text) {
   parent.appendChild(el);
   return el;
 }
-function button(parent, label, onClick, className = "orbit-ui-btn mod-small") {
-  const el = node(parent, "button", className, label); el.type = "button";
-  el.addEventListener("click", event => { event.stopPropagation(); onClick(event); });
+const stop = onClick => event => { event.stopPropagation(); onClick(event); };
+// A kit button (ui-kit.js): small and secondary unless `variant` and `size` say otherwise, with an optional leading
+// `icon`; `className` adds hooks or mod-flush. A click does not reach the row behind it.
+function button(parent, label, onClick, { variant = "", size = "small", className = "", icon } = {}) {
+  const el = kit.button(parent, { label, icon, variant, size: size || undefined, onClick: stop(onClick) });
+  if (className) el.classList.add(...className.split(/\s+/).filter(Boolean));
   return el;
 }
+// A kit icon button, named by aria-label (Obsidian shows it as the tooltip).
 function iconButton(parent, icon, label, onClick) {
-  const el = button(parent, "", onClick, "orbit-ui-icon-btn mod-small");
-  el.setAttribute("aria-label", label); el.title = label;
-  try { setIcon(el, icon); } catch { el.textContent = label; }
+  return kit.iconButton(parent, { icon, label, size: "small", onClick: stop(onClick) });
+}
+// A list row's title: the kit list's title button (orbit-ui-list-title), which opens the row's item.
+function titleButton(parent, label, onClick) {
+  const el = node(parent, "button", "orbit-ui-list-title", label); el.type = "button";
+  el.addEventListener("click", stop(onClick));
   return el;
 }
 function chip(parent, text, tone = "gray") { const el = node(parent, "span", "orbit-ui-chip", text); el.dataset.tone = tone; return el; }
+// GitHub's states in the words of GitHub's Chinese interface (未关闭, 已关闭). The suite's shared "Open" and "Closed" mean
+// "open it" and "a vote that ended", so the states have keys of their own; in English they read as the plain word.
+function stateWord(word) { const key = `GitHub state: ${word}`, text = t(key); return text === key ? word : text; }
 // The state chip of an issue or pull request (GitHub's colours: open green, merged purple, closed red, draft gray).
 function stateChip(parent, item) {
   const merged = Boolean(item.merged_at || item.merged || item.pull_request?.merged_at);
   if (merged) return chip(parent, t("Merged"), "purple");
-  if (item.state === "closed") return chip(parent, t("Closed"), "red");
+  if (item.state === "closed") return chip(parent, stateWord("Closed"), "red");
   if (item.draft) return chip(parent, t("Draft"), "gray");
-  return chip(parent, t("Open"), "green");
+  return chip(parent, stateWord("Open"), "green");
 }
 // A GitHub login as the suite draws members (logins are the members' ids), or plain text without Identity.
 function person(plugin, parent, login) {
@@ -5044,12 +5980,20 @@ function person(plugin, parent, login) {
   try { const api = plugin.identity(); if (id && typeof api?.renderPerson === "function") return api.renderPerson(parent, id); } catch { /* Plain text below. */ }
   return node(parent, "span", "orbit-projects-login", `@${login}`);
 }
+// A time as the whole suite writes it (the kit's relativeTime): 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日; in English
+// Just now, 5m ago, 2h ago, Yesterday 14:20, Nov 9. (Intl's own words wrote 5分钟前, without the space.)
 function relativeTime(at, now = Date.now()) {
   const time = Date.parse(at || "");
-  if (!Number.isFinite(time)) return "";
-  const seconds = Math.round((time - now) / 1000), size = Math.abs(seconds);
-  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]].find(([, value]) => size >= value) || ["second", 1];
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); } catch { return new Date(time).toLocaleString(); }
+  return Number.isFinite(time) ? kit.relativeTime(time, now) : "";
+}
+// A disclosure in the kit's look (details.orbit-ui-section: its chevron, the title, an optional muted note), not the
+// browser's plain ▶ and text.
+function disclosure(parent, className, title, note = "") {
+  const box = node(parent, "details", `orbit-ui-section ${className}`);
+  const head = node(box, "summary", "orbit-ui-section-header");
+  node(head, "span", "orbit-ui-section-title", title);
+  if (note) node(head, "span", "orbit-ui-meta", note);
+  return box;
 }
 // Row and header actions: Create a task, Copy link.
 function itemActions(parent, plugin, project, item) {
@@ -5064,7 +6008,7 @@ async function renderDetail(view, parent, project, number) {
   const plugin = view.plugin, token = (view.detailToken = {});
   parent.replaceChildren();
   const back = node(parent, "div", "orbit-projects-back");
-  button(back, t("Back to the list"), () => view.closeDetail(), "orbit-ui-btn mod-quiet mod-small mod-flush");
+  button(back, t("Back to the list"), () => view.closeDetail(), { variant: "quiet", icon: "arrow-left", className: "mod-flush" }).dataset.action = "back";
   const body = node(parent, "div", "orbit-projects-detail");
   node(body, "div", "orbit-ui-empty", t("Loading…"));
   let data;
@@ -5109,7 +6053,7 @@ async function renderDetail(view, parent, project, number) {
   }
   if (pull) {
     if (checks.length) {
-      const section = node(body, "details", "orbit-projects-section"); node(section, "summary", "", t("Checks ({count})", { count: checks.length }));
+      const section = disclosure(body, "orbit-projects-section", t("Checks ({count})", { count: checks.length }));
       for (const run of checks) {
         const row = node(section, "div", "orbit-ui-meta");
         const done = run.status === "completed", good = ["success", "neutral", "skipped"].includes(run.conclusion);
@@ -5118,10 +6062,9 @@ async function renderDetail(view, parent, project, number) {
       }
     }
     if (files.length) {
-      const section = node(body, "details", "orbit-projects-section"); node(section, "summary", "", t("Files ({count})", { count: files.length }));
+      const section = disclosure(body, "orbit-projects-section", t("Files ({count})", { count: files.length }));
       for (const file of files) {
-        const entry = node(section, "details", "orbit-projects-file");
-        node(entry, "summary", "", `${file.filename} +${file.additions || 0} −${file.deletions || 0}`);
+        const entry = disclosure(section, "orbit-projects-file", file.filename, `+${file.additions || 0} −${file.deletions || 0}`);
         const lines = String(file.patch || "").split("\n");
         node(entry, "pre", "orbit-projects-diff", lines.slice(0, MAX_DIFF_LINES).join("\n"));
         if (lines.length > MAX_DIFF_LINES) node(entry, "p", "orbit-ui-meta", t("{count} more lines on GitHub.", { count: lines.length - MAX_DIFF_LINES }));
@@ -5132,7 +6075,7 @@ async function renderDetail(view, parent, project, number) {
   // Composer.
   const composer = node(body, "div", "orbit-projects-composer");
   const input = node(composer, "textarea", "orbit-projects-input");
-  input.placeholder = t("Write on GitHub…"); input.rows = 4;
+  input.placeholder = t("Write on GitHub…"); input.rows = 4; input.dataset.field = "body";
   const bar = node(composer, "div", "orbit-ui-toolbar");
   const post = action => async () => {
     for (const control of bar.querySelectorAll("button")) control.disabled = true;
@@ -5140,14 +6083,14 @@ async function renderDetail(view, parent, project, number) {
     catch (error) { new Notice(error?.message || String(error)); }
     for (const control of bar.querySelectorAll("button")) control.disabled = false;
   };
-  button(bar, t("Comment"), post("comment"), "orbit-ui-btn mod-small mod-primary");
+  button(bar, t("Comment"), post("comment"), { variant: "primary" }).dataset.action = "comment";
   if (pull && pull.state === "open" && pull.user?.login?.toLowerCase() !== String(viewer || "").toLowerCase()) {
-    button(bar, t("Approve"), post("approve"));
-    button(bar, t("Request changes"), post("changes"));
+    button(bar, t("Approve"), post("approve")).dataset.action = "approve";
+    button(bar, t("Request changes"), post("changes")).dataset.action = "changes";
   }
 }
 
-module.exports = { MAX_DIFF_LINES, node, button, iconButton, chip, stateChip, person, relativeTime, itemActions, renderDetail };
+module.exports = { MAX_DIFF_LINES, node, button, iconButton, titleButton, chip, stateWord, stateChip, person, relativeTime, itemActions, renderDetail };
 
 },
 "orbit-collab-core/schedule.js": (module, exports) => {
@@ -5243,7 +6186,6 @@ module.exports = { PAGE, MARGIN, nextCount, sentinel };
 "use strict";
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const { DEFAULT_BASE, normalizeBase } = __orbitUse("orbit-projects/src/github.js");
-const { DEFAULT_DOCS } = __orbitUse("orbit-projects/src/bindings.js");
 // data.json: { apiBase, source, openIn, lastProject }. apiBase is the only team setting (TeamHub's sync.json keeps
 // source, openIn and lastProject local); `source` is how this device connects ("token", "gh", "git" or "" before the
 // first connection), never the token itself.
@@ -5269,6 +6211,9 @@ const SOURCE_LABELS = { token: "a pasted token", gh: "the GitHub CLI", git: "the
 function addSettingsTab(plugin) {
   const { PluginSettingTab, Setting, Notice } = require("obsidian");
   if (typeof PluginSettingTab !== "function" || typeof Setting !== "function" || typeof plugin.addSettingTab !== "function") return null;
+  // The tab's buttons are the UI kit's (ui-kit.js), placed in each setting's control area.
+  const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+  const action = (setting, options) => kit.button(setting.controlEl, options);
   class ProjectsSettingsTab extends PluginSettingTab {
     display() {
       const el = this.containerEl, settings = plugin.settings;
@@ -5280,13 +6225,13 @@ function addSettingsTab(plugin) {
       if (state.connected) connection.setDesc(t("Connected as @{login} through {source}.", { login: state.login, source: t(SOURCE_LABELS[state.source]) }));
       else if (settings.source) connection.setDesc(problem?.message || t("Connects through {source} when the projects view opens.", { source: t(SOURCE_LABELS[settings.source]) }));
       else connection.setDesc(t("Not connected. Nothing is read from GitHub until you connect."));
-      connection.addButton(button => button.setButtonText(t("Connect GitHub…")).setCta().onClick(() => plugin.openConnect()));
-      if (settings.source) connection.addButton(button => button.setButtonText(t("Disconnect")).onClick(async () => { await plugin.disconnect(); this.display(); }));
+      if (settings.source) action(connection, { label: t("Disconnect"), onClick: async () => { await plugin.disconnect(); this.display(); } });
+      action(connection, { label: t("Connect GitHub…"), variant: "primary", onClick: () => plugin.openConnect() });
       // The team's API address: the maintainers' value applies to every member.
       new Setting(el).setName(t("GitHub API address"))
         .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token.", { base: DEFAULT_BASE }))
         .addText(text => {
-          text.setValue(settings.apiBase).setDisabled(locked);
+          text.setValue(settings.apiBase).setDisabled(locked); text.inputEl.dataset.field = "apiBase";
           text.inputEl.addEventListener("change", () => {
             const base = normalizeBase(text.getValue());
             if (base) void plugin.updateSettings({ apiBase: base }); else { text.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); }
@@ -5295,8 +6240,8 @@ function addSettingsTab(plugin) {
       if (locked) el.createEl("p", { cls: "setting-item-description", text: t("Team settings · managed by {maintainers}", { maintainers: (team.maintainers || []).map(login => `@${login}`).join(", ") || "—" }) });
       new Setting(el).setName(t("Open the projects view in"))
         .addDropdown(dropdown => dropdown.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(settings.openIn).onChange(value => { void plugin.updateSettings({ openIn: value }); }));
-      new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again."))
-        .addButton(button => button.setButtonText(t("Clear")).onClick(async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); }));
+      action(new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")),
+        { label: t("Clear"), onClick: async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); } });
       this.projectsSection(el);
     }
     // The bindings: everyone sees them; maintainers add and remove them.
@@ -5306,19 +6251,20 @@ function addSettingsTab(plugin) {
       if (plugin.bindingsProblem) el.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "error" }, text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
       if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
       for (const project of projects) {
-        const row = new Setting(el).setName(project.name).setDesc(`${project.folder} → ${project.repo}${project.docs !== DEFAULT_DOCS ? ` · ${project.docs}` : ""}${project.broken ? ` · ${t("The folder does not exist.")}` : ""}`);
+        const row = new Setting(el).setName(project.name).setDesc(`${project.folder} → ${project.repo}${project.docs ? ` · ${project.docs}` : ""}${project.broken ? ` · ${t("The folder does not exist.")}` : ""}`);
         if (project.broken) row.settingEl.classList.add("is-broken");
-        if (maintainer) row.addExtraButton(button => button.setIcon("trash-2").setTooltip(t("Remove")).onClick(() => this.save(projects.filter(item => item.id !== project.id))));
+        if (maintainer) action(row, { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove"), onClick: () => this.save(projects.filter(item => item.id !== project.id)) });
       }
       if (!maintainer) { el.createEl("p", { cls: "setting-item-description", text: t("Only maintainers bind project folders.") }); return; }
       const draft = { id: "", name: "", folder: "", repo: "", docs: "" };
       const add = new Setting(el).setName(t("Bind a folder")).setDesc(t("Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages."));
-      for (const [key, placeholder] of [["id", "orbit"], ["name", t("Name")], ["folder", t("Vault folder")], ["repo", "owner/name"], ["docs", DEFAULT_DOCS]]) add.addText(text => text.setPlaceholder(placeholder).onChange(value => { draft[key] = value.trim(); }));
-      add.addButton(button => button.setButtonText(t("Add")).onClick(() => this.save([...projects, { ...draft, docs: draft.docs || undefined }])));
+      // An empty folder for published pages means docs/human/<language>/ by each page's language.
+      for (const [key, placeholder] of [["id", "orbit"], ["name", t("Name")], ["folder", t("Vault folder")], ["repo", "owner/name"], ["docs", t("docs/human/<language>")]]) add.addText(text => { text.inputEl.dataset.field = key; text.setPlaceholder(placeholder).onChange(value => { draft[key] = value.trim(); }); });
+      action(add, { label: t("Add"), onClick: () => this.save([...projects, { ...draft, docs: draft.docs || undefined }]) });
     }
     async save(list) {
       const projects = {};
-      for (const { id, name, folder, repo, docs } of list) projects[id] = { name, folder, repo, ...(docs && docs !== DEFAULT_DOCS ? { docs } : {}) };
+      for (const { id, name, folder, repo, docs } of list) projects[id] = { name, folder, repo, ...(docs ? { docs } : {}) };
       try { await plugin.setProjects(projects); this.display(); }
       catch (error) { new Notice(error?.message || String(error)); }
     }
@@ -5329,204 +6275,6 @@ function addSettingsTab(plugin) {
 }
 
 module.exports = { DEFAULT_SETTINGS, settingsFrom, teamSettings, addSettingsTab };
-
-},
-"orbit-projects/src/bindings.js": (module, exports) => {
-"use strict";
-// The team's project bindings: <Tools>/obsidian/projects.json (Orbit Projects 0.0.1, schema 1). A project id names a vault
-// folder and the GitHub repository it tracks:
-//
-//   { "schema": 1, "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit", "docs": "docs/human" } } }
-//
-// The projects are an object keyed by id, so two maintainers' edits merge key by key. Only maintainers write the file
-// (through the plugin, in the canonical text of serialize()), and Orbit Sync protects <Tools>/ on members' devices. A
-// file that breaks any rule binds nothing: parse() reports one problem and an empty set, never a partial one.
-// Pure: no Obsidian imports, so the agent bridge and Node checks use the same rules.
-const { agentFolderOf } = __orbitUse("orbit-collab-core/vault-paths.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-
-const SCHEMA = 1;
-const FILE = "projects.json";
-const MAX_PROJECTS = 50;
-const MAX_BYTES = 16 * 1024;
-const DEFAULT_DOCS = "docs";
-const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-// GitHub's own limits: an owner is 1–39 letters, digits and single hyphens; a repository name is letters, digits, ".", "-" and "_".
-const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
-
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const byteLength = text => new TextEncoder().encode(text).length;
-
-// A vault folder a project may bind: relative, no trailing slash, no empty, dot or hidden segment, and never inside
-// Archive/ or the collaboration store (whatever spelling the vault uses for them).
-function safeFolder(folder) {
-  if (typeof folder !== "string" || !folder || folder.length > 512 || folder !== folder.trim() || UNSAFE.test(folder)) return false;
-  const parts = folder.split("/");
-  if (parts.some(part => !part || part !== part.trim() || part.startsWith("."))) return false;
-  return !["archive", "store"].includes(agentFolderOf(folder));
-}
-// A repository folder for published pages ("docs", "docs/human"): relative segments without dots at their start.
-function safeDocs(docs) {
-  if (typeof docs !== "string" || !docs || docs.length > 200 || UNSAFE.test(docs)) return false;
-  return docs.split("/").every(part => part && part === part.trim() && !part.startsWith("."));
-}
-// One project, or an Error naming what is wrong with it. Unknown fields are dropped.
-function projectFrom(id, value) {
-  if (!ID.test(id)) return new Error(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
-  if (!plain(value)) return new Error(t("Project {id} must be an object.", { id }));
-  const name = typeof value.name === "string" ? value.name.trim() : "";
-  if (!name || name.length > 60) return new Error(t("Project {id} needs a name of 1 to 60 characters.", { id }));
-  if (!safeFolder(value.folder)) return new Error(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
-  if (typeof value.repo !== "string" || !REPO.test(value.repo) || /\/\.{1,2}$/.test(value.repo)) return new Error(t("Project {id} needs a repository as owner/name.", { id }));
-  if (value.docs !== undefined && !safeDocs(value.docs)) return new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
-  return { name, folder: value.folder, repo: value.repo, ...(value.docs !== undefined ? { docs: value.docs } : {}) };
-}
-// The projects of a file value ({ schema, projects }), checked in full. Throws the first problem.
-function validate(value) {
-  if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) throw new Error(t("The projects file needs schema 1 and a projects object."));
-  const ids = Object.keys(value.projects);
-  if (ids.length > MAX_PROJECTS) throw new Error(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
-  const projects = {};
-  for (const id of ids.sort()) {
-    const project = projectFrom(id, value.projects[id]);
-    if (project instanceof Error) throw project;
-    projects[id] = project;
-  }
-  const folders = Object.values(projects).map(project => project.folder);
-  if (new Set(folders).size !== folders.length) throw new Error(t("Two projects bind the same folder."));
-  if (byteLength(serialize({ projects }, false)) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-  return { schema: SCHEMA, projects };
-}
-// The file's canonical text: two-space JSON with sorted project ids and a final newline. `check` validates first.
-function serialize(value, check = true) {
-  const projects = check ? validate({ schema: SCHEMA, projects: value?.projects }).projects : value.projects;
-  const sorted = {};
-  for (const id of Object.keys(projects).sort()) sorted[id] = projects[id];
-  return JSON.stringify({ schema: SCHEMA, projects: sorted }, null, 2) + "\n";
-}
-// { projects, problem }: the bindings of a file's text. A missing file (null) binds nothing without a problem.
-function parse(text) {
-  if (text === null || text === undefined) return { projects: {}, problem: null };
-  try {
-    if (typeof text !== "string" || byteLength(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-    return { projects: validate(JSON.parse(text)).projects, problem: null };
-  } catch (error) {
-    return { projects: {}, problem: error instanceof SyntaxError ? t("The projects file is not valid JSON.") : error.message };
-  }
-}
-// The project whose folder is the longest whole-segment prefix of `path`: { id, name, folder, repo, docs } or null.
-function projectOf(projects, path) {
-  if (typeof path !== "string" || !plain(projects)) return null;
-  let best = null;
-  for (const [id, project] of Object.entries(projects)) {
-    if (path !== project.folder && !path.startsWith(`${project.folder}/`)) continue;
-    if (!best || project.folder.length > best.folder.length) best = { id, ...project };
-  }
-  return best ? { ...best, docs: best.docs || DEFAULT_DOCS } : null;
-}
-// The projects after a vault folder moved from `from` to `to`, or null when no binding names that folder or one inside it.
-function renameFolder(projects, from, to) {
-  if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) return null;
-  let changed = false;
-  const next = {};
-  for (const [id, project] of Object.entries(projects || {})) {
-    const inside = project.folder === from || project.folder.startsWith(`${from}/`);
-    next[id] = inside ? { ...project, folder: to + project.folder.slice(from.length) } : project;
-    changed ||= inside;
-  }
-  return changed ? next : null;
-}
-
-module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, DEFAULT_DOCS, safeFolder, validate, serialize, parse, projectOf, renameFolder };
-
-},
-"orbit-collab-core/vault-paths.js": (module, exports) => {
-"use strict";
-// The agent folders of a team vault and the names they had before (Orbit Collab 0.1.0, TeamHub's restructure of
-// 2026-11-09). TeamHub capitalizes its agent folders like Archive: memory/ became Memory/, guides/ and materials/ became
-// Guides/, tools/ became Tools/, and so on. Members update at different times, and on macOS and Windows a renamed folder
-// can keep its old spelling on a device whose copy still holds an untracked file in it (Git writes the new files into the
-// folder that is already there). So code never assumes one spelling: it asks the vault which folder exists and compares the
-// first segment of a path without regard to case.
-//
-// Pure helpers with no Obsidian imports: plugins pass the names of the vault root's children (`rootNames(app)`), Node tools
-// (Orbit Sync's engine, the agent bridge, tests) pass `fs.readdirSync(vaultRoot)`.
-
-// Every agent folder by key: the current name first, then earlier names that a vault may still use, newest first.
-const AGENT_FOLDERS = Object.freeze({
-  archive: Object.freeze(["Archive"]),
-  attachments: Object.freeze(["Attachments", "attachments"]),
-  store: Object.freeze(["Collaboration", "collaboration"]),
-  guides: Object.freeze(["Guides", "guides", "materials"]),
-  memory: Object.freeze(["Memory", "memory"]),
-  templates: Object.freeze(["Templates", "templates"]),
-  tools: Object.freeze(["Tools", "tools"]),
-});
-// Folders inside an agent folder that code addresses. They keep lowercase technical names in every layout.
-const TEAM_CONFIG = "obsidian"; // <tools>/obsidian: shared plugin settings, team layout, sync.json
-const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]); // <attachments>/Inbox: files dropped into notes wait here
-
-const lower = value => String(value).toLowerCase();
-const firstSegment = path => String(path || "").split("/")[0];
-
-function namesOf(key) {
-  const names = AGENT_FOLDERS[key];
-  if (!names) throw new Error(`Unknown agent folder ${key}.`);
-  return names;
-}
-// The spelling this vault uses for an agent folder: the child of the vault root whose name matches one of the folder's
-// names without regard to case (the current name wins over an earlier one), else the current name.
-function resolveTop(rootNames, key) {
-  const names = namesOf(key), present = new Map();
-  for (const name of rootNames || []) if (typeof name === "string" && !present.has(lower(name))) present.set(lower(name), name);
-  for (const name of names) if (present.has(lower(name))) return present.get(lower(name));
-  return names[0];
-}
-// The names of the vault root's children in an Obsidian app (folders and files), without touching the disk.
-function rootNames(app) {
-  const children = app?.vault?.getRoot?.()?.children;
-  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
-}
-// <tools>/obsidian as this vault spells it.
-function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
-// A file in <tools>/obsidian, for example teamConfigPath(names, "sync.json").
-function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
-// <attachments>/Inbox as this vault spells it (the inbox keeps the spelling of its parent's generation).
-function attachmentInbox(rootNamesList) {
-  const top = resolveTop(rootNamesList, "attachments");
-  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
-}
-// Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
-// Scope checks ask this for every excluded folder of every path, so the names are looked up in one map.
-const AGENT_KEYS = new Map();
-for (const [key, names] of Object.entries(AGENT_FOLDERS)) for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
-function agentFolderOf(path) {
-  const top = lower(firstSegment(path));
-  if (!top) return null;
-  return AGENT_KEYS.get(top) ?? null;
-}
-// Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
-  const [pathTop, ...pathRest] = path.split("/"), [folderTop, ...folderRest] = folder.split("/");
-  if (lower(pathTop) !== lower(folderTop)) return false;
-  const rest = pathRest.join("/"), wanted = folderRest.join("/");
-  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
-}
-// The same path with its first segment spelled as the vault spells that agent folder (for vault lookups by exact path).
-function spellAs(path, rootNamesList) {
-  const key = agentFolderOf(path);
-  if (!key) return path;
-  const segments = String(path).split("/");
-  segments[0] = resolveTop(rootNamesList, key);
-  return segments.join("/");
-}
-
-module.exports = {
-  AGENT_FOLDERS, TEAM_CONFIG, ATTACHMENT_INBOX,
-  resolveTop, rootNames, teamConfigFolder, teamConfigPath, attachmentInbox, agentFolderOf, within, spellAs,
-};
 
 },
 "orbit-projects/src/auth.js": (module, exports) => {
@@ -5686,6 +6434,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined } =
 // dialog shows the message and stays open.
 function openConnectDialog(app, { apiBase, onConnect }) {
   const { Modal, Notice, Setting } = require("obsidian");
+  const kit = __orbitUse("orbit-collab-core/ui-kit.js");
   const github = isGitHubCom(apiBase);
   class ConnectModal extends Modal {
     onOpen() {
@@ -5695,25 +6444,30 @@ function openConnectDialog(app, { apiBase, onConnect }) {
       el.createEl("p", { cls: "setting-item-description", text: t("Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.", { host: new URL(apiBase).host }) });
       let pasted = "";
       const status = el.createDiv({ cls: "orbit-projects-connect-status" });
+      // The kit's loading state on the button that is checking; the dialog stays open on a refusal.
       const attempt = async (source, button) => {
         status.textContent = t("Checking with GitHub…"); status.removeAttribute("data-tone");
-        button.setDisabled?.(true);
+        button.disabled = true; button.classList.add("is-loading"); button.setAttribute("aria-busy", "true");
         try {
           const result = await onConnect({ source, token: source === "token" ? pasted : undefined });
           this.close();
           new Notice(result.kept === false ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: result.login }) : t("Connected as @{login}.", { login: result.login }));
         } catch (error) {
           status.textContent = error?.message || t("GitHub could not be reached."); status.dataset.tone = "error";
-        } finally { button.setDisabled?.(false); }
+        } finally { button.disabled = false; button.classList.remove("is-loading"); button.removeAttribute("aria-busy"); }
       };
-      new Setting(el).setName(t("Paste a token")).setDesc(t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."))
-        .addText(text => { text.inputEl.type = "password"; text.inputEl.autocomplete = "off"; text.setPlaceholder("github_pat_…").onChange(value => { pasted = value; }); })
-        .addButton(button => button.setButtonText(t("Connect")).setCta().onClick(() => attempt("token", button)));
-      const cli = new Setting(el).setName(t("Use the GitHub CLI")).setDesc(t("Uses the account that gh auth login signed in on this computer."))
-        .addButton(button => button.setButtonText(t("Connect")).onClick(() => attempt("gh", button)));
-      const git = new Setting(el).setName(t("Use the Git credential")).setDesc(t("Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens."))
-        .addButton(button => button.setButtonText(t("Connect")).onClick(() => attempt("git", button)));
-      if (!github) for (const setting of [cli, git]) { setting.setDesc(t("Works only with github.com.")); setting.setDisabled?.(true); }
+      // One row per source (data-source: token, gh, git) with a kit Connect button; the pasted token is the primary way.
+      const row = (source, name, description, variant = "") => {
+        const setting = new Setting(el).setName(name).setDesc(description);
+        setting.settingEl.dataset.source = source;
+        if (source === "token") setting.addText(text => { text.inputEl.type = "password"; text.inputEl.autocomplete = "off"; text.inputEl.dataset.field = "token"; text.setPlaceholder("github_pat_…").onChange(value => { pasted = value; }); });
+        const button = kit.button(setting.controlEl, { label: t("Connect"), variant, onClick: () => attempt(source, button) });
+        return { setting, button };
+      };
+      row("token", t("Paste a token"), t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."), "primary");
+      const cli = row("gh", t("Use the GitHub CLI"), t("Uses the account that gh auth login signed in on this computer."));
+      const git = row("git", t("Use the Git credential"), t("Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens."));
+      if (!github) for (const { setting, button } of [cli, git]) { setting.setDesc(t("Works only with github.com.")); setting.setDisabled?.(true); button.disabled = true; }
     }
     onClose() { this.contentEl.empty(); }
   }
@@ -5723,6 +6477,205 @@ function openConnectDialog(app, { apiBase, onConnect }) {
 }
 
 module.exports = { SECRET_ID, SOURCES, createConnection, openConnectDialog };
+
+},
+"orbit-projects/src/bindings.js": (module, exports) => {
+"use strict";
+// The team's project bindings: <Tools>/obsidian/projects.json (Orbit Projects 0.0.1, schema 1). A project id names a vault
+// folder and the GitHub repository it tracks:
+//
+//   { "schema": 1, "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit" } } }
+//
+// `docs` (optional) is the repository folder for published pages; without it a page goes to docs/human/zh-CN/ or
+// docs/human/en-US/ by the language of its text, as the team's repositories keep pages for people (publish.js).
+// The projects are an object keyed by id, so two maintainers' edits merge key by key. Only maintainers write the file
+// (through the plugin, in the canonical text of serialize()), and Orbit Sync protects <Tools>/ on members' devices. A
+// file that breaks any rule binds nothing: parse() reports one problem and an empty set, never a partial one.
+// Pure: no Obsidian imports, so the agent bridge and Node checks use the same rules.
+const { agentFolderOf } = __orbitUse("orbit-collab-core/vault-paths.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+
+const SCHEMA = 1;
+const FILE = "projects.json";
+const MAX_PROJECTS = 50;
+const MAX_BYTES = 16 * 1024;
+const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+// GitHub's own limits: an owner is 1–39 letters, digits and single hyphens; a repository name is letters, digits, ".", "-" and "_".
+const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const byteLength = text => new TextEncoder().encode(text).length;
+
+// A vault folder a project may bind: relative, no trailing slash, no empty, dot or hidden segment, and never inside
+// Archive/ or the collaboration store (whatever spelling the vault uses for them).
+function safeFolder(folder) {
+  if (typeof folder !== "string" || !folder || folder.length > 512 || folder !== folder.trim() || UNSAFE.test(folder)) return false;
+  const parts = folder.split("/");
+  if (parts.some(part => !part || part !== part.trim() || part.startsWith("."))) return false;
+  return !["archive", "store"].includes(agentFolderOf(folder));
+}
+// A repository folder for published pages ("docs", "docs/human"): relative segments without dots at their start.
+function safeDocs(docs) {
+  if (typeof docs !== "string" || !docs || docs.length > 200 || UNSAFE.test(docs)) return false;
+  return docs.split("/").every(part => part && part === part.trim() && !part.startsWith("."));
+}
+// One project, or an Error naming what is wrong with it. Unknown fields are dropped.
+function projectFrom(id, value) {
+  if (!ID.test(id)) return new Error(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
+  if (!plain(value)) return new Error(t("Project {id} must be an object.", { id }));
+  const name = typeof value.name === "string" ? value.name.trim() : "";
+  if (!name || name.length > 60) return new Error(t("Project {id} needs a name of 1 to 60 characters.", { id }));
+  if (!safeFolder(value.folder)) return new Error(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
+  if (typeof value.repo !== "string" || !REPO.test(value.repo) || /\/\.{1,2}$/.test(value.repo)) return new Error(t("Project {id} needs a repository as owner/name.", { id }));
+  if (value.docs !== undefined && !safeDocs(value.docs)) return new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
+  return { name, folder: value.folder, repo: value.repo, ...(value.docs !== undefined ? { docs: value.docs } : {}) };
+}
+// The projects of a file value ({ schema, projects }), checked in full. Throws the first problem.
+function validate(value) {
+  if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) throw new Error(t("The projects file needs schema 1 and a projects object."));
+  const ids = Object.keys(value.projects);
+  if (ids.length > MAX_PROJECTS) throw new Error(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
+  const projects = {};
+  for (const id of ids.sort()) {
+    const project = projectFrom(id, value.projects[id]);
+    if (project instanceof Error) throw project;
+    projects[id] = project;
+  }
+  const folders = Object.values(projects).map(project => project.folder);
+  if (new Set(folders).size !== folders.length) throw new Error(t("Two projects bind the same folder."));
+  if (byteLength(serialize({ projects }, false)) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
+  return { schema: SCHEMA, projects };
+}
+// The file's canonical text: two-space JSON with sorted project ids and a final newline. `check` validates first.
+function serialize(value, check = true) {
+  const projects = check ? validate({ schema: SCHEMA, projects: value?.projects }).projects : value.projects;
+  const sorted = {};
+  for (const id of Object.keys(projects).sort()) sorted[id] = projects[id];
+  return JSON.stringify({ schema: SCHEMA, projects: sorted }, null, 2) + "\n";
+}
+// { projects, problem }: the bindings of a file's text. A missing file (null) binds nothing without a problem.
+function parse(text) {
+  if (text === null || text === undefined) return { projects: {}, problem: null };
+  try {
+    if (typeof text !== "string" || byteLength(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
+    return { projects: validate(JSON.parse(text)).projects, problem: null };
+  } catch (error) {
+    return { projects: {}, problem: error instanceof SyntaxError ? t("The projects file is not valid JSON.") : error.message };
+  }
+}
+// The project whose folder is the longest whole-segment prefix of `path`: { id, name, folder, repo, docs? } or null.
+function projectOf(projects, path) {
+  if (typeof path !== "string" || !plain(projects)) return null;
+  let best = null;
+  for (const [id, project] of Object.entries(projects)) {
+    if (path !== project.folder && !path.startsWith(`${project.folder}/`)) continue;
+    if (!best || project.folder.length > best.folder.length) best = { id, ...project };
+  }
+  return best;
+}
+// The projects after a vault folder moved from `from` to `to`, or null when no binding names that folder or one inside it.
+function renameFolder(projects, from, to) {
+  if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) return null;
+  let changed = false;
+  const next = {};
+  for (const [id, project] of Object.entries(projects || {})) {
+    const inside = project.folder === from || project.folder.startsWith(`${from}/`);
+    next[id] = inside ? { ...project, folder: to + project.folder.slice(from.length) } : project;
+    changed ||= inside;
+  }
+  return changed ? next : null;
+}
+
+module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, validate, serialize, parse, projectOf, renameFolder };
+
+},
+"orbit-collab-core/vault-paths.js": (module, exports) => {
+"use strict";
+// The agent folders of a team vault and the names they had before (Orbit Collab 0.1.0, TeamHub's restructure of
+// 2026-11-09). TeamHub capitalizes its agent folders like Archive: memory/ became Memory/, guides/ and materials/ became
+// Guides/, tools/ became Tools/, and so on. Members update at different times, and on macOS and Windows a renamed folder
+// can keep its old spelling on a device whose copy still holds an untracked file in it (Git writes the new files into the
+// folder that is already there). So code never assumes one spelling: it asks the vault which folder exists and compares the
+// first segment of a path without regard to case.
+//
+// Pure helpers with no Obsidian imports: plugins pass the names of the vault root's children (`rootNames(app)`), Node tools
+// (Orbit Sync's engine, the agent bridge, tests) pass `fs.readdirSync(vaultRoot)`.
+
+// Every agent folder by key: the current name first, then earlier names that a vault may still use, newest first.
+const AGENT_FOLDERS = Object.freeze({
+  archive: Object.freeze(["Archive"]),
+  attachments: Object.freeze(["Attachments", "attachments"]),
+  store: Object.freeze(["Collaboration", "collaboration"]),
+  guides: Object.freeze(["Guides", "guides", "materials"]),
+  memory: Object.freeze(["Memory", "memory"]),
+  templates: Object.freeze(["Templates", "templates"]),
+  tools: Object.freeze(["Tools", "tools"]),
+});
+// Folders inside an agent folder that code addresses. They keep lowercase technical names in every layout.
+const TEAM_CONFIG = "obsidian"; // <tools>/obsidian: shared plugin settings, team layout, sync.json
+const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]); // <attachments>/Inbox: files dropped into notes wait here
+
+const lower = value => String(value).toLowerCase();
+const firstSegment = path => String(path || "").split("/")[0];
+
+function namesOf(key) {
+  const names = AGENT_FOLDERS[key];
+  if (!names) throw new Error(`Unknown agent folder ${key}.`);
+  return names;
+}
+// The spelling this vault uses for an agent folder: the child of the vault root whose name matches one of the folder's
+// names without regard to case (the current name wins over an earlier one), else the current name.
+function resolveTop(rootNames, key) {
+  const names = namesOf(key), present = new Map();
+  for (const name of rootNames || []) if (typeof name === "string" && !present.has(lower(name))) present.set(lower(name), name);
+  for (const name of names) if (present.has(lower(name))) return present.get(lower(name));
+  return names[0];
+}
+// The names of the vault root's children in an Obsidian app (folders and files), without touching the disk.
+function rootNames(app) {
+  const children = app?.vault?.getRoot?.()?.children;
+  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
+}
+// <tools>/obsidian as this vault spells it.
+function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
+// A file in <tools>/obsidian, for example teamConfigPath(names, "sync.json").
+function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
+// <attachments>/Inbox as this vault spells it (the inbox keeps the spelling of its parent's generation).
+function attachmentInbox(rootNamesList) {
+  const top = resolveTop(rootNamesList, "attachments");
+  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
+}
+// Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
+// Scope checks ask this for every excluded folder of every path, so the names are looked up in one map.
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
+function agentFolderOf(path) {
+  const top = lower(firstSegment(path));
+  if (!top) return null;
+  return AGENT_KEYS.get(top) ?? null;
+}
+// Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
+  const [pathTop, ...pathRest] = path.split("/"), [folderTop, ...folderRest] = folder.split("/");
+  if (lower(pathTop) !== lower(folderTop)) return false;
+  const rest = pathRest.join("/"), wanted = folderRest.join("/");
+  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
+}
+// The same path with its first segment spelled as the vault spells that agent folder (for vault lookups by exact path).
+function spellAs(path, rootNamesList) {
+  const key = agentFolderOf(path);
+  if (!key) return path;
+  const segments = String(path).split("/");
+  segments[0] = resolveTop(rootNamesList, key);
+  return segments.join("/");
+}
+
+module.exports = {
+  AGENT_FOLDERS, TEAM_CONFIG, ATTACHMENT_INBOX,
+  resolveTop, rootNames, teamConfigFolder, teamConfigPath, attachmentInbox, agentFolderOf, within, spellAs,
+};
 
 },
 "orbit-collab-core/diagnostics.js": (module, exports) => {
