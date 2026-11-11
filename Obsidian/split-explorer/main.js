@@ -24,7 +24,9 @@
  * (agent research, audits and analyses; kind `audit`) keep their section and their folder, but the
  * lists leave them out: a note's front matter tag `orbit/log` or `orbit/agent` names them first, and
  * rule lines `record: <pattern>` and `audit: <pattern>` name untagged pages and whole folders. Two
- * buttons in each pane's row (Logs, Agent docs) show them in place, per pane and per folder.
+ * buttons in each pane's row (Logs, Agent docs) show them in place, per pane and per folder. A third,
+ * 待审阅 (To review), lists in place of the pane's tree only the pages that wait for the member's
+ * review, as Orbit Identity's review service and Orbit Board's Reviews tab decide it.
  *
  * A switch in the left sidebar's top tab row turns the three panes into one classic tree of every
  * top-level folder (the unified view, per device, by CSS classes only), where items move freely
@@ -58,8 +60,8 @@
  */
 
 const {
-  AbstractInputSuggest, FileSystemAdapter, FuzzySuggestModal, ItemView, Menu, Modal, Notice, Plugin, PluginSettingTab, Setting,
-  SettingGroup, TFile, TFolder, debounce, moment, normalizePath, setIcon, setTooltip,
+  AbstractInputSuggest, FileSystemAdapter, FuzzySuggestModal, ItemView, Keymap, Menu, Modal, Notice, Plugin, PluginSettingTab,
+  Setting, SettingGroup, TFile, TFolder, debounce, moment, normalizePath, setIcon, setTooltip,
 } = require('obsidian');
 
 const AGENT = 'agent';
@@ -93,7 +95,8 @@ const NEVER_SHOWN = new Set(['.git', '.ds_store', 'thumbs.db']); // names hidden
 const TRASH_DIR = '.trash';                    // Obsidian's local trash: like the history, hidden at the vault root
 const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
 const PENDING_TIMEOUT = 10e3;                // how long a note's new section waits for its property to be read back
-const MENU_SOURCES = new Set(['file-explorer-context-menu', 'more-options', 'tab-header']);
+const REVIEW_MENU = 'split-explorer-review';   // the file menu of a row in a 待审阅 list
+const MENU_SOURCES = new Set(['file-explorer-context-menu', 'more-options', 'tab-header', REVIEW_MENU]);
 const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore', 'drop', 'fold']);
 const FS_KINDS = new Set(['path', 'mkdir', 'rmdir']);  // history changes that move items or add and remove folders
 const PATH_TIMEOUT = 10e3;                   // how long a move waits for the vault to report the new path
@@ -113,6 +116,8 @@ const KIND_LINE = /^(record|audit):\s*(.*)$/i; // a line that marks what its pat
 const KINDS = Object.freeze(['record', 'audit']);
 const KIND_ICONS = Object.freeze({ record: 'history', audit: 'scan-search' });
 const REVIEW_ICON = 'inbox';                   // the switch that lists the pages waiting for the member's review
+const REVIEW_MS = 150;                         // review changes are looked at together, this long after the first one
+const REVIEW_PAGE = 30;                        // rows a 待审阅 list draws at a time
 const ACCESS_NOTICE_MS = 5e3;                  // the same "only a reminder" notice is not repeated within this time
 const PROJECTS_PLUGIN = 'orbit-projects';      // Orbit Projects: a folder bound to a project opens its workspace
 const LEGACY_RECORDS_KEY = 'split-explorer-records'; // the folders that listed their records in 0.1.0 development builds
@@ -273,6 +278,11 @@ const STRINGS = {
     createPlaceholder: 'Choose the folder to create in…',
     reviewButton: (n) => (n ? `To review: ${n} ${n === 1 ? 'page waits' : 'pages wait'} for you` : 'To review: no page waits for you'),
     reviewCommand: 'Show the pages waiting for my review',
+    reviewList: 'Pages waiting for your review',
+    reviewEmpty: 'No page waits for your review.',
+    reviewBack: 'Back to the files',
+    reviewChanges: 'Changes requested',
+    reviewRound: (n) => `Round ${n}`,
     accessOnly: (who) => `${who} ${who.includes(',') ? 'are' : 'is'} in charge here; please contact ${who}`,
     accessNotice: (who) => `${who} ${who.includes(',') ? 'are' : 'is'} in charge here. The team's permissions only remind for now.`,
     ownersTip: (who, duty) => `Owners: ${who}${duty ? ` · ${duty}` : ''}`,
@@ -576,6 +586,11 @@ const STRINGS = {
     createPlaceholder: '选择要在其中新建的文件夹…',
     reviewButton: (n) => (n ? `待审阅：${n} 个页面等你审阅` : '待审阅：没有等你审阅的页面'),
     reviewCommand: '显示待我审阅的页面',
+    reviewList: '等你审阅的页面',
+    reviewEmpty: '没有等你审阅的页面。',
+    reviewBack: '返回文件列表',
+    reviewChanges: '需修改',
+    reviewRound: (n) => `第 ${n} 轮`,
     accessOnly: (who) => `这里由 ${who} 负责，请联系 ${who}`,
     accessNotice: (who) => `这里由 ${who} 负责（当前仅提示）。`,
     ownersTip: (who, duty) => `负责人：${who}${duty ? ` · ${duty}` : ''}`,
@@ -2126,42 +2141,56 @@ function setKindTag(frontmatter, kind, set, order = null) {
   return frontmatter;
 }
 
-// A GitHub login as the suite writes it (orbit-collab-core's LOGIN), and the broadcast words that never name one.
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const BROADCAST_WORDS = new Set(['all', '所有人', 'everyone']);
-
-// The logins a front matter list holds: a list or text separated by commas or spaces, '@' and case ignored, broadcast
-// words and anything that is not a login left out, each once (orbit-collab-core/markdown.js loginList).
-function loginsOf(value) {
-  const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/) : [];
-  return [...new Set(list.filter((item) => typeof item === 'string').map((item) => item.replace(/^@/, '').toLowerCase())
-    .filter((item) => LOGIN.test(item) && !BROADCAST_WORDS.has(item)))];
+// Whether a review row of Orbit Identity (api.reviews: state, reviewers and authors, decided by the suite's reviewState
+// for a page Identity reviews) waits for `login`, by the rule of Orbit Board's Reviews tab (orbit-board/src/reviews-panel.js
+// waitingFor): its reviewers while it is pending or revised, its authors while changes are requested, nobody once it is
+// approved. A row that says so itself (`waiting`, from an Identity that decides it) is taken at its word.
+function waitingFor(row, login) {
+  if (!row || !login) return false;
+  if (typeof row.waiting === 'boolean') return row.waiting;
+  const names = (list) => Array.isArray(list) && list.includes(login);
+  return row.state === 'pending' || row.state === 'revised' ? names(row.reviewers) : row.state === 'changes-requested' && names(row.authors);
 }
 
-// The authors of a page: its `Author` list (present, even empty, it decides), else a legacy `orbit_author` text
-// (orbit-collab-core/document-metadata.js documentAuthors).
-function authorsOf(frontmatter) {
-  const value = Object.hasOwn(frontmatter, 'Author') ? frontmatter.Author : typeof frontmatter.orbit_author === 'string' ? frontmatter.orbit_author : [];
-  const logins = (Array.isArray(value) ? value : [value]).map((item) => (typeof item === 'string' ? item.trim().replace(/^@/, '').toLowerCase() : ''));
-  return [...new Set(logins.filter((item) => LOGIN.test(item)))];
+// What Identity's review row of a path says for `login`: { state, round } while the page waits for them, else null. Identity
+// throws for a path it leaves out of reviews (archived, excluded, outside the scanned scope): such a page waits for nobody.
+function reviewWait(reviews, path, login) {
+  let row;
+  try {
+    row = reviews.get(path);
+  } catch {
+    return null;
+  }
+  if (!waitingFor(row, login)) return null;
+  return { state: row.state, round: Number.isSafeInteger(row.round) && row.round > 1 ? row.round : 1 };
 }
 
-// Whether a page waits for `login`, as Orbit Board's Reviews tab and Notify's to-dos count it. Split View cannot require
-// the suite's modules, so this repeats two of them exactly: reviewState (orbit-collab-core/review-state.js) and Board's
-// waitingFor (orbit-board/src/reviews-panel.js). A page is under review only with `origin: agent` and at least one login
-// in `orbit_reviewers`; with `status: review` its state is the declared `orbit_review` when that is pending, revised or
-// changes-requested, else pending; without `status: review` it is approved or not under review and never waits. It
-// waits for the reviewers it names while pending or revised, and for its authors while changes are requested.
-function waitsForReview(frontmatter, login) {
-  if (!login || !frontmatter || typeof frontmatter !== 'object') return false;
-  if (frontmatter.origin !== 'agent' || !Object.hasOwn(frontmatter, 'orbit_reviewers') || frontmatter.status !== 'review') return false;
-  const reviewers = loginsOf(frontmatter.orbit_reviewers);
-  if (reviewers.length === 0) return false;
-  const declared = frontmatter.orbit_review;
-  const state = ['pending', 'revised', 'changes-requested'].includes(declared) ? declared : 'pending';
-  const actor = String(login).toLowerCase();
-  if (state === 'changes-requested') return authorsOf(frontmatter).includes(actor);
-  return reviewers.includes(actor);
+// Whether a note can be under review: only front matter with `orbit_reviewers` is (orbit-collab-core/review-state.js).
+function namesReviewers(frontmatter) {
+  return Boolean(frontmatter) && typeof frontmatter === 'object' && Object.hasOwn(frontmatter, 'orbit_reviewers');
+}
+
+// The front matter fields that decide a page's review and whom it waits for (reviewState and documentAuthors): a note is
+// asked about again only when one of them changed, so an edit of its text costs one comparison.
+function reviewKey(frontmatter) {
+  const { origin, status, orbit_reviewers, orbit_review, orbit_review_round, Author, orbit_author } = frontmatter ?? {};
+  return JSON.stringify([origin, status, orbit_reviewers, orbit_review, orbit_review_round, Author, orbit_author]);
+}
+
+// The order in which a pane's tree lists two files, by their paths: folder by folder, folders before files, names that
+// begin with a date newest first while `newest` (setting newestFirst) is on, other names alphabetically.
+function treeOrder(a, b, newest = true) {
+  const left = String(a).split('/'), right = String(b).split('/');
+  for (let at = 0; at < Math.min(left.length, right.length); at++) {
+    if (left[at] === right[at]) continue;
+    const folder = at < left.length - 1, other = at < right.length - 1;
+    if (folder !== other) return folder ? -1 : 1;
+    const x = folder ? left[at] : left[at].replace(/\.md$/i, ''), y = other ? right[at] : right[at].replace(/\.md$/i, '');
+    const dx = newest ? dateKey(x) : null, dy = newest ? dateKey(y) : null;
+    if (dx !== null && dy !== null && dx !== dy) return dx < dy ? 1 : -1;
+    return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) || (x < y ? -1 : 1);
+  }
+  return left.length - right.length;
 }
 
 function toSection(value) {
@@ -2608,12 +2637,18 @@ class SplitExplorerPlugin extends Plugin {
     this.scopes = this.loadScopes();     // { upper, middle }: the folder each pane shows, '' for all of its folders
     this.splitOff = this.app.loadLocalStorage(SPLIT_OFF_KEY) === '1';   // the split is off in Panes
     this.modes = { upper: {}, middle: {}, agent: {} };   // per pane: { record, audit, review }, which switches are on
-    // The pages waiting for this member's review (waitsForReview), from the metadata cache: read once when the login is
-    // known, then per note on `changed` for notes that have or had orbit_reviewers, never by a vault walk per event.
-    this.waiting = new Set();
-    this.waitingLogin = null;
-    this.waitingVersion = 0;               // counts changes of the waiting pages, for reviewFolders
-    this.reviewOpened = new WeakMap();     // explorer view => folder paths the 待审阅 switch opened, closed again when it ends
+    // 待审阅: the notes whose front matter names reviewers, each with the review fields last read and, while it waits for
+    // this member, its state and round as Orbit Identity's api.reviews describes the page. Collected by one pass over the
+    // metadata cache once the member is known, then kept per note on `changed`, `rename` and `delete`; the notes that
+    // change in a burst are asked about once, REVIEW_MS later (flushReviews), never by a vault walk per event.
+    this.reviewNotes = new Map();          // note => { key, path, wait: { state, round } | null }
+    this.reviewsCollected = false;
+    this.reviewLogin = null;               // the member the waits were worked out for, null while unknown
+    this.reviewSource = null;              // the Identity review service they were asked of
+    this.reviewDirty = new Set();          // notes to ask about again
+    this.reviewTimer = null;
+    this.reviewVersion = 0;                // counts changes of the waiting pages, for the panes' lists and counts
+    this.reviewLists = new Map();          // explorer view => its 待审阅 list: { el, scroll, signature, pages, shown, observer }
     this.reveals = this.loadReveals();   // 'record:<folder>' and 'audit:<folder>': folders that show their own records or audits
     // The Agent pane shows only its row. A device that never used the robot (neither key stored) starts folded; '0' is
     // unfolded, which builds before this one read as unfolded too.
@@ -2707,11 +2742,9 @@ class SplitExplorerPlugin extends Plugin {
       id: 'show-review',
       name: T.reviewCommand,
       checkCallback: (checking) => {
-        if (!this.splitActive) return false;
-        if (!checking) {
-          const view = this.paneView(this.lastPane === 'agent' ? 'upper' : this.lastPane) ?? this.paneView('upper');
-          if (view) this.setReview(view, !this.modeOf(view).review);
-        }
+        const view = this.paneView(this.lastPane === 'agent' ? 'upper' : this.lastPane) ?? this.paneView('upper');
+        if (!view || !this.reviewable(view)) return false;
+        if (!checking) this.setReview(view, !this.modeOf(view).review);
         return true;
       },
     });
@@ -2745,6 +2778,7 @@ class SplitExplorerPlugin extends Plugin {
     this.unloading = true;
     for (const timer of this.timers ?? []) window.clearTimeout(timer);
     window.clearTimeout(this.relistTimer);
+    window.clearTimeout(this.reviewTimer);
     if (this.dirtyFrame) window.cancelAnimationFrame(this.dirtyFrame);
     this.stopHover();
     this.topSwitch?.remove();
@@ -2796,7 +2830,7 @@ class SplitExplorerPlugin extends Plugin {
     this.tidying = this.tidyHistory();
     void this.loadMaintainers().then(() => this.moveHistorySoon());
     void this.loadProtection();
-    void this.refreshLogin().then(() => this.loadWaiting());
+    void this.refreshLogin().then(() => this.loadReviews());
     // Iconic sets up its explorer support only once the layout is ready, after this runs, and may be turned on later.
     // Instead of a timer that runs all the time, the panes look for it a few times after startup, after every layout
     // change (decorate) and whenever a plugin is turned on.
@@ -2891,6 +2925,7 @@ class SplitExplorerPlugin extends Plugin {
     // A view that loaded before the patch still calls the original onFileOpen; calling it again through the patch drops
     // its hold on the other section's files. Views that loaded after it already call the patched one.
     this.registerEvent(workspace.on('file-open', (file) => {
+      this.markReviewActive(file);
       if (!this.splitActive) return;
       for (const view of this.explorerViews()) if (this.earlyViews?.has(view)) view.onFileOpen(file);
     }));
@@ -2908,7 +2943,7 @@ class SplitExplorerPlugin extends Plugin {
         for (const leaf of this.paneLeaves()) leaf.updateHeader?.();
         this.paintTopSwitch();
       }
-      void this.refreshLogin().then(() => this.loadWaiting());
+      void this.refreshLogin().then(() => this.loadReviews());
       this.showMemberFolders();
       this.redrawSettings();
       this.paintOwners();   // Identity may have just loaded its access rules
@@ -2918,6 +2953,9 @@ class SplitExplorerPlugin extends Plugin {
     }
     // Identity's folder owners and permissions changed: the folder rows' tooltips follow.
     this.registerEvent(workspace.on('orbit-access:changed', () => this.paintOwners()));
+    // Identity's review event names the page of a review step, whose front matter arrives here anyway; one without a page
+    // says that every review may have changed (which pages Identity reviews), and every note is asked about again.
+    this.registerEvent(workspace.on('orbit-reviews:changed', (path) => { if (!path) this.loadReviews({ all: true }); }));
   }
 
   /* ----- Views and layout ----- */
@@ -3264,6 +3302,7 @@ class SplitExplorerPlugin extends Plugin {
         this.iconicWatches.delete(view);
       }
     }
+    for (const view of [...this.reviewLists.keys()]) if (!views.includes(view)) this.closeReviewList(view);
     // In Panes a restored or shared layout may lack a pane or bring a second copy; they are put right a moment later,
     // so that whatever applied that layout sees it applied first.
     if (this.isPanes() && !this.splitOff && !this.ensuring
@@ -3545,6 +3584,7 @@ class SplitExplorerPlugin extends Plugin {
     else this.removeRow(view);
     if (section && !this.isPanes()) this.paintModeButtons(view);
     else this.removeModeButtons(view);
+    this.syncReviewList(view);
     if (section && (this.agentViews.has(view) || this.middleViews.has(view))) this.watchIconic(view);
     this.watchDrops(view);
     this.watchEvents(view);
@@ -3573,6 +3613,7 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   undecorate(view) {
+    this.closeReviewList(view);
     this.removeRow(view);
     this.removeModeButtons(view);
     const container = view.navFileContainerEl?.parentElement;
@@ -4170,12 +4211,15 @@ class SplitExplorerPlugin extends Plugin {
         plugin.revealing = before;
       }
     };
+    // A pane whose 待审阅 list shows keeps its tree as it was underneath: opening a page from the list reveals nothing
+    // there. Revealing a file on request (Reveal file in navigation) ends the list first.
     this.register(wrapMethod(proto, 'revealActiveFile', (original) => function () {
-      if (outside(this, this.activeDom?.file)) return undefined;
+      if (outside(this, this.activeDom?.file) || plugin.reviewLists.has(this)) return undefined;
       return revealing(original).call(this);
     }));
     this.register(wrapMethod(proto, 'revealInFolder', (original) => function (file) {
       if (outside(this, file)) return undefined;
+      if (plugin.reviewLists.has(this)) plugin.setReview(this, false);
       return revealing(original).call(this, file);
     }));
     // A note or folder created from a section stays in that section.
@@ -4185,6 +4229,8 @@ class SplitExplorerPlugin extends Plugin {
     this.register(wrapMethod(proto, 'afterCreate', (original) => function (file, newLeaf) {
       const owner = file ? plugin.created.get(file) : null;
       if (owner && owner !== this && plugin.explorerViews().includes(owner)) return owner.afterCreate(file, newLeaf);
+      // The new item's name is edited in the tree, which a 待审阅 list would hide.
+      if (plugin.reviewLists.has(this)) plugin.setReview(this, false);
       const section = plugin.viewSection(this);
       if (section && file) {
         if (owner !== this) plugin.assignCreated(file, section);
@@ -4202,6 +4248,7 @@ class SplitExplorerPlugin extends Plugin {
           plugin.noticeRefusal(refusal);
           return Promise.resolve();
         }
+        if (plugin.reviewLists.has(this)) plugin.setReview(this, false);
         return original.call(this, file, ...rest);
       }));
     }
@@ -4545,14 +4592,12 @@ class SplitExplorerPlugin extends Plugin {
     if (!section || !item || !this.inPane(view, item, scope)) return false;
     if (view.tree?.filter || (this.isPanes() && this.paneOf(view) === 'agent')) return this.classifier.shows(item, section);
     if (this.classifier.visible(item, section)) return true;
-    // A record or audit item is listed in place while its pane shows that kind, while the folder it is folded into shows
-    // its own (per device), or, with the 待审阅 switch on, while it waits for the member's review. The folder it is folded
-    // into is looked for only for an item of such a kind.
+    // A record or audit item is listed in place while its pane shows that kind, or while the folder it is folded into
+    // shows its own (per device). The folder it is folded into is looked for only for an item of such a kind.
     const kinds = KINDS.filter((kind) => this.classifier.visible(item, section, kind));
     if (kinds.length === 0) return false;
     const shown = this.modeOf(view);
     if (kinds.some((kind) => shown[kind])) return true;
-    if (shown.review && this.waitsIn(item, section)) return true;
     const home = this.homeOf(item, section);
     return kinds.some((kind) => this.reveals.has(`${kind}:${home}`));
   }
@@ -4572,100 +4617,341 @@ class SplitExplorerPlugin extends Plugin {
 
   /* ----- Pages waiting for my review (the 待审阅 switch) ----- */
 
-  // Reads which pages wait for the member's review, once per login: one pass over the notes' cached front matter.
-  loadWaiting() {
-    const login = this.identityActor()?.toLowerCase() ?? this.login ?? null;
-    if (login === this.waitingLogin) return;
-    this.waitingLogin = login;
-    this.waiting.clear();
-    if (login) {
+  // Orbit Identity's review service (api.reviews, version 1), or null while Identity is off or older.
+  reviewsApi() {
+    try {
+      const reviews = this.identity()?.reviews;
+      return reviews?.version === 1 && typeof reviews.get === 'function' ? reviews : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // The member whose reviews the 待审阅 switch shows: the login Orbit Identity knows, while its review service runs. Whom
+  // a page waits for is Identity's to say, so without it (Split View also runs alone) there is no member and no switch.
+  reviewer() {
+    return this.reviewsApi() ? this.identityActor()?.toLowerCase() ?? null : null;
+  }
+
+  // Whether a view's pane has the 待审阅 switch: the upper and middle panes of the Panes layout while they list the Human
+  // section (the split on, outside the unified view), and Identity knows the member.
+  reviewable(view) {
+    return this.isPanes() && this.paneOf(view) !== 'agent' && this.viewSection(view) === HUMAN && Boolean(this.reviewer());
+  }
+
+  // Identity loaded or went, or the member changed (`all`: Identity says every review may have changed): every note that
+  // names reviewers is asked about again. Identity's other events (it reports one on every window focus) cost nothing.
+  // The notes are collected by one pass over the metadata cache the first time a member is known; after that they follow
+  // the vault's events (noteReview, moveReview, forgetReview).
+  loadReviews({ all = false } = {}) {
+    const login = this.reviewer(), reviews = this.reviewsApi();
+    if (login && !this.reviewsCollected) {
+      this.reviewsCollected = true;
       for (const file of this.app.vault.getMarkdownFiles()) {
-        if (waitsForReview(this.app.metadataCache.getFileCache(file)?.frontmatter, login)) this.waiting.add(file);
+        const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+        if (namesReviewers(frontmatter)) this.reviewNotes.set(file, { key: reviewKey(frontmatter), path: file.path, wait: null });
       }
     }
-    this.waitingChanged([]);
+    if (!all && login === this.reviewLogin && reviews === this.reviewSource) return;
+    this.reviewLogin = login;
+    this.reviewSource = reviews;
+    for (const file of this.reviewNotes.keys()) this.reviewDirty.add(file);
+    // The switch shows or hides with Identity, also when no page changed.
+    this.flushReviews({ always: true });
   }
 
-  // A note's front matter changed: it starts or stops waiting for the member's review. Only notes that have or had
-  // orbit_reviewers are looked at.
-  noteWaiting(file) {
+  // A note's front matter changed (metadataCache `changed`): it is asked about again when it names reviewers or did, and
+  // only when a field that decides its review changed.
+  noteReview(file) {
+    if (!this.reviewsCollected) return;
     const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
-    const had = this.waiting.has(file);
-    if (!had && propertyValue(frontmatter, 'orbit_reviewers') === undefined) return;
-    const now = waitsForReview(frontmatter, this.waitingLogin);
-    if (now === had) return;
-    if (now) this.waiting.add(file);
-    else this.waiting.delete(file);
-    this.waitingChanged([file]);
-  }
-
-  // The waiting pages changed: the panes' counts follow, and a pane whose 待审阅 switch is on lists the items again.
-  waitingChanged(items) {
-    this.waitingVersion += 1;
-    for (const view of this.explorerViews()) if (this.rows.has(view)) this.paintRow(view);
-    if (items.length && Object.values(this.modes).some((mode) => mode.review)) this.relist(items);
-  }
-
-  // Whether an item waits for the member's review in a section, as a log or agent doc, or is a folder that holds one.
-  waitsIn(item, section) {
-    if (item instanceof TFolder) return this.reviewFolders(section).has(item.path);
-    return this.waiting.has(item) && this.classifier.sectionOf(item) === section && this.classifier.kindOf(item) !== null;
-  }
-
-  // The waiting logs and agent docs of a section.
-  waitingPages(section) {
-    return [...this.waiting].filter((file) => this.waitsIn(file, section));
-  }
-
-  // The paths of the folders that hold a waiting log or agent doc of a section, worked out once per change.
-  reviewFolders(section) {
-    const key = `${this.waitingVersion}:${this.classifier.generation}`;
-    if (this.reviewCache?.key !== key) this.reviewCache = { key };
-    if (!this.reviewCache[section]) {
-      const folders = new Set();
-      for (const file of this.waitingPages(section)) {
-        for (let folder = file.parent; folder && !isRoot(folder); folder = folder.parent) folders.add(folder.path);
-      }
-      this.reviewCache[section] = folders;
+    const entry = this.reviewNotes.get(file);
+    if (!namesReviewers(frontmatter)) {
+      if (entry) this.forgetReview(file);
+      return;
     }
-    return this.reviewCache[section];
+    const key = reviewKey(frontmatter);
+    if (entry?.key === key) return;
+    this.reviewNotes.set(file, { key, path: entry?.path ?? file.path, wait: entry?.wait ?? null });
+    this.markReview([file]);
   }
 
-  // How many waiting pages a view's pane holds.
-  reviewCount(view) {
-    const section = this.viewSection(view);
-    return section ? this.waitingPages(section).filter((file) => this.inPane(view, file)).length : 0;
+  // A rename or move: the notes it carries are asked about again, since Identity may not review them where they are now
+  // (the archive, an excluded folder) and their pane may change.
+  moveReview(item) {
+    if (!this.reviewNotes?.size) return;
+    if (item instanceof TFolder) this.markReview([...this.reviewNotes.keys()].filter((file) => inside(file.path, item.path)));
+    else if (this.reviewNotes.has(item)) this.markReview([item]);
   }
 
-  // Turns a pane's 待审阅 switch on or off. On, it lists the waiting pages in place, with the other switches as they are,
-  // and opens the folders on the way; off, it closes the folders it opened and lists only what the other switches show.
-  // Only the folders that hold such pages are listed again, and the first visible row stays.
-  setReview(view, on) {
-    const pane = this.modePane(view), section = this.viewSection(view);
-    if (!section || (this.isPanes() && pane === 'agent')) return;
-    this.modes[pane] = { ...this.modes[pane], review: Boolean(on) };
-    this.decorate(view);
-    const pages = this.waitingPages(section).filter((file) => this.inPane(view, file));
-    const root = this.scopeFolder(view) ?? this.app.vault.getRoot();
-    const folders = new Set([root]);
-    for (const file of pages) for (let folder = file.parent; folder && !isRoot(folder) && folder !== root; folder = folder.parent) folders.add(folder);
-    this.refreshFolders(view, [...folders]);
-    const items = view.fileItems ?? {};
-    if (on) {
-      const opened = new Set();
-      const paths = [...folders].filter((folder) => !isRoot(folder) && folder !== root).map((folder) => folder.path)
-        .sort((a, b) => a.split('/').length - b.split('/').length);
-      for (const path of paths) {
-        const item = items[path];
-        if (item?.collapsed && typeof item.setCollapsed === 'function') {
-          item.setCollapsed(false);
-          opened.add(path);
+  // A deleted note, or the notes of a deleted folder, wait no more.
+  forgetReview(item) {
+    if (!this.reviewNotes?.size) return;
+    const files = item instanceof TFolder ? [...this.reviewNotes.keys()].filter((file) => inside(file.path, item.path)) : [item];
+    let changed = false;
+    for (const file of files) {
+      const entry = this.reviewNotes.get(file);
+      if (!entry) continue;
+      this.reviewNotes.delete(file);
+      this.reviewDirty.delete(file);
+      changed = changed || Boolean(entry.wait);
+    }
+    if (changed) this.reviewsChanged();
+  }
+
+  // Marks notes to ask Identity about: what changes in one burst (a sync, a review step) is asked about once.
+  markReview(files) {
+    for (const file of files) this.reviewDirty.add(file);
+    if (this.reviewTimer || this.unloading) return;
+    this.reviewTimer = window.setTimeout(() => this.flushReviews(), REVIEW_MS);
+  }
+
+  // Asks Identity about the marked notes: whether each waits for the member now, and in which state and round. A change
+  // repaints the panes' counts and the lists that show it; `always` repaints them anyway.
+  flushReviews({ always = false } = {}) {
+    window.clearTimeout(this.reviewTimer);
+    this.reviewTimer = null;
+    const files = [...this.reviewDirty];
+    this.reviewDirty.clear();
+    const reviews = this.reviewsApi(), login = this.reviewLogin;
+    let changed = false;
+    if (files.length) {
+      this.timed('review.check', () => {
+        for (const file of files) {
+          const entry = this.reviewNotes.get(file);
+          if (!entry) continue;
+          const wait = login && reviews ? reviewWait(reviews, file.path, login) : null;
+          if (entry.path === file.path && entry.wait?.state === wait?.state && entry.wait?.round === wait?.round) continue;
+          entry.path = file.path;
+          entry.wait = wait;
+          changed = true;
         }
+      }, () => ({ notes: files.length }));
+    }
+    if (changed || always) this.reviewsChanged();
+  }
+
+  // The waiting pages changed: the panes' counts follow, and so do the lists that show them.
+  reviewsChanged() {
+    this.reviewVersion += 1;
+    for (const view of this.explorerViews()) {
+      if (this.reviewLists.has(view)) this.syncReviewList(view);
+      if (this.rows.has(view)) this.paintRow(view);
+    }
+  }
+
+  // The pages that wait for the member in an upper or middle pane, wherever they lie in its folders (the pane's top-level
+  // folders, and for the upper pane the vault root's own pages) and whatever kind of page they are, as { file, state,
+  // round }, in the order the pane's tree lists them. Worked out once per change of the waiting pages or of the panes.
+  reviewPages(pane) {
+    const { newestFirst, switcher } = this.settings;
+    const key = `${this.reviewVersion}:${this.classifier.generation}:${switcher}:${newestFirst}`;
+    if (this.reviewPagesCache?.key !== key) this.reviewPagesCache = { key };
+    if (!this.reviewPagesCache[pane]) {
+      const tops = this.paneTops(pane), pages = [];
+      for (const [file, { wait }] of this.reviewNotes) {
+        if (!wait) continue;
+        const slash = file.path.indexOf('/');
+        if (slash < 0 ? pane === 'upper' : tops.has(file.path.slice(0, slash))) pages.push({ file, ...wait });
       }
-      this.reviewOpened.set(view, opened);
-    } else {
-      for (const path of this.reviewOpened.get(view) ?? []) if (items[path] && !items[path].collapsed) items[path].setCollapsed?.(true);
-      this.reviewOpened.delete(view);
+      this.reviewPagesCache[pane] = pages.sort((a, b) => treeOrder(a.file.path, b.file.path, newestFirst));
+    }
+    return this.reviewPagesCache[pane];
+  }
+
+  // How many pages wait for the member in a view's pane: the number on its switch.
+  reviewCount(view) {
+    return this.reviewable(view) ? this.reviewPages(this.paneOf(view)).length : 0;
+  }
+
+  // Turns a pane's 待审阅 switch on or off. On, the pane lists only the pages waiting for the member's review, in place of
+  // its tree; the tree stays as it is underneath and comes back unchanged when the switch goes off: its scroll position,
+  // open folders and chosen folder, and its Logs and Agent docs switches, which do not apply meanwhile.
+  setReview(view, on) {
+    const pane = this.modePane(view);
+    this.modes[pane] = { ...this.modes[pane], review: Boolean(on) && this.reviewable(view) };
+    this.syncReviewList(view);
+    if (this.rows.has(view)) this.paintRow(view);
+  }
+
+  // A pane's 待审阅 list follows its switch: drawn again for a view that Obsidian rebuilt, ended where the switch is not
+  // available (another layout, the split off, the unified view, without Identity).
+  syncReviewList(view) {
+    const pane = this.modePane(view);
+    if (this.modes[pane]?.review && !this.reviewable(view)) this.modes[pane] = { ...this.modes[pane], review: false };
+    if (this.modes[pane]?.review) this.openReviewList(view);
+    else this.closeReviewList(view);
+  }
+
+  // Shows a pane's 待审阅 list in place of its tree, which is hidden as it is; its scroll position is kept for its return.
+  openReviewList(view) {
+    const container = this.containerOf(view), tree = view.navFileContainerEl;
+    if (!container || !tree) return;
+    let state = this.reviewLists.get(view);
+    if (state?.el.parentElement !== container) {
+      state?.observer?.disconnect();
+      state?.el.remove();
+      const el = createDiv({ cls: 'split-explorer-review-list', attr: { role: 'list', 'aria-label': T.reviewList } });
+      container.insertBefore(el, tree.nextSibling);
+      state = { el, scroll: state?.scroll ?? tree.scrollTop, signature: null, pages: [], shown: 0, observer: null };
+      this.reviewLists.set(view, state);
+      this.watchReviewList(view, el);
+      this.watchReviewKeys(view);
+      container.addClass('split-explorer-reviewing');
+    }
+    this.renderReviewList(view);
+  }
+
+  // Ends a pane's 待审阅 list: the tree comes back where it was.
+  closeReviewList(view) {
+    const state = this.reviewLists.get(view);
+    if (!state) return;
+    this.reviewLists.delete(view);
+    state.observer?.disconnect();
+    state.el.remove();
+    this.containerOf(view)?.removeClass('split-explorer-reviewing');
+    const tree = view.navFileContainerEl;
+    if (!tree) return;
+    tree.scrollTop = state.scroll;
+    view.tree?.infinityScroll?.compute?.();
+  }
+
+  // Draws a pane's 待审阅 list again when what it shows changed (the waiting pages, their state and round, their order),
+  // keeping its scroll position and the row chosen with the keyboard. With no page it says so.
+  renderReviewList(view) {
+    const state = this.reviewLists.get(view);
+    if (!state) return;
+    const pages = this.reviewPages(this.paneOf(view));
+    const signature = JSON.stringify([T.reviewEmpty, pages.map(({ file, state: step, round }) => [file.path, step, round])]);
+    if (signature === state.signature) return;
+    state.signature = signature;
+    const { el } = state, top = el.scrollTop, drawn = state.shown;
+    el.setAttribute('aria-label', T.reviewList);
+    const focus = el.querySelector('.split-explorer-review-row.has-focus')?.dataset.path;
+    state.observer?.disconnect();
+    el.empty();
+    state.pages = pages;
+    state.shown = 0;
+    if (pages.length === 0) {
+      const empty = el.createDiv({ cls: 'orbit-ui-empty split-explorer-review-empty' });
+      setIcon(empty.createDiv(), REVIEW_ICON);
+      empty.createDiv({ text: T.reviewEmpty });
+      const back = empty.createEl('button', { cls: 'orbit-ui-btn mod-quiet mod-small', text: T.reviewBack });
+      back.addEventListener('click', () => this.setReview(view, false));
+      return;
+    }
+    do this.moreReviewRows(view, state); while (state.shown < Math.min(drawn, pages.length));
+    el.scrollTop = top;
+    if (focus) el.querySelector(`.split-explorer-review-row[data-path="${CSS.escape(focus)}"]`)?.addClass('has-focus');
+  }
+
+  // Draws the next REVIEW_PAGE rows of a 待审阅 list; while more remain, a marker at its end draws more once it comes into
+  // view (one IntersectionObserver per list).
+  moreReviewRows(view, state) {
+    state.el.querySelector(':scope > .split-explorer-review-more')?.remove();
+    const end = Math.min(state.pages.length, state.shown + REVIEW_PAGE), active = this.app.workspace.getActiveFile();
+    for (let at = state.shown; at < end; at++) this.reviewRow(state.el, state.pages[at], active);
+    state.shown = end;
+    state.observer?.disconnect();
+    if (end >= state.pages.length) return;
+    const marker = state.el.createDiv({ cls: 'split-explorer-review-more' });
+    state.observer = state.observer ?? new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting) && this.reviewLists.get(view) === state) this.moreReviewRows(view, state);
+    }, { root: state.el });
+    state.observer.observe(marker);
+  }
+
+  // One row of a 待审阅 list, drawn like a row of Files: the page's name, then in a muted second line its folder (the last
+  // two folders; the whole path in the tooltip), and a chip when changes were requested or the review is in a later round.
+  reviewRow(list, { file, state, round }, active) {
+    const row = list.createDiv({ cls: 'tree-item-self is-clickable split-explorer-review-row', attr: { role: 'listitem', 'data-path': file.path } });
+    row.toggleClass('is-active', file === active);
+    const text = row.createDiv({ cls: 'split-explorer-review-text' });
+    text.createDiv({ cls: 'tree-item-inner split-explorer-review-name', text: file.basename });
+    const folder = parentOf(file.path), parts = folder ? folder.split('/') : [];
+    const where = text.createDiv({ cls: 'split-explorer-review-folder', text: parts.length ? parts.slice(-2).join(' › ') : T.moveRootName });
+    if (parts.length > 2) setTooltip?.(where, folder, { placement: 'bottom' });
+    const chip = state === 'changes-requested' ? [T.reviewChanges, 'orange'] : round > 1 ? [T.reviewRound(round), 'gray'] : null;
+    if (chip) row.createSpan({ cls: 'orbit-ui-chip split-explorer-review-chip', text: chip[0], attr: { 'data-tone': chip[1] } });
+    // Dragged into a note, the row links the page, as a row of Files does.
+    this.app.dragManager?.handleDrag?.(row, (event) => this.app.dragManager.dragFile(event, file));
+  }
+
+  // The pointer on a 待审阅 list, handled on the list itself (its rows come and go): a click opens the page (Mod-click or a
+  // middle click in a new tab), a right-click shows the file's menu, Mod-hover its preview.
+  watchReviewList(view, el) {
+    const hit = (event) => {
+      const row = event.target instanceof Element ? event.target.closest('.split-explorer-review-row') : null;
+      const file = row ? this.app.vault.getAbstractFileByPath(row.dataset.path) : null;
+      return file instanceof TFile ? { row, file } : null;
+    };
+    el.addEventListener('click', (event) => {
+      const target = hit(event);
+      if (!target) return;
+      el.querySelector('.split-explorer-review-row.has-focus')?.removeClass('has-focus');
+      void this.app.workspace.openLinkText(target.file.path, '', Keymap.isModEvent(event));
+    });
+    el.addEventListener('mousedown', (event) => { if (event.button === 1 && hit(event)) event.preventDefault(); });
+    el.addEventListener('auxclick', (event) => {
+      const target = event.button === 1 ? hit(event) : null;
+      if (target) void this.app.workspace.openLinkText(target.file.path, '', 'tab');
+    });
+    el.addEventListener('contextmenu', (event) => {
+      const target = hit(event);
+      if (!target) return;
+      event.preventDefault();
+      const menu = new Menu();
+      this.app.workspace.trigger('file-menu', menu, target.file, REVIEW_MENU, null);
+      menu.showAtMouseEvent(event);
+    });
+    el.addEventListener('mouseover', (event) => {
+      const target = hit(event);
+      if (target) this.app.workspace.trigger('hover-link', { event, source: CORE_VIEW, hoverParent: view, targetEl: target.row, linktext: target.file.path });
+    });
+  }
+
+  // While a pane's 待审阅 list shows, the keys of its view reach the list instead of the hidden tree, whose arrows would
+  // move through rows nobody sees and whose Delete would remove the item chosen there. Keys the list does not use go to
+  // the app's own hotkeys.
+  watchReviewKeys(view) {
+    const scope = view.scope;
+    this.reviewScopes = this.reviewScopes ?? new WeakSet();
+    if (typeof scope?.handleKey !== 'function' || this.reviewScopes.has(scope)) return;
+    this.reviewScopes.add(scope);
+    const plugin = this;
+    this.register(wrapMethod(scope, 'handleKey', (original) => function (event, info) {
+      if (!plugin.reviewLists.has(view)) return original.call(this, event, info);
+      return plugin.reviewListKey(view, event) ? false : this.parent?.handleKey(event, info);
+    }));
+  }
+
+  // The keys of a 待审阅 list: ↑ ↓ Home End choose a row, Enter or Space opens it (Mod+Enter in a new tab). True when the
+  // key was the list's.
+  reviewListKey(view, event) {
+    const el = this.reviewLists.get(view)?.el;
+    const rows = el ? [...el.querySelectorAll('.split-explorer-review-row')] : [];
+    const at = rows.findIndex((row) => row.hasClass('has-focus'));
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+    if (to !== undefined) {
+      const row = rows[at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, to))];
+      if (row) {
+        rows[at]?.removeClass('has-focus');
+        row.addClass('has-focus');
+        row.scrollIntoView({ block: 'nearest' });
+      }
+      return true;
+    }
+    if ((event.key === 'Enter' || event.key === ' ') && rows[at]) {
+      void this.app.workspace.openLinkText(rows[at].dataset.path, '', Keymap.isModEvent(event));
+      return true;
+    }
+    return false;
+  }
+
+  // The open page is marked in the 待审阅 lists, as Files marks it.
+  markReviewActive(file) {
+    for (const { el } of this.reviewLists.values()) {
+      for (const row of el.querySelectorAll('.split-explorer-review-row')) row.toggleClass('is-active', row.dataset.path === file?.path);
     }
   }
 
@@ -4674,6 +4960,8 @@ class SplitExplorerPlugin extends Plugin {
   setScope(view, path, { toggle = false } = {}) {
     const pane = this.paneOf(view);
     if (pane === 'agent') return;
+    // A folder chosen while the 待审阅 list shows is shown in the tree.
+    if (this.reviewLists.has(view)) this.setReview(view, false);
     const current = this.scopeFolder(view)?.path ?? '';
     this.scopes[pane] = toggle && current === path ? '' : path;
     this.saveScopes();
@@ -4792,14 +5080,20 @@ class SplitExplorerPlugin extends Plugin {
       el.toggleClass('is-active', active);
       el.setAttribute('aria-pressed', String(active));
     }
+    // While the 待审阅 list shows, Logs and Agent docs do not apply: they keep their state and look disabled.
+    const reviewing = Boolean(this.modeOf(view).review);
     for (const el of row.querySelectorAll('.split-explorer-mode-button')) {
-      const active = Boolean(this.modeOf(view)[el.dataset.kind]);
+      const active = Boolean(this.modeOf(view)[el.dataset.kind]), off = reviewing && el.dataset.kind !== 'review';
       el.toggleClass('is-active', active);
       el.setAttribute('aria-pressed', String(active));
+      el.toggleClass('is-disabled', off);
+      el.setAttribute('aria-disabled', String(off));
     }
-    // The 待审阅 switch shows how many pages wait in this pane, and is dimmed while none does.
+    // 待审阅 shows how many pages wait for the member in the pane's folders (99+ at most) and is dimmed while none does; it
+    // is hidden while Orbit Identity does not run or does not know the member.
     const review = row.querySelector('.split-explorer-review-button');
     if (review) {
+      review.toggleClass('split-explorer-hidden', !this.reviewable(view));
       const count = this.reviewCount(view);
       const text = count ? String(count > 99 ? '99+' : count) : '';
       if (review.dataset.count !== text) review.dataset.count = text;
@@ -5127,10 +5421,10 @@ class SplitExplorerPlugin extends Plugin {
 
   // Shows a kind (records or audits) in place in a view's pane, or folds it away again; other panes keep theirs. Only the
   // folders that hold such items are listed again, folders keep their open or closed state and the row at the top of
-  // the list stays where it is.
+  // the list stays where it is. While the pane's 待审阅 list shows, the two switches do not apply.
   setMode(view, kind, on) {
     const pane = this.modePane(view);
-    if (!KINDS.includes(kind) || (this.isPanes() && pane === 'agent')) return;
+    if (!KINDS.includes(kind) || (this.isPanes() && pane === 'agent') || this.reviewLists.has(view)) return;
     this.modes[pane] = { ...this.modes[pane], [kind]: Boolean(on) };
     this.decorate(view);
     const section = this.viewSection(view);
@@ -5849,7 +6143,7 @@ class SplitExplorerPlugin extends Plugin {
   // file that no list shows. A deleted folder or one that held the deleted item stops being a pane's target.
   onVaultChange(file, name) {
     if (name === 'delete') {
-      if (this.waiting.delete(file)) this.waitingChanged([]);
+      this.forgetReview(file);
       for (const pane of Object.keys(this.targets)) if (inside(this.targets[pane], file.path)) delete this.targets[pane];
     }
     if (this.unseen(file, name)) return;
@@ -5878,7 +6172,7 @@ class SplitExplorerPlugin extends Plugin {
   // together with other notes that change at the same time.
   onMetadataChanged(file) {
     if (!isNote(file)) return;
-    this.noteWaiting(file);
+    this.noteReview(file);
     const { classifier } = this;
     const known = classifier.properties.has(file);
     const before = classifier.properties.get(file);
@@ -5908,8 +6202,8 @@ class SplitExplorerPlugin extends Plugin {
     if (typeof oldPath !== 'string') return;
     const carried = this.carriedRename(file, oldPath);
     if (file instanceof TFolder) this.noteCarry(oldPath, file.path);
-    // The folders that hold waiting pages are worked out again (reviewFolders).
-    if (file instanceof TFolder || this.waiting?.has(file)) this.waitingVersion += 1;
+    // Pages that wait for the member's review may have moved where Identity does not review them, or to another pane.
+    this.moveReview(file);
     // A pane's target follows its folder.
     for (const pane of Object.keys(this.targets ?? {})) {
       const path = this.targets[pane];

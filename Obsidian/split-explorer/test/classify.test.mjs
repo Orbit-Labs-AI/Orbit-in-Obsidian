@@ -170,3 +170,56 @@ test("explanations name what decides an item's section", () => {
   classifier.invalidate();
   assert.deepEqual(explain("Projects/Orbit/Plan.md"), ["agent", "pending", null, null, null]);
 });
+
+// 待审阅: Identity's review rows (api.reviews.get) and Orbit Board's rule of whom a review waits for.
+const { waitingFor, reviewWait, namesReviewers, reviewKey, treeOrder } = loadPlugin(["waitingFor", "reviewWait", "namesReviewers", "reviewKey", "treeOrder"]);
+
+test("a review waits for its reviewers while pending or revised and for its authors while changes are requested", () => {
+  const row = (state, extra = {}) => ({ state, reviewers: ["bob", "maint"], authors: ["alice"], round: 1, ...extra });
+  assert.equal(waitingFor(row("pending"), "bob"), true);
+  assert.equal(waitingFor(row("pending"), "maint"), true, "every reviewer");
+  assert.equal(waitingFor(row("pending"), "alice"), false, "not the author");
+  assert.equal(waitingFor(row("revised", { round: 2 }), "bob"), true, "a revised page waits for a second round");
+  assert.equal(waitingFor(row("changes-requested"), "alice"), true, "requested changes wait for the author");
+  assert.equal(waitingFor(row("changes-requested"), "bob"), false, "and not for the reviewer");
+  assert.equal(waitingFor(row("changes-requested", { authors: [] }), "bob"), false, "an agent page without authors");
+  assert.equal(waitingFor(row("approved"), "bob"), false);
+  assert.equal(waitingFor(row("pending"), null), false, "nobody without a login");
+  assert.equal(waitingFor(null, "bob"), false);
+  assert.equal(waitingFor(row("approved", { waiting: true }), "bob"), true, "a row that says it is taken at its word");
+  assert.equal(waitingFor(row("pending", { waiting: false }), "bob"), false);
+});
+
+test("a page waits as Identity's review row says, and a path Identity does not review waits for nobody", () => {
+  const rows = {
+    "A/pending.md": { state: "pending", reviewers: ["bob"], authors: [], round: 1 },
+    "A/second.md": { state: "revised", reviewers: ["bob"], authors: [], round: 2 },
+    "A/revise.md": { state: "changes-requested", reviewers: ["maint"], authors: ["bob"], round: 3 },
+    "A/plain.md": null,
+  };
+  const reviews = { get: (path) => { if (!(path in rows)) throw new Error("This page is not available for review."); return rows[path]; } };
+  assert.deepEqual(reviewWait(reviews, "A/pending.md", "bob"), { state: "pending", round: 1 });
+  assert.deepEqual(reviewWait(reviews, "A/second.md", "bob"), { state: "revised", round: 2 });
+  assert.deepEqual(reviewWait(reviews, "A/revise.md", "bob"), { state: "changes-requested", round: 3 });
+  assert.equal(reviewWait(reviews, "A/revise.md", "maint"), null);
+  assert.equal(reviewWait(reviews, "A/plain.md", "bob"), null, "not under review");
+  assert.equal(reviewWait(reviews, "Archive/A/pending.md", "bob"), null, "archived or excluded");
+});
+
+test("only notes that name reviewers are watched, and only their review fields ask Identity again", () => {
+  assert.equal(namesReviewers({ origin: "agent", orbit_reviewers: [] }), true);
+  assert.equal(namesReviewers({ origin: "agent", Orbit_Reviewers: ["bob"] }), false, "reviewState reads the exact key");
+  assert.equal(namesReviewers(null), false);
+  const page = { origin: "agent", status: "review", orbit_reviewers: ["bob"], Author: ["maint"], tags: ["orbit/log"], updated: "2026-11-01" };
+  assert.equal(reviewKey({ ...page, tags: [], updated: "2026-11-11" }), reviewKey(page), "tags and dates do not decide a review");
+  for (const [key, value] of [["status", undefined], ["orbit_review", "changes-requested"], ["orbit_review_round", 2], ["orbit_reviewers", ["bob", "maint"]], ["Author", ["bob"]], ["orbit_author", "bob"], ["origin", "human"]]) {
+    assert.notEqual(reviewKey({ ...page, [key]: value }), reviewKey(page), key);
+  }
+});
+
+test("a pane's waiting pages are listed in its tree's order", () => {
+  const paths = ["产品/b.md", "产品/2026-11-01 记录.md", "产品/子/页面.md", "根.md", "产品/2026-11-02 记录.md", "产品/a 10.md", "产品/a 9.md"];
+  assert.deepEqual([...paths].sort((a, b) => treeOrder(a, b, true)),
+    ["产品/子/页面.md", "产品/2026-11-02 记录.md", "产品/2026-11-01 记录.md", "产品/a 9.md", "产品/a 10.md", "产品/b.md", "根.md"]);
+  assert.deepEqual([...paths].sort((a, b) => treeOrder(a, b, false)).slice(1, 3), ["产品/2026-11-01 记录.md", "产品/2026-11-02 记录.md"]);
+});

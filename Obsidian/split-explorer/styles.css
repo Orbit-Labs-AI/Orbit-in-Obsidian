@@ -2,7 +2,7 @@
  * Orbit Split View (Orbit Labs). Each pane's row of folder icons (drop targets too) and actions, the label above
  * each list in the Two lists layout, which is also a drop target (Obsidian's drag manager adds
  * is-drop-target while items hover over it), the hint the Agent section shows while it is empty, the
- * records and audit buttons, the settings page and the history window. The
+ * records and audit buttons, the 待审阅 list, the settings page and the history window. The
  * lists themselves are Obsidian's own file explorer and keep the theme's styles. Colours and
  * sizes come from Obsidian's variables, and the Orbit suite's where it is loaded, so that light
  * and dark themes both apply.
@@ -474,13 +474,24 @@ body.split-explorer-unified .mod-left-split .workspace-tabs > .workspace-leaf-re
   color: var(--icon-color-active, var(--text-accent));
 }
 
-/* The 待审阅 switch: a small count while pages wait for the member's review, dimmed while none does. */
+/* The 待审阅 switch: a small count while pages wait for the member's review, dimmed while none does, hidden while Orbit
+   Identity does not run. While its list shows, the Logs and Agent docs switches do not apply and look disabled. */
 .split-explorer-review-button {
   position: relative;
 }
 
+.split-explorer-row .split-explorer-hidden {
+  display: none;
+}
+
 .split-explorer-review-button.is-empty:not(.is-active) {
   opacity: 0.45;
+}
+
+.split-explorer-row .split-explorer-mode-button.is-disabled {
+  opacity: 0.35;
+  cursor: default;
+  background-color: transparent;
 }
 
 .split-explorer-review-button[data-count]:not([data-count=""])::after {
@@ -495,6 +506,56 @@ body.split-explorer-unified .mod-left-split .workspace-tabs > .workspace-leaf-re
   color: var(--text-on-accent);
   font-size: 9px;
   line-height: 12px;
+  font-variant-numeric: tabular-nums;
   text-align: center;
   pointer-events: none;
+}
+
+/* The 待审阅 list stands in for the pane's tree, which stays as it is underneath (hidden, with the filter box), and
+   scrolls on its own like the tree. Its rows are Files' own rows (tree-item-self): the page's name, then its folder in a
+   muted second line, and a chip at the end when changes were requested or the review is in a later round. */
+.split-explorer-reviewing > .nav-files-container,
+.split-explorer-reviewing > .nav-header {
+  display: none;
+}
+
+.split-explorer-review-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);
+}
+
+.split-explorer-review-list > .split-explorer-review-row {
+  align-items: center;
+  gap: var(--size-4-2);
+  padding-inline-start: var(--size-4-2);
+}
+
+.split-explorer-review-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.split-explorer-review-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.split-explorer-review-folder {
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+}
+
+.split-explorer-review-row.is-active .split-explorer-review-folder {
+  color: var(--text-muted);
+}
+
+.split-explorer-review-more {
+  height: 1px;
 }
