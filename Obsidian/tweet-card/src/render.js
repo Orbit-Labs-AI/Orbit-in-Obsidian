@@ -114,6 +114,24 @@ function renderLinkStatus(host, state, card, retry) {
   });
 }
 
+/* ---------- Card width ---------- */
+
+// A card's own width (`|480` in its link) on its host, never below what its kind needs to stay readable; without one
+// the card takes the default width of the settings. The column stays the upper limit (width: 100% in styles.css).
+function setCardWidth(host, width, min) {
+  if (width) host.style.setProperty('--tweet-card-width', `${Math.max(width, min)}px`);
+  else host.style.removeProperty('--tweet-card-width');
+}
+
+// The widths a card may take where it stands, { min, max, now }: from its kind's minimum (or the column, when that is
+// narrower) to the width of the note's text column, and the width it has now. Read once per drag or menu, never per
+// pointer move.
+function widthRange(host) {
+  const parent = host.parentElement, style = host.ownerDocument.defaultView.getComputedStyle(parent);
+  const max = Math.floor(parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+  return { min: Math.min(host.orbitCard.ref.provider.minWidth, max), max, now: Math.round(host.getBoundingClientRect().width) };
+}
+
 // Card size, alignment, colours and density are CSS variables and classes on
 // each window's body. Every card follows them, including Reading view sections
 // Obsidian keeps detached until they scroll into view, hover previews and
@@ -140,5 +158,6 @@ function applyStyle(doc, settings) {
 }
 
 module.exports = {
-  ICONS, icon, link, image, formatCount, formatTime, cleanText, renderLinkCard, renderLinkLoading, renderLinkStatus, applyStyle,
+  ICONS, icon, link, image, formatCount, formatTime, cleanText, renderLinkCard, renderLinkLoading, renderLinkStatus,
+  setCardWidth, widthRange, applyStyle,
 };

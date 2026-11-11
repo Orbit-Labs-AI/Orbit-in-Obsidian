@@ -1,13 +1,14 @@
 /*
  * Orbit Cards (Orbit Labs; plugin id orbit-tweet-card). X post cards keep the
  * tweet-card classes; GitHub and web cards are .link-card inside the same box.
- * Cards share one width (550px by default; narrower
- * panes shrink them). Photos and videos keep their own proportions and are never
- * cropped: several items share rows of equal height, and anything taller than
- * the media height limit is scaled down whole. The settings put
- * --tweet-card-width, --tweet-card-media-height and the tweet-card-* classes on
- * <body>; a snippet can override the variables on .tweet-card-host, for example
- * `.tweet-card-host { --tweet-card-width: 600px; }`.
+ * Cards share one default width (550px; narrower panes shrink them), and a card
+ * dragged to its own width carries it inline (--tweet-card-width on its host,
+ * from `|480` in its link), never wider than the note's column. Photos and videos
+ * keep their own proportions and are never cropped: several items share rows of
+ * equal height, and anything taller than the media height limit is scaled down
+ * whole. The settings put --tweet-card-width, --tweet-card-media-height and the
+ * tweet-card-* classes on <body>; a snippet can override the variables on
+ * .tweet-card-host, for example `.tweet-card-host { --tweet-card-width: 600px; }`.
  */
 
 .tweet-card-host {
@@ -19,7 +20,11 @@
   container-type: inline-size;
 }
 
+/* The host is its own formatting context (container-type), so it steps aside from a float that reaches into its
+   paragraph from the section above (Orbit Comments floats its passage button there). A left-aligned card beside it
+   keeps its place; a centred one would be centred in what is left, so it clears the float instead. */
 .tweet-card-centered .tweet-card-host {
+  clear: both;
   margin-inline: auto;
 }
 
@@ -37,6 +42,11 @@
 .tweet-card-centered .tweet-card-host--editor {
   display: block;
   margin: 0.3em auto;
+}
+
+/* A card line in Live Preview while its link is hidden: Obsidian's external-link icon goes with the link. */
+.tweet-card-line .external-link {
+  display: none;
 }
 
 .tweet-card-host .tweet-card {
@@ -825,6 +835,76 @@
   }
 }
 
+/*
+ * Resize handles, as Obsidian offers for images: a slim bar inside the end edge
+ * (and the start edge of a centred card), shown while the pointer is over the
+ * card. The bar sits in the card's padding, 5px from its edge, clear of the
+ * content; the hit area is 20px wide.
+ */
+
+.tweet-card-host .tweet-card-resize {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  width: 20px;
+  padding-inline-end: 5px;
+  height: 56px;
+  max-height: calc(100% - 24px);
+  transform: translateY(-50%);
+  cursor: ew-resize;
+  opacity: 0;
+  touch-action: none;
+  user-select: none;
+  transition: opacity 120ms ease;
+}
+
+.tweet-card-host .tweet-card-resize.mod-end {
+  inset-inline-end: 0;
+}
+
+.tweet-card-host .tweet-card-resize.mod-start {
+  inset-inline-start: 0;
+  display: none;
+  justify-content: flex-start;
+  padding-inline: 5px 0;
+}
+
+.tweet-card-centered .tweet-card-host .tweet-card-resize.mod-start {
+  display: flex;
+}
+
+.tweet-card-resize::after {
+  content: "";
+  width: 4px;
+  height: 100%;
+  max-height: 36px;
+  border-radius: 999px;
+  background-color: var(--text-faint);
+  box-shadow: 0 0 0 1px var(--background-primary);
+  transition: background-color 120ms ease;
+}
+
+.tweet-card-host:hover .tweet-card-resize,
+.tweet-card-host.is-resizing .tweet-card-resize {
+  opacity: 1;
+}
+
+.tweet-card-resize:hover::after,
+.tweet-card-host.is-resizing .tweet-card-resize::after {
+  background-color: var(--interactive-accent);
+}
+
+/* While an edge is dragged, the whole window shows the resize cursor and selects no text. */
+body.tweet-card-resizing,
+body.tweet-card-resizing * {
+  cursor: ew-resize !important;
+  user-select: none !important;
+}
+
 /* Link cards (GitHub, web pages): a site line, a title, a description and a meta line in the tweet card's box. */
 
 .link-card__site {
@@ -853,9 +933,14 @@
   text-overflow: ellipsis;
 }
 
+/* A long title wraps to three lines at most, so a narrow card stays short. */
 .tweet-card-host .tweet-card a.link-card__title {
+  display: -webkit-box;
+  overflow: hidden;
   color: var(--tc-fg);
   font-weight: 700;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .tweet-card-host .tweet-card a.link-card__title:hover {
@@ -936,7 +1021,9 @@
     animation: none;
   }
 
-  .tweet-card-host .tweet-card {
+  .tweet-card-host .tweet-card,
+  .tweet-card-host .tweet-card-resize,
+  .tweet-card-resize::after {
     transition: none;
   }
 }

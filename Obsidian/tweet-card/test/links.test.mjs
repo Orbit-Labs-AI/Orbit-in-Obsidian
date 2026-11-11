@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadPlugin } from "./load-plugin.mjs";
 
-const { postIdOf, matchLinkLine, safeUrl, syndicationToken } = loadPlugin(["postIdOf", "matchLinkLine", "safeUrl", "syndicationToken"]);
+const { postIdOf, matchLinkLine, safeUrl, syndicationToken, parseLinkLine, splitWidth, escapeLabel, resizeLink, switchLink, shortText } = loadPlugin([
+  "postIdOf", "matchLinkLine", "safeUrl", "syndicationToken", "parseLinkLine", "splitWidth", "escapeLabel", "resizeLink", "switchLink", "shortText",
+]);
+// A line with an edit ({ from, to, insert }) applied.
+const apply = (text, change) => (change ? text.slice(0, change.from) + change.insert + text.slice(change.to) : null);
 
 test("post links on X, Twitter and the embed mirrors yield the post ID", () => {
   const cases = {
@@ -70,6 +74,36 @@ test("a line becomes a card only when the link stands alone", () => {
   ]) {
     assert.equal(matchLinkLine(line), null, line);
   }
+});
+
+test("a card's own width is the |pixels at the end of its link text, and the title stays \"card\"", () => {
+  const line = '- [acme/widgets#3|480](https://github.com/acme/widgets/issues/3 "card")';
+  const match = matchLinkLine(line, false);
+  assert.deepEqual({ name: match.name, width: match.width, title: match.title }, { name: "acme/widgets#3", width: 480, title: "card" });
+  for (const [label, width] of [["a|480", 480], ["|480", 480], ["a\\|480", null], ["a|5", null], ["a|48000", null], ["Q3 | 2026", null], ["a|480 ", null]]) {
+    assert.equal(splitWidth(label).width, width, label);
+  }
+  assert.equal(parseLinkLine("https://x.com/a/status/1").width, null, "a bare link has none");
+  assert.equal(splitWidth(escapeLabel("example.com › a|480")).width, null, "a pipe in a short text is escaped, never a width");
+});
+
+test("resizing rewrites only the link text, in one edit", () => {
+  const card = '[acme/widgets#3](https://github.com/acme/widgets/issues/3 "card")';
+  assert.equal(apply(card, resizeLink(card, 360, shortText)), '[acme/widgets#3|360](https://github.com/acme/widgets/issues/3 "card")');
+  const sized = "> - [Guide|360](<https://example.com/a(b)> 'card')";
+  assert.equal(apply(sized, resizeLink(sized, 520, shortText)), "> - [Guide|520](<https://example.com/a(b)> 'card')", "the URL and the title stay as written");
+  assert.equal(apply(sized, resizeLink(sized, null, shortText)), "> - [Guide](<https://example.com/a(b)> 'card')", "no width: the default width");
+  const bare = "  https://x.com/sample/status/2061747648764530968";
+  assert.equal(apply(bare, resizeLink(bare, 420, shortText)), '  [X @sample|420](https://x.com/sample/status/2061747648764530968 "card")',
+    "a bare post link becomes a titled link with its short text");
+  assert.equal(resizeLink("see https://x.com/a/status/1", 400, shortText), null);
+});
+
+test("switching a card to a link drops its width; switching a link to a card keeps one", () => {
+  const sized = '[acme/widgets#3|480](https://github.com/acme/widgets/issues/3 "card")';
+  assert.equal(apply(sized, switchLink(sized, false, false, shortText)), "[acme/widgets#3](https://github.com/acme/widgets/issues/3)");
+  const plain = "[acme/widgets#3|480](https://github.com/acme/widgets/issues/3)";
+  assert.equal(apply(plain, switchLink(plain, true, false, shortText)), sized);
 });
 
 test("only http(s) links and allow-listed media hosts survive", () => {

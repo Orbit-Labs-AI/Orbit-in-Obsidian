@@ -156,8 +156,10 @@ function render(host, data, settings, ref) {
   });
 }
 
+// At 240 px the site line, a three-line title and the wrapped meta line still read well.
 const provider = {
   id: 'github',
+  minWidth: 240,
   match,
   valid: (data) => data?.v === DATA,
   ttl: (key) => (key.startsWith('commit:') ? 365 * 24 * HOUR : key.startsWith('repo:') ? 24 * HOUR : HOUR),

@@ -667,8 +667,11 @@ function shortText(key, url) {
 }
 
 // Keyed by the post ID. Cached posts are refreshed after the device setting refreshHours (the store's default ttl).
+// Narrower than 280 px the header, the footer's date and counts and a media grid stop fitting (X's own embeds stop at
+// 250 px).
 const provider = {
   id: 'x',
+  minWidth: 280,
   match: (url) => postIdOf(url),
   valid: (data) => data?.v === SCHEMA,
   async fetch(ref) {

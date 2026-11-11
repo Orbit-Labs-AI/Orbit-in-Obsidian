@@ -8,6 +8,7 @@ const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
 const { syntaxTree } = require('@codemirror/language');
 const { matchLinkLine } = require('./links');
 const { resolve } = require('./registry');
+const { setCardWidth } = require('./render');
 
 const refreshCards = StateEffect.define();
 const CODE_NODE = /codeblock|inline-code|math|comment|frontmatter/i;
@@ -20,45 +21,58 @@ function insideCode(tree, pos) {
 }
 
 class CardWidget extends WidgetType {
-  constructor(plugin, ref) {
+  constructor(plugin, ref, width) {
     super();
     this.plugin = plugin;
     this.ref = ref;
+    // The card's own width from its link (`|480`), or null.
+    this.width = width;
     // Raised per provider when what its cards show changes (settings, language, a GitHub connection).
     this.epoch = plugin.epochs[ref.provider.id];
   }
 
-  eq(other) {
-    return other.ref.id === this.ref.id && other.epoch === this.epoch;
+  get key() {
+    return this.width ? `${this.ref.id}|${this.width}` : this.ref.id;
   }
 
-  // The card's last measured height, so the editor places lines below an off-screen card without measuring it.
+  eq(other) {
+    return other.ref.id === this.ref.id && other.epoch === this.epoch && other.width === this.width;
+  }
+
+  // The card's last measured height at this width, so the editor places lines below an off-screen card without
+  // measuring it.
   get estimatedHeight() {
-    return this.plugin.heights.get(this.ref.id) ?? -1;
+    return this.plugin.heights.get(this.key) ?? -1;
+  }
+
+  // Remembers the card's height once the editor measures (after a render or a new width).
+  measure(view, host) {
+    const key = this.key, heights = this.plugin.heights;
+    if (!host.isConnected) return;
+    view.requestMeasure({ key: host, read: () => host.offsetHeight, write: (height) => {
+      if (!(height > 0)) return;
+      heights.delete(key);
+      heights.set(key, height);
+      if (heights.size > 500) heights.delete(heights.keys().next().value);
+    } });
   }
 
   toDOM(view) {
     const host = createDiv({ cls: 'tweet-card-host tweet-card-host--editor' });
-    // Clicking the card body (not a link, control or media) moves the cursor onto
-    // the line, which reveals the link text for editing.
-    host.addEventListener('mousedown', (event) => {
-      if (event.button !== 0 || event.target.closest('a, button, .tweet-card__media')) return;
-      event.preventDefault();
-      const line = view.state.doc.lineAt(view.posAtDOM(host));
-      view.dispatch({ selection: { anchor: line.to } });
-      view.focus();
-    });
-    const id = this.ref.id, heights = this.plugin.heights;
-    this.plugin.mount(host, this.ref, () => {
-      if (!host.isConnected) return;
-      view.requestMeasure({ key: host, read: () => host.offsetHeight, write: (height) => {
-        if (!(height > 0)) return;
-        heights.delete(id);
-        heights.set(id, height);
-        if (heights.size > 500) heights.delete(heights.keys().next().value);
-      } });
-    }, { view });
+    host.orbitEpoch = this.epoch;
+    this.plugin.mount(host, this.ref, () => this.measure(view, host), { view }, this.width);
     return host;
+  }
+
+  // Only the width changed (a resize, its undo, or an edit from another device): the card keeps its element and its
+  // content, so nothing is rebuilt and nothing flickers.
+  updateDOM(dom, view) {
+    const card = dom.orbitCard;
+    if (card?.ref.id !== this.ref.id || dom.orbitEpoch !== this.epoch) return false;
+    card.width = this.width;
+    setCardWidth(dom, this.width, this.ref.provider.minWidth);
+    this.measure(view, dom);
+    return true;
   }
 }
 
@@ -92,9 +106,14 @@ function cardDecorations(plugin, view) {
       if (insideCode(tree, line.from + match.start)) continue;
       lines.push([line.from, line.to]);
       const editing = state.selection.ranges.some((r) => r.from <= line.to && r.to >= line.from);
-      // Off the cursor line the link text is hidden; the card itself stays put either way.
-      if (!editing) builder.add(line.from + match.start, line.from + match.end, Decoration.replace({}));
-      builder.add(line.to, line.to, Decoration.widget({ widget: new CardWidget(plugin, ref), side: 1 }));
+      // Off the cursor line the link text is hidden; the card itself stays put either way. Obsidian draws a link's
+      // external-link icon as a widget of its own, which outranks the hidden range, so the line's class hides it
+      // (styles.css) and the card starts at the column's edge.
+      if (!editing) {
+        builder.add(line.from, line.from, Decoration.line({ class: 'tweet-card-line' }));
+        builder.add(line.from + match.start, line.from + match.end, Decoration.replace({}));
+      }
+      builder.add(line.to, line.to, Decoration.widget({ widget: new CardWidget(plugin, ref, match.width), side: 1 }));
     }
   }
   return { decorations: builder.finish(), lines, pending };

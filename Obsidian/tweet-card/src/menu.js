@@ -1,81 +1,135 @@
 'use strict';
 
-// The card menu (a small button on the card, and the card's context menu) and the switch between card and link.
-// Notes change only through the member's own action: in Live Preview through an editor transaction, in Reading view
-// through vault.process on the one line of the section that holds the link. The command does the same for the line
-// under the cursor.
+// The card menu (a small button on the card, and the card's context menu) and the edits behind it: show the card as a
+// link, give it its own width (wider, narrower, back to the default width), and the commands for the cursor's line.
+// Notes change only through the member's own action: in Live Preview through one editor transaction on the widget's
+// line, in Reading view through vault.process on the one line of the card's section that holds the link, and only
+// while the note is still the text that view rendered.
 
-const { Menu, Notice, setIcon } = require('obsidian');
+const { Menu, Notice } = require('obsidian');
 const { lang } = require('./strings');
-const { parseLinkLine, isCard, switchLink, sameUrl, safeUrl } = require('./links');
+const { parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl } = require('./links');
 const { shortText } = require('./registry');
+const { setCardWidth, widthRange } = require('./render');
+
+// The step of the menu's Wider and Narrower, in pixels.
+const STEP = 80;
 
 function attempt(call) {
   try { return call(); } catch (_) { return null; }
 }
 
-// Writes the card's line as a link (`on` false) or as a card; true when the note changed.
-async function switchCard(plugin, host, on) {
+function lf(text) {
+  return String(text).replace(/\r\n?/g, '\n');
+}
+
+// Whether the card can write its width where it stands: Live Preview, or Reading view of a Markdown note (not a canvas,
+// whose text lives in JSON).
+function resizable(host) {
+  const where = host.orbitCard?.where;
+  return Boolean(where?.view || /\.md$/i.test(where?.sourcePath || ''));
+}
+
+// Rewrites the line that holds the card's link. `accept(link)` says whether a line's link is this card's, `edit(text)`
+// returns the change ({ from, to, insert } in the line). Live Preview: the widget's own line in one transaction, so one
+// undo restores it and the cursor maps through it. Reading view: the one accepted line of the card's section while the
+// note is still the text the view rendered; once the note changed (or the section is unknown) its line numbers may
+// point elsewhere, so the link must be the only accepted one in the whole note. True when the note changed; otherwise
+// a notice says why.
+async function editLine(plugin, host, accept, edit) {
   const { ref, where } = host.orbitCard || {};
-  if (!ref) return false;
-  const named = plugin.settings.namedLinks;
+  if (!ref || !host.isConnected) return false;
+  let change = null, stale = false;
   if (where?.view) {
     const { view } = where;
     const line = attempt(() => view.state.doc.lineAt(view.posAtDOM(host)));
-    const change = line && switchLink(line.text, on, named, shortText);
-    if (!change || !sameUrl(change.url, ref.url)) return false;
-    view.dispatch({ changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert }, userEvent: 'input' });
-    return true;
-  }
-  const file = plugin.app.vault.getAbstractFileByPath(where?.sourcePath || '');
-  let changed = false;
-  if (file && 'extension' in file) {
+    const link = line && parseLinkLine(line.text);
+    change = link && sameUrl(link.url, ref.url) && accept(link) ? edit(line.text) : null;
+    if (change) view.dispatch({ changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert }, userEvent: 'input' });
+  } else {
+    const file = plugin.app.vault.getAbstractFileByPath(where?.sourcePath || '');
     const section = attempt(() => where.ctx?.getSectionInfo?.(where.el));
-    await plugin.app.vault.process(file, (text) => {
-      const lines = text.split('\n');
-      const last = section ? Math.min(section.lineEnd, lines.length - 1) : lines.length - 1;
-      const found = [];
-      for (let i = section ? section.lineStart : 0; i <= last; i += 1) {
-        const link = parseLinkLine(lines[i]);
-        if (link && isCard(link, named) !== on && sameUrl(link.url, ref.url)) found.push(i);
-      }
-      if (found.length !== 1) return text;
-      const index = found[0], change = switchLink(lines[index], on, named, shortText);
-      lines[index] = lines[index].slice(0, change.from) + change.insert + lines[index].slice(change.to);
-      changed = true;
-      return lines.join('\n');
-    });
+    if (file && 'extension' in file) {
+      await plugin.app.vault.process(file, (text) => {
+        const current = Boolean(section) && lf(text) === lf(section.text);
+        stale = Boolean(section) && !current;
+        const lines = text.split('\n');
+        const last = current ? Math.min(section.lineEnd, lines.length - 1) : lines.length - 1;
+        const found = [];
+        for (let i = current ? section.lineStart : 0; i <= last; i += 1) {
+          const link = parseLinkLine(lines[i]);
+          if (link && sameUrl(link.url, ref.url) && accept(link)) found.push(i);
+        }
+        change = found.length === 1 ? edit(lines[found[0]]) : null;
+        if (!change) return text;
+        const index = found[0];
+        lines[index] = lines[index].slice(0, change.from) + change.insert + lines[index].slice(change.to);
+        return lines.join('\n');
+      }).catch(() => { change = null; });
+    }
   }
-  if (!changed) new Notice(lang.T.lineNotFound);
+  if (!change) new Notice(stale ? lang.T.noteChanged : lang.T.lineNotFound);
+  return Boolean(change);
+}
+
+// Writes the card's line as a link (`on` false) or as a card; true when the note changed.
+function switchCard(plugin, host, on) {
+  const named = plugin.settings.namedLinks;
+  return editLine(plugin, host, (link) => isCard(link, named) !== on, (text) => switchLink(text, on, named, shortText));
+}
+
+// Gives the card its own width in pixels, written into its link (`width` null: back to the default width); true when
+// the note changed. A width that is refused, or the same as before, leaves the card at the width its link holds. In
+// Reading view the line must also hold the width the view rendered.
+async function resizeCard(plugin, host, width) {
+  const card = host.orbitCard;
+  if (!card) return false;
+  const value = width === null ? null : Math.round(width);
+  const named = plugin.settings.namedLinks;
+  const changed = value !== card.width && await editLine(plugin, host,
+    (link) => isCard(link, named) && (Boolean(card.where?.view) || link.width === card.width),
+    (text) => resizeLink(text, value, shortText));
+  if (changed) card.width = value;
+  setCardWidth(host, card.width, card.ref.provider.minWidth);
   return changed;
 }
 
+// The card's menu, at the pointer, or below the card's menu button when the keyboard opened it.
 function openMenu(plugin, host, event) {
-  const { ref } = host.orbitCard || {};
-  if (!ref) return;
-  const T = lang.T, href = safeUrl(ref.url), menu = new Menu();
+  const card = host.orbitCard;
+  if (!card) return;
+  const T = lang.T, href = safeUrl(card.ref.url), menu = new Menu();
   menu.addItem((item) => item.setTitle(T.showAsLink).setIcon('link').onClick(() => switchCard(plugin, host, false)));
-  menu.addItem((item) => item.setTitle(T.copyLink).setIcon('copy').onClick(() => navigator.clipboard?.writeText(ref.url)));
+  if (resizable(host)) {
+    const { min, max, now } = widthRange(host);
+    menu.addSeparator();
+    menu.addItem((item) => item.setTitle(T.wider).setIcon('chevrons-left-right').setDisabled(now >= max)
+      .onClick(() => resizeCard(plugin, host, Math.min(now + STEP, max))));
+    menu.addItem((item) => item.setTitle(T.narrower).setIcon('chevrons-right-left').setDisabled(now <= min)
+      .onClick(() => resizeCard(plugin, host, Math.max(now - STEP, min))));
+    menu.addItem((item) => item.setTitle(T.defaultWidth).setIcon('rotate-ccw').setDisabled(card.width === null)
+      .onClick(() => resizeCard(plugin, host, null)));
+    menu.addSeparator();
+  }
+  menu.addItem((item) => item.setTitle(T.copyLink).setIcon('copy').onClick(() => navigator.clipboard?.writeText(card.ref.url)));
   if (href) menu.addItem((item) => item.setTitle(T.openInBrowser).setIcon('external-link').onClick(() => window.open(href, '_blank')));
-  menu.showAtMouseEvent(event);
+  if (event && (event.type === 'contextmenu' || event.detail)) {
+    menu.showAtMouseEvent(event);
+    return;
+  }
+  const rect = (host.querySelector('.tweet-card-menu') || host).getBoundingClientRect();
+  menu.showAtPosition({ x: rect.left, y: rect.bottom }, host.ownerDocument);
 }
 
-// The menu button, added after each render (renders empty the host), and the context menu, added once per host.
-function addMenu(plugin, host) {
-  const button = host.createEl('button', { cls: 'tweet-card-menu clickable-icon', attr: { type: 'button', 'aria-label': lang.T.cardMenu } });
-  setIcon(button, 'more-horizontal');
-  button.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openMenu(plugin, host, event);
-  });
-  if (host.orbitMenu) return;
-  host.orbitMenu = true;
-  host.addEventListener('contextmenu', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openMenu(plugin, host, event);
-  });
+// The command: opens the menu of the card on the cursor's line, so the keyboard reaches it in Live Preview, where the
+// editor keeps the focus.
+function lineMenu(plugin, checking, editor) {
+  const view = editor.cm, number = editor.getCursor().line + 1;
+  const host = view && Array.from(view.contentDOM.querySelectorAll('.tweet-card-host'))
+    .find((el) => el.orbitCard && attempt(() => view.state.doc.lineAt(view.posAtDOM(el)).number) === number);
+  if (!host) return false;
+  if (!checking) openMenu(plugin, host, null);
+  return true;
 }
 
 // The command: the link alone on the cursor's line becomes a card, or a card becomes a link.
@@ -90,4 +144,4 @@ function toggleLine(plugin, checking, editor) {
   return true;
 }
 
-module.exports = { switchCard, openMenu, addMenu, toggleLine };
+module.exports = { STEP, resizable, editLine, switchCard, resizeCard, openMenu, lineMenu, toggleLine };

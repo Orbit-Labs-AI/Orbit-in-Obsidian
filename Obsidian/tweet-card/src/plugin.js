@@ -7,9 +7,10 @@
  * view: X post links, as Tweet Card always did (bare, or named while the team
  * setting allows it), and any link titled "card" ([text](url "card")): GitHub
  * issues, pull requests, repositories and commits, and other web pages. A paste of
- * one URL inserts a short link, and each card's menu switches it to a link and
- * back; these are the only edits the plugin makes to notes. Fetched cards are
- * cached on this device only (cache.json, next to this file).
+ * one URL inserts a short link, each card's menu switches it to a link and back,
+ * and dragging a card's edge gives it its own width, kept in the link's text
+ * ([text|480](url "card")); these are the only edits the plugin makes to notes.
+ * Fetched cards are cached on this device only (cache.json, next to this file).
  *
  * The sources are the modules of this folder; orbit-collab-core/build.mjs bundles
  * them into main.js. Obsidian supplies `obsidian` and `@codemirror/*`; there are no
@@ -20,7 +21,7 @@
 
 const { MarkdownView, Plugin, debounce } = require('obsidian');
 const { lang, setLanguage } = require('./strings');
-const { applyStyle } = require('./render');
+const { applyStyle, setCardWidth } = require('./render');
 const { matchLinkLine } = require('./links');
 const { fetchable } = require('./policy');
 const { PROVIDERS, resolve } = require('./registry');
@@ -29,7 +30,8 @@ const { DEFAULTS, DETECT_KEYS, sanitizeSettings, TweetCardSettingTab } = require
 const { refreshCards, editorExtension } = require('./live-preview');
 const { renderLinks } = require('./reading-view');
 const { pasteLink } = require('./paste');
-const { addMenu, switchCard, toggleLine } = require('./menu');
+const { switchCard, resizeCard, lineMenu, toggleLine } = require('./menu');
+const { addControls, listen } = require('./controls');
 
 // Plugins of the Orbit collaboration suite that this one follows when they run.
 const IDENTITY_PLUGIN = 'orbit-identity';
@@ -68,6 +70,7 @@ class TweetCardPlugin extends Plugin {
     this.waiting = new Map();   // Reading view: card host → its fetch, until it comes near view
     this.hosts = new Map();     // Reading view: card host → when it was mounted, to re-mount it when what cards show changes
     this.nearObservers = new Map();
+    this.listening = new WeakSet();  // documents whose card controls are listened to
     this.swept = 0;
     // Writing the cache serialises every kept card: it waits for an idle moment, so typing and scrolling stay smooth.
     this.saveCache = debounce(() => this.whenIdle(() => this.writeCache()), 2000, true);
@@ -82,7 +85,11 @@ class TweetCardPlugin extends Plugin {
     this.applySettings();
     if (cache.moved) this.moveCache(saved);
     this.restyle();
-    this.registerEvent(this.app.workspace.on('window-open', (_, win) => applyStyle(win.document, this.settings)));
+    for (const doc of this.documents()) listen(this, doc);
+    this.registerEvent(this.app.workspace.on('window-open', (_, win) => {
+      applyStyle(win.document, this.settings);
+      listen(this, win.document);
+    }));
     this.registerEvent(this.app.workspace.on('window-close', (_, win) => this.windowClosed(win)));
 
     this.registerEditorExtension(editorExtension(this));
@@ -90,6 +97,7 @@ class TweetCardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on('editor-paste', (evt, editor, info) => this.paste(evt, editor, info)));
     this.addCommand({ id: 'refresh-cards', name: lang.T.refresh, callback: () => this.refetch() });
     this.addCommand({ id: 'toggle-line-card', name: lang.T.toggleLine, editorCheckCallback: (checking, editor) => toggleLine(this, checking, editor) });
+    this.addCommand({ id: 'line-card-menu', name: lang.T.lineMenu, editorCheckCallback: (checking, editor) => lineMenu(this, checking, editor) });
     this.addSettingTab(this.settingTab = new TweetCardSettingTab(this.app, this));
     // The suite: Orbit Identity's language and Orbit Sync's team settings, when they run; Orbit Projects' connection
     // and cache decide what GitHub cards show.
@@ -233,9 +241,10 @@ class TweetCardPlugin extends Plugin {
   // Projects), or a loading card that is filled once the request answers. `where`: { view } in Live Preview, where a
   // link may still be typed, so the request waits until it has settled; { sourcePath, ctx, el } in Reading view, where
   // it waits until the card comes near view. A stale cached card refreshes the same way, and only a fresh answer
-  // replaces it.
-  mount(host, ref, onChange, where) {
-    host.orbitCard = { ref, where };
+  // replaces it. `width`: the card's own width from its link, or null for the default width.
+  mount(host, ref, onChange, where, width = null) {
+    host.orbitCard = { ref, where, width };
+    setCardWidth(host, width, ref.provider.minWidth);
     const settle = Boolean(where?.view);
     if (!settle) this.track(host);
     const { provider } = ref;
@@ -245,11 +254,11 @@ class TweetCardPlugin extends Plugin {
       else {
         const retry = result.state === 'error' ? () => {
           this.store.failures.delete(ref.id);
-          this.mount(host, ref, onChange, where);
+          this.mount(host, ref, onChange, where, host.orbitCard.width);
         } : null;
         provider.renderStatus(host, result.state, ref, retry);
       }
-      addMenu(this, host);
+      addControls(host);
       if (onChange) onChange();
     };
     const known = this.store.peek(ref) || provider.local?.(ref, this.app) || (this.offline ? { state: 'offline' } : null);
@@ -322,6 +331,12 @@ class TweetCardPlugin extends Plugin {
     return switchCard(this, host, on);
   }
 
+  // What a drag, a double click on a handle and the menu's width items do: writes the card's own width into its link
+  // (`width` null: the default width).
+  resizeCard(host, width) {
+    return resizeCard(this, host, width);
+  }
+
   // Whether a "card" link to `url` may request that host (web pages only; X and GitHub ask fixed API hosts).
   fetchable(url) {
     return fetchable(url);
@@ -362,7 +377,7 @@ class TweetCardPlugin extends Plugin {
     }
     for (const host of [...this.hosts.keys()]) {
       const card = host.orbitCard;
-      if (card && (!providerId || card.ref.provider.id === providerId)) this.mount(host, card.ref, null, card.where);
+      if (card && (!providerId || card.ref.provider.id === providerId)) this.mount(host, card.ref, null, card.where, card.width);
     }
   }
 

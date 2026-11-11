@@ -82,6 +82,7 @@ function frame(ref, data) {
 
 const provider = {
   id: 'web',
+  minWidth: 240,
   match,
   valid: (data) => data?.v === DATA,
   ttl: () => TTL,
