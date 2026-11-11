@@ -218,9 +218,11 @@ function toolbar(parent, { sub = false } = {}) {
     if (need() <= room) return;
     more ||= moreButton();
     more.hidden = false;
-    // More goes last, but before a trailing primary action, which always stays at the row's end.
-    const last = [...end.children].filter(node => node !== more).at(-1);
-    end.insertBefore(more, last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null);
+    // More goes last, but before a trailing primary action, which always stays at the row's end. It moves only when it
+    // is not in its place yet: a move takes it out of the document for a moment, which drops its focus and the click in
+    // progress on it (a press on More moves the focus into the row, and the row fits again before the button is up).
+    const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
+    if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
     const candidates = [...start.children, ...end.children].filter(node => node !== more && node.dataset.fold !== undefined && !node.hidden)
       .sort((a, b) => (Number(a.dataset.fold) || 0) - (Number(b.dataset.fold) || 0));
     for (const node of candidates) {

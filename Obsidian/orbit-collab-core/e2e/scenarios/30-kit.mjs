@@ -336,12 +336,24 @@ const center = (host, ref, block = 'nearest') => host.eval((ref, block) => {
   return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
 }, ref, block);
 const mouse = (host, type, { x, y }) => host.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+// Clicks with the pointer as a person does, the button held down for 100 ms (several frames run in between, as they do
+// for a hand), and reports what the click met, for the evidence of a check that needs it: the element on top at that
+// point, the pointer events that reached a listener on the window (capturing, added for this click only) and the focus.
 async function click(host, ref, block) {
   const point = await center(host, ref, block);
-  if (!point) return false;
-  await mouse(host, 'mouseMoved', point); await mouse(host, 'mousePressed', point); await mouse(host, 'mouseReleased', point);
-  return true;
+  if (!point) return { ok: false };
+  await host.eval(({ x, y }) => {
+    const name = node => node?.nodeType === 1 ? `${node.tagName.toLowerCase()}${node.className && typeof node.className === 'string' ? `.${node.className.trim().split(/\s+/).slice(0, 3).join('.')}` : ''}` : String(node?.nodeName || node);
+    const trace = window.__kitClick = { hit: name(document.elementFromPoint(x, y)), events: [], name };
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) window.addEventListener(type, event => trace.events.push(`${type} ${name(event.target)}`), { capture: true, once: true });
+    return true;
+  }, point);
+  await mouse(host, 'mouseMoved', point); await mouse(host, 'mousePressed', point); await sleep(100); await mouse(host, 'mouseReleased', point);
+  return { ok: true, ...await host.eval(() => { const { name, ...trace } = window.__kitClick; delete window.__kitClick; return { ...trace, focus: name(document.activeElement) }; }) };
 }
+// What lies over the page: open dialogs, menus, popovers and suggestions, and the focused element.
+const overlays = host => host.eval(() => ({ modals: document.querySelectorAll('.modal-container').length, menus: document.querySelectorAll('.menu').length, popovers: document.querySelectorAll('.orbit-ui-popover, .popover').length,
+  suggestions: document.querySelectorAll('.suggestion-container').length, active: document.activeElement ? `${document.activeElement.tagName.toLowerCase()}.${String(document.activeElement.className || '').trim().split(/\s+/).slice(0, 2).join('.')}` : null }));
 // Listeners on the document (pointerdown and scroll, capturing) and on the window (resize), as DevTools lists them.
 async function listeners(host) {
   const count = async (expression, types) => {
@@ -444,28 +456,31 @@ export default {
       ctx.check('Escape closes the popover and returns focus to its anchor', closed.gone && closed.focusBack && closed.expanded === 'false', closed);
       ctx.check('an open popover adds its listeners and a closed one leaves none behind', busy.document === idle.document + 2 && busy.window === idle.window + 1 && after2.document === idle.document && after2.window === idle.window, { idle, open: busy, closed: after2 });
 
-      // A narrow toolbar folds into More and stays one row; More lists what folded.
+      // A narrow toolbar folds into More and stays one row; More, clicked by hand (focus moves into the toolbar while the
+      // button is down), lists what folded.
       const narrow = await host.eval(() => { const bar = window.__orbitKit.ids.narrow, more = bar.el.querySelector('.orbit-ui-toolbar-more');
         return { height: bar.el.getBoundingClientRect().height, width: bar.el.clientWidth, folded: bar.el.querySelectorAll('.is-folded').length, more: Boolean(more && !more.hidden),
           fits: bar.start.scrollWidth + bar.end.scrollWidth <= bar.el.clientWidth, wide: window.__orbitKit.ids.bar.el.querySelectorAll('.is-folded').length }; });
       ctx.check('a 360 px toolbar folds controls into More and stays one 36 px row', narrow.height === 36 && narrow.folded >= 1 && narrow.more && narrow.fits && narrow.wide === 0, narrow);
-      await click(host, '.kg-pane.mod-side .orbit-ui-toolbar-more');
+      const moreClick = await click(host, '.kg-pane.mod-side .orbit-ui-toolbar-more');
       await sleep(300);
       const menu = await host.eval(() => [...document.querySelectorAll('.orbit-ui-popover .orbit-ui-pop-row')].map(row => row.textContent.trim()));
-      ctx.check('More lists the folded controls', menu.length >= 2, menu);
+      ctx.check('More lists the folded controls', menu.length >= 2, menu.length >= 2 ? menu : { menu, click: moreClick, overlays: await overlays(host) });
       await ctx.shot(host, 'more-menu');
       await host.key('Escape', 'Escape', 27);
       await sleep(200);
 
-      // A group folds: its body animates to 0 px and leaves the focus order.
-      await click(host, '.orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
+      // A group folds: its body animates to 0 px and leaves the focus order. The gallery's own group: the Board's list in
+      // another tab of the same window draws kit groups with the same keys.
+      const groupClick = await click(host, '.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
       await sleep(400);
-      const group = await host.eval(() => { const body = document.querySelector('.orbit-ui-group[data-key="in-progress"] .orbit-ui-group-body');
-        return { height: body.getBoundingClientRect().height, visibility: getComputedStyle(body).visibility, expanded: document.querySelector('.orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle').getAttribute('aria-expanded') }; });
-      ctx.check('a folded group\'s body is 0 px high and hidden', group.height === 0 && group.visibility === 'hidden' && group.expanded === 'false', group);
+      const group = await host.eval(() => { const body = document.querySelector('.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-body');
+        return { height: body.getBoundingClientRect().height, visibility: getComputedStyle(body).visibility, expanded: document.querySelector('.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle').getAttribute('aria-expanded') }; });
+      const groupFolded = group.height === 0 && group.visibility === 'hidden' && group.expanded === 'false';
+      ctx.check('a folded group\'s body is 0 px high and hidden', groupFolded, groupFolded ? group : { ...group, click: groupClick, overlays: await overlays(host) });
       await park(host);
       await ctx.shot(host, 'group-folded');
-      await click(host, '.orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
+      await click(host, '.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
       await sleep(300);
 
       // The kit sweep's additions: the trailing chevron turns over while its button is expanded, the inline link wraps
@@ -510,36 +525,21 @@ export default {
         let modal = null;
         for (let i = 0; i < 20 && !modal; i++) { await new Promise(resolve => setTimeout(resolve, 100)); modal = document.querySelector('.modal.orbit-member-picker'); }
         if (!modal) return { ok: false, modals: [...document.querySelectorAll('.modal')].map(node => node.className), containers: document.querySelectorAll('.modal-container').length };
-        const { kit } = window.__orbitKit, anchor = kit.button(modal.querySelector('.orbit-ui-modal-footer'), { label: '选项', icon: 'sliders-horizontal' });
+        const { kit } = window.__orbitKit, anchor = window.__orbitKitAnchor = kit.button(modal.querySelector('.orbit-ui-modal-footer'), { label: '选项', icon: 'sliders-horizontal' });
         kit.popover(anchor, panel => { kit.switchControl(kit.popRow(kit.popSection(panel), { label: '包括我自己的' }).control, { value: true, label: '包括我自己的' }); });
         return { ok: true, popover: Boolean(document.querySelector('.modal-container .orbit-ui-popover')) };
       });
-      if (dialog.ok) {
-        await ctx.shot(host, 'dialog');
-        await host.key('Escape', 'Escape', 27);
-        await sleep(300);
-        const inDialog = await host.eval(() => ({ popover: Boolean(document.querySelector('.orbit-ui-popover')), modal: Boolean(document.querySelector('.modal.orbit-member-picker')) }));
-        ctx.check('in a dialog, Escape closes only the popover', dialog.popover && !inDialog.popover && inDialog.modal, { dialog, inDialog });
-        await host.key('Escape', 'Escape', 27);
-        await sleep(300);
-      } else {
-        // Background hosts render no dialog, so a scope stands in for the dialog's own (Escape closes it), as Obsidian's
-        // Modal pushes one; the kit's popover opened above it must take the first Escape and leave the second to it.
-        ctx.note(`Identity's member picker did not open in this background host (${JSON.stringify(dialog)}); a stand-in dialog scope is used`);
-        const stack = await host.eval(() => {
-          const app = window.app, Scope = app.scope.constructor, { kit, ids } = window.__orbitKit, state = window.__orbitKitDialog = { closed: 0 };
-          state.scope = new Scope(app.scope);
-          state.scope.register([], 'Escape', () => { state.closed++; return false; });
-          app.keymap.pushScope(state.scope);
-          kit.popover(ids.focus, panel => { kit.switchControl(kit.popRow(kit.popSection(panel), { label: '包括我自己的' }).control, { value: true, label: '包括我自己的' }); });
-          return Boolean(document.querySelector('.orbit-ui-popover'));
-        });
-        await host.key('Escape', 'Escape', 27); await sleep(200);
-        const first = await host.eval(() => ({ popover: Boolean(document.querySelector('.orbit-ui-popover')), closed: window.__orbitKitDialog.closed, focus: document.activeElement === window.__orbitKit.ids.focus }));
-        await host.key('Escape', 'Escape', 27); await sleep(200);
-        const second = await host.eval(() => { const state = window.__orbitKitDialog; window.app.keymap.popScope(state.scope); delete window.__orbitKitDialog; return { closed: state.closed }; });
-        ctx.check('under a dialog\'s keymap scope, Escape closes only the popover and the next Escape reaches the dialog', stack && !first.popover && first.closed === 0 && first.focus && second.closed === 1, { stack, first, second });
-      }
+      // Dialogs render in the test hosts (the harness closes the Settings window that Obsidian 1.15 opens), so the dialog's
+      // own keymap scope is real: the popover above it takes the first Escape, and the second reaches the dialog.
+      if (dialog.ok) await ctx.shot(host, 'dialog');
+      await host.key('Escape', 'Escape', 27);
+      await sleep(300);
+      const inDialog = await host.eval(() => ({ popover: Boolean(document.querySelector('.orbit-ui-popover')), modal: Boolean(document.querySelector('.modal.orbit-member-picker')), focus: Boolean(window.__orbitKitAnchor) && document.activeElement === window.__orbitKitAnchor }));
+      await host.key('Escape', 'Escape', 27);
+      await sleep(300);
+      const afterDialog = await host.eval(() => { delete window.__orbitKitAnchor; return { modal: Boolean(document.querySelector('.modal.orbit-member-picker')) }; });
+      ctx.check('in a real dialog, Escape closes only the popover and gives focus back to its anchor; the next Escape closes the dialog',
+        dialog.ok && dialog.popover && !inDialog.popover && inDialog.modal && inDialog.focus && !afterDialog.modal, { dialog, inDialog, afterDialog });
 
       // The gallery in the light and the dark theme at 1,000 and 600 px.
       for (const dark of [false, true]) {
