@@ -14,9 +14,12 @@ function rowList(parent, { cols, compact = false, className = "" } = {}) {
   list.classList.toggle("mod-compact", compact);
   return list;
 }
-// One row that opens on click and Enter (kit.row); ↑ and ↓ move to the previous and next row of the Board.
+// One row that opens on click and Enter (kit.row); ↑ and ↓ move to the previous and next row of the Board. A click in
+// the row's inline thread (comment text, its links and controls) belongs to the thread and never opens the row.
+const THREAD = ".orbit-board-discussion-slot";
 function itemRow(list, { onOpen, focusKey = "", className = "" } = {}) {
-  const row = kit.row(list, { onOpen });
+  const open = onOpen ? event => { if (!event?.target?.closest?.(THREAD)) onOpen(event); } : undefined;
+  const row = kit.row(list, { onOpen: open });
   row.classList.add("orbit-board-row");
   if (className) for (const name of className.split(" ")) row.classList.add(name);
   if (focusKey) row.dataset.focusKey = focusKey;

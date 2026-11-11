@@ -6,8 +6,9 @@
 // 8 px grid; dragging from a card's handle to another card connects them, and a small menu asks which relation. Every
 // edge edit is a task write (ui.js addRelation / removeRelation). Positions are this device's file in the store
 // (Identity's `board.layout.get` returns the team's fold, `board.layout.set` writes this device's moves), saved five
-// seconds after the last move and when the view closes; a task without a position takes an automatic layered place
-// (task-graph.js), which is saved only when a member moves the task or chooses Tidy layout.
+// seconds after the last move and when the view closes. Tasks without a position take automatic places in free space,
+// to the right of the placed cards (wbAutoPlaces), which are saved only when a member moves the task or chooses Tidy
+// layout.
 const { Menu } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t } = require("../../orbit-collab-core/i18n");
@@ -15,7 +16,7 @@ const graph = require("../../orbit-collab-core/task-graph");
 const { statusChip } = require("../../orbit-collab-core/pickers");
 const { element, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, addRelation, removeRelation, errorText, plainTitleOf } = require("./ui");
 
-const CARD = { width: 240, height: 96 }, GRID = 8, MARGIN = 240, MIN_ZOOM = 0.25, MAX_ZOOM = 2, SAVE_DELAY = 5000;
+const CARD = { width: 240, height: 96 }, GRID = 8, MARGIN = 240, MIN_ZOOM = 0.25, MAX_ZOOM = 2, SAVE_DELAY = 5000, GAP = 32, COLUMNS = 8;
 const SVG = "http://www.w3.org/2000/svg";
 // The relations a connection can make, in the menu's order: the target becomes a subtask, waits for the source, or is
 // related to it.
@@ -35,7 +36,7 @@ const whiteboardPanel = {
     const wb = this.wbState(), doc = this.board.ownerDocument;
     this.board.classList.remove("is-scroll", "is-list", "is-lanes"); this.board.classList.add("is-whiteboard");
     const nodes = tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind));
-    Object.assign(wb, { nodes, byId: new Map(nodes.map(task => [task.id, task])), snapshot, auto: graph.layered(snapshot.tasks, nodes.map(task => task.id), CARD),
+    Object.assign(wb, { nodes, byId: new Map(nodes.map(task => [task.id, task])), snapshot, auto: new Map(), autoKey: "",
       edges: graph.edgesOf(nodes), cycles: graph.cycleKeys(snapshot.tasks), cards: new Map() });
     // The whiteboard's controls live in the header's second row (view-options.js), where the progress is otherwise.
     const bar = this.wbBar || element(this.board, "div", "orbit-board-wb-bar");
@@ -70,10 +71,41 @@ const whiteboardPanel = {
     void this.wbLoad();
   },
 
-  // Where a task sits: this device's unsaved move, else the team's fold, else its automatic place.
+  // Where a task sits: this device's unsaved move, else the team's fold, else its automatic place (wbAutoPlaces, kept
+  // current by wbApply).
   wbPosition(id) {
     const wb = this.wb;
     return wb.pending.get(id) || wb.folded.get(id) || wb.auto.get(id) || { x: 0, y: 0 };
+  },
+
+  // The places of the shown tasks without a position: arranged on their own (wbArrange) and set to the right of the
+  // placed cards, top-aligned with them, so none covers a placed card. Computed again only when the shown tasks or the
+  // placed cards' extent change; nothing is written.
+  wbAutoPlaces() {
+    const wb = this.wb, placed = [], free = [];
+    for (const task of wb.nodes) (wb.pending.has(task.id) || wb.folded.has(task.id) ? placed : free).push(task);
+    const boxes = placed.map(task => wb.pending.get(task.id) || wb.folded.get(task.id));
+    const right = boxes.length ? Math.max(...boxes.map(place => place.x + CARD.width)) : 0, top = boxes.length ? Math.min(...boxes.map(place => place.y)) : 0;
+    const key = JSON.stringify([free.map(task => task.id), boxes.length ? [right, top] : null]);
+    if (wb.autoKey === key) return wb.auto;
+    const dx = boxes.length ? snap(right + GAP) : 0, dy = boxes.length ? snap(top) : 0, places = new Map();
+    for (const [id, place] of this.wbArrange(free)) places.set(id, { x: place.x + dx, y: place.y + dy });
+    wb.autoKey = key; wb.auto = places;
+    return places;
+  },
+
+  // An arrangement of `tasks` from (0, 0), in a stable order (when each was created, then its ID): the tasks a relation
+  // connects in layered columns (parents and prerequisites on the left, task-graph.js), the others in a grid of up to
+  // eight columns below them.
+  wbArrange(tasks) {
+    const stable = [...tasks].sort((a, b) => String(a.values.createdAt || "").localeCompare(String(b.values.createdAt || "")) || a.id.localeCompare(b.id));
+    const linked = new Set(graph.edgesOf(stable).flatMap(edge => [edge.from, edge.to]));
+    const places = graph.layered(this.wb.snapshot.tasks, stable.filter(task => linked.has(task.id)).map(task => task.id), CARD);
+    let below = 0;
+    for (const place of places.values()) below = Math.max(below, place.y + CARD.height + GAP);
+    const loose = stable.filter(task => !linked.has(task.id)), columns = Math.max(1, Math.min(COLUMNS, Math.ceil(Math.sqrt(loose.length))));
+    loose.forEach((task, index) => places.set(task.id, { x: snap((index % columns) * (CARD.width + GAP)), y: snap(below + Math.floor(index / columns) * (CARD.height + GAP)) }));
+    return places;
   },
 
   // The team's positions (Identity's board.layout.get). Without the request (an older Identity) positions stay in
@@ -137,10 +169,10 @@ const whiteboardPanel = {
     }
   },
 
-  // Tidy layout: the automatic positions of the shown tasks become this device's newest entries, so the team sees them.
+  // Tidy layout: every shown task arranged anew (wbArrange) becomes this device's newest entries, so the team sees them.
   async wbTidy() {
-    const wb = this.wb, at = new Date().toISOString();
-    for (const task of wb.nodes) { const place = wb.auto.get(task.id); if (place) wb.pending.set(task.id, { id: task.id, x: place.x, y: place.y, at }); }
+    const wb = this.wb, at = new Date().toISOString(), places = this.wbArrange(wb.nodes);
+    for (const task of wb.nodes) { const place = places.get(task.id); if (place) wb.pending.set(task.id, { id: task.id, x: place.x, y: place.y, at }); }
     this.wbApply();
     await this.wbSave();
   },
@@ -156,6 +188,7 @@ const whiteboardPanel = {
   wbFit() {
     const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
     if (!wb.nodes.length || !box.width) return;
+    this.wbAutoPlaces();
     const places = wb.nodes.map(task => this.wbPosition(task.id));
     const left = Math.min(...places.map(p => p.x)), top = Math.min(...places.map(p => p.y));
     const right = Math.max(...places.map(p => p.x + CARD.width)), bottom = Math.max(...places.map(p => p.y + CARD.height));
@@ -168,6 +201,7 @@ const whiteboardPanel = {
   wbApply() {
     const wb = this.wb;
     if (!wb?.layer) return;
+    this.wbAutoPlaces();
     wb.layer.style.transform = `translate(${wb.x}px, ${wb.y}px) scale(${wb.zoom})`;
     wb.zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
     const box = wb.viewport.getBoundingClientRect?.() || { width: 1200, height: 800 };

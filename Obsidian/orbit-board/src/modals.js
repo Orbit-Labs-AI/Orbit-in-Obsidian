@@ -3,7 +3,7 @@
 // BoardModal base class (the shared kit dialog skeleton) and the small Board dialogs: saved view and scan scope.
 const { Modal, Component } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-collab-core/i18n");
 const { newId } = require("./core");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { element, input, conflicted, copy, changedFields, assertUnchanged, errorText } = require("./ui");
@@ -147,6 +147,9 @@ class SaveViewModal extends BoardModal {
     element(text, "span", "orbit-ui-field-help", own ? "Only its owner can update it. Leave unchecked to save a copy." : "You can't update this view, so a copy will be saved.");
     this.overwrite.disabled = !own;
     element(form, "p", "orbit-ui-field-help", "Shared views are visible to all collaborators; names and filters are not private.");
+    // Filters a shared view cannot carry for every build (several values in one field, members, due dates) stay here.
+    if (this.view.unshared?.length) kit.el(form, "p", "orbit-ui-field-help orbit-board-save-local",
+      t("These filters stay on this device and are not saved in the shared view: {fields}.", { fields: this.view.unshared.join(language() === "en" ? ", " : "、") }));
     this.banner = this.statusLine(form);
     const { end } = this.footer(form);
     kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });

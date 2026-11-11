@@ -465,7 +465,7 @@ class TaskEditorModal extends BoardModal {
       pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id], selected: value ? [value] : [], title: t("Choose parent task"),
         describe: this.reasons("parent", task => [task.id, this.id]),
         onApply: id => { this.parentValue = id; this.touch("parentId"); this.renderParent(); this.updateDestination(); } });
-    }, { icon: value ? "" : "list-tree", mods: ["quiet", "small"] });
+    }, { icon: value ? "" : "plus", mods: ["quiet", "small"] });
   }
 
   // The task as the dialog would save it, for the relation checks: its parent, prerequisites, related tasks and the
@@ -506,13 +506,15 @@ class TaskEditorModal extends BoardModal {
       this.childrenBox.querySelector?.(".orbit-board-new-child input")?.focus?.();
     };
     title.addEventListener("keydown", event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); event.stopPropagation(); add(); } });
-    kitButton(line, "Add", add, { mods: ["quiet", "small"] });
+    // Add sits in the title field's row; every relation control is the same quiet small button with its icon, starting
+    // at the field's left edge (40-dialogs.css).
+    kitButton(line, "Add", add, { icon: "plus", mods: ["quiet", "small"] });
     kitButton(box, "Choose subtasks", () => {
       const chosen = this.children.filter(child => child.id).map(child => child.id);
       pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id], multiple: true, selected: chosen, title: t("Choose subtasks"), applyLabel: t("Apply"),
         describe: this.reasons("parent", task => [this.id, task.id]),
         onApply: ids => { this.children = [...this.children.filter(child => !child.id || ids.includes(child.id)), ...ids.filter(id => !chosen.includes(id)).map(id => ({ id }))]; this.renderChildren(); } });
-    }, { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-children-add";
+    }, { icon: "plus", mods: ["quiet", "small"] }).dataset.focusKey = "editor-children-add";
   }
 
   // Related tasks: the ones this task stores (removable here) and the ones stored on the other task (removed from that
@@ -531,7 +533,7 @@ class TaskEditorModal extends BoardModal {
       pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id, ...this.incoming], multiple: true, selected: this.related, title: t("Related tasks"), applyLabel: t("Apply"),
         describe: this.reasons("related", task => [this.id, task.id]),
         onApply: ids => { this.related = [...this.related.filter(id => ids.includes(id)), ...ids.filter(id => !this.related.includes(id))].slice(0, 100); this.touch("related"); this.renderRelated(); } });
-    }, { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-related-add";
+    }, { icon: "plus", mods: ["quiet", "small"] }).dataset.focusKey = "editor-related-add";
   }
 
   renderDecision() {
@@ -559,7 +561,7 @@ class TaskEditorModal extends BoardModal {
       removeLabel: "Remove prerequisite", run: (label, action, control) => this.attempt(label, action, control),
       onMove: this.locked ? null : order => { this.blockedBy = order; this.touch("blockedBy"); this.renderBlocked(); },
       onRemove: this.locked ? null : id => { this.blockedBy = this.blockedBy.filter(item => item !== id); this.touch("blockedBy"); this.renderBlocked(); } });
-    if (!this.locked) kitButton(box, "Add prerequisites", () => this.addPrerequisites(), { icon: "plus", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "editor-blocked-add";
+    if (!this.locked) kitButton(box, "Add prerequisites", () => this.addPrerequisites(), { icon: "plus", mods: ["quiet", "small"] }).dataset.focusKey = "editor-blocked-add";
   }
 
   addPrerequisites() {

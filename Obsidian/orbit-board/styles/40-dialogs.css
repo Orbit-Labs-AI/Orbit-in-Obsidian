@@ -180,6 +180,13 @@
 .orbit-board-editor-more > .orbit-ui-field[role="group"] > :is(.orbit-picker-tokens, .orbit-picker-combo, .orbit-picker-relations, .orbit-picker-frequency, .orbit-ui-list) { align-self: stretch; }
 /* The editor lists related documents as rows too; its Link document button follows the list. */
 .orbit-board-editor-docs > .orbit-ui-list { flex: 1 1 100%; margin-inline: 0; }
+/* Relations (关系): each relation is its label, its rows and its controls, which keep their own width and start at the
+   fields' left edge (a kit field stretches its children); a new subtask's title has its Add button in the same row. */
+.orbit-board-editor-relations > .orbit-ui-field > button.orbit-ui-btn { align-self: flex-start; }
+.orbit-board-editor-relations > .orbit-ui-field > .orbit-ui-list { margin-inline: 0; }
+.orbit-board-new-child { display: flex; align-items: center; gap: 8px; }
+.orbit-board-new-child > input { flex: 1 1 auto; min-width: 0; }
+.orbit-board-new-child > button.orbit-ui-btn { flex: none; }
 .orbit-board-editor-more > .orbit-ui-field[role="group"] > .orbit-ui-list { margin-inline: 0; }
 .orbit-board-task-editor .orbit-ui-field[role="group"] > .orbit-picker-chips { min-height: 0; }
 .orbit-board-subheading { margin: 12px 0 4px; color: var(--text-muted); font: 600 12px / 1.4 var(--font-interface); }

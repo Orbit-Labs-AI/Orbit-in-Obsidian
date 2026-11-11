@@ -334,7 +334,9 @@ const tasksPanel = {
     row.dataset.sig = item.sig; row.dataset.taskId = record.id; row.dataset.status = status; row.dataset.priority = priority; row.dataset.focusKey = `${key}-row`;
     row.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
     row.style.setProperty("--orbit-board-depth", String(item.depth));
-    row.draggable = ctx.writable && !lock;
+    // An inline to-do keeps its note's order, parent and statuses, so no drop could change it: it is not draggable (its
+    // status and people change in place). It can still hold subtasks dropped onto it.
+    row.draggable = ctx.writable && !lock && !inlineTask(record);
     // An inline todo line keeps its priority and has no due date: those belong to its note.
     const inline = inlineTask(record) ? { text: t("Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.") } : null;
     for (const [id, cell] of row.cells) {
@@ -642,7 +644,7 @@ const tasksPanel = {
     card.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
     card.style.setProperty("--orbit-board-depth", String(item.depth));
     const lock = this.taskLock(task, snapshot);
-    card.draggable = snapshot.canWrite && !lock;
+    card.draggable = snapshot.canWrite && !lock && !inlineTask(task);
     this.dragSource(card, () => card.orbitItem);
     card.addEventListener("keydown", event => this.rowKey(event, card));
     card.addEventListener("click", event => { if (event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return; void this.runTask("Open source", () => this.openCard(task)); });
@@ -813,27 +815,34 @@ const tasksPanel = {
     });
   },
 
+  // The field that drops and moves may change: the grouping in the list and the board; none in the table, which is one
+  // flat list (a drop there reorders, nests or lifts a subtask, and never changes status, people, priority or project).
+  dropField() {
+    return this.layout === "table" ? "none" : this.state.groupBy;
+  },
+
   // Within its own group a drop reorders (switching to Manual order first); into another group it changes the field.
   // `free`: the drop landed in the group's free space, where a subtask becomes a top-level task again.
-  dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null) {
+  dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null, field = this.dropField()) {
     const task = this.plugin.snapshot().tasks.find(record => record.id === id);
     const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
-    if (task && inGroup(task, this.state.groupBy, groupKey)) {
-      if (unparent) return this.move(id, groupKey, null, expectedHeads, true, { parentId: "" });
+    if (task && inGroup(task, field, groupKey)) {
+      if (unparent) return this.move(id, groupKey, null, expectedHeads, true, { parentId: "" }, null, field);
       if (task.source && !task.source.managed) throw new Error("Inline tasks follow their source order.");
       if (this.sortFor("tasks") !== "rank") this.useManualOrder("Switched to Manual order so cards can be dragged into place.");
-      return this.move(id, groupKey, beforeId, expectedHeads, true);
+      return this.move(id, groupKey, beforeId, expectedHeads, true, {}, null, field);
     }
-    return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {}, from);
+    return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {}, from, field);
   },
 
   // A drop on another task: the dragged task becomes its subtask, last among its subtasks (where ranks apply), and
   // follows its parent into the group it was dropped in (the maintainer's choice, 2026-10-29): the field the view groups
-  // by takes the group's value, as a move between groups does. `laneKey` is the group of the drop; from the menu it is
-  // the parent's own value. An empty assignee group and the Other assignments group never change the assignees. Never
+  // by takes the group's value, as a move between groups does (in the table, which has no groups, no field follows).
+  // `laneKey` is the group of the drop; from the menu it is the parent's own value. An empty assignee group and the
+  // Other assignments group never change the assignees. Never
   // onto itself or one of its own subtasks, never onto a mention, and never for an inline todo line (its parent is its
   // list indentation).
-  async nestTask(id, parentId, expectedHeads, laneKey = null, from = null) {
+  async nestTask(id, parentId, expectedHeads, laneKey = null, from = null, field = this.dropField()) {
     const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
     if (!snapshot.canWrite) throw new Error(snapshot.reason);
     const task = api.get("task", id), parent = api.get("task", parentId);
@@ -843,7 +852,7 @@ const tasksPanel = {
     if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
     if (!parent || conflicted(parent) || MENTION_KINDS.includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
     if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
-    const field = this.state.groupBy, lane = laneKey ?? (field === "assignee" ? assigneesOf(parent)[0] || "" : field === "status" ? parent.values.status : parent.values[field] || "");
+    const lane = laneKey ?? (field === "assignee" ? assigneesOf(parent)[0] || "" : field === "status" ? parent.values.status : parent.values[field] || "");
     const follow = !["none"].includes(field) && !inGroup(task, field, lane) && (field === "status" ? STATUSES.includes(lane) : field !== "assignee" || (Boolean(lane) && lane !== OTHER_ASSIGNEES));
     if (task.values.parentId === parentId && !follow) return;
     const patch = { parentId, ...(follow ? groupPatch(task, field, from, lane) : {}) };
@@ -885,7 +894,7 @@ const tasksPanel = {
   // `extra`: fields the drop also changes (parentId "" when a subtask lands in a group's free space). `from`: the member
   // group the task was dragged from. The new rank sits between the task's drawn siblings around the drop position (the
   // tasks drawn under the same parent), so a drop between nested rows never ranks it among unrelated tasks.
-  async move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}, from = null) {
+  async move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}, from = null, field = this.dropField()) {
     if (groupKey === OTHER_ASSIGNEES) throw new Error("Other assignments is a display group, not a member. Choose a member or Unassigned.");
     const state = copy(this.state);
     const api = await this.plugin.readyProvider(true);
@@ -896,7 +905,6 @@ const tasksPanel = {
     if (!expectedHeads || !same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
     const snapshot = this.plugin.snapshot();
     if (!snapshot.canWrite) throw new Error(snapshot.reason);
-    const field = this.state.groupBy;
     if (field === "status" && !STATUSES.includes(groupKey) && groupKey !== "archived") throw new Error("Unknown status column.");
     if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
     const patch = { ...(rankOnly || inGroup(task, field, groupKey) ? {} : groupPatch(task, field, from, groupKey)), ...(task.values.parentId ? extra : {}) };

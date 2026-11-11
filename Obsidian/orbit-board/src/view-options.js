@@ -68,7 +68,7 @@ const RELATED = {
   posts: "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.",
 };
 const SEARCHES = { tasks: "Search tasks…", mentions: "Search mentions…", reviews: "Search reviews…", decisions: "Search decisions…", posts: "Search discussions…" };
-const DEVICE = "orbit-board-view", FOLD_MAX = 300, SEARCH_DELAY = 150;
+const DEVICE = "orbit-board-view", FOLD_MAX = 300, SEARCH_DELAY = 150, ARCHIVED_GROUP = "decisions:archived";
 
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const oneOf = (list, value) => list.some(([id]) => id === value) ? value : undefined;
@@ -108,7 +108,8 @@ function teamPrefsFrom(data) {
   Object.assign(raw.tasks, { layout: value.layout, groupBy: value.groupBy, fields: value.fields, dir: value.directions?.tasks, showDone: value.showDone,
     showCanceled: value.showCanceled ?? value.showSecondary });
   raw.mentions.broadcast = value.includeBroadcast;
-  if (typeof value.archivedOpen === "boolean") raw.decisions.folded = { archived: !value.archivedOpen };
+  // archivedOpen opens the Decisions tab's Archived group, whose fold key is decisions:archived (decisions-panel.js).
+  if (typeof value.archivedOpen === "boolean") raw.decisions.folded = { [ARCHIVED_GROUP]: !value.archivedOpen };
   raw.posts.state = value.postsStatus;
   if (POST_KINDS.some(([id]) => id === value.postsKind)) raw.posts.filters = { kind: [value.postsKind] };
   return { tabs: Object.fromEntries(Object.entries(raw).map(([tab, prefs]) => [tab, tabPrefs(tab, prefs)])), projectRoot: projectRootOf(value.projectRoot) };
@@ -140,18 +141,30 @@ const viewOptions = {
     const state = this.device();
     try { (this.app || this.plugin.app)?.saveLocalStorage?.(deviceKey(state.actor), { v: 1, tabs: state.tabs }); } catch { /* The choice holds for this session. */ }
   },
-  // A view option: this device's choice, else the team's default, else the built-in one.
+  // A view option: the current visit's value (a link that jumped here), else this device's choice, else the team's
+  // default, else the built-in one.
   opt(key, tab = this.mode) {
+    const visit = this.visitOf(tab);
+    if (visit && Object.hasOwn(visit, key)) return visit[key];
     const own = this.device().tabs[tab]?.[key];
     if (own !== undefined) return own;
     const team = this.plugin.teamPrefs?.tabs?.[tab]?.[key];
     return team !== undefined ? team : DEFAULTS[tab]?.[key];
   },
+  // The member's own choice: saved on this device, and it replaces the visit's value of that option.
   setOpt(key, value, tab = this.mode) {
+    const visit = this.visitOf(tab);
+    if (visit) delete visit[key];
     const tabs = this.device().tabs;
     (tabs[tab] ||= {})[key] = value;
     this.saveDevice();
   },
+  // A visit: what a link that jumps to a tab (a member's board link, a discussion link) shows there, over this device's
+  // choices and never saved; it ends when the member leaves the tab or closes the Board, and the device's own filters
+  // show again.
+  visitOf(tab = this.mode) { return this.visits?.get(tab) || null; },
+  setVisit(tab, values) { (this.visits ||= new Map()).set(tab, { ...(this.visits.get(tab) || {}), ...values }); },
+  endVisit(tab) { this.visits?.delete(tab); },
   // The direction of the Tasks sort: the member's, else the key's own.
   direction() { return this.opt("dir", "tasks") || NATURAL[this.state.sortBy] || "asc"; },
   // Whether a group is folded: this device's choice, else the team's, else `fallback` (some groups start folded).
@@ -168,8 +181,11 @@ const viewOptions = {
     for (const old of keys.slice(0, Math.max(0, keys.length - FOLD_MAX))) delete map[old];
     this.saveDevice();
   },
-  // The filter fields of a tab ({ field: [values] }): this device's, else the team's defaults (Discussions' kind).
+  // The filter fields of a tab ({ field: [values] }): the visit's, else this device's, else the team's defaults
+  // (Discussions' kind).
   filtersOf(tab = this.mode) {
+    const visit = this.visitOf(tab)?.filters;
+    if (visit) return { ...visit };
     const own = this.device().tabs[tab]?.filters;
     return { ...(own || this.plugin.teamPrefs?.tabs?.[tab]?.filters || {}) };
   },
@@ -487,7 +503,7 @@ const viewOptions = {
     return { layout: this.layout, groupBy: this.state.groupBy, sorts: Object.fromEntries(Object.keys(SORTS).map(tab => [tab, this.opt("sort", tab)])),
       ...(this.opt("dir", "tasks") ? { directions: { tasks: this.opt("dir", "tasks") } } : {}), fields: [...this.opt("fields", "tasks")], density: this.opt("density", "tasks"),
       showDone: this.opt("showDone", "tasks"), showCanceled, showSecondary: showCanceled, compactMentions: true, includeBroadcast: this.opt("broadcast", "mentions") === true,
-      archivedOpen: !this.isFolded("archived", "decisions", true), postsKind: kinds.length === 1 ? kinds[0] : "all", postsStatus: this.opt("state", "posts"),
+      archivedOpen: !this.isFolded(ARCHIVED_GROUP, "decisions", true), postsKind: kinds.length === 1 ? kinds[0] : "all", postsStatus: this.opt("state", "posts"),
       projectRoot: this.plugin.prefs?.projectRoot };
   },
 
@@ -579,12 +595,20 @@ const viewOptions = {
   },
 
   // ---- Saved views and the board menu ----
-  // A saved view stores the journal's filter shape: one text per field, several values joined by line breaks.
+  // A saved view stores the journal's filter shape, one value per field: builds before 0.1.0-dev.6 compare a field with
+  // that one value, so a field with several values would match no task there. Such a field is left out of the shared
+  // view (it stays on this device; unsharedFilters names it), as are the member and due-date filters, which the shape
+  // cannot hold. Views saved by earlier 0.1.0-dev.6 builds with line-separated values still apply (applySavedView).
   viewState() {
-    const filters = this.filtersOf("tasks"), join = list => { let text = ""; for (const value of list || []) { const next = text ? `${text}\n${value}` : value; if (next.length > 300) break; text = next; } return text; };
-    return { filters: { assignee: this.state.filters.assignee, status: join(filters.status), priority: join(filters.priority), label: join(filters.labels),
-      project: join(filters.project), cycle: this.state.filters.cycle || "", query: this.state.filters.query },
+    const filters = this.filtersOf("tasks"), one = list => (list || []).length === 1 ? list[0] : "";
+    return { filters: { assignee: this.state.filters.assignee, status: one(filters.status), priority: one(filters.priority), label: one(filters.labels),
+      project: one(filters.project), cycle: this.state.filters.cycle || "", query: this.state.filters.query },
       groupBy: ["status", "assignee"].includes(this.state.groupBy) ? this.state.groupBy : "status", sortBy: SHARED_SORTS.includes(this.state.sortBy) ? this.state.sortBy : "rank" };
+  },
+  // The names of the Tasks filters a shared view leaves out, for the save dialog.
+  unsharedFilters() {
+    const filters = this.filtersOf("tasks"), several = ["status", "priority", "labels", "project"], unshared = ["assignees", "due"];
+    return [...several.filter(field => (filters[field] || []).length > 1), ...unshared.filter(field => (filters[field] || []).length)].map(field => t(FILTER_DEFS[field][0]));
   },
   applySavedView(id) {
     this.selectedViewId = id;
@@ -606,7 +630,7 @@ const viewOptions = {
   // Shared views store only rank, priority or due; another sort saves as Manual order.
   openSaveView() {
     const view = this;
-    new SaveViewModal(this.plugin, { state: this.viewState(), get selectedViewId() { return view.selectedViewId; }, set selectedViewId(id) { view.selectedViewId = id; } }).open();
+    new SaveViewModal(this.plugin, { state: this.viewState(), unshared: this.unsharedFilters(), get selectedViewId() { return view.selectedViewId; }, set selectedViewId(id) { view.selectedViewId = id; } }).open();
   },
   openBoardMenu(event) {
     const snapshot = this.plugin.snapshot(), exportable = ["tasks", "mentions"].includes(this.mode);

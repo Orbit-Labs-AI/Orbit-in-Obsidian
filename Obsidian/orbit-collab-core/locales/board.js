@@ -261,6 +261,7 @@ module.exports = {
   "Save as team default": "设为团队默认",
   "Saved as the team's default view.": "已设为团队默认视图。",
   "Only a maintainer can change the team's default view.": "只有维护者可以修改团队默认视图。",
+  "These filters stay on this device and are not saved in the shared view: {fields}.": "这些筛选只保留在本机，不保存到共享视图：{fields}。",
   "Blocked by {count}: {titles}": "有 {count} 项前置任务未完成：{titles}",
   "{count} related tasks": "{count} 项关联任务",
   // What "Related to me" (与我相关) includes on each tab: relevance.js and the panels' rules.

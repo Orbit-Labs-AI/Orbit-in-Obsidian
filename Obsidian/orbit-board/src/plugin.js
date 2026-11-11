@@ -213,14 +213,15 @@ class OrbitBoardView extends ItemView {
   }
 
   // Each tab keeps its own member filter; the active one lives in state.filters.assignee for every panel. `reset` (a
-  // personal board link) also clears the search and the tab's filters.
+  // personal board link) also clears the search and, for this visit only, the tab's filters: this device's own come
+  // back when the member leaves the tab.
   selectTab(mode, member, reset = false) {
     if (!TABS.some(([id]) => id === mode)) return;
-    if (mode !== this.mode) this.memberByTab.set(this.mode, this.state.filters.assignee);
+    if (mode !== this.mode) { this.memberByTab.set(this.mode, this.state.filters.assignee); this.endVisit(this.mode); }
     this.mode = mode;
     if (reset) {
       this.state.filters = defaultFilters(); this.setSearch("");
-      if (Object.keys(this.filtersOf(mode)).length) this.setOpt("filters", {}, mode);
+      if (Object.keys(this.filtersOf(mode)).length) this.setVisit(mode, { filters: {} });
     }
     this.state.filters.assignee = member ?? (this.memberByTab.has(mode) ? this.memberByTab.get(mode) : DEFAULT_MEMBER);
     this.memberByTab.set(mode, this.state.filters.assignee);
@@ -412,7 +413,7 @@ class OrbitBoardView extends ItemView {
 
   // What the view shows, apart from the data: a redraw is needed when this or the data's revisions change.
   viewKey(snapshot) {
-    return [this.mode, this.state, this.selectedViewId, this.device().tabs[this.mode], this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
+    return [this.mode, this.state, this.selectedViewId, this.device().tabs[this.mode], this.visitOf(this.mode), this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
       this.mode === "posts" && this.filtersOf("posts").here?.length ? this.plugin.lastNote || "" : "", [...this.optimistic], snapshot.actor, snapshot.canWrite, snapshot.available, language()];
   }
 
@@ -986,9 +987,9 @@ class OrbitBoardPlugin extends Plugin {
     if (!["task", "decision", "document"].includes(kind) || typeof topicId !== "string" || !topicId) throw new Error("This discussion is unavailable.");
     const view = await this.openBoard();
     if (view) {
-      // The Discussions filters and state open up for this topic (this device's view options stay otherwise).
-      if (Object.keys(view.filtersOf("posts")).length) view.setOpt("filters", {}, "posts");
-      if (view.opt("state", "posts") !== "all") view.setOpt("state", "all", "posts");
+      // The Discussions filters and state open up for this visit, so the topic shows; this device's own stay saved and
+      // come back when the member leaves the tab.
+      view.setVisit("posts", { filters: {}, state: "all" });
       view.setSearch("");
       view.focusPost = { kind, id: topicId };
       const member = view.targetMember("posts");
