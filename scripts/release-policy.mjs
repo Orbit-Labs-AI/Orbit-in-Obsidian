@@ -11,6 +11,10 @@ export const TOOLS = {
   'rich-markdown': { directory: 'Pi/rich-markdown', branch: 'rich-markdown', baseline: '0.0.3', manifests: ['package.json', 'package-lock.json'] },
   'pi-notify': { directory: 'Pi/pi-notify', branch: 'pi-notify', baseline: '0.0.0', manifests: ['package.json'] },
   'wechat-gateway': { directory: 'Gateways/wechat-gateway', branch: 'wechat-gateway', baseline: '0.2.0', manifests: ['package.json', 'package-lock.json'] },
+  // Orbit Personal, the Orbit suite for one person's vault: four plugins built from a recorded, unedited snapshot of the
+  // Orbit Collab sources (its upstream/ folder) and the exact-text patches of patches.mjs. It has one version, in its
+  // package and in suite.json; the plugins inside keep their upstream IDs and versions, so nothing here checks them.
+  'orbit-personal': { directory: 'Obsidian/orbit-personal', branch: 'orbit-personal', baseline: '0.0.0', manifests: ['package.json', 'suite.json'] },
   // One suite, Orbit Collab: nine Obsidian plugins released together (six built from the shared
   // core, plus Split Explorer, Diagrams and Tweet Card, whose main.js is their source). The suite version lives in suite.json,
   // which also lists the version of each plugin in the release; the core package carries the same
