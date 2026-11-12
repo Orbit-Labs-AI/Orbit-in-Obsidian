@@ -30,7 +30,9 @@ working-tree changes.
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
 - Use independent long-lived branches: `translator`,
-  `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and
+  `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`,
+  `orbit-personal` (Orbit Personal, the suite for one person's vault, built from a
+  snapshot of the collaboration suite's sources by exact-text patches) and
   `orbit-collab` (the Orbit collaboration suite: its core and ten plugins, Split
   Explorer included from suite 0.0.3, Diagrams from suite 0.0.5, Tweet Card
   (renamed Orbit Cards in the 0.1.0 development builds) from suite 0.0.6 and
@@ -77,6 +79,11 @@ working-tree changes.
   `cd Pi/pi-metrics && npm test && npm run typecheck` (requires the Pi SDK and
   TypeScript compiler; terminal checks also need tmux on macOS/Linux. See its
   README for path overrides and explicit host-test skips).
+- For Orbit Personal: `cd Obsidian/orbit-personal && npm run check` (the upstream
+  snapshot's hashes, every patch, every bundle; no Obsidian needed). Never edit a
+  file in its `upstream/` folder: change `patches.mjs` or `src/`, as
+  [its development guide](Obsidian/orbit-personal/docs/development.md) describes,
+  and check a build only in an isolated Obsidian with a synthetic vault.
 - For the Orbit collaboration suite: `pnpm --dir Obsidian/orbit-collab-core test`
   (includes `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`
   and the `npm test` of Orbit Sync (`Obsidian/orbit-sync`), Split Explorer (`Obsidian/split-explorer`), Diagrams
