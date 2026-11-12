@@ -1,0 +1,2 @@
+# Built plugins: node build.mjs writes them, a release attaches them.
+dist/

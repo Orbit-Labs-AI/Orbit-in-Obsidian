@@ -26,6 +26,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [Orbit Comments](Obsidian/orbit-comments/) | Sticky-note comments in a margin beside the text with live Markdown/LaTeX, selection comments, member-colored stacked underlines, like/dislike, and the comment service behind Board and Decisions threads | Obsidian + Orbit Identity | [English](Obsidian/orbit-comments/README.md) · [简体中文](Obsidian/orbit-comments/README.zh-CN.md) |
 | [Orbit Notify](Obsidian/orbit-notify/) | Native macOS/Windows banners from read-only Git activity (mentions including `@all`, comments, edits, decision results), Orbit reminders and agent review requests; a two-section inbox, folding, snooze and local deduplication | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-notify/README.md) · [简体中文](Obsidian/orbit-notify/README.zh-CN.md) |
 | [Orbit Sync](Obsidian/orbit-sync/) | Desktop Git sync for a shared vault: commit, fetch, merge simultaneous edits without conflict markers and push in one cycle, with conflict records and the team's shared plugin settings | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-sync/README.md) · [简体中文](Obsidian/orbit-sync/README.zh-CN.md) |
+| [Orbit Personal](Obsidian/orbit-personal/) | The Orbit suite for one person's vault: tasks, to-dos with due-date banners, a feed of what changed in the vault, and the file explorer split into Human and Agent. Built from the Orbit collaboration suite without identity, Git or team parts | Obsidian desktop 1.14+ | [English](Obsidian/orbit-personal/README.md) · [简体中文](Obsidian/orbit-personal/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Activity TTFT/TPS and a performance-first single-line footer; opt-in child/other-agent observations, native usage and separate Translator receipt subtotals | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Native macOS banners by default, optional sound/bell, a Pi adapter and the shared native module used by Orbit Notify; OS permissions govern visibility | macOS 12+, Python 3.10+; Pi 1.4.0 verified; desktop JS adapter | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
@@ -114,6 +115,20 @@ pnpm --dir Obsidian/orbit-collab-core test
 
 Use each plugin's installer only for an authorized vault. The GitHub Release carries each plugin's `main.js`, `manifest.json` and `styles.css`; there is no Community Plugins listing.
 
+### Orbit Personal
+
+The Orbit suite for one person's vault, built from the collaboration suite's sources without the parts that only a team needs: Orbit Board (tasks and reviews), Orbit Notify (to-dos, due-date banners and **My activity**, a feed of what changed in the vault), Orbit Split View and the record service behind them. There is no account to set up, the vault does not have to be a Git repository, no plugin can start a process, and syncing stays with what you already use. A vault runs either Orbit Personal or Orbit Collab, never both.
+
+[**0.0.1**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.1) is the first release, built from Orbit Collab 0.1.0-dev.6.
+
+```sh
+cd "Orbit Tools/Obsidian/orbit-personal"
+node build.mjs
+node install.mjs "/path/to/your vault" --enable
+```
+
+The [Orbit Personal guide](Obsidian/orbit-personal/README.md) covers what each plugin does, what the suite writes in a vault, its settings and its limits; the [changelog](Obsidian/orbit-personal/CHANGELOG.md) lists what differs from Orbit Collab.
+
 ### WeChat Gateway
 
 An independent local Tencent iLink gateway using Pi's complete configured tools, persistent parallel tasks, image/video/audio/file input and replies, quoted conversation continuation, controlled cross-task memory and natural-language recurring/one-time reminders. Quoted follow-ups and typed attachment captions can contribute lasting preferences and explicit goals. Bounded internal task summaries and daily rollups provide fresh reminder context without importing old chats or a separate summary-model job. Memory pause/off is respected; hourly feedback still requires separate opt-in and scoped review authorization. Accepted tasks stay quiet until a result or failure; results retain a lightweight task number without divider lines. Same-task follow-ups use bounded recent replies to avoid repetitive answers; narrowly recognized redundant courtesies need no extra model call. An optional Gateway-only Astra Light preset keeps desktop reasoning unchanged. Paragraph-separated lists, vertical table records and protected code blocks improve reply readability across desktop and mobile views; actual client rendering still needs owner acceptance. Requires Node.js 24+, configured Pi 1.1.0+ and FFmpeg/FFprobe for audio/video; no public port or tunnel is needed. See its [setup, security and deployment guide](Gateways/wechat-gateway/README.md) before pairing. Keep credentials and sessions outside this repository.
@@ -175,6 +190,7 @@ Orbit Tools/
 │   ├── orbit-notify/            # Git activity, native desktop banners and a notification inbox
 │   ├── orbit-sync/              # Desktop Git sync, merging and shared plugin settings
 │   ├── orbit-collab-core/       # Shared protocol, builder and offline checks (not a plugin)
+│   ├── orbit-personal/          # Orbit Personal: the suite for one person, built from the collaboration suite's sources
 │   ├── diagrams/                # Diagrams (an Orbit Collab plugin): Obsidian plugin, installer and documentation
 │   ├── split-explorer/          # Split Explorer: Obsidian plugin, installer, documentation and tests
 │   └── tweet-card/              # Tweet Card (an Orbit Collab plugin): Obsidian plugin, installer, documentation and tests
@@ -256,7 +272,7 @@ Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
 
 ## Branches and releases
 
-Use separate long-lived branches: `translator`, `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and `orbit-collab` (the nine Orbit collaboration plugins with their core; Split Explorer is released here from suite 0.0.3 on, Diagrams from suite 0.0.5 on and Tweet Card from suite 0.0.6 on; their former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Delete a short-lived branch once it is merged into `main`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
+Use separate long-lived branches: `translator`, `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, `orbit-personal`, and `orbit-collab` (the nine Orbit collaboration plugins with their core; Split Explorer is released here from suite 0.0.3 on, Diagrams from suite 0.0.5 on and Tweet Card from suite 0.0.6 on; their former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Delete a short-lived branch once it is merged into `main`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
 
 ## Contributing
 
