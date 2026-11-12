@@ -19,7 +19,8 @@ The first release: the Orbit suite for one person's Obsidian vault, built from O
 - `build.mjs` builds the four plugins from an unchanged snapshot of the upstream sources (`upstream/`, recorded in `upstream.json`) and the exact-text patches of `patches.mjs`; it stops when a patch no longer matches, when a bundle names `child_process`, or when a wording override no longer matches an upstream text.
 - `vendor.mjs` copies the upstream snapshot from a commit of the `orbit-collab` branch and verifies it by SHA-256.
 - `install.mjs` installs the plugins into a vault, keeps every `data.json`, marks the store at `Collaboration/` in a vault without one, and takes the task folder, the project folder and excluded folders as options.
-- The change log of Orbit Notify (`src/local-history.js`): changes seen while Obsidian runs and changes found at start by comparing the vault with its last known state, kept for 120 days on the device, without text.
+- The change log of Orbit Notify (`src/local-history.js`): changes seen while Obsidian runs and changes found at start by comparing the vault with its last known state, kept for 120 days in a folder per device, without text. Open batches are written when Obsidian quits.
+- With Obsidian Sync set up for the vault, the record service waits at a device's first start until Sync has nothing left to download before it registers the account and creates the task folder.
 - The agent bridge `agent.mjs` ships with the build unchanged.
 
 ### Changed from Orbit Collab

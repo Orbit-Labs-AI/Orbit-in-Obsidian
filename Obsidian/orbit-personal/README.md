@@ -80,10 +80,10 @@ To update, build or unpack the new version, run `install.mjs` again and restart 
 
 The view shows two sources:
 
-- **Me**: changes made in Obsidian on this device. An edit counts as yours when you typed in that note within the last 30 seconds; a new note when it opens right after it was created; a file added, renamed or deleted when it follows your own input within 3 seconds.
+- **Me**: changes made in Obsidian on this device. An edit counts as yours when you typed in that note within the last 30 seconds; a new note when it opens right after it was created; a file added, renamed or deleted when it follows your own input within 3 seconds; and a save that follows your click or your own file operation within a second or two (a task ticked in Board, the links Obsidian rewrites after you rename a note).
 - **Outside**: every other change. An agent or another program that writes files, Obsidian Sync bringing another device's work, and whatever changed while Obsidian was closed (found at the next start by comparing the vault with its last known state).
 
-That split is a best guess from timing, not a record of who wrote what. The log holds paths, times and the kind of change, never text. It stays on the device, in `<vault>/.obsidian/plugins/orbit-notify/activity/` (`log.jsonl` and `snapshot.json`), and keeps 120 days. A row opens the note; there is no "View changes", because no earlier version of a note is kept. The view opens by itself on start only if you turn on **Show my activity on start** in Notify's settings.
+That split is a best guess from timing, not a record of who wrote what. The log holds paths, times and the kind of change, never text, and keeps 120 days. It is per device: `log.jsonl` and `snapshot.json` in `<vault>/.obsidian/plugins/orbit-notify/activity/<device>/`, a folder that Obsidian Sync does not carry (a tool that syncs the whole vault folder does carry it; each device still writes only its own files). The view lists changes in every folder, also in those you excluded from the task scan. "Since your last visit" counts from the time you last marked the view as seen, on any of your devices. A row opens the note; there is no "View changes", because no earlier version of a note is kept. The view opens by itself on start only if you turn on **Show my activity on start** in Notify's settings.
 
 ### Split View
 
@@ -121,6 +121,7 @@ The plugins make no network request and cannot start a process: the build refuse
 - The account is always `me`. Records are not meant to be merged with a team vault's.
 - The task folder keeps upstream's name form, `<name> (@me)`, and the interface still says "member" or "team" in a few places (for example the **Related to me** filter and the task list's file names, which are Chinese in every language).
 - The activity log is per device: another device's changes arrive as **Outside** when your sync brings them. A rename made outside Obsidian is seen as a rename only when the file's size and modification time are unchanged; otherwise as a deletion and a new file.
+- A second device: let your sync finish before you turn the plugins on there, so that the store and your task folder arrive instead of being created twice. With Obsidian Sync set up for the vault, the record service waits by itself, for up to a minute at the first start on a device, until Sync has nothing left to download; with any other sync tool it cannot know.
 - Without Git, a note renamed while Obsidian is closed is not followed: a review record or task link that named it keeps the old path.
 - Desktop only. Mobile devices sync the files but do not run the plugins.
 

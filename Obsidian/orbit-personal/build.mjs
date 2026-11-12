@@ -7,7 +7,7 @@
 //   node build.mjs [--out <dir>]   write <dir>/<plugin id>/{main.js,manifest.json,styles.css}, <dir>/agent.mjs and
 //                                  <dir>/suite.json (default: dist/)
 //   node build.mjs --check         build in memory only: every patch applies and every bundle parses
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -104,8 +104,8 @@ for (const plugin of built) if (plugin.files['main.js'].includes('child_process'
 if (check) console.log(`Verified ${built.length} plugins and ${patches.length} patches`);
 else {
   for (const plugin of built) {
+    // Only the three files are written: <dir> may be a vault's plugins folder, where each plugin keeps its settings.
     const folder = path.join(out, plugin.id);
-    await rm(folder, { recursive: true, force: true });
     await mkdir(folder, { recursive: true });
     for (const [name, content] of Object.entries(plugin.files)) await writeFile(path.join(folder, name), content);
     console.log(`Built ${plugin.id} into ${folder}`);

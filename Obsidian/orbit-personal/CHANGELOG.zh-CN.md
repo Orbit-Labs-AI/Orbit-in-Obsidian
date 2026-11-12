@@ -19,7 +19,8 @@ Orbit Personal 的所有重要变更都记录在这里。版本规则见仓库�
 - `build.mjs` 用未经改动的上游源码快照（`upstream/`，记录在 `upstream.json`）和 `patches.mjs` 里的精确文本补丁构建四个插件；补丁不再匹配、某个包含有 `child_process`、或某条用词替换不再对应上游文本时，构建停止。
 - `vendor.mjs` 从 `orbit-collab` 分支的一个提交复制上游快照，并用 SHA-256 验证。
 - `install.mjs` 把插件安装到库里，保留所有 `data.json`，在没有记录库的库里把记录库标记在 `Collaboration/`，并可通过选项指定任务文件夹、项目文件夹和排除的文件夹。
-- Orbit Notify 的改动日志（`src/local-history.js`）：Obsidian 运行时看到的改动，以及启动时把库和上次记录的状态比较得出的改动，在本机保留 120 天，不含文字。
+- Orbit Notify 的改动日志（`src/local-history.js`）：Obsidian 运行时看到的改动，以及启动时把库和上次记录的状态比较得出的改动，按设备分文件夹保留 120 天，不含文字。Obsidian 退出时会写入尚未落盘的批次。
+- 库设置了 Obsidian Sync 时，记录服务在一台设备首次启动时先等 Sync 没有待下载的文件，再登记账号并创建任务文件夹。
 - Agent 请求桥 `agent.mjs` 原样随构建提供。
 
 ### 相对 Orbit Collab 的变更

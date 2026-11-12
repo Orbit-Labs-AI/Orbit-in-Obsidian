@@ -40,13 +40,16 @@ if (!vaultArg) fail(usage);
 
 const kind = async file => { try { const stat = await lstat(file); return stat.isSymbolicLink() ? 'link' : stat.isDirectory() ? 'folder' : stat.isFile() ? 'file' : 'other'; } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
 const folderOption = (name, value) => {
-  if (typeof value !== 'string' || !value || value !== value.trim() || /[\\:*?"<>|\u0000-\u001f]/.test(value) || value.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.') || part !== part.trim()))
+  // The record service's own rules for a folder setting (a path it refuses would stop it at start), and no hidden folder.
+  if (typeof value !== 'string' || !value || value.length > 512 || value !== value.trim() || /[\\:*?"<>|\u0000-\u001f\u007f]/.test(value)
+    || value.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.') || part.endsWith('.') || part !== part.trim()))
     fail(`--${name} takes a folder inside the vault, written with / and without a leading or trailing slash: ${value}`);
   return value;
 };
 const tasks = options.tasks === undefined ? null : folderOption('tasks', options.tasks);
 const projects = options.projects === undefined ? null : folderOption('projects', options.projects);
 const excluded = options.exclude.map(value => folderOption('exclude', value));
+if (excluded.length > 100) fail('--exclude takes at most 100 folders.');
 const configName = options.config ?? '.obsidian';
 if (!configName || /[\\/]/.test(configName) || configName === '.' || configName === '..') fail('--config takes a single folder name.');
 
@@ -70,12 +73,14 @@ for (const id of IDS) {
 const readJson = async file => { try { return JSON.parse(await readFile(file, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return null; fail(`${path.relative(vault, file)} cannot be read as JSON (${error.message}). Nothing was installed.`); } };
 const settings = { 'orbit-identity': await readJson(path.join(pluginsFolder, 'orbit-identity/data.json')), 'orbit-board': await readJson(path.join(pluginsFolder, 'orbit-board/data.json')) };
 for (const [id, data] of Object.entries(settings)) if (data !== null && (typeof data !== 'object' || Array.isArray(data))) fail(`${id}/data.json is not a settings object. Nothing was installed.`);
+const kept = settings['orbit-identity']?.excludedFolders, allExcluded = [...new Set([...(Array.isArray(kept) ? kept.filter(item => typeof item === 'string') : []), ...excluded])];
+if (allExcluded.length > 100) fail('With the folders that are excluded already, --exclude would list more than 100. Nothing was installed.');
 const enabledFile = path.join(config, 'community-plugins.json');
 const enabled = options.enable ? (await readJson(enabledFile) ?? []) : null;
 if (enabled && (!Array.isArray(enabled) || enabled.some(id => typeof id !== 'string'))) fail('community-plugins.json is not a list of plugin IDs. Nothing was installed.');
 // The store: an existing one stays; a folder named "collaboration" that is no store is not taken over.
-const rootNames = (await readdir(vault, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name);
-const storeRoot = rootNames.find(name => name.toLowerCase() === 'collaboration');
+const storeRoot = (await readdir(vault)).find(name => name.toLowerCase() === 'collaboration');
+if (storeRoot && await kind(path.join(vault, storeRoot)) !== 'folder') fail(`${storeRoot} in the vault is a file or a link, where Orbit keeps its records in a folder. Nothing was installed.`);
 const hasLegacyStore = await kind(path.join(vault, 'Agent/collaboration')) === 'folder';
 const markStore = !storeRoot && !hasLegacyStore;
 
@@ -94,7 +99,7 @@ const writeSettings = async (id, patch) => {
   await writeFile(path.join(pluginsFolder, id, 'data.json'), `${JSON.stringify(next, null, 2)}\n`);
   report.push(`Set ${Object.keys(patch).join(' and ')} in ${id}/data.json.`);
 };
-if (tasks !== null || excluded.length) await writeSettings('orbit-identity', { ...(tasks !== null ? { memberRoot: tasks } : {}), ...(excluded.length ? { excludedFolders: [...new Set([...(settings['orbit-identity']?.excludedFolders || []), ...excluded])] } : {}) });
+if (tasks !== null || excluded.length) await writeSettings('orbit-identity', { ...(tasks !== null ? { memberRoot: tasks } : {}), ...(excluded.length ? { excludedFolders: allExcluded } : {}) });
 if (projects !== null) await writeSettings('orbit-board', { projectRoot: projects });
 if (enabled) {
   // The four plugins go to the end of the list in their loading order (the record service first); other plugins keep theirs.
