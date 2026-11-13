@@ -148,9 +148,28 @@ function strandedFolders(app, folders) {
   return [...found];
 }
 
-// The canvases that 0.0.1 exported from Board (<store>/records/canvases/*.canvas) go to Orbit/画布/. A canvas whose name
-// is taken there gets a number. Resolves with the number moved.
-async function moveCanvases(app, store) {
+// A canvas of 0.0.1 as this version would have written it: the note of the snapshot and the captions of the cards name
+// nobody, and a card that showed a task in an old task document shows it where the task is now. `oldPaths` are the old
+// task documents; `placeOf(id)` is the note that holds task `id` now. Text that is no canvas comes back as it is.
+function carriedCanvas(text, oldPaths, placeOf) {
+  let data;
+  try { data = JSON.parse(text); } catch { return text; }
+  if (!data || typeof data !== "object" || !Array.isArray(data.nodes)) return text;
+  for (const node of data.nodes) {
+    if (!node || typeof node !== "object") continue;
+    if (node.type === "text" && typeof node.text === "string") {
+      if (node.id === "snapshot") node.text = node.text.replace(/\n\nSnapshot by @me\.[\s\S]*$/, "\n\nSnapshot. Move cards freely; positions and captions do not change the tasks. Edit the linked Markdown file or use Orbit Board. Export again for a fresh layout; this file is never overwritten.");
+      else if (typeof node.id === "string" && node.id.startsWith("task-")) node.text = node.text.replace(/\n\n(?:Unassigned|@[^\n·]+) · /, "\n\n");
+    } else if (node.type === "file" && oldPaths.has(node.file)) {
+      const id = /^#\^orbit-([0-9a-f-]{36})$/.exec(node.subpath || "")?.[1], now = id ? placeOf(id) : "";
+      if (now) node.file = now;
+    }
+  }
+  return `${JSON.stringify(data, null, "\t")}\n`;
+}
+// The canvases that 0.0.1 exported from Board (<store>/records/canvases/*.canvas) go to Orbit/画布/, in this version's
+// form (carriedCanvas). A canvas whose name is taken there gets a number. Resolves with the number moved.
+async function moveCanvases(app, store, oldPaths, placeOf) {
   const folder = app.vault.getAbstractFileByPath(`${store.path}/records/canvases`);
   const canvases = (isFolder(folder) ? folder.children : []).filter(file => !isFolder(file) && file.extension === "canvas");
   if (!canvases.length) return 0;
@@ -162,6 +181,8 @@ async function moveCanvases(app, store) {
   for (const file of canvases) {
     let path = `${target}/${file.name}`;
     for (let n = 2; await adapter.exists(path); n++) path = `${target}/${file.basename} ${n}.canvas`;
+    const before = await app.vault.read(file), after = carriedCanvas(before, oldPaths, placeOf);
+    if (after !== before) await app.vault.modify(file, after);
     await app.fileManager.renameFile(file, path);
     moved++;
   }
@@ -186,7 +207,8 @@ async function migrate(app, workspace) {
   }
   const history = store ? await moveHistory(adapter, store) : 0;
   const scope = store ? await carryScope(adapter, store, workspace) : false;
-  const canvases = store ? await moveCanvases(app, store) : 0;
+  const oldPaths = new Set(sources.map(file => file.path));
+  const canvases = store ? await moveCanvases(app, store, oldPaths, id => workspace?.get?.(id)?.source?.path || "") : 0;
 
   const trashed = [], failed = [], moved = [];
   const trash = async item => {

@@ -178,6 +178,8 @@ npm run check
 
 `npm run check` checks the syntax of every source file and builds in memory: every module resolves, every bundle parses, no bundle can start a process, every manifest carries the version of `suite.json`, and no interface text holds a banned word. It needs no Obsidian and no network. `npm test` runs the same check; there are no unit tests.
 
+For 0.0.2 the built plugins were also run in an isolated Obsidian 1.15.0 (its own profile, a synthetic vault without Git): the released 0.0.1 first, then the installer's update, a first start and a restart of this version, twice, and one short launch for the settings pages. Checked there: the tasks of 0.0.1 arrive in `Orbit/任务.md` without fields that name a person; the old folders and an exported canvas go where this guide says; no file under `Orbit/` and no settings file holds a name; no screen, dialog, settings page or command shows a banned word in Chinese or English; a page under review is approved in one step; a due task raises a to-do and one banner, and the update itself raises none; typed edits appear in My activity as Me, and edits by another program or while Obsidian was closed as Outside; a checkbox longer than a title is not cut; nothing is moved twice at a restart. Not checked: Windows and Linux, mobile, vaults near the scan limits in a running Obsidian, and several devices with a real sync service.
+
 ## Uninstall
 
 Turn the four plugins off and delete their folders in `<vault>/.obsidian/plugins/`. Delete `Orbit/` if you no longer want your tasks and the records. Notes keep the block IDs that Board added and their review properties; both are harmless. Split View's rules file `.split-explorer` at the vault root can be deleted too.

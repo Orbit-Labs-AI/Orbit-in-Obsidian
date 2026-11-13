@@ -33,8 +33,8 @@ const MAX_ENTRIES = 2000, VISIT_MS = 5000, FOLDS_MAX = 200, START_DELAY_MS = 500
 const ICONS = { ...Object.fromEntries(rows.TYPES.map(([id, , icon]) => [id, icon])), files: "files" };
 // The tone of a kind's icon: green adds, red removes, the accent finishes; the rest stay muted.
 const TONES = { created: "green", files: "green", attachment: "green", deleted: "red", completed: "accent", approved: "green", changes: "orange" };
-const GROUPING_ICONS = { day: "calendar-days", source: "user", folder: "folder" };
-const SOURCE_ICONS = { [LOCAL]: "user", [OUTSIDE]: "globe" };
+const GROUPING_ICONS = { day: "calendar-days", source: "arrow-left-right", folder: "folder" };
+const SOURCE_ICONS = { [LOCAL]: "keyboard", [OUTSIDE]: "globe" };
 // A row's item stands where this mark is in the translated sentence, so word order follows the language.
 const ITEM = "\u0000";
 
@@ -69,6 +69,7 @@ class ActivityView extends ItemView {
   // The interface language changed: the toolbar and the rows are drawn again, and the tab's title follows.
   async relabel() {
     this.build();
+    this.titleEl?.setText?.(this.getDisplayText());
     this.leaf.updateHeader?.();
     await this.read();
   }
@@ -108,7 +109,7 @@ class ActivityView extends ItemView {
       if (expand) node.setAttribute("aria-haspopup", "dialog");
       return node;
     };
-    this.sourceButton = control("user", t("Source"), "sources", "3", () => this.sourceMenu());
+    this.sourceButton = control("arrow-left-right", t("Source"), "sources", "3", () => this.sourceMenu());
     this.typeButton = control("list-filter", t("Type"), "types", "3", () => this.typeMenu());
     this.groupButton = control("layers", t("Group by"), "grouping", "2", () => this.groupMenu());
     this.foldButton = control("chevrons-down-up", t("Fold all"), "fold", "1", () => this.foldAll(), false);
@@ -462,7 +463,7 @@ class ActivityView extends ItemView {
     const { start } = this.sub, state = this.state();
     start.replaceChildren();
     const few = names => (names.length > 2 ? `${names.slice(0, 2).join("、")} +${names.length - 2}` : names.join("、"));
-    if (state.sources.length) kit.filterChip(start, { icon: "user", field: t("Source"), value: few(state.sources.map(sourceLabel)), onOpen: anchor => this.sourceMenu(anchor), onRemove: () => this.changeFilters({ sources: [] }) }).dataset.filter = "sources";
+    if (state.sources.length) kit.filterChip(start, { icon: "arrow-left-right", field: t("Source"), value: few(state.sources.map(sourceLabel)), onOpen: anchor => this.sourceMenu(anchor), onRemove: () => this.changeFilters({ sources: [] }) }).dataset.filter = "sources";
     if (this.typesChanged(state)) {
       const shown = rows.TYPE_IDS.filter(id => !state.hidden.includes(id)).map(typeLabel);
       kit.filterChip(start, { icon: "list-filter", field: t("Type"), value: shown.length ? few(shown) : t("None"), onOpen: anchor => this.typeMenu(anchor), onRemove: () => this.changeFilters({ hidden: [...rows.HIDDEN_TYPES] }) }).dataset.filter = "types";

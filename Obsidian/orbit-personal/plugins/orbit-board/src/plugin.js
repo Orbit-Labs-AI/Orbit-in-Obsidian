@@ -87,7 +87,10 @@ class OrbitBoardView extends ItemView {
   // The interface language changed: the view is drawn again from the start, and the tab's title follows.
   async relabel() {
     this.onClose();
+    // Controls that the view keeps between redraws are built again with the new texts.
+    this.clearChips = null;
     await this.onOpen();
+    this.titleEl?.setText?.(this.getDisplayText());
     this.leaf.updateHeader?.();
   }
 

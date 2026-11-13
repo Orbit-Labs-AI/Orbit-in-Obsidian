@@ -36,7 +36,7 @@ Orbit Personal becomes a product for one person in every part: nothing in it nam
 ### Coming from 0.0.1
 
 - The installer replaces the plugin folder `orbit-identity` with `orbit-personal` and carries the language, reminder and text width settings and the excluded folders over.
-- At their first start the plugins move the tasks into `Orbit/任务.md` and the quarter pages, without the fields that named a person, Split View's history into `Orbit/data/explorer/` and exported canvases into `Orbit/画布/`. The old task documents are found by their own properties, also when they were moved or when the old store is damaged.
+- At their first start the plugins move the tasks into `Orbit/任务.md` and the quarter pages, without the fields that named a person, Split View's history into `Orbit/data/explorer/` and exported canvases into `Orbit/画布/` (rewritten so that they name nobody and show the tasks where they are now). The old task documents are found by their own properties, also when they were moved or when the old store is damaged.
 - With Obsidian Sync, a device waits up to a minute for Sync before it creates the store or moves old records, and always at its first start, so it receives another device's result instead of repeating the work.
 - A folder of the old version that still holds your own files and lies inside `Orbit/` moves to the top of the vault, where its notes are read again. `Collaboration/` and the Orbit files of the old task folder go to the vault's `.trash` folder, each folder in one piece when it holds only Orbit's files; a file that you added there stays.
 - Read marks and snoozes of 0.0.1 are not carried over. To-dos that are open at the first start count as known, so the update raises no banner.
@@ -50,7 +50,8 @@ Orbit Personal becomes a product for one person in every part: nothing in it nam
 
 ### Notes
 
-- Checked once in an isolated Obsidian 1.15.0 on macOS with a synthetic vault that ran 0.0.1 first; Windows, Linux and mobile are not checked.
+- Checked in an isolated Obsidian 1.15.0 on macOS with a synthetic vault that ran the released 0.0.1 first: two full runs (0.0.1, the installer's update, a first start and a restart of this version) and one short launch for the settings pages. Windows, Linux, mobile and several devices with a real sync service are not checked.
+- An independent review found ten defects before the release; all are fixed in this version.
 
 ## 0.0.1 — 2026-11-13
 
