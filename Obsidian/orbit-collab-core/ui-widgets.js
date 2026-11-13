@@ -419,7 +419,9 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
   for (const column of columns) {
     const cell = el(head, "div", "orbit-ui-th-cell");
     cell.setAttribute("role", "columnheader");
-    const th = el(cell, "button", "orbit-ui-th", column.label ?? "");
+    // The label in a span of its own, which ends in an ellipsis when the column is narrower than it.
+    const th = el(cell, "button", "orbit-ui-th");
+    el(th, "span", "orbit-ui-th-label", column.label ?? "");
     th.type = "button"; th.dataset.column = String(column.id);
     th.addEventListener("click", () => {
       const dir = order?.id === column.id ? (order.dir === "asc" ? "desc" : "asc") : numeric(column) ? "desc" : "asc";

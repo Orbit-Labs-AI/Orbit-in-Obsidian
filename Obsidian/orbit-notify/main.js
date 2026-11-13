@@ -16174,6 +16174,8 @@ class BulletinView extends ItemView {
     this.sub = kit.toolbar(head, { sub: true });
     this.body = kit.el(root, "div", "orbit-notify-bulletin-body");
     this.statsHost = kit.el(root, "div", "orbit-notify-bulletin-stats");
+    // Only the mode's own body takes room: the dashboard's host has padding of its own, also while it is empty.
+    this.body.hidden = this.mode === "stats"; this.statsHost.hidden = this.mode !== "stats";
     this.controls();
     this.labels();
   }
@@ -18520,7 +18522,9 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
   for (const column of columns) {
     const cell = el(head, "div", "orbit-ui-th-cell");
     cell.setAttribute("role", "columnheader");
-    const th = el(cell, "button", "orbit-ui-th", column.label ?? "");
+    // The label in a span of its own, which ends in an ellipsis when the column is narrower than it.
+    const th = el(cell, "button", "orbit-ui-th");
+    el(th, "span", "orbit-ui-th-label", column.label ?? "");
     th.type = "button"; th.dataset.column = String(column.id);
     th.addEventListener("click", () => {
       const dir = order?.id === column.id ? (order.dir === "asc" ? "desc" : "asc") : numeric(column) ? "desc" : "asc";
@@ -19002,12 +19006,13 @@ function boardState(value) {
 }
 
 // ---- Dates --------------------------------------------------------------------------------------------------------------
-// "short" 11/13 (axes), "day" 11月13日 (chips, captions), "long" with the weekday, and the year when it is not this one.
+// "short" 11/13 (axes), "day" 11月13日 (chips, captions), "long" with the weekday, and the year when it is not this one
+// or when `year` asks for it (both ends of a span across two years).
 const dateFormats = new Map();
-function dateText(key, form = "day") {
+function dateText(key, form = "day", year = false) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ""));
   if (!match) return "";
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12), lang = language(), other = date.getFullYear() !== new Date().getFullYear();
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12), lang = language(), other = year || date.getFullYear() !== new Date().getFullYear();
   const options = form === "short" ? { month: "numeric", day: "numeric" } : { month: lang === "en" ? "short" : "long", day: "numeric", ...(form === "long" ? { weekday: "short" } : {}), ...(other && form !== "short" ? { year: "numeric" } : {}) };
   const id = `${lang}:${JSON.stringify(options)}`;
   try { if (!dateFormats.has(id)) dateFormats.set(id, new Intl.DateTimeFormat(lang, options)); return dateFormats.get(id).format(date); } catch { return String(key); }
@@ -19017,7 +19022,7 @@ const rangeName = days => (days === 365 ? t("1 year") : t("{count} days", { coun
 function dayList(days) {
   const spans = [];
   for (const key of [...new Set(days)].sort()) { const last = spans.at(-1); if (last && addDays(last[1], 1) === key) last[1] = key; else spans.push([key, key]); }
-  const text = spans.map(([from, to]) => (from === to ? dateText(from) : `${dateText(from)}–${dateText(to)}`));
+  const text = spans.map(([from, to]) => { const year = from.slice(0, 4) !== to.slice(0, 4); return from === to ? dateText(from) : `${dateText(from, "day", year)}–${dateText(to, "day", year)}`; });
   return (text.length > 4 ? [...text.slice(0, 4), "…"] : text).join(language() === "en" ? ", " : "、");
 }
 
@@ -19666,7 +19671,15 @@ function heatTable(ctx) {
 // ---- Trend --------------------------------------------------------------------------------------------------------------
 // Lines over the range: the score (seven days rolling) or a metric. Without a scope one line per series that has any
 // value (the model's series, with their keys and icons), or the total when the model lists none; with a scope, its line
-// and the counted series' mean, dashed in the muted ink.
+// and the counted series' mean, dashed in the muted ink. A day before the first day the result scores (its
+// `coverage.counted.from`, when it names one) has no score: the score's line starts on that day.
+function scoredFrom(ctx) { const from = ctx.stats.coverage?.counted?.from; return typeof from === "string" ? from : ""; }
+function firstScored(ctx, metric) {
+  const from = metric === "score" ? scoredFrom(ctx) : "", days = ctx.stats.days || [];
+  if (!from) return 0;
+  const index = days.findIndex(item => item.day >= from);
+  return index < 0 ? days.length : index;
+}
 function trendValues(ctx, metric, id) {
   const days = ctx.stats.days || [];
   if (metric === "score") { const rolling = ctx.stats.scores?.rolling; return (id === null ? rolling?.total : rolling?.series?.[id]) || days.map(() => 0); }
@@ -19679,19 +19692,21 @@ function meanLine(ctx, metric) {
   return (ctx.stats.days || []).map(item => sum(counted.map(series => item.series?.[series.id]?.[metric])) / counted.length);
 }
 function trend(ctx) {
-  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), days = ctx.stats.days || [], doc = docOf(ctx.body);
+  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), skip = firstScored(ctx, metric), days = (ctx.stats.days || []).slice(skip), doc = docOf(ctx.body);
+  const cut = list => list.slice(skip);
   let series;
   if (ctx.scope) {
     const entry = ctx.entry(ctx.scope);
-    series = [{ id: ctx.scope, label: entry?.label || ctx.scope, color: ctx.color(), values: trendValues(ctx, metric, ctx.scope) }];
+    series = [{ id: ctx.scope, label: entry?.label || ctx.scope, color: ctx.color(), values: cut(trendValues(ctx, metric, ctx.scope)) }];
     const mean = meanLine(ctx, metric);
-    if (mean) series.push({ id: "", label: ctx.text("average") || t("Average"), color: "var(--orbit-ui-data-muted)", values: mean.map(round1), dashed: true });
+    if (mean) series.push({ id: "", label: ctx.text("average") || t("Average"), color: "var(--orbit-ui-data-muted)", values: cut(mean).map(round1), dashed: true });
   } else {
-    series = ctx.series().map(item => ({ id: item.id, label: item.label, color: item.color, icon: made(item.icon, doc), values: trendValues(ctx, metric, item.id) })).filter(item => item.values.some(value => value > 0));
-    if (!series.length) series = [{ id: "", label: ctx.text("total") || t("Total"), color: "var(--orbit-ui-data-accent)", values: trendValues(ctx, metric, null) }];
+    series = ctx.series().map(item => ({ id: item.id, label: item.label, color: item.color, icon: made(item.icon, doc), values: cut(trendValues(ctx, metric, item.id)) })).filter(item => item.values.some(value => value > 0));
+    if (!series.length) series = [{ id: "", label: ctx.text("total") || t("Total"), color: "var(--orbit-ui-data-accent)", values: cut(trendValues(ctx, metric, null)) }];
   }
+  const focused = ctx.dayIndex() - skip;
   ctx.chart(charts.lineChart(ctx.body, { x: days.map(item => ctx.date(item.day, "short")), series, area: series.length === 1, legend: series.length >= 2,
-    selected: ctx.dayIndex() >= 0 ? ctx.dayIndex() : undefined, onPick: index => ctx.setDay(days[index]?.day || null), tipTitle: index => ctx.date(days[index]?.day, "long"),
+    selected: ctx.dayIndex() >= 0 && focused >= 0 ? focused : undefined, onPick: index => ctx.setDay(days[index]?.day || null), tipTitle: index => ctx.date(days[index]?.day, "long"),
     format: value => valueOf(ctx, metric, value), label: ctx.def.title }));
 }
 function trendCaption(ctx) {
@@ -19699,10 +19714,10 @@ function trendCaption(ctx) {
   return metric === "score" ? t("{name}, 7 days rolling", { name }) : name;
 }
 function trendTable(ctx) {
-  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), days = ctx.stats.days || [];
+  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), skip = firstScored(ctx, metric), days = (ctx.stats.days || []).slice(skip);
   const lines = ctx.scope ? [{ id: ctx.scope, label: ctx.entry(ctx.scope)?.label || ctx.scope }] : ctx.series().map(item => ({ id: item.id, label: item.label }));
   const list = lines.length ? lines : [{ id: null, label: ctx.text("total") || t("Total") }];
-  const values = list.map(line => trendValues(ctx, metric, line.id));
+  const values = list.map(line => trendValues(ctx, metric, line.id).slice(skip));
   return { columns: [{ id: "day", label: t("Day"), format: day => ctx.date(day, "long"), width: "minmax(0, 1.4fr)" }, ...list.map((line, index) => ({ id: `s${index}`, label: line.label }))],
     rows: days.map((item, row) => Object.fromEntries([["day", item.day], ...values.map((list, index) => [`s${index}`, num(list[row])])])), sort: { id: "day", dir: "desc" } };
 }
@@ -19872,18 +19887,23 @@ function breakdownRows(ctx) {
     cap: Number.isFinite(part.dimension.dailyCap) ? part.dimension.dailyCap : null, raw: num(part.found.raw), quantity: num(part.found.quantity), rate: num(part.found.rate), points: round1(part.points) }));
 }
 const small = value => (Math.abs(num(value)) < 100 ? fmt(round1(value), { compact: false }) : fmt(Math.round(num(value))));
+// An amount the daily caps cut, with what counted; in full digits when the short forms would read the same.
+function cappedText(raw, counted) {
+  const short = [small(raw), small(counted)], full = short[0] === short[1] ? [raw, counted].map(value => fmt(Math.round(num(value)), { compact: false })) : short;
+  return t("{raw} ({counted} counted)", { raw: full[0], counted: full[1] });
+}
 function breakdown(ctx) {
   const matrix = !ctx.scope && !ctx.stats.scores?.own && (ctx.series().length > 0);
   kit.el(ctx.body, "p", "orbit-notify-stats-formula", formulaText(ctx));
   if (matrix) { breakdownMatrix(ctx); return; }
   const rows = breakdownRows(ctx), titled = text => { const span = docOf(ctx.body).createElement("span"); span.textContent = text; span.title = text; return span; };
   w.dataTable(ctx.body, { sticky: false, rows, columns: [
-    { id: "label", label: t("Dimension"), width: "minmax(60px, 0.9fr)", format: (label, row) => keyed(ctx, label, row.color) },
-    { id: "weight", label: t("Weight"), width: "40px" },
+    { id: "label", label: t("Dimension"), width: "minmax(72px, 0.9fr)", format: (label, row) => keyed(ctx, label, row.color) },
+    { id: "weight", label: t("Weight"), width: "52px" },
     { id: "counts", label: t("What counts"), width: "minmax(0, 1.9fr)", format: titled },
     { id: "reference", label: t("Weekly reference"), width: "minmax(56px, 0.8fr)", format: small },
     { id: "cap", label: t("Daily cap"), width: "minmax(52px, 0.7fr)", align: "end", format: cap => (cap === null ? "–" : small(cap)) },
-    { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", format: (quantity, row) => titled(row.raw > quantity + 0.5 ? t("{raw} ({counted} counted)", { raw: small(row.raw), counted: small(quantity) }) : small(quantity)) },
+    { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", format: (quantity, row) => titled(row.raw > quantity + 0.5 ? cappedText(row.raw, quantity) : small(quantity)) },
     { id: "rate", label: t("Per week"), width: "minmax(52px, 0.7fr)", format: small },
     { id: "points", label: t("Points"), width: "minmax(62px, 0.8fr)", format: (points, row) => `${fmt(points, { compact: false })} / ${row.weight}` },
   ] });
@@ -19911,15 +19931,17 @@ function breakdownMatrix(ctx) {
 
 // ---- Daily table --------------------------------------------------------------------------------------------------------
 // The range's days, newest first: the score of the day and the model's columns, as many as the width holds (the CSV has
-// them all). The focused day is marked, a row focuses its day, and a day the result calls estimated wears "≈".
+// them all). The focused day is marked, a row focuses its day, a day the result calls estimated wears "≈", and a day
+// before the first scored day has no score ("–", empty in the CSV).
 function dailyColumns(ctx) {
-  return (ctx.def.metrics || []).map(id => ({ id, label: id === "score" ? ctx.text("score") : ctx.model.metrics?.[id]?.short || ctx.model.metrics?.[id]?.label || id }));
+  return (ctx.def.metrics || []).map(id => (id === "score" ? { id, label: ctx.text("score"), format: value => (Number.isFinite(value) ? fmt(value, { compact: false }) : "–") }
+    : { id, label: ctx.model.metrics?.[id]?.short || ctx.model.metrics?.[id]?.label || id }));
 }
 function dailyRows(ctx) {
-  const days = ctx.stats.days || [], daily = ctx.scope ? ctx.stats.scores?.daily?.series?.[ctx.scope] : ctx.stats.scores?.daily?.total;
+  const days = ctx.stats.days || [], daily = ctx.scope ? ctx.stats.scores?.daily?.series?.[ctx.scope] : ctx.stats.scores?.daily?.total, from = scoredFrom(ctx);
   return days.map((item, index) => {
     const metrics = pick(item, ctx.scope), row = { day: item.day };
-    for (const column of ctx.def.metrics || []) row[column] = column === "score" ? num(daily?.[index]) : num(metrics[column]);
+    for (const column of ctx.def.metrics || []) row[column] = column !== "score" ? num(metrics[column]) : from && item.day < from ? null : num(daily?.[index]);
     return row;
   });
 }
@@ -19975,7 +19997,8 @@ function networkTable(ctx) {
 // size?, … } takes a kind's parts (kind defaults to the id) and may replace any of them; an entry with its own draw is a
 // kind of its own.
 const KINDS = {
-  figure: { sizes: ["1x1", "2x1"], days: true, draw: figure, table: figureTable, caption: ctx => (ctx.day ? ctx.date(ctx.day, "day") : "") },
+  // A figure one cell wide leaves the focused day to the host's toolbar: its head has no room for the date.
+  figure: { sizes: ["1x1", "2x1"], days: true, draw: figure, table: figureTable, caption: ctx => (ctx.day && ctx.wide >= 2 ? ctx.date(ctx.day, "day") : "") },
   score: { sizes: ["2x2", "4x2"], draw: score, table: scoreTable, caption: scoreCaption, tone: "accent", actions: [{ id: "explain", icon: "help-circle", label: () => t("How it is computed"), run: (ctx, anchor) => ctx.explain(anchor) }] },
   heatmap: { sizes: ["6x2", "4x2"], days: true, fluid: true, draw: heatmap, table: heatTable, caption: heatCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics || ["score"]) },
   trend: { sizes: ["4x2", "6x2", "2x2"], days: true, draw: trend, table: trendTable, caption: trendCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics) },

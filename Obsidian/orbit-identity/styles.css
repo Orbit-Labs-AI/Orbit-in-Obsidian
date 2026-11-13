@@ -1150,7 +1150,7 @@ body .orbit-ui-widget-title {
   flex: 0 1 auto; min-width: 0; margin: 0; padding: 0; overflow: hidden; color: var(--text-muted);
   font: 500 12.5px / 20px var(--font-interface); letter-spacing: 0; text-overflow: ellipsis; text-transform: none; white-space: nowrap;
 }
-.orbit-ui-widget-caption { flex: 0 100 auto; min-width: 0; overflow: hidden; color: var(--orbit-ui-caption); font: 400 12px / 20px var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }
+.orbit-ui-widget-caption { flex: 0 100000 auto; min-width: 0; overflow: hidden; color: var(--orbit-ui-caption); font: 400 12px / 20px var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }
 .orbit-ui-widget-caption::before { content: "·"; margin-inline-end: 6px; }
 .orbit-ui-widget-busy { display: none; }
 .orbit-ui-widget.is-busy .orbit-ui-widget-busy { display: inline-block; }
@@ -1336,6 +1336,10 @@ body button.orbit-ui-legend-item[aria-pressed="false"] { color: var(--text-faint
   border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);
 }
 .orbit-ui-th-cell[aria-sort="ascending"] > .orbit-ui-th::after { transform: translateY(1.5px) rotate(-135deg); }
+/* A label wider than its column keeps its start and ends in an ellipsis; the sort arrow stays beside it. The button's
+   padding hangs into the column gap, so the label may take the column's whole width. */
+.orbit-ui-th-cell > .orbit-ui-th { justify-content: flex-start; max-width: calc(100% + 8px); }
+.orbit-ui-th-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Charts: a flex column (legend, plot) that fills its parent's width and the height left to it. SVG text is 11px in
    muted ink with tabular figures; rules and the crosshair are hairlines; dots wear a 2px ring in the surface colour. */

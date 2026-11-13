@@ -337,7 +337,8 @@ body button.orbit-ui-btn.orbit-notify-feed-more { align-self: flex-start; margin
 .orbit-notify-stats-release-label { flex: none; color: var(--orbit-ui-caption); }
 .orbit-notify-stats-release-title { overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; }
 .orbit-notify-stats-formula { flex: none; margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
-.orbit-notify-stats-keyed { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.orbit-notify-stats-keyed { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+.orbit-notify-stats-keyed > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-notify-stats .orbit-ui-data-table > .orbit-ui-row.is-muted > .orbit-ui-cell { color: var(--text-muted); }
 .orbit-notify-stats-estimate { margin-inline-end: 4px; color: var(--text-faint); }
 @media (prefers-reduced-motion: reduce) {

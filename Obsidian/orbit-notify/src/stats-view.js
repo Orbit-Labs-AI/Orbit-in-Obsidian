@@ -84,12 +84,13 @@ function boardState(value) {
 }
 
 // ---- Dates --------------------------------------------------------------------------------------------------------------
-// "short" 11/13 (axes), "day" 11月13日 (chips, captions), "long" with the weekday, and the year when it is not this one.
+// "short" 11/13 (axes), "day" 11月13日 (chips, captions), "long" with the weekday, and the year when it is not this one
+// or when `year` asks for it (both ends of a span across two years).
 const dateFormats = new Map();
-function dateText(key, form = "day") {
+function dateText(key, form = "day", year = false) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ""));
   if (!match) return "";
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12), lang = language(), other = date.getFullYear() !== new Date().getFullYear();
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12), lang = language(), other = year || date.getFullYear() !== new Date().getFullYear();
   const options = form === "short" ? { month: "numeric", day: "numeric" } : { month: lang === "en" ? "short" : "long", day: "numeric", ...(form === "long" ? { weekday: "short" } : {}), ...(other && form !== "short" ? { year: "numeric" } : {}) };
   const id = `${lang}:${JSON.stringify(options)}`;
   try { if (!dateFormats.has(id)) dateFormats.set(id, new Intl.DateTimeFormat(lang, options)); return dateFormats.get(id).format(date); } catch { return String(key); }
@@ -99,7 +100,7 @@ const rangeName = days => (days === 365 ? t("1 year") : t("{count} days", { coun
 function dayList(days) {
   const spans = [];
   for (const key of [...new Set(days)].sort()) { const last = spans.at(-1); if (last && addDays(last[1], 1) === key) last[1] = key; else spans.push([key, key]); }
-  const text = spans.map(([from, to]) => (from === to ? dateText(from) : `${dateText(from)}–${dateText(to)}`));
+  const text = spans.map(([from, to]) => { const year = from.slice(0, 4) !== to.slice(0, 4); return from === to ? dateText(from) : `${dateText(from, "day", year)}–${dateText(to, "day", year)}`; });
   return (text.length > 4 ? [...text.slice(0, 4), "…"] : text).join(language() === "en" ? ", " : "、");
 }
 

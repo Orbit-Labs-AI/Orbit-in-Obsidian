@@ -167,6 +167,8 @@ class BulletinView extends ItemView {
     this.sub = kit.toolbar(head, { sub: true });
     this.body = kit.el(root, "div", "orbit-notify-bulletin-body");
     this.statsHost = kit.el(root, "div", "orbit-notify-bulletin-stats");
+    // Only the mode's own body takes room: the dashboard's host has padding of its own, also while it is empty.
+    this.body.hidden = this.mode === "stats"; this.statsHost.hidden = this.mode !== "stats";
     this.controls();
     this.labels();
   }
