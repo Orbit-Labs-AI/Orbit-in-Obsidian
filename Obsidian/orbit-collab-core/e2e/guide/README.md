@@ -68,8 +68,9 @@ Each area file in `shots/` exports a list of shots, in page order (`shots/index.
 
 The areas are the page's topics, in its order: `start` (first-run guide, display name, status bar), `panes`,
 `mentions`, `comments`, `votes`, `tasks` (Board, task dialogs, the task to-do, whiteboard), `notify`, `activity`
-(team activity), `changes` (the margin's button and the changes tab), `sync`, `access` (folder owners and the owners
-bar), `projects` and `cards`. A build that changes one feature regenerates the shots of its area.
+(team activity, and from 0.1.0-dev.7 its statistics in the shot `team-stats`), `changes` (the margin's button and the
+changes tab), `sync`, `access` (folder owners and the owners bar), `projects` and `cards`. A build that changes one
+feature regenerates the shots of its area.
 
 - `ctx` holds `host` (the device), `hosts`, `env`, `seed` and `cal` (the run's dates). `ui.mjs` drives the window
   with real input: `click`, `rightClick`, `hover`, `drag`, `press`, `type`, `command`, `openNote`, `editorAfter`,
