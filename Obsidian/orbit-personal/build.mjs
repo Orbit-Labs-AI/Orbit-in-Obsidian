@@ -21,6 +21,7 @@ const PLUGINS = [
   { id: 'orbit-board', bundle: true },
   { id: 'orbit-notify', bundle: true },
   { id: 'orbit-split-explorer', bundle: false },
+  { id: 'orbit-pdf', bundle: true },
 ];
 const usage = 'Usage: node build.mjs [--check | --out <dir>]';
 const args = process.argv.slice(2), check = args.includes('--check'), outIndex = args.indexOf('--out');

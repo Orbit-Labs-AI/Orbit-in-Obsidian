@@ -1,0 +1,10 @@
+{
+  "id": "orbit-pdf",
+  "name": "Orbit PDF",
+  "version": "0.0.2",
+  "minAppVersion": "1.8.0",
+  "description": "Export notes to PDF as the note view shows them: same theme, snippets and fonts, Chinese text included, with a live preview, page ranges, bookmarks, headers and footers. Replaces Obsidian's Export to PDF. Part of Orbit Personal.",
+  "author": "Orbit Labs",
+  "authorUrl": "https://github.com/Orbit-Labs-AI",
+  "isDesktopOnly": true
+}

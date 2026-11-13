@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const tool = path.dirname(fileURLToPath(import.meta.url));
-const IDS = ['orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer'], FILES = ['main.js', 'manifest.json', 'styles.css'];
+const IDS = ['orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-pdf'], FILES = ['main.js', 'manifest.json', 'styles.css'];
 // The record service of Orbit Personal 0.0.1, and the settings of its data.json that this version still has.
 const OLD_ID = 'orbit-identity', CARRIED = ['language', 'remindersEnabled', 'textWidthSlider', 'textWidthDefault', 'textWidthSliderLength'];
 // Plugins that only the Orbit suite for shared vaults has. A vault that has one of them runs that suite.
@@ -149,9 +149,9 @@ if (writeScope) {
   report.push(`Notes in ${allExcluded.join(', ')} are not read for checkboxes (${STORE}/data/scope.json).`);
 }
 if (projects !== null) await writeSettings('orbit-board', { ...(settings['orbit-board'] || {}), projectRoot: projects }, 'Set projectRoot');
-const manual = 'Turn the four plugins on in Settings → Community plugins, Orbit Personal first; reload them there after an update.';
+const manual = 'Turn the five plugins on in Settings → Community plugins, Orbit Personal first; reload them there after an update.';
 if (enabled !== null) {
-  // With --enable the four plugins go to the end of the list in their loading order (the record service first); other
+  // With --enable the five plugins go to the end of the list in their loading order (the record service first); other
   // plugins keep their places. An update without --enable only gives the old record service's place to the new one.
   const kept = enabled.filter(id => id !== OLD_ID || !update), replaced = update && enabled.includes(OLD_ID) && !enabled.includes('orbit-personal');
   const next = options.enable ? [...kept.filter(id => !IDS.includes(id)), ...IDS] : replaced ? enabled.map(id => id === OLD_ID ? 'orbit-personal' : id) : kept;
