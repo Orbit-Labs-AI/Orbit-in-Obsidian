@@ -1736,7 +1736,7 @@ module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
   __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
   __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js"), __orbitUse("orbit-collab-core/locales/storage.js"), __orbitUse("orbit-collab-core/locales/board-links.js"),
-  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js"), __orbitUse("orbit-collab-core/locales/projects.js")];
+  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js"), __orbitUse("orbit-collab-core/locales/projects.js"), __orbitUse("orbit-collab-core/locales/ui-widgets.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
@@ -1748,6 +1748,23 @@ function t(source, values = {}) {
   return result.replace(/\{(\w+)\}/g, (match, key) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
 }
 module.exports = { t, language, configureI18n };
+
+},
+"orbit-collab-core/locales/ui-widgets.js": (module, exports) => {
+"use strict";
+
+// The words of the kit's widgets and charts (ui-widgets.js, ui-charts.js, 0.1.0-dev.7). More, Remove {name}, Show more
+// and Show less, which they also use, live in the catalogs that had them first.
+module.exports = {
+  // The heat scale under a calendar heatmap reads 较少 ▢▢▢▢▢ 更多.
+  "Less": "较少",
+  "No data": "暂无数据",
+  "Total": "合计",
+  // A widget grid in edit mode.
+  "Resize": "调整大小",
+  "Drag to rearrange": "拖动以调整位置",
+  "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个",
+};
 
 },
 "orbit-collab-core/locales/projects.js": (module, exports) => {

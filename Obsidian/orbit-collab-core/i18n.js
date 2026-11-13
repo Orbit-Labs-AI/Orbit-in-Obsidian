@@ -4,7 +4,7 @@
 const catalogs = [require("./locales/ui-dialogs"), require("./locales/common"), require("./locales/board"), require("./locales/identity"), require("./locales/decisions"), require("./locales/comments"),
   require("./locales/discussion"), require("./locales/store"), require("./locales/board-tasks"), require("./locales/board-panels"), require("./locales/board-posts"), require("./locales/reviews"),
   require("./locales/notify"), require("./locales/sync"), require("./locales/sync-config"), require("./locales/storage"), require("./locales/board-links"),
-  require("./locales/notify-sections"), require("./locales/changes"), require("./locales/properties"), require("./locales/projects")];
+  require("./locales/notify-sections"), require("./locales/changes"), require("./locales/properties"), require("./locales/projects"), require("./locales/ui-widgets")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }

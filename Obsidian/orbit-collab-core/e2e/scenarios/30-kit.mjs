@@ -8,9 +8,12 @@
 // The kit sweep's additions (0.1.0-dev.6) have a section and checks of their own: a trailing chevron that turns over
 // while its button is expanded, a link that wraps inside its sentence, value chips, and an avatar filter with +n.
 // A meta-line section checks that a wrapped line never starts with the separator and that one line looks as before.
-// The gallery needs the kit module itself, apart from any plugin's bundle, so the scenario evaluates the module and its
-// relative requires in the page (as build.mjs bundles them), with Obsidian's own setIcon (through a view's addAction)
-// and Scope (app.scope's class).
+// Round Feature 13 (0.1.0-dev.7) adds the widgets and charts of ui-widgets.js and ui-charts.js: a home-screen grid of
+// tiles in each size family with figures and every chart on synthetic numbers, and a second grid in edit mode; the
+// check is that the grid packs its tiles in columns and that every chart draws.
+// The gallery needs the kit modules themselves, apart from any plugin's bundle, so the scenario evaluates the modules
+// and their relative requires in the page (as build.mjs bundles them), with Obsidian's own setIcon (through a view's
+// addAction) and Scope (app.scope's class).
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,9 +22,9 @@ import { waitSynced, sleep } from '../lib.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE = path.resolve(here, '../../..');
 
-// The kit and every module it requires by a relative path, keyed like build.mjs keys them, with each module's
-// relative requires resolved to keys.
-async function bundle(entry) {
+// The kit modules and every module they require by a relative path, keyed like build.mjs keys them, with each module's
+// relative requires resolved to keys. The first entry is the kit; the others (widgets, charts) load after it.
+async function bundle(...entries) {
   const modules = {};
   async function visit(file) {
     const key = path.relative(SOURCE, file).split(path.sep).join('/');
@@ -34,7 +37,9 @@ async function bundle(entry) {
     }
     return key;
   }
-  return { entry: await visit(path.join(SOURCE, 'orbit-collab-core', entry)), modules };
+  const keys = [];
+  for (const entry of entries) keys.push(await visit(path.join(SOURCE, 'orbit-collab-core', entry)));
+  return { entry: keys[0], entries: keys, modules };
 }
 
 // Page: a main-area tab for the gallery with both sidebars folded, and the kit loaded with Obsidian's setIcon (the one
@@ -63,9 +68,10 @@ async function install(pack) {
     return module.exports;
   };
   const kit = load(pack.entry);
+  const [widgets, charts] = (pack.entries || []).slice(1).map(load);
   const probe = document.createElement('span'); setIcon(probe, 'plus');
-  window.__orbitKit = { kit, leaf, view, theme: document.body.classList.contains('theme-dark') ? 'dark' : 'light' };
-  return { ok: true, helpers: Object.keys(kit).length, icon: Boolean(probe.querySelector('svg')), scope: Boolean(obsidian.Scope) };
+  window.__orbitKit = { kit, widgets, charts, leaf, view, theme: document.body.classList.contains('theme-dark') ? 'dark' : 'light' };
+  return { ok: true, helpers: Object.keys(kit).length, widgets: Object.keys(widgets || {}).length, charts: Object.keys(charts || {}).length, icon: Boolean(probe.querySelector('svg')), scope: Boolean(obsidian.Scope) };
 }
 
 // Page: the gallery, built only with the kit's helpers (a little layout CSS of its own frames the sections).
@@ -89,6 +95,8 @@ function gallery() {
     .orbit-kit-gallery .kg-meta-one { width: max-content; }
     .orbit-kit-gallery .kg-meta-card { width: 260px; box-sizing: border-box; padding: 8px 10px; }
     .orbit-kit-gallery .kg-meta-card > .kg-meta-title { margin-bottom: 4px; font: 600 13px/1.4 var(--font-interface); }
+    .orbit-kit-gallery .kg-widgets { margin: 12px 0; }
+    .orbit-kit-gallery .kg-widgets.mod-edit { max-width: 760px; margin-top: 24px; }
     /* The kit's separator rule before 0.1.0-dev.6, for the comparison of the single-line look only. */
     .orbit-kit-gallery .kg-old-meta.orbit-ui-meta > *::after { content: none !important; }
     .orbit-kit-gallery .kg-old-meta.orbit-ui-meta > * { margin-inline-end: 0 !important; }
@@ -336,6 +344,59 @@ function gallery() {
   kit.el(old, 'span', 'orbit-ui-count', '12');
   kit.el(old, 'span', 'orbit-ui-count mod-accent', '3');
 
+  // Widgets and charts (round Feature 13): a home-screen grid with a tile in each size family, figures and every chart
+  // on synthetic numbers, then a small grid in edit mode (handles, footprints, remove badges).
+  const { widgets: wk, charts: ck } = window.__orbitKit;
+  if (wk && ck) {
+    h('小组件与图表 · Widgets and charts');
+    const wrap = kit.el(g, 'div', 'kg-widgets');
+    const grid = ids.widgetGrid = wk.widgetGrid(wrap, { label: '统计' });
+    const day = back => { const d = new Date(2026, 10, 14 - back, 12); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const x = Array.from({ length: 30 }, (_, i) => { const d = new Date(2026, 10, 14 - 29 + i, 12); return `${d.getMonth() + 1}/${d.getDate()}`; });
+    const wave = (base, swing, phase = 0) => x.map((_, i) => Math.max(0, Math.round(base + swing * Math.sin((i + phase) / 3) + swing * 0.45 * Math.cos(i * 1.7 + phase))));
+    const lines = ['maint', 'bob', 'alice', 'carol', 'dave'].map((id, i) => ({ id, label: id, color: `var(--orbit-ui-data-${i + 1})`, values: wave(900 - i * 150, 500 - i * 60, i * 2) }));
+    let tile = wk.widget(grid, { id: 'words', title: '写作字数', icon: 'pen-line', size: '1x1', sizes: ['1x1', '2x1'], menu: panel => kit.popRow(kit.popSection(panel), { label: '查看明细', icon: 'table-2', onClick() {} }) });
+    wk.stat(tile.body, { value: 12480, unit: '字', delta: { value: 0.18, against: '对比前 30 天' } });
+    ck.sparkline(tile.body, { values: wave(400, 160).slice(-14), label: '每日写作字数' });
+    tile = wk.widget(grid, { id: 'pages', title: '编辑页面', icon: 'file-text', size: '1x1' });
+    wk.stat(tile.body, { value: 86, delta: { value: -0.07 }, caption: '新建 12 · 删除 3' });
+    wk.meter(tile.body, { value: 64, label: '编辑比例' });
+    tile = wk.widget(grid, { id: 'notices', title: '通知', icon: 'bell', size: '2x1', caption: '30 天' });
+    wk.stat(tile.body, { value: 23, delta: { value: 4, format: 'number', good: 'none' } });
+    wk.segmentBar(tile.body, { label: '通知类型', parts: [['提及', 9], ['分配', 5], ['审阅', 4], ['回复', 3], ['投票', 2]].map(([label, value], i) => ({ id: label, label, value, color: `var(--orbit-ui-data-${i + 1})` })) });
+    tile = wk.widget(grid, { id: 'score', title: '活跃度', icon: 'activity', size: '2x2', tone: 'accent', caption: '滚动 7 天' });
+    wk.stat(tile.body, { value: 72, unit: '/ 100', size: 'hero', delta: { value: 0.09 }, caption: '参与程度，而不是工作质量' });
+    const parts = [['写作', 24], ['Agent', 6], ['讨论', 11], ['决策', 9], ['任务', 12], ['节奏', 10]].map(([label, value], i) => ({ id: label, label, value, color: `var(--orbit-ui-data-${i + 1})` }));
+    wk.segmentBar(tile.body, { tall: true, label: '活跃度构成', parts: [...parts, { id: 'rest', label: '未得分', value: 28, color: 'var(--orbit-ui-heat-0)' }] });
+    wk.legend(tile.body, { items: parts.map(part => ({ ...part, shape: 'square' })) });
+    tile = wk.widget(grid, { id: 'heat', title: '活跃热力图', icon: 'calendar-days', size: '4x2', sizes: ['4x2', '6x2'] });
+    ck.calendarHeatmap(tile.body, { days: Array.from({ length: 220 }, (_, back) => ({ day: day(back), value: (back * 37) % 11 < 3 ? 0 : Math.round(40 + 40 * Math.sin(back / 5)) })), end: day(0), selected: day(3), label: '每日活跃度' });
+    tile = wk.widget(grid, { id: 'trend', title: '写作趋势', icon: 'line-chart', size: '4x2', sizes: ['2x2', '4x2'] });
+    ck.lineChart(tile.body, { x, series: lines, selected: 26, label: '每日写作字数' });
+    tile = wk.widget(grid, { id: 'folders', title: '活跃文件夹', icon: 'folder', size: '2x2' });
+    wk.barList(tile.body, { items: [['产品与研发/Orbit Tools', 18420, 42], ['公司/会议记录', 9310, 18], ['知识与指南', 6120, 11], ['Agent/Memory', 4980, 27], ['市场与增长', 3205, 6]].map(([label, value, pages]) => ({ id: label, label, value, hint: `${pages} 页`, icon: 'folder' })) });
+    tile = wk.widget(grid, { id: 'split', title: '人工与 Agent', icon: 'bar-chart-3', size: '4x2' });
+    ck.columnChart(tile.body, { x, series: [{ id: 'human', label: '人工', color: 'var(--orbit-ui-data-1)', values: wave(3000, 1600) }, { id: 'agent', label: 'Agent', color: 'var(--orbit-ui-data-2)', values: wave(1100, 500, 4) }], label: '每日人工与 Agent 字数' });
+    tile = wk.widget(grid, { id: 'cloud', title: '关键词', icon: 'hash', size: '2x2' });
+    ck.wordCloud(tile.body, { words: ['看板', 'Orbit', '同步', '迭代', 'dashboard', '发布', '插件', 'heatmap', '统计', '审阅', 'agent', '文档', '性能', 'widget', '测试', 'Obsidian', '路线图', 'release', '设计', 'Git', '数据', '会议', '模板', 'sync'].map((text, i) => ({ text, value: 48 - i * 2 })), label: '关键词' });
+    tile = wk.widget(grid, { id: 'network', title: '协作关系', icon: 'share-2', size: '2x2' });
+    ck.network(tile.body, { nodes: lines.map((item, i) => ({ id: item.id, label: item.label, value: 60 - i * 11, color: item.color })), links: [['maint', 'bob', 24], ['maint', 'alice', 15], ['bob', 'alice', 9], ['maint', 'carol', 6], ['bob', 'carol', 11], ['alice', 'dave', 3], ['carol', 'dave', 4]].map(([source, target, value]) => ({ source, target, value, parts: [{ label: '回复', value: Math.ceil(value / 2) }, { label: '审阅', value: Math.floor(value / 2) }] })), label: '协作关系图' });
+    tile = wk.widget(grid, { id: 'hours', title: '活跃时段', icon: 'clock', size: '4x2' });
+    ck.punchCard(tile.body, { matrix: Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, hour) => (d < 5 && ((hour >= 9 && hour <= 12) || (hour >= 14 && hour <= 18)) ? 10 + ((d * 7 + hour * 3) % 14) : (hour * 5 + d) % 9 < 2 ? 2 : 0))), label: '活跃时段' });
+    tile = wk.widget(grid, { id: 'table', title: '每日明细', icon: 'table-2', size: '4x2' });
+    wk.dataTable(tile.body, { columns: [{ id: 'day', label: '日期' }, { id: 'words', label: '写作' }, { id: 'agent', label: 'Agent' }, { id: 'pages', label: '页面' }], rows: x.map((label, i) => ({ day: label, words: lines[0].values[i] * 3, agent: lines[1].values[i], pages: i % 7 })).reverse(), sort: { id: 'day', dir: 'desc' } });
+    tile = wk.widget(grid, { id: 'empty', title: '附件', icon: 'paperclip', size: '1x1' });
+    tile.setEmpty('');
+    grid.fit();
+    // Edit mode on a grid of its own: handles, footprints and remove badges, the content at rest.
+    const editing = ids.editGrid = wk.widgetGrid(kit.el(g, 'div', 'kg-widgets mod-edit'), { label: '编辑布局', editing: true });
+    for (const [id, title, size, sizes] of [['a', '写作字数', '1x1', ['1x1', '2x1']], ['b', '决策', '2x1', ['1x1', '2x1']], ['c', '活跃度', '2x2', ['2x2', '4x2']], ['d', '评论', '1x1', ['1x1']]]) {
+      const item = wk.widget(editing, { id, title, icon: 'layout-grid', size, sizes, onRemove() { return false; } });
+      wk.stat(item.body, { value: 42 });
+    }
+    editing.fit();
+  }
+
   // The Display popover that the toolbar's 显示 opens.
   window.__orbitKit.display = anchor => kit.popover(anchor, panel => {
     const layout = kit.popSection(panel);
@@ -458,19 +519,30 @@ async function zoom(ctx, host, name, selector) {
 }
 
 export default {
-  name: 'kit', title: 'UI kit: gallery of every helper in light and dark at 1,000 and 600 px, with expand, thumb, popover, fold and More checks', devices: ['maint'], fixture: 'teamhub', timeout: 600000,
+  name: 'kit', title: 'UI kit: gallery of every helper (widgets and charts too) in light and dark at 1,000 and 600 px, with expand, thumb, popover, fold, More and widget checks', devices: ['maint'], fixture: 'teamhub', timeout: 600000,
   async run(ctx) {
     const host = ctx.hosts.maint;
     await waitSynced(host);
     const errorsBefore = host.consoleErrors.length;
-    const installed = await host.eval(install, await bundle('ui-kit.js'));
+    const installed = await host.eval(install, await bundle('ui-kit.js', 'ui-widgets.js', 'ui-charts.js'));
     ctx.require(installed?.ok, `the kit could not be loaded in the page: ${installed?.reason}`);
-    ctx.check('the kit loads with Obsidian\'s setIcon and Scope', installed.icon && installed.scope && installed.helpers >= 21, installed);
+    ctx.check('the kit loads with Obsidian\'s setIcon and Scope', installed.icon && installed.scope && installed.helpers >= 21 && installed.widgets >= 14 && installed.charts >= 7, installed);
     try {
       ctx.check('the gallery builds', (await host.eval(gallery)).sections >= 8);
       await size(host, 1000);
       await park(host);
       await settle(host);
+
+      // Widgets: the grid packs its tiles in columns (an even count from five up) and every chart has drawn.
+      await sleep(300);
+      const tiles = await host.eval(() => {
+        const grid = window.__orbitKit.ids.widgetGrid?.el;
+        if (!grid) return null;
+        const charts = [...grid.querySelectorAll('.orbit-ui-chart')];
+        return { columns: Number(grid.style.getPropertyValue('--orbit-ui-widget-cols')), tiles: grid.querySelectorAll(':scope > .orbit-ui-widget').length, charts: charts.length,
+          drawn: charts.filter(chart => chart.querySelector('svg, .orbit-ui-cloud-word')).length, editing: window.__orbitKit.ids.editGrid?.el.classList.contains('is-editing') };
+      });
+      ctx.check('the widget grid packs its tiles in columns and every chart draws', tiles && tiles.columns >= 2 && (tiles.columns <= 4 || tiles.columns % 2 === 0) && tiles.charts >= 7 && tiles.drawn === tiles.charts && tiles.editing, tiles);
 
       // Sizes: one height per size; the segmented control and the icon button share the 28px line.
       const sizes = await host.eval(() => {
@@ -625,7 +697,7 @@ export default {
             await settle(host);
             await ctx.shot(host, `${dark ? 'dark' : 'light'}-${width}-${page + 1}`);
             page++;
-          } while (at.top + at.view < at.height && page < 6);
+          } while (at.top + at.view < at.height && page < 9);
           ctx.note(`${dark ? 'dark' : 'light'} ${width}: tab ${got} px, ${page} shots`);
           if (width === 600) {
             const rows = await host.eval(() => window.__orbitKit.ids.bar.el.getBoundingClientRect().height);
@@ -642,11 +714,11 @@ export default {
       await theme(host, false);
       await size(host, 1000);
       await scrollGallery(host, 0);
-      for (const [name, selector] of [['buttons-2x', '.orbit-kit-gallery .kg-buttons'], ['toolbar-2x', '.kg-pane:not(.mod-side) .orbit-ui-toolbar:not(.mod-sub)'], ['rows-2x', '.kg-pane:not(.mod-side) .orbit-ui-rows'], ['meta-2x', '.orbit-kit-gallery .kg-meta']]) {
+      for (const [name, selector] of [['buttons-2x', '.orbit-kit-gallery .kg-buttons'], ['toolbar-2x', '.kg-pane:not(.mod-side) .orbit-ui-toolbar:not(.mod-sub)'], ['rows-2x', '.kg-pane:not(.mod-side) .orbit-ui-rows'], ['meta-2x', '.orbit-kit-gallery .kg-meta'], ['widgets-2x', '.orbit-kit-gallery .kg-widgets:not(.mod-edit)']]) {
         const file = await zoom(ctx, host, name, selector);
         if (file) ctx.note(`zoom ${name}: ${file}`);
       }
-      const errors = host.consoleErrors.slice(errorsBefore).filter(text => /ui-kit|orbit-ui|__orbitKit/.test(text));
+      const errors = host.consoleErrors.slice(errorsBefore).filter(text => /ui-kit|ui-widgets|ui-charts|orbit-ui|__orbitKit/.test(text));
       ctx.check('no console error from the kit', errors.length === 0, errors.slice(0, 3));
     } finally {
       await host.eval(() => { document.querySelector('.orbit-ui-popover')?.remove(); const state = window.__orbitKit; if (state) { document.body.classList.toggle('theme-dark', state.theme === 'dark'); document.body.classList.toggle('theme-light', state.theme !== 'dark'); state.leaf?.detach(); } document.getElementById('orbit-kit-gallery-style')?.remove(); delete window.__orbitKit; return true; }).catch(() => {});
