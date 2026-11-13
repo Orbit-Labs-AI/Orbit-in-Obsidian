@@ -6843,7 +6843,9 @@ class SplitExplorerPlugin extends Plugin {
         moved += 1;
       }
       const rest = await adapter.list(HISTORY_DIR);
-      if (!rest.files.length && !rest.folders.length) await adapter.rmdir(HISTORY_DIR, false);
+      // The folder is empty here. Obsidian 1.15 removes a folder through fs.rm, which refuses one without `recursive`
+      // (EISDIR), so the emptied folder stayed and this failed again at every start.
+      if (!rest.files.length && !rest.folders.length) await adapter.rmdir(HISTORY_DIR, true);
       this.historyCache = null;
       this.historyChanged?.();
       this.report('info', 'history.moved', undefined, { files: moved });
