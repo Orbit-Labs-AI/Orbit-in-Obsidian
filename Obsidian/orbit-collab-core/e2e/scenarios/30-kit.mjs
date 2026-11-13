@@ -10,7 +10,9 @@
 // A meta-line section checks that a wrapped line never starts with the separator and that one line looks as before.
 // Round Feature 13 (0.1.0-dev.7) adds the widgets and charts of ui-widgets.js and ui-charts.js: a home-screen grid of
 // tiles in each size family with figures and every chart on synthetic numbers, and a second grid in edit mode; the
-// check is that the grid packs its tiles in columns and that every chart draws.
+// check is that the grid packs its tiles in columns and that every chart draws. The dashboard's additions to the kit
+// have samples there too: legend keys with icons and values, a table whose rows decorate() marks, and small figures
+// (stat size "s") in a row of facts with a change shown as a multiple.
 // The gallery needs the kit modules themselves, apart from any plugin's bundle, so the scenario evaluates the modules
 // and their relative requires in the page (as build.mjs bundles them), with Obsidian's own setIcon (through a view's
 // addAction) and Scope (app.scope's class).
@@ -97,6 +99,8 @@ function gallery() {
     .orbit-kit-gallery .kg-meta-card > .kg-meta-title { margin-bottom: 4px; font: 600 13px/1.4 var(--font-interface); }
     .orbit-kit-gallery .kg-widgets { margin: 12px 0; }
     .orbit-kit-gallery .kg-widgets.mod-edit { max-width: 760px; margin-top: 24px; }
+    .orbit-kit-gallery .kg-facts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 28px; }
+    .orbit-kit-gallery .kg-chip.orbit-person { width: 16px; height: 16px; min-width: 16px; border-width: 0; font-size: 7px; }
     /* The kit's separator rule before 0.1.0-dev.6, for the comparison of the single-line look only. */
     .orbit-kit-gallery .kg-old-meta.orbit-ui-meta > *::after { content: none !important; }
     .orbit-kit-gallery .kg-old-meta.orbit-ui-meta > * { margin-inline-end: 0 !important; }
@@ -354,7 +358,9 @@ function gallery() {
     const day = back => { const d = new Date(2026, 10, 14 - back, 12); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
     const x = Array.from({ length: 30 }, (_, i) => { const d = new Date(2026, 10, 14 - 29 + i, 12); return `${d.getMonth() + 1}/${d.getDate()}`; });
     const wave = (base, swing, phase = 0) => x.map((_, i) => Math.max(0, Math.round(base + swing * Math.sin((i + phase) / 3) + swing * 0.45 * Math.cos(i * 1.7 + phase))));
-    const lines = ['maint', 'bob', 'alice', 'carol', 'dave'].map((id, i) => ({ id, label: id, color: `var(--orbit-ui-data-${i + 1})`, values: wave(900 - i * 150, 500 - i * 60, i * 2) }));
+    // Legend keys may carry an icon the caller draws (here a member-like chip) and a value (a period's total).
+    const chip = (initial, hue) => { const node = document.createElement('span'); node.className = 'orbit-person kg-chip'; node.textContent = initial; node.style.setProperty('--orbit-person-hue', String(hue)); return node; };
+    const lines = ['maint', 'bob', 'alice', 'carol', 'dave'].map((id, i) => ({ id, label: id, color: `var(--orbit-ui-data-${i + 1})`, values: wave(900 - i * 150, 500 - i * 60, i * 2), icon: chip(id[0].toUpperCase(), [212, 28, 140, 280, 352][i]) }));
     let tile = wk.widget(grid, { id: 'words', title: '写作字数', icon: 'pen-line', size: '1x1', sizes: ['1x1', '2x1'], menu: panel => kit.popRow(kit.popSection(panel), { label: '查看明细', icon: 'table-2', onClick() {} }) });
     wk.stat(tile.body, { value: 12480, unit: '字', delta: { value: 0.18, against: '对比前 30 天' } });
     ck.sparkline(tile.body, { values: wave(400, 160).slice(-14), label: '每日写作字数' });
@@ -376,7 +382,7 @@ function gallery() {
     tile = wk.widget(grid, { id: 'folders', title: '活跃文件夹', icon: 'folder', size: '2x2' });
     wk.barList(tile.body, { items: [['产品与研发/Orbit Tools', 18420, 42], ['公司/会议记录', 9310, 18], ['知识与指南', 6120, 11], ['Agent/Memory', 4980, 27], ['市场与增长', 3205, 6]].map(([label, value, pages]) => ({ id: label, label, value, hint: `${pages} 页`, icon: 'folder' })) });
     tile = wk.widget(grid, { id: 'split', title: '人工与 Agent', icon: 'bar-chart-3', size: '4x2' });
-    ck.columnChart(tile.body, { x, series: [{ id: 'human', label: '人工', color: 'var(--orbit-ui-data-1)', values: wave(3000, 1600) }, { id: 'agent', label: 'Agent', color: 'var(--orbit-ui-data-2)', values: wave(1100, 500, 4) }], label: '每日人工与 Agent 字数' });
+    ck.columnChart(tile.body, { x, series: [{ id: 'human', label: '人工', color: 'var(--orbit-ui-data-1)', values: wave(3000, 1600), value: '9.1 万' }, { id: 'agent', label: 'Agent', color: 'var(--orbit-ui-data-2)', values: wave(1100, 500, 4), value: '3.3 万' }], label: '每日人工与 Agent 字数' });
     tile = wk.widget(grid, { id: 'cloud', title: '关键词', icon: 'hash', size: '2x2' });
     ck.wordCloud(tile.body, { words: ['看板', 'Orbit', '同步', '迭代', 'dashboard', '发布', '插件', 'heatmap', '统计', '审阅', 'agent', '文档', '性能', 'widget', '测试', 'Obsidian', '路线图', 'release', '设计', 'Git', '数据', '会议', '模板', 'sync'].map((text, i) => ({ text, value: 48 - i * 2 })), label: '关键词' });
     tile = wk.widget(grid, { id: 'network', title: '协作关系', icon: 'share-2', size: '2x2' });
@@ -384,7 +390,13 @@ function gallery() {
     tile = wk.widget(grid, { id: 'hours', title: '活跃时段', icon: 'clock', size: '4x2' });
     ck.punchCard(tile.body, { matrix: Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, hour) => (d < 5 && ((hour >= 9 && hour <= 12) || (hour >= 14 && hour <= 18)) ? 10 + ((d * 7 + hour * 3) % 14) : (hour * 5 + d) % 9 < 2 ? 2 : 0))), label: '活跃时段' });
     tile = wk.widget(grid, { id: 'table', title: '每日明细', icon: 'table-2', size: '4x2' });
-    wk.dataTable(tile.body, { columns: [{ id: 'day', label: '日期' }, { id: 'words', label: '写作' }, { id: 'agent', label: 'Agent' }, { id: 'pages', label: '页面' }], rows: x.map((label, i) => ({ day: label, words: lines[0].values[i] * 3, agent: lines[1].values[i], pages: i % 7 })).reverse(), sort: { id: 'day', dir: 'desc' } });
+    // decorate marks a drawn row: a data- hook on every row, and the focused day selected.
+    wk.dataTable(tile.body, { columns: [{ id: 'day', label: '日期' }, { id: 'words', label: '写作' }, { id: 'agent', label: 'Agent' }, { id: 'pages', label: '页面' }], rows: x.map((label, i) => ({ day: label, words: lines[0].values[i] * 3, agent: lines[1].values[i], pages: i % 7 })).reverse(), sort: { id: 'day', dir: 'desc' },
+      decorate: (node, row) => { node.dataset.day = row.day; if (row.day === x[26]) { node.classList.add('is-selected'); node.setAttribute('aria-current', 'true'); } } });
+    // Small figures in a row of facts (stat size "s"); a rise of ten times or more reads as a multiple.
+    tile = wk.widget(grid, { id: 'facts', title: '本期', icon: 'calendar-days', size: '2x1' });
+    const facts = kit.el(tile.body, 'div', 'kg-facts');
+    for (const item of [{ label: '活跃天数', value: '26 / 30' }, { label: '最长连续', value: '14 天' }, { label: '最活跃的一天', value: '11月8日', caption: '活跃度 84' }, { label: 'Agent 写入', value: 39300, unit: '字', delta: { value: 35, against: '对比前 30 天' } }]) wk.stat(facts, { ...item, size: 's' });
     tile = wk.widget(grid, { id: 'empty', title: '附件', icon: 'paperclip', size: '1x1' });
     tile.setEmpty('');
     grid.fit();

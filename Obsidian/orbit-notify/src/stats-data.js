@@ -10,8 +10,9 @@
 //     neither, are small up to SMALL_EDIT_WORDS added and removed in one commit for one page, else bulk), whether the
 //     page was created or deleted, the day's keywords and the `@` mentions in the added text, by page, target and
 //     who wrote them.
-//     Changes that only touch properties count no words, and a file whose exact bytes were added or deleted shortly
-//     before (a move Git did not pair, a page a device put back after a sync, a copy) counts as nothing (copiesOf).
+//     Changes that only touch properties count no words. A file whose exact bytes were added or deleted shortly
+//     before is no new writing (copiesOf): a move Git did not pair or a page a device put back after a sync counts as
+//     nothing, and a copy (a page made from a template) counts as created without its words.
 //     Day records are cached on this device (`<config>/plugins/orbit-notify/stats-cache/days-v1.json`, never in Git,
 //     at most 400 days); a day is computed again when Git's count of its commits or its newest commit changed.
 //   - Facts from Identity's records (never cached): one per comment thread, reply, resolution, mention in a comment,

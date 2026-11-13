@@ -1,5 +1,5 @@
 "use strict";
-// Orbit Notify: the statistics dashboard, the second view of the activity tab (round Feature 13, 0.1.0-dev.7). A board
+// Orbit Notify: the statistics dashboard, the second view of the activity tab. A board
 // of tiles on the UI kit's home-screen grid (ui-widgets.js widgetGrid and widget): the key figures first and largest, one
 // hero (the score), then the charts; each tile makes one point in one of a few sizes, and an edit mode lets the reader
 // rearrange, resize, hide and add tiles back, like widgets on a phone's home screen. The shell reads one result per
@@ -11,10 +11,13 @@
 // and the series. This file and stats-widgets.js are shared verbatim by both suites, so they speak of series, scopes,
 // sources, items and nodes only.
 //
-//   createStatsBoard({ host, model, load, backfill?, state?, saveState?, onScope?, onState?, openFolder?, logger? })
+//   createStatsBoard({ host, model, load, backfill?, state?, saveState?, onScope?, onState?, openFolder?, notify?, logger? })
 //     load({ days, refresh, onProgress }) → Promise<result>; backfill({ onProgress }) → Promise<boolean: new days came>;
 //     onScope(id | null) after the scope changed; onState(board) after anything the host's toolbar shows changed (range,
-//     scope, day, edit mode, a read starting or ending); openFolder(path) → true when it showed the folder.
+//     scope, day, edit mode, a read starting or ending); openFolder(path) → true when it showed the folder; notify(text)
+//     tells the reader something in passing (a table copied or not, a read they asked for that failed).
+//     A first read that fails shows the error with a Refresh action. Once the board shows a result it stays: a quiet
+//     read that fails leaves one diagnostics record, any other read that fails notifies and keeps the board's range.
 //   → board: read({ refresh?, quiet? }), setRange(days), setScope(id | null), setDay(day | null), setEditing(on), reset(),
 //     openGallery(anchor), openScopes(anchor), scopeEntry(), destroy(); range, scope, day, editing, busy, stats
 //   boardState(value) → the reader's choices as stored, field by field (a field that does not check out falls back)
@@ -36,8 +39,9 @@
 //   graph?(result, scope) → { nodes, links, kinds }; pick?(id, ctx)    the network tile's graph and a node's click
 //   overview: [{ id, label, value(result), format? }]; overviewNotes?(result) → [text]
 //   texts: { board, everyone, scopes, score, scoreNote, overall, notCounted, average, total, root, tasks, heatScore,
-//     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, … }: the suite's words,
-//     with {placeholders}
+//     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
+//     words, with {placeholders}; a text the model leaves out leaves out what it names (the scope list's first row, the
+//     overview's newest release)
 const { Notice } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const w = require("../../orbit-collab-core/ui-widgets");
@@ -100,7 +104,7 @@ function dayList(days) {
 }
 
 // ---- The board ----------------------------------------------------------------------------------------------------------
-function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, logger } = {}) {
+function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, notify, logger } = {}) {
   const doc = docOf(host), defs = new Map(catalog(model).map(def => [def.id, def])), version = Number.isSafeInteger(model?.version) ? model.version : 0;
   let choices = boardState(state), stats = null, day = null, editing = false, reading = 0, ended = false, filled = false, busy = false, filling = null;
   let cache = { stats: null, series: [], scopes: [] }, columns = "";
@@ -129,6 +133,8 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     return typeof value === "function" ? value(values || {}) : value ? fill(value, values) : "";
   }
   function changed() { try { onState?.(api); } catch { /* The host's toolbar follows on the next change. */ } }
+  // A word to the reader in passing: through the host's notify, else Obsidian's notice.
+  function tell(message) { try { if (typeof notify === "function") notify(message); else new Notice(message); } catch { /* Nothing to show it in. */ } }
   function save() { try { saveState?.(snapshot()); } catch { /* The choice holds for this session. */ } }
   function snapshot() { return { range: choices.range, scope: choices.scope, layout: choices.layout ? choices.layout.map(item => ({ ...item })) : null, hidden: [...choices.hidden], choices: JSON.parse(JSON.stringify(choices.choices)), version: choices.version }; }
 
@@ -159,7 +165,11 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     catch (error) {
       if (generation !== reading || ended) return null;
       busy = false; root.classList.remove("is-reloading");
-      failed(error); changed();
+      // A failure may pass (a store that is not ready yet): a board that shows a result keeps it.
+      if (!stats) failed(error);
+      else if (quiet) logger?.warn?.("notify.stats-read", { error: error?.name || "Error" });
+      else kept(error);
+      changed();
       return null;
     }
     if (generation !== reading || ended) return null;
@@ -186,6 +196,14 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     frame.hidden = true;
     status.replaceChildren();
     kit.empty(status, { icon: "circle-alert", text: t(error?.message || "Statistics are unavailable."), action: { label: t("Refresh"), icon: "refresh-cw", size: "small", onClick: () => { void read(); } } });
+  }
+  // A read the reader asked for failed while the board showed a result: the board stays as it is, with the range it shows
+  // (a new range goes back) and without a focused day it does not hold; a notice says why.
+  function kept(error) {
+    const shown = stats?.range?.days;
+    if (RANGES.includes(shown) && shown !== choices.range) { choices = { ...choices, range: shown }; save(); }
+    if (day && !(stats?.days || []).some(item => item.day === day)) { day = null; redraw(def => def.days); }
+    tell(t(error?.message || "Statistics are unavailable."));
   }
   // After the first result, once: the backfill fills the days the heatmap reaches; new days bring a quiet read.
   function fillIn() {
@@ -314,7 +332,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   function coverage() {
     const info = stats?.coverage || {}, inRange = new Set((stats?.days || []).map(item => item.day)), parts = [];
     const missing = (info.missing || []).filter(key => inRange.has(key)), estimated = (info.estimated || []).filter(key => inRange.has(key));
-    if (missing.length) parts.push(t("{count} days of this range are not counted: {days}.", { count: missing.length, days: dayList(missing) }));
+    if (missing.length) parts.push(t(missing.length === 1 ? "{count} day of this range is not counted: {days}." : "{count} days of this range are not counted: {days}.", { count: missing.length, days: dayList(missing) }));
     if (info.counted && Number.isFinite(info.counted.days) && info.counted.days < num(stats?.range?.days)) parts.push(text("counted", { day: dateText(info.counted.from), count: info.counted.days }));
     if (estimated.length) parts.push(text("estimatedDays", { count: estimated.length, days: dayList(estimated) }));
     for (const sentence of String(info.note || "").split(/(?<=\.)\s+/)) if (sentence.trim()) parts.push(t(sentence.trim()));
@@ -341,7 +359,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       setScope, setDay, choose: patch => choose(def.id, patch), explain,
       canOpen: () => typeof openFolder === "function",
       openFolder: path => { try { return openFolder?.(path) === true; } catch { return false; } },
-      notice: message => { try { new Notice(message); } catch { /* Nothing to show it in. */ } },
+      notice: message => tell(message),
       width: () => (body === entry.tile?.body && entry.box?.width) || body?.clientWidth || estimate[0] * cell,
       height: () => (body === entry.tile?.body && entry.box?.height) || body?.clientHeight || estimate[1] * (row + 12) - 70,
       filling: () => filling,
@@ -422,7 +440,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     return kit.popover(anchor, (panel, close) => {
       panel.classList.add("orbit-notify-stats-scopes");
       const top = kit.popSection(panel);
-      kit.popRow(top, { label: text("everyone") || t("Everyone"), icon: "users", hint: Number.isFinite(stats.scores?.total) ? String(Math.round(stats.scores.total)) : "", checked: !scope, onClick: () => { close(); setScope(null); } }).dataset.value = "";
+      kit.popRow(top, { label: text("everyone"), icon: "users", hint: Number.isFinite(stats.scores?.total) ? String(Math.round(stats.scores.total)) : "", checked: !scope, onClick: () => { close(); setScope(null); } }).dataset.value = "";
       if (!list.length) return;
       const section = kit.popSection(panel, text("scopes"));
       for (const item of list) {

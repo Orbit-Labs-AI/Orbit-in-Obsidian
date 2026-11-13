@@ -2234,6 +2234,7 @@ module.exports = {
   "Statistics": "统计",
   "1 year": "1 年",
   "{count} days": "{count} 天",
+  "{count} day": "{count} 天",
   "Last {range}": "近 {range}",
   "vs the {range} before": "与前 {range}相比",
   "Loading statistics…": "正在加载统计…",
@@ -2244,6 +2245,7 @@ module.exports = {
   "Show the last {range}": "查看近 {range}",
   "This widget could not be drawn.": "这个组件无法绘制。",
   "{count} days of this range are not counted: {days}.": "本期有 {count} 天未计入：{days}。",
+  "{count} day of this range is not counted: {days}.": "本期有 {count} 天未计入：{days}。",
   // A tile's ⋯ menu and the edit mode's gallery.
   "Show": "显示",
   "Show chart": "显示图表",
@@ -2268,6 +2270,7 @@ module.exports = {
   "{name}, 7 days rolling": "{name}（7 日滚动）",
   // Folders, keywords, hours, the overview.
   "{count} pages": "{count} 篇",
+  "{count} page": "{count} 篇",
   "No words on this day.": "这一天没有关键词。",
   "Word": "词",
   "Times": "次数",
@@ -2277,7 +2280,6 @@ module.exports = {
   "{rate} done": "完成 {rate}",
   "{count} overdue": "逾期 {count}",
   "No tasks yet.": "还没有任务。",
-  "Latest release": "最新发布",
   "Closest: {a} ↔ {b}": "最紧密：{a} ↔ {b}",
   // The open formula (the breakdown tile).
   "Each part scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. A day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
@@ -2306,6 +2308,7 @@ module.exports = {
   "Not in the average": "不计入平均",
   "Member average": "成员平均",
   "Average of {count} members": "{count} 位成员的平均",
+  "Average of {count} member": "{count} 位成员的平均",
   "Change from before": "变化",
   "Activity shows how much someone took part, not the quality of the work.": "活跃度反映参与的多少，不代表工作的质量",
   // Units after a figure.
@@ -2342,10 +2345,14 @@ module.exports = {
   "Net {count}": "净增 {count}",
   "{count} created": "新建 {count}",
   "{count} documents": "{count} 篇",
+  "{count} document": "{count} 篇",
   "{count} resolved": "已解决 {count}",
-  "{votes} votes · {started} started": "投票 {votes} · 发起 {started}",
+  "{count} vote": "{count} 票",
+  "{count} started": "发起 {count}",
   "{count} mentions": "提及 {count}",
+  "{count} mention": "提及 {count}",
   "{count} active days": "{count} 天活跃",
+  "{count} active day": "{count} 天活跃",
   "Activity heatmap": "活跃热力图",
   "Trend": "趋势",
   "Member activity": "成员活跃度",
@@ -2359,7 +2366,8 @@ module.exports = {
   "Daily details": "每日明细",
   "Version": "版本",
   "Contributors": "参与人数",
-  "{reviews} waiting for review · {decisions} decisions in progress": "待审阅 {reviews} · 进行中的决策 {decisions}",
+  "Latest release": "最新发布",
+  "Waiting for review: {reviews} · Decisions in progress: {decisions}": "待审阅 {reviews} · 进行中的决策 {decisions}",
   "Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100": "每位成员在写作、讨论、决策、任务和节奏上的参与，0–100",
   "Words members wrote themselves": "成员亲手写下的字数",
   "Documents with a change of their text": "正文有改动的文档",
@@ -14623,8 +14631,9 @@ module.exports = { planBatch, analyzeBatch, groupChanges, rowId, mentionText, di
 //     neither, are small up to SMALL_EDIT_WORDS added and removed in one commit for one page, else bulk), whether the
 //     page was created or deleted, the day's keywords and the `@` mentions in the added text, by page, target and
 //     who wrote them.
-//     Changes that only touch properties count no words, and a file whose exact bytes were added or deleted shortly
-//     before (a move Git did not pair, a page a device put back after a sync, a copy) counts as nothing (copiesOf).
+//     Changes that only touch properties count no words. A file whose exact bytes were added or deleted shortly
+//     before is no new writing (copiesOf): a move Git did not pair or a page a device put back after a sync counts as
+//     nothing, and a copy (a page made from a template) counts as created without its words.
 //     Day records are cached on this device (`<config>/plugins/orbit-notify/stats-cache/days-v1.json`, never in Git,
 //     at most 400 days); a day is computed again when Git's count of its commits or its newest commit changed.
 //   - Facts from Identity's records (never cached): one per comment thread, reply, resolution, mention in a comment,
@@ -16207,6 +16216,7 @@ class BulletinView extends ItemView {
       saveState: stats => this.plugin.saveBulletin({ stats }),
       onState: () => this.statsLabels(),
       openFolder: path => this.revealFolder(path),
+      notify: text => new Notice(text),
     });
     this.controls(); this.statsLabels();
     void this.board.read();
@@ -17889,6 +17899,8 @@ const round1 = value => Math.round(num(value) * 10) / 10;
 const hueColor = hue => `hsl(${Math.round(num(Number(hue)))} var(--orbit-ui-hue-s, 70%) var(--orbit-ui-hue-l, 42%))`;
 // A build as members read it: "0.0.9+2026.11.14-dev.7" → "0.0.9-dev.7" (the full build is the figure's tooltip).
 const shortBuild = build => String(build || "").replace(/\+\d{4}\.\d{2}\.\d{2}/, "");
+// A count in words: the singular key for one (English needs it; Chinese says both the same way).
+const plural = (count, one, many, values = {}) => t(Number(count) === 1 ? one : many, { count, ...values });
 const STATUS_COLORS = { backlog: "color-mix(in srgb, var(--text-faint) 45%, transparent)", todo: "var(--orbit-ui-data-muted)", "in-progress": "var(--orbit-ui-data-4)",
   "in-review": "var(--orbit-ui-data-1)", done: "var(--orbit-ui-data-3)", canceled: "color-mix(in srgb, var(--text-faint) 25%, transparent)" };
 const STATUS_NAMES = { backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" };
@@ -17953,19 +17965,19 @@ function teamModel({ provider = () => null } = {}) {
       { id: "pages", kind: "figure", metric: "pages", title: t("Documents"), icon: "file-text", describe: t("Documents with a change of their text"),
         detail: m => t("{count} created", { count: fmt(num(m.created)) }) },
       { id: "agent", kind: "figure", metric: "agentWords", title: t("Agent-written"), icon: "bot", describe: t("Words agents wrote, and in how many documents"),
-        detail: m => t("{count} documents", { count: fmt(num(m.agentPages)) }) },
+        detail: m => plural(num(m.agentPages), "{count} document", "{count} documents", { count: fmt(num(m.agentPages)) }) },
       { id: "bulk", kind: "figure", metric: "bulkWords", title: t("Bulk-written"), icon: "package", describe: t("Imports, scripts and large pastes"),
-        detail: m => t("{count} documents", { count: fmt(num(m.bulkPages)) }) },
+        detail: m => plural(num(m.bulkPages), "{count} document", "{count} documents", { count: fmt(num(m.bulkPages)) }) },
       { id: "comments", kind: "figure", metric: "comments", title: t("Comments"), icon: "message-square", describe: t("Comment threads started and replies"),
         detail: m => t("{count} resolved", { count: fmt(num(m.resolved)) }) },
       { id: "decisions", kind: "figure", metric: "decisions", title: t("Decisions"), icon: "vote", describe: t("Decisions started, votes cast and decisions closed"),
-        detail: m => t("{votes} votes · {started} started", { votes: fmt(num(m.votes)), started: fmt(num(m.decisionsStarted)) }) },
+        detail: m => `${plural(num(m.votes), "{count} vote", "{count} votes", { count: fmt(num(m.votes)) })} · ${t("{count} started", { count: fmt(num(m.decisionsStarted)) })}` },
       { id: "tasks", kind: "figure", metric: "tasksDone", title: t("Tasks completed"), icon: "list-checks", describe: t("Tasks completed and created"),
         detail: m => t("{count} created", { count: fmt(num(m.tasksCreated)) }) },
       { id: "notices", kind: "figure", metric: "notices", title: t("Notifications"), icon: "bell", good: "none", describe: t("Mentions, assignments, review requests, vote invitations, replies and verdicts received"),
-        detail: m => t("{count} mentions", { count: fmt(num(m.mentioned)) }) },
+        detail: m => plural(num(m.mentioned), "{count} mention", "{count} mentions", { count: fmt(num(m.mentioned)) }) },
       { id: "commits", kind: "figure", metric: "commits", title: t("Commits"), icon: "git-commit-horizontal", describe: t("Commits that changed documents"),
-        detail: m => t("{count} active days", { count: fmt(num(m.activeDays)) }) },
+        detail: m => plural(num(m.activeDays), "{count} active day", "{count} active days", { count: fmt(num(m.activeDays)) }) },
       { id: "files", kind: "figure", metric: "files", title: t("Attachments"), icon: "paperclip", describe: t("Files other than documents that were added") },
       { id: "heatmap", title: t("Activity heatmap"), icon: "calendar-days", metrics: ["score", "words", "pages", "commits"], describe: t("Each day of the past year by its activity score") },
       { id: "trend", title: t("Trend"), icon: "chart-spline", metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"], describe: t("A metric day by day, one line per member") },
@@ -17994,12 +18006,12 @@ function teamModel({ provider = () => null } = {}) {
       { id: "commits", label: t("Commits"), value: stats => stats.project?.commits, format: fmt },
       { id: "contributors", label: t("Contributors"), value: stats => stats.project?.contributors, format: fmt },
     ],
-    overviewNotes: stats => [t("{reviews} waiting for review · {decisions} decisions in progress", { reviews: fmt(num(stats.project?.reviews?.waiting)), decisions: fmt(num(stats.project?.decisions?.open)) })],
+    overviewNotes: stats => [t("Waiting for review: {reviews} · Decisions in progress: {decisions}", { reviews: fmt(num(stats.project?.reviews?.waiting)), decisions: fmt(num(stats.project?.decisions?.open)) })],
     texts: {
       board: t("Team statistics"), everyone: t("All members"), scopes: t("Members"), score: t("Activity score"), heatScore: t("Activity score"),
-      scoreNote: t("Activity shows how much someone took part, not the quality of the work."), overall: t("Average of {count} members"),
+      scoreNote: t("Activity shows how much someone took part, not the quality of the work."), overall: values => plural(values.count, "Average of {count} member", "Average of {count} members"),
       notCounted: t("Not in the average"), average: t("Member average"), total: t("Everyone"), root: t("Vault root"), tasks: t("Tasks"), seriesName: t("Member"),
-      writtenRuleTitle: t("Who wrote a change"),
+      release: t("Latest release"), writtenRuleTitle: t("Who wrote a change"),
       writtenRule: [
         t("Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor."),
         t("Assisted: the commit has an Assisted-by trailer, so an agent made it."),
@@ -18905,7 +18917,7 @@ module.exports = {
 },
 "orbit-notify/src/stats-view.js": (module, exports) => {
 "use strict";
-// Orbit Notify: the statistics dashboard, the second view of the activity tab (round Feature 13, 0.1.0-dev.7). A board
+// Orbit Notify: the statistics dashboard, the second view of the activity tab. A board
 // of tiles on the UI kit's home-screen grid (ui-widgets.js widgetGrid and widget): the key figures first and largest, one
 // hero (the score), then the charts; each tile makes one point in one of a few sizes, and an edit mode lets the reader
 // rearrange, resize, hide and add tiles back, like widgets on a phone's home screen. The shell reads one result per
@@ -18917,10 +18929,13 @@ module.exports = {
 // and the series. This file and stats-widgets.js are shared verbatim by both suites, so they speak of series, scopes,
 // sources, items and nodes only.
 //
-//   createStatsBoard({ host, model, load, backfill?, state?, saveState?, onScope?, onState?, openFolder?, logger? })
+//   createStatsBoard({ host, model, load, backfill?, state?, saveState?, onScope?, onState?, openFolder?, notify?, logger? })
 //     load({ days, refresh, onProgress }) → Promise<result>; backfill({ onProgress }) → Promise<boolean: new days came>;
 //     onScope(id | null) after the scope changed; onState(board) after anything the host's toolbar shows changed (range,
-//     scope, day, edit mode, a read starting or ending); openFolder(path) → true when it showed the folder.
+//     scope, day, edit mode, a read starting or ending); openFolder(path) → true when it showed the folder; notify(text)
+//     tells the reader something in passing (a table copied or not, a read they asked for that failed).
+//     A first read that fails shows the error with a Refresh action. Once the board shows a result it stays: a quiet
+//     read that fails leaves one diagnostics record, any other read that fails notifies and keeps the board's range.
 //   → board: read({ refresh?, quiet? }), setRange(days), setScope(id | null), setDay(day | null), setEditing(on), reset(),
 //     openGallery(anchor), openScopes(anchor), scopeEntry(), destroy(); range, scope, day, editing, busy, stats
 //   boardState(value) → the reader's choices as stored, field by field (a field that does not check out falls back)
@@ -18942,8 +18957,9 @@ module.exports = {
 //   graph?(result, scope) → { nodes, links, kinds }; pick?(id, ctx)    the network tile's graph and a node's click
 //   overview: [{ id, label, value(result), format? }]; overviewNotes?(result) → [text]
 //   texts: { board, everyone, scopes, score, scoreNote, overall, notCounted, average, total, root, tasks, heatScore,
-//     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, … }: the suite's words,
-//     with {placeholders}
+//     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
+//     words, with {placeholders}; a text the model leaves out leaves out what it names (the scope list's first row, the
+//     overview's newest release)
 const { Notice } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const w = __orbitUse("orbit-collab-core/ui-widgets.js");
@@ -19006,7 +19022,7 @@ function dayList(days) {
 }
 
 // ---- The board ----------------------------------------------------------------------------------------------------------
-function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, logger } = {}) {
+function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, notify, logger } = {}) {
   const doc = docOf(host), defs = new Map(catalog(model).map(def => [def.id, def])), version = Number.isSafeInteger(model?.version) ? model.version : 0;
   let choices = boardState(state), stats = null, day = null, editing = false, reading = 0, ended = false, filled = false, busy = false, filling = null;
   let cache = { stats: null, series: [], scopes: [] }, columns = "";
@@ -19035,6 +19051,8 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     return typeof value === "function" ? value(values || {}) : value ? fill(value, values) : "";
   }
   function changed() { try { onState?.(api); } catch { /* The host's toolbar follows on the next change. */ } }
+  // A word to the reader in passing: through the host's notify, else Obsidian's notice.
+  function tell(message) { try { if (typeof notify === "function") notify(message); else new Notice(message); } catch { /* Nothing to show it in. */ } }
   function save() { try { saveState?.(snapshot()); } catch { /* The choice holds for this session. */ } }
   function snapshot() { return { range: choices.range, scope: choices.scope, layout: choices.layout ? choices.layout.map(item => ({ ...item })) : null, hidden: [...choices.hidden], choices: JSON.parse(JSON.stringify(choices.choices)), version: choices.version }; }
 
@@ -19065,7 +19083,11 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     catch (error) {
       if (generation !== reading || ended) return null;
       busy = false; root.classList.remove("is-reloading");
-      failed(error); changed();
+      // A failure may pass (a store that is not ready yet): a board that shows a result keeps it.
+      if (!stats) failed(error);
+      else if (quiet) logger?.warn?.("notify.stats-read", { error: error?.name || "Error" });
+      else kept(error);
+      changed();
       return null;
     }
     if (generation !== reading || ended) return null;
@@ -19092,6 +19114,14 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     frame.hidden = true;
     status.replaceChildren();
     kit.empty(status, { icon: "circle-alert", text: t(error?.message || "Statistics are unavailable."), action: { label: t("Refresh"), icon: "refresh-cw", size: "small", onClick: () => { void read(); } } });
+  }
+  // A read the reader asked for failed while the board showed a result: the board stays as it is, with the range it shows
+  // (a new range goes back) and without a focused day it does not hold; a notice says why.
+  function kept(error) {
+    const shown = stats?.range?.days;
+    if (RANGES.includes(shown) && shown !== choices.range) { choices = { ...choices, range: shown }; save(); }
+    if (day && !(stats?.days || []).some(item => item.day === day)) { day = null; redraw(def => def.days); }
+    tell(t(error?.message || "Statistics are unavailable."));
   }
   // After the first result, once: the backfill fills the days the heatmap reaches; new days bring a quiet read.
   function fillIn() {
@@ -19220,7 +19250,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   function coverage() {
     const info = stats?.coverage || {}, inRange = new Set((stats?.days || []).map(item => item.day)), parts = [];
     const missing = (info.missing || []).filter(key => inRange.has(key)), estimated = (info.estimated || []).filter(key => inRange.has(key));
-    if (missing.length) parts.push(t("{count} days of this range are not counted: {days}.", { count: missing.length, days: dayList(missing) }));
+    if (missing.length) parts.push(t(missing.length === 1 ? "{count} day of this range is not counted: {days}." : "{count} days of this range are not counted: {days}.", { count: missing.length, days: dayList(missing) }));
     if (info.counted && Number.isFinite(info.counted.days) && info.counted.days < num(stats?.range?.days)) parts.push(text("counted", { day: dateText(info.counted.from), count: info.counted.days }));
     if (estimated.length) parts.push(text("estimatedDays", { count: estimated.length, days: dayList(estimated) }));
     for (const sentence of String(info.note || "").split(/(?<=\.)\s+/)) if (sentence.trim()) parts.push(t(sentence.trim()));
@@ -19247,7 +19277,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       setScope, setDay, choose: patch => choose(def.id, patch), explain,
       canOpen: () => typeof openFolder === "function",
       openFolder: path => { try { return openFolder?.(path) === true; } catch { return false; } },
-      notice: message => { try { new Notice(message); } catch { /* Nothing to show it in. */ } },
+      notice: message => tell(message),
       width: () => (body === entry.tile?.body && entry.box?.width) || body?.clientWidth || estimate[0] * cell,
       height: () => (body === entry.tile?.body && entry.box?.height) || body?.clientHeight || estimate[1] * (row + 12) - 70,
       filling: () => filling,
@@ -19328,7 +19358,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     return kit.popover(anchor, (panel, close) => {
       panel.classList.add("orbit-notify-stats-scopes");
       const top = kit.popSection(panel);
-      kit.popRow(top, { label: text("everyone") || t("Everyone"), icon: "users", hint: Number.isFinite(stats.scores?.total) ? String(Math.round(stats.scores.total)) : "", checked: !scope, onClick: () => { close(); setScope(null); } }).dataset.value = "";
+      kit.popRow(top, { label: text("everyone"), icon: "users", hint: Number.isFinite(stats.scores?.total) ? String(Math.round(stats.scores.total)) : "", checked: !scope, onClick: () => { close(); setScope(null); } }).dataset.value = "";
       if (!list.length) return;
       const section = kit.popSection(panel, text("scopes"));
       for (const item of list) {
@@ -19389,7 +19419,7 @@ module.exports = { createStatsBoard, boardState, RANGES, dateText };
 },
 "orbit-notify/src/stats-widgets.js": (module, exports) => {
 "use strict";
-// Orbit Notify: the kinds of tile of the statistics dashboard (round Feature 13, 0.1.0-dev.7). figure: one key number with
+// Orbit Notify: the kinds of tile of the statistics dashboard. figure: one key number with
 // its change against the period before and, two cells wide, its daily sparkline; score: the hero figure, its parts as thin
 // meters and, four cells wide, as one tall segmented bar; heatmap: a year of days with a line of facts above it; trend:
 // lines over the range; folders: where the writing went, split by kind of writing; keywords: the word cloud of the range or
@@ -19420,6 +19450,8 @@ const round1 = value => Math.round(num(value) * 10) / 10;
 // The scope's entry of a day or of a period's metrics: `total` without a scope.
 const pick = (item, scope) => (scope ? item?.series?.[scope] : item?.total) || EMPTY;
 const fmt = (value, options) => w.formatNumber(value, options);
+// A count in words: the singular key for one (English needs it; other languages may say both the same way).
+const plural = (count, one, many, values = {}) => t(Number(count) === 1 ? one : many, { count, ...values });
 // A node's document: Obsidian's node.doc follows popout windows; else the document that holds it.
 const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
 const plain = value => w.formatNumber(value, { compact: false });
@@ -19567,9 +19599,9 @@ function scoreTable(ctx) {
 // Every known day of the result's heat (a day score each) or, for a metric, the range's days. A cell may say what its
 // value counts (`basis`: "score", or "pages" for a day before real word counts began); each basis gets its own quartiles
 // (stats.js levelsOf) and the chart receives the levels themselves (thresholds 1.5, 2.5, 3.5), so two scales share the
-// five steps. As many weeks as the width holds at cells of at least 10 px (a year at most), the cells growing to 16 px.
-// Above the grid, one line of facts: active days of the range, the longest and the current run of active days, and the
-// range's busiest day.
+// five steps. The cells are as large as the tile's height allows, up to 18 px, and the grid shows as many whole weeks as
+// its width holds (a year at most). Beside it on a wide tile, else above it, the facts: active days of the range, the
+// longest and the current run of active days, and the range's busiest day.
 function heatValues(ctx, metric) {
   if (metric === "score") return (ctx.stats.heat || []).map(item => ({ day: item.day, value: num(ctx.scope ? item.series?.[ctx.scope] : item.total), basis: item.basis === "pages" ? "pages" : "score" }));
   return (ctx.stats.days || []).map(item => ({ day: item.day, value: num(pick(item, ctx.scope)[metric]), basis: metric }));
@@ -19592,8 +19624,8 @@ function heatmap(ctx) {
   const inRange = new Set((ctx.stats.days || []).map(item => item.day)), within = days.filter(item => inRange.has(item.day));
   const label = options.find(option => option.id === metric)?.label || "";
   const best = within.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
-  const daysText = count => t("{count} days", { count });
-  // A tile wider than a year of 16 px cells puts the facts in a column beside the grid, else above it.
+  const daysText = count => plural(count, "{count} day", "{count} days");
+  // A tile wider than a year of cells puts the facts in a column beside the grid, else above it.
   const side = ctx.width() >= 1180, holder = kit.el(ctx.body, "div", `orbit-notify-stats-heat${side ? " mod-side" : ""}`);
   facts(holder, [
     { label: t("Active days"), value: `${within.filter(item => item.value > 0).length} / ${inRange.size}`, metric: "active" },
@@ -19605,9 +19637,8 @@ function heatmap(ctx) {
   for (const item of days) { if (!groups.has(item.basis)) groups.set(item.basis, []); groups.get(item.basis).push(item.value); }
   const limits = new Map([...groups].map(([basis, values]) => [basis, levelsOf(values)])), byDay = new Map(days.map(item => [item.day, item]));
   const metricsOf = new Map((ctx.stats.days || []).map(item => [item.day, pick(item, ctx.scope)]));
-  const room = side ? Math.min(ctx.width() - 220, 53 * 19 + 40) : ctx.width(), weeks = Math.max(8, Math.min(53, Math.floor((room - 30) / 13)));
-  const chart = ctx.chart(charts.calendarHeatmap(holder, {
-    days: days.map(item => ({ day: item.day, value: levelOf(item.value, limits.get(item.basis)) })), thresholds: [1.5, 2.5, 3.5], end: ctx.stats.range?.to, weeks,
+  ctx.chart(charts.calendarHeatmap(holder, {
+    days: days.map(item => ({ day: item.day, value: levelOf(item.value, limits.get(item.basis)) })), thresholds: [1.5, 2.5, 3.5], end: ctx.stats.range?.to, weeks: "fill", cell: 18,
     color: ctx.scope ? ctx.color() : undefined, selected: ctx.day || undefined, onPick: day => ctx.setDay(day), label: ctx.def.title,
     // What the cell shows (by its basis, in the model's words), then the day's other metrics when the range holds it.
     tip: day => {
@@ -19619,7 +19650,6 @@ function heatmap(ctx) {
       return rows;
     },
   }));
-  if (side) chart.el.style.width = `${room}px`;
 }
 // The cell's measure; a metric other than the score is known for the range's days only, and the caption says so.
 function heatCaption(ctx) {
@@ -19698,12 +19728,12 @@ function folders(ctx) {
   const drawn = [];
   for (const row of rows) {
     const path = String(row.item.path || ""), line = kit.row(list, opens && path ? { onOpen: () => ctx.openFolder(path) } : {});
-    line.dataset.path = path; line.title = `${folderName(ctx, path)}\n${row.parts.filter(part => part.value).map(part => `${part.label} ${plain(part.value)}`).join(" · ") || t("{count} pages", { count: num(row.item.pages) })}`;
+    line.dataset.path = path; line.title = `${folderName(ctx, path)}\n${row.parts.filter(part => part.value).map(part => `${part.label} ${plain(part.value)}`).join(" · ") || plural(num(row.item.pages), "{count} page", "{count} pages")}`;
     const name = kit.cell(line, "mod-title");
     const cut = path.lastIndexOf("/");
     if (cut > 0) kit.el(name, "span", "orbit-notify-stats-path", path.slice(0, cut + 1));
     kit.el(name, "span", "", cut > 0 ? path.slice(cut + 1) : folderName(ctx, path));
-    kit.cell(line, "mod-num", row.total ? fmt(row.total) : t("{count} pages", { count: num(row.item.pages) }));
+    kit.cell(line, "mod-num", row.total ? fmt(row.total) : plural(num(row.item.pages), "{count} page", "{count} pages"));
     const detail = kit.cell(line, "mod-detail");
     if (row.total > 0) {
       const bar = ctx.chart(w.segmentBar(detail, { parts: row.parts, focusable: false, label: folderName(ctx, path) }));
@@ -19791,7 +19821,8 @@ function ruleAction(ctx, anchor) {
 
 // ---- Overview -----------------------------------------------------------------------------------------------------------
 // The repository now: the model's small figures, the tasks by status as one tall bar with the completion rate, the
-// model's notes and the newest release; four cells wide, the tasks take the right half.
+// model's notes and, when the model names it (its text `release`), the newest release; four cells wide, the tasks take
+// the right half.
 function overview(ctx) {
   const project = ctx.stats.project || {}, tasks = project.tasks || {}, box = kit.el(ctx.body, "div", `orbit-notify-stats-overview${ctx.wide >= 4 ? " mod-wide" : ""}`);
   facts(box, (ctx.model.overview || []).map(item => {
@@ -19813,9 +19844,10 @@ function overview(ctx) {
     if (num(tasks.overdue) > 0) kit.el(block, "p", "orbit-notify-stats-line is-late", t("{count} overdue", { count: plain(num(tasks.overdue)) }));
   } else kit.el(block, "p", "orbit-notify-stats-line", t("No tasks yet."));
   for (const line of ctx.model.overviewNotes?.(ctx.stats) || []) kit.el(box, "p", "orbit-notify-stats-line orbit-notify-stats-note-line", line);
-  if (project.release?.title) {
+  const release = ctx.text("release");
+  if (project.release?.title && release) {
     const at = Date.parse(project.release.at || ""), line = kit.el(box, "p", "orbit-notify-stats-line orbit-notify-stats-release");
-    kit.el(line, "span", "orbit-notify-stats-release-label", t("Latest release"));
+    kit.el(line, "span", "orbit-notify-stats-release-label", release);
     kit.el(line, "span", "orbit-notify-stats-release-title", project.release.title);
     if (Number.isFinite(at)) kit.el(line, "span", "", kit.relativeTime(at));
   }
@@ -19908,9 +19940,11 @@ function csvOf(ctx) {
   const rows = dailyRows(ctx).sort((a, b) => (a.day < b.day ? 1 : -1));
   return [columns.map(column => quote(column.label)).join(","), ...rows.map(row => columns.map(column => quote(row[column.id])).join(","))].join("\n") + "\n";
 }
+// "Copied" once the clipboard took the text; without a clipboard, or when it refuses the text, the table was not copied.
 function copyCsv(ctx) {
-  const text = csvOf(ctx), win = docOf(ctx.body).defaultView || globalThis;
-  return Promise.resolve(win.navigator?.clipboard?.writeText?.(text)).then(() => ctx.notice(t("Copied")), () => ctx.notice(t("The table could not be copied.")));
+  const text = csvOf(ctx), clipboard = (docOf(ctx.body).defaultView || globalThis).navigator?.clipboard;
+  const write = typeof clipboard?.writeText === "function" ? Promise.resolve().then(() => clipboard.writeText(text)) : Promise.reject(new Error("No clipboard"));
+  return write.then(() => ctx.notice(t("Copied")), () => ctx.notice(t("The table could not be copied.")));
 }
 
 // ---- Network ------------------------------------------------------------------------------------------------------------
@@ -20000,7 +20034,7 @@ module.exports = { catalog, scoreOf, previousScore, countedSeries, partsOf, KIND
 //     endLabels = "auto", legend?, selected?, onPick?(index), tipTitle?(index), label? })
 //   columnChart(parent, { x, series, stacked = true, height?, yFormat?, format?, xTicks?, legend?, selected?, onPick?,
 //     tipTitle?, label? })
-//   calendarHeatmap(parent, { days: [{ day, value }], end?, weeks? = "fit", weekStart = 1, color?, format?, tip?(day, value),
+//   calendarHeatmap(parent, { days: [{ day, value }], end?, weeks? = "fit" | "fill" | n, cell?, weekStart = 1, color?, format?, tip?(day, value),
 //     thresholds?, selected?, onPick?(day), labels?: { months, weekdays, less, more }, label? }); each cell has data-day
 //   punchCard(parent, { matrix: number[7][24] (Monday first), color?, labels?: { weekdays, hours }, format?, label? })
 //   network(parent, { nodes: [{ id, label, value, color, icon? }], links: [{ source, target, value, parts? }], selected?,
@@ -20435,8 +20469,9 @@ function columnChart(parent, options = {}) {
 // steps of one hue (--orbit-ui-heat-0 … -4; a day the data does not know is fainter still), months above, three
 // weekdays at the left and "Less ▢▢▢▢▢ More" below. weeks "fit" shows every week the data covers at the largest cell
 // (10–14px, 3px gaps) the width and height allow, and as many whole weeks as fit when they do not all fit; a smaller
-// tile gets smaller cells. Days after `end` (today by default) are not drawn. Arrows walk the days (←/→ a week, ↑/↓ a
-// day), Enter picks one.
+// tile gets smaller cells. weeks "fill" makes the cells as large as the height allows, up to `cell` (18px by default),
+// and shows as many whole weeks as the width holds at that size (a year at most). Days after `end` (today by default)
+// are not drawn. Arrows walk the days (←/→ a week, ↑/↓ a day), Enter picks one.
 function calendarHeatmap(parent, options = {}) {
   const chart = frame(parent, "heatmap", { weeks: "fit", weekStart: 1, ...options }, { draw, fallback: 150, focusable: true });
   const { root, plot, tip } = chart;
@@ -20459,6 +20494,11 @@ function calendarHeatmap(parent, options = {}) {
     if (num(o.weeks) > 0) {
       weeks = Math.round(num(o.weeks));
       cell = clamp(Math.min(Math.floor((room + gap) / weeks) - gap, tallest), 6, 16);
+    } else if (o.weeks === "fill") {
+      // The cells as large as the height allows (at most `cell`), then as many whole weeks as the width holds.
+      cell = clamp(tallest, 6, clamp(num(o.cell) || 18, 6, 32));
+      if (cell < 10) gap = 2;
+      weeks = clamp(Math.floor((room + gap) / (cell + gap)), 1, 53);
     } else {
       cell = clamp(Math.min(14, tallest, Math.floor((room + gap) / spanned) - gap), 10, 14);
       if (tallest < 10) { gap = 2; cell = Math.max(6, Math.floor((height - top + gap) / 7) - gap); }

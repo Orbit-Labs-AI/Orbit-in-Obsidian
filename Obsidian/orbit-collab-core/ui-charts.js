@@ -26,7 +26,7 @@
 //     endLabels = "auto", legend?, selected?, onPick?(index), tipTitle?(index), label? })
 //   columnChart(parent, { x, series, stacked = true, height?, yFormat?, format?, xTicks?, legend?, selected?, onPick?,
 //     tipTitle?, label? })
-//   calendarHeatmap(parent, { days: [{ day, value }], end?, weeks? = "fit", weekStart = 1, color?, format?, tip?(day, value),
+//   calendarHeatmap(parent, { days: [{ day, value }], end?, weeks? = "fit" | "fill" | n, cell?, weekStart = 1, color?, format?, tip?(day, value),
 //     thresholds?, selected?, onPick?(day), labels?: { months, weekdays, less, more }, label? }); each cell has data-day
 //   punchCard(parent, { matrix: number[7][24] (Monday first), color?, labels?: { weekdays, hours }, format?, label? })
 //   network(parent, { nodes: [{ id, label, value, color, icon? }], links: [{ source, target, value, parts? }], selected?,
@@ -461,8 +461,9 @@ function columnChart(parent, options = {}) {
 // steps of one hue (--orbit-ui-heat-0 … -4; a day the data does not know is fainter still), months above, three
 // weekdays at the left and "Less ▢▢▢▢▢ More" below. weeks "fit" shows every week the data covers at the largest cell
 // (10–14px, 3px gaps) the width and height allow, and as many whole weeks as fit when they do not all fit; a smaller
-// tile gets smaller cells. Days after `end` (today by default) are not drawn. Arrows walk the days (←/→ a week, ↑/↓ a
-// day), Enter picks one.
+// tile gets smaller cells. weeks "fill" makes the cells as large as the height allows, up to `cell` (18px by default),
+// and shows as many whole weeks as the width holds at that size (a year at most). Days after `end` (today by default)
+// are not drawn. Arrows walk the days (←/→ a week, ↑/↓ a day), Enter picks one.
 function calendarHeatmap(parent, options = {}) {
   const chart = frame(parent, "heatmap", { weeks: "fit", weekStart: 1, ...options }, { draw, fallback: 150, focusable: true });
   const { root, plot, tip } = chart;
@@ -485,6 +486,11 @@ function calendarHeatmap(parent, options = {}) {
     if (num(o.weeks) > 0) {
       weeks = Math.round(num(o.weeks));
       cell = clamp(Math.min(Math.floor((room + gap) / weeks) - gap, tallest), 6, 16);
+    } else if (o.weeks === "fill") {
+      // The cells as large as the height allows (at most `cell`), then as many whole weeks as the width holds.
+      cell = clamp(tallest, 6, clamp(num(o.cell) || 18, 6, 32));
+      if (cell < 10) gap = 2;
+      weeks = clamp(Math.floor((room + gap) / (cell + gap)), 1, 53);
     } else {
       cell = clamp(Math.min(14, tallest, Math.floor((room + gap) / spanned) - gap), 10, 14);
       if (tallest < 10) { gap = 2; cell = Math.max(6, Math.floor((height - top + gap) / 7) - gap); }

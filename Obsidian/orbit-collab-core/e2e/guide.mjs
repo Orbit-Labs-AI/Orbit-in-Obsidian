@@ -108,7 +108,7 @@ async function runShots(shots, seed, defined = all) {
   if (gone.length) say(`Dropped from guide.json (no such shot): ${gone.join(', ')}`);
   manifest.shots = manifest.shots.filter(item => order.includes(item.id)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   manifest.generated = new Date().toISOString();
-  // The suite build the pictures show, as Identity reports it (for example 0.0.9+2026.11.11-dev.6).
+  // The suite build the pictures show, as Identity reports it (for example 0.0.9+2026.11.14-dev.7).
   manifest.build = suiteBuild;
   await writeFile(path.join(out, 'guide.json'), JSON.stringify(manifest, null, 2) + '\n');
 }

@@ -285,9 +285,9 @@ body button.orbit-ui-btn.orbit-notify-feed-more { align-self: flex-start; margin
 
 /* The heatmap: its facts above the grid, or in a column beside it when the tile is wider than a year of cells. */
 .orbit-notify-stats-heat { display: flex; flex: 1 1 auto; flex-direction: column; gap: 12px; min-height: 0; }
-.orbit-notify-stats-heat.mod-side { flex-direction: row-reverse; justify-content: flex-end; gap: 44px; }
-.orbit-notify-stats-heat.mod-side > .orbit-ui-chart { flex: none; }
-.orbit-notify-stats-heat.mod-side > .orbit-notify-stats-facts { flex: 1 1 auto; flex-direction: column; flex-wrap: nowrap; justify-content: center; gap: 14px; }
+.orbit-notify-stats-heat.mod-side { flex-direction: row-reverse; gap: 40px; }
+.orbit-notify-stats-heat.mod-side > .orbit-ui-chart { flex: 1 1 auto; width: auto; min-width: 0; }
+.orbit-notify-stats-heat.mod-side > .orbit-notify-stats-facts { flex: none; flex-direction: column; flex-wrap: nowrap; justify-content: center; gap: 16px; width: 180px; }
 
 /* Rows of facts (small figures in a line) and quiet lines. */
 .orbit-notify-stats-facts { display: flex; flex: none; flex-wrap: wrap; gap: 8px 32px; min-width: 0; }

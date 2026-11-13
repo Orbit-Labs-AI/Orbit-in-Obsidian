@@ -72,7 +72,7 @@ const CAPACITY_WARNINGS = Object.freeze({
 // This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
 // so each device announces a new build once. A development build installed between releases ends in "-dev", so device
 // records tell it apart from the release whose versions it still carries.
-const BUILD = "2026.11.11-dev.6";
+const BUILD = "2026.11.14-dev.7";
 // The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
 // settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";
@@ -3896,6 +3896,7 @@ module.exports = {
   "Statistics": "统计",
   "1 year": "1 年",
   "{count} days": "{count} 天",
+  "{count} day": "{count} 天",
   "Last {range}": "近 {range}",
   "vs the {range} before": "与前 {range}相比",
   "Loading statistics…": "正在加载统计…",
@@ -3906,6 +3907,7 @@ module.exports = {
   "Show the last {range}": "查看近 {range}",
   "This widget could not be drawn.": "这个组件无法绘制。",
   "{count} days of this range are not counted: {days}.": "本期有 {count} 天未计入：{days}。",
+  "{count} day of this range is not counted: {days}.": "本期有 {count} 天未计入：{days}。",
   // A tile's ⋯ menu and the edit mode's gallery.
   "Show": "显示",
   "Show chart": "显示图表",
@@ -3930,6 +3932,7 @@ module.exports = {
   "{name}, 7 days rolling": "{name}（7 日滚动）",
   // Folders, keywords, hours, the overview.
   "{count} pages": "{count} 篇",
+  "{count} page": "{count} 篇",
   "No words on this day.": "这一天没有关键词。",
   "Word": "词",
   "Times": "次数",
@@ -3939,7 +3942,6 @@ module.exports = {
   "{rate} done": "完成 {rate}",
   "{count} overdue": "逾期 {count}",
   "No tasks yet.": "还没有任务。",
-  "Latest release": "最新发布",
   "Closest: {a} ↔ {b}": "最紧密：{a} ↔ {b}",
   // The open formula (the breakdown tile).
   "Each part scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. A day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
@@ -3968,6 +3970,7 @@ module.exports = {
   "Not in the average": "不计入平均",
   "Member average": "成员平均",
   "Average of {count} members": "{count} 位成员的平均",
+  "Average of {count} member": "{count} 位成员的平均",
   "Change from before": "变化",
   "Activity shows how much someone took part, not the quality of the work.": "活跃度反映参与的多少，不代表工作的质量",
   // Units after a figure.
@@ -4004,10 +4007,14 @@ module.exports = {
   "Net {count}": "净增 {count}",
   "{count} created": "新建 {count}",
   "{count} documents": "{count} 篇",
+  "{count} document": "{count} 篇",
   "{count} resolved": "已解决 {count}",
-  "{votes} votes · {started} started": "投票 {votes} · 发起 {started}",
+  "{count} vote": "{count} 票",
+  "{count} started": "发起 {count}",
   "{count} mentions": "提及 {count}",
+  "{count} mention": "提及 {count}",
   "{count} active days": "{count} 天活跃",
+  "{count} active day": "{count} 天活跃",
   "Activity heatmap": "活跃热力图",
   "Trend": "趋势",
   "Member activity": "成员活跃度",
@@ -4021,7 +4028,8 @@ module.exports = {
   "Daily details": "每日明细",
   "Version": "版本",
   "Contributors": "参与人数",
-  "{reviews} waiting for review · {decisions} decisions in progress": "待审阅 {reviews} · 进行中的决策 {decisions}",
+  "Latest release": "最新发布",
+  "Waiting for review: {reviews} · Decisions in progress: {decisions}": "待审阅 {reviews} · 进行中的决策 {decisions}",
   "Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100": "每位成员在写作、讨论、决策、任务和节奏上的参与，0–100",
   "Words members wrote themselves": "成员亲手写下的字数",
   "Documents with a change of their text": "正文有改动的文档",

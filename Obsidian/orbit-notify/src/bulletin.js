@@ -209,6 +209,7 @@ class BulletinView extends ItemView {
       saveState: stats => this.plugin.saveBulletin({ stats }),
       onState: () => this.statsLabels(),
       openFolder: path => this.revealFolder(path),
+      notify: text => new Notice(text),
     });
     this.controls(); this.statsLabels();
     void this.board.read();

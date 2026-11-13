@@ -20,6 +20,8 @@ const round1 = value => Math.round(num(value) * 10) / 10;
 const hueColor = hue => `hsl(${Math.round(num(Number(hue)))} var(--orbit-ui-hue-s, 70%) var(--orbit-ui-hue-l, 42%))`;
 // A build as members read it: "0.0.9+2026.11.14-dev.7" → "0.0.9-dev.7" (the full build is the figure's tooltip).
 const shortBuild = build => String(build || "").replace(/\+\d{4}\.\d{2}\.\d{2}/, "");
+// A count in words: the singular key for one (English needs it; Chinese says both the same way).
+const plural = (count, one, many, values = {}) => t(Number(count) === 1 ? one : many, { count, ...values });
 const STATUS_COLORS = { backlog: "color-mix(in srgb, var(--text-faint) 45%, transparent)", todo: "var(--orbit-ui-data-muted)", "in-progress": "var(--orbit-ui-data-4)",
   "in-review": "var(--orbit-ui-data-1)", done: "var(--orbit-ui-data-3)", canceled: "color-mix(in srgb, var(--text-faint) 25%, transparent)" };
 const STATUS_NAMES = { backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" };
@@ -84,19 +86,19 @@ function teamModel({ provider = () => null } = {}) {
       { id: "pages", kind: "figure", metric: "pages", title: t("Documents"), icon: "file-text", describe: t("Documents with a change of their text"),
         detail: m => t("{count} created", { count: fmt(num(m.created)) }) },
       { id: "agent", kind: "figure", metric: "agentWords", title: t("Agent-written"), icon: "bot", describe: t("Words agents wrote, and in how many documents"),
-        detail: m => t("{count} documents", { count: fmt(num(m.agentPages)) }) },
+        detail: m => plural(num(m.agentPages), "{count} document", "{count} documents", { count: fmt(num(m.agentPages)) }) },
       { id: "bulk", kind: "figure", metric: "bulkWords", title: t("Bulk-written"), icon: "package", describe: t("Imports, scripts and large pastes"),
-        detail: m => t("{count} documents", { count: fmt(num(m.bulkPages)) }) },
+        detail: m => plural(num(m.bulkPages), "{count} document", "{count} documents", { count: fmt(num(m.bulkPages)) }) },
       { id: "comments", kind: "figure", metric: "comments", title: t("Comments"), icon: "message-square", describe: t("Comment threads started and replies"),
         detail: m => t("{count} resolved", { count: fmt(num(m.resolved)) }) },
       { id: "decisions", kind: "figure", metric: "decisions", title: t("Decisions"), icon: "vote", describe: t("Decisions started, votes cast and decisions closed"),
-        detail: m => t("{votes} votes · {started} started", { votes: fmt(num(m.votes)), started: fmt(num(m.decisionsStarted)) }) },
+        detail: m => `${plural(num(m.votes), "{count} vote", "{count} votes", { count: fmt(num(m.votes)) })} · ${t("{count} started", { count: fmt(num(m.decisionsStarted)) })}` },
       { id: "tasks", kind: "figure", metric: "tasksDone", title: t("Tasks completed"), icon: "list-checks", describe: t("Tasks completed and created"),
         detail: m => t("{count} created", { count: fmt(num(m.tasksCreated)) }) },
       { id: "notices", kind: "figure", metric: "notices", title: t("Notifications"), icon: "bell", good: "none", describe: t("Mentions, assignments, review requests, vote invitations, replies and verdicts received"),
-        detail: m => t("{count} mentions", { count: fmt(num(m.mentioned)) }) },
+        detail: m => plural(num(m.mentioned), "{count} mention", "{count} mentions", { count: fmt(num(m.mentioned)) }) },
       { id: "commits", kind: "figure", metric: "commits", title: t("Commits"), icon: "git-commit-horizontal", describe: t("Commits that changed documents"),
-        detail: m => t("{count} active days", { count: fmt(num(m.activeDays)) }) },
+        detail: m => plural(num(m.activeDays), "{count} active day", "{count} active days", { count: fmt(num(m.activeDays)) }) },
       { id: "files", kind: "figure", metric: "files", title: t("Attachments"), icon: "paperclip", describe: t("Files other than documents that were added") },
       { id: "heatmap", title: t("Activity heatmap"), icon: "calendar-days", metrics: ["score", "words", "pages", "commits"], describe: t("Each day of the past year by its activity score") },
       { id: "trend", title: t("Trend"), icon: "chart-spline", metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"], describe: t("A metric day by day, one line per member") },
@@ -125,12 +127,12 @@ function teamModel({ provider = () => null } = {}) {
       { id: "commits", label: t("Commits"), value: stats => stats.project?.commits, format: fmt },
       { id: "contributors", label: t("Contributors"), value: stats => stats.project?.contributors, format: fmt },
     ],
-    overviewNotes: stats => [t("{reviews} waiting for review · {decisions} decisions in progress", { reviews: fmt(num(stats.project?.reviews?.waiting)), decisions: fmt(num(stats.project?.decisions?.open)) })],
+    overviewNotes: stats => [t("Waiting for review: {reviews} · Decisions in progress: {decisions}", { reviews: fmt(num(stats.project?.reviews?.waiting)), decisions: fmt(num(stats.project?.decisions?.open)) })],
     texts: {
       board: t("Team statistics"), everyone: t("All members"), scopes: t("Members"), score: t("Activity score"), heatScore: t("Activity score"),
-      scoreNote: t("Activity shows how much someone took part, not the quality of the work."), overall: t("Average of {count} members"),
+      scoreNote: t("Activity shows how much someone took part, not the quality of the work."), overall: values => plural(values.count, "Average of {count} member", "Average of {count} members"),
       notCounted: t("Not in the average"), average: t("Member average"), total: t("Everyone"), root: t("Vault root"), tasks: t("Tasks"), seriesName: t("Member"),
-      writtenRuleTitle: t("Who wrote a change"),
+      release: t("Latest release"), writtenRuleTitle: t("Who wrote a change"),
       writtenRule: [
         t("Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor."),
         t("Assisted: the commit has an Assisted-by trailer, so an agent made it."),
