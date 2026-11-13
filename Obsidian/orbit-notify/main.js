@@ -2206,7 +2206,8 @@ module.exports = {
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
   __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
   __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js"), __orbitUse("orbit-collab-core/locales/storage.js"), __orbitUse("orbit-collab-core/locales/board-links.js"),
-  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js"), __orbitUse("orbit-collab-core/locales/projects.js"), __orbitUse("orbit-collab-core/locales/ui-widgets.js")];
+  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js"), __orbitUse("orbit-collab-core/locales/projects.js"), __orbitUse("orbit-collab-core/locales/ui-widgets.js"),
+  __orbitUse("orbit-collab-core/locales/stats.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
@@ -2218,6 +2219,182 @@ function t(source, values = {}) {
   return result.replace(/\{(\w+)\}/g, (match, key) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
 }
 module.exports = { t, language, configureI18n };
+
+},
+"orbit-collab-core/locales/stats.js": (module, exports) => {
+"use strict";
+
+// The words of the statistics dashboard in the team activity tab (orbit-notify/src/stats-view.js, stats-widgets.js,
+// stats-team.js and the view switch in bulletin.js, 0.1.0-dev.7). The first part serves the two shared view files and
+// names no person and no shared feature, so the single-vault edition can take it as it is; the second part is Orbit
+// Collab's own: its metrics, tiles, the member scope and the rule of who wrote a change. Keys that other catalogs had
+// first (Refresh, Documents, All members, Total, No data, …) stay there.
+module.exports = {
+  // ---- The shared board and its tiles ----
+  "Statistics": "统计",
+  "1 year": "1 年",
+  "{count} days": "{count} 天",
+  "Last {range}": "近 {range}",
+  "vs the {range} before": "与前 {range}相比",
+  "Loading statistics…": "正在加载统计…",
+  "Counting day {done} of {total}…": "正在统计第 {done}/{total} 天…",
+  "Filling in day {done} of {total}…": "正在补全第 {done}/{total} 天…",
+  "Statistics are unavailable.": "统计暂时无法读取。",
+  "No activity in the last {range}.": "近 {range}没有任何活动。",
+  "Show the last {range}": "查看近 {range}",
+  "This widget could not be drawn.": "这个组件无法绘制。",
+  "{count} days of this range are not counted: {days}.": "本期有 {count} 天未计入：{days}。",
+  // A tile's ⋯ menu and the edit mode's gallery.
+  "Show": "显示",
+  "Show chart": "显示图表",
+  "Show data": "显示数据",
+  "Remove widget": "移除组件",
+  "Copy as CSV": "复制为 CSV",
+  "The table could not be copied.": "表格无法复制。",
+  "Widgets to add": "可添加的组件",
+  "Every widget is on the board.": "所有组件都已在面板上。",
+  "How it is computed": "计算方法",
+  // Figures, the score and the heatmap.
+  "{name} per day": "每日{name}",
+  "Day": "日期",
+  "Not scored": "未得分",
+  "Rank {rank} of {count}": "排名 {rank}/{count}",
+  "Active days": "活跃天数",
+  "Longest run": "最长连续",
+  "Current run": "当前连续",
+  "Busiest day": "最活跃的一天",
+  "Pages changed": "改动的文档",
+  "Average": "平均",
+  "{name}, 7 days rolling": "{name}（7 日滚动）",
+  // Folders, keywords, hours, the overview.
+  "{count} pages": "{count} 篇",
+  "No words on this day.": "这一天没有关键词。",
+  "Word": "词",
+  "Times": "次数",
+  "Weekday": "星期",
+  "Hour": "时段",
+  "Most often {weekday} {hour}:00": "最常在{weekday} {hour} 点",
+  "{rate} done": "完成 {rate}",
+  "{count} overdue": "逾期 {count}",
+  "No tasks yet.": "还没有任务。",
+  "Latest release": "最新发布",
+  "Closest: {a} ↔ {b}": "最紧密：{a} ↔ {b}",
+  // The open formula (the breakdown tile).
+  "Each part scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. A day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
+    "每个维度的得分 = 权重 × √(折合每周 ÷ 每周参考值)，最多为权重：达到参考值的四分之一即得一半。每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
+  "Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
+    "每个维度的得分 = 权重 × (折合每周 ÷ 每周参考值)，最多为权重；每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
+  "Dimension": "维度",
+  "Weight": "权重",
+  "What counts": "计入什么",
+  "Weekly reference": "每周参考值",
+  "Daily cap": "每日上限",
+  "This period (counted)": "本期数量（计入）",
+  "{raw} ({counted} counted)": "{raw}（计入 {counted}）",
+  "Per week": "折合每周",
+  "Points": "得分",
+
+  // ---- Orbit Collab: the view switch, the toolbar and the team's model ----
+  "View": "视图",
+  "Focused day": "所选日期",
+  "Edit layout": "编辑布局",
+  "Add widget": "添加组件",
+  "Restore default": "恢复默认",
+  "Done editing": "完成",
+  "Team statistics": "团队统计",
+  "Unrecognized": "未识别",
+  "Not in the average": "不计入平均",
+  "Member average": "成员平均",
+  "Average of {count} members": "{count} 位成员的平均",
+  "Change from before": "变化",
+  "Activity shows how much someone took part, not the quality of the work.": "活跃度反映参与的多少，不代表工作的质量",
+  // Units after a figure.
+  "words": "字",
+  "pages": "篇",
+  // Metrics.
+  "Words": "字数",
+  "Words removed": "删除的字数",
+  "Removed words": "删除",
+  "New documents": "新建文档",
+  "New": "新建",
+  "Deleted documents": "删除的文档",
+  "Agent documents": "Agent 文档",
+  "Agent words": "Agent 字数",
+  "Agent words removed": "Agent 删除的字数",
+  "Bulk documents": "批量文档",
+  "Bulk words": "批量字数",
+  "Bulk words removed": "批量删除的字数",
+  "Commits": "提交",
+  "Decisions started": "发起决策",
+  "Decisions closed": "结束决策",
+  "Tasks created": "新建任务",
+  "Tasks completed": "任务完成",
+  "Mentioned": "被提及",
+  "Edited together": "共同编辑",
+  // The kinds of writing and the score's dimensions.
+  "Member-written": "成员写入",
+  "Agent-written": "Agent 写入",
+  "Bulk-written": "批量写入",
+  "Writing": "写作",
+  "Rhythm": "节奏",
+  "Activity score": "活跃度",
+  // Tiles: titles, captions and the gallery's line on each.
+  "Net {count}": "净增 {count}",
+  "{count} created": "新建 {count}",
+  "{count} documents": "{count} 篇",
+  "{count} resolved": "已解决 {count}",
+  "{votes} votes · {started} started": "投票 {votes} · 发起 {started}",
+  "{count} mentions": "提及 {count}",
+  "{count} active days": "{count} 天活跃",
+  "Activity heatmap": "活跃热力图",
+  "Trend": "趋势",
+  "Member activity": "成员活跃度",
+  "Collaboration": "协作关系",
+  "Active folders": "活跃位置",
+  "Keywords": "关键词",
+  "Active hours": "活跃时段",
+  "Writing sources": "写作来源",
+  "Project overview": "项目概览",
+  "How the score works": "活跃度算法",
+  "Daily details": "每日明细",
+  "Version": "版本",
+  "Contributors": "参与人数",
+  "{reviews} waiting for review · {decisions} decisions in progress": "待审阅 {reviews} · 进行中的决策 {decisions}",
+  "Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100": "每位成员在写作、讨论、决策、任务和节奏上的参与，0–100",
+  "Words members wrote themselves": "成员亲手写下的字数",
+  "Documents with a change of their text": "正文有改动的文档",
+  "Words agents wrote, and in how many documents": "Agent 写下的字数，以及涉及的文档数",
+  "Imports, scripts and large pastes": "导入、脚本和大段粘贴",
+  "Comment threads started and replies": "发起的评论和回复",
+  "Decisions started, votes cast and decisions closed": "发起的决策、投出的票和结束的决策",
+  "Tasks completed and created": "完成和新建的任务",
+  "Mentions, assignments, review requests, vote invitations, replies and verdicts received": "收到的提及、分配、审阅请求、投票邀请、回复和审阅结论",
+  "Commits that changed documents": "改动文档的提交",
+  "Files other than documents that were added": "新增的附件（文档以外的文件）",
+  "Each day of the past year by its activity score": "过去一年每天的活跃度",
+  "A metric day by day, one line per member": "一项指标的每日变化，每位成员一条线",
+  "Members by their activity score, with its parts and change": "按活跃度排列的成员，含各维度得分和变化",
+  "Who works with whom: mentions, replies, reviews, assignments, votes and shared documents": "谁和谁一起工作：提及、回复、审阅、分配、投票和共同编辑",
+  "Where the words went, by kind of writing": "字写在了哪里，按写作来源区分",
+  "The most frequent words of the range or of the focused day": "本期或所选日期最常出现的词",
+  "Commits by weekday and hour": "按星期和钟点统计的提交",
+  "Member-written, agent-written and bulk-written words per day": "每天的成员写入、Agent 写入和批量写入字数",
+  "Version, documents, tasks by status, reviews and the newest release": "版本、文档、按状态统计的任务、审阅和最新发布",
+  "The open formula with this period's numbers": "公开的计算公式和本期的数字",
+  "Every day of the range in one table": "本期每一天的数字，一张表看完",
+  // The rule of who wrote a change (the sources tile's ⓘ), as the contract defines it.
+  "Who wrote a change": "如何判定写作来源",
+  "Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor.": "手动输入：提交信息的 Orbit-Editing 标记写明了这一页，说明是成员在 Obsidian 编辑器里输入的。",
+  "Assisted: the commit has an Assisted-by trailer, so an agent made it.": "Agent 协助：提交信息带有 Assisted-by 标记，说明这次提交由 Agent 完成。",
+  "Other: neither trailer. A change that adds and removes at most {words} words of a page in one commit is small, a larger one is bulk.": "其他：两种标记都没有。一次提交里对一页增删都不超过 {words} 字的算小改动，超过的算批量改动。",
+  "Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark.":
+    "成员写入：手动输入的改动，加上非 Agent 页面上的小改动。Agent 写入：Agent 协助的改动，加上 Agent 页面上的其他所有改动。批量写入：其他页面上的批量改动，比如导入的文件、脚本的输出、没有标记的 Agent 产出。",
+  "An agent page says origin: agent in its properties or lies in an agent folder.": "Agent 页面：属性里写着 origin: agent，或者位于 Agent 文件夹中。",
+  // What the engine could not read (stats-data.js coverage.note, one sentence each).
+  "Some days could not be read from Git.": "有些日期无法从 Git 读取。",
+  "Comments, decisions and tasks could not be read.": "评论、决策和任务无法读取。",
+  "Project facts could not be read.": "项目概况无法读取。",
+};
 
 },
 "orbit-collab-core/locales/ui-widgets.js": (module, exports) => {
@@ -7793,7 +7970,7 @@ const MARKDOWN = ":(glob,icase)**/*.md";
 // a line keeps at most PATCH_LINE characters (longer ones are cut and counted as `cut`), and Git's output waits while
 // more than PATCH_QUEUE bytes are not parsed yet. The parser yields to the event loop after about PATCH_SLICE ms of work,
 // so Obsidian's interface thread is never held longer than that.
-const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 30;
+const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 20;
 const later = () => new Promise(resolve => setTimeout(resolve, 0));
 // --since/--until for a window in ms (0 leaves that end open). Git compares the committer date; callers widen the window
 // and sort commits into days by author time.
@@ -8295,6 +8472,44 @@ class GitHistory {
       child.on("close", (code, signal) => { exit = { code: Number.isInteger(code) ? code : signal ? null : 0, signal: signal || null }; clearTimeout(timer); void pump(); });
       arm();
     });
+  }
+  // Every addition, deletion and rename of non-merge commits committed in the window (ms; 0 leaves an end open), oldest
+  // first by commit date, in changes()' shape ({ sha, email, login, at, changes: [{ status, path, oldPath, oldBlob,
+  // newBlob }] }), all paths. The output of a window is parsed a slice at a time, yielding to the event loop after
+  // PATCH_SLICE ms, so a busy window never holds the interface thread (0.1.0-dev.7: the statistics' test for moves that
+  // Git did not pair reads the days of one chunk with a lookback).
+  async fileEvents({ since = 0, until = 0, head = "HEAD" } = {}) {
+    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--date-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
+      "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, ...windowArgs(since, until), revision(head), "--"], { maxBuffer: 4 * LARGE });
+    const tokens = stdout.toString("utf8").split("\0"), commits = [];
+    let current = null, slice = Date.now();
+    for (let i = 0; i < tokens.length; i++) {
+      if ((i & 1023) === 0 && Date.now() - slice >= PATCH_SLICE) { await later(); slice = Date.now(); if (this.disposed) throw disposedError(); }
+      const token = tokens[i].replace(/^\n+/, "");
+      if (!token) continue;
+      if (token === MARK) {
+        const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+        if (!SHA.test(sha || "")) throw unexpected("log");
+        current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, changes: [] };
+        commits.push(current); continue;
+      }
+      const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
+      const first = tokens[++i], second = two ? tokens[++i] : "";
+      if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
+      const letter = match[5] === "C" ? "A" : match[5];
+      if (!"ADR".includes(letter)) continue;
+      current.changes.push({ status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first,
+        oldBlob: letter === "A" ? "" : zero(match[3]), newBlob: letter === "D" ? "" : zero(match[4]) });
+    }
+    return commits;
+  }
+  // Whether Git ignores a repository path on this device (`git check-ignore -q`: the vault's rules, .git/info/exclude
+  // and this device's global excludes, everything that keeps a file out of this device's commits; a tracked path is
+  // never ignored). check-ignore refuses --literal-pathspecs and reads a leading ":" as pathspec magic, so the path goes
+  // in as "./<path>". A path Git cannot judge (exit 128) fails like any Git error.
+  async ignored(path) {
+    const { code } = await this.run(["check-ignore", "-q", "--", `./${repoPath(path)}`], { codes: [1] });
+    return code === 0;
   }
   // Non-Markdown files added by non-merge commits committed in the window, newest first: [{ sha, email, login, at,
   // paths }], commits without such files left out. A file that arrived by a rename is not added. `exclude` names
@@ -14421,11 +14636,10 @@ module.exports = { planBatch, analyzeBatch, groupChanges, rowId, mentionText, di
 // The pure parts load in plain Node (no `obsidian` import); the Stats class holds the plugin methods (mixed into the
 // plugin like bulletin.js's Bulletin). Note text read from Git serves the counts and the cache's term lists only: it
 // is never logged, sent or stored anywhere else. Diagnostics hold counts and timings.
-const { lineDelta, termCounts, topTerms, mergeTerms, dayKey, dayStart, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf,
+const { lineDelta, hiddenLines, visibleKey, termCounts, topTerms, mergeTerms, dayKey, dayStart, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf,
   linkWeight } = __orbitUse("orbit-collab-core/stats.js");
 const { parseTrailers } = __orbitUse("orbit-collab-core/editing.js");
 const { mentionSpans, hiddenPath, protectedPath, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { mentionText } = __orbitUse("orbit-collab-core/activity.js");
 const { inStore, LEGACY_ROOT, ROOT } = __orbitUse("orbit-collab-core/store-layout.js");
 const { isPersonalTaskPath, MEMBER_FILE } = __orbitUse("orbit-collab-core/personal-tasks.js");
 const { agentFolderOf, spellAs, rootNames } = __orbitUse("orbit-collab-core/vault-paths.js");
@@ -14439,19 +14653,20 @@ const { decisionState, validLogin } = __orbitUse("orbit-collab-core/core.js");
 const METRICS = Object.freeze(["pages", "created", "deleted", "words", "removed", "agentPages", "agentWords", "agentRemoved", "bulkPages", "bulkWords", "bulkRemoved", "commits",
   "files", "comments", "resolved", "decisionsStarted", "votes", "decisionsClosed", "decisions", "reviewRequests", "reviews", "tasksCreated", "tasksDone", "assigned", "mentions",
   "mentioned", "notices", "activeDays"]);
-const SCORE = Object.freeze({ curve: "sqrt", week: 7, dimensions: Object.freeze([
-  Object.freeze({ id: "writing", weight: 30, reference: 5000, dailyCap: 3000, terms: [["words", 1]] }),
-  Object.freeze({ id: "agent", weight: 10, reference: 30000, dailyCap: 10000, terms: [["agentWords", 1], ["bulkWords", 1]] }),
-  Object.freeze({ id: "discussion", weight: 15, reference: 10, terms: [["comments", 1], ["resolved", 0.5], ["mentions", 0.25]] }),
-  Object.freeze({ id: "decisions", weight: 15, reference: 6, terms: [["votes", 1], ["reviews", 1.5], ["decisionsStarted", 1.5], ["decisionsClosed", 0.5], ["reviewRequests", 0.5]] }),
-  Object.freeze({ id: "tasks", weight: 15, reference: 8, terms: [["tasksDone", 1], ["tasksCreated", 0.5], ["assigned", 0.25]] }),
-  Object.freeze({ id: "rhythm", weight: 15, reference: 5, terms: [["activeDays", 1]] }),
-]) });
+const deepFreeze = value => { if (value && typeof value === "object" && !Object.isFrozen(value)) { Object.freeze(value); for (const item of Object.values(value)) deepFreeze(item); } return value; };
+const SCORE = deepFreeze({ curve: "sqrt", week: 7, dimensions: [
+  { id: "writing", weight: 30, reference: 5000, dailyCap: 3000, terms: [["words", 1]] },
+  { id: "agent", weight: 10, reference: 30000, dailyCap: 10000, terms: [["agentWords", 1], ["bulkWords", 1]] },
+  { id: "discussion", weight: 15, reference: 10, terms: [["comments", 1], ["resolved", 0.5], ["mentions", 0.25]] },
+  { id: "decisions", weight: 15, reference: 6, terms: [["votes", 1], ["reviews", 1.5], ["decisionsStarted", 1.5], ["decisionsClosed", 0.5], ["reviewRequests", 0.5]] },
+  { id: "tasks", weight: 15, reference: 8, terms: [["tasksDone", 1], ["tasksCreated", 0.5], ["assigned", 0.25]] },
+  { id: "rhythm", weight: 15, reference: 5, terms: [["activeDays", 1]] },
+] });
 // The relationship graph's kinds of links between two members and their weights (link weight = Σ count × weight):
 // A writes @B (mention), A replies in a thread B started (reply), A gives a verdict on a page B sent for review or asks B
 // for a review (review), A assigns B a task (assign), A votes in a decision B started (vote), both wrote member-written
 // changes in one page on one day (coedit, at most COEDIT_MAX a day per pair).
-const LINK_WEIGHTS = Object.freeze({ mention: 1, reply: 2, review: 3, assign: 2, vote: 1, coedit: 1 });
+const LINK_WEIGHTS = deepFreeze({ mention: 1, reply: 2, review: 3, assign: 2, vote: 1, coedit: 1 });
 // What a member did (an active day has one of these); `mentioned` and `notices` are what others did to them.
 const ACTIVE = METRICS.filter(id => !["mentioned", "notices", "activeDays"].includes(id));
 // The kinds of notifications received, for `notices`.
@@ -14466,14 +14681,18 @@ const NOTICE_KINDS = Object.freeze(["mention", "assignment", "review", "vote", "
 const SMALL_EDIT_WORDS = 200;
 const CREATED = 1, DELETED = 2, PROPERTIES = 4, TYPED = 8, SMALL = 16, BULK = 32, ASSISTED = 64, BODY = TYPED | SMALL | BULK | ASSISTED, FLAGS = 8;
 const ASSISTED_BY = /^Assisted-by:[ \t]*\S/mi;
-// A hunk that starts within the first PROPERTY_LINES lines and only holds YAML property lines (`key: value`,
-// `  - item`, indented continuations, `---`) is a property change. TEXT_MAX caps the added text of one change that
-// keywords and mentions read; per series and day TERMS_DAY terms are kept, a period's cloud shows TERMS_RANGE.
-const PROPERTY_LINES = 40, TEXT_MAX = 262144, TERMS_DAY = 40, TERMS_RANGE = 60, FOLDERS_MAX = 12, COEDIT_MAX = 5;
+// A hunk is a property change when its added lines lie inside the front matter block of the new version and its
+// removed lines inside the block of the old version. Hunks that start within the first PROPERTY_LINES lines and only
+// hold YAML-looking lines (`key: value`, `  - item`, indented continuations, `---`) are the candidates; the blocks come
+// from the two versions (frontMatterEnd of their blobs, read in one batch per chunk). When a version cannot be read (too
+// large, missing), a candidate counts as a property change only when every line is `key: value` with a plain key and
+// the hunk starts at line PLAIN_LINES or before. TEXT_MAX caps the added text of one change that keywords and mentions
+// read; per series and day TERMS_DAY terms are kept, a period's cloud shows TERMS_RANGE.
+const PROPERTY_LINES = 40, PLAIN_LINES = 10, TEXT_MAX = 65536, TERMS_DAY = 40, TERMS_RANGE = 60, FOLDERS_MAX = 12, COEDIT_MAX = 5;
 const YAML = /^(?:---|\.\.\.|[\p{L}\p{N}_"'][^:]{0,80}:(?:[ \t].*)?|[ \t]+-(?:[ \t].*)?|[ \t]+\S.*)$/u;
-// Link destinations as activity.js sameText leaves them out: a wiki link keeps its alias, a Markdown link its text and
-// title, so a rewritten target (a moved page) is no change of the body.
-const LINK_TARGETS = /(!?\[\[)[^\]|\n]*(\|[^\]\n]*)?\]\]|\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(\s+"[^"\n]*")?\)/g;
+const PLAIN_KEY = /^[A-Za-z0-9_][\w.-]*:(?:[ \t].*)?$/;
+// `orbit_review_round` in a page's properties: when a review's round changed (recordFacts groups verdicts by round).
+const ROUND = /^orbit_review_round:[ \t]*["']?(\d{1,4})["']?[ \t]*$/;
 const BOARD_PAGE = MEMBER_FILE("个人看板\\.md");
 // Files that Orbit keeps by itself outside its store are no one's attachments (bulletin.js ORBIT_FILES).
 const ORBIT_FILES = new Set(["orbit-member-folder.json"]);
@@ -14490,11 +14709,37 @@ function skipPage(path, app = null) {
 function skipFile(path, app = null) {
   return typeof path !== "string" || !path || hiddenPath(path) || protectedPath(path) || archivedPath(path, app) || inStore(path) || ORBIT_FILES.has(path.split("/").at(-1));
 }
-function propertyHunk(hunk) {
+// A candidate property hunk, by its place and shape.
+function propertyShape(hunk) {
   if (!(hunk.start <= PROPERTY_LINES) || !(hunk.oldStart <= PROPERTY_LINES)) return false;
   let any = false;
   for (const line of [...hunk.removed, ...hunk.added]) { if (!line.trim()) continue; if (!YAML.test(line)) return false; any = true; }
   return any;
+}
+// The last line (1-based) of a note's leading front matter block (`---` … `---` or `...`), 0 when it has none.
+function frontMatterEnd(text) {
+  const value = String(text ?? "");
+  let from = 0, line = 0;
+  while (from <= value.length) {
+    const next = value.indexOf("\n", from), raw = value.slice(from, next < 0 ? value.length : next).replace(/\r$/, "");
+    line++;
+    if (line === 1) { if (raw.replace(/^\uFEFF/, "").trimEnd() !== "---") return 0; }
+    else if (/^(?:---|\.\.\.)[ \t]*$/.test(raw)) return line;
+    if (next < 0) return 0;
+    from = next + 1;
+  }
+  return 0;
+}
+// The rule for a candidate whose versions cannot be read: plain `key: value` lines that start early.
+const plainProperty = hunk => hunk.start <= PLAIN_LINES && hunk.oldStart <= PLAIN_LINES && [...hunk.removed, ...hunk.added].every(line => !line.trim() || PLAIN_KEY.test(line));
+// Whether a candidate lies inside the front matter of both versions; `ends` maps a blob to its block's last line (0: no
+// block) or null (unreadable).
+function insideFrontMatter(hunk, file, ends) {
+  const needNew = hunk.added.length > 0, needOld = hunk.removed.length > 0;
+  const endNew = needNew ? ends?.get(file.newBlob) : 0, endOld = needOld ? ends?.get(file.oldBlob) : 0;
+  if (!Number.isInteger(endNew) || !Number.isInteger(endOld)) return plainProperty(hunk);
+  const lies = (start, count, end) => count === 0 || (end > 0 && start >= 1 && start + count - 1 <= end);
+  return lies(hunk.start, hunk.added.length, endNew) && lies(hunk.oldStart, hunk.removed.length, endOld);
 }
 // The lines of a hunk that starts at line 1 with a front matter block, without that block.
 function bodyLines(lines, start) {
@@ -14502,14 +14747,17 @@ function bodyLines(lines, start) {
   for (let index = 1; index < lines.length && index < 400; index++) if (/^(?:---|\.\.\.)\s*$/.test(lines[index])) return lines.slice(index + 1);
   return [];
 }
-const bodyKey = lines => lines.map(line => mentionText(line).replace(LINK_TARGETS, (_, open, alias, title) => (open ? `${open}${alias || ""}]]` : `](${title || ""})`))).join("").replace(/\s+/g, "");
+// The body test reads the same visible text as the words (hidden blocks, Orbit's markers and other HTML comments, link
+// targets and white space left out; list markers and task boxes stay, so ticking a box is an edit of the page).
+const bodyKey = lines => hiddenLines(lines).map(visibleKey).join("");
 // What one file change of patchLog changed: { added, removed } words (property hunks and a new or deleted page's front
 // matter count none), whether the body changed (`body`), whether a property hunk did (`property`), and the added text
-// for keywords and mentions (at most TEXT_MAX characters).
-function fileChange(file) {
-  let added = 0, removed = 0, body = false, property = false, text = "";
+// for keywords and mentions (at most TEXT_MAX characters). `property(hunk)` tells a candidate hunk (propertyShape) that
+// is a property change; by default the rule for unreadable versions (plain keys, early lines).
+function fileChange(file, property = plainProperty) {
+  let added = 0, removed = 0, body = false, changed = false, text = "";
   for (const hunk of file?.hunks || []) {
-    if (propertyHunk(hunk)) { property = true; continue; }
+    if (propertyShape(hunk) && property(hunk)) { changed = true; continue; }
     const before = bodyLines(hunk.removed, hunk.oldStart), after = bodyLines(hunk.added, hunk.start);
     if (!before.length && !after.length) continue;
     if (bodyKey(before) !== bodyKey(after)) body = true;
@@ -14517,17 +14765,22 @@ function fileChange(file) {
     added += delta.added; removed += delta.removed;
     if (delta.text && text.length < TEXT_MAX) text += `${delta.text}\n`;
   }
-  return { added, removed, body, property, text: text.slice(0, TEXT_MAX) };
+  return { added, removed, body, property: changed, text: text.slice(0, TEXT_MAX) };
 }
 // The class of a change by its commit's trailers and its size: TYPED, ASSISTED, SMALL or BULK.
 const classOf = (typed, assisted, change) => (typed ? TYPED : assisted ? ASSISTED : change.added <= SMALL_EDIT_WORDS && change.removed <= SMALL_EDIT_WORDS ? SMALL : BULK);
 
-// Moves, restores and copies that Git did not pair. A file added with bytes that were added or deleted at any path in
-// the LOOKBACK_MS before (or that are deleted later the same day) arrived from somewhere: a move that Orbit Sync committed
-// in two halves, a page another device put back after a sync, a copy. A file deleted while its bytes are added the same
-// day left for somewhere. Neither is writing: they count no words, no creation, no deletion and no attachment.
-// `commits` are git-history.js changes(), oldest first (every addition and deletion with blob IDs); the answer is a test
-// ({ status, path }, commit) for patchLog's file changes and addedFiles' paths. Empty files and the store are no evidence.
+// Moves, restores and copies that Git did not pair, by identical bytes. A file added and deleted again at one path by
+// one person on one day came and went: neither counts, and neither is evidence for others. Otherwise a file added with
+// bytes that were deleted at any path in the LOOKBACK_MS before, or that leave another path later the same day, is a
+// move or a restore ("move": a move that Orbit Sync committed in two halves, a page another device put back after a
+// sync): it counts no words, no creation and no attachment; and a deletion whose bytes are added the same day (at another
+// path, or again at its own path later) left for somewhere and counts no deletion. A file added with bytes that another
+// file was given in the LOOKBACK_MS before, and that were not deleted, is a copy ("copy": a page made from a template, a
+// duplicated page): its creation counts, its words do not. `commits` are git-history.js fileEvents() or changes(),
+// oldest first (every addition and deletion with blob IDs, author and time); the answer is a test ({ status, path },
+// commit) → "move", "copy" or "" for patchLog's file changes and addedFiles' paths. Empty files and the store are no
+// evidence.
 const LOOKBACK_MS = 7 * 86400000;
 const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
 function copiesOf(commits, { lookback = LOOKBACK_MS } = {}) {
@@ -14536,26 +14789,38 @@ function copiesOf(commits, { lookback = LOOKBACK_MS } = {}) {
   for (const commit of commits || []) for (const change of commit.changes || []) {
     const blob = change.status === "A" ? change.newBlob : change.status === "D" ? change.oldBlob : "";
     if (!blob || EMPTY_BLOBS.has(blob) || !change.path || inStore(change.path)) continue;
-    const event = { at: commit.at || 0, status: change.status, order: order++, blob };
+    const at = commit.at || 0, event = { at, day: dayKey(at), status: change.status, order: order++, blob, path: change.path, who: commit.login || String(commit.email || "").toLowerCase(), passing: false };
     if (!events.has(blob)) events.set(blob, []);
     events.get(blob).push(event);
     own.set(`${commit.sha}\u0000${change.status}\u0000${change.path}`, event);
   }
+  for (const list of events.values()) for (const added of list) {
+    if (added.status !== "A" || added.passing) continue;
+    const gone = list.find(event => event.status === "D" && !event.passing && event.order > added.order && event.path === added.path && event.who === added.who && event.day === added.day);
+    if (gone) added.passing = gone.passing = true;
+  }
   return (change, commit) => {
     const self = (change?.status === "A" || change?.status === "D") ? own.get(`${commit?.sha}\u0000${change.status}\u0000${change.path}`) : null;
-    if (!self) return false;
-    const list = events.get(self.blob), day = dayKey(self.at);
-    if (change.status === "D") return list.some(event => event.status === "A" && dayKey(event.at) === day);
-    return list.some(event => event !== self && ((event.order < self.order && self.at - event.at <= lookback) || (event.status === "D" && event.order > self.order && dayKey(event.at) === day)));
+    if (!self) return "";
+    if (self.passing) return "move";
+    const list = events.get(self.blob).filter(event => event !== self && !event.passing);
+    if (change.status === "D") return list.some(event => event.status === "A" && event.day === self.day && (event.path !== self.path || event.order > self.order)) ? "move" : "";
+    const earlier = event => event.order < self.order && self.at - event.at <= lookback;
+    if (list.some(event => event.status === "D" && (earlier(event) || (event.order > self.order && event.day === self.day && event.path !== self.path)))) return "move";
+    return list.some(event => event.status === "A" && earlier(event)) ? "copy" : "";
   };
 }
 
 // Builds day records from patchLog's commits (in any order) and addedFiles' commits. `skip(path)` leaves a page out,
-// `skipFile(path)` an attachment; `moved(file, commit)` (copiesOf) leaves out the two halves of an unpaired move;
+// `skipFile(path)` an attachment; `moved(change, commit)` (copiesOf) tells moves and copies that Git did not pair;
 // `members` (the roster: id, label, aliases) resolves `@` mentions; `days` (a Set of day keys) keeps only those days;
-// `pace` (async) is awaited between files so a long commit never holds the caller's thread.
-function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = path => skipFile(path), moved = null, members = [], locale = "zh", days = null, pace = null } = {}) {
-  const roster = new Set(memberIds(members)), records = new Map();
+// `pace` (async) is awaited between files so a long commit never holds the caller's thread. `frontMatter(blobs)`
+// (async, optional) answers Map(blob → the last line of its front matter block, 0 for none, null when unreadable): a
+// change with candidate property hunks then waits until settle() asks it once for all of them; without it, the rule
+// for unreadable versions decides at once. A commit counts (commits, hours) when it touches at least one counted page.
+// The record also lists when a page's review round changed (`rounds`: [[path, at, round]], from `orbit_review_round`).
+function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = path => skipFile(path), moved = null, members = [], locale = "zh", days = null, pace = null, frontMatter = null } = {}) {
+  const roster = new Set(memberIds(members)), records = new Map(), rounds = new Map(), pending = [];
   const recordOf = day => { let record = records.get(day); if (!record) records.set(day, record = new Map()); return record; };
   const seriesOf = (day, id) => {
     const record = recordOf(day);
@@ -14565,43 +14830,75 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
     return series;
   };
   const dayOf = at => { if (!Number.isFinite(at) || at <= 0) return ""; const day = dayKey(at); return !days || days.has(day) ? day : ""; };
-  // One change of one page: its words by class, its flags, its keywords and mentions.
-  const change = (series, file, typed, assisted) => {
-    const measured = fileChange(file), { added, removed, body, property, text } = measured;
-    const created = file.status === "A", deleted = file.status === "D";
+  const entryOf = (series, path) => { let entry = series.pages.get(path); if (!entry) series.pages.set(path, entry = new Array(FLAGS + 1).fill(0)); return entry; };
+  // One measured change of one page: its words by class, its flags, its keywords and mentions.
+  const apply = ({ series, path, status, typed, assisted }, measured) => {
+    const { added, removed, body, property, text } = measured, created = status === "A", deleted = status === "D";
     // A rename, a rewritten link or a mode change leaves nothing to count.
     if (!added && !removed && !body && !created && !deleted && !property) return;
-    const kind = classOf(typed, assisted, measured);
-    let entry = series.pages.get(file.path);
-    if (!entry) series.pages.set(file.path, entry = new Array(FLAGS + 1).fill(0));
-    const slot = kind === TYPED ? 0 : kind === SMALL ? 2 : kind === BULK ? 4 : 6;
+    const kind = classOf(typed, assisted, measured), entry = entryOf(series, path), slot = kind === TYPED ? 0 : kind === SMALL ? 2 : kind === BULK ? 4 : 6;
     entry[slot] += added; entry[slot + 1] += removed;
     if (created) entry[FLAGS] |= CREATED | kind;
     if (deleted) entry[FLAGS] |= DELETED;
     else if (body) entry[FLAGS] |= kind;
-    if (property) series.props.add(file.path);
+    if (property) series.props.add(path);
     if (!text) return;
     termCounts(text, { locale, into: series.terms });
     const column = kind === TYPED ? 0 : kind === SMALL ? 1 : 2;
     for (const span of mentionSpans(text, members)) {
       const target = span.all ? "all" : roster.has(span.login) ? span.login : "";
       if (!target) continue;
-      const key = `${file.path}\u0000${target}`;
+      const key = `${path}\u0000${target}`;
       let counts = series.mentions.get(key);
       if (!counts) series.mentions.set(key, counts = [0, 0, 0]);
       counts[column]++;
+    }
+  };
+  // Review rounds: a page's `orbit_review_round` that a change set.
+  const noteRounds = (day, path, at, file) => {
+    for (const hunk of file.hunks || []) for (const line of hunk.added) {
+      const match = ROUND.exec(line);
+      if (!match) continue;
+      if (!rounds.has(day)) rounds.set(day, []);
+      rounds.get(day).push([path, at, Number(match[1])]);
     }
   };
   return {
     async add(commit) {
       const day = dayOf(commit?.at);
       if (!day) return;
+      const counted = (commit.files || []).filter(file => file?.path && !skip(file.path));
+      if (!counted.length) return;
       const series = seriesOf(day, commit.login || "");
       series.commits++; series.hours[new Date(commit.at).getHours()]++;
       const message = String(commit.message || ""), typed = new Set(parseTrailers(message).map(item => item.path)), assisted = ASSISTED_BY.test(message);
-      for (const file of commit.files || []) {
-        if (!file?.path || skip(file.path) || moved?.(file, commit)) continue;
-        change(series, file, typed.has(file.path) || Boolean(file.oldPath && typed.has(file.oldPath)), assisted);
+      for (const file of counted) {
+        if (pace) await pace();
+        noteRounds(day, file.path, commit.at, file);
+        const copy = moved?.(file, commit) || "";
+        if (copy === "move") continue;
+        // A copy is a creation without words.
+        if (copy === "copy") { entryOf(series, file.path)[FLAGS] |= CREATED; continue; }
+        const job = { series, path: file.path, status: file.status, typed: typed.has(file.path) || Boolean(file.oldPath && typed.has(file.oldPath)), assisted };
+        const candidates = (file.hunks || []).filter(propertyShape);
+        if (frontMatter && candidates.length) {
+          // The other hunks are measured now; the candidates wait for their versions' front matter (settle).
+          const sure = fileChange({ hunks: file.hunks.filter(hunk => !candidates.includes(hunk)) }, () => false);
+          pending.push({ ...job, sure, candidates, newBlob: file.newBlob || "", oldBlob: file.oldBlob || "" });
+        } else apply(job, fileChange(file));
+      }
+    },
+    // Resolves the waiting changes: one lookup of the front matter of every version they need, then each is applied.
+    async settle() {
+      if (!pending.length) return;
+      const wanted = new Set();
+      for (const job of pending) for (const hunk of job.candidates) { if (hunk.added.length && job.newBlob) wanted.add(job.newBlob); if (hunk.removed.length && job.oldBlob) wanted.add(job.oldBlob); }
+      let ends = new Map();
+      try { ends = wanted.size ? (await frontMatter([...wanted])) || new Map() : new Map(); } catch { ends = new Map(); }
+      for (const job of pending.splice(0)) {
+        const property = job.candidates.filter(hunk => insideFrontMatter(hunk, job, ends)), rest = fileChange({ hunks: job.candidates.filter(hunk => !property.includes(hunk)) }, () => false);
+        apply(job, { added: job.sure.added + rest.added, removed: job.sure.removed + rest.removed, body: job.sure.body || rest.body, property: property.length > 0,
+          text: `${job.sure.text}${rest.text}`.slice(0, TEXT_MAX) });
         if (pace) await pace();
       }
     },
@@ -14609,11 +14906,11 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
       for (const commit of commits || []) {
         const day = dayOf(commit?.at);
         if (!day) continue;
-        const count = (commit.paths || []).filter(path => !skipAttachment(path) && !moved?.({ status: "A", path }, commit)).length;
+        const count = (commit.paths || []).filter(path => !skipAttachment(path) && moved?.({ status: "A", path }, commit) !== "move").length;
         if (count) seriesOf(day, commit.login || "").files += count;
       }
     },
-    days() { return [...records.keys()].sort(); },
+    days() { return [...new Set([...records.keys(), ...rounds.keys()])].sort(); },
     // The record of a day in the cache's shape (key and commits are the day index's, set by the caller).
     record(day) {
       const out = { day, key: "", commits: 0, series: {} };
@@ -14623,14 +14920,16 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
         const mentions = [...series.mentions].map(([key, counts]) => { const at = key.lastIndexOf("\u0000"); return [key.slice(0, at), key.slice(at + 1), ...counts]; });
         out.series[id] = { commits: series.commits, hours: series.hours, files: series.files, pages, terms: topTerms(series.terms, TERMS_DAY), mentions };
       }
+      if (rounds.has(day)) out.rounds = rounds.get(day);
       return out;
     },
   };
 }
 // Day records of a list of commits: { [day]: record }. `index` (a Map of day → { key, commits }) fills in the keys.
-async function dayRecords(commits, { skip, skipFile: skipAttachment, moved = null, members = [], locale = "zh", files = [], index = null, days = null } = {}) {
-  const builder = dayBuilder({ skip, skipFile: skipAttachment, moved, members, locale, days });
+async function dayRecords(commits, { skip, skipFile: skipAttachment, moved = null, members = [], locale = "zh", files = [], index = null, days = null, frontMatter = null } = {}) {
+  const builder = dayBuilder({ skip, skipFile: skipAttachment, moved, members, locale, days, frontMatter });
   for (const commit of commits || []) await builder.add(commit);
+  await builder.settle();
   builder.addFiles(files);
   const out = {};
   for (const day of builder.days()) out[day] = { ...builder.record(day), ...(index?.get(day) || {}) };
@@ -14651,13 +14950,15 @@ function dayKeys(entries) {
 // One fact per event, { type, login, at, to, id }: `to` names who receives it. Read as the records are now (as
 // team-feed.js recordEvents reads them): deleted, conflicted and archived records give nothing, and an admin's event in
 // the owner's name names the admin. Unlike the feed every reply counts, one vote counts per member and decision (the
-// newest), every verdict a reviewer gave counts (each round's verdict is in the ballot's history), and a comment's `@`
-// mentions are facts of their own (`n` mentions written, `named` the members it names, `all` for @all).
+// newest), one verdict per reviewer and review round (the newest of the round), a draft decision starts (and invites
+// its voters) when it opens, and a comment's `@` mentions are facts of their own (`n` mentions written, `named` the
+// members it names, `all` for @all).
 // Options: reviewPath(values) is the page a review decision reviews ("" for other decisions); review(path) that page's
-// review ({ reviewers }, or null: then the decision's eligible members are its reviewers); ended(decision) when a vote
-// ended by its deadline without being closed (ms, 0 otherwise); members the roster; now the latest time counted;
-// topic(id) (optional) whether a document thread counts (its page may not be private or archived).
-function recordFacts({ comments = [], decisions = [], ballots = [], tasks = [] } = {}, { reviewPath = () => "", review = () => null, ended = () => 0, members = [], now = Date.now(), topic = () => true } = {}) {
+// review ({ reviewers }, or null: then the decision's eligible members are its reviewers); roundOf(path, at) the
+// review round the page was in at that time (0 when its history is not known); ended(decision) when a vote ended by its
+// deadline without being closed (ms, 0 otherwise); members the roster; now the latest time counted; topic(id)
+// (optional) whether a document thread counts (its page may not be private or archived).
+function recordFacts({ comments = [], decisions = [], ballots = [], tasks = [] } = {}, { reviewPath = () => "", review = () => null, roundOf = () => 0, ended = () => 0, members = [], now = Date.now(), topic = () => true } = {}) {
   const facts = [], roster = memberIds(members);
   const when = value => { const at = typeof value === "number" ? value : Date.parse(value || ""); return Number.isFinite(at) && at > 0 && at <= now ? at : 0; };
   const latest = (history, test) => { let found = null; for (const event of history || []) if (test(event?.patch || {}) && (!found || String(event.at) > String(found.at))) found = event; return found; };
@@ -14692,8 +14993,9 @@ function recordFacts({ comments = [], decisions = [], ballots = [], tasks = [] }
     const resolved = !reply && values.resolved ? latest(record.history, patch => patch.resolved === true) : null;
     if (resolved) push("resolved", who(resolved), when(resolved.at), [], record.id);
   }
-  // Decisions: started (to the eligible voters but the starter, once it is no draft), closed, and review requests (to
-  // the reviewers) when the member who opened the review decision asked for the review (review-state.js rules).
+  // Decisions: started when created open, or when a draft opens (the first event that sets another status), to the
+  // eligible voters but the starter; closed; and review requests (to the reviewers) when the member who opened the review
+  // decision asked for the review (review-state.js rules).
   const decisionsById = new Map((decisions || []).filter(Boolean).map(record => [record.id, record]));
   const ballotOf = (decision, login) => (ballots || []).find(ballot => ballot?.id === `${decision.id}--${login}`) || null;
   const eligible = values => (Array.isArray(values.eligible) && values.eligible.length ? values.eligible : roster);
@@ -14707,25 +15009,35 @@ function recordFacts({ comments = [], decisions = [], ballots = [], tasks = [] }
       if (!info.reviewers.includes(owner) || !Number.isFinite(voted) || voted - opened > 60000) push("review", owner, at, others(info.reviewers, owner), decision.id);
       continue;
     }
-    push("decision", starterLogin, at, values.status === "draft" ? [] : others(eligible(values), starterLogin), decision.id);
+    const opened = created?.patch?.status === "draft" ? (decision.history || []).slice(1).find(event => typeof event?.patch?.status === "string" && event.patch.status !== "draft") || null : created;
+    if (opened) { const starter = who(opened) || starterLogin; push("decision", starter, when(opened.at), others(eligible(values), starter), decision.id); }
     const close = values.status === "closed" ? latest(decision.history, patch => patch.status === "closed") : null;
     const closedAt = close ? when(close.at) : when(num(ended(decision)));
     if (closedAt) push("closed", close ? who(close) : owner, closedAt, [], decision.id);
   }
-  // Ballots: a vote (to the decision's starter); on a review decision each verdict (to the member who asked).
+  // Ballots: a vote (to the decision's starter); on a review decision a verdict (to the member who asked) per round.
+  // Rounds come from the page's history (roundOf); when it is not known for every verdict, the review's steps decide:
+  // after an approval only a reopened review takes a verdict again, and a second request for changes needs a revision,
+  // so both start a new round, while an approval right after a request for changes is a changed verdict in one round.
   for (const ballot of ballots || []) {
     const values = ballot?.values || {}, decision = decisionsById.get(values.decisionId);
     if (!clean(ballot) || !clean(decision) || values.withdrawn || !Array.isArray(values.choices) || !values.choices.length) continue;
     const page = reviewPath(decision.values || {}), owner = decision.values?.owner || who(decision.history?.[0]);
     const voter = event => who(event) || String(ballot.id || "").slice(String(decision.id).length + 2);
     if (page) {
-      const requester = reviewRequester(reviewersOf(decision, page), decision, ballotOf(decision, owner));
+      const requester = reviewRequester(reviewersOf(decision, page), decision, ballotOf(decision, owner)), verdicts = [];
       for (const event of ballot.history || []) {
-        const choice = Array.isArray(event?.patch?.choices) ? event.patch.choices[0] : "";
-        if (choice !== "approve" && choice !== "revise") continue;
-        const login = voter(event);
-        push(choice === "approve" ? "approved" : "changes", login, when(event.at), others([requester], login), decision.id);
+        const choice = Array.isArray(event?.patch?.choices) ? event.patch.choices[0] : "", at = when(event?.at);
+        if ((choice === "approve" || choice === "revise") && at) verdicts.push({ event, choice, at, round: num(roundOf(page, at)) });
       }
+      verdicts.sort((a, b) => a.at - b.at);
+      const known = verdicts.every(item => item.round > 0), kept = new Map();
+      let round = 0, previous = null;
+      for (const item of verdicts) {
+        round = known ? item.round : !previous ? 1 : previous.choice === "approve" || item.choice === "revise" ? round + 1 : round;
+        kept.set(round, item); previous = item;
+      }
+      for (const { event, choice, at } of kept.values()) { const login = voter(event); push(choice === "approve" ? "approved" : "changes", login, at, others([requester], login), decision.id); }
       continue;
     }
     const event = latest(ballot.history, patch => Array.isArray(patch.choices) || patch.withdrawn === false), login = voter(event);
@@ -14937,7 +15249,7 @@ function buildStats({ records = {}, facts = [], attachments = [], roster = [], r
   const dailyOf = id => rangeDays.map(day => dayScoreOf(metricsOf(measure(day), id), SCORE));
   const rollingOf = id => rangeDays.map(day => scoreOf(daysOf(dayRange(addDays(day, -6), day), id), SCORE).score);
   const daily = bySeries(dailyOf), rolling = bySeries(rollingOf), column = (map, index) => rosterOrAll.map(id => (map[id] || dailyOf(id))[index]);
-  const scoreBlock = { table: SCORE, total: averaged(rosterOrAll.map(id => (scores.get(id) || scoreOf(daysOf(rangeDays, id), SCORE)).score)), series: Object.fromEntries(seriesIds.map(id => [id, scores.get(id)])), own: null,
+  const scoreBlock = { table: JSON.parse(JSON.stringify(SCORE)), total: averaged(rosterOrAll.map(id => (scores.get(id) || scoreOf(daysOf(rangeDays, id), SCORE)).score)), series: Object.fromEntries(seriesIds.map(id => [id, scores.get(id)])), own: null,
     previous: previousScores,
     daily: { total: rangeDays.map((_, index) => averaged(column(daily, index))), series: daily },
     rolling: { total: rangeDays.map((_, index) => averaged(rosterOrAll.map(id => (rolling[id] || rollingOf(id))[index]))), series: rolling } };
@@ -14975,7 +15287,7 @@ function buildStats({ records = {}, facts = [], attachments = [], roster = [], r
   }
   // Project facts: what Identity says now, and the range's commits, contributors and task flow.
   const taskInfo = project?.tasks || {}, done = num(taskInfo.done), canceled = num(taskInfo.canceled), taskTotal = num(taskInfo.total);
-  const projectBlock = { build: String(project?.build || ""), pages: num(project?.pages), commits: current.total.commits, contributors: seriesIds.filter(id => totals.series[id].activeDays > 0).length,
+  const projectBlock = { build: String(project?.build || ""), pages: num(project?.pages), commits: current.total.commits, contributors: seriesIds.filter(id => id !== "" && totals.series[id].activeDays > 0).length,
     tasks: { total: taskTotal, open: num(taskInfo.open), done, canceled, byStatus: { ...(taskInfo.byStatus || {}) }, created: current.total.tasksCreated, completed: current.total.tasksDone,
       overdue: num(taskInfo.overdue), rate: taskTotal - canceled > 0 ? done / (taskTotal - canceled) : 0 },
     reviews: { waiting: num(project?.reviews?.waiting) }, decisions: { open: num(project?.decisions?.open) }, release: project?.release && typeof project.release === "object" ? { title: String(project.release.title || ""), at: project.release.at || "" } : null };
@@ -15010,49 +15322,73 @@ function statsView(result, { series = null, keywords = true } = {}) {
 // The device-local cache keeps at most CACHE_DAYS days; days are computed in chunks of at most CHUNK_DAYS, newest first;
 // the backfill goes BACK_DAYS back (53 weeks of heatmap); Git's window is widened by MARGIN_MS on each side, since Git
 // selects by committer time and days go by author time.
-const CACHE_VERSION = 1, CACHE_DAYS = 400, CHUNK_DAYS = 7, BACK_DAYS = 371, MARGIN_MS = 86400000, SAVE_MS = 10000, SLICE_MS = 30;
+const CACHE_VERSION = 1, CACHE_DAYS = 400, CHUNK_DAYS = 7, BACK_DAYS = 371, MARGIN_MS = 86400000, SAVE_MS = 10000, SLICE_MS = 20;
 const RANGES = [7, 30, 90, 365];
 const STATS_FIELDS = ["operation", "days", "refresh", "series", "keywords"];
 // A cached day record as read back: its shape, not its numbers, is checked.
 function validRecord(day, value) {
   if (!DAY_KEY.test(day) || !value || typeof value !== "object" || value.day !== day || typeof value.key !== "string" || !value.series || typeof value.series !== "object" || Array.isArray(value.series)) return false;
+  if (value.rounds !== undefined && !(Array.isArray(value.rounds) && value.rounds.every(entry => Array.isArray(entry) && entry.length === 3))) return false;
   return Object.values(value.series).every(item => item && typeof item === "object" && Array.isArray(item.hours) && item.pages && typeof item.pages === "object" && Array.isArray(item.terms)
     && Array.isArray(item.mentions) && item.mentions.every(entry => Array.isArray(entry) && entry.length === 5) && Object.values(item.pages).every(entry => Array.isArray(entry) && entry.length === FLAGS + 1));
 }
 const deviceOffset = () => -new Date().getTimezoneOffset();
+// The device's time zone by name, so a daylight saving change keeps the cache; "" where no name is known (then the
+// current offset decides).
+const deviceZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
 const unloading = () => Object.assign(new Error("Orbit Notify is unloading."), { code: "ORBIT_STATS_STOPPED" });
+const stopped = error => error?.code === "ORBIT_STATS_STOPPED" || error?.code === "ORBIT_GIT_DISPOSED";
+// The cache below the plugin's folder (also the repository path that Git is asked about).
+const CACHE_FILE = ["plugins", "orbit-notify", "stats-cache", "days-v1.json"];
+// Callers of one running computation share it and each hears its progress.
+function shared(listeners) {
+  return event => { for (const listener of listeners) { try { listener(event); } catch { /* A listener's fault stays its own. */ } } };
+}
 
 class Stats {
   // The dashboard's result for the last `days` days (7, 30, 90 or 365), with the period before (for 7, 30 and 90 days)
   // and the heatmap of every known day. Days that the cache lacks or that changed in Git are computed first, newest
   // first, in chunks of at most seven days; `refresh` computes the range's days again even when Git's keys match.
   // `onProgress({ phase, done, total, day })` follows the chunks. A second call for the same range while one runs
-  // joins it; only one chunk is computed at a time (with statsBackfill too). Throws only without an identity or Git.
+  // joins it (and gets its progress too); only one chunk is computed at a time (with statsBackfill too). Throws without
+  // an identity or Git, and "Orbit Notify is unloading." when the plugin goes meanwhile.
   statsData({ days = 30, refresh = false, onProgress } = {}) {
     if (!RANGES.includes(days)) return Promise.reject(new Error("days must be 7, 30, 90 or 365."));
-    const key = `${days}:${refresh ? 1 : 0}`, pending = (this.statsPending ||= new Map());
-    if (pending.has(key)) return pending.get(key);
-    const run = this.computeStats(days, { refresh: refresh === true, onProgress }).finally(() => { if (pending.get(key) === run) pending.delete(key); });
-    pending.set(key, run);
-    return run;
+    const key = `${days}:${refresh ? 1 : 0}`, pending = (this.statsPending ||= new Map()), found = pending.get(key);
+    if (found) { if (typeof onProgress === "function") found.listeners.add(onProgress); return found.run; }
+    const entry = { listeners: new Set(typeof onProgress === "function" ? [onProgress] : []), run: null };
+    entry.run = this.computeStats(days, { refresh: refresh === true, onProgress: shared(entry.listeners) }).finally(() => { if (pending.get(key) === entry) pending.delete(key); });
+    pending.set(key, entry);
+    return entry.run;
   }
   // Fills the cache back to 371 days (or to the repository's first commit), newest first. Safe to call again: a
-  // backfill that runs is joined, and a finished one computes only what changed. Resolves with { days, computed }.
+  // backfill that runs is joined (with its progress), and a finished one computes only what changed. Resolves with
+  // { days, computed }.
   statsBackfill({ onProgress } = {}) {
-    return (this.statsBackfillRun ||= (async () => {
-      const { git, head } = await this.statsReady();
-      await this.loadStatsCache();
-      const today = dayKey(Date.now()), first = addDays(today, -(BACK_DAYS - 1));
-      const index = await this.statsIndex(git, head, first, today);
-      const wanted = dayRange(first, today).reverse(), stale = wanted.filter(day => !this.statsFresh(day, index));
-      const computed = await this.statsDays(stale, { git, head, index, onProgress, phase: "backfill" });
+    const found = this.statsBackfillRun;
+    if (found) { if (typeof onProgress === "function") found.listeners.add(onProgress); return found.run; }
+    const entry = { listeners: new Set(typeof onProgress === "function" ? [onProgress] : []), run: null };
+    entry.run = (async () => {
+      const generation = this.statsGeneration || 0, { git, head } = await this.statsReady(), cache = await this.loadStatsCache();
+      if (generation !== (this.statsGeneration || 0) || !this.active) throw unloading();
+      const today = dayKey(Date.now()), first = addDays(today, -(BACK_DAYS - 1)), index = await this.statsIndex(git, head, first, today);
+      const wanted = dayRange(first, today).reverse(), stale = wanted.filter(day => !this.statsFresh(day, index, cache));
+      const computed = await this.statsDays(stale, { git, head, index, onProgress: shared(entry.listeners), phase: "backfill", cache, generation });
       await this.saveStatsCache();
-      return { days: wanted.filter(day => this.statsCache.days.has(day)).length, computed };
-    })().finally(() => { this.statsBackfillRun = null; }));
+      return { days: wanted.filter(day => cache.days.has(day)).length, computed };
+    })().finally(() => { if (this.statsBackfillRun === entry) this.statsBackfillRun = null; });
+    this.statsBackfillRun = entry;
+    return entry.run;
   }
-  // Drops what the statistics hold in memory and stops a computation between chunks (the plugin's unload; its Git
-  // reader goes too, which ends a running read).
-  dropStats() { this.statsGeneration = (this.statsGeneration || 0) + 1; this.statsCache = null; this.statsLoad = null; this.statsPending?.clear(); this.statsBackfillRun = null; clearTimeout(this.statsSaveTimer); this.statsSaveTimer = null; }
+  // The plugin's unload: a save that waits is written now, synchronously; a computation stops at its next step (its Git
+  // reader goes too, which ends a running read) and ends with "Orbit Notify is unloading.".
+  dropStats() {
+    this.statsGeneration = (this.statsGeneration || 0) + 1;
+    clearTimeout(this.statsSaveTimer); this.statsSaveTimer = null;
+    const cache = this.statsCache;
+    if (cache?.dirty && cache.writable) this.writeStatsCache(cache, { sync: true });
+    this.statsCache = null; this.statsLoad = null; this.statsPending?.clear(); this.statsBackfillRun = null;
+  }
   // An identity and a Git repository with commits, or the errors of bulletinData.
   async statsReady() {
     const api = this.provider(), actor = api?.getActor?.();
@@ -15062,54 +15398,61 @@ class Stats {
     return { api, actor, git, head };
   }
   async computeStats(days, { refresh = false, onProgress } = {}) {
+    const generation = this.statsGeneration || 0, gone = () => generation !== (this.statsGeneration || 0) || !this.active;
     const { api, git, head } = await this.statsReady(), span = this.logger?.span?.("notify.stats"), started = Date.now(), notes = [];
-    await this.loadStatsCache();
+    const cache = await this.loadStatsCache();
+    if (gone()) throw unloading();
     const now = Date.now(), today = dayKey(now), from = addDays(today, -(days - 1));
     // The range, then the period before it (for a year, the six days that the first week's rolling score needs).
     const first = days >= 365 ? addDays(today, -(BACK_DAYS - 1)) : addDays(from, -days), index = await this.statsIndex(git, head, first, today);
     const range = dayRange(from, today).reverse(), before = dayRange(first, addDays(from, -1)).reverse();
-    const stale = [...range.filter(day => refresh || !this.statsFresh(day, index)), ...before.filter(day => !this.statsFresh(day, index))];
+    const stale = [...range.filter(day => refresh || !this.statsFresh(day, index, cache)), ...before.filter(day => !this.statsFresh(day, index, cache))];
     let computed = 0;
-    try { computed = await this.statsDays(stale, { git, head, index, onProgress, phase: "days", force: refresh ? new Set(range) : null }); }
-    catch (error) { if (error?.code === "ORBIT_STATS_STOPPED" || error?.code === "ORBIT_GIT_DISPOSED") throw error; notes.push("Some days could not be read from Git."); this.logger?.warn?.("notify.stats-days", { error: error?.name || "Error" }); }
+    try { computed = await this.statsDays(stale, { git, head, index, onProgress, phase: "days", force: refresh ? new Set(range) : null, cache, generation }); }
+    catch (error) {
+      if (stopped(error) || gone()) throw unloading();
+      notes.push("Some days could not be read from Git."); this.logger?.warn?.("notify.stats-days", { error: error?.name || "Error" });
+    }
+    if (gone()) throw unloading();
     void this.saveStatsCache();
     // Identity's records, the roster, the marks and the project: a source that fails leaves its part empty.
     const members = (() => { try { return api?.getMembers?.() || []; } catch { return []; } })();
     const roster = members.filter(member => validLogin(member?.id)).map(member => ({ id: member.id, label: typeof member.label === "string" && member.label.trim() ? member.label.trim() : member.id, hue: personColor(member.id, members) }));
-    let facts = [];
-    try { facts = this.statsFacts(api, members, now); } catch (error) { notes.push("Comments, decisions and tasks could not be read."); this.logger?.warn?.("notify.stats-facts", { error: error?.name || "Error" }); }
     const marks = this.statsMarks(api);
+    let facts = [];
+    try { facts = this.statsFacts(api, members, now, this.statsRounds(cache, marks)); }
+    catch (error) { notes.push("Comments, decisions and tasks could not be read."); this.logger?.warn?.("notify.stats-facts", { error: error?.name || "Error" }); }
     let project = null;
-    try { project = await this.statsProject(api, marks, now); } catch (error) { notes.push("Project facts could not be read."); this.logger?.warn?.("notify.stats-project", { error: error?.name || "Error" }); }
-    const records = Object.fromEntries(this.statsCache.days);
-    const result = buildStats({ records, facts, roster, range: { days, to: today }, now, marks, project, head, tz: this.statsCache.tz, note: notes.join(" ") });
-    span?.end?.({ days, computed, stale: stale.length, cached: this.statsCache.days.size, facts: facts.length, series: result.series.length, ms: Date.now() - started });
+    try { project = await this.statsProject(api, marks, now); }
+    catch (error) { notes.push("Project facts could not be read."); this.logger?.warn?.("notify.stats-project", { error: error?.name || "Error" }); }
+    if (gone()) throw unloading();
+    const result = buildStats({ records: Object.fromEntries(cache.days), facts, roster, range: { days, to: today }, now, marks, project, head, tz: cache.tz, note: notes.join(" ") });
+    span?.end?.({ days, computed, stale: stale.length, cached: cache.days.size, facts: facts.length, series: result.series.length, ms: Date.now() - started });
     return result;
   }
   // Git's keys of the days from `first` to `last`: Map(day → { key, commits, shas }), every day present ("0:" for none).
-  // The day index of one HEAD is asked once: a later call for the same or a shorter window reuses it.
+  // The day index of one HEAD is asked once: a later call for the same or a shorter window reuses it. `history` is the
+  // first day with a commit when nothing came before the window (the earliest author time: a young repository whose
+  // first commits carry earlier author dates keeps those days), else the window's first day.
   async statsIndex(git, head, first, last) {
     const since = dayStart(first) - MARGIN_MS, until = dayStart(addDays(last, 1)) + MARGIN_MS, kept = this.statsIndexMemo;
-    const entries = kept && kept.head === head && kept.since <= since && kept.until >= until ? kept.entries.filter(entry => entry.at >= since - MARGIN_MS)
-      : await git.dayIndex({ since, until, head });
-    if (!(kept && kept.head === head && kept.since <= since && kept.until >= until)) this.statsIndexMemo = { head, since, until, entries };
+    const reuse = kept && kept.head === head && kept.since <= since && kept.until >= until;
+    const entries = reuse ? kept.entries.filter(entry => entry.at >= since - MARGIN_MS) : await git.dayIndex({ since, until, head });
+    if (!reuse) this.statsIndexMemo = { head, since, until, entries };
     const keys = dayKeys(entries), out = new Map();
     for (const day of dayRange(first, last)) out.set(day, keys.get(day) || { key: "0:", commits: 0, shas: [] });
-    // Days before the first commit that touched Markdown, when nothing came before the window: no Git read needed.
-    const oldest = entries.length ? dayKey(entries.at(-1).at) : last;
+    const oldest = entries.length ? dayKey(entries.reduce((earliest, entry) => Math.min(earliest, entry.at), Infinity)) : last;
     const before = oldest > first && !(await git.commitBefore(head, dayStart(first)).catch(() => "unknown"));
     out.history = before ? oldest : first;
     return out;
   }
-  statsFresh(day, index) { const cached = this.statsCache?.days.get(day); return Boolean(cached && cached.key === index.get(day)?.key); }
+  statsFresh(day, index, cache = this.statsCache) { const cached = cache?.days.get(day); return Boolean(cached && cached.key === index.get(day)?.key); }
   // Computes the given days (newest first) in chunks of at most CHUNK_DAYS consecutive days, one chunk at a time in
-  // the whole plugin; the files added in all of them are read once. A day that another computation finished meanwhile
-  // is skipped. Returns how many days it computed.
-  async statsDays(days, { git, head, index, onProgress, phase, force = null }) {
-    const generation = this.statsGeneration || 0, chunks = [], history = index.history || "", real = days.filter(day => day >= history);
+  // the whole plugin; the files added in all of them are read once, and the front matter of a version once per
+  // computation. A day that another computation finished meanwhile is skipped. Returns how many days it computed.
+  async statsDays(days, { git, head, index, onProgress, phase, force = null, cache, generation = this.statsGeneration || 0 }) {
+    const chunks = [], history = index.history || "", real = days.filter(day => day >= history), ends = new Map();
     const added = real.length ? await git.addedFiles({ since: dayStart(real.at(-1)) - MARGIN_MS, until: dayStart(addDays(real[0], 1)) + MARGIN_MS, head, exclude: [ROOT, LEGACY_ROOT] }) : [];
-    // Additions and deletions from LOOKBACK_MS before the oldest day on, for the moves that Git did not pair.
-    const moved = real.length ? copiesOf(await git.changes(await git.commitBefore(head, Math.max(0, dayStart(real.at(-1)) - LOOKBACK_MS - MARGIN_MS)), head)) : null;
     for (const day of days) {
       const last = chunks.at(-1);
       if (last && last.length < CHUNK_DAYS && addDays(last.at(-1), -1) === day) last.push(day); else chunks.push([day]);
@@ -15118,12 +15461,12 @@ class Stats {
     for (const chunk of chunks) {
       const count = await this.statsLocked(async () => {
         if (generation !== (this.statsGeneration || 0) || !this.active) throw unloading();
-        const wanted = chunk.filter(day => force?.has(day) || !this.statsFresh(day, index));
-        if (wanted.length) await this.statsChunk(wanted, { git, head, index, added, moved });
+        const wanted = chunk.filter(day => force?.has(day) || !this.statsFresh(day, index, cache));
+        if (wanted.length) await this.statsChunk(wanted, { git, head, index, added, ends, cache });
         return wanted.length;
       });
       done += chunk.length; computed += count;
-      if (count) this.scheduleStatsSave();
+      if (count && generation === (this.statsGeneration || 0)) this.scheduleStatsSave(cache);
       onProgress?.({ phase, done, total: days.length, day: chunk.at(-1) });
     }
     return computed;
@@ -15133,73 +15476,124 @@ class Stats {
     this.statsLock = run.catch(() => {});
     return run;
   }
-  // One chunk: the patches of exactly its days' commits (the day index's, by author time) and its days' added files
-  // into day records in the cache.
-  async statsChunk(chunk, { git, head, index, added = [], moved = null }) {
-    const history = index.history || "", members = (() => { try { return this.provider()?.getMembers?.() || []; } catch { return []; } })();
+  // One chunk, in three steps: the patches of exactly its days' commits (the day index's, by author time) into the
+  // builder, the front matter of the versions that candidate property hunks need (one cat-file batch), then its days'
+  // records into the cache. The test for moves Git did not pair reads the chunk's days with a LOOKBACK_MS before.
+  async statsChunk(chunk, { git, head, index, added = [], ends = new Map(), cache }) {
+    const history = index.history || "", inHistory = chunk.filter(day => day >= history), members = (() => { try { return this.provider()?.getMembers?.() || []; } catch { return []; } })();
     let slice = Date.now();
     const pace = async () => { if (Date.now() - slice >= SLICE_MS) { await new Promise(resolve => setTimeout(resolve, 0)); slice = Date.now(); } };
-    const builder = dayBuilder({ skip: path => skipPage(path, this.app), skipFile: path => skipFile(path, this.app), moved, members, locale: "zh", days: new Set(chunk.filter(day => day >= history)), pace });
+    const moved = inHistory.length ? copiesOf(await git.fileEvents({ since: dayStart(inHistory.at(-1)) - LOOKBACK_MS - MARGIN_MS, until: dayStart(addDays(inHistory[0], 1)) + MARGIN_MS, head })) : null;
+    const frontMatter = async blobs => {
+      const missing = blobs.filter(blob => !ends.has(blob));
+      if (missing.length) {
+        const read = await git.blobs(missing);
+        for (const blob of missing) { const found = read.get(blob); ends.set(blob, typeof found?.text === "string" ? frontMatterEnd(found.text) : null); }
+      }
+      return ends;
+    };
+    const builder = dayBuilder({ skip: path => skipPage(path, this.app), skipFile: path => skipFile(path, this.app), moved, members, locale: "zh", days: new Set(inHistory), pace, frontMatter });
     const shas = chunk.flatMap(day => index.get(day)?.shas || []);
     if (shas.length) await git.patchLog({ commits: shas, head }, commit => builder.add(commit));
+    await builder.settle();
     builder.addFiles(added);
-    for (const day of chunk) this.statsCache.days.set(day, { ...builder.record(day), key: index.get(day)?.key || "0:", commits: index.get(day)?.commits || 0 });
+    for (const day of chunk) cache.days.set(day, { ...builder.record(day), key: index.get(day)?.key || "0:", commits: index.get(day)?.commits || 0 });
   }
   // ---- The cache ----
   statsCacheFile() {
     try {
       const fs = require("node:fs"), paths = require("node:path"), base = this.app.vault.adapter?.getBasePath?.();
       if (typeof base !== "string" || !base || !fs.existsSync(base)) return "";
-      const home = paths.join(base, ...String(this.app.vault.configDir || ".obsidian").split("/"), "plugins", "orbit-notify");
-      return fs.existsSync(home) ? paths.join(home, "stats-cache", "days-v1.json") : "";
+      const home = paths.join(base, ...String(this.app.vault.configDir || ".obsidian").split("/"), ...CACHE_FILE.slice(0, 2));
+      return fs.existsSync(home) ? paths.join(home, ...CACHE_FILE.slice(2)) : "";
     } catch { return ""; }
   }
-  // Reads the cache once per session (callers at the same time share the read): { version: 1, tz, days }. Another
-  // version or time zone (the device moved) starts empty; an unreadable file counts as empty and is written again.
+  // Whether Git ignores the cache file (asked once per session). A cache that Git would pick up, or a question that
+  // fails, stays in memory only, with one diagnostics warning.
+  statsCacheIgnored() {
+    return (this.statsIgnored ||= (async () => {
+      let ignored = false;
+      try { ignored = await (await this.gitReader()).ignored([String(this.app.vault.configDir || ".obsidian"), ...CACHE_FILE].join("/")); } catch { ignored = false; }
+      if (!ignored && this.active) this.logger?.warn?.("notify.stats-cache-not-ignored", {});
+      return ignored;
+    })());
+  }
+  // Reads the cache once per session (callers at the same time share the read): { version: 1, tz, zone, days }.
+  // Another version or time zone (by name; by offset where no name is known) starts empty; an unreadable file counts as
+  // empty and is written again.
   loadStatsCache() {
-    const tz = deviceOffset();
-    if (this.statsCache?.tz === tz && this.statsLoad) return this.statsLoad;
-    const cache = this.statsCache = { tz, days: new Map(), dirty: false };
+    const zone = deviceZone(), tz = deviceOffset(), key = zone ? `zone:${zone}` : `tz:${tz}`;
+    if (this.statsCache?.key === key && this.statsLoad) return this.statsLoad;
+    const cache = this.statsCache = { key, zone, tz, days: new Map(), dirty: false, writable: false };
     return (this.statsLoad = (async () => {
       const file = this.statsCacheFile();
-      if (!file) return cache;
+      if (!file || !(cache.writable = await this.statsCacheIgnored())) return cache;
       try {
         const value = JSON.parse(await require("node:fs").promises.readFile(file, "utf8"));
-        if (value?.version === CACHE_VERSION && value.tz === tz && value.days && typeof value.days === "object") {
+        if (value?.version === CACHE_VERSION && (zone ? value.zone === zone : value.tz === tz) && value.days && typeof value.days === "object") {
           for (const [day, record] of Object.entries(value.days)) if (validRecord(day, record) && !cache.days.has(day)) cache.days.set(day, record);
         } else cache.dirty = true;
       } catch (error) { if (error?.code !== "ENOENT") { cache.dirty = true; this.logger?.warn?.("notify.stats-cache-ignored", { error: error?.code || error?.name || "Error" }); } }
       return cache;
     })());
   }
-  scheduleStatsSave() {
-    if (this.statsSaveTimer || !this.statsCache) return;
-    this.statsCache.dirty = true;
+  scheduleStatsSave(cache = this.statsCache) {
+    if (!cache) return;
+    cache.dirty = true;
+    if (this.statsSaveTimer) return;
     this.statsSaveTimer = setTimeout(() => { this.statsSaveTimer = null; void this.saveStatsCache(); }, SAVE_MS);
   }
-  // Writes the whole cache through a temporary file and one rename, so a reader never sees half a file; keeps the
-  // newest CACHE_DAYS days. A failure is reported once and the next computation writes again.
-  async saveStatsCache() {
-    const cache = this.statsCache, file = this.statsCacheFile();
+  // Saves run one at a time.
+  saveStatsCache() {
     clearTimeout(this.statsSaveTimer); this.statsSaveTimer = null;
-    if (!cache || !file || !cache.dirty) return;
-    const days = [...cache.days.keys()].sort(), oldest = addDays(dayKey(Date.now()), -(CACHE_DAYS - 1));
-    for (const day of days) if (day < oldest) cache.days.delete(day);
+    const cache = this.statsCache;
+    return (this.statsSaving = (this.statsSaving || Promise.resolve()).catch(() => {}).then(() => this.writeStatsCache(cache)));
+  }
+  // Writes the whole cache through a temporary file of its own and one rename, so a reader never sees half a file and
+  // an older write never replaces a newer one; keeps the newest CACHE_DAYS days. `sync` (the unload) writes at once. A
+  // failure is reported once and the next computation writes again.
+  async writeStatsCache(cache, { sync = false } = {}) {
+    const file = cache?.writable && cache.dirty ? this.statsCacheFile() : "";
+    if (!file) return;
+    const oldest = addDays(dayKey(Date.now()), -(CACHE_DAYS - 1));
+    for (const day of [...cache.days.keys()]) if (day < oldest) cache.days.delete(day);
+    cache.dirty = false;
+    const order = (this.statsWrites = (this.statsWrites || 0) + 1), temporary = `${file}.${Date.now().toString(36)}-${order}.tmp`;
     try {
       const fs = require("node:fs"), paths = require("node:path");
-      const text = JSON.stringify({ version: CACHE_VERSION, tz: cache.tz, days: Object.fromEntries([...cache.days].sort((a, b) => (a[0] < b[0] ? -1 : 1))) });
-      await fs.promises.mkdir(paths.dirname(file), { recursive: true });
-      await fs.promises.writeFile(`${file}.tmp`, text, "utf8");
-      await fs.promises.rename(`${file}.tmp`, file);
-      cache.dirty = false; this.statsCacheFailure = "";
+      const text = JSON.stringify({ version: CACHE_VERSION, tz: cache.tz, zone: cache.zone, days: Object.fromEntries([...cache.days].sort((a, b) => (a[0] < b[0] ? -1 : 1))) });
+      if (sync) { fs.mkdirSync(paths.dirname(file), { recursive: true }); fs.writeFileSync(temporary, text, "utf8"); }
+      else { await fs.promises.mkdir(paths.dirname(file), { recursive: true }); await fs.promises.writeFile(temporary, text, "utf8"); }
+      if (order < (this.statsWritten || 0)) { try { fs.rmSync(temporary, { force: true }); } catch { /* Left for the next write. */ } return; }
+      if (sync) fs.renameSync(temporary, file); else await fs.promises.rename(temporary, file);
+      this.statsWritten = order; this.statsCacheFailure = "";
     } catch (error) {
+      cache.dirty = true;
       const code = error?.code || error?.name || "Error";
       if (code !== this.statsCacheFailure) { this.statsCacheFailure = code; this.logger?.warn?.("notify.stats-cache-write-failed", { error: code }); }
     }
   }
+  // When each page's review round changed, from the known days, as roundOf(path, at) for recordFacts: the round of the
+  // page at that time (1 before its first change), or 0 before the first known day.
+  statsRounds(cache, marks) {
+    const changes = new Map(), known = [...cache.days.keys()].sort()[0];
+    for (const record of cache.days.values()) for (const [path, at, round] of record.rounds || []) {
+      const place = marks.place(path);
+      if (!changes.has(place)) changes.set(place, []);
+      changes.get(place).push([at, round]);
+    }
+    for (const list of changes.values()) list.sort((a, b) => a[0] - b[0]);
+    const from = known ? dayStart(known) : Infinity;
+    return (path, at) => {
+      if (!(at >= from)) return 0;
+      let round = 1;
+      for (const [time, value] of changes.get(marks.place(path)) || []) { if (time > at) break; round = value; }
+      return round;
+    };
+  }
   // ---- Identity's side ----
   // Facts from Identity's records, read as bulletinRecords reads them.
-  statsFacts(api, members, now = Date.now()) {
+  statsFacts(api, members, now = Date.now(), roundOf = () => 0) {
     if (typeof api?.list !== "function") throw new Error("Identity's records are unavailable.");
     const list = kind => api.list(kind) || [];
     const comments = list("comment"), decisions = list("decision"), ballots = list("ballot"), tasks = list("task");
@@ -15226,7 +15620,7 @@ class Stats {
       try { const state = decisionState(decision, byDecision.get(decision.id) || [], { team, now }); return state?.phase === "ended" ? Date.parse(state.deadline || "") || 0 : 0; }
       catch { return 0; }
     };
-    return recordFacts({ comments, decisions, ballots, tasks }, { reviewPath: reviewPagePath, review, ended, members, now, topic });
+    return recordFacts({ comments, decisions, ballots, tasks }, { reviewPath: reviewPagePath, review, roundOf, ended, members, now, topic });
   }
   // agentPage(path): its properties say `origin: agent` now (a page that moved is looked up where it lives), or it is in
   // an agent folder; kept(path): Orbit keeps it by itself now (`orbit_kind` personal-tasks or personal-board);
@@ -15292,7 +15686,8 @@ class Stats {
   }
 }
 
-module.exports = { METRICS, SCORE, LINK_WEIGHTS, NOTICE_KINDS, SMALL_EDIT_WORDS, CREATED, DELETED, PROPERTIES, TYPED, SMALL, BULK, ASSISTED, LOOKBACK_MS, skipPage, skipFile, propertyHunk, fileChange,
+module.exports = { METRICS, SCORE, LINK_WEIGHTS, NOTICE_KINDS, SMALL_EDIT_WORDS, CREATED, DELETED, PROPERTIES, TYPED, SMALL, BULK, ASSISTED, LOOKBACK_MS, skipPage, skipFile, propertyShape,
+  frontMatterEnd, fileChange,
   copiesOf, dayBuilder, dayRecords, dayKeys, recordFacts,
   buildStats, statsView, Stats };
 
@@ -15343,6 +15738,35 @@ function visibleText(line) {
   return value.replace(HIDDEN, " ").replace(EMBEDS, " ").replace(WIKILINKS, (_, target, alias) => (alias !== undefined ? alias : leaf(target)))
     .replace(LINKS, "$1").replace(TAGS, " ").replace(ANCHOR, "$1");
 }
+// Hidden blocks across lines: the lines between an opener (`%%` or `<!--`) that its own line does not close and its
+// closer are hidden text, and so are the hidden parts of the opener's and the closer's lines. The pre-pass blanks them
+// in one list of consecutive lines (a hunk's removed or added lines). A patch shows changed lines only, so a line typed
+// later inside a block that was already there still counts: its opener is not in the patch.
+function hiddenLines(lines) {
+  const out = [];
+  let open = "";
+  for (const raw of lines || []) {
+    let rest = String(raw ?? ""), kept = "";
+    while (rest) {
+      if (open) {
+        const closer = open === "%%" ? "%%" : "-->", close = rest.indexOf(closer);
+        if (close < 0) break;
+        rest = rest.slice(close + closer.length); open = "";
+        continue;
+      }
+      const percent = rest.indexOf("%%"), angle = rest.indexOf("<!--");
+      if (percent < 0 && angle < 0) { kept += rest; break; }
+      const first = percent >= 0 && (angle < 0 || percent < angle), at = first ? percent : angle;
+      kept += `${rest.slice(0, at)} `; rest = rest.slice(at + (first ? 2 : 4)); open = first ? "%%" : "<!--";
+    }
+    out.push(kept);
+  }
+  return out;
+}
+// A line's visible text as a key for "did it change": wiki links without an alias stand as one placeholder (Obsidian
+// rewrites their targets when a page is renamed), white space is left out.
+const PLAIN_LINKS = /\[\[[^\]|\n]*\]\]/g;
+const visibleKey = line => visibleText(String(line ?? "").replace(PLAIN_LINKS, "\u0001")).replace(/\s+/g, "");
 
 // ---- Line deltas ----------------------------------------------------------------------------------------------------
 // One hunk of a `-U0` patch (or two versions of a note's lines): removed[i] pairs with added[i] in order; for a pair the
@@ -15351,9 +15775,11 @@ function visibleText(line) {
 // middles count, so an edited line counts the words that changed, not the whole line, and an autosave inside a word
 // ("the space betw", then "the space between words") removes the part and adds the whole word, so the word counts once
 // in all. CJK characters are runs of their own, so a cut between two of them stays. Unpaired lines count whole. Lines
-// are compared as visible text without their list marker, so renumbering a list or ticking a task box changes no
-// words. `text` is the added middles (whole words, with a "@" right before one), joined by "\n": the input of keywords
-// and of `@` handle detection.
+// are compared as visible text without their list marker (hidden blocks across lines blanked first: hiddenLines), so
+// renumbering a list or ticking a task box changes no words, and a pair whose lines differ only in the targets of wiki
+// links without an alias (a renamed page's links) counts nothing. `text` is the added middles (whole words, with a "@"
+// right before one, or from an `@{` that the prefix leaves open), joined by "\n": the input of keywords and of `@`
+// handle detection.
 const isHigh = code => code >= 0xd800 && code <= 0xdbff;
 const wordsOf = line => visibleText(line).replace(LIST, "");
 // The run of `line` that `index` falls inside (start < index < end), or null.
@@ -15382,13 +15808,19 @@ function middles(before, after) {
   return { start, old: before.slice(start, before.length - end), now: after.slice(start, after.length - end) };
 }
 function lineDelta(removed = [], added = []) {
-  const before = Array.from(removed || [], wordsOf), after = Array.from(added || [], wordsOf), pairs = Math.min(before.length, after.length), text = [];
+  const shown = { before: hiddenLines(removed), after: hiddenLines(added) };
+  const before = shown.before.map(wordsOf), after = shown.after.map(wordsOf), pairs = Math.min(before.length, after.length), text = [];
   let plus = 0, minus = 0;
   for (let i = 0; i < pairs; i++) {
+    if (visibleKey(shown.before[i]) === visibleKey(shown.after[i])) continue;
     const { start, old, now } = middles(before[i], after[i]);
     minus += countWords(old);
     plus += countWords(now);
-    if (now.trim()) text.push(start > 0 && after[i][start - 1] === "@" ? `@${now}` : now);
+    if (!now.trim()) continue;
+    // A `@{Some Name}` typed across two saves: the text starts at its "@".
+    const head = after[i].slice(0, start), brace = head.lastIndexOf("@{");
+    const from = brace >= 0 && !head.slice(brace).includes("}") ? brace : start > 0 && after[i][start - 1] === "@" ? start - 1 : start;
+    text.push(after[i].slice(from, start + now.length));
   }
   for (let i = pairs; i < before.length; i++) minus += countWords(before[i]);
   for (let i = pairs; i < after.length; i++) { plus += countWords(after[i]); if (after[i].trim()) text.push(after[i]); }
@@ -15535,7 +15967,8 @@ function dayScoreOf(metrics, table) {
 }
 
 // ---- Heat levels ------------------------------------------------------------------------------------------------------
-// Thresholds at the quantiles of the values above zero (quartiles for four steps); level 0 is nothing, 1 … steps rise.
+// Thresholds at the quantiles of the values above zero (quartiles for four steps); level 0 is nothing, 1 … steps rise:
+// a value at or above a threshold reaches the next level, so equal values share the top one.
 function levelsOf(values, steps = 4) {
   const sorted = Array.from(values || [], Number).filter(value => Number.isFinite(value) && value > 0).sort((a, b) => a - b), count = Math.max(1, Math.trunc(steps));
   if (!sorted.length) return [];
@@ -15545,7 +15978,7 @@ function levelsOf(values, steps = 4) {
 function levelOf(value, thresholds) {
   if (!(Number(value) > 0)) return 0;
   let level = 1;
-  for (const threshold of thresholds || []) if (value > threshold) level++;
+  for (const threshold of thresholds || []) if (value >= threshold) level++;
   return Math.min(level, (thresholds || []).length + 1);
 }
 
@@ -15558,7 +15991,7 @@ function linkWeight(kinds, weights = {}) {
   return weight;
 }
 
-module.exports = { countWords, visibleText, lineDelta, keywords, termCounts, topTerms, mergeTerms, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
+module.exports = { countWords, visibleText, visibleKey, hiddenLines, lineDelta, keywords, termCounts, topTerms, mergeTerms, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
   emptyMetrics, addMetrics, scoreOf, dayScoreOf, levelsOf, levelOf, linkWeight };
 
 },
@@ -15581,6 +16014,13 @@ module.exports = { countWords, visibleText, lineDelta, keywords, termCounts, top
 // closes the tab after it was the active tab for at least five seconds (a reload or an unload of the plugin, which closes
 // the tab too, writes nothing); one account's devices agree. The filters, the grouping
 // and the folded groups are this device's (`orbit-notify-device`, field `bulletin`).
+//
+// From round Feature 13 (0.1.0-dev.7) a view switch at the toolbar's start (动态 | 统计) turns the tab into the statistics
+// dashboard (stats-view.js, with Collab's model in stats-team.js and the numbers of stats-data.js) and back. The feed
+// keeps every control and behaviour; the dashboard's toolbar holds its range, the member scope, 编辑布局 and 刷新 (in
+// the edit mode 添加组件, 恢复默认 and 完成), and row 2 the focused day. Only time spent in the feed counts towards a
+// visit. The mode and the dashboard's choices (range, scope, layout, hidden tiles, each tile's metric and table) are this
+// device's too (fields `view` and `stats` of `bulletin`).
 const { ItemView, Notice, setIcon } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { displayName, plainText, plainTitle, reviewPagePath, documentLifecycle } = __orbitUse("orbit-collab-core/notifications.js");
@@ -15594,6 +16034,8 @@ const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const { PAGE, sentinel } = __orbitUse("orbit-collab-core/windowed-list.js");
 const { DAY, memberList } = __orbitUse("orbit-notify/src/common.js");
 const feed = __orbitUse("orbit-notify/src/team-feed.js");
+const { createStatsBoard, boardState, dateText, RANGES: STATS_RANGES } = __orbitUse("orbit-notify/src/stats-view.js");
+const { teamModel } = __orbitUse("orbit-notify/src/stats-team.js");
 
 const BULLETIN = "orbit-notify-bulletin";
 // Ranges: since the last visit (the visit's HEAD, else the last 7 days), today, the last 7 or 30 days.
@@ -15625,6 +16067,8 @@ class BulletinView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf); this.plugin = plugin; this.range = "visit"; this.query = ""; this.generation = 0; this.drawing = 0;
     this.activeSince = 0; this.activeMs = 0; this.shownHead = ""; this.data = null;
+    // The view's mode ("feed" or "stats", from the device's state on open) and the dashboard, made on its first showing.
+    this.mode = "feed"; this.board = null; this.feedRead = false;
     // Body checks of this read (by the two versions they compared) and the aggregate rows unfolded to their files.
     this.checks = new Map(); this.expanded = new Set();
   }
@@ -15638,17 +16082,20 @@ class BulletinView extends ItemView {
     // How long the tab was the active one: only a visit that was looked at counts (a background tab never writes). Coming
     // to the front also brings the relative times up to date (no timer runs).
     this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => { this.track(leaf); if (leaf === this.leaf) this.times(); }));
+    this.mode = this.state().view;
     this.track(this.app.workspace.activeLeaf);
     this.build();
-    await this.read();
+    if (this.mode === "stats") this.showStats(); else await this.read();
   }
+  // Only time in the feed counts towards a visit: the clock runs while this tab is active and shows the feed.
   track(leaf) {
     const now = Date.now();
     if (this.activeSince) { this.activeMs += now - this.activeSince; this.activeSince = 0; }
-    if (leaf === this.leaf) this.activeSince = now;
+    if (leaf === this.leaf && this.mode === "feed") this.activeSince = now;
   }
   async onClose() {
     this.track(null); this.generation++; this.drawing++; this.end?.disconnect(); this.resizer?.disconnect();
+    this.board?.destroy(); this.board = null;
     // Only the member's own close of a tab they looked at is a visit: on 自上次查看, after it was the active tab for
     // VISIT_MS. A reload or an unload of the plugin closes the view as well, before the plugin's onunload: the plugin's
     // `unloading` says so (plugin.js unload), and then nothing is marked as seen.
@@ -15661,14 +16108,20 @@ class BulletinView extends ItemView {
   state() { return this.plugin.bulletinState(); }
   setState(patch) { this.plugin.saveBulletin(patch); this.render(); }
 
-  // The toolbar: the title and the range on the left; search, members, types, grouping, fold all, refresh and the primary
-  // action on the right. Row 2 holds the active filters. Controls fold into More when the tab is narrow, the least
-  // important first; the primary action never folds.
+  // The toolbar: the title, the view switch and the range on the left; in the feed search, members, types, grouping, fold
+  // all, refresh and the primary action on the right, and row 2 holds the active filters; in the dashboard the scope,
+  // 编辑布局 and 刷新 (while the layout is edited 添加组件, 恢复默认 and the primary 完成), and row 2 the focused day.
+  // Both sets are made once; the mode shows one of them (controls()). Controls fold into More when the tab is narrow, the
+  // least important first; the primary action never folds.
   build() {
     const root = this.contentEl;
     root.replaceChildren();
+    root.classList.toggle("is-stats", this.mode === "stats");
     const head = kit.el(root, "div", "orbit-notify-bulletin-head"), bar = this.bar = kit.toolbar(head);
     kit.el(bar.start, "span", "orbit-ui-toolbar-title", t("Team activity"));
+    this.viewSwitch = kit.segmented(bar.start, { options: [{ id: "feed", label: t("Activity"), icon: "list" }, { id: "stats", label: t("Statistics"), icon: "chart-column" }],
+      value: this.mode, label: t("View"), onChange: mode => this.setMode(mode) });
+    this.viewSwitch.el.dataset.action = "view";
     this.rangeButton = kit.button(bar.start, { label: t(RANGES[0][1]), variant: "quiet", onClick: () => this.rangeMenu() });
     this.rangeButton.dataset.action = "range"; this.rangeButton.dataset.fold = "2"; this.rangeButton.setAttribute("aria-haspopup", "dialog");
     const chevron = kit.el(this.rangeButton, "span", "orbit-notify-bulletin-chevron"); chevron.setAttribute("aria-hidden", "true");
@@ -15688,9 +16141,108 @@ class BulletinView extends ItemView {
     this.refreshButton = control("refresh-cw", "Refresh", "refresh", "1", () => { void this.read(); }, false);
     this.seen = kit.button(bar.end, { label: t("Mark all as seen"), variant: "primary", onClick: () => this.act(async () => { await this.plugin.markVisit(this.shownHead); this.range = "visit"; await this.read(); }, this.seen) });
     this.seen.dataset.action = "seen";
+    this.feedControls = { start: [this.rangeButton], end: [this.search.el, this.memberButton, this.typeButton, this.groupButton, this.foldButton, this.refreshButton, this.seen] };
+    // The dashboard's controls.
+    const stats = this.state().stats;
+    this.statsRange = kit.segmented(bar.start, { options: STATS_RANGES.map(days => ({ id: String(days), label: days === 365 ? t("1 year") : t("{count} days", { count: days }) })),
+      value: String(stats.range), label: t("Range"), onChange: id => this.board?.setRange(Number(id)) });
+    Object.assign(this.statsRange.el.dataset, { action: "stats-range", fold: "2" });
+    const quiet = (label, icon, action, fold, onClick, variant = "quiet") => {
+      const node = kit.button(bar.end, { label: t(label), icon, variant, onClick });
+      node.dataset.action = action; if (fold) node.dataset.fold = fold;
+      return node;
+    };
+    this.scopeButton = quiet("All members", undefined, "scope", "3", () => this.board?.openScopes(this.scopeButton));
+    this.scopeButton.setAttribute("aria-haspopup", "dialog");
+    this.layoutButton = quiet("Edit layout", "layout-grid", "layout", "1", () => this.board?.setEditing(true));
+    this.statsRefresh = kit.iconButton(bar.end, { icon: "refresh-cw", label: t("Refresh"), onClick: () => { void this.board?.read(); } });
+    Object.assign(this.statsRefresh.dataset, { action: "refresh", fold: "1" });
+    this.addButton = quiet("Add widget", "plus", "add-widget", "", () => this.board?.openGallery(this.addButton));
+    this.addButton.setAttribute("aria-haspopup", "dialog");
+    this.resetButton = quiet("Restore default", "rotate-ccw", "reset-layout", "1", () => this.board?.reset());
+    this.doneButton = quiet("Done editing", undefined, "done", "", () => this.board?.setEditing(false), "primary");
+    this.statsControls = { start: [this.statsRange.el], end: [this.scopeButton, this.layoutButton, this.statsRefresh], editing: [this.addButton, this.resetButton, this.doneButton] };
     this.sub = kit.toolbar(head, { sub: true });
     this.body = kit.el(root, "div", "orbit-notify-bulletin-body");
+    this.statsHost = kit.el(root, "div", "orbit-notify-bulletin-stats");
+    this.controls();
     this.labels();
+  }
+  // Shows the toolbar controls of the mode (and of the dashboard's edit mode); the others leave the row.
+  controls() {
+    const stats = this.mode === "stats", editing = stats && Boolean(this.board?.editing), feedSet = this.feedControls, statsSet = this.statsControls;
+    const start = stats ? statsSet.start : feedSet.start, end = stats ? (editing ? statsSet.editing : statsSet.end) : feedSet.end, wanted = new Set([...start, ...end]);
+    for (const node of [...feedSet.start, ...feedSet.end, ...statsSet.start, ...statsSet.end, ...statsSet.editing]) if (!wanted.has(node)) node.remove();
+    // Re-placed only when they are not in order yet (a move would drop the focus of a control).
+    for (const [row, list] of [[this.bar.start, start], [this.bar.end, end]]) {
+      const shown = [...row.children].filter(node => list.includes(node));
+      if (shown.length !== list.length || shown.some((node, index) => node !== list[index])) for (const node of list) row.appendChild(node);
+    }
+    this.statsEditing = editing;
+    this.bar.fit();
+  }
+  // Switches between the feed and the dashboard; the device keeps the choice. The visit clock runs only in the feed.
+  setMode(mode) {
+    if ((mode !== "feed" && mode !== "stats") || mode === this.mode) return;
+    this.mode = mode;
+    this.plugin.saveBulletin({ view: mode });
+    this.track(this.app.workspace.activeLeaf);
+    this.contentEl.classList.toggle("is-stats", mode === "stats");
+    this.viewSwitch.set(mode);
+    if (mode === "stats") this.showStats(); else this.showFeed();
+  }
+  showFeed() {
+    if (this.board?.editing) this.board.setEditing(false);
+    this.statsHost.hidden = true; this.body.hidden = false;
+    this.controls(); this.chips(); this.labels();
+    if (!this.feedRead) void this.read(); else this.times();
+  }
+  // The dashboard, made on its first showing; every showing reads again (a warm read takes milliseconds).
+  showStats() {
+    this.body.hidden = true; this.statsHost.hidden = false;
+    this.board ||= createStatsBoard({
+      host: this.statsHost, model: teamModel({ provider: () => this.plugin.provider() }), state: this.state().stats, logger: this.plugin.logger,
+      load: options => this.plugin.statsData(options),
+      backfill: options => this.plugin.statsBackfill(options).then(result => Number(result?.computed) > 0),
+      saveState: stats => this.plugin.saveBulletin({ stats }),
+      onState: () => this.statsLabels(),
+      openFolder: path => this.revealFolder(path),
+    });
+    this.controls(); this.statsLabels();
+    void this.board.read();
+  }
+  // The dashboard's toolbar as the board stands: the scope's chip and name (the scope control hides when the model has no
+  // scopes), the range, the edit mode's controls, the refresh's spinner and the focused day in row 2.
+  statsLabels() {
+    const board = this.board;
+    if (this.mode !== "stats" || !board || !this.scopeButton) return;
+    const entry = board.scopeEntry(), label = this.scopeButton.querySelector(".orbit-ui-btn-label");
+    if (label) label.textContent = entry?.label || t("All members");
+    this.scopeButton.querySelector(":scope > .orbit-notify-bulletin-face")?.remove();
+    const face = this.contentEl.ownerDocument.createElement("span");
+    face.className = "orbit-notify-bulletin-face"; face.setAttribute("aria-hidden", "true");
+    try { if (entry?.icon) { entry.icon(face); face.firstElementChild?.removeAttribute("title"); face.firstElementChild?.removeAttribute("aria-label"); } else setIcon(face, "users"); } catch { /* No chip. */ }
+    if (face.firstElementChild) this.scopeButton.insertBefore(face, this.scopeButton.firstChild);
+    this.scopeButton.hidden = Boolean(board.stats) && !board.scopes().length;
+    this.statsRange.set(String(board.range));
+    this.statsRefresh.classList.toggle("is-loading", board.busy);
+    if (board.busy) this.statsRefresh.setAttribute("aria-busy", "true"); else this.statsRefresh.removeAttribute("aria-busy");
+    if (Boolean(board.editing) !== Boolean(this.statsEditing)) this.controls();
+    const { start } = this.sub;
+    start.replaceChildren();
+    if (board.day) {
+      const chip = kit.valueChip(start, { icon: "calendar", value: dateText(board.day, "day"), title: t("Focused day"), onRemove: () => this.board?.setDay(null) });
+      chip.dataset.action = "day"; chip.dataset.day = board.day;
+    }
+    this.bar.fit();
+  }
+  // A folder of the dashboard in the file explorer, as Orbit Projects shows one.
+  revealFolder(path) {
+    const folder = this.app.vault.getAbstractFileByPath(path), explorer = this.app.workspace.getLeavesOfType("file-explorer")[0];
+    if (!folder || typeof explorer?.view?.revealInFolder !== "function") return false;
+    explorer.view.revealInFolder(folder);
+    void this.app.workspace.revealLeaf?.(explorer);
+    return true;
   }
   // The range button names the range; the filter buttons count what they hold; the fold button says what it does next.
   labels() {
@@ -15720,6 +16272,7 @@ class BulletinView extends ItemView {
   // calls the view's Component load, which must stay Obsidian's, or the events registered in onOpen are never released.
   async read() {
     const generation = ++this.generation;
+    this.feedRead = true;
     this.drawing++; this.end?.disconnect(); this.end = null; this.data = null; this.checks.clear(); this.expanded.clear();
     this.labels();
     this.body.replaceChildren();
@@ -16112,9 +16665,9 @@ class BulletinView extends ItemView {
       for (const [id, label, icon] of GROUPINGS) kit.popRow(section, { label: t(label), icon, checked: this.state().grouping === id, onClick: () => { close(); this.setState({ grouping: id }); } }).dataset.value = id;
     }, { placement: "bottom-end", width: 220 });
   }
-  // Row 2: one chip per active filter, then Clear; the kit hides the row while it is empty.
+  // Row 2: one chip per active filter, then Clear; the kit hides the row while it is empty. The dashboard has its own.
   chips() {
-    if (!this.sub) return;
+    if (!this.sub || this.mode !== "feed") return;
     const { start } = this.sub, state = this.state(), roster = this.data?.roster || [];
     start.replaceChildren();
     const few = (names, more) => (names.length > 2 ? `${names.slice(0, 2).join("、")} +${names.length - 2}` : names.join("、")) || more;
@@ -16311,7 +16864,7 @@ class Bulletin {
     const workspace = this.app.workspace;
     let leaf = workspace.getLeavesOfType(BULLETIN).find(item => item.getRoot?.() === workspace.rootSplit);
     const open = leaf?.view instanceof BulletinView ? leaf.view : null;
-    if (open && focus) void open.read();
+    if (open && focus) void (open.mode === "stats" ? open.board?.read() : open.read());
     if (!leaf) {
       const previous = workspace.getMostRecentLeaf?.(workspace.rootSplit) || null;
       leaf = workspace.getLeaf("tab");
@@ -16351,13 +16904,16 @@ class Bulletin {
 }
 
 // The board's device state, as read from local storage or a patch: grouping (day, member or folder), chosen members (none:
-// all), hidden types (moves by default), own activity, and folded groups (key → false; the newest FOLDS_MAX kept).
+// all), hidden types (moves by default), own activity, folded groups (key → false; the newest FOLDS_MAX kept), the view
+// (feed or stats, 0.1.0-dev.7) and the dashboard's choices (stats-view.js boardState: range, scope, layout, hidden
+// tiles, each tile's metric and table twin, the layout's version).
 function bulletinState(value) {
   const list = (items, test, max) => (Array.isArray(items) ? [...new Set(items.filter(test))].slice(0, max) : null);
   const folds = value?.folds && typeof value.folds === "object" && !Array.isArray(value.folds)
     ? Object.fromEntries(Object.entries(value.folds).filter(([key, open]) => typeof key === "string" && key.length <= 300 && open === false).slice(-FOLDS_MAX)) : {};
   return { grouping: GROUPINGS.some(([id]) => id === value?.grouping) ? value.grouping : "day", members: list(value?.members, validLogin, 50) || [],
-    hidden: list(value?.hidden, id => feed.TYPE_IDS.includes(id), feed.TYPE_IDS.length) || [...feed.HIDDEN_TYPES], own: value?.own === true, folds };
+    hidden: list(value?.hidden, id => feed.TYPE_IDS.includes(id), feed.TYPE_IDS.length) || [...feed.HIDDEN_TYPES], own: value?.own === true, folds,
+    view: value?.view === "stats" ? "stats" : "feed", stats: boardState(value?.stats) };
 }
 
 module.exports = { BulletinView, Bulletin, BULLETIN, bulletinState };
@@ -17308,6 +17864,2956 @@ function reloadAccountStates() { return Promise.all([...LIVE].map(state => state
 module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
 // Read at access time: the place follows the vault's store layout.
 Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
+
+},
+"orbit-notify/src/stats-team.js": (module, exports) => {
+"use strict";
+// Orbit Notify: Orbit Collab's model of the statistics dashboard (round Feature 13, 0.1.0-dev.7), the part of the
+// dashboard that knows about the team. It names the result's metrics, the three kinds of writing (member-written,
+// agent-written, bulk-written; contract section 10) and the score's six dimensions; lists the tiles, their texts, sizes
+// and the default layout; and supplies what only a team has: the member scope with Identity's person chips, each member's
+// colour (their roster hue at the kit's chart saturation and lightness, --orbit-ui-hue-s and -l, so a theme switch needs no
+// redraw), the members' ranking with the parts of their scores, and the graph of links between members. stats-view.js and
+// stats-widgets.js draw what it lists (see stats-view.js for the model's fields); the single-vault edition brings its own.
+const { setIcon } = require("obsidian");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const w = __orbitUse("orbit-collab-core/ui-widgets.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { STATUSES } = __orbitUse("orbit-collab-core/core.js");
+const { SMALL_EDIT_WORDS, LINK_WEIGHTS } = __orbitUse("orbit-notify/src/stats-data.js");
+
+// The default board's version: a layout a member saved under another version gives way to the default.
+const VERSION = 1;
+const num = value => (Number.isFinite(value) ? value : 0);
+const round1 = value => Math.round(num(value) * 10) / 10;
+const hueColor = hue => `hsl(${Math.round(num(Number(hue)))} var(--orbit-ui-hue-s, 70%) var(--orbit-ui-hue-l, 42%))`;
+// A build as members read it: "0.0.9+2026.11.14-dev.7" → "0.0.9-dev.7" (the full build is the figure's tooltip).
+const shortBuild = build => String(build || "").replace(/\+\d{4}\.\d{2}\.\d{2}/, "");
+const STATUS_COLORS = { backlog: "color-mix(in srgb, var(--text-faint) 45%, transparent)", todo: "var(--orbit-ui-data-muted)", "in-progress": "var(--orbit-ui-data-4)",
+  "in-review": "var(--orbit-ui-data-1)", done: "var(--orbit-ui-data-3)", canceled: "color-mix(in srgb, var(--text-faint) 25%, transparent)" };
+const STATUS_NAMES = { backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" };
+
+// provider() → Identity's API (its renderPerson draws a member's chip).
+function teamModel({ provider = () => null } = {}) {
+  const api = () => { try { return provider(); } catch { return null; } };
+  const fmt = value => w.formatNumber(value);
+  // A member's chip, Identity's person chip; commits whose email names no member get a neutral mark.
+  const face = id => parent => {
+    if (id === "") {
+      const mark = kit.el(parent, "span", "orbit-notify-stats-face mod-unknown");
+      try { setIcon(mark, "circle-help"); } catch { /* Decoration. */ }
+      return mark;
+    }
+    const render = api()?.renderPerson;
+    if (typeof render !== "function") return null;
+    try { const chip = render(parent, id); chip?.removeAttribute?.("title"); return chip || null; } catch { return null; }
+  };
+  const made = draw => {
+    const holder = globalThis.activeDocument?.createElement?.("span") || globalThis.document?.createElement?.("span");
+    if (!holder) return undefined;
+    draw(holder);
+    const node = holder.firstElementChild;
+    node?.removeAttribute("title"); node?.removeAttribute("aria-label");
+    return node || undefined;
+  };
+  const metric = (label, extra = {}) => ({ label, ...extra });
+  const words = t("words"), pages = t("pages");
+  const KINDS = { mention: t("Mentions"), reply: t("Replies"), review: t("Reviews"), assign: t("Assignments"), vote: t("Votes"), coedit: t("Edited together") };
+
+  const model = {
+    id: "team", version: VERSION,
+    metrics: {
+      pages: metric(t("Documents"), { unit: pages, icon: "file-text" }), created: metric(t("New documents"), { short: t("New") }), deleted: metric(t("Deleted documents")),
+      words: metric(t("Words"), { unit: words, icon: "pen-line" }), removed: metric(t("Words removed"), { short: t("Removed words"), good: "none" }),
+      agentPages: metric(t("Agent documents")), agentWords: metric(t("Agent words"), { unit: words, icon: "bot" }), agentRemoved: metric(t("Agent words removed"), { good: "none" }),
+      bulkPages: metric(t("Bulk documents")), bulkWords: metric(t("Bulk words"), { unit: words, icon: "package" }), bulkRemoved: metric(t("Bulk words removed"), { good: "none" }),
+      commits: metric(t("Commits"), { icon: "git-commit-horizontal" }), files: metric(t("Attachments"), { icon: "paperclip" }),
+      comments: metric(t("Comments"), { icon: "message-square" }), resolved: metric(t("Resolved")),
+      decisionsStarted: metric(t("Decisions started")), votes: metric(t("Votes")), decisionsClosed: metric(t("Decisions closed")), decisions: metric(t("Decisions"), { icon: "vote" }),
+      reviewRequests: metric(t("Review requests")), reviews: metric(t("Reviews")),
+      tasksCreated: metric(t("Tasks created")), tasksDone: metric(t("Tasks completed"), { icon: "list-checks" }), assigned: metric(t("Assignments")),
+      mentions: metric(t("Mentions")), mentioned: metric(t("Mentioned")), notices: metric(t("Notifications"), { icon: "bell" }), activeDays: metric(t("Active days")),
+    },
+    // The three kinds of writing, in the colours every tile uses for them.
+    sources: [
+      { id: "own", label: t("Member-written"), color: "var(--orbit-ui-data-1)", words: "words", removed: "removed", pages: "pages" },
+      { id: "agent", label: t("Agent-written"), color: "var(--orbit-ui-data-2)", words: "agentWords", removed: "agentRemoved", pages: "agentPages" },
+      { id: "bulk", label: t("Bulk-written"), color: "var(--orbit-ui-data-muted)", words: "bulkWords", removed: "bulkRemoved", pages: "bulkPages" },
+    ],
+    dimensions: {
+      writing: { label: t("Writing"), color: "var(--orbit-ui-data-1)" }, agent: { label: "Agent", color: "var(--orbit-ui-data-2)" },
+      discussion: { label: t("Discussion"), color: "var(--orbit-ui-data-3)" }, decisions: { label: t("Decisions"), color: "var(--orbit-ui-data-4)" },
+      tasks: { label: t("Tasks"), color: "var(--orbit-ui-data-5)" }, rhythm: { label: t("Rhythm"), color: "var(--orbit-ui-data-7)" },
+    },
+    statuses: STATUSES.map(id => ({ id, label: t(STATUS_NAMES[id] || id), color: STATUS_COLORS[id] || "var(--orbit-ui-data-muted)" })),
+    widgets: [
+      { id: "score", title: t("Activity score"), icon: "activity", describe: t("Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100") },
+      { id: "words", kind: "figure", metric: "words", title: t("Words"), icon: "pen-line", describe: t("Words members wrote themselves"),
+        detail: m => t("Net {count}", { count: w.formatNumber(num(m.words) - num(m.removed)) }) },
+      { id: "pages", kind: "figure", metric: "pages", title: t("Documents"), icon: "file-text", describe: t("Documents with a change of their text"),
+        detail: m => t("{count} created", { count: fmt(num(m.created)) }) },
+      { id: "agent", kind: "figure", metric: "agentWords", title: t("Agent-written"), icon: "bot", describe: t("Words agents wrote, and in how many documents"),
+        detail: m => t("{count} documents", { count: fmt(num(m.agentPages)) }) },
+      { id: "bulk", kind: "figure", metric: "bulkWords", title: t("Bulk-written"), icon: "package", describe: t("Imports, scripts and large pastes"),
+        detail: m => t("{count} documents", { count: fmt(num(m.bulkPages)) }) },
+      { id: "comments", kind: "figure", metric: "comments", title: t("Comments"), icon: "message-square", describe: t("Comment threads started and replies"),
+        detail: m => t("{count} resolved", { count: fmt(num(m.resolved)) }) },
+      { id: "decisions", kind: "figure", metric: "decisions", title: t("Decisions"), icon: "vote", describe: t("Decisions started, votes cast and decisions closed"),
+        detail: m => t("{votes} votes · {started} started", { votes: fmt(num(m.votes)), started: fmt(num(m.decisionsStarted)) }) },
+      { id: "tasks", kind: "figure", metric: "tasksDone", title: t("Tasks completed"), icon: "list-checks", describe: t("Tasks completed and created"),
+        detail: m => t("{count} created", { count: fmt(num(m.tasksCreated)) }) },
+      { id: "notices", kind: "figure", metric: "notices", title: t("Notifications"), icon: "bell", good: "none", describe: t("Mentions, assignments, review requests, vote invitations, replies and verdicts received"),
+        detail: m => t("{count} mentions", { count: fmt(num(m.mentioned)) }) },
+      { id: "commits", kind: "figure", metric: "commits", title: t("Commits"), icon: "git-commit-horizontal", describe: t("Commits that changed documents"),
+        detail: m => t("{count} active days", { count: fmt(num(m.activeDays)) }) },
+      { id: "files", kind: "figure", metric: "files", title: t("Attachments"), icon: "paperclip", describe: t("Files other than documents that were added") },
+      { id: "heatmap", title: t("Activity heatmap"), icon: "calendar-days", metrics: ["score", "words", "pages", "commits"], describe: t("Each day of the past year by its activity score") },
+      { id: "trend", title: t("Trend"), icon: "chart-spline", metrics: ["score", "words", "pages", "comments", "decisions", "tasksDone"], describe: t("A metric day by day, one line per member") },
+      { id: "ranking", title: t("Member activity"), icon: "trophy", sizes: ["2x2", "2x3", "4x2"], fluid: true, draw: ranking, table: rankingTable, caption: ctx => ctx.range(),
+        describe: t("Members by their activity score, with its parts and change") },
+      { id: "network", title: t("Collaboration"), icon: "waypoints", describe: t("Who works with whom: mentions, replies, reviews, assignments, votes and shared documents") },
+      { id: "folders", title: t("Active folders"), icon: "folder-open", fluid: true, describe: t("Where the words went, by kind of writing") },
+      { id: "keywords", title: t("Keywords"), icon: "hash", describe: t("The most frequent words of the range or of the focused day") },
+      { id: "hours", title: t("Active hours"), icon: "clock", describe: t("Commits by weekday and hour") },
+      { id: "sources", title: t("Writing sources"), icon: "layers", describe: t("Member-written, agent-written and bulk-written words per day") },
+      { id: "overview", title: t("Project overview"), icon: "layout-dashboard", describe: t("Version, documents, tasks by status, reviews and the newest release") },
+      { id: "breakdown", title: t("How the score works"), icon: "sigma", describe: t("The open formula with this period's numbers") },
+      { id: "daily", title: t("Daily details"), icon: "table-2", fluid: true, metrics: ["score", "words", "removed", "pages", "created", "agentWords", "bulkWords", "comments", "decisions", "tasksDone", "notices", "commits"],
+        describe: t("Every day of the range in one table") },
+    ],
+    layout: [
+      { id: "score", size: "2x2" }, { id: "words", size: "1x1" }, { id: "pages", size: "1x1" }, { id: "agent", size: "1x1" }, { id: "bulk", size: "1x1" },
+      { id: "comments", size: "1x1" }, { id: "decisions", size: "1x1" }, { id: "tasks", size: "1x1" }, { id: "notices", size: "1x1" },
+      { id: "heatmap", size: "6x2" }, { id: "trend", size: "4x2" }, { id: "ranking", size: "2x2" },
+      { id: "network", size: "2x2" }, { id: "folders", size: "2x2" }, { id: "keywords", size: "2x2" },
+      { id: "hours", size: "2x2" }, { id: "sources", size: "4x2" }, { id: "overview", size: "2x2" }, { id: "breakdown", size: "4x2" }, { id: "daily", size: "6x3" },
+    ],
+    overview: [
+      { id: "build", label: t("Version"), value: stats => shortBuild(stats.project?.build) },
+      { id: "pages", label: t("Documents"), value: stats => stats.project?.pages, format: fmt },
+      { id: "commits", label: t("Commits"), value: stats => stats.project?.commits, format: fmt },
+      { id: "contributors", label: t("Contributors"), value: stats => stats.project?.contributors, format: fmt },
+    ],
+    overviewNotes: stats => [t("{reviews} waiting for review · {decisions} decisions in progress", { reviews: fmt(num(stats.project?.reviews?.waiting)), decisions: fmt(num(stats.project?.decisions?.open)) })],
+    texts: {
+      board: t("Team statistics"), everyone: t("All members"), scopes: t("Members"), score: t("Activity score"), heatScore: t("Activity score"),
+      scoreNote: t("Activity shows how much someone took part, not the quality of the work."), overall: t("Average of {count} members"),
+      notCounted: t("Not in the average"), average: t("Member average"), total: t("Everyone"), root: t("Vault root"), tasks: t("Tasks"), seriesName: t("Member"),
+      writtenRuleTitle: t("Who wrote a change"),
+      writtenRule: [
+        t("Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor."),
+        t("Assisted: the commit has an Assisted-by trailer, so an agent made it."),
+        t("Other: neither trailer. A change that adds and removes at most {words} words of a page in one commit is small, a larger one is bulk.", { words: SMALL_EDIT_WORDS }),
+        t("Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark."),
+        t("An agent page says origin: agent in its properties or lies in an agent folder."),
+      ].join("\n"),
+    },
+    // Lines and rows without a scope: the result's series (the roster first, by score), each in its member's colour.
+    series(stats) {
+      return (Array.isArray(stats?.series) ? stats.series : []).map(item => ({ id: item.id, label: item.id === "" ? t("Unrecognized") : item.label || item.id,
+        color: item.id === "" ? "var(--orbit-ui-data-muted)" : hueColor(item.hue), icon: face(item.id), counted: item.roster === true }));
+    },
+    // What the board narrows to: every member with a login, the score as the hint.
+    scopes(stats) {
+      return model.series(stats).filter(item => item.id !== "").map(item => ({ ...item, hint: String(Math.round(num(stats.scores?.series?.[item.id]?.score))) }));
+    },
+    // Members as nodes (the roster, and others with links), sized by score, their chips inside; links by kind.
+    graph(stats) {
+      const linked = new Set((stats?.links || []).flatMap(link => [link.a, link.b]));
+      const kinds = Object.keys(LINK_WEIGHTS).map(id => ({ id, label: KINDS[id] || id }));
+      const nodes = model.series(stats).filter(item => item.id !== "" && (item.counted || linked.has(item.id)))
+        .map(item => ({ id: item.id, label: item.label, value: num(stats.scores?.series?.[item.id]?.score), color: item.color, icon: made(item.icon) }));
+      const links = (stats?.links || []).map(link => ({ source: link.a, target: link.b, value: num(link.weight), parts: kinds.map(kind => ({ id: kind.id, label: kind.label, value: num(link.kinds?.[kind.id]) })) }));
+      return { nodes, links, kinds };
+    },
+    // A member's node narrows the board to them (again: back to everyone).
+    pick(id, ctx) { ctx.setScope(ctx.scope === id ? null : id); },
+  };
+
+  // ---- Member activity: the ranking ----
+  // The members by score, the roster first and then those outside it (marked as not in the average): each row the chip,
+  // the name, the score and its change against the period before, and under it a thin bar of the score's parts out of
+  // 100. A row narrows the board to that member (again: back to everyone).
+  function parts(stats, score) {
+    return (stats.scores?.table?.dimensions || []).map(dimension => ({ id: dimension.id, label: model.dimensions[dimension.id]?.label || dimension.id, color: model.dimensions[dimension.id]?.color,
+      value: num((score?.dimensions || []).find(item => item.id === dimension.id)?.points) }));
+  }
+  function ranking(ctx) {
+    const list = model.series(ctx.stats), scores = ctx.stats.scores || {};
+    if (!list.length) { ctx.tile.setEmpty(t("No data")); return; }
+    const rows = kit.rows(ctx.body, { cols: "20px minmax(0, 1fr) auto 52px" });
+    rows.classList.add("mod-compact", "orbit-notify-stats-rank");
+    rows.style.setProperty("--orbit-ui-detail-col", "2 / -1");
+    const line = item => {
+      const score = scores.series?.[item.id], value = Math.round(num(score?.score)), before = scores.previous?.series?.[item.id], opens = item.id !== "";
+      const row = kit.row(rows, { selected: ctx.scope === item.id, onOpen: opens ? () => ctx.setScope(ctx.scope === item.id ? null : item.id) : undefined });
+      row.dataset.series = item.id;
+      const chip = kit.cell(row, "mod-icon"), icon = made(item.icon);
+      if (icon) chip.appendChild(icon);
+      kit.cell(row, "mod-title", item.label);
+      kit.cell(row, "mod-num orbit-notify-stats-rank-score", String(value));
+      const change = kit.cell(row, "orbit-notify-stats-rank-delta");
+      if (Number.isFinite(before)) w.delta(change, { value: value - before, format: "number", against: ctx.against() });
+      const own = parts(ctx.stats, score), scored = own.reduce((sum, part) => sum + part.value, 0);
+      ctx.chart(w.segmentBar(kit.cell(row, "mod-detail"), { parts: [...own, { id: "", label: t("Not scored"), value: Math.max(0, 100 - scored), color: "var(--orbit-ui-heat-0)" }],
+        focusable: false, format: points => w.formatNumber(round1(points)), label: item.label }));
+    };
+    list.filter(item => item.counted).forEach(line);
+    const others = list.filter(item => !item.counted);
+    if (others.length) {
+      const note = kit.el(rows, "div", "orbit-notify-stats-rank-note", t("Not in the average"));
+      note.setAttribute("role", "listitem");
+      others.forEach(line);
+    }
+    // The parts' names under the rows, where the tile has room for them (the score tile lists them too).
+    const key = w.legend(ctx.body, { items: parts(ctx.stats, null).map(part => ({ id: part.id, label: part.label, color: part.color, shape: "square" })) }).el;
+    key.classList.add("orbit-notify-stats-legend");
+    if (ctx.body.scrollHeight > ctx.body.clientHeight + 1) key.remove();
+  }
+  function rankingTable(ctx) {
+    const scores = ctx.stats.scores || {}, table = scores.table?.dimensions || [];
+    return { columns: [{ id: "label", label: t("Member"), width: "minmax(0, 1.6fr)" }, { id: "score", label: t("Activity score") }, { id: "change", label: t("Change from before"), format: value => (value === null ? "–" : w.formatNumber(value, { sign: true })) },
+      ...table.map(dimension => ({ id: dimension.id, label: model.dimensions[dimension.id]?.label || dimension.id }))],
+    rows: model.series(ctx.stats).map(item => {
+      const score = scores.series?.[item.id], before = scores.previous?.series?.[item.id], value = Math.round(num(score?.score));
+      return { label: item.counted ? item.label : `${item.label} (${t("Not in the average")})`, score: value, change: Number.isFinite(before) ? value - before : null,
+        ...Object.fromEntries(parts(ctx.stats, score).map(part => [part.id, round1(part.value)])) };
+    }), sort: { id: "score", dir: "desc" } };
+  }
+  return model;
+}
+
+module.exports = { teamModel, hueColor };
+
+},
+"orbit-collab-core/ui-widgets.js": (module, exports) => {
+"use strict";
+// The Orbit UI kit's widgets and figures (round Feature 13, 0.1.0-dev.7): a home-screen grid of tiles, the tile, and the
+// figures that fill tiles (stat, delta chip, bar list, segmented bar, meter, legend, chart tooltip, data table). The SVG
+// charts in ui-charts.js share the tooltip and the number formats. What the look takes from where:
+//   Apple WidgetKit and the iOS home screen: size families on a grid of equal cells (small 1×1, medium 2×1 and 2×2, large
+//     4×2), one idea per tile, content first and chrome on demand, an edit mode that rearranges and resizes tiles, the
+//     remove badge on a tile's corner;
+//   Material 3 tonal surfaces: a tile is a soft tint of the text colour, with no border and no shadow at rest;
+//   Tremor: the KPI card, BadgeDelta (delta), BarList (barList), CategoryBar (segmentBar), ProgressBar (meter);
+//   Ant Design's Statistic: the value is the hero, its unit smaller and muted beside it;
+//   shadcn/ui charts: one tooltip that lists every series with line keys, the value strong and the name muted;
+//   Linear Insights and Vercel Geist: dense type, hairlines rather than boxes, controls quiet until hovered.
+// Like ui-kit.js, a helper returns DOM, adds nothing to the document or the window while nothing is open, and keeps no
+// timer while idle. The grid has one ResizeObserver, which lets go when the grid leaves the document (fit() takes it up
+// again); a drag listens on the tile it captured, and for Escape on the document, only until the release; a chart
+// tooltip listens to the document only while it shows. Both suites share this file verbatim, so it speaks only of
+// tiles, series, items and nodes.
+//
+//   formatNumber(value, { compact = true, digits = 1, sign = false }) → "1,284", "1.2 万", "12K"; compact "always" (axes)
+//     shortens below 10,000 too, false never shortens. Negative numbers take a true minus sign.
+//   formatPercent(ratio, { digits = 0, sign = false }) → "46%", "<1%", ">99%", "+12%"
+//   widgetGrid(parent, { label?, editing?, onReorder?(ids), even = true }) → { el, add(widget), remove(id), order(),
+//     setEditing(on), fit(), move(id, index), destroy() }: equal cells (columns = clamp(floor((width + gap) / (164 +
+//     gap)), 2, 12), from five up rounded down to an even count unless even is false; rows of --orbit-ui-widget-row)
+//     filled densely in DOM order. In edit mode a tile drags anywhere but its controls (or by its handle), the others
+//     glide out of its way, Escape puts everything back, and Alt+←/→ moves the focused tile one place; onReorder gets the
+//     ids after a drag that changed the order and after each keyboard move.
+//   widget(grid | parent, { id, title, icon?, size = "2x2", sizes?, caption?, tone?, onResize?(size), onRemove?(), menu?(panel,
+//     close), actions? }) → { el, head, body, foot, id, size, setSize, setTitle, setCaption, setBusy, setEmpty }. size is
+//     "<columns>x<rows>". The head shows the icon, the title and the caption; hover or focus shows the actions and ⋯;
+//     edit mode shows the handle, the sizes as grid glyphs and the remove badge (onRemove returning false keeps the tile).
+//   stat(parent, { label?, value, unit?, delta?, caption?, size? }) → { el, set(changes) }: size "s" (16px, a figure in a
+//     row of facts), "m" (28px), "l" (40px), "hero" (56px) or, by default, 28px in a one-cell tile and 40px in a larger one.
+//   delta(parent, { value, format = "percent" | "number", good = "up" | "down" | "none", against? }) → chip
+//   barList(parent, { items: [{ id, label, value, hint?, icon?, color?, onClick? }], max?, format?, limit? }) → { el, set }
+//   segmentBar(parent, { parts: [{ id, label, value, color }], tall?, format?, print?, label?, focusable = true }) → { el,
+//     set, destroy }: focusable false keeps the parts out of the tab order (a bar inside a row that is itself the control)
+//   meter(parent, { value, max = 100, color?, label? }) → { el, set(value) }
+//   legend(parent, { items: [{ id, label, color, shape?, value?, icon?, on? }], onToggle?(id, on) }) → { el, set(items) }
+//   chartTip(host) → { show(clientX, clientY, build?(panel)), hide(), el }; tipTitle(panel, text); tipRow(panel, { color?,
+//     shape?, label, value })
+//   dataTable(parent, { columns: [{ id, label, align?, format?, width? }], rows, sticky?, onRow?, sort?, onSort?,
+//     decorate?(rowElement, row) }) → { el, set }: decorate marks a drawn row (a data- hook, is-selected)
+const { setIcon } = require("obsidian");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { el, iconButton, popover, rows: kitRows, row: kitRow, cell: kitCell, spinner } = __orbitUse("orbit-collab-core/ui-kit.js");
+
+// A node's document and window: Obsidian's node.doc and node.win follow popout windows; elsewhere the document that
+// holds the node, else the global one.
+const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
+const winOf = node => node?.win || docOf(node).defaultView || globalThis;
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const isNumber = value => value !== null && value !== undefined && value !== "" && typeof value !== "boolean" && Number.isFinite(Number(value));
+const MINUS = "−";
+function iconInto(box, icon) {
+  box.setAttribute("aria-hidden", "true");
+  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch { /* Icons are decoration. */ } }
+  else if (icon?.nodeType === 1) box.appendChild(icon);
+  return box;
+}
+const SVG_NS = "http://www.w3.org/2000/svg";
+function drawSvg(parent, width, height, shapes, className) {
+  const doc = docOf(parent), svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`); svg.setAttribute("width", String(width)); svg.setAttribute("height", String(height)); svg.setAttribute("aria-hidden", "true");
+  // Inline sizes: a control's rule for its icons (14px or 16px squares) must not stretch a drawn mark.
+  svg.style.width = `${width}px`; svg.style.height = `${height}px`;
+  if (className) svg.setAttribute("class", className);
+  for (const [tag, attributes] of shapes) {
+    const shape = doc.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attributes)) shape.setAttribute(name, String(value));
+    svg.appendChild(shape);
+  }
+  parent.appendChild(svg);
+  return svg;
+}
+
+// Number formats, made once per language and options.
+const formats = new Map();
+function numberFormat(lang, options) {
+  const key = `${lang}:${JSON.stringify(options)}`;
+  if (!formats.has(key)) formats.set(key, new Intl.NumberFormat(lang, options));
+  return formats.get(key);
+}
+const signed = (text, number, sign) => {
+  const shown = /[1-9]/.test(text);
+  return number < 0 && shown ? MINUS + text : sign && number > 0 && shown ? `+${text}` : text;
+};
+function formatNumber(value, { compact = true, digits = 1, sign = false } = {}) {
+  if (!isNumber(value)) return "–";
+  const number = Number(value), lang = language(), size = Math.abs(number);
+  const short = compact === "always" || (compact && size >= 10000);
+  let text = numberFormat(lang, short ? { notation: "compact", maximumFractionDigits: digits } : { maximumFractionDigits: Number.isInteger(number) ? 0 : digits }).format(size);
+  // 1.2万 → 1.2 万: Chinese puts a space between a number and its unit, as the rest of the interface does.
+  if (short && lang !== "en") text = text.replace(/(\d)(?=[^\d\s.,])/u, "$1 ");
+  return signed(text, number, sign);
+}
+// A share that rounds to 0% or 100% while it is neither reads "<1%" or ">99%".
+function formatPercent(ratio, { digits = 0, sign = false } = {}) {
+  if (!isNumber(ratio)) return "–";
+  const number = Number(ratio), format = numberFormat(language(), { style: "percent", maximumFractionDigits: digits }), step = 10 ** -(digits + 2);
+  if (!sign && number > 0 && number < step / 2) return `<${format.format(step)}`;
+  if (!sign && number < 1 && number > 1 - step / 2) return `>${format.format(1 - step)}`;
+  return signed(format.format(Math.abs(number)), number, sign);
+}
+
+// --- Chart tooltip ------------------------------------------------------------------------------------------------
+// One floating panel per host, fixed to the window beside the pointer (14px right and below, flipped to the other side
+// at the window's edge) and kept inside it. It joins the document only while it shows; meanwhile a capturing pointer
+// listener hides it once the pointer leaves the host or the host leaves the document, and a scroll hides it.
+// show(x, y) without build only moves it. Rows are built with textContent: labels are data.
+function chartTip(host) {
+  const doc = docOf(host), win = winOf(host);
+  const panel = doc.createElement("div");
+  panel.className = "orbit-ui-chart-tip"; panel.setAttribute("role", "tooltip"); panel.setAttribute("aria-hidden", "true");
+  const away = event => { if (!host.isConnected || !host.contains(event.target)) hide(); };
+  const scrolled = event => { if (!panel.contains(event.target)) hide(); };
+  function place(x, y) {
+    const margin = 8, offset = 14, wide = panel.offsetWidth, tall = panel.offsetHeight;
+    let left = x + offset, top = y + offset;
+    if (left + wide > win.innerWidth - margin) left = x - offset - wide;
+    if (top + tall > win.innerHeight - margin) top = y - offset - tall;
+    left = clamp(left, margin, Math.max(margin, win.innerWidth - margin - wide));
+    top = clamp(top, margin, Math.max(margin, win.innerHeight - margin - tall));
+    panel.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  }
+  function show(clientX, clientY, build) {
+    if (!host.isConnected) { hide(); return; }
+    if (!panel.isConnected) {
+      doc.body.appendChild(panel);
+      doc.addEventListener("pointermove", away, true); doc.addEventListener("pointerdown", away, true); doc.addEventListener("scroll", scrolled, true);
+    }
+    if (build) { panel.replaceChildren(); build(panel); }
+    place(clientX, clientY);
+  }
+  function hide() {
+    if (!panel.isConnected) return;
+    panel.remove();
+    doc.removeEventListener("pointermove", away, true); doc.removeEventListener("pointerdown", away, true); doc.removeEventListener("scroll", scrolled, true);
+  }
+  return { show, hide, el: panel };
+}
+function tipTitle(panel, text) { return el(panel, "div", "orbit-ui-chart-tip-title", text ?? ""); }
+// A row: a key in the series colour (a short line by default; "square", "dot" or "dash"), the name muted, the value
+// strong and tabular. A number value is formatted.
+function tipRow(panel, { color, shape = "line", label = "", value = "" } = {}) {
+  const line = el(panel, "div", "orbit-ui-chart-tip-row");
+  const key = el(line, "span", "orbit-ui-chart-tip-key");
+  key.dataset.shape = shape;
+  if (color) key.style.setProperty("--orbit-ui-key", color); else key.classList.add("is-empty");
+  el(line, "span", "orbit-ui-chart-tip-label", label);
+  el(line, "span", "orbit-ui-chart-tip-value", typeof value === "number" ? formatNumber(value) : value);
+  return line;
+}
+
+// --- Figures ------------------------------------------------------------------------------------------------------
+// A change chip: a small triangle and the signed change, green when it goes the good way, red when not, grey when it
+// is zero, unknown or neither way is good. A rise of ten times or more reads as a multiple ("×36" rather than
+// "+3,500%"). The accessible name (Obsidian's tooltip) adds the period it compares with.
+function delta(parent, { value, format = "percent", good = "up", against } = {}) {
+  const chip = el(parent, "span", "orbit-ui-delta");
+  const known = isNumber(value), number = known ? Number(value) : 0;
+  const text = !known ? "–" : format === "number" ? formatNumber(number, { sign: true })
+    : number >= 9 ? `×${formatNumber(number + 1, { digits: number + 1 < 100 ? 1 : 0 })}`
+      : formatPercent(number, { sign: true, digits: Math.abs(number) < 0.095 ? 1 : 0 });
+  const moved = known && /[1-9]/.test(text), up = number > 0;
+  chip.dataset.trend = !moved || good === "none" ? "flat" : up === (good !== "down") ? "good" : "bad";
+  if (moved) {
+    chip.dataset.direction = up ? "up" : "down";
+    drawSvg(chip, 8, 8, [["path", { d: up ? "M4 1.2 7.4 6.6H.6z" : "M4 6.8 .6 1.4h6.8z", fill: "currentColor" }]], "orbit-ui-delta-mark");
+  }
+  el(chip, "span", "orbit-ui-delta-text", text);
+  if (against) chip.setAttribute("aria-label", `${text} ${against}`);
+  return chip;
+}
+
+// A figure: the label (often left to the tile's head), the value as the hero in proportional figures with its unit
+// smaller and muted beside it, the change chip beside or under it, and a caption in faint ink. A number value is
+// shortened from 10,000; in Chinese the 万 or 亿 of a shortened number joins the unit. set() changes the given fields.
+const STAT_SIZES = new Set(["s", "m", "l", "hero"]);
+function stat(parent, { label, value, unit, delta: change, caption, size } = {}) {
+  const root = el(parent, "div", `orbit-ui-stat mod-${STAT_SIZES.has(size) ? size : "auto"}`);
+  const labelEl = el(root, "div", "orbit-ui-stat-label");
+  const figure = el(root, "div", "orbit-ui-stat-figure");
+  const number = el(figure, "span", "orbit-ui-stat-number");
+  const valueEl = el(number, "span", "orbit-ui-stat-value"), unitEl = el(number, "span", "orbit-ui-stat-unit");
+  const captionEl = el(root, "div", "orbit-ui-stat-caption");
+  const state = { label, value, unit, delta: change, caption };
+  let chip = null;
+  function set(changes = {}) {
+    for (const key of Object.keys(changes)) if (key in state) state[key] = changes[key];
+    labelEl.textContent = state.label ?? ""; labelEl.hidden = !state.label;
+    let main = state.value === undefined || state.value === null ? "–" : String(state.value), suffix = "";
+    if (typeof state.value === "number") {
+      main = formatNumber(state.value);
+      const split = language() === "en" ? null : /^(.*\d)\s+([^\d\s]+)$/u.exec(main);
+      if (split) [, main, suffix] = split;
+    }
+    valueEl.textContent = main;
+    unitEl.textContent = [suffix, state.unit].filter(part => part !== undefined && part !== null && part !== "").join(language() === "en" ? " " : "");
+    unitEl.hidden = !unitEl.textContent;
+    chip?.remove(); chip = null;
+    if (state.delta !== undefined && state.delta !== null) chip = delta(figure, typeof state.delta === "object" ? state.delta : { value: state.delta });
+    captionEl.textContent = state.caption ?? ""; captionEl.hidden = !state.caption;
+  }
+  set();
+  return { el: root, set };
+}
+
+// Ranked bars on one baseline (Tremor's BarList): each row a tinted bar under its name, the value at the row's end in
+// tabular figures, a hint before it when the tile is wide enough. Bars are as long as value / max (the largest value by
+// default); the caller orders the items. Past `limit` rows a quiet button shows the rest. Values take one style per
+// list: all shortened once the largest reaches 10,000.
+function barList(parent, { items = [], max, format, limit } = {}) {
+  const root = el(parent, "div", "orbit-ui-barlist");
+  let list = [], open = false;
+  function render() {
+    root.replaceChildren();
+    const values = list.map(item => Math.max(0, Number(item.value) || 0));
+    const top = isNumber(max) && Number(max) > 0 ? Number(max) : Math.max(0, ...values), largest = Math.max(0, ...values);
+    const formatOf = format || (value => formatNumber(value, { compact: largest >= 10000 ? "always" : false }));
+    const shown = limit > 0 && !open ? list.slice(0, limit) : list, acting = list.some(item => item.onClick);
+    root.setAttribute("role", acting ? "group" : "list");
+    shown.forEach((item, index) => {
+      const value = values[index], text = formatOf(item.value, item);
+      const line = el(root, item.onClick ? "button" : "div", "orbit-ui-barlist-row");
+      if (item.onClick) { line.type = "button"; line.addEventListener("click", event => item.onClick(event, item)); } else line.setAttribute("role", "listitem");
+      if (item.id !== undefined) line.dataset.id = String(item.id);
+      if (item.color) line.style.setProperty("--orbit-ui-bar", item.color);
+      line.setAttribute("aria-label", [item.label, text, item.hint].filter(Boolean).join(" · "));
+      const track = el(line, "span", "orbit-ui-barlist-track");
+      el(track, "span", "orbit-ui-barlist-bar").style.width = top > 0 && value > 0 ? `max(3px, ${(value / top) * 100}%)` : "0px";
+      if (item.icon) iconInto(el(track, "span", "orbit-ui-barlist-icon"), item.icon);
+      el(track, "span", "orbit-ui-barlist-label", item.label ?? "");
+      el(line, "span", "orbit-ui-barlist-hint", item.hint ?? "");
+      el(line, "span", "orbit-ui-barlist-value", text);
+    });
+    if (limit > 0 && list.length > limit) {
+      const more = el(root, "button", "orbit-ui-barlist-more", open ? t("Show less") : `${t("Show more")} +${list.length - limit}`);
+      more.type = "button";
+      more.addEventListener("click", () => { open = !open; render(); root.querySelector(".orbit-ui-barlist-more")?.focus(); });
+    }
+  }
+  const set = next => { list = Array.isArray(next) ? next : []; render(); };
+  set(items);
+  return { el: root, set };
+}
+
+// A resolved CSS colour as [r, g, b, a] (0–255), read back from a one-pixel canvas so every colour syntax works.
+const pixels = new Map();
+let pixelContext = null;
+function rgbaOf(doc, color) {
+  if (pixels.has(color)) return pixels.get(color);
+  let rgba = null;
+  try {
+    pixelContext ||= doc.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    pixelContext.clearRect(0, 0, 1, 1); pixelContext.fillStyle = "rgba(0, 0, 0, 0)"; pixelContext.fillStyle = color; pixelContext.fillRect(0, 0, 1, 1);
+    rgba = [...pixelContext.getImageData(0, 0, 1, 1).data];
+  } catch { rgba = null; }
+  pixels.set(color, rgba);
+  return rgba;
+}
+// The colour a node shows: its background laid over its ancestors' down to the first opaque one (a tint of a tile, a
+// translucent part of a bar), so text on it can pick white or near-black.
+function shownColor(node) {
+  const doc = docOf(node), win = winOf(node), layers = [];
+  for (let at = node; at?.nodeType === 1; at = at.parentElement) {
+    const rgba = rgbaOf(doc, win.getComputedStyle(at).backgroundColor);
+    if (rgba && rgba[3] > 0) layers.push(rgba);
+    if (rgba && rgba[3] >= 255) break;
+  }
+  let color = [255, 255, 255];
+  for (const [r, g, b, a] of layers.reverse()) color = color.map((v, i) => v + ([r, g, b][i] - v) * (a / 255));
+  return color;
+}
+const luminance = ([r, g, b]) => [r, g, b].map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+
+// One whole split into parts (Tremor's CategoryBar, the dataviz segmented bar): thin (8px, rounded ends, no text) or
+// tall (28px blocks with 4px corners and each part's share printed inside where it fits, in white or near-black by the
+// fill), parts in the given order with 2px gaps; a part at zero draws nothing. One tab stop: the arrows walk the parts,
+// and hover or focus shows a part's name, amount and share. A tall bar measures its labels when its width changes
+// (one ResizeObserver, released when the bar leaves the document or on destroy()). `print` "value" prints amounts. With
+// focusable false the parts take no tab stop (hover still shows them): for a bar inside a row that is itself the control.
+function segmentBar(parent, { parts = [], tall = false, format = value => formatNumber(value), print = "share", label, focusable = true } = {}) {
+  const root = el(parent, "div", `orbit-ui-segbar${tall ? " mod-tall" : ""}`);
+  root.setAttribute("role", "group");
+  if (label) root.setAttribute("aria-label", label);
+  const tip = chartTip(root), win = winOf(root);
+  let list = [], total = 0, active = 0, observer = null, width = -1;
+  const blocks = () => [...root.children];
+  function describe(block, clientX, clientY) {
+    const part = list[blocks().indexOf(block)];
+    if (!part) return;
+    const share = total ? part.value / total : 0;
+    tip.show(clientX, clientY, panel => {
+      tipTitle(panel, part.label ?? "");
+      tipRow(panel, { color: part.color, shape: "square", label: formatPercent(share), value: format(part.value, part) });
+    });
+  }
+  function layout() {
+    if (!tall || !root.isConnected) return;
+    width = root.clientWidth;
+    for (const block of blocks()) {
+      const text = block.firstElementChild;
+      if (!text) continue;
+      text.hidden = false;
+      text.hidden = text.scrollWidth + 12 > block.clientWidth;
+      block.classList.toggle("is-light", luminance(shownColor(block)) > 0.42);
+    }
+  }
+  function arm() {
+    if (!tall || observer || !win.ResizeObserver) return;
+    observer = new win.ResizeObserver(() => {
+      if (!root.isConnected) { destroy(); return; }
+      if (root.clientWidth !== width) layout();
+    });
+    observer.observe(root);
+  }
+  function destroy() { observer?.disconnect(); observer = null; width = -1; tip.hide(); }
+  function set(next) {
+    list = (Array.isArray(next) ? next : []).filter(part => Number(part.value) > 0).map(part => ({ ...part, value: Number(part.value) }));
+    total = list.reduce((sum, part) => sum + part.value, 0);
+    active = Math.min(active, Math.max(0, list.length - 1));
+    root.replaceChildren();
+    list.forEach((part, index) => {
+      const block = el(root, "span", "orbit-ui-segbar-part"), share = total ? part.value / total : 0;
+      block.style.flexGrow = String(part.value);
+      if (part.color) block.style.setProperty("--orbit-ui-part", part.color);
+      if (part.id !== undefined) block.dataset.id = String(part.id);
+      block.setAttribute("role", "img");
+      block.setAttribute("aria-label", `${part.label ?? ""}: ${format(part.value, part)} (${formatPercent(share)})`);
+      if (focusable) block.tabIndex = index === active ? 0 : -1;
+      if (tall) el(block, "span", "orbit-ui-segbar-text", print === "value" ? format(part.value, part) : formatPercent(share));
+      block.addEventListener("pointermove", event => describe(block, event.clientX, event.clientY));
+      block.addEventListener("pointerleave", () => tip.hide());
+      block.addEventListener("focus", () => { const box = block.getBoundingClientRect(); describe(block, box.left + box.width / 2, box.bottom); });
+      block.addEventListener("blur", () => tip.hide());
+    });
+    arm(); layout();
+  }
+  root.addEventListener("keydown", event => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    const all = blocks(), index = all.indexOf(event.target);
+    if (!step || index < 0) return;
+    event.preventDefault();
+    active = (index + step + all.length) % all.length;
+    all.forEach((block, i) => { block.tabIndex = i === active ? 0 : -1; });
+    all[active].focus();
+  });
+  set(parts);
+  return { el: root, set, destroy };
+}
+
+// A single ratio against its limit: the fill in `color` (the accent by default) on a track that is a lighter step of the
+// same colour, so the state reads across the whole bar.
+function meter(parent, { value = 0, max = 100, color, label } = {}) {
+  const root = el(parent, "div", "orbit-ui-meter");
+  root.setAttribute("role", "meter"); root.setAttribute("aria-valuemin", "0"); root.setAttribute("aria-valuemax", String(max));
+  if (label) root.setAttribute("aria-label", label);
+  if (color) root.style.setProperty("--orbit-ui-meter", color);
+  const fill = el(root, "span", "orbit-ui-meter-fill");
+  function set(next) {
+    const number = clamp(Number(next) || 0, 0, max > 0 ? max : 0), ratio = max > 0 ? number / max : 0;
+    fill.style.width = `${ratio * 100}%`;
+    root.setAttribute("aria-valuenow", String(number)); root.setAttribute("aria-valuetext", formatPercent(ratio));
+  }
+  set(value);
+  return { el: root, set };
+}
+
+// Keys that name the series of a chart: a line key for lines, a square for bars and areas, a dot for nodes, then the
+// name in muted ink and an optional value. With onToggle each key is a toggle (aria-pressed) that hides its series.
+function legend(parent, { items = [], onToggle } = {}) {
+  const root = el(parent, "div", "orbit-ui-legend");
+  if (!onToggle) root.setAttribute("role", "list");
+  const off = new Set();
+  function set(next) {
+    root.replaceChildren();
+    for (const item of Array.isArray(next) ? next : []) {
+      if (item.on === false) off.add(item.id); else if (item.on === true) off.delete(item.id);
+      const node = el(root, onToggle ? "button" : "span", "orbit-ui-legend-item");
+      if (onToggle) {
+        node.type = "button"; node.setAttribute("aria-pressed", String(!off.has(item.id)));
+        node.addEventListener("click", () => {
+          const on = off.has(item.id);
+          if (on) off.delete(item.id); else off.add(item.id);
+          node.setAttribute("aria-pressed", String(on));
+          onToggle(item.id, on);
+        });
+      } else node.setAttribute("role", "listitem");
+      const key = el(node, "span", "orbit-ui-legend-key");
+      key.dataset.shape = item.shape || "square";
+      if (item.color) key.style.setProperty("--orbit-ui-key", item.color);
+      if (item.icon) iconInto(el(node, "span", "orbit-ui-legend-icon"), item.icon);
+      el(node, "span", "orbit-ui-legend-label", item.label ?? "");
+      if (item.value !== undefined && item.value !== null) el(node, "span", "orbit-ui-legend-value", typeof item.value === "number" ? formatNumber(item.value) : item.value);
+    }
+  }
+  set(items);
+  return { el: root, set };
+}
+
+// --- Data table -----------------------------------------------------------------------------------------------------
+// The kit's rows and sticky head (28px rows) with table roles. A column formats its cells (format(value, row) returns
+// text or a node); numbers align at the end in tabular figures, zeros in faint ink. Every header sorts: a header cell is
+// the columnheader (with aria-sort) around a sort button; the table sorts its rows itself (numbers by value, text by the
+// language's order, empty cells last) and tells onSort(id, dir).
+function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort, onSort, decorate } = {}) {
+  const tracks = columns.map((column, index) => (typeof column.width === "number" ? `${column.width}px` : column.width) || (index ? "minmax(52px, 1fr)" : "minmax(0, 1.6fr)"));
+  const list = kitRows(parent, { cols: tracks.join(" ") });
+  list.classList.add("orbit-ui-table", "orbit-ui-data-table", "mod-compact");
+  list.classList.toggle("mod-static", !sticky);
+  list.setAttribute("role", "table");
+  const head = el(list, "div", "orbit-ui-thead");
+  head.setAttribute("role", "row");
+  let data = [], order = sort?.id !== undefined ? { id: sort.id, dir: /^asc/.test(sort.dir) ? "asc" : "desc" } : null;
+  const numeric = column => (column.align ? column.align === "end" : data.some(row => typeof row[column.id] === "number"));
+  // Each header cell is the column header (it carries aria-sort) and holds a real button that sorts.
+  const headers = new Map();
+  for (const column of columns) {
+    const cell = el(head, "div", "orbit-ui-th-cell");
+    cell.setAttribute("role", "columnheader");
+    const th = el(cell, "button", "orbit-ui-th", column.label ?? "");
+    th.type = "button"; th.dataset.column = String(column.id);
+    th.addEventListener("click", () => {
+      const dir = order?.id === column.id ? (order.dir === "asc" ? "desc" : "asc") : numeric(column) ? "desc" : "asc";
+      order = { id: column.id, dir };
+      render(); onSort?.(column.id, dir);
+    });
+    headers.set(column.id, { cell, th });
+  }
+  const collator = () => new Intl.Collator(language(), { numeric: true, sensitivity: "base" });
+  function sorted() {
+    if (!order) return data;
+    const compare = collator(), sign = order.dir === "asc" ? 1 : -1, id = order.id;
+    return data.map((row, index) => ({ row, index })).sort((a, b) => {
+      const x = a.row[id], y = b.row[id], xe = x === undefined || x === null || x === "", ye = y === undefined || y === null || y === "";
+      if (xe || ye) return xe === ye ? a.index - b.index : xe ? 1 : -1;
+      const result = typeof x === "number" && typeof y === "number" ? x - y : compare.compare(String(x), String(y));
+      return result ? result * sign : a.index - b.index;
+    }).map(item => item.row);
+  }
+  function render() {
+    for (const node of [...list.children]) if (node !== head) node.remove();
+    const numbers = new Map(columns.map(column => [column.id, numeric(column)]));
+    for (const column of columns) {
+      const { cell, th } = headers.get(column.id);
+      cell.classList.toggle("mod-num", numbers.get(column.id)); th.classList.toggle("mod-num", numbers.get(column.id));
+      if (order?.id === column.id) cell.setAttribute("aria-sort", order.dir === "asc" ? "ascending" : "descending"); else cell.removeAttribute("aria-sort");
+    }
+    for (const item of sorted()) {
+      const line = kitRow(list, { onOpen: onRow ? () => onRow(item) : undefined });
+      line.setAttribute("role", "row");
+      for (const column of columns) {
+        const value = item[column.id], shown = column.format ? column.format(value, item) : typeof value === "number" ? formatNumber(value, { compact: false }) : value;
+        const cell = kitCell(line, numbers.get(column.id) ? "mod-num" : column === columns[0] ? "mod-title" : "");
+        cell.setAttribute("role", "cell");
+        if (shown?.nodeType) cell.appendChild(shown); else cell.textContent = shown ?? "";
+        if (value === 0) cell.classList.add("is-zero");
+      }
+      decorate?.(line, item);
+    }
+  }
+  const set = next => { data = Array.isArray(next) ? next : []; render(); };
+  set(rows);
+  return { el: list, set };
+}
+
+// --- Widget grid and tiles ------------------------------------------------------------------------------------------
+const sizeOf = size => { const match = /^(\d{1,2})x(\d{1,2})$/.exec(String(size ?? "")); return match ? [Math.max(1, Number(match[1])), Math.max(1, Number(match[2]))] : null; };
+// The grid a tile is in, by the tile's element: its internals for the tile's drag, keyboard moves, sizes and removal.
+const homes = new WeakMap();
+const FLIP = "orbit-ui-flip";
+
+function widgetGrid(parent, { label, editing = false, onReorder, even = true } = {}) {
+  const root = el(parent, "div", "orbit-ui-widget-grid");
+  root.setAttribute("role", "list");
+  if (label) root.setAttribute("aria-label", label);
+  const win = winOf(root);
+  const tiles = new Map(), byElement = new Map();
+  // Announces keyboard moves; out of the flow, like every .orbit-ui-sr.
+  const status = el(root, "div", "orbit-ui-sr");
+  status.setAttribute("role", "status");
+  let columns = 0, width = -1, observer = null, editingOn = false, drag = null;
+
+  const motion = () => {
+    const style = win.getComputedStyle(root);
+    return { reduce: Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches),
+      duration: parseFloat(style.getPropertyValue("--orbit-ui-slow")) || 180, easing: style.getPropertyValue("--orbit-ui-ease").trim() || "ease" };
+  };
+  const elements = () => [...root.children].filter(node => byElement.has(node));
+  const order = () => elements().map(node => byElement.get(node).id);
+  function place(tile) {
+    const [wide, high] = sizeOf(tile.size) || [2, 2], span = columns ? Math.min(wide, columns) : wide;
+    tile.el.style.gridColumn = `span ${span}`; tile.el.style.gridRow = `span ${high}`;
+  }
+  function fit() {
+    arm();
+    const box = root.clientWidth;
+    if (!box) return;
+    width = box;
+    const style = win.getComputedStyle(root), gap = parseFloat(style.columnGap) || 12, cell = parseFloat(style.getPropertyValue("--orbit-ui-widget-min")) || 164;
+    columns = clamp(Math.floor((box + gap) / (cell + gap)), 2, 12);
+    // From five up an odd count drops to the even one below it, so tiles two and four cells wide pack without holes
+    // (seven cells of 164px leave a column of gaps beside every 4 + 2 row); even: false keeps the count as it is.
+    if (even && columns > 4 && columns % 2) columns--;
+    root.style.setProperty("--orbit-ui-widget-cols", String(columns));
+    // Tiles are a tint over whatever lies under the grid; the opaque things in them (a lifted tile, a table's sticky
+    // head, the rings around dots) mix the same tint into the surface: Obsidian's sidebars are the secondary one.
+    if (!style.getPropertyValue("--orbit-ui-widget-page").trim() || root.style.getPropertyValue("--orbit-ui-widget-page")) {
+      root.style.setProperty("--orbit-ui-widget-page", root.closest(".mod-left-split, .mod-right-split, .workspace-drawer") ? "var(--background-secondary)" : "var(--background-primary)");
+    }
+    for (const tile of tiles.values()) place(tile);
+  }
+  function arm() {
+    if (observer || !win.ResizeObserver) return;
+    observer = new win.ResizeObserver(() => {
+      if (!root.isConnected) { stop(); return; }
+      if (root.clientWidth !== width) fit();
+    });
+    observer.observe(root);
+  }
+  function stop() { endDrag(true); observer?.disconnect(); observer = null; width = -1; }
+
+  // The others glide from where they were to where they are now (FLIP), in --orbit-ui-slow; a glide still running starts
+  // from where it is. With reduced motion they move at once.
+  function flip(change, still) {
+    const { reduce, duration, easing } = motion();
+    const moving = elements().filter(node => node !== still && node !== drag?.tile.el);
+    const before = reduce ? null : new Map(moving.map(node => [node, node.getBoundingClientRect()]));
+    for (const node of moving) for (const animation of node.getAnimations?.() || []) if (animation.id === FLIP) animation.cancel();
+    change();
+    if (reduce) return;
+    for (const node of moving) {
+      if (!node.isConnected) continue;
+      const from = before.get(node), to = node.getBoundingClientRect(), dx = from.left - to.left, dy = from.top - to.top;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      node.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration, easing, id: FLIP });
+    }
+  }
+  // Puts `node` at `index` among the tiles by moving the tiles between, never `node` itself: a moved element would lose
+  // the pointer it captured and the focus inside it.
+  function reorder(node, index) {
+    const items = elements(), from = items.indexOf(node), to = clamp(index, 0, items.length - 1);
+    if (from < 0 || from === to) return false;
+    if (from < to) for (const other of items.slice(from + 1, to + 1)) root.insertBefore(other, node);
+    else { const after = node.nextSibling; for (const other of items.slice(to, from)) root.insertBefore(other, after); }
+    return true;
+  }
+  const announce = node => { status.textContent = t("Moved to position {index} of {count}", { index: elements().indexOf(node) + 1, count: tiles.size }); };
+
+  function add(tile) {
+    if (!tile?.el) return tile;
+    const previous = tiles.get(tile.id);
+    if (previous && previous !== tile) remove(previous.id);
+    tiles.set(tile.id, tile); byElement.set(tile.el, tile); homes.set(tile.el, internals);
+    tile.el.setAttribute("role", "listitem");
+    if (tile.el.parentNode !== root) root.insertBefore(tile.el, status);
+    place(tile);
+    return tile;
+  }
+  function remove(id) {
+    const tile = tiles.get(id);
+    if (!tile) return null;
+    if (drag?.tile === tile) endDrag(true);
+    flip(() => { tile.el.remove(); tiles.delete(id); byElement.delete(tile.el); homes.delete(tile.el); tile.el.removeAttribute("role"); }, tile.el);
+    return tile;
+  }
+  function move(id, index) {
+    const tile = tiles.get(id);
+    if (tile) flip(() => reorder(tile.el, index), null);
+    return order();
+  }
+  function setEditing(on) {
+    editingOn = Boolean(on);
+    root.classList.toggle("is-editing", editingOn);
+    if (!editingOn) endDrag(true);
+  }
+  function moveBy(tile, step) {
+    if (!editingOn) return false;
+    const items = elements(), index = items.indexOf(tile.el);
+    let moved = false;
+    flip(() => { moved = reorder(tile.el, index + step); }, null);
+    if (moved) { announce(tile.el); onReorder?.(order()); }
+    return true;
+  }
+
+  // Dragging: the tile captures the pointer and follows it (lifted: --orbit-ui-shadow-pop, 2% larger), a dashed slot
+  // marks where it will land, and the tile under the pointer's middle trades places with it (the DOM order follows,
+  // the others glide). Near the scrolling container's top or bottom edge the container scrolls (one animation frame
+  // at a time, only while there).
+  const scrollerOf = node => {
+    for (let at = node.parentElement; at; at = at.parentElement) {
+      const style = win.getComputedStyle(at);
+      if (/(auto|scroll)/.test(style.overflowY) && at.scrollHeight > at.clientHeight) return at;
+    }
+    return null;
+  };
+  function startDrag(tile, event) {
+    if (!editingOn || drag || event.button !== 0 || event.target.closest?.("button:not(.orbit-ui-widget-grip), input, select, textarea, a, [contenteditable='true']")) return;
+    event.preventDefault();
+    try { tile.el.setPointerCapture(event.pointerId); } catch { return; }
+    drag = { tile, pointer: event.pointerId, x0: event.clientX, y0: event.clientY, x: event.clientX, y: event.clientY, lifted: false, start: order(), last: null, frame: 0 };
+    for (const [type, listener] of DRAG_EVENTS) tile.el.addEventListener(type, listener);
+    // Escape cancels wherever the focus is, so the drag leaves the focus alone; the listener lives as long as the drag.
+    docOf(root).addEventListener("keydown", onKey, true);
+  }
+  function follow() {
+    const node = drag.tile.el, box = root.getBoundingClientRect();
+    const x = drag.x - box.left - drag.grabX - node.offsetLeft, y = drag.y - box.top - drag.grabY - node.offsetTop;
+    node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) scale(${drag.scale})`;
+  }
+  function mark() {
+    const node = drag.tile.el;
+    drag.slot.style.transform = `translate(${node.offsetLeft}px, ${node.offsetTop}px)`;
+    drag.slot.style.width = `${node.offsetWidth}px`; drag.slot.style.height = `${node.offsetHeight}px`;
+  }
+  function lift() {
+    const node = drag.tile.el, box = node.getBoundingClientRect();
+    drag.lifted = true; drag.grabX = drag.x0 - box.left; drag.grabY = drag.y0 - box.top; drag.scale = motion().reduce ? 1 : 1.02;
+    drag.scroller = scrollerOf(root);
+    for (const animation of node.getAnimations?.() || []) animation.cancel();
+    root.classList.add("is-dragging"); node.classList.add("is-lifted");
+    // The slot appears in place; only its later moves glide.
+    drag.slot = el(root, "div", "orbit-ui-widget-slot");
+    drag.slot.style.transition = "none";
+    mark();
+    void drag.slot.offsetWidth;
+    drag.slot.style.transition = "";
+  }
+  function hover() {
+    const node = drag.tile.el, box = root.getBoundingClientRect(), x = drag.x - box.left, y = drag.y - box.top;
+    let target = null, end = 0;
+    for (const other of elements()) {
+      if (other === node) continue;
+      const left = other.offsetLeft, top = other.offsetTop, wide = other.offsetWidth, high = other.offsetHeight;
+      end = Math.max(end, top + high);
+      const insetX = Math.min(wide * 0.2, 40), insetY = Math.min(high * 0.2, 40);
+      if (x >= left + insetX && x <= left + wide - insetX && y >= top + insetY && y <= top + high - insetY) target = other;
+    }
+    // Below every tile: the end of the grid.
+    const items = elements(), index = target ? items.indexOf(target) : y > end ? items.length - 1 : -1;
+    if (index < 0) { drag.last = null; return; }
+    const key = target || "end";
+    if (key === drag.last) return;
+    drag.last = key;
+    let moved = false;
+    flip(() => { moved = reorder(node, index); }, node);
+    if (moved) { follow(); mark(); }
+  }
+  function scrollEdge() {
+    const scroller = drag?.scroller;
+    if (!scroller) return;
+    const box = scroller.getBoundingClientRect(), zone = 48;
+    const push = drag.y < box.top + zone ? drag.y - box.top - zone : drag.y > box.bottom - zone ? drag.y - box.bottom + zone : 0;
+    if (!push) { win.cancelAnimationFrame(drag.frame); drag.frame = 0; return; }
+    if (drag.frame) return;
+    drag.frame = win.requestAnimationFrame(() => {
+      if (!drag) return;
+      drag.frame = 0;
+      const before = scroller.scrollTop;
+      scroller.scrollTop += clamp(push / zone, -1, 1) * 14;
+      if (scroller.scrollTop !== before) { follow(); hover(); mark(); }
+      scrollEdge();
+    });
+  }
+  function onMove(event) {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    drag.x = event.clientX; drag.y = event.clientY;
+    if (!drag.lifted) { if (Math.hypot(drag.x - drag.x0, drag.y - drag.y0) < 4) return; lift(); }
+    follow(); hover(); scrollEdge();
+  }
+  const onUp = event => { if (drag && (event.pointerId === undefined || event.pointerId === drag.pointer)) endDrag(true); };
+  const onKey = event => { if (drag && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); endDrag(false); } };
+  const DRAG_EVENTS = [["pointermove", onMove], ["pointerup", onUp], ["pointercancel", onUp], ["lostpointercapture", onUp]];
+  // Ends a drag: keep the new order (a drop) or go back to the order it started from (Escape). The tile lands from where
+  // it hangs into its slot.
+  function endDrag(keep) {
+    if (!drag) return;
+    const { tile, lifted, start, pointer, frame, slot } = drag, node = tile.el;
+    drag = null;
+    win.cancelAnimationFrame(frame);
+    for (const [type, listener] of DRAG_EVENTS) node.removeEventListener(type, listener);
+    docOf(root).removeEventListener("keydown", onKey, true);
+    try { if (node.hasPointerCapture?.(pointer)) node.releasePointerCapture(pointer); } catch { /* Already released. */ }
+    slot?.remove();
+    if (!lifted) return;
+    if (!keep) flip(() => { for (const id of start) { const other = tiles.get(id); if (other) root.insertBefore(other.el, status); } }, null);
+    root.classList.remove("is-dragging");
+    const hanging = node.style.transform, { reduce, duration, easing } = motion();
+    node.style.transform = "";
+    if (reduce || !hanging || !node.isConnected) node.classList.remove("is-lifted");
+    else {
+      const landing = node.animate([{ transform: hanging }, { transform: "none" }], { duration, easing, id: FLIP });
+      landing.onfinish = landing.oncancel = () => node.classList.remove("is-lifted");
+    }
+    const now = order();
+    if (keep && now.join("\n") !== start.join("\n")) onReorder?.(now);
+  }
+
+  const internals = { startDrag, moveBy, place, flip, remove, editing: () => editingOn };
+  const destroy = () => { stop(); root.remove(); };
+  arm();
+  setEditing(editing);
+  return { el: root, add, remove, order, setEditing, fit, move, destroy };
+}
+
+// The size control's glyph: the tile's footprint as a little grid of cells.
+function sizeGlyph(parent, wide, high) {
+  const unit = wide > 4 || high > 3 ? 2.5 : 3.5, gap = 1, w = Math.min(wide, 6), h = Math.min(high, 4), shapes = [];
+  for (let row = 0; row < h; row++) for (let col = 0; col < w; col++) shapes.push(["rect", { x: col * (unit + gap), y: row * (unit + gap), width: unit, height: unit, rx: 0.8, fill: "currentColor" }]);
+  return drawSvg(parent, w * unit + (w - 1) * gap, h * unit + (h - 1) * gap, shapes);
+}
+let tileSerial = 0;
+function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, tone, onResize, onRemove, menu, actions = [] } = {}) {
+  const grid = target && typeof target.add === "function" && target.el ? target : null, parent = grid ? grid.el : target;
+  const root = docOf(parent).createElement("section");
+  root.className = "orbit-ui-widget";
+  const key = id ?? `tile-${tileSerial + 1}`;
+  root.dataset.widget = String(key);
+  let current = sizeOf(size) ? String(size) : "2x2";
+  const choices = [...new Set([...(Array.isArray(sizes) ? sizes : []), current].filter(sizeOf).map(String))]
+    .sort((a, b) => { const [aw, ah] = sizeOf(a), [bw, bh] = sizeOf(b); return aw * ah - bw * bh || aw - bw; });
+  root.dataset.size = current;
+  if (tone) root.dataset.tone = tone;
+  let removeButton = null;
+  if (onRemove) {
+    removeButton = iconButton(root, { icon: "minus", label: t("Remove {name}", { name: title }), size: "small", onClick: () => { if (onRemove() !== false) homes.get(root)?.remove(key); } });
+    removeButton.classList.add("orbit-ui-widget-remove"); removeButton.dataset.action = "remove";
+  }
+  const head = el(root, "header", "orbit-ui-widget-head");
+  const grip = iconButton(head, { icon: "grip-vertical", label: t("Drag to rearrange"), size: "small" });
+  grip.classList.add("orbit-ui-widget-grip"); grip.dataset.action = "drag"; grip.setAttribute("aria-keyshortcuts", "Alt+ArrowLeft Alt+ArrowRight");
+  if (icon) iconInto(el(head, "span", "orbit-ui-widget-icon"), icon);
+  const titleEl = el(head, "h3", "orbit-ui-widget-title", title);
+  titleEl.id = `orbit-ui-widget-title-${++tileSerial}`;
+  root.setAttribute("aria-labelledby", titleEl.id);
+  const captionEl = el(head, "span", "orbit-ui-widget-caption");
+  el(head, "span", "orbit-ui-spacer");
+  spinner(head).classList.add("orbit-ui-widget-busy");
+  const tools = el(head, "div", "orbit-ui-widget-actions");
+  for (const action of actions || []) {
+    const button = iconButton(tools, { icon: action.icon, label: action.label, size: "small", onClick: action.onClick });
+    if (action.id) button.dataset.action = String(action.id);
+  }
+  if (menu) {
+    const more = iconButton(tools, { icon: "more-horizontal", label: t("More"), size: "small", onClick: () => popover(more, menu, { placement: "bottom-end" }) });
+    more.setAttribute("aria-haspopup", "dialog"); more.dataset.action = "menu";
+  }
+  // The sizes: a radio group of footprints (one tab stop, arrows choose).
+  const picker = el(head, "div", "orbit-ui-segmented mod-icons orbit-ui-widget-sizes");
+  picker.setAttribute("role", "radiogroup"); picker.setAttribute("aria-label", t("Resize"));
+  const options = new Map();
+  for (const choice of choices.length > 1 ? choices : []) {
+    const [wide, high] = sizeOf(choice), option = el(picker, "button");
+    option.type = "button"; option.dataset.size = choice; option.setAttribute("role", "radio");
+    option.setAttribute("aria-label", t("{columns} × {rows}", { columns: wide, rows: high }));
+    sizeGlyph(option, wide, high);
+    option.addEventListener("click", () => choose(choice));
+    options.set(choice, option);
+  }
+  if (!options.size) picker.remove();
+  picker.addEventListener("keydown", event => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key], list = [...options.keys()], index = list.indexOf(current);
+    if (!step || index < 0 || event.altKey) return;
+    event.preventDefault(); event.stopPropagation();
+    choose(list[(index + step + list.length) % list.length]); options.get(current)?.focus();
+  });
+  const body = el(root, "div", "orbit-ui-widget-body");
+  const foot = el(root, "footer", "orbit-ui-widget-foot");
+  let emptyEl = null;
+
+  const showSize = () => { for (const [choice, option] of options) { const on = choice === current; option.setAttribute("aria-checked", String(on)); option.tabIndex = on ? 0 : -1; } };
+  function setSize(next) {
+    if (!sizeOf(next) || String(next) === current) return handle;
+    const apply = () => { current = String(next); root.dataset.size = current; showSize(); homes.get(root)?.place(handle); };
+    const home = homes.get(root);
+    if (home) home.flip(apply, null); else apply();
+    return handle;
+  }
+  function choose(next) { if (String(next) === current) return; setSize(next); onResize?.(current); }
+  function setTitle(text) {
+    titleEl.textContent = text ?? "";
+    removeButton?.setAttribute("aria-label", t("Remove {name}", { name: text ?? "" }));
+    return handle;
+  }
+  function setCaption(text) { captionEl.textContent = text ?? ""; captionEl.hidden = !text; return handle; }
+  function setBusy(on) { root.classList.toggle("is-busy", Boolean(on)); root.setAttribute("aria-busy", String(Boolean(on))); return handle; }
+  // An empty tile says so in place of its body (which stays, so a chart in it keeps its state for later).
+  function setEmpty(text) {
+    if (text === null || text === undefined || text === false) { emptyEl?.remove(); emptyEl = null; root.classList.remove("is-empty"); return handle; }
+    emptyEl ||= root.insertBefore(docOf(root).createElement("div"), foot);
+    emptyEl.className = "orbit-ui-widget-empty";
+    emptyEl.textContent = typeof text === "string" && text ? text : t("No data");
+    root.classList.add("is-empty");
+    return handle;
+  }
+  const handle = { el: root, head, body, foot, id: key, get size() { return current; }, setSize, setTitle, setCaption, setBusy, setEmpty };
+  root.addEventListener("pointerdown", event => homes.get(root)?.startDrag(handle, event));
+  // Alt+←/→ moves the tile in edit mode, from wherever the focus is inside it.
+  root.addEventListener("keydown", event => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    const home = homes.get(root);
+    if (!home?.editing()) return;
+    event.preventDefault(); event.stopPropagation();
+    home.moveBy(handle, event.key === "ArrowLeft" ? -1 : 1);
+  });
+  setTitle(title); setCaption(caption); showSize();
+  if (grid) grid.add(handle); else parent.appendChild(root);
+  return handle;
+}
+
+module.exports = {
+  formatNumber, formatPercent, widgetGrid, widget, stat, delta, barList, segmentBar, meter, legend, chartTip, tipRow, tipTitle, dataTable,
+};
+
+},
+"orbit-notify/src/stats-view.js": (module, exports) => {
+"use strict";
+// Orbit Notify: the statistics dashboard, the second view of the activity tab (round Feature 13, 0.1.0-dev.7). A board
+// of tiles on the UI kit's home-screen grid (ui-widgets.js widgetGrid and widget): the key figures first and largest, one
+// hero (the score), then the charts; each tile makes one point in one of a few sizes, and an edit mode lets the reader
+// rearrange, resize, hide and add tiles back, like widgets on a phone's home screen. The shell reads one result per
+// range through the host's `load` (the suite's buildStats result, as the dashboard's contract shapes it), keeps the
+// reader's choices through `saveState` (range, scope, layout, hidden tiles, each tile's metric and table twin; the host
+// stores them on this device), and redraws tile bodies in place when a choice changes: charts are destroyed before their
+// body is replaced, and once destroy() ran no listener, observer, frame or timer of the board is left. stats-widgets.js
+// draws each kind of tile; the model says what the suite calls things, which tiles exist, the default layout, the scopes
+// and the series. This file and stats-widgets.js are shared verbatim by both suites, so they speak of series, scopes,
+// sources, items and nodes only.
+//
+//   createStatsBoard({ host, model, load, backfill?, state?, saveState?, onScope?, onState?, openFolder?, logger? })
+//     load({ days, refresh, onProgress }) → Promise<result>; backfill({ onProgress }) → Promise<boolean: new days came>;
+//     onScope(id | null) after the scope changed; onState(board) after anything the host's toolbar shows changed (range,
+//     scope, day, edit mode, a read starting or ending); openFolder(path) → true when it showed the folder.
+//   → board: read({ refresh?, quiet? }), setRange(days), setScope(id | null), setDay(day | null), setEditing(on), reset(),
+//     openGallery(anchor), openScopes(anchor), scopeEntry(), destroy(); range, scope, day, editing, busy, stats
+//   boardState(value) → the reader's choices as stored, field by field (a field that does not check out falls back)
+//   RANGES: the ranges in days (7, 30, 90, 365)
+//
+// The model (each suite brings its own, in the module beside this one):
+//   version                     the default layout's version: a layout saved under another one gives way to the default
+//   metrics: { [id]: { label, short?, unit?, icon?, good? } }   the result's metric ids as the suite names them; `good`
+//                               ("up", "down", "none") colours a change, `short` heads a table column
+//   sources: [{ id, label, color, words, removed?, pages? }]     the kinds of writing in order, with their metric ids
+//   dimensions: { [id]: { label, color } }                        the score table's parts
+//   statuses: [{ id, label, color }]                              task states, in the overview's order
+//   widgets: [{ id, kind?, title, icon, describe, sizes?, size?, metric?, metrics?, detail?(metrics, ctx), draw?, … }]
+//                               the tiles this board may show (stats-widgets.js has the kinds; an entry with a draw of its
+//                               own is a kind of its own); `metrics` lists a tile's choices or columns ("score" included)
+//   layout: [{ id, size }]      the default board, in order
+//   scopes(result) → [{ id, label, icon?(parent), hint? }]       what the board can narrow to; [] hides the scope control
+//   series(result) → [{ id, label, color, icon?(parent), counted? }]   the lines and rows without a scope
+//   graph?(result, scope) → { nodes, links, kinds }; pick?(id, ctx)    the network tile's graph and a node's click
+//   overview: [{ id, label, value(result), format? }]; overviewNotes?(result) → [text]
+//   texts: { board, everyone, scopes, score, scoreNote, overall, notCounted, average, total, root, tasks, heatScore,
+//     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, … }: the suite's words,
+//     with {placeholders}
+const { Notice } = require("obsidian");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const w = __orbitUse("orbit-collab-core/ui-widgets.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { addDays } = __orbitUse("orbit-collab-core/stats.js");
+const { catalog } = __orbitUse("orbit-notify/src/stats-widgets.js");
+
+const RANGES = Object.freeze([7, 30, 90, 365]);
+const ID = /^[A-Za-z][\w-]{0,47}$/, SIZE = /^(?:[1-9]|1[0-2])x[1-6]$/, MAX = 48;
+const EMPTY = Object.freeze({});
+const num = value => (Number.isFinite(value) ? value : 0);
+const sizeOf = size => (SIZE.test(String(size)) ? String(size).split("x").map(Number) : [2, 2]);
+const pick = (item, scope) => (scope ? item?.series?.[scope] : item?.total) || EMPTY;
+const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
+const fill = (template, values = {}) => String(template ?? "").replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(values, key) ? String(values[key]) : match));
+
+// ---- The stored choices -------------------------------------------------------------------------------------------------
+// { range, scope, layout, hidden, choices, version }: the range in days; the scope's id (null: everything); the board's
+// tiles in order with their sizes (null until the reader changed it: the model's default); the default tiles the reader
+// took off (so a later build does not add them again); per tile the chosen metric and whether it shows its table.
+function boardState(value) {
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const seen = new Set(), layout = [];
+  for (const item of Array.isArray(source.layout) ? source.layout : []) {
+    if (layout.length >= MAX || !item || typeof item.id !== "string" || !ID.test(item.id) || seen.has(item.id) || !SIZE.test(String(item.size))) continue;
+    seen.add(item.id); layout.push({ id: item.id, size: String(item.size) });
+  }
+  const hidden = [...new Set((Array.isArray(source.hidden) ? source.hidden : []).filter(id => typeof id === "string" && ID.test(id)))].slice(0, MAX);
+  const choices = {}, given = source.choices && typeof source.choices === "object" && !Array.isArray(source.choices) ? source.choices : {};
+  for (const [id, choice] of Object.entries(given).slice(0, MAX)) {
+    if (!ID.test(id) || !choice || typeof choice !== "object") continue;
+    const entry = {};
+    if (typeof choice.metric === "string" && ID.test(choice.metric)) entry.metric = choice.metric;
+    if (choice.table === true) entry.table = true;
+    if (Object.keys(entry).length) choices[id] = entry;
+  }
+  const scope = typeof source.scope === "string" && source.scope && source.scope.length <= 128 && !/[\u0000-\u001f]/.test(source.scope) ? source.scope : null;
+  return { range: RANGES.includes(source.range) ? source.range : 30, scope, layout: Array.isArray(source.layout) ? layout : null, hidden, choices,
+    version: Number.isSafeInteger(source.version) && source.version >= 0 ? source.version : 0 };
+}
+
+// ---- Dates --------------------------------------------------------------------------------------------------------------
+// "short" 11/13 (axes), "day" 11月13日 (chips, captions), "long" with the weekday, and the year when it is not this one.
+const dateFormats = new Map();
+function dateText(key, form = "day") {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ""));
+  if (!match) return "";
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12), lang = language(), other = date.getFullYear() !== new Date().getFullYear();
+  const options = form === "short" ? { month: "numeric", day: "numeric" } : { month: lang === "en" ? "short" : "long", day: "numeric", ...(form === "long" ? { weekday: "short" } : {}), ...(other && form !== "short" ? { year: "numeric" } : {}) };
+  const id = `${lang}:${JSON.stringify(options)}`;
+  try { if (!dateFormats.has(id)) dateFormats.set(id, new Intl.DateTimeFormat(lang, options)); return dateFormats.get(id).format(date); } catch { return String(key); }
+}
+const rangeName = days => (days === 365 ? t("1 year") : t("{count} days", { count: days }));
+// A few days in a line: consecutive days as one span ("11月2日–11月5日"), at most four spans.
+function dayList(days) {
+  const spans = [];
+  for (const key of [...new Set(days)].sort()) { const last = spans.at(-1); if (last && addDays(last[1], 1) === key) last[1] = key; else spans.push([key, key]); }
+  const text = spans.map(([from, to]) => (from === to ? dateText(from) : `${dateText(from)}–${dateText(to)}`));
+  return (text.length > 4 ? [...text.slice(0, 4), "…"] : text).join(language() === "en" ? ", " : "、");
+}
+
+// ---- The board ----------------------------------------------------------------------------------------------------------
+function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, logger } = {}) {
+  const doc = docOf(host), defs = new Map(catalog(model).map(def => [def.id, def])), version = Number.isSafeInteger(model?.version) ? model.version : 0;
+  let choices = boardState(state), stats = null, day = null, editing = false, reading = 0, ended = false, filled = false, busy = false, filling = null;
+  let cache = { stats: null, series: [], scopes: [] }, columns = "";
+  const root = kit.el(host, "div", "orbit-notify-stats");
+  const status = kit.el(root, "div", "orbit-notify-stats-status");
+  const frame = kit.el(root, "div", "orbit-notify-stats-frame");
+  frame.hidden = true;
+  const grid = w.widgetGrid(frame, { label: text("board") || t("Statistics"), onReorder: () => { keepLayout(); changed(); } });
+  const note = kit.el(frame, "p", "orbit-notify-stats-coverage");
+  note.hidden = true;
+  const entries = new Map();
+  // When the grid's column count changes, tiles that fill their body by measuring it (rows that fit, columns that fit)
+  // draw again; the kit's grid sets the count first, as its observer is older than this one.
+  const Observer = doc.defaultView?.ResizeObserver;
+  const observer = Observer ? new Observer(() => {
+    const now = grid.el.style.getPropertyValue("--orbit-ui-widget-cols");
+    if (now === columns) return;
+    const before = columns;
+    columns = now;
+    if (before && stats) redraw(def => def.fluid);
+  }) : null;
+  observer?.observe(grid.el);
+
+  function text(name, values) {
+    const value = model?.texts?.[name];
+    return typeof value === "function" ? value(values || {}) : value ? fill(value, values) : "";
+  }
+  function changed() { try { onState?.(api); } catch { /* The host's toolbar follows on the next change. */ } }
+  function save() { try { saveState?.(snapshot()); } catch { /* The choice holds for this session. */ } }
+  function snapshot() { return { range: choices.range, scope: choices.scope, layout: choices.layout ? choices.layout.map(item => ({ ...item })) : null, hidden: [...choices.hidden], choices: JSON.parse(JSON.stringify(choices.choices)), version: choices.version }; }
+
+  // The model's series and scopes of the result on screen, made once per result.
+  function lists() {
+    if (cache.stats !== stats) {
+      let series = [], scopes = [];
+      try { series = stats ? model.series?.(stats) || [] : []; } catch { series = []; }
+      try { scopes = stats ? model.scopes?.(stats) || [] : []; } catch { scopes = []; }
+      cache = { stats, series, scopes };
+    }
+    return cache;
+  }
+  const entryOf = id => lists().series.find(item => item.id === id) || lists().scopes.find(item => item.id === id) || null;
+  // The scope on screen: the stored one while the result knows it, else everything.
+  const scopeOf = () => (choices.scope && lists().scopes.some(item => item.id === choices.scope) ? choices.scope : null);
+
+  // ---- Reading ----
+  async function read({ refresh = false, quiet = false } = {}) {
+    if (ended) return null;
+    const generation = ++reading, days = choices.range;
+    busy = true;
+    root.classList.toggle("is-reloading", Boolean(stats) && !quiet);
+    if (!stats) loading(null);
+    changed();
+    let result = null;
+    try { result = await load({ days, refresh: refresh === true, onProgress: progress => { if (generation === reading && !stats && !ended) loading(progress); } }); }
+    catch (error) {
+      if (generation !== reading || ended) return null;
+      busy = false; root.classList.remove("is-reloading");
+      failed(error); changed();
+      return null;
+    }
+    if (generation !== reading || ended) return null;
+    busy = false; root.classList.remove("is-reloading");
+    stats = result && typeof result === "object" ? result : null;
+    if (day && !(stats?.days || []).some(item => item.day === day)) day = null;
+    render(); changed();
+    if (!filled && typeof backfill === "function" && stats) fillIn();
+    return stats;
+  }
+  // The first read waits with the kit's spinner and the engine's progress; later reads keep the board, dimmed.
+  function loading(progress) {
+    frame.hidden = true;
+    let box = status.querySelector(":scope > .orbit-notify-stats-loading");
+    if (!box) {
+      status.replaceChildren();
+      box = kit.el(status, "div", "orbit-notify-stats-loading");
+      kit.spinner(box);
+      kit.el(box, "span", "orbit-notify-stats-loading-text");
+    }
+    box.lastElementChild.textContent = progress?.total > 0 ? t("Counting day {done} of {total}…", { done: Math.min(progress.done, progress.total), total: progress.total }) : t("Loading statistics…");
+  }
+  function failed(error) {
+    frame.hidden = true;
+    status.replaceChildren();
+    kit.empty(status, { icon: "circle-alert", text: t(error?.message || "Statistics are unavailable."), action: { label: t("Refresh"), icon: "refresh-cw", size: "small", onClick: () => { void read(); } } });
+  }
+  // After the first result, once: the backfill fills the days the heatmap reaches; new days bring a quiet read.
+  function fillIn() {
+    filled = true;
+    Promise.resolve().then(() => backfill({ onProgress: progress => { if (ended) return; filling = progress; captions(def => (def.kind || def.id) === "heatmap"); } }))
+      .then(fresh => { filling = null; if (ended) return; if (fresh) void read({ quiet: true }); else captions(def => (def.kind || def.id) === "heatmap"); })
+      .catch(() => { filling = null; if (!ended) captions(def => (def.kind || def.id) === "heatmap"); });
+  }
+
+  // ---- Layout ----
+  // The tiles in order: the saved layout of this version (unknown tiles dropped, default tiles of a later build that the
+  // reader never took off appended), else the model's default.
+  function placed() {
+    const saved = choices.layout && choices.version === version ? choices.layout : null, hidden = new Set(saved ? choices.hidden : []), out = [], seen = new Set();
+    const take = item => { const def = defs.get(item?.id); if (!def || seen.has(def.id)) return; seen.add(def.id); out.push({ id: def.id, size: def.sizes.includes(item.size) ? item.size : def.size }); };
+    for (const item of saved || model?.layout || []) take(item);
+    if (saved) for (const item of model?.layout || []) if (!hidden.has(item.id)) take(item);
+    return out;
+  }
+  function keepLayout() {
+    const layout = grid.order().filter(id => entries.has(id)).map(id => ({ id, size: entries.get(id).tile.size }));
+    const shown = new Set(layout.map(item => item.id));
+    choices = { ...choices, layout, hidden: (model?.layout || []).map(item => item.id).filter(id => !shown.has(id)), version };
+    save();
+  }
+  function create(item) {
+    const def = defs.get(item.id), entry = { def, tile: null, items: new Set() };
+    const actions = (def.actions || []).map(action => ({ id: action.id, icon: action.icon, label: typeof action.label === "function" ? action.label(context(entry)) : action.label,
+      onClick: event => { try { action.run(context(entry), event.currentTarget); } catch (error) { logger?.warn?.("notify.stats-action", { widget: def.id, error: error?.name || "Error" }); } } }));
+    entry.tile = w.widget(grid, { id: def.id, title: def.title, icon: def.icon, size: item.size, sizes: def.sizes, tone: def.tone, actions,
+      onResize: () => { keepLayout(); draw(entry); changed(); }, onRemove: () => { removeTile(def.id); return false; }, menu: (panel, close) => menu(entry, panel, close) });
+    entries.set(def.id, entry);
+    return entry;
+  }
+  // Puts the tiles of the layout on the grid in its order (tiles that left are released first).
+  function arrange() {
+    const want = placed(), ids = new Set(want.map(item => item.id));
+    for (const [id, entry] of [...entries]) if (!ids.has(id)) { release(entry); entries.delete(id); grid.remove(id); }
+    for (const item of want) { const entry = entries.get(item.id); if (!entry) create(item); else if (entry.tile.size !== item.size) entry.tile.setSize(item.size); }
+    if (grid.order().join("\n") !== want.map(item => item.id).join("\n")) want.forEach((item, index) => grid.move(item.id, index));
+  }
+  function removeTile(id) {
+    const entry = entries.get(id);
+    if (!entry) return;
+    release(entry); entries.delete(id); grid.remove(id);
+    keepLayout(); changed();
+  }
+  function addTile(id) {
+    const def = defs.get(id);
+    if (!def || entries.has(id)) return;
+    const entry = create({ id, size: def.size });
+    keepLayout();
+    if (stats) draw(entry);
+    entry.tile.el.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    changed();
+  }
+  function setEditing(on) {
+    editing = Boolean(on);
+    grid.setEditing(editing); root.classList.toggle("is-editing", editing);
+    changed();
+  }
+  // The default layout again (tile choices stay).
+  function reset() {
+    choices = { ...choices, layout: null, hidden: [], version };
+    save();
+    for (const [id, entry] of [...entries]) { release(entry); entries.delete(id); grid.remove(id); }
+    if (stats && !frame.hidden) { arrange(); for (const entry of entries.values()) draw(entry); }
+    changed();
+  }
+
+  // ---- Drawing ----
+  function render() {
+    status.replaceChildren();
+    if (!stats || quiet(stats)) { frame.hidden = true; if (stats) nothing(); return; }
+    frame.hidden = false;
+    arrange();
+    grid.fit();
+    columns = grid.el.style.getPropertyValue("--orbit-ui-widget-cols");
+    redraw();
+    coverage();
+  }
+  // A range in which nothing happened says so, with the next longer range as the way out.
+  const quiet = result => (result.days || []).every(item => Object.values(item.total || {}).every(value => !value));
+  function nothing() {
+    const wider = RANGES.find(span => span > choices.range);
+    kit.empty(status, { icon: "calendar-x", text: t("No activity in the last {range}.", { range: rangeName(choices.range) }),
+      action: wider ? { label: t("Show the last {range}", { range: rangeName(wider) }), size: "small", onClick: () => setRange(wider) } : undefined });
+  }
+  function release(entry) {
+    for (const item of entry.items) { try { item.destroy?.(); } catch { /* Already gone. */ } }
+    entry.items.clear();
+  }
+  function draw(entry, { measured = false } = {}) {
+    if (!measured) measure(entry);
+    release(entry);
+    const { tile, def } = entry;
+    tile.body.replaceChildren(); tile.foot.replaceChildren(); tile.setEmpty(null);
+    if (!stats) return;
+    const ctx = context(entry), table = Boolean(ctx.choice.table && def.table);
+    tile.el.classList.toggle("is-table", table);
+    try { tile.setCaption(def.caption?.(ctx) || ""); } catch { tile.setCaption(""); }
+    try {
+      if (table) { const spec = def.table(ctx); w.dataTable(tile.body, { columns: spec.columns, rows: spec.rows, sort: spec.sort, decorate: spec.decorate }); }
+      else def.draw(ctx);
+    } catch (error) {
+      release(entry); tile.body.replaceChildren(); tile.setEmpty(t("This widget could not be drawn."));
+      logger?.warn?.("notify.stats-widget", { widget: def.id, error: error?.name || "Error" });
+    }
+  }
+  // Every tile (or those `only` picks) again; their bodies are measured first, in one layout, before any of them changes.
+  function redraw(only) {
+    const list = [...entries.values()].filter(entry => !only || only(entry.def));
+    for (const entry of list) measure(entry);
+    for (const entry of list) draw(entry, { measured: true });
+  }
+  // A body keeps its size while its content changes (the grid sizes the tile), so a draw reads the size taken before.
+  function measure(entry) { entry.box = { width: entry.tile.body.clientWidth, height: entry.tile.body.clientHeight }; }
+  function captions(only) {
+    for (const entry of entries.values()) {
+      if (only && !only(entry.def)) continue;
+      try { entry.tile.setCaption(entry.def.caption?.(context(entry)) || ""); } catch { /* The caption stays. */ }
+    }
+  }
+  // One quiet line under the grid: days of the range that are not counted, estimated or outside the score's span, and
+  // what the engine could not read.
+  function coverage() {
+    const info = stats?.coverage || {}, inRange = new Set((stats?.days || []).map(item => item.day)), parts = [];
+    const missing = (info.missing || []).filter(key => inRange.has(key)), estimated = (info.estimated || []).filter(key => inRange.has(key));
+    if (missing.length) parts.push(t("{count} days of this range are not counted: {days}.", { count: missing.length, days: dayList(missing) }));
+    if (info.counted && Number.isFinite(info.counted.days) && info.counted.days < num(stats?.range?.days)) parts.push(text("counted", { day: dateText(info.counted.from), count: info.counted.days }));
+    if (estimated.length) parts.push(text("estimatedDays", { count: estimated.length, days: dayList(estimated) }));
+    for (const sentence of String(info.note || "").split(/(?<=\.)\s+/)) if (sentence.trim()) parts.push(t(sentence.trim()));
+    note.textContent = parts.filter(Boolean).join(language() === "en" ? " " : "");
+    note.hidden = !note.textContent;
+  }
+  function context(entry, extra = {}) {
+    const def = entry.def, tile = extra.tile || entry.tile, body = extra.body || tile?.body, size = extra.size || tile?.size || def.size, [wide, high] = sizeOf(size), scope = scopeOf();
+    const estimate = sizeOf(size), cell = 166, row = 148;
+    return {
+      stats, model, def, tile, body, scope, day, size, wide, high, choice: choices.choices[def.id] || EMPTY,
+      metrics: at => (at ? pick((stats?.days || []).find(item => item.day === at), scope) : pick(stats?.totals, scope)),
+      previous: () => (stats?.previous ? pick(stats.previous, scope) : null),
+      values: metric => (stats?.days || []).map(item => num(pick(item, scope)[metric])),
+      color: () => (scope ? entryOf(scope)?.color : null) || "var(--orbit-ui-data-accent)",
+      series: () => lists().series,
+      entry: id => entryOf(id),
+      dayIndex: () => (day ? (stats?.days || []).findIndex(item => item.day === day) : -1),
+      date: (key, form) => dateText(key, form),
+      range: () => t("Last {range}", { range: rangeName(choices.range) }),
+      against: () => t("vs the {range} before", { range: rangeName(choices.range) }),
+      text: (name, values) => text(name, values),
+      chart: item => { if (item && typeof item.destroy === "function") entry.items.add(item); return item; },
+      setScope, setDay, choose: patch => choose(def.id, patch), explain,
+      canOpen: () => typeof openFolder === "function",
+      openFolder: path => { try { return openFolder?.(path) === true; } catch { return false; } },
+      notice: message => { try { new Notice(message); } catch { /* Nothing to show it in. */ } },
+      width: () => (body === entry.tile?.body && entry.box?.width) || body?.clientWidth || estimate[0] * cell,
+      height: () => (body === entry.tile?.body && entry.box?.height) || body?.clientHeight || estimate[1] * (row + 12) - 70,
+      filling: () => filling,
+    };
+  }
+
+  // ---- Choices ----
+  function choose(id, patch) {
+    const entry = { ...(choices.choices[id] || {}), ...patch };
+    for (const key of Object.keys(entry)) if (entry[key] === false || entry[key] === null || entry[key] === undefined) delete entry[key];
+    const next = { ...choices.choices };
+    if (Object.keys(entry).length) next[id] = entry; else delete next[id];
+    choices = { ...choices, choices: next };
+    save();
+    const target = entries.get(id);
+    if (target) draw(target);
+  }
+  function setRange(days, { keepDay = false } = {}) {
+    if (!RANGES.includes(days) || (days === choices.range && !keepDay)) return;
+    choices = { ...choices, range: days };
+    if (!keepDay) day = null;
+    save();
+    void read();
+  }
+  function setScope(id) {
+    const next = id && lists().scopes.some(item => item.id === id) ? id : null;
+    if (next === scopeOf()) return;
+    choices = { ...choices, scope: next };
+    save();
+    if (stats && !frame.hidden) { redraw(); }
+    try { onScope?.(next); } catch { /* The host follows on the next change. */ }
+    changed();
+  }
+  // A day of the range is focused (again: unfocused); a day before the range widens the range to the shortest that holds it.
+  function setDay(value) {
+    if (!value || !stats) { if (day === null) return; day = null; redraw(def => def.days); changed(); return; }
+    if ((stats.days || []).some(item => item.day === value)) { day = day === value ? null : value; redraw(def => def.days); changed(); return; }
+    const to = stats.range?.to || "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value)) || value > to) return;
+    const back = Math.round((new Date(`${to}T12:00:00`) - new Date(`${value}T12:00:00`)) / 86400000) + 1, wider = RANGES.find(span => span >= back);
+    if (!wider) return;
+    day = value;
+    setRange(wider, { keepDay: true });
+    changed();
+  }
+
+  // ---- Popovers ----
+  function menu(entry, panel, close) {
+    const ctx = context(entry), def = entry.def, choice = ctx.choice, options = def.choices?.(ctx) || [];
+    if (options.length > 1) {
+      const section = kit.popSection(panel, t("Show"));
+      const current = options.some(option => option.id === choice.metric) ? choice.metric : options[0].id;
+      for (const option of options) kit.popRow(section, { label: option.label, checked: option.id === current, onClick: () => { close(); choose(def.id, { metric: option.id }); } }).dataset.metric = option.id;
+    }
+    const actions = kit.popSection(panel);
+    if (def.table) kit.popRow(actions, { label: choice.table ? t("Show chart") : t("Show data"), icon: choice.table ? "chart-column" : "table-2", onClick: () => { close(); choose(def.id, { table: !choice.table }); } }).dataset.action = "table";
+    for (const item of def.menu?.(ctx) || []) kit.popRow(actions, { label: item.label, icon: item.icon, onClick: () => { close(); void Promise.resolve().then(item.run).catch(() => {}); } }).dataset.action = item.id;
+    kit.popRow(actions, { label: t("Remove widget"), icon: "circle-minus", onClick: () => { close(); removeTile(def.id); } }).dataset.action = "remove";
+  }
+  // Every tile of the catalog that is not on the board: icon, name, one line on what it shows, its sizes.
+  function openGallery(anchor) {
+    return kit.popover(anchor, (panel, close) => {
+      panel.classList.add("orbit-notify-stats-gallery");
+      const missing = [...defs.values()].filter(def => !entries.has(def.id));
+      if (!missing.length) { kit.el(kit.popSection(panel), "p", "orbit-notify-stats-gallery-empty", t("Every widget is on the board.")); return; }
+      const section = kit.popSection(panel, t("Widgets to add"));
+      for (const def of missing) {
+        const row = kit.popRow(section, { label: def.title, icon: def.icon, hint: def.sizes.map(size => { const [columns, rows] = sizeOf(size); return t("{columns} × {rows}", { columns, rows }); }).join(" · "), onClick: () => { close(); addTile(def.id); } });
+        row.dataset.value = def.id;
+        if (def.describe) kit.el(row, "span", "orbit-notify-stats-gallery-text", def.describe);
+      }
+    }, { placement: "bottom-end", width: 360 });
+  }
+  // Everything, then each scope with its hint (the host's scope button opens this).
+  function openScopes(anchor) {
+    if (!stats) return null;
+    const scope = scopeOf(), list = lists().scopes;
+    return kit.popover(anchor, (panel, close) => {
+      panel.classList.add("orbit-notify-stats-scopes");
+      const top = kit.popSection(panel);
+      kit.popRow(top, { label: text("everyone") || t("Everyone"), icon: "users", hint: Number.isFinite(stats.scores?.total) ? String(Math.round(stats.scores.total)) : "", checked: !scope, onClick: () => { close(); setScope(null); } }).dataset.value = "";
+      if (!list.length) return;
+      const section = kit.popSection(panel, text("scopes"));
+      for (const item of list) {
+        const icon = made(item.icon);
+        const row = kit.popRow(section, { label: item.label, icon, hint: item.hint === undefined || item.hint === null ? "" : String(item.hint), checked: scope === item.id, onClick: () => { close(); setScope(item.id); } });
+        row.dataset.value = item.id; row.dataset.series = item.id;
+      }
+    }, { placement: "bottom-end", width: 268 });
+  }
+  function made(draw) {
+    if (typeof draw !== "function") return undefined;
+    const holder = doc.createElement("span");
+    try { draw(holder); } catch { return undefined; }
+    const node = holder.firstElementChild;
+    if (node) { node.removeAttribute("title"); node.removeAttribute("aria-label"); }
+    return node || undefined;
+  }
+  // The open formula: the breakdown tile when it is on the board, else the same table in a popover.
+  function explain(anchor) {
+    const kindOf = def => def.kind || def.id;
+    const shown = [...entries.values()].find(entry => kindOf(entry.def) === "breakdown");
+    if (shown) {
+      shown.tile.el.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      shown.tile.el.classList.remove("is-pointed"); void shown.tile.el.offsetWidth; shown.tile.el.classList.add("is-pointed");
+      return;
+    }
+    const def = [...defs.values()].find(item => kindOf(item) === "breakdown");
+    if (!def || !stats || !anchor) return;
+    kit.popover(anchor, panel => {
+      panel.classList.add("orbit-notify-stats-explain");
+      kit.el(panel, "div", "orbit-ui-pop-title", def.title);
+      const body = kit.el(panel, "div", "orbit-notify-stats-explain-body"), items = new Set();
+      try { def.draw(context({ def, tile: null, items }, { body, size: "6x2", tile: { body, el: panel, size: "6x2", setEmpty() {}, setCaption() {} } })); } catch { body.textContent = t("This widget could not be drawn."); }
+    }, { placement: "bottom-start", width: 760 });
+  }
+
+  function destroy() {
+    if (ended) return;
+    ended = true; reading++;
+    observer?.disconnect();
+    for (const entry of entries.values()) release(entry);
+    entries.clear();
+    grid.destroy();
+    root.remove();
+  }
+  const api = {
+    read, setRange, setScope, setDay, setEditing, reset, openGallery, openScopes, destroy,
+    scopeEntry: () => { const scope = scopeOf(); return scope ? entryOf(scope) : null; },
+    scopes: () => lists().scopes,
+    get range() { return choices.range; }, get scope() { return scopeOf(); }, get day() { return day; }, get editing() { return editing; },
+    get busy() { return busy; }, get stats() { return stats; }, el: root,
+  };
+  return api;
+}
+
+module.exports = { createStatsBoard, boardState, RANGES, dateText };
+
+},
+"orbit-notify/src/stats-widgets.js": (module, exports) => {
+"use strict";
+// Orbit Notify: the kinds of tile of the statistics dashboard (round Feature 13, 0.1.0-dev.7). figure: one key number with
+// its change against the period before and, two cells wide, its daily sparkline; score: the hero figure, its parts as thin
+// meters and, four cells wide, as one tall segmented bar; heatmap: a year of days with a line of facts above it; trend:
+// lines over the range; folders: where the writing went, split by kind of writing; keywords: the word cloud of the range or
+// of the focused day; hours: weekday × hour; sources: the kinds of writing per day; overview: the repository now; breakdown:
+// the open formula with this period's numbers; daily: the table of days; network: the graph of links between nodes.
+// stats-view.js places the tiles and passes each draw a context (below); the model names the metrics, the sources, the
+// dimensions and the statuses, lists the tiles with their texts and sizes, and may bring kinds of its own. Every chart can
+// show its numbers as a table (table()), and every number is the result's own: a tile picks the scope's entries (`total`
+// without a scope) and the focused day, and derives only what the dashboard's contract names (net words, a share) and,
+// without a scope, the mean of the counted series' score parts (scoreOf). Both suites share this file verbatim, so it
+// speaks of series, scopes, sources, items and nodes only.
+//
+// A tile's context (stats-view.js context()): { stats, model, def, tile, body, scope, day, size, wide, high, choice,
+//   metrics(day?), previous(), values(metric), color(), series(), entry(id), dayIndex(), date(day, form), range(),
+//   against(), text(name, values), chart(item), setScope(id), setDay(day), choose(patch), explain(anchor), openFolder(path),
+//   height() }.
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const w = __orbitUse("orbit-collab-core/ui-widgets.js");
+const charts = __orbitUse("orbit-collab-core/ui-charts.js");
+const { levelsOf, levelOf, addDays } = __orbitUse("orbit-collab-core/stats.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+
+const EMPTY = Object.freeze({});
+const SIZE = /^(?:[1-9]|1[0-2])x[1-6]$/;
+const num = value => (Number.isFinite(value) ? value : 0);
+const sum = list => list.reduce((total, value) => total + num(value), 0);
+const round1 = value => Math.round(num(value) * 10) / 10;
+// The scope's entry of a day or of a period's metrics: `total` without a scope.
+const pick = (item, scope) => (scope ? item?.series?.[scope] : item?.total) || EMPTY;
+const fmt = (value, options) => w.formatNumber(value, options);
+// A node's document: Obsidian's node.doc follows popout windows; else the document that holds it.
+const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
+const plain = value => w.formatNumber(value, { compact: false });
+// An element the model draws (an icon of a series or a node), made in a holder that is not in the document.
+function made(draw, doc) {
+  if (typeof draw !== "function") return undefined;
+  const holder = doc.createElement("span");
+  try { draw(holder); } catch { return undefined; }
+  const node = holder.firstElementChild;
+  if (node) { node.removeAttribute("title"); node.removeAttribute("aria-label"); }
+  return node || undefined;
+}
+
+// ---- Scores -----------------------------------------------------------------------------------------------------------
+// The score of a scope: that series' Score, else the result's own Score (a suite with one series), else the period's
+// total with each part the mean of the counted series' parts (series marked `roster`; without any, every named series),
+// as the total itself is their mean.
+function countedSeries(stats) {
+  const list = Array.isArray(stats?.series) ? stats.series : [], marked = list.filter(item => item.roster);
+  return marked.length ? marked : list.filter(item => item.id !== "");
+}
+function scoreOf(stats, scope) {
+  const scores = stats?.scores || {};
+  if (scope) return scores.series?.[scope] || null;
+  if (scores.own) return scores.own;
+  const counted = countedSeries(stats).map(item => scores.series?.[item.id]).filter(Boolean);
+  const dimensions = (scores.table?.dimensions || []).map(dimension => {
+    const parts = counted.map(score => (score.dimensions || []).find(item => item.id === dimension.id)).filter(Boolean);
+    const mean = key => (parts.length ? sum(parts.map(part => part[key])) / parts.length : 0);
+    return { id: dimension.id, weight: dimension.weight, reference: dimension.reference, dailyCap: Number.isFinite(dimension.dailyCap) ? dimension.dailyCap : null,
+      raw: mean("raw"), quantity: mean("quantity"), rate: mean("rate"), share: mean("share"), points: mean("points") };
+  });
+  return { score: num(scores.total), dimensions, counted: counted.length };
+}
+function previousScore(stats, scope) {
+  const before = stats?.scores?.previous;
+  const value = scope ? before?.series?.[scope] : before?.total;
+  return Number.isFinite(value) ? value : null;
+}
+// The parts of a Score in the table's order, named and coloured by the model.
+function partsOf(ctx, score) {
+  return (ctx.stats.scores?.table?.dimensions || []).map(dimension => {
+    const found = (score?.dimensions || []).find(item => item.id === dimension.id) || {}, about = ctx.model.dimensions?.[dimension.id] || {};
+    return { id: dimension.id, label: about.label || dimension.id, color: about.color || "var(--orbit-ui-data-accent)", points: num(found.points), weight: num(dimension.weight), found, dimension };
+  });
+}
+
+// ---- Shared pieces ------------------------------------------------------------------------------------------------------
+// The metric a tile shows: the reader's choice when the tile offers it, else the tile's first choice.
+function chosen(ctx, options) {
+  const ids = options.map(option => option.id);
+  return ids.includes(ctx.choice.metric) ? ctx.choice.metric : ids[0];
+}
+// Metric choices of a tile (score first when listed): [{ id, label }].
+function metricChoices(ctx, ids) {
+  return (ids || []).map(id => ({ id, label: id === "score" ? ctx.text("score") : ctx.model.metrics?.[id]?.label || id })).filter(option => option.label);
+}
+const valueOf = (ctx, metric, value) => (metric === "score" ? String(Math.round(num(value))) : fmt(value));
+// Small figures in a row (label above, value below), the kit's small stat.
+function facts(parent, items) {
+  const row = kit.el(parent, "div", "orbit-notify-stats-facts");
+  for (const item of items) {
+    const figure = w.stat(row, { label: item.label, value: item.value, unit: item.unit, caption: item.caption, size: "s" });
+    if (item.metric) figure.el.dataset.metric = item.metric;
+    if (item.title) figure.el.title = item.title;
+  }
+  return row;
+}
+
+// ---- Figure -------------------------------------------------------------------------------------------------------------
+// One metric of the scope: the period's value; under it one line with its change against the period before (none when
+// that period is unknown, a grey dash when it held nothing) and the model's detail (detail(metrics, ctx)); at the foot
+// the daily shape as a sparkline. With a focused day, that day's value and detail. Two cells wide, the sparkline takes
+// the right half at the tile's full height.
+function figure(ctx) {
+  const { def } = ctx, id = def.metric, about = ctx.model.metrics?.[id] || {}, metrics = ctx.metrics(ctx.day), value = num(metrics[id]), wide = ctx.wide >= 2;
+  let change;
+  if (!ctx.day) {
+    const before = ctx.previous();
+    if (before) { const old = num(before[id]); change = { value: old > 0 ? value / old - 1 : null, good: def.good || about.good || "up", against: ctx.against() }; }
+  }
+  const box = kit.el(ctx.body, "div", `orbit-notify-stats-figure${wide ? " mod-wide" : ""}`), lead = kit.el(box, "div", "orbit-notify-stats-figure-lead");
+  w.stat(lead, { value, unit: about.unit, size: wide ? "l" : "m" }).el.dataset.metric = id;
+  const line = kit.el(lead, "div", "orbit-notify-stats-figure-line"), detail = def.detail?.(metrics, ctx) || "";
+  if (change) w.delta(line, change);
+  if (detail) { const text = kit.el(line, "span", "orbit-notify-stats-figure-detail", detail); text.title = detail; }
+  const days = ctx.stats.days || [];
+  ctx.chart(charts.sparkline(wide ? box : ctx.body, { values: ctx.values(id), x: days.map(item => ctx.date(item.day, "day")), color: ctx.color(), seriesLabel: about.label || "", format: plain,
+    height: wide ? null : 28, label: t("{name} per day", { name: about.label || def.title }) }));
+}
+function figureTable(ctx) {
+  const id = ctx.def.metric, about = ctx.model.metrics?.[id] || {};
+  return { columns: [{ id: "day", label: t("Day"), format: day => ctx.date(day, "long"), width: "minmax(0, 1.4fr)" }, { id: "value", label: about.label || ctx.def.title }],
+    rows: (ctx.stats.days || []).map(item => ({ day: item.day, value: num(pick(item, ctx.scope)[id]) })), sort: { id: "day", dir: "desc" } };
+}
+
+// ---- Score --------------------------------------------------------------------------------------------------------------
+// The hero: the scope's score of 100 and its change in points against the period before; each part as a thin meter of its
+// points against its weight; four cells wide, the parts also as one tall bar of 100 (what is not scored stays faint); the
+// model's one line on what the score measures at the foot.
+function score(ctx) {
+  const value = scoreOf(ctx.stats, ctx.scope);
+  if (!value) { ctx.tile.setEmpty(t("No data")); return; }
+  const before = previousScore(ctx.stats, ctx.scope), parts = partsOf(ctx, value), wide = ctx.wide >= 4;
+  const box = kit.el(ctx.body, "div", `orbit-notify-stats-score${wide ? " mod-wide" : ""}`);
+  const lead = kit.el(box, "div", "orbit-notify-stats-score-lead");
+  w.stat(lead, { value: Math.round(num(value.score)), unit: "/ 100", size: "hero",
+    delta: before === null ? undefined : { value: Math.round(num(value.score)) - before, format: "number", good: "up", against: ctx.against() } }).el.dataset.metric = "score";
+  if (wide) {
+    const scored = sum(parts.map(part => part.points));
+    ctx.chart(w.segmentBar(lead, { tall: true, label: ctx.def.title, format: points => fmt(round1(points)), print: "share",
+      parts: [...parts.map(part => ({ id: part.id, label: part.label, value: part.points, color: part.color })), { id: "", label: t("Not scored"), value: Math.max(0, 100 - scored), color: "var(--orbit-ui-heat-0)" }] }));
+  }
+  const list = kit.el(box, "div", "orbit-notify-stats-parts");
+  list.setAttribute("role", "list");
+  for (const part of parts) {
+    const line = kit.el(list, "div", "orbit-notify-stats-part");
+    line.setAttribute("role", "listitem"); line.dataset.metric = part.id;
+    w.legend(line, { items: [{ id: part.id, label: part.label, color: part.color, shape: "square" }] }).el.removeAttribute("role");
+    w.meter(line, { value: part.points, max: part.weight || 1, color: part.color, label: `${part.label}: ${Math.round(part.points)} / ${part.weight}` });
+    const figures = kit.el(line, "span", "orbit-notify-stats-part-value");
+    kit.el(figures, "strong", "", String(Math.round(part.points)));
+    kit.el(figures, "span", "", ` / ${part.weight}`);
+  }
+  const note = ctx.text("scoreNote");
+  if (note) kit.el(box, "p", "orbit-notify-stats-note", note);
+}
+function scoreCaption(ctx) {
+  if (ctx.scope) {
+    const counted = countedSeries(ctx.stats), score = num(ctx.stats.scores?.series?.[ctx.scope]?.score);
+    if (!counted.some(item => item.id === ctx.scope)) return ctx.text("notCounted");
+    const rank = 1 + counted.filter(item => num(ctx.stats.scores?.series?.[item.id]?.score) > score).length;
+    return t("Rank {rank} of {count}", { rank, count: counted.length });
+  }
+  if (ctx.stats.scores?.own) return ctx.range();
+  return ctx.text("overall", { count: countedSeries(ctx.stats).length });
+}
+function scoreTable(ctx) {
+  const value = scoreOf(ctx.stats, ctx.scope);
+  return { columns: [{ id: "label", label: t("Dimension") }, { id: "points", label: t("Points"), format: points => fmt(round1(points), { compact: false }) }, { id: "weight", label: t("Weight") }],
+    rows: partsOf(ctx, value).map(part => ({ label: part.label, points: round1(part.points), weight: part.weight })) };
+}
+
+// ---- Heatmap ------------------------------------------------------------------------------------------------------------
+// Every known day of the result's heat (a day score each) or, for a metric, the range's days. A cell may say what its
+// value counts (`basis`: "score", or "pages" for a day before real word counts began); each basis gets its own quartiles
+// (stats.js levelsOf) and the chart receives the levels themselves (thresholds 1.5, 2.5, 3.5), so two scales share the
+// five steps. As many weeks as the width holds at cells of at least 10 px (a year at most), the cells growing to 16 px.
+// Above the grid, one line of facts: active days of the range, the longest and the current run of active days, and the
+// range's busiest day.
+function heatValues(ctx, metric) {
+  if (metric === "score") return (ctx.stats.heat || []).map(item => ({ day: item.day, value: num(ctx.scope ? item.series?.[ctx.scope] : item.total), basis: item.basis === "pages" ? "pages" : "score" }));
+  return (ctx.stats.days || []).map(item => ({ day: item.day, value: num(pick(item, ctx.scope)[metric]), basis: metric }));
+}
+// Runs of active days (ascending days; a day the result does not know breaks a run). The current run ends on the last
+// day, or the day before while the last (today) has nothing yet.
+function runs(days) {
+  let longest = 0, run = 0, previous = "";
+  for (const item of days) {
+    run = item.value > 0 ? (previous && addDays(previous, 1) === item.day ? run + 1 : 1) : 0;
+    longest = Math.max(longest, run); previous = item.day;
+  }
+  let current = 0, index = days.length - 1;
+  if (index >= 0 && !(days[index].value > 0)) index--;
+  for (; index >= 0 && days[index].value > 0; index--) { current++; if (index > 0 && addDays(days[index - 1].day, 1) !== days[index].day) break; }
+  return { longest, current };
+}
+function heatmap(ctx) {
+  const options = metricChoices(ctx, ctx.def.metrics || ["score"]), metric = chosen(ctx, options), days = heatValues(ctx, metric);
+  const inRange = new Set((ctx.stats.days || []).map(item => item.day)), within = days.filter(item => inRange.has(item.day));
+  const label = options.find(option => option.id === metric)?.label || "";
+  const best = within.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
+  const daysText = count => t("{count} days", { count });
+  // A tile wider than a year of 16 px cells puts the facts in a column beside the grid, else above it.
+  const side = ctx.width() >= 1180, holder = kit.el(ctx.body, "div", `orbit-notify-stats-heat${side ? " mod-side" : ""}`);
+  facts(holder, [
+    { label: t("Active days"), value: `${within.filter(item => item.value > 0).length} / ${inRange.size}`, metric: "active" },
+    { label: t("Longest run"), value: daysText(longest), metric: "longest" },
+    { label: t("Current run"), value: daysText(current), metric: "current" },
+    { label: t("Busiest day"), value: best ? ctx.date(best.day, "day") : "–", caption: best ? `${label} ${valueOf(ctx, metric, best.value)}` : "", metric: "best" },
+  ]);
+  const groups = new Map();
+  for (const item of days) { if (!groups.has(item.basis)) groups.set(item.basis, []); groups.get(item.basis).push(item.value); }
+  const limits = new Map([...groups].map(([basis, values]) => [basis, levelsOf(values)])), byDay = new Map(days.map(item => [item.day, item]));
+  const metricsOf = new Map((ctx.stats.days || []).map(item => [item.day, pick(item, ctx.scope)]));
+  const room = side ? Math.min(ctx.width() - 220, 53 * 19 + 40) : ctx.width(), weeks = Math.max(8, Math.min(53, Math.floor((room - 30) / 13)));
+  const chart = ctx.chart(charts.calendarHeatmap(holder, {
+    days: days.map(item => ({ day: item.day, value: levelOf(item.value, limits.get(item.basis)) })), thresholds: [1.5, 2.5, 3.5], end: ctx.stats.range?.to, weeks,
+    color: ctx.scope ? ctx.color() : undefined, selected: ctx.day || undefined, onPick: day => ctx.setDay(day), label: ctx.def.title,
+    // What the cell shows (by its basis, in the model's words), then the day's other metrics when the range holds it.
+    tip: day => {
+      const item = byDay.get(day);
+      if (!item) return [];
+      const rows = [{ label: item.basis === "pages" ? ctx.text("heatPages") || t("Pages changed") : item.basis === "score" ? ctx.text("heatScore") || ctx.text("score") : label, value: valueOf(ctx, metric, item.value) }];
+      const metrics = metricsOf.get(day);
+      if (metrics) for (const id of (ctx.def.metrics || []).filter(entry => entry !== "score" && entry !== metric)) rows.push({ label: ctx.model.metrics?.[id]?.label || id, value: plain(num(metrics[id])) });
+      return rows;
+    },
+  }));
+  if (side) chart.el.style.width = `${room}px`;
+}
+// The cell's measure; a metric other than the score is known for the range's days only, and the caption says so.
+function heatCaption(ctx) {
+  if (ctx.filling()?.total > 0) return t("Filling in day {done} of {total}…", { done: Math.min(ctx.filling().done, ctx.filling().total), total: ctx.filling().total });
+  const options = metricChoices(ctx, ctx.def.metrics || ["score"]), metric = chosen(ctx, options), label = options.find(option => option.id === metric)?.label || "";
+  return metric === "score" ? label : `${label} · ${ctx.range()}`;
+}
+function heatTable(ctx) {
+  const options = metricChoices(ctx, ctx.def.metrics || ["score"]), metric = chosen(ctx, options);
+  return { columns: [{ id: "day", label: t("Day"), format: day => ctx.date(day, "long"), width: "minmax(0, 1.4fr)" }, { id: "value", label: options.find(option => option.id === metric)?.label || "" }],
+    rows: heatValues(ctx, metric).map(item => ({ day: item.day, value: item.value })), sort: { id: "day", dir: "desc" } };
+}
+
+// ---- Trend --------------------------------------------------------------------------------------------------------------
+// Lines over the range: the score (seven days rolling) or a metric. Without a scope one line per series that has any
+// value (the model's series, with their keys and icons), or the total when the model lists none; with a scope, its line
+// and the counted series' mean, dashed in the muted ink.
+function trendValues(ctx, metric, id) {
+  const days = ctx.stats.days || [];
+  if (metric === "score") { const rolling = ctx.stats.scores?.rolling; return (id === null ? rolling?.total : rolling?.series?.[id]) || days.map(() => 0); }
+  return days.map(item => num(pick(item, id)[metric]));
+}
+function meanLine(ctx, metric) {
+  if (metric === "score") return ctx.stats.scores?.rolling?.total || null;
+  const counted = countedSeries(ctx.stats);
+  if (!counted.length) return null;
+  return (ctx.stats.days || []).map(item => sum(counted.map(series => item.series?.[series.id]?.[metric])) / counted.length);
+}
+function trend(ctx) {
+  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), days = ctx.stats.days || [], doc = docOf(ctx.body);
+  let series;
+  if (ctx.scope) {
+    const entry = ctx.entry(ctx.scope);
+    series = [{ id: ctx.scope, label: entry?.label || ctx.scope, color: ctx.color(), values: trendValues(ctx, metric, ctx.scope) }];
+    const mean = meanLine(ctx, metric);
+    if (mean) series.push({ id: "", label: ctx.text("average") || t("Average"), color: "var(--orbit-ui-data-muted)", values: mean.map(round1), dashed: true });
+  } else {
+    series = ctx.series().map(item => ({ id: item.id, label: item.label, color: item.color, icon: made(item.icon, doc), values: trendValues(ctx, metric, item.id) })).filter(item => item.values.some(value => value > 0));
+    if (!series.length) series = [{ id: "", label: ctx.text("total") || t("Total"), color: "var(--orbit-ui-data-accent)", values: trendValues(ctx, metric, null) }];
+  }
+  ctx.chart(charts.lineChart(ctx.body, { x: days.map(item => ctx.date(item.day, "short")), series, area: series.length === 1, legend: series.length >= 2,
+    selected: ctx.dayIndex() >= 0 ? ctx.dayIndex() : undefined, onPick: index => ctx.setDay(days[index]?.day || null), tipTitle: index => ctx.date(days[index]?.day, "long"),
+    format: value => valueOf(ctx, metric, value), label: ctx.def.title }));
+}
+function trendCaption(ctx) {
+  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), name = options.find(option => option.id === metric)?.label || "";
+  return metric === "score" ? t("{name}, 7 days rolling", { name }) : name;
+}
+function trendTable(ctx) {
+  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), days = ctx.stats.days || [];
+  const lines = ctx.scope ? [{ id: ctx.scope, label: ctx.entry(ctx.scope)?.label || ctx.scope }] : ctx.series().map(item => ({ id: item.id, label: item.label }));
+  const list = lines.length ? lines : [{ id: null, label: ctx.text("total") || t("Total") }];
+  const values = list.map(line => trendValues(ctx, metric, line.id));
+  return { columns: [{ id: "day", label: t("Day"), format: day => ctx.date(day, "long"), width: "minmax(0, 1.4fr)" }, ...list.map((line, index) => ({ id: `s${index}`, label: line.label }))],
+    rows: days.map((item, row) => Object.fromEntries([["day", item.day], ...values.map((list, index) => [`s${index}`, num(list[row])])])), sort: { id: "day", dir: "desc" } };
+}
+
+// ---- Folders ------------------------------------------------------------------------------------------------------------
+// The scope's folders by words added, as many as fit: each row its path and the words, and under it a thin bar split by
+// the model's sources (the same colours as the sources tile), as long as its share of the busiest folder. A row opens
+// the folder in the file explorer when the host can.
+function folderRows(ctx) {
+  const list = (ctx.scope ? ctx.stats.folders?.series?.[ctx.scope] : ctx.stats.folders?.total) || [], sources = ctx.model.sources || [];
+  return list.map(item => {
+    const parts = sources.map(source => ({ id: source.id, label: source.label, value: num(item[source.words]), color: source.color }));
+    return { item, parts, total: sum(parts.map(part => part.value)) };
+  }).sort((a, b) => b.total - a.total || num(b.item.pages) - num(a.item.pages) || String(a.item.path).localeCompare(String(b.item.path)));
+}
+const folderName = (ctx, path) => (path ? String(path) : ctx.text("root") || t("Vault root"));
+function folders(ctx) {
+  const rows = folderRows(ctx);
+  if (!rows.length) { ctx.tile.setEmpty(t("No data")); return; }
+  const top = Math.max(1, ...rows.map(row => row.total)), opens = ctx.canOpen(), sources = ctx.model.sources || [];
+  const list = kit.rows(ctx.body, { cols: "minmax(0, 1fr) auto" });
+  list.classList.add("mod-compact", "orbit-notify-stats-bars");
+  const drawn = [];
+  for (const row of rows) {
+    const path = String(row.item.path || ""), line = kit.row(list, opens && path ? { onOpen: () => ctx.openFolder(path) } : {});
+    line.dataset.path = path; line.title = `${folderName(ctx, path)}\n${row.parts.filter(part => part.value).map(part => `${part.label} ${plain(part.value)}`).join(" · ") || t("{count} pages", { count: num(row.item.pages) })}`;
+    const name = kit.cell(line, "mod-title");
+    const cut = path.lastIndexOf("/");
+    if (cut > 0) kit.el(name, "span", "orbit-notify-stats-path", path.slice(0, cut + 1));
+    kit.el(name, "span", "", cut > 0 ? path.slice(cut + 1) : folderName(ctx, path));
+    kit.cell(line, "mod-num", row.total ? fmt(row.total) : t("{count} pages", { count: num(row.item.pages) }));
+    const detail = kit.cell(line, "mod-detail");
+    if (row.total > 0) {
+      const bar = ctx.chart(w.segmentBar(detail, { parts: row.parts, focusable: false, label: folderName(ctx, path) }));
+      bar.el.style.width = `${Math.max(2, (row.total / top) * 100)}%`;
+    }
+    drawn.push(line);
+  }
+  const key = sources.length > 1 ? w.legend(ctx.body, { items: sources.map(source => ({ id: source.id, label: source.label, color: source.color, shape: "square" })) }).el : null;
+  key?.classList.add("orbit-notify-stats-legend");
+  // As many rows as fit above the legend (8 px apart, the body's gap), at least three; the table twin lists them all.
+  const rowHeight = drawn[0]?.offsetHeight || 34, fit = Math.max(3, Math.floor((ctx.height() - (key ? key.offsetHeight + 8 : 0) + 2) / rowHeight));
+  for (const line of drawn.splice(fit)) line.remove();
+}
+function folderTable(ctx) {
+  const sources = ctx.model.sources || [];
+  return { columns: [{ id: "path", label: t("Folder"), width: "minmax(0, 2fr)" }, { id: "pages", label: ctx.model.metrics?.pages?.label || t("Pages changed") }, ...sources.map(source => ({ id: source.id, label: source.label }))],
+    rows: folderRows(ctx).map(row => ({ path: folderName(ctx, row.item.path), pages: num(row.item.pages), ...Object.fromEntries(row.parts.map(part => [part.id, part.value])) })) };
+}
+
+// ---- Keywords, hours ----------------------------------------------------------------------------------------------------
+function keywordList(ctx) {
+  const source = ctx.day ? ctx.stats.keywords?.days?.[ctx.day] : ctx.stats.keywords;
+  return ((ctx.scope ? source?.series?.[ctx.scope] : source?.total) || []).filter(entry => Array.isArray(entry) && entry[1] > 0);
+}
+function keywords(ctx) {
+  const list = keywordList(ctx);
+  if (!list.length) { ctx.tile.setEmpty(ctx.day ? t("No words on this day.") : t("No data")); return; }
+  ctx.chart(charts.wordCloud(ctx.body, { words: list.map(([text, value]) => ({ text, value })), color: ctx.color(), max: 60, minSize: ctx.wide >= 4 ? 13 : 12, maxSize: ctx.wide >= 4 ? 38 : 30, label: ctx.def.title }));
+}
+const keywordCaption = ctx => (ctx.day ? ctx.date(ctx.day, "day") : ctx.range());
+const keywordTable = ctx => ({ columns: [{ id: "text", label: t("Word"), width: "minmax(0, 2fr)" }, { id: "value", label: t("Times") }], rows: keywordList(ctx).map(([text, value]) => ({ text, value })), sort: { id: "value", dir: "desc" } });
+
+function hourMatrix(ctx) { return (ctx.scope ? ctx.stats.hours?.series?.[ctx.scope] : ctx.stats.hours?.total) || []; }
+// Monday first, as the result's hours are.
+function weekdayName(index) { return new Intl.DateTimeFormat(language(), { weekday: "short" }).format(new Date(2024, 0, 1 + index, 12)); }
+function hours(ctx) {
+  const matrix = hourMatrix(ctx);
+  if (!matrix.flat().some(value => value > 0)) { ctx.tile.setEmpty(t("No data")); return; }
+  ctx.chart(charts.punchCard(ctx.body, { matrix, color: ctx.color(), labels: { hours: hour => String(hour) }, format: plain, label: ctx.def.title }));
+}
+function hoursCaption(ctx) {
+  const matrix = hourMatrix(ctx);
+  let best = null;
+  matrix.forEach((row, day) => (row || []).forEach((value, hour) => { if (value > (best?.value || 0)) best = { day, hour, value }; }));
+  return best ? t("Most often {weekday} {hour}:00", { weekday: weekdayName(best.day), hour: best.hour }) : "";
+}
+function hoursTable(ctx) {
+  const rows = [];
+  hourMatrix(ctx).forEach((row, day) => (row || []).forEach((value, hour) => { if (value > 0) rows.push({ weekday: day, hour, value }); }));
+  return { columns: [{ id: "weekday", label: t("Weekday"), format: day => weekdayName(day) }, { id: "hour", label: t("Hour"), format: hour => `${String(hour).padStart(2, "0")}:00` }, { id: "value", label: t("Times") }],
+    rows, sort: { id: "value", dir: "desc" } };
+}
+
+// ---- Sources ------------------------------------------------------------------------------------------------------------
+// The model's kinds of writing as stacked columns per day, the legend with the period's totals; the caption gives the first
+// kind's share of all words. An action shows the model's rule of who wrote a change.
+function sourceSeries(ctx) {
+  const totals = ctx.metrics();
+  return (ctx.model.sources || []).map(source => ({ id: source.id, label: source.label, color: source.color, values: ctx.values(source.words), value: fmt(num(totals[source.words])) }));
+}
+function sources(ctx) {
+  const days = ctx.stats.days || [], series = sourceSeries(ctx);
+  ctx.chart(charts.columnChart(ctx.body, { x: days.map(item => ctx.date(item.day, "short")), series, stacked: true, legend: true, selected: ctx.dayIndex() >= 0 ? ctx.dayIndex() : undefined,
+    onPick: index => ctx.setDay(days[index]?.day || null), tipTitle: index => ctx.date(days[index]?.day, "long"), format: plain, label: ctx.def.title }));
+}
+function sourcesCaption(ctx) {
+  const list = ctx.model.sources || [], totals = ctx.metrics(), all = sum(list.map(source => totals[source.words]));
+  return list.length && all > 0 ? `${list[0].label} ${w.formatPercent(num(totals[list[0].words]) / all)}` : "";
+}
+function sourcesTable(ctx) {
+  const list = ctx.model.sources || [];
+  return { columns: [{ id: "day", label: t("Day"), format: day => ctx.date(day, "long"), width: "minmax(0, 1.4fr)" }, ...list.map(source => ({ id: source.id, label: source.label })), { id: "total", label: t("Total") }],
+    rows: (ctx.stats.days || []).map(item => { const metrics = pick(item, ctx.scope), row = { day: item.day }; for (const source of list) row[source.id] = num(metrics[source.words]); row.total = sum(list.map(source => row[source.id])); return row; }),
+    sort: { id: "day", dir: "desc" } };
+}
+function ruleAction(ctx, anchor) {
+  const rule = ctx.text("writtenRule");
+  if (!rule) return;
+  kit.popover(anchor, panel => {
+    const section = kit.popSection(panel, ctx.text("writtenRuleTitle") || ctx.def.title);
+    const box = kit.el(section, "div", "orbit-notify-stats-rule");
+    for (const paragraph of String(rule).split(/\n+/).filter(Boolean)) kit.el(box, "p", "", paragraph);
+  }, { placement: "bottom-end", width: 380 });
+}
+
+// ---- Overview -----------------------------------------------------------------------------------------------------------
+// The repository now: the model's small figures, the tasks by status as one tall bar with the completion rate, the
+// model's notes and the newest release; four cells wide, the tasks take the right half.
+function overview(ctx) {
+  const project = ctx.stats.project || {}, tasks = project.tasks || {}, box = kit.el(ctx.body, "div", `orbit-notify-stats-overview${ctx.wide >= 4 ? " mod-wide" : ""}`);
+  facts(box, (ctx.model.overview || []).map(item => {
+    let value;
+    try { value = item.value(ctx.stats); } catch { value = null; }
+    const known = value !== null && value !== undefined && value !== "";
+    return { label: item.label, value: known ? (typeof value === "number" ? (item.format ? item.format(value) : value) : String(value)) : "–", metric: item.id, title: known ? String(value) : "" };
+  }));
+  const block = kit.el(box, "div", "orbit-notify-stats-tasks");
+  const head = kit.el(block, "div", "orbit-notify-stats-tasks-head");
+  kit.el(head, "span", "orbit-notify-stats-tasks-title", ctx.text("tasks") || t("Tasks"));
+  const statuses = (ctx.model.statuses || []).map(status => ({ ...status, value: num(tasks.byStatus?.[status.id]) })).filter(status => status.value > 0);
+  if (num(tasks.total) > 0 && statuses.length) {
+    kit.el(head, "span", "orbit-notify-stats-tasks-count", plain(num(tasks.total)));
+    kit.el(head, "span", "orbit-ui-spacer");
+    kit.el(head, "span", "orbit-notify-stats-tasks-rate", t("{rate} done", { rate: w.formatPercent(num(tasks.rate)) }));
+    ctx.chart(w.segmentBar(block, { tall: true, parts: statuses.map(status => ({ id: status.id, label: status.label, value: status.value, color: status.color })), print: "value", format: plain, label: ctx.text("tasks") || t("Tasks") }));
+    w.legend(block, { items: statuses.map(status => ({ id: status.id, label: status.label, color: status.color, value: plain(status.value) })) });
+    if (num(tasks.overdue) > 0) kit.el(block, "p", "orbit-notify-stats-line is-late", t("{count} overdue", { count: plain(num(tasks.overdue)) }));
+  } else kit.el(block, "p", "orbit-notify-stats-line", t("No tasks yet."));
+  for (const line of ctx.model.overviewNotes?.(ctx.stats) || []) kit.el(box, "p", "orbit-notify-stats-line orbit-notify-stats-note-line", line);
+  if (project.release?.title) {
+    const at = Date.parse(project.release.at || ""), line = kit.el(box, "p", "orbit-notify-stats-line orbit-notify-stats-release");
+    kit.el(line, "span", "orbit-notify-stats-release-label", t("Latest release"));
+    kit.el(line, "span", "orbit-notify-stats-release-title", project.release.title);
+    if (Number.isFinite(at)) kit.el(line, "span", "", kit.relativeTime(at));
+  }
+}
+
+// ---- Breakdown ----------------------------------------------------------------------------------------------------------
+// The open formula. One sentence of how a part scores, built from the score table; then, for a scope (or a suite with one
+// series), each part with its weight, what it counts (the table's terms in the model's names), its weekly reference and
+// daily cap, this period's amount (with what the caps let count), the weekly rate and the points; without a scope, the
+// points of every series by part with the total, the counted series first.
+function formulaText(ctx) {
+  const table = ctx.stats.scores?.table || {};
+  return table.curve === "linear" ? t("Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.")
+    : t("Each part scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. A day counts up to its daily cap. The score adds the parts up, from 0 to 100.");
+}
+function termsText(ctx, dimension) {
+  return (dimension.terms || []).map(([metric, weight]) => { const name = ctx.model.metrics?.[metric]?.label || metric; return Number(weight) === 1 ? name : `${name} × ${weight}`; }).join(language() === "en" ? ", " : "、");
+}
+function breakdownRows(ctx) {
+  const value = scoreOf(ctx.stats, ctx.scope);
+  return partsOf(ctx, value).map(part => ({ id: part.id, label: part.label, color: part.color, weight: part.weight, counts: termsText(ctx, part.dimension), reference: num(part.dimension.reference),
+    cap: Number.isFinite(part.dimension.dailyCap) ? part.dimension.dailyCap : null, raw: num(part.found.raw), quantity: num(part.found.quantity), rate: num(part.found.rate), points: round1(part.points) }));
+}
+const small = value => (Math.abs(num(value)) < 100 ? fmt(round1(value), { compact: false }) : fmt(Math.round(num(value))));
+function breakdown(ctx) {
+  const matrix = !ctx.scope && !ctx.stats.scores?.own && (ctx.series().length > 0);
+  kit.el(ctx.body, "p", "orbit-notify-stats-formula", formulaText(ctx));
+  if (matrix) { breakdownMatrix(ctx); return; }
+  const rows = breakdownRows(ctx), titled = text => { const span = docOf(ctx.body).createElement("span"); span.textContent = text; span.title = text; return span; };
+  w.dataTable(ctx.body, { sticky: false, rows, columns: [
+    { id: "label", label: t("Dimension"), width: "minmax(60px, 0.9fr)", format: (label, row) => keyed(ctx, label, row.color) },
+    { id: "weight", label: t("Weight"), width: "40px" },
+    { id: "counts", label: t("What counts"), width: "minmax(0, 1.9fr)", format: titled },
+    { id: "reference", label: t("Weekly reference"), width: "minmax(56px, 0.8fr)", format: small },
+    { id: "cap", label: t("Daily cap"), width: "minmax(52px, 0.7fr)", align: "end", format: cap => (cap === null ? "–" : small(cap)) },
+    { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", format: (quantity, row) => titled(row.raw > quantity + 0.5 ? t("{raw} ({counted} counted)", { raw: small(row.raw), counted: small(quantity) }) : small(quantity)) },
+    { id: "rate", label: t("Per week"), width: "minmax(52px, 0.7fr)", format: small },
+    { id: "points", label: t("Points"), width: "minmax(62px, 0.8fr)", format: (points, row) => `${fmt(points, { compact: false })} / ${row.weight}` },
+  ] });
+}
+function keyed(ctx, label, color) {
+  const span = docOf(ctx.body).createElement("span");
+  span.className = "orbit-notify-stats-keyed";
+  const key = kit.el(span, "span", "orbit-ui-legend-key");
+  key.dataset.shape = "square"; key.style.setProperty("--orbit-ui-key", color);
+  kit.el(span, "span", "", label);
+  return span;
+}
+function breakdownMatrix(ctx) {
+  const parts = partsOf(ctx, null), list = ctx.series(), scores = ctx.stats.scores?.series || {};
+  const rows = list.map(item => {
+    const score = scores[item.id], row = { id: item.id, label: item.label, color: item.color, counted: Boolean(item.counted), total: num(score?.score) };
+    for (const part of parts) row[part.id] = round1(num((score?.dimensions || []).find(entry => entry.id === part.id)?.points));
+    return row;
+  });
+  w.dataTable(ctx.body, { sticky: true, rows, sort: { id: "total", dir: "desc" }, onRow: row => ctx.setScope(row.id || null), decorate: (node, row) => { node.dataset.series = row.id; node.classList.toggle("is-muted", !row.counted); },
+    columns: [{ id: "label", label: ctx.text("seriesName") || t("Name"), width: "minmax(72px, 1.6fr)", format: (label, row) => keyed(ctx, label, row.color) },
+      ...parts.map(part => ({ id: part.id, label: `${part.label} ${part.weight}`, width: "minmax(44px, 1fr)", format: points => fmt(points, { compact: false }) })),
+      { id: "total", label: ctx.text("score") || t("Total"), width: "minmax(44px, 0.9fr)" }] });
+}
+
+// ---- Daily table --------------------------------------------------------------------------------------------------------
+// The range's days, newest first: the score of the day and the model's columns, as many as the width holds (the CSV has
+// them all). The focused day is marked, a row focuses its day, and a day the result calls estimated wears "≈".
+function dailyColumns(ctx) {
+  return (ctx.def.metrics || []).map(id => ({ id, label: id === "score" ? ctx.text("score") : ctx.model.metrics?.[id]?.short || ctx.model.metrics?.[id]?.label || id }));
+}
+function dailyRows(ctx) {
+  const days = ctx.stats.days || [], daily = ctx.scope ? ctx.stats.scores?.daily?.series?.[ctx.scope] : ctx.stats.scores?.daily?.total;
+  return days.map((item, index) => {
+    const metrics = pick(item, ctx.scope), row = { day: item.day };
+    for (const column of ctx.def.metrics || []) row[column] = column === "score" ? num(daily?.[index]) : num(metrics[column]);
+    return row;
+  });
+}
+function daily(ctx) {
+  const columns = dailyColumns(ctx), estimated = new Set(ctx.stats.coverage?.estimated || []), doc = docOf(ctx.body);
+  const room = Math.max(1, Math.floor((ctx.width() - 112) / 66));
+  w.dataTable(ctx.body, { rows: dailyRows(ctx), sort: { id: "day", dir: "desc" }, onRow: row => ctx.setDay(row.day),
+    decorate: (node, row) => { node.dataset.day = row.day; if (row.day === ctx.day) { node.classList.add("is-selected"); node.setAttribute("aria-current", "true"); } },
+    columns: [{ id: "day", label: t("Day"), width: "minmax(96px, 1.4fr)", format: day => {
+      const span = doc.createElement("span");
+      if (estimated.has(day)) { const mark = kit.el(span, "span", "orbit-notify-stats-estimate", "≈"); mark.title = ctx.text("estimated") || ""; }
+      kit.el(span, "span", "", ctx.date(day, "long"));
+      return span;
+    } }, ...columns.slice(0, room)] });
+}
+function csvOf(ctx) {
+  const columns = [{ id: "day", label: t("Day") }, ...dailyColumns(ctx)], quote = value => { const text = String(value ?? ""); return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
+  const rows = dailyRows(ctx).sort((a, b) => (a.day < b.day ? 1 : -1));
+  return [columns.map(column => quote(column.label)).join(","), ...rows.map(row => columns.map(column => quote(row[column.id])).join(","))].join("\n") + "\n";
+}
+function copyCsv(ctx) {
+  const text = csvOf(ctx), win = docOf(ctx.body).defaultView || globalThis;
+  return Promise.resolve(win.navigator?.clipboard?.writeText?.(text)).then(() => ctx.notice(t("Copied")), () => ctx.notice(t("The table could not be copied.")));
+}
+
+// ---- Network ------------------------------------------------------------------------------------------------------------
+// The model's graph ({ nodes, links, kinds }) as the kit's network; a node picks what the model says (pick). The caption
+// names the strongest link.
+function graphOf(ctx) { try { return ctx.model.graph?.(ctx.stats, ctx.scope) || null; } catch { return null; } }
+function network(ctx) {
+  const graph = graphOf(ctx);
+  if (!graph?.nodes?.length) { ctx.tile.setEmpty(t("No data")); return; }
+  ctx.chart(charts.network(ctx.body, { nodes: graph.nodes, links: graph.links || [], selected: ctx.scope ?? undefined, onPick: id => ctx.model.pick?.(id, ctx), format: plain, label: ctx.def.title }));
+}
+function networkCaption(ctx) {
+  const graph = graphOf(ctx), top = (graph?.links || []).reduce((best, link) => (num(link.value) > num(best?.value) ? link : best), null);
+  if (!top) return "";
+  const name = id => graph.nodes.find(node => node.id === id)?.label || id;
+  return t("Closest: {a} ↔ {b}", { a: name(top.source), b: name(top.target) });
+}
+function networkTable(ctx) {
+  const graph = graphOf(ctx) || { nodes: [], links: [] }, kinds = graph.kinds || [], name = id => graph.nodes.find(node => node.id === id)?.label || id;
+  return { columns: [{ id: "pair", label: t("Link"), width: "minmax(0, 2fr)" }, ...kinds.map(kind => ({ id: `k:${kind.id}`, label: kind.label })), { id: "value", label: t("Weight") }],
+    rows: (graph.links || []).map(link => ({ pair: `${name(link.source)} ↔ ${name(link.target)}`, value: num(link.value), ...Object.fromEntries(kinds.map(kind => [`k:${kind.id}`, num((link.parts || []).find(part => part.id === kind.id)?.value)])) })),
+    sort: { id: "value", dir: "desc" } };
+}
+
+// ---- The catalog --------------------------------------------------------------------------------------------------------
+// Each kind: the sizes it offers (the first is its default), whether the focused day changes it (days), its draw, caption,
+// table twin, metric choices, menu entries and head actions. A model entry { id, kind?, title, icon, describe, sizes?,
+// size?, … } takes a kind's parts (kind defaults to the id) and may replace any of them; an entry with its own draw is a
+// kind of its own.
+const KINDS = {
+  figure: { sizes: ["1x1", "2x1"], days: true, draw: figure, table: figureTable, caption: ctx => (ctx.day ? ctx.date(ctx.day, "day") : "") },
+  score: { sizes: ["2x2", "4x2"], draw: score, table: scoreTable, caption: scoreCaption, tone: "accent", actions: [{ id: "explain", icon: "help-circle", label: () => t("How it is computed"), run: (ctx, anchor) => ctx.explain(anchor) }] },
+  heatmap: { sizes: ["6x2", "4x2"], days: true, fluid: true, draw: heatmap, table: heatTable, caption: heatCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics || ["score"]) },
+  trend: { sizes: ["4x2", "6x2", "2x2"], days: true, draw: trend, table: trendTable, caption: trendCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics) },
+  folders: { sizes: ["2x2", "2x3"], draw: folders, table: folderTable },
+  keywords: { sizes: ["2x2", "4x2"], days: true, draw: keywords, table: keywordTable, caption: keywordCaption },
+  hours: { sizes: ["2x2", "4x2"], draw: hours, table: hoursTable, caption: hoursCaption },
+  sources: { sizes: ["4x2", "2x2"], days: true, draw: sources, table: sourcesTable, caption: sourcesCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("writtenRuleTitle") || t("How it is computed"), run: ruleAction }] },
+  overview: { sizes: ["2x2", "4x2"], draw: overview },
+  breakdown: { sizes: ["4x2", "4x3", "6x2"], draw: breakdown },
+  daily: { sizes: ["6x3", "4x3"], days: true, draw: daily, menu: ctx => [{ id: "csv", icon: "clipboard-copy", label: t("Copy as CSV"), run: () => copyCsv(ctx) }] },
+  network: { sizes: ["2x2", "3x3", "4x3"], draw: network, table: networkTable, caption: networkCaption },
+};
+function catalog(model) {
+  const out = [];
+  for (const entry of Array.isArray(model?.widgets) ? model.widgets : []) {
+    if (!entry || typeof entry.id !== "string") continue;
+    const def = { ...(KINDS[entry.kind || entry.id] || {}), ...entry };
+    if (typeof def.draw !== "function") continue;
+    def.sizes = [...new Set((def.sizes || ["2x2"]).filter(size => SIZE.test(size)))];
+    if (!def.sizes.length) def.sizes = ["2x2"];
+    def.size = def.sizes.includes(entry.size) ? entry.size : def.sizes[0];
+    out.push(def);
+  }
+  return out;
+}
+
+module.exports = { catalog, scoreOf, previousScore, countedSeries, partsOf, KINDS };
+
+},
+"orbit-collab-core/ui-charts.js": (module, exports) => {
+"use strict";
+// The Orbit UI kit's charts (round Feature 13, 0.1.0-dev.7): sparkline, line, columns, calendar heatmap, punch card,
+// network and word cloud, drawn by hand as SVG (HTML for the word cloud's words and for icons inside network nodes), with
+// no library. They follow the dataviz rules the suite adopted, and borrow from: Tremor's SparkChart and charts (thin marks,
+// a soft area wash), shadcn/ui charts (one tooltip that lists every series, line keys, the value strong), GitHub Primer's
+// contribution graph (the heatmap: five steps of one hue, months above, three weekdays at the left, Less … More below),
+// GitHub's punch card, Linear Insights (hairline grids, quiet axes) and Vercel Geist (hairlines in the border colour).
+//   Marks: lines 2px with round joins, columns at most 24px wide with a 4px rounded data end and a square foot, 2px gaps
+//   in the surface colour between stacked parts, end dots of radius 4 with a 2px ring in the surface colour. Grids and
+//   axes are solid hairlines one step off the surface, never dashed. Text is in text colours, never in a series colour.
+//   Two or more series get a legend (line keys for lines, squares for columns); up to four lines get labels at their ends.
+//   Hover: a crosshair snaps to the nearest x on line and column charts, with one tooltip that lists every series; on
+//   cells, nodes and words the mark itself answers. Keyboard focus shows the same (arrows move, Enter picks, Escape
+//   clears). Every chart's numbers also go in a table (ui-widgets' dataTable), so no value is reachable only by hover.
+// Every chart returns { el, update(options), destroy() }. el is a <div class="orbit-ui-chart mod-…" role="group"> named by
+// options.label, and its plot, which holds only the drawing, is a role="img" of the same name (the legend's toggles sit
+// outside it, and a word cloud whose words are buttons keeps its plot a plain box, so no control hides inside an image);
+// it fills its parent's width and the given `height` or the height left in a flex column (else a
+// default). One ResizeObserver per chart redraws it; destroy() lets it go and removes el, and a chart whose element
+// leaves the document lets go by itself (update() takes it up again). Colours are CSS colour strings applied through
+// style, so variables work: var(--orbit-ui-data-1), hsl(212 60% 50%). Heat steps come from --orbit-ui-heat, which a
+// chart's `color` sets on its element.
+//
+//   sparkline(parent, { values, color?, area = true, height = 32, highlightLast = true, x?, format?, label? })
+//   lineChart(parent, { x, series: [{ id, label, color, values, dashed?, icon?, value? }], height?, yFormat?, format?, xTicks?, area?,
+//     endLabels = "auto", legend?, selected?, onPick?(index), tipTitle?(index), label? })
+//   columnChart(parent, { x, series, stacked = true, height?, yFormat?, format?, xTicks?, legend?, selected?, onPick?,
+//     tipTitle?, label? })
+//   calendarHeatmap(parent, { days: [{ day, value }], end?, weeks? = "fit", weekStart = 1, color?, format?, tip?(day, value),
+//     thresholds?, selected?, onPick?(day), labels?: { months, weekdays, less, more }, label? }); each cell has data-day
+//   punchCard(parent, { matrix: number[7][24] (Monday first), color?, labels?: { weekdays, hours }, format?, label? })
+//   network(parent, { nodes: [{ id, label, value, color, icon? }], links: [{ source, target, value, parts? }], selected?,
+//     onPick?(id), format?, label? })
+//   wordCloud(parent, { words: [{ text, value }], color?, max = 60, onPick?(text), minSize = 12, maxSize = 34, format?, label? })
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { el } = __orbitUse("orbit-collab-core/ui-kit.js");
+const { chartTip, tipRow, tipTitle, formatNumber, legend } = __orbitUse("orbit-collab-core/ui-widgets.js");
+// Heat levels (thresholds at the quartiles of the values above zero; 0 for nothing, else 1 to 4) are the statistics'
+// own, which both suites keep beside the kit.
+const { levelsOf, levelOf } = __orbitUse("orbit-collab-core/stats.js");
+
+const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
+const winOf = node => node?.win || docOf(node).defaultView || globalThis;
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const num = value => { const number = Number(value); return Number.isFinite(number) ? number : 0; };
+const round = value => Math.round(value * 10) / 10;
+const SVG_NS = "http://www.w3.org/2000/svg";
+let serial = 0;
+
+function svg(parent, tag, attributes = {}, className) {
+  const node = docOf(parent).createElementNS(SVG_NS, tag);
+  if (className) node.setAttribute("class", className);
+  for (const [name, value] of Object.entries(attributes)) if (value !== undefined && value !== null) node.setAttribute(name, typeof value === "number" ? String(round(value)) : String(value));
+  parent.appendChild(node);
+  return node;
+}
+function label(parent, x, y, content, className, anchor = "start", dy) {
+  const node = svg(parent, "text", { x, y, "text-anchor": anchor, dy }, className);
+  node.textContent = content ?? "";
+  return node;
+}
+// Text widths for layout, from a canvas in the chart's own font family. A text is measured once per family and weight at
+// 100px and scaled to the size asked (widths grow with the size), and kept per document (at most MEASURED entries), so
+// a word cloud that tries several sizes, or a board that redraws, measures each text once: a canvas measurement of CJK
+// text through a long font list is slow.
+const contexts = new WeakMap(), MEASURED = 4000;
+function measurer(root) {
+  const doc = docOf(root), family = winOf(root).getComputedStyle(root).fontFamily || "sans-serif";
+  let state = contexts.get(doc);
+  if (!state) { state = { context: doc.createElement("canvas").getContext("2d"), widths: new Map(), font: "" }; contexts.set(doc, state); }
+  return (content, size = 11, weight = 400) => {
+    const text = String(content ?? ""), key = `${weight}\u0000${family}\u0000${text}`;
+    let width = state.widths.get(key);
+    if (width === undefined) {
+      const font = `${weight} 100px ${family}`;
+      if (state.font !== font) { state.context.font = font; state.font = font; }
+      width = state.context.measureText(text).width;
+      if (state.widths.size >= MEASURED) state.widths.clear();
+      state.widths.set(key, width);
+    }
+    return (width * size) / 100;
+  };
+}
+function truncate(measure, content, width, size, weight) {
+  const text = String(content ?? "");
+  if (measure(text, size, weight) <= width) return text;
+  let low = 0, high = text.length;
+  while (low < high) { const mid = Math.ceil((low + high) / 2); if (measure(`${text.slice(0, mid)}…`, size, weight) <= width) low = mid; else high = mid - 1; }
+  return `${text.slice(0, low)}…`;
+}
+const empty = plot => el(plot, "div", "orbit-ui-chart-empty", t("No data"));
+
+
+// Days as local calendar dates ("YYYY-MM-DD"), held at noon so a daylight-saving change never moves a day.
+const parseDay = key => { const [y, m, d] = String(key).split("-").map(Number); return new Date(y || 1970, (m || 1) - 1, d || 1, 12); };
+const dayKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const addDays = (date, days) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 12);
+const mondayIndex = date => (date.getDay() + 6) % 7;
+const dateFormats = new Map();
+function dateText(date, options) {
+  const lang = language(), key = `${lang}:${JSON.stringify(options)}`;
+  if (!dateFormats.has(key)) dateFormats.set(key, new Intl.DateTimeFormat(lang, options));
+  return dateFormats.get(key).format(date);
+}
+// Weekday names, Monday first: the caller's, else the language's short names (周一, Mon).
+const weekdayNames = (names, form = "short") => (Array.isArray(names) && names.length === 7 ? names.map(String)
+  : Array.from({ length: 7 }, (_, index) => dateText(new Date(2024, 0, 1 + index, 12), { weekday: form })));
+
+// The frame every chart shares: the element, its plot, the tooltip and one ResizeObserver on the plot. draw(chart)
+// runs when the plot's size changes and on update(); a plot without height (no flex column around it) gets `fallback`.
+function frame(parent, kind, options, { draw, fallback = 180, focusable = false, changed, controls = () => false } = {}) {
+  const root = el(parent, "div", `orbit-ui-chart mod-${kind}`);
+  root.setAttribute("role", "group");
+  const plot = el(root, "div", "orbit-ui-chart-plot");
+  const chart = { root, plot, options: { ...options }, tip: chartTip(root), width: 0, height: 0, uid: ++serial, active: null, hidden: new Set(), layout: null };
+  const win = winOf(root);
+  let observer = null, done = false;
+  const dress = () => {
+    if (chart.options.label) root.setAttribute("aria-label", chart.options.label); else root.removeAttribute("aria-label");
+    if (controls(chart.options)) { plot.removeAttribute("role"); plot.removeAttribute("aria-label"); }
+    else { plot.setAttribute("role", "img"); if (chart.options.label) plot.setAttribute("aria-label", chart.options.label); else plot.removeAttribute("aria-label"); }
+    if (num(chart.options.height) > 0) { root.style.height = `${num(chart.options.height)}px`; root.classList.add("has-height"); }
+    if (kind === "heatmap") { if (chart.options.color) root.style.setProperty("--orbit-ui-heat", chart.options.color); else root.style.removeProperty("--orbit-ui-heat"); }
+  };
+  chart.redraw = force => {
+    const width = plot.clientWidth, height = plot.clientHeight;
+    if (width && !height && !root.classList.contains("has-height") && !root.style.height) { root.style.height = `${fallback}px`; return; }
+    if (!force && width === chart.width && height === chart.height) return;
+    chart.width = width; chart.height = height;
+    if (width > 0 && height > 0) draw(chart);
+  };
+  const arm = () => {
+    if (observer || done || !win.ResizeObserver) return;
+    observer = new win.ResizeObserver(() => { if (!root.isConnected) { pause(); return; } chart.redraw(false); });
+    observer.observe(plot);
+  };
+  const pause = () => { observer?.disconnect(); observer = null; chart.tip.hide(); };
+  const api = {
+    el: root,
+    update(next = {}) { Object.assign(chart.options, next); dress(); changed?.(next); arm(); chart.redraw(true); return api; },
+    destroy() { done = true; pause(); root.remove(); },
+  };
+  if (focusable) root.tabIndex = 0;
+  dress(); arm();
+  chart.api = api;
+  return chart;
+}
+// Viewport coordinates of a point in the plot.
+const screen = (chart, x, y) => { const box = chart.plot.getBoundingClientRect(); return [box.left + x, box.top + y]; };
+const pointerIn = (chart, event) => { const box = chart.plot.getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; };
+
+// Clean y ticks: steps of 1, 2 or 5 times a power of ten from zero (whole steps for whole numbers).
+function niceScale(max, count, whole) {
+  const top0 = max > 0 ? max : 1, raw = top0 / Math.max(1, count), power = 10 ** Math.floor(Math.log10(raw)), unit = raw / power;
+  let step = (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
+  if (whole) step = Math.max(1, Math.round(step));
+  const top = Math.max(step, Math.ceil(top0 / step - 1e-9) * step), ticks = [];
+  for (let value = 0; value <= top + step / 2; value += step) ticks.push(Math.round(value * 1e6) / 1e6);
+  return { top, ticks };
+}
+// The axes of a line or column chart: hairline rules at the y ticks (the baseline one step stronger), tick labels at
+// the left in tabular figures (in full under 10,000, all compact from there), x labels thinned so they never collide,
+// the newest always shown. `band` centres points in equal bands (columns); otherwise the ends touch the plot's sides.
+function axes(chart, layer, { count, max, whole, band, endRoom = 8, labels = [], xTicks, yFormat }) {
+  const { width, height, root } = chart, measure = measurer(root);
+  const scale = niceScale(max, clamp(Math.floor((height - 30) / 30), 1, 5), whole);
+  const format = yFormat || (scale.top >= 10000 ? value => formatNumber(value, { compact: "always" }) : value => formatNumber(value, { compact: false }));
+  const texts = scale.ticks.map(value => format(value));
+  const left = Math.ceil(Math.max(...texts.map(text => measure(text, 11)))) + 10, top = 8, bottom = height - 22, right = width - endRoom, span = Math.max(1, right - left);
+  const x = band ? index => left + ((index + 0.5) * span) / count : index => (count <= 1 ? left + span / 2 : left + (index * span) / (count - 1));
+  const y = value => bottom - (value / scale.top) * (bottom - top);
+  const grid = svg(layer, "g", {}, "orbit-ui-chart-grid");
+  scale.ticks.forEach((value, index) => {
+    const at = Math.round(y(value)) + 0.5;
+    svg(grid, "line", { x1: left, x2: right, y1: at, y2: at }, value === 0 ? "orbit-ui-chart-base" : "orbit-ui-chart-rule");
+    label(grid, left - 8, at, texts[index], "orbit-ui-chart-tick", "end", ".32em");
+  });
+  let marks = [];
+  if (typeof xTicks === "function") for (let index = 0; index < count; index++) { const text = xTicks(index); if (text !== null && text !== undefined && text !== false && text !== "") marks.push([index, String(text)]); }
+  else if (Array.isArray(xTicks)) marks = xTicks.filter(index => index >= 0 && index < count).map(index => [index, String(labels[index] ?? "")]);
+  else {
+    const widest = Math.max(0, ...labels.map(text => measure(text ?? "", 11))), pitch = span / Math.max(1, band ? count : count - 1);
+    let step = Math.max(1, Math.ceil((widest + 16) / Math.max(1, pitch)));
+    if (num(xTicks) > 0) step = Math.max(step, Math.ceil(count / num(xTicks)));
+    for (let index = count - 1; index >= 0; index -= step) marks.push([index, String(labels[index] ?? "")]);
+  }
+  let limit = Infinity;
+  for (const [index, text] of marks.sort((a, b) => b[0] - a[0])) {
+    const wide = measure(text, 11), centre = clamp(x(index), wide / 2, width - wide / 2);
+    if (centre + wide / 2 + 8 > limit) continue;
+    label(grid, centre, height - 6, text, "orbit-ui-chart-tick mod-x", "middle");
+    limit = centre - wide / 2;
+  }
+  return { left, right, top, bottom, x, y, format };
+}
+// A monotone cubic through the points (d3's curveMonotoneX): smooth, and never above or below the values it joins.
+function curve(points) {
+  const n = points.length;
+  if (!n) return "";
+  if (n < 3) return points.map(([x, y], index) => `${index ? "L" : "M"}${round(x)},${round(y)}`).join("");
+  const sign = value => (value < 0 ? -1 : 1);
+  const slope3 = ([x0, y0], [x1, y1], [x2, y2]) => {
+    const h0 = x1 - x0, h1 = x2 - x1, s0 = (y1 - y0) / (h0 || (h1 < 0 && -0)), s1 = (y2 - y1) / (h1 || (h0 < 0 && -0)), p = (s0 * h1 + s1 * h0) / (h0 + h1);
+    return (sign(s0) + sign(s1)) * Math.min(Math.abs(s0), Math.abs(s1), 0.5 * Math.abs(p)) || 0;
+  };
+  const slope2 = ([x0, y0], [x1, y1], tangent) => { const h = x1 - x0; return h ? ((3 * (y1 - y0)) / h - tangent) / 2 : tangent; };
+  const tangents = points.map((point, index) => (index && index < n - 1 ? slope3(points[index - 1], point, points[index + 1]) : 0));
+  tangents[0] = slope2(points[0], points[1], tangents[1]);
+  tangents[n - 1] = slope2(points[n - 2], points[n - 1], tangents[n - 2]);
+  let path = `M${round(points[0][0])},${round(points[0][1])}`;
+  for (let index = 1; index < n; index++) {
+    const [x0, y0] = points[index - 1], [x1, y1] = points[index], dx = (x1 - x0) / 3;
+    path += `C${round(x0 + dx)},${round(y0 + dx * tangents[index - 1])},${round(x1 - dx)},${round(y1 - dx * tangents[index])},${round(x1)},${round(y1)}`;
+  }
+  return path;
+}
+function dot(parent, x, y, color, className = "") {
+  const node = svg(parent, "circle", { cx: x, cy: y, r: 4 }, `orbit-ui-chart-dot ${className}`.trim());
+  if (color) node.style.fill = color;
+  return node;
+}
+// The keys of a line or column chart: a toggle per series when there are two or more (or legend: true). A series' `icon`
+// (an element the caller drew) sits beside its key and its `value` (a total, as text) after its name.
+function seriesKeys(chart, shape) {
+  let keys = null;
+  return () => {
+    const list = chart.options.series || [], want = chart.options.legend ?? list.length >= 2;
+    if (!want) { keys?.el.remove(); keys = null; return; }
+    if (!keys) {
+      keys = legend(chart.root, { items: [], onToggle: (id, on) => { if (on) chart.hidden.delete(id); else chart.hidden.add(id); chart.redraw(true); } });
+      chart.root.insertBefore(keys.el, chart.plot);
+    }
+    keys.set(list.map(item => ({ id: item.id, label: item.label, color: item.color, shape: item.dashed ? "dash" : shape, icon: item.icon, value: item.value, on: !chart.hidden.has(item.id) })));
+  };
+}
+// Keyboard for charts with a moving focus: arrows (by `steps`), Home and End move it, Enter or Space picks, Escape and
+// leaving clear; focus from the keyboard starts at the selected or the newest mark.
+function keyboard(chart, { steps, count, start, show, pick, clear }) {
+  const { root } = chart;
+  root.addEventListener("keydown", event => {
+    const total = count();
+    if (!total) return;
+    if (event.key === "Escape") { if (chart.active !== null) { event.stopPropagation(); chart.active = null; clear(); } return; }
+    if ((event.key === "Enter" || event.key === " ") && chart.active !== null) { event.preventDefault(); pick(chart.active); return; }
+    const step = steps[event.key] ?? (event.key === "Home" ? -Infinity : event.key === "End" ? Infinity : null);
+    if (step === null || step === undefined) return;
+    event.preventDefault();
+    chart.active = clamp((chart.active ?? start()) + (chart.active === null && Number.isFinite(step) ? 0 : step), 0, total - 1);
+    show(chart.active);
+  });
+  root.addEventListener("focus", () => { if (root.matches(":focus-visible") && count()) { chart.active ??= start(); show(chart.active); } });
+  root.addEventListener("blur", () => { chart.active = null; clear(); });
+}
+
+// --- Sparkline ------------------------------------------------------------------------------------------------------
+// A tiny line (2px) with a soft wash under it and the newest value marked by a dot; zero is its floor. Hover shows the
+// nearest value (titled by x[index] when given).
+function sparkline(parent, options = {}) {
+  const chart = frame(parent, "spark", { area: true, height: 32, highlightLast: true, ...options }, { draw, fallback: 32 });
+  const { plot, tip } = chart;
+  function draw() {
+    const o = chart.options, { width, height } = chart, values = (o.values || []).map(num), n = values.length;
+    plot.replaceChildren();
+    const layer = svg(plot, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
+    chart.layout = null;
+    if (n < 2) return;
+    const color = o.color || "var(--orbit-ui-data-accent)", pad = o.highlightLast ? 6 : 2, high = Math.max(...values, 0), low = Math.min(0, ...values);
+    const x = index => pad + (index * (width - 2 * pad)) / (n - 1), y = value => height - pad - ((value - low) / (high - low || 1)) * (height - 2 * pad);
+    const points = values.map((value, index) => [x(index), y(value)]);
+    if (o.area) {
+      const id = `orbit-ui-chart-${chart.uid}-wash`, gradient = svg(svg(layer, "defs"), "linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+      svg(gradient, "stop", { offset: 0 }).style.cssText = `stop-color: ${color}; stop-opacity: .22`;
+      svg(gradient, "stop", { offset: 1 }).style.cssText = `stop-color: ${color}; stop-opacity: 0`;
+      svg(layer, "path", { d: `${curve(points)}L${round(points[n - 1][0])},${height}L${round(points[0][0])},${height}Z`, fill: `url(#${id})` }, "orbit-ui-chart-area");
+    }
+    svg(layer, "path", { d: curve(points) }, "orbit-ui-chart-line").style.stroke = color;
+    if (o.highlightLast) dot(layer, points[n - 1][0], points[n - 1][1], color, "mod-spark");
+    const mark = dot(layer, 0, 0, color, "mod-spark is-hover");
+    const hit = svg(layer, "rect", { x: 0, y: 0, width, height }, "orbit-ui-chart-hit");
+    let shown = -1;
+    hit.addEventListener("pointermove", event => {
+      const [px] = pointerIn(chart, event), index = clamp(Math.round(((px - pad) / Math.max(1, width - 2 * pad)) * (n - 1)), 0, n - 1);
+      mark.setAttribute("cx", String(round(points[index][0]))); mark.setAttribute("cy", String(round(points[index][1]))); mark.classList.add("is-shown");
+      tip.show(event.clientX, event.clientY, index === shown ? null : panel => {
+        if (o.x?.[index] !== undefined) tipTitle(panel, String(o.x[index]));
+        tipRow(panel, { color, label: o.seriesLabel ?? "", value: (o.format || (value => formatNumber(value, { compact: false })))(values[index]) });
+      });
+      shown = index;
+    });
+    hit.addEventListener("pointerleave", () => { mark.classList.remove("is-shown"); tip.hide(); shown = -1; });
+  }
+  return chart.api;
+}
+
+// --- Line chart -----------------------------------------------------------------------------------------------------
+function lineChart(parent, options = {}) {
+  const chart = frame(parent, "line", { area: false, endLabels: "auto", ...options }, { draw, fallback: 220, focusable: true, changed: next => { if ("series" in next || "legend" in next) keys(); } });
+  const { root, plot, tip } = chart;
+  const keys = seriesKeys(chart, "line");
+  keys();
+  const valueText = value => (chart.options.format || chart.options.yFormat || (v => formatNumber(v, { compact: false })))(value);
+  function draw() {
+    const o = chart.options, { width, height } = chart, measure = measurer(root);
+    const all = o.series || [], series = all.filter(item => !chart.hidden.has(item.id));
+    const n = Math.max(o.x?.length || 0, ...all.map(item => item.values?.length || 0));
+    plot.replaceChildren(); chart.layout = null;
+    const layer = svg(plot, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
+    if (!n || !series.length) { empty(plot); return; }
+    const values = series.map(item => Array.from({ length: n }, (_, index) => num(item.values?.[index])));
+    const flat = values.flat(), max = Math.max(0, ...flat);
+    const ends = o.endLabels !== false && o.endLabels !== "none" && series.length <= 4 && (o.endLabels === true || o.endLabels === "always" || width >= 360);
+    const room = ends ? Math.min(width * 0.22, Math.max(...series.map(item => measure(item.label ?? "", 11.5)))) : 0;
+    const axis = axes(chart, layer, { count: n, max, whole: flat.every(Number.isInteger), band: false, endRoom: ends ? room + 18 : 8, labels: (o.x || []).map(String), xTicks: o.xTicks, yFormat: o.yFormat });
+    const points = values.map(list => list.map((value, index) => [axis.x(index), axis.y(value)]));
+    if (Number.isInteger(o.selected) && o.selected >= 0 && o.selected < n) svg(layer, "line", { x1: Math.round(axis.x(o.selected)) + 0.5, x2: Math.round(axis.x(o.selected)) + 0.5, y1: axis.top, y2: axis.bottom }, "orbit-ui-chart-selected");
+    const defs = svg(layer, "defs");
+    series.forEach((item, k) => {
+      const color = item.color || "var(--orbit-ui-data-accent)";
+      if (o.area) {
+        const id = `orbit-ui-chart-${chart.uid}-wash-${k}`, gradient = svg(defs, "linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+        svg(gradient, "stop", { offset: 0 }).style.cssText = `stop-color: ${color}; stop-opacity: ${series.length > 1 ? 0.1 : 0.18}`;
+        svg(gradient, "stop", { offset: 1 }).style.cssText = `stop-color: ${color}; stop-opacity: 0`;
+        svg(layer, "path", { d: `${curve(points[k])}L${round(points[k][n - 1][0])},${round(axis.bottom)}L${round(points[k][0][0])},${round(axis.bottom)}Z`, fill: `url(#${id})` }, "orbit-ui-chart-area");
+      }
+      svg(layer, "path", { d: curve(points[k]) }, `orbit-ui-chart-line${item.dashed ? " is-dashed" : ""}`).style.stroke = color;
+    });
+    series.forEach((item, k) => dot(layer, points[k][n - 1][0], points[k][n - 1][1], item.color || "var(--orbit-ui-data-accent)"));
+    // Labels at the line ends, 13px apart at least; one moved off its line gets a leader to it.
+    if (ends) {
+      const items = series.map((item, k) => ({ item, x: points[k][n - 1][0], y: points[k][n - 1][1] })).sort((a, b) => a.y - b.y);
+      let at = -Infinity;
+      for (const entry of items) { entry.ly = Math.max(entry.y, at + 13); at = entry.ly; }
+      let floor = axis.bottom;
+      for (const entry of [...items].reverse()) { entry.ly = Math.min(entry.ly, floor); floor = entry.ly - 13; }
+      for (const entry of items) {
+        if (Math.abs(entry.ly - entry.y) > 2) svg(layer, "path", { d: `M${round(entry.x + 6)},${round(entry.y)}L${round(entry.x + 12)},${round(entry.ly)}` }, "orbit-ui-chart-leader");
+        label(layer, entry.x + 14, entry.ly, truncate(measure, entry.item.label, room, 11.5), "orbit-ui-chart-end", "start", ".32em");
+      }
+    }
+    const cross = svg(layer, "line", { x1: 0, x2: 0, y1: axis.top, y2: axis.bottom }, "orbit-ui-chart-crosshair");
+    const marks = series.map(item => dot(layer, 0, 0, item.color || "var(--orbit-ui-data-accent)", "is-hover"));
+    const hit = svg(layer, "rect", { x: Math.max(0, axis.left - 6), y: 0, width: axis.right - axis.left + 12, height: axis.bottom + 4 }, "orbit-ui-chart-hit");
+    chart.layout = { n, axis, series, values, points, cross, marks, shown: -1 };
+    const nearest = event => { const [px] = pointerIn(chart, event); return clamp(Math.round(((px - axis.left) / Math.max(1, axis.right - axis.left)) * (n - 1)), 0, n - 1); };
+    hit.addEventListener("pointermove", event => show(nearest(event), event.clientX, event.clientY));
+    hit.addEventListener("pointerleave", () => { if (chart.active === null) clear(); });
+    hit.addEventListener("click", event => o.onPick?.(nearest(event)));
+  }
+  function show(index, clientX, clientY) {
+    const layout = chart.layout;
+    if (!layout) return;
+    const { axis, series, values, points, cross, marks } = layout, at = Math.round(axis.x(index)) + 0.5;
+    cross.setAttribute("x1", String(at)); cross.setAttribute("x2", String(at)); cross.classList.add("is-shown");
+    marks.forEach((mark, k) => { mark.setAttribute("cx", String(round(points[k][index][0]))); mark.setAttribute("cy", String(round(points[k][index][1]))); mark.classList.add("is-shown"); });
+    if (clientX === undefined) [clientX, clientY] = screen(chart, axis.x(index), Math.min(...points.map(list => list[index][1])));
+    tip.show(clientX, clientY, index === layout.shown ? null : panel => {
+      tipTitle(panel, chart.options.tipTitle ? chart.options.tipTitle(index) : String(chart.options.x?.[index] ?? ""));
+      series.forEach((item, k) => tipRow(panel, { color: item.color || "var(--orbit-ui-data-accent)", shape: item.dashed ? "dash" : "line", label: item.label ?? "", value: valueText(values[k][index]) }));
+    });
+    layout.shown = index;
+  }
+  function clear() {
+    const layout = chart.layout;
+    tip.hide();
+    if (!layout) return;
+    layout.cross.classList.remove("is-shown");
+    for (const mark of layout.marks) mark.classList.remove("is-shown");
+    layout.shown = -1;
+  }
+  keyboard(chart, { steps: { ArrowLeft: -1, ArrowRight: 1 }, count: () => chart.layout?.n || 0, start: () => (Number.isInteger(chart.options.selected) ? chart.options.selected : (chart.layout?.n || 1) - 1),
+    show: index => show(index), pick: index => chart.options.onPick?.(index), clear });
+  return chart.api;
+}
+
+// --- Column chart ---------------------------------------------------------------------------------------------------
+function columnChart(parent, options = {}) {
+  const chart = frame(parent, "columns", { stacked: true, ...options }, { draw, fallback: 220, focusable: true, changed: next => { if ("series" in next || "legend" in next) keys(); } });
+  const { root, plot, tip } = chart;
+  const keys = seriesKeys(chart, "square");
+  keys();
+  const valueText = value => (chart.options.format || chart.options.yFormat || (v => formatNumber(v, { compact: false })))(value);
+  // A column's outline: square at the foot, the top corners rounded by `r` (the data end).
+  const column = (x, y, w, h, r) => {
+    const radius = Math.min(r, w / 2, h);
+    return `M${round(x)},${round(y + h)}V${round(y + radius)}Q${round(x)},${round(y)} ${round(x + radius)},${round(y)}H${round(x + w - radius)}Q${round(x + w)},${round(y)} ${round(x + w)},${round(y + radius)}V${round(y + h)}Z`;
+  };
+  function draw() {
+    const o = chart.options, { width, height } = chart;
+    const all = o.series || [], series = all.filter(item => !chart.hidden.has(item.id));
+    const n = Math.max(o.x?.length || 0, ...all.map(item => item.values?.length || 0));
+    plot.replaceChildren(); chart.layout = null;
+    const layer = svg(plot, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
+    if (!n || !series.length) { empty(plot); return; }
+    const values = series.map(item => Array.from({ length: n }, (_, index) => Math.max(0, num(item.values?.[index]))));
+    const totals = Array.from({ length: n }, (_, index) => values.reduce((sum, list) => sum + list[index], 0));
+    const stacked = o.stacked !== false, flat = values.flat(), max = stacked ? Math.max(0, ...totals) : Math.max(0, ...flat);
+    const axis = axes(chart, layer, { count: n, max, whole: flat.every(Number.isInteger), band: true, endRoom: 4, labels: (o.x || []).map(String), xTicks: o.xTicks, yFormat: o.yFormat });
+    const band = (axis.right - axis.left) / n;
+    const bands = svg(layer, "g", {}, "orbit-ui-chart-bands");
+    const hover = svg(bands, "rect", { y: axis.top - 4, height: axis.bottom - axis.top + 4, width: band, rx: 4 }, "orbit-ui-chart-band");
+    if (Number.isInteger(o.selected) && o.selected >= 0 && o.selected < n) svg(bands, "rect", { x: axis.left + o.selected * band, y: axis.top - 4, height: axis.bottom - axis.top + 4, width: band, rx: 4 }, "orbit-ui-chart-band is-selected");
+    const marks = svg(layer, "g", {}, "orbit-ui-chart-columns");
+    // Columns at most 24px wide; neighbours that would touch keep a 2px gap, and so do the parts of a stack.
+    const gap = 2;
+    for (let index = 0; index < n; index++) {
+      if (stacked) {
+        const wide = clamp(band * 0.62, 1, 24), x = axis.x(index) - wide / 2;
+        let base = 0, last = -1;
+        values.forEach((list, k) => { if (list[index] > 0) last = k; });
+        values.forEach((list, k) => {
+          const value = list[index];
+          if (!(value > 0)) return;
+          const y0 = axis.y(base), y1 = axis.y(base + value), lift = base > 0 ? gap : 0;
+          base += value;
+          const high = Math.max(1, y0 - y1 - lift);
+          svg(marks, "path", { d: column(x, y0 - lift - high, wide, high, k === last ? 4 : 0) }, "orbit-ui-chart-column").style.fill = series[k].color || "var(--orbit-ui-data-accent)";
+        });
+      } else {
+        const count = series.length, wide = clamp((band * 0.8 - gap * (count - 1)) / count, 1, 24), start = axis.x(index) - (wide * count + gap * (count - 1)) / 2;
+        values.forEach((list, k) => {
+          const value = list[index];
+          if (!(value > 0)) return;
+          const high = Math.max(1, axis.bottom - axis.y(value));
+          svg(marks, "path", { d: column(start + k * (wide + gap), axis.bottom - high, wide, high, 4) }, "orbit-ui-chart-column").style.fill = series[k].color || "var(--orbit-ui-data-accent)";
+        });
+      }
+    }
+    const hit = svg(layer, "rect", { x: axis.left, y: 0, width: axis.right - axis.left, height: axis.bottom + 4 }, "orbit-ui-chart-hit");
+    chart.layout = { n, axis, band, series, values, totals, hover, shown: -1 };
+    const nearest = event => { const [px] = pointerIn(chart, event); return clamp(Math.floor((px - axis.left) / band), 0, n - 1); };
+    hit.addEventListener("pointermove", event => show(nearest(event), event.clientX, event.clientY));
+    hit.addEventListener("pointerleave", () => { if (chart.active === null) clear(); });
+    hit.addEventListener("click", event => o.onPick?.(nearest(event)));
+  }
+  function show(index, clientX, clientY) {
+    const layout = chart.layout;
+    if (!layout) return;
+    const { axis, band, series, values, totals, hover } = layout;
+    hover.setAttribute("x", String(round(axis.left + index * band))); hover.classList.add("is-shown");
+    if (clientX === undefined) [clientX, clientY] = screen(chart, axis.x(index), axis.y(chart.options.stacked === false ? Math.max(...values.map(list => list[index])) : totals[index]));
+    tip.show(clientX, clientY, index === layout.shown ? null : panel => {
+      tipTitle(panel, chart.options.tipTitle ? chart.options.tipTitle(index) : String(chart.options.x?.[index] ?? ""));
+      series.forEach((item, k) => tipRow(panel, { color: item.color || "var(--orbit-ui-data-accent)", shape: "square", label: item.label ?? "", value: valueText(values[k][index]) }));
+      if (chart.options.stacked !== false && series.length > 1) tipRow(panel, { label: t("Total"), value: valueText(totals[index]) }).classList.add("is-total");
+    });
+    layout.shown = index;
+  }
+  function clear() {
+    tip.hide();
+    if (!chart.layout) return;
+    chart.layout.hover.classList.remove("is-shown");
+    chart.layout.shown = -1;
+  }
+  keyboard(chart, { steps: { ArrowLeft: -1, ArrowRight: 1 }, count: () => chart.layout?.n || 0, start: () => (Number.isInteger(chart.options.selected) ? chart.options.selected : (chart.layout?.n || 1) - 1),
+    show: index => show(index), pick: index => chart.options.onPick?.(index), clear });
+  return chart.api;
+}
+
+// --- Calendar heatmap -----------------------------------------------------------------------------------------------
+// GitHub's contribution graph: a column per week (Monday on top, or Sunday with weekStart 0), a cell per day in five
+// steps of one hue (--orbit-ui-heat-0 … -4; a day the data does not know is fainter still), months above, three
+// weekdays at the left and "Less ▢▢▢▢▢ More" below. weeks "fit" shows every week the data covers at the largest cell
+// (10–14px, 3px gaps) the width and height allow, and as many whole weeks as fit when they do not all fit; a smaller
+// tile gets smaller cells. Days after `end` (today by default) are not drawn. Arrows walk the days (←/→ a week, ↑/↓ a
+// day), Enter picks one.
+function calendarHeatmap(parent, options = {}) {
+  const chart = frame(parent, "heatmap", { weeks: "fit", weekStart: 1, ...options }, { draw, fallback: 150, focusable: true });
+  const { root, plot, tip } = chart;
+  function draw() {
+    const o = chart.options, { width } = chart, measure = measurer(root), height = chart.height - 22;
+    plot.replaceChildren(); chart.layout = null;
+    const values = new Map();
+    for (const item of o.days || []) if (item && item.day) values.set(String(item.day), num(item.value));
+    const end = parseDay(o.end || dayKey(new Date())), sunday = Number(o.weekStart) === 0;
+    const rowOf = date => (sunday ? date.getDay() : mondayIndex(date));
+    const names = weekdayNames(o.labels?.weekdays), nameOf = row => names[sunday ? (row + 6) % 7 : row];
+    const shownRows = sunday ? [1, 3, 5] : [0, 2, 4];
+    const side = Math.ceil(Math.max(...shownRows.map(row => measure(nameOf(row), 10.5)))) + 8, top = 17, room = Math.max(0, width - side);
+    const lastStart = addDays(end, -rowOf(end));
+    const keysKnown = [...values.keys()].filter(key => parseDay(key) <= end).sort();
+    const firstKnown = keysKnown.length ? parseDay(keysKnown[0]) : end;
+    const spanned = Math.max(1, Math.round((lastStart - addDays(firstKnown, -rowOf(firstKnown))) / 86400000 / 7) + 1);
+    let gap = 3, cell, weeks;
+    const tallest = Math.floor((height - top + gap) / 7) - gap;
+    if (num(o.weeks) > 0) {
+      weeks = Math.round(num(o.weeks));
+      cell = clamp(Math.min(Math.floor((room + gap) / weeks) - gap, tallest), 6, 16);
+    } else {
+      cell = clamp(Math.min(14, tallest, Math.floor((room + gap) / spanned) - gap), 10, 14);
+      if (tallest < 10) { gap = 2; cell = Math.max(6, Math.floor((height - top + gap) / 7) - gap); }
+      weeks = clamp(Math.floor((room + gap) / (cell + gap)), 1, 53);
+    }
+    if (gap === 3 && cell < 10) gap = 2;
+    const pitch = cell + gap, gridWidth = side + weeks * pitch - gap, gridHeight = top + 7 * pitch - gap;
+    const layer = svg(plot, "svg", { width: gridWidth, height: gridHeight, viewBox: `0 0 ${gridWidth} ${gridHeight}` }, "orbit-ui-chart-svg mod-static");
+    const first = addDays(lastStart, -(weeks - 1) * 7);
+    const thresholds = Array.isArray(o.thresholds) ? o.thresholds : levelsOf([...values.values()]);
+    const cells = [], cellsByKey = new Map();
+    const group = svg(layer, "g", {}, "orbit-ui-heat-cells");
+    for (let col = 0; col < weeks; col++) {
+      for (let row = 0; row < 7; row++) {
+        const date = addDays(first, col * 7 + row);
+        if (date > end) continue;
+        const key = dayKey(date), known = values.has(key), value = known ? values.get(key) : null, level = known ? levelOf(value, thresholds) : -1;
+        const x = side + col * pitch, y = top + row * pitch;
+        const rect = svg(group, "rect", { x, y, width: cell, height: cell, rx: cell >= 10 ? 2 : 1.5 }, "orbit-ui-heat-cell");
+        rect.dataset.level = level < 0 ? "none" : String(level); rect.dataset.day = key;
+        const entry = { key, date, col, row, x, y, value, level, rect, index: cells.length };
+        cells.push(entry); cellsByKey.set(key, entry);
+      }
+    }
+    // Months: above the first column that starts in a new month; a label with no room gives way, except that the
+    // leftmost (a month already under way) yields to the next.
+    const months = Array.isArray(o.labels?.months) && o.labels.months.length === 12 ? o.labels.months : Array.from({ length: 12 }, (_, month) => dateText(new Date(2024, month, 1, 12), { month: "short" }));
+    const placed = [];
+    for (let col = 0; col < weeks; col++) {
+      const date = addDays(first, col * 7), month = date.getMonth();
+      if (col && addDays(first, (col - 1) * 7).getMonth() === month) continue;
+      const text = months[month], x = side + col * pitch, wide = measure(text, 10.5);
+      const previous = placed.at(-1);
+      if (previous && previous.x + previous.wide + 6 > x) { if (previous.col === 0) placed.pop(); else continue; }
+      if (x + wide > gridWidth + 2) continue;
+      placed.push({ col, x, wide, text });
+    }
+    for (const item of placed) label(layer, item.x, 10, item.text, "orbit-ui-chart-tick mod-heat");
+    for (const row of shownRows) label(layer, 0, top + row * pitch + cell / 2, nameOf(row), "orbit-ui-chart-tick mod-heat", "start", ".32em");
+    if (o.selected && cellsByKey.has(String(o.selected))) {
+      const picked = cellsByKey.get(String(o.selected));
+      svg(layer, "rect", { x: picked.x - 1.5, y: picked.y - 1.5, width: cell + 3, height: cell + 3, rx: 3.5 }, "orbit-ui-heat-ring is-selected");
+    }
+    const ring = svg(layer, "rect", { width: cell + 3, height: cell + 3, rx: 3.5 }, "orbit-ui-heat-ring");
+    const hit = svg(layer, "rect", { x: side - gap / 2, y: top - gap / 2, width: weeks * pitch, height: 7 * pitch }, "orbit-ui-chart-hit");
+    // The scale right under the grid, at its right edge.
+    const foot = el(plot, "div", "orbit-ui-heat-foot");
+    foot.setAttribute("aria-hidden", "true");
+    foot.style.width = `${gridWidth}px`; foot.style.setProperty("--orbit-ui-heat-cell", `${Math.min(cell, 11)}px`);
+    el(foot, "span", "orbit-ui-heat-word", o.labels?.less ?? t("Less"));
+    for (let level = 0; level <= 4; level++) el(foot, "span", "orbit-ui-heat-swatch").dataset.level = String(level);
+    el(foot, "span", "orbit-ui-heat-word", o.labels?.more ?? t("More"));
+    chart.layout = { cells, cellsByKey, ring, cell, side, top, pitch, weeks, first, layer, shown: -1 };
+    // The grid sits centred in a taller plot: the pointer is measured against the drawing itself.
+    const at = event => {
+      const box = layer.getBoundingClientRect(), px = event.clientX - box.left, py = event.clientY - box.top;
+      const col = Math.floor((px - side + gap / 2) / pitch), row = Math.floor((py - top + gap / 2) / pitch);
+      return col < 0 || col >= weeks || row < 0 || row > 6 ? null : cellsByKey.get(dayKey(addDays(first, col * 7 + row))) || null;
+    };
+    hit.addEventListener("pointermove", event => { const entry = at(event); if (entry) show(entry.index, event.clientX, event.clientY); else clear(); });
+    hit.addEventListener("pointerleave", () => { if (chart.active === null) clear(); });
+    hit.addEventListener("click", event => { const entry = at(event); if (entry) o.onPick?.(entry.key); });
+  }
+  function show(index, clientX, clientY) {
+    const layout = chart.layout, entry = layout?.cells[index];
+    if (!entry) return;
+    layout.ring.setAttribute("x", String(entry.x - 1.5)); layout.ring.setAttribute("y", String(entry.y - 1.5)); layout.ring.classList.add("is-shown");
+    if (clientX === undefined) { const box = layout.layer.getBoundingClientRect(); [clientX, clientY] = [box.left + entry.x + layout.cell, box.top + entry.y + layout.cell]; }
+    const o = chart.options;
+    tip.show(clientX, clientY, index === layout.shown ? null : panel => {
+      tipTitle(panel, dateText(entry.date, { year: "numeric", month: "short", day: "numeric", weekday: "short" }));
+      if (entry.value === null) { tipRow(panel, { label: t("No data"), value: "" }); return; }
+      const rows = o.tip ? o.tip(entry.key, entry.value) : null;
+      if (typeof rows === "string") tipRow(panel, { label: rows, value: "" });
+      else if (Array.isArray(rows)) for (const item of rows) tipRow(panel, { color: item.color, shape: item.shape || "square", label: item.label ?? "", value: item.value ?? "" });
+      else tipRow(panel, { color: winOf(root).getComputedStyle(entry.rect).fill, shape: "square", label: "", value: (o.format || (value => formatNumber(value, { compact: false })))(entry.value) });
+    });
+    layout.shown = index;
+  }
+  function clear() {
+    tip.hide();
+    if (!chart.layout) return;
+    chart.layout.ring.classList.remove("is-shown");
+    chart.layout.shown = -1;
+  }
+  keyboard(chart, { steps: { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }, count: () => chart.layout?.cells.length || 0,
+    start: () => chart.layout?.cellsByKey.get(String(chart.options.selected))?.index ?? (chart.layout?.cells.length || 1) - 1,
+    show: index => show(index), pick: index => chart.options.onPick?.(chart.layout?.cells[index]?.key), clear });
+  // The cells are in date order, so a step of 7 is a week.
+  return chart.api;
+}
+
+// --- Punch card -----------------------------------------------------------------------------------------------------
+// When things happen across the week: seven rows (Monday first) of 24 hours, a dot per hour whose area grows with the
+// count, in one hue; an empty hour is a faint point, so the grid stays readable. Arrows walk the hours.
+function punchCard(parent, options = {}) {
+  const chart = frame(parent, "punch", options, { draw, fallback: 200, focusable: true });
+  const { root, plot, tip } = chart;
+  const hourText = hour => { const hours = chart.options.labels?.hours; return Array.isArray(hours) ? String(hours[hour] ?? hour) : typeof hours === "function" ? String(hours(hour)) : String(hour); };
+  function draw() {
+    const o = chart.options, { width, height } = chart, measure = measurer(root);
+    plot.replaceChildren(); chart.layout = null;
+    const matrix = Array.from({ length: 7 }, (_, day) => Array.from({ length: 24 }, (_, hour) => Math.max(0, num(o.matrix?.[day]?.[hour]))));
+    const max = Math.max(0, ...matrix.flat()), names = weekdayNames(o.labels?.weekdays);
+    const side = Math.ceil(Math.max(...names.map(name => measure(name, 11)))) + 10, bottom = 18;
+    const px = (width - side) / 24, py = (height - bottom) / 7, reach = Math.max(2, Math.min(px, py) / 2 - 1.5);
+    const layer = svg(plot, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
+    const grid = svg(layer, "g", {}, "orbit-ui-chart-grid");
+    const every = py >= 13 ? 1 : 2;
+    names.forEach((name, day) => { if (day % every === 0) label(grid, 0, (day + 0.5) * py, name, "orbit-ui-chart-tick", "start", ".32em"); });
+    const widest = measure(hourText(23), 11) + 8, step = [1, 2, 3, 4, 6, 12].find(size => size * px >= widest) || 12;
+    for (let hour = 0; hour < 24; hour += step) label(grid, side + (hour + 0.5) * px, height - 4, hourText(hour), "orbit-ui-chart-tick mod-x", "middle");
+    const dots = svg(layer, "g", {}, "orbit-ui-punch-dots");
+    if (o.color) dots.style.setProperty("--orbit-ui-punch", o.color);
+    const cells = [];
+    for (let day = 0; day < 7; day++) for (let hour = 0; hour < 24; hour++) {
+      const value = matrix[day][hour], share = max ? Math.sqrt(value / max) : 0, x = side + (hour + 0.5) * px, y = (day + 0.5) * py;
+      const node = svg(dots, "circle", { cx: x, cy: y, r: value > 0 ? Math.max(1.75, share * reach) : 1.1 }, value > 0 ? "orbit-ui-punch-dot" : "orbit-ui-punch-dot is-empty");
+      if (value > 0) node.style.opacity = String(round(0.45 + 0.55 * share));
+      cells.push({ day, hour, value, x, y, r: value > 0 ? Math.max(1.75, share * reach) : 1.1 });
+    }
+    const ring = svg(layer, "circle", { r: 0 }, "orbit-ui-punch-ring");
+    const hit = svg(layer, "rect", { x: side, y: 0, width: width - side, height: height - bottom }, "orbit-ui-chart-hit");
+    chart.layout = { cells, ring, px, py, side, names, shown: -1 };
+    const at = event => { const [x, y] = pointerIn(chart, event); return clamp(Math.floor(y / py), 0, 6) * 24 + clamp(Math.floor((x - side) / px), 0, 23); };
+    hit.addEventListener("pointermove", event => show(at(event), event.clientX, event.clientY));
+    hit.addEventListener("pointerleave", () => { if (chart.active === null) clear(); });
+  }
+  function show(index, clientX, clientY) {
+    const layout = chart.layout, entry = layout?.cells[index];
+    if (!entry) return;
+    layout.ring.setAttribute("cx", String(round(entry.x))); layout.ring.setAttribute("cy", String(round(entry.y))); layout.ring.setAttribute("r", String(round(Math.max(entry.r + 2.5, 5)))); layout.ring.classList.add("is-shown");
+    if (clientX === undefined) [clientX, clientY] = screen(chart, entry.x, entry.y);
+    const hh = hour => String(hour).padStart(2, "0");
+    tip.show(clientX, clientY, index === layout.shown ? null : panel => {
+      tipTitle(panel, `${weekdayNames(chart.options.labels?.weekdays)[entry.day]} ${hh(entry.hour)}:00–${hh(entry.hour + 1)}:00`);
+      tipRow(panel, { color: chart.options.color || "var(--orbit-ui-data-accent)", shape: "dot", label: "", value: (chart.options.format || (value => formatNumber(value, { compact: false })))(entry.value) });
+    });
+    layout.shown = index;
+  }
+  function clear() {
+    tip.hide();
+    if (!chart.layout) return;
+    chart.layout.ring.classList.remove("is-shown");
+    chart.layout.shown = -1;
+  }
+  keyboard(chart, { steps: { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -24, ArrowDown: 24 }, count: () => chart.layout?.cells.length || 0, start: () => {
+    const cells = chart.layout?.cells || [];
+    return cells.reduce((best, entry, index) => (entry.value > (cells[best]?.value ?? -1) ? index : best), 0);
+  }, show: index => show(index), pick: () => {}, clear });
+  return chart.api;
+}
+
+// --- Network --------------------------------------------------------------------------------------------------------
+// A ring of nodes in the order given (one node sits in the middle), each as large as sqrt(value) allows, its label
+// outside the ring; links curve towards the centre, wider and stronger with their value, in a neutral ink. Hovering or
+// focusing a node dims what does not touch it, tints its links in its colour and lists its strongest links; a link's
+// tooltip lists its parts. An `icon` (an element the caller draws) sits inside its node, over the SVG.
+function network(parent, options = {}) {
+  const chart = frame(parent, "network", options, { draw, fallback: 260, focusable: true });
+  const { root, plot, tip } = chart;
+  const valueText = value => (chart.options.format || (v => formatNumber(v, { compact: false })))(value);
+  function draw() {
+    const o = chart.options, { width, height } = chart, measure = measurer(root);
+    for (const node of plot.querySelectorAll(".orbit-ui-net-icon")) node.replaceChildren();
+    plot.replaceChildren(); chart.layout = null;
+    const nodes = (o.nodes || []).filter(node => node && node.id !== undefined && node.id !== null).map((node, index) => ({ ...node, index }));
+    if (!nodes.length) { empty(plot); return; }
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const links = (o.links || []).filter(link => byId.has(link.source) && byId.has(link.target) && link.source !== link.target && num(link.value) > 0)
+      .map(link => ({ ...link, value: num(link.value), a: byId.get(link.source), b: byId.get(link.target) }));
+    const topNode = Math.max(0, ...nodes.map(node => num(node.value))) || 1, topLink = Math.max(0, ...links.map(link => link.value)) || 1;
+    const withIcons = nodes.some(node => node.icon?.nodeType === 1);
+    const largest = clamp(Math.min(width, height) * 0.07, 12, 22), smallest = withIcons ? 11 : 5;
+    const size = 11.5, longest = clamp(width * 0.24, 48, 120), count = nodes.length, cx = width / 2, cy = height / 2;
+    for (const node of nodes) {
+      node.r = smallest + (largest - smallest) * Math.sqrt(Math.max(0, num(node.value)) / topNode);
+      node.text = truncate(measure, node.label ?? String(node.id), longest, size, 500);
+      node.wide = measure(node.text, size, 500);
+      node.angle = count === 1 ? 0 : -Math.PI / 2 + (2 * Math.PI * node.index) / count;
+    }
+    // The ring: as large as keeps every node and its label inside the plot.
+    let ring = count === 1 ? 0 : Math.min(cx, cy) - largest;
+    for (const node of count === 1 ? [] : nodes) {
+      const c = Math.cos(node.angle), s = Math.sin(node.angle), pad = node.r + 6;
+      if (c > 0.3) ring = Math.min(ring, (width - 4 - cx - pad - node.wide) / c);
+      else if (c < -0.3) ring = Math.min(ring, (cx - 4 - pad - node.wide) / -c);
+      else if (Math.abs(c) > 0.01) ring = Math.min(ring, (cx - 4 - node.wide / 2) / Math.abs(c));
+      if (Math.abs(c) <= 0.3 && s > 0) ring = Math.min(ring, (height - 4 - cy - pad - 13) / s);
+      else if (Math.abs(c) <= 0.3 && s < 0) ring = Math.min(ring, (cy - 4 - pad - 13) / -s);
+      else if (Math.abs(s) > 0.01) ring = Math.min(ring, (s > 0 ? height - 4 - cy - node.r : cy - 4 - node.r) / Math.abs(s));
+    }
+    ring = Math.max(ring, count === 1 ? 0 : 16);
+    for (const node of nodes) { node.x = cx + ring * Math.cos(node.angle); node.y = cy + ring * Math.sin(node.angle); }
+    const layer = svg(plot, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
+    const linkGroup = svg(layer, "g", {}, "orbit-ui-net-links"), hitGroup = svg(layer, "g", {}, "orbit-ui-net-hits");
+    for (const link of links.sort((p, q) => p.value - q.value)) {
+      const mx = (link.a.x + link.b.x) / 2, my = (link.a.y + link.b.y) / 2, qx = mx + (cx - mx) * 0.45, qy = my + (cy - my) * 0.45;
+      const d = `M${round(link.a.x)},${round(link.a.y)}Q${round(qx)},${round(qy)} ${round(link.b.x)},${round(link.b.y)}`, share = link.value / topLink;
+      link.path = svg(linkGroup, "path", { d }, "orbit-ui-net-link");
+      link.path.style.strokeWidth = `${round(1 + 4.5 * Math.sqrt(share))}px`;
+      link.path.style.setProperty("--orbit-ui-net-alpha", String(round(0.16 + 0.44 * share)));
+      const hit = svg(hitGroup, "path", { d }, "orbit-ui-net-hit");
+      hit.addEventListener("pointermove", event => showLink(link, event.clientX, event.clientY));
+      hit.addEventListener("pointerleave", () => { if (chart.active === null) clear(); });
+    }
+    const nodeGroup = svg(layer, "g", {}, "orbit-ui-net-nodes"), overlay = el(plot, "div", "orbit-ui-net-icons");
+    for (const node of nodes) {
+      const group = svg(nodeGroup, "g", {}, "orbit-ui-net-node");
+      group.dataset.id = String(node.id);
+      if (String(node.id) === String(o.selected)) svg(group, "circle", { cx: node.x, cy: node.y, r: node.r + 4 }, "orbit-ui-net-selected");
+      svg(group, "circle", { cx: node.x, cy: node.y, r: node.r }, "orbit-ui-net-dot").style.fill = node.color || "var(--orbit-ui-data-accent)";
+      const c = Math.cos(node.angle), s = Math.sin(node.angle), pad = node.r + 6;
+      const [lx, ly, anchor] = count === 1 ? [node.x, node.y + node.r + 14, "middle"] : c > 0.3 ? [node.x + pad, node.y, "start"] : c < -0.3 ? [node.x - pad, node.y, "end"] : [node.x, s < 0 ? node.y - pad - 2 : node.y + pad + 4, "middle"];
+      label(group, lx, ly, node.text, "orbit-ui-net-label", anchor, ".32em");
+      svg(group, "circle", { cx: node.x, cy: node.y, r: Math.max(node.r + 4, 12) }, "orbit-ui-net-target");
+      group.addEventListener("pointermove", event => showNode(node, event.clientX, event.clientY));
+      group.addEventListener("pointerleave", () => { if (chart.active === null) clear(); });
+      group.addEventListener("click", () => o.onPick?.(node.id));
+      if (node.icon?.nodeType === 1) {
+        const box = el(overlay, "div", "orbit-ui-net-icon");
+        box.dataset.id = String(node.id);
+        box.style.cssText = `left: ${round(node.x - node.r)}px; top: ${round(node.y - node.r)}px; width: ${round(node.r * 2)}px; height: ${round(node.r * 2)}px;`;
+        box.appendChild(node.icon);
+      }
+    }
+    chart.layout = { nodes, links, layer, overlay, shown: null };
+    if (o.selected !== undefined && o.selected !== null && byId.has(o.selected)) emphasise(byId.get(o.selected), "is-picked");
+  }
+  // Marks a node, its links and its neighbours; everything else dims (the stylesheet reads the classes).
+  function emphasise(node, mode = "is-focus") {
+    const { layer, overlay, links } = chart.layout;
+    layer.classList.add(mode); overlay.classList.add(mode);
+    const near = new Set([String(node.id)]);
+    for (const link of links) {
+      const on = link.a === node || link.b === node;
+      link.path.classList.toggle(`${mode}-on`, on);
+      if (on) { near.add(String(link.a.id)); near.add(String(link.b.id)); link.path.style.setProperty(mode === "is-focus" ? "--orbit-ui-net-focus" : "--orbit-ui-net-pick", node.color || "var(--orbit-ui-data-accent)"); }
+    }
+    for (const group of [...layer.querySelectorAll(".orbit-ui-net-node"), ...overlay.children]) group.classList.toggle(`${mode}-near`, near.has(group.dataset.id));
+  }
+  function showNode(node, clientX, clientY) {
+    const layout = chart.layout;
+    if (!layout) return;
+    if (layout.shown !== node) { clear(false); emphasise(node); }
+    if (clientX === undefined) [clientX, clientY] = screen(chart, node.x + node.r, node.y);
+    const strongest = layout.links.filter(link => link.a === node || link.b === node).sort((p, q) => q.value - p.value).slice(0, 4);
+    tip.show(clientX, clientY, layout.shown === node ? null : panel => {
+      tipTitle(panel, node.label ?? String(node.id));
+      tipRow(panel, { color: node.color || "var(--orbit-ui-data-accent)", shape: "dot", label: t("Total"), value: valueText(num(node.value)) });
+      for (const link of strongest) { const other = link.a === node ? link.b : link.a; tipRow(panel, { color: other.color, shape: "line", label: other.label ?? String(other.id), value: valueText(link.value) }); }
+    });
+    layout.shown = node;
+  }
+  function showLink(link, clientX, clientY) {
+    const layout = chart.layout;
+    if (!layout) return;
+    if (layout.shown !== link) {
+      clear(false);
+      layout.layer.classList.add("is-focus"); layout.overlay.classList.add("is-focus");
+      link.path.classList.add("is-focus-on"); link.path.style.setProperty("--orbit-ui-net-focus", "var(--text-muted)");
+      for (const group of [...layout.layer.querySelectorAll(".orbit-ui-net-node"), ...layout.overlay.children]) group.classList.toggle("is-focus-near", group.dataset.id === String(link.a.id) || group.dataset.id === String(link.b.id));
+    }
+    tip.show(clientX, clientY, layout.shown === link ? null : panel => {
+      tipTitle(panel, `${link.a.label ?? link.a.id} ↔ ${link.b.label ?? link.b.id}`);
+      const parts = Array.isArray(link.parts) ? link.parts.filter(part => num(part.value) > 0) : [];
+      for (const part of parts) tipRow(panel, { label: part.label ?? "", value: valueText(num(part.value)) });
+      tipRow(panel, { label: t("Total"), value: valueText(link.value) }).classList.toggle("is-total", parts.length > 0);
+    });
+    layout.shown = link;
+  }
+  function clear(hide = true) {
+    if (hide) tip.hide();
+    const layout = chart.layout;
+    if (!layout) return;
+    layout.layer.classList.remove("is-focus"); layout.overlay.classList.remove("is-focus");
+    for (const node of [...layout.layer.querySelectorAll(".is-focus-on, .is-focus-near"), ...layout.overlay.querySelectorAll(".is-focus-near")]) node.classList.remove("is-focus-on", "is-focus-near");
+    layout.shown = null;
+  }
+  keyboard(chart, { steps: { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }, count: () => chart.layout?.nodes.length || 0,
+    start: () => Math.max(0, chart.layout?.nodes.findIndex(node => String(node.id) === String(chart.options.selected)) ?? 0),
+    show: index => { const node = chart.layout?.nodes[index]; if (node) showNode(node); }, pick: index => chart.options.onPick?.(chart.layout?.nodes[index]?.id), clear: () => clear() });
+  const destroy = chart.api.destroy;
+  // The caller's icons leave with the chart, so nothing keeps them inside a removed element.
+  chart.api.destroy = () => { for (const node of plot.querySelectorAll(".orbit-ui-net-icon")) node.replaceChildren(); destroy(); };
+  return chart.api;
+}
+
+// --- Word cloud -----------------------------------------------------------------------------------------------------
+// Words laid horizontally on an Archimedean spiral from the centre (an ellipse as wide as the plot), the most frequent
+// first and largest (sqrt of the count between minSize and maxSize), boxes measured with a canvas so none overlap; the
+// same words always land in the same places, and words with no room are left out (the table holds them all). One hue in
+// three strengths by rank. With onPick each word is a button (one tab stop, arrows walk them by rank).
+function wordCloud(parent, options = {}) {
+  const chart = frame(parent, "cloud", { max: 60, minSize: 12, maxSize: 34, ...options }, { draw, fallback: 220, controls: options => typeof options.onPick === "function" });
+  const { root, plot, tip } = chart;
+  function place(words, scale, measure) {
+    const o = chart.options, { width, height } = chart, boxes = [], out = [], cx = width / 2, cy = height / 2;
+    const stretch = Math.sqrt(clamp(width / Math.max(1, height), 0.5, 4)), top = num(words[0].value);
+    words.forEach((word, rank) => {
+      const tier = rank < words.length / 3 ? 1 : rank < (words.length * 2) / 3 ? 2 : 3, weight = tier === 1 ? 600 : tier === 2 ? 500 : 400;
+      const size = Math.max(10, (num(o.minSize) + (num(o.maxSize) - num(o.minSize)) * Math.sqrt(num(word.value) / top)) * scale);
+      const wide = Math.ceil(measure(word.text, size, weight)) + 8, high = Math.ceil(size * 1.22) + 2;
+      for (let step = 0; step < 1600; step++) {
+        const angle = step * 0.32 + rank * 0.7, reach = 2.4 * step * 0.32;
+        if (reach > Math.max(width, height)) break;
+        const x = cx + reach * Math.cos(angle) * stretch - wide / 2, y = cy + reach * Math.sin(angle) / stretch - high / 2;
+        if (x < 0 || y < 0 || x + wide > width || y + high > height) continue;
+        if (boxes.some(box => x < box.x + box.w && x + wide > box.x && y < box.y + box.h && y + high > box.y)) continue;
+        boxes.push({ x, y, w: wide, h: high }); out.push({ word, rank, tier, size, weight, x, y, w: wide, h: high });
+        break;
+      }
+    });
+    return out;
+  }
+  function draw() {
+    const o = chart.options, measure = measurer(root);
+    plot.replaceChildren(); chart.layout = null;
+    const words = (o.words || []).filter(word => word && String(word.text ?? "").trim() && num(word.value) > 0).map(word => ({ text: String(word.text), value: num(word.value) }))
+      .sort((p, q) => q.value - p.value || p.text.localeCompare(q.text)).slice(0, Math.max(1, num(o.max) || 60));
+    if (!words.length) { empty(plot); return; }
+    // Shrink the type a step at a time until nearly every word finds a place.
+    let scale = 1, placed = [];
+    for (let attempt = 0; attempt < 6; attempt++) {
+      placed = place(words, scale, measure);
+      if (placed.length >= Math.ceil(words.length * 0.9)) break;
+      scale *= 0.88;
+    }
+    const box = el(plot, "div", "orbit-ui-cloud");
+    if (o.color) box.style.setProperty("--orbit-ui-cloud", o.color);
+    const items = placed.sort((p, q) => p.rank - q.rank).map((item, index) => {
+      const node = el(box, o.onPick ? "button" : "span", `orbit-ui-cloud-word is-tier-${item.tier}`, item.word.text);
+      node.style.cssText = `left: ${round(item.x)}px; top: ${round(item.y)}px; width: ${item.w}px; height: ${item.h}px; font-size: ${round(item.size)}px; font-weight: ${item.weight};`;
+      if (o.onPick) { node.type = "button"; node.tabIndex = index ? -1 : 0; node.addEventListener("click", () => o.onPick(item.word.text)); }
+      const describe = (x, y) => tip.show(x, y, panel => { tipTitle(panel, item.word.text); tipRow(panel, { label: "", value: (o.format || (value => formatNumber(value, { compact: false })))(item.word.value) }); });
+      node.addEventListener("pointermove", event => describe(event.clientX, event.clientY));
+      node.addEventListener("pointerleave", () => tip.hide());
+      node.addEventListener("focus", () => { const rect = node.getBoundingClientRect(); describe(rect.left + rect.width / 2, rect.bottom); });
+      node.addEventListener("blur", () => tip.hide());
+      return node;
+    });
+    box.addEventListener("keydown", event => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key], index = items.indexOf(event.target);
+      if (!step || index < 0) return;
+      event.preventDefault();
+      const next = items[(index + step + items.length) % items.length];
+      items.forEach(node => { node.tabIndex = node === next ? 0 : -1; });
+      next.focus();
+    });
+    chart.layout = { placed };
+  }
+  return chart.api;
+}
+
+module.exports = { sparkline, lineChart, columnChart, calendarHeatmap, punchCard, network, wordCloud };
 
 },
 "orbit-notify/src/team-feed.js": (module, exports) => {

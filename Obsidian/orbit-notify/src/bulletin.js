@@ -16,6 +16,13 @@
 // closes the tab after it was the active tab for at least five seconds (a reload or an unload of the plugin, which closes
 // the tab too, writes nothing); one account's devices agree. The filters, the grouping
 // and the folded groups are this device's (`orbit-notify-device`, field `bulletin`).
+//
+// From round Feature 13 (0.1.0-dev.7) a view switch at the toolbar's start (动态 | 统计) turns the tab into the statistics
+// dashboard (stats-view.js, with Collab's model in stats-team.js and the numbers of stats-data.js) and back. The feed
+// keeps every control and behaviour; the dashboard's toolbar holds its range, the member scope, 编辑布局 and 刷新 (in
+// the edit mode 添加组件, 恢复默认 and 完成), and row 2 the focused day. Only time spent in the feed counts towards a
+// visit. The mode and the dashboard's choices (range, scope, layout, hidden tiles, each tile's metric and table) are this
+// device's too (fields `view` and `stats` of `bulletin`).
 const { ItemView, Notice, setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { displayName, plainText, plainTitle, reviewPagePath, documentLifecycle } = require("../../orbit-collab-core/notifications");
@@ -29,6 +36,8 @@ const { t, language } = require("../../orbit-collab-core/i18n");
 const { PAGE, sentinel } = require("../../orbit-collab-core/windowed-list");
 const { DAY, memberList } = require("./common");
 const feed = require("./team-feed");
+const { createStatsBoard, boardState, dateText, RANGES: STATS_RANGES } = require("./stats-view");
+const { teamModel } = require("./stats-team");
 
 const BULLETIN = "orbit-notify-bulletin";
 // Ranges: since the last visit (the visit's HEAD, else the last 7 days), today, the last 7 or 30 days.
@@ -60,6 +69,8 @@ class BulletinView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf); this.plugin = plugin; this.range = "visit"; this.query = ""; this.generation = 0; this.drawing = 0;
     this.activeSince = 0; this.activeMs = 0; this.shownHead = ""; this.data = null;
+    // The view's mode ("feed" or "stats", from the device's state on open) and the dashboard, made on its first showing.
+    this.mode = "feed"; this.board = null; this.feedRead = false;
     // Body checks of this read (by the two versions they compared) and the aggregate rows unfolded to their files.
     this.checks = new Map(); this.expanded = new Set();
   }
@@ -73,17 +84,20 @@ class BulletinView extends ItemView {
     // How long the tab was the active one: only a visit that was looked at counts (a background tab never writes). Coming
     // to the front also brings the relative times up to date (no timer runs).
     this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => { this.track(leaf); if (leaf === this.leaf) this.times(); }));
+    this.mode = this.state().view;
     this.track(this.app.workspace.activeLeaf);
     this.build();
-    await this.read();
+    if (this.mode === "stats") this.showStats(); else await this.read();
   }
+  // Only time in the feed counts towards a visit: the clock runs while this tab is active and shows the feed.
   track(leaf) {
     const now = Date.now();
     if (this.activeSince) { this.activeMs += now - this.activeSince; this.activeSince = 0; }
-    if (leaf === this.leaf) this.activeSince = now;
+    if (leaf === this.leaf && this.mode === "feed") this.activeSince = now;
   }
   async onClose() {
     this.track(null); this.generation++; this.drawing++; this.end?.disconnect(); this.resizer?.disconnect();
+    this.board?.destroy(); this.board = null;
     // Only the member's own close of a tab they looked at is a visit: on 自上次查看, after it was the active tab for
     // VISIT_MS. A reload or an unload of the plugin closes the view as well, before the plugin's onunload: the plugin's
     // `unloading` says so (plugin.js unload), and then nothing is marked as seen.
@@ -96,14 +110,20 @@ class BulletinView extends ItemView {
   state() { return this.plugin.bulletinState(); }
   setState(patch) { this.plugin.saveBulletin(patch); this.render(); }
 
-  // The toolbar: the title and the range on the left; search, members, types, grouping, fold all, refresh and the primary
-  // action on the right. Row 2 holds the active filters. Controls fold into More when the tab is narrow, the least
-  // important first; the primary action never folds.
+  // The toolbar: the title, the view switch and the range on the left; in the feed search, members, types, grouping, fold
+  // all, refresh and the primary action on the right, and row 2 holds the active filters; in the dashboard the scope,
+  // 编辑布局 and 刷新 (while the layout is edited 添加组件, 恢复默认 and the primary 完成), and row 2 the focused day.
+  // Both sets are made once; the mode shows one of them (controls()). Controls fold into More when the tab is narrow, the
+  // least important first; the primary action never folds.
   build() {
     const root = this.contentEl;
     root.replaceChildren();
+    root.classList.toggle("is-stats", this.mode === "stats");
     const head = kit.el(root, "div", "orbit-notify-bulletin-head"), bar = this.bar = kit.toolbar(head);
     kit.el(bar.start, "span", "orbit-ui-toolbar-title", t("Team activity"));
+    this.viewSwitch = kit.segmented(bar.start, { options: [{ id: "feed", label: t("Activity"), icon: "list" }, { id: "stats", label: t("Statistics"), icon: "chart-column" }],
+      value: this.mode, label: t("View"), onChange: mode => this.setMode(mode) });
+    this.viewSwitch.el.dataset.action = "view";
     this.rangeButton = kit.button(bar.start, { label: t(RANGES[0][1]), variant: "quiet", onClick: () => this.rangeMenu() });
     this.rangeButton.dataset.action = "range"; this.rangeButton.dataset.fold = "2"; this.rangeButton.setAttribute("aria-haspopup", "dialog");
     const chevron = kit.el(this.rangeButton, "span", "orbit-notify-bulletin-chevron"); chevron.setAttribute("aria-hidden", "true");
@@ -123,9 +143,108 @@ class BulletinView extends ItemView {
     this.refreshButton = control("refresh-cw", "Refresh", "refresh", "1", () => { void this.read(); }, false);
     this.seen = kit.button(bar.end, { label: t("Mark all as seen"), variant: "primary", onClick: () => this.act(async () => { await this.plugin.markVisit(this.shownHead); this.range = "visit"; await this.read(); }, this.seen) });
     this.seen.dataset.action = "seen";
+    this.feedControls = { start: [this.rangeButton], end: [this.search.el, this.memberButton, this.typeButton, this.groupButton, this.foldButton, this.refreshButton, this.seen] };
+    // The dashboard's controls.
+    const stats = this.state().stats;
+    this.statsRange = kit.segmented(bar.start, { options: STATS_RANGES.map(days => ({ id: String(days), label: days === 365 ? t("1 year") : t("{count} days", { count: days }) })),
+      value: String(stats.range), label: t("Range"), onChange: id => this.board?.setRange(Number(id)) });
+    Object.assign(this.statsRange.el.dataset, { action: "stats-range", fold: "2" });
+    const quiet = (label, icon, action, fold, onClick, variant = "quiet") => {
+      const node = kit.button(bar.end, { label: t(label), icon, variant, onClick });
+      node.dataset.action = action; if (fold) node.dataset.fold = fold;
+      return node;
+    };
+    this.scopeButton = quiet("All members", undefined, "scope", "3", () => this.board?.openScopes(this.scopeButton));
+    this.scopeButton.setAttribute("aria-haspopup", "dialog");
+    this.layoutButton = quiet("Edit layout", "layout-grid", "layout", "1", () => this.board?.setEditing(true));
+    this.statsRefresh = kit.iconButton(bar.end, { icon: "refresh-cw", label: t("Refresh"), onClick: () => { void this.board?.read(); } });
+    Object.assign(this.statsRefresh.dataset, { action: "refresh", fold: "1" });
+    this.addButton = quiet("Add widget", "plus", "add-widget", "", () => this.board?.openGallery(this.addButton));
+    this.addButton.setAttribute("aria-haspopup", "dialog");
+    this.resetButton = quiet("Restore default", "rotate-ccw", "reset-layout", "1", () => this.board?.reset());
+    this.doneButton = quiet("Done editing", undefined, "done", "", () => this.board?.setEditing(false), "primary");
+    this.statsControls = { start: [this.statsRange.el], end: [this.scopeButton, this.layoutButton, this.statsRefresh], editing: [this.addButton, this.resetButton, this.doneButton] };
     this.sub = kit.toolbar(head, { sub: true });
     this.body = kit.el(root, "div", "orbit-notify-bulletin-body");
+    this.statsHost = kit.el(root, "div", "orbit-notify-bulletin-stats");
+    this.controls();
     this.labels();
+  }
+  // Shows the toolbar controls of the mode (and of the dashboard's edit mode); the others leave the row.
+  controls() {
+    const stats = this.mode === "stats", editing = stats && Boolean(this.board?.editing), feedSet = this.feedControls, statsSet = this.statsControls;
+    const start = stats ? statsSet.start : feedSet.start, end = stats ? (editing ? statsSet.editing : statsSet.end) : feedSet.end, wanted = new Set([...start, ...end]);
+    for (const node of [...feedSet.start, ...feedSet.end, ...statsSet.start, ...statsSet.end, ...statsSet.editing]) if (!wanted.has(node)) node.remove();
+    // Re-placed only when they are not in order yet (a move would drop the focus of a control).
+    for (const [row, list] of [[this.bar.start, start], [this.bar.end, end]]) {
+      const shown = [...row.children].filter(node => list.includes(node));
+      if (shown.length !== list.length || shown.some((node, index) => node !== list[index])) for (const node of list) row.appendChild(node);
+    }
+    this.statsEditing = editing;
+    this.bar.fit();
+  }
+  // Switches between the feed and the dashboard; the device keeps the choice. The visit clock runs only in the feed.
+  setMode(mode) {
+    if ((mode !== "feed" && mode !== "stats") || mode === this.mode) return;
+    this.mode = mode;
+    this.plugin.saveBulletin({ view: mode });
+    this.track(this.app.workspace.activeLeaf);
+    this.contentEl.classList.toggle("is-stats", mode === "stats");
+    this.viewSwitch.set(mode);
+    if (mode === "stats") this.showStats(); else this.showFeed();
+  }
+  showFeed() {
+    if (this.board?.editing) this.board.setEditing(false);
+    this.statsHost.hidden = true; this.body.hidden = false;
+    this.controls(); this.chips(); this.labels();
+    if (!this.feedRead) void this.read(); else this.times();
+  }
+  // The dashboard, made on its first showing; every showing reads again (a warm read takes milliseconds).
+  showStats() {
+    this.body.hidden = true; this.statsHost.hidden = false;
+    this.board ||= createStatsBoard({
+      host: this.statsHost, model: teamModel({ provider: () => this.plugin.provider() }), state: this.state().stats, logger: this.plugin.logger,
+      load: options => this.plugin.statsData(options),
+      backfill: options => this.plugin.statsBackfill(options).then(result => Number(result?.computed) > 0),
+      saveState: stats => this.plugin.saveBulletin({ stats }),
+      onState: () => this.statsLabels(),
+      openFolder: path => this.revealFolder(path),
+    });
+    this.controls(); this.statsLabels();
+    void this.board.read();
+  }
+  // The dashboard's toolbar as the board stands: the scope's chip and name (the scope control hides when the model has no
+  // scopes), the range, the edit mode's controls, the refresh's spinner and the focused day in row 2.
+  statsLabels() {
+    const board = this.board;
+    if (this.mode !== "stats" || !board || !this.scopeButton) return;
+    const entry = board.scopeEntry(), label = this.scopeButton.querySelector(".orbit-ui-btn-label");
+    if (label) label.textContent = entry?.label || t("All members");
+    this.scopeButton.querySelector(":scope > .orbit-notify-bulletin-face")?.remove();
+    const face = this.contentEl.ownerDocument.createElement("span");
+    face.className = "orbit-notify-bulletin-face"; face.setAttribute("aria-hidden", "true");
+    try { if (entry?.icon) { entry.icon(face); face.firstElementChild?.removeAttribute("title"); face.firstElementChild?.removeAttribute("aria-label"); } else setIcon(face, "users"); } catch { /* No chip. */ }
+    if (face.firstElementChild) this.scopeButton.insertBefore(face, this.scopeButton.firstChild);
+    this.scopeButton.hidden = Boolean(board.stats) && !board.scopes().length;
+    this.statsRange.set(String(board.range));
+    this.statsRefresh.classList.toggle("is-loading", board.busy);
+    if (board.busy) this.statsRefresh.setAttribute("aria-busy", "true"); else this.statsRefresh.removeAttribute("aria-busy");
+    if (Boolean(board.editing) !== Boolean(this.statsEditing)) this.controls();
+    const { start } = this.sub;
+    start.replaceChildren();
+    if (board.day) {
+      const chip = kit.valueChip(start, { icon: "calendar", value: dateText(board.day, "day"), title: t("Focused day"), onRemove: () => this.board?.setDay(null) });
+      chip.dataset.action = "day"; chip.dataset.day = board.day;
+    }
+    this.bar.fit();
+  }
+  // A folder of the dashboard in the file explorer, as Orbit Projects shows one.
+  revealFolder(path) {
+    const folder = this.app.vault.getAbstractFileByPath(path), explorer = this.app.workspace.getLeavesOfType("file-explorer")[0];
+    if (!folder || typeof explorer?.view?.revealInFolder !== "function") return false;
+    explorer.view.revealInFolder(folder);
+    void this.app.workspace.revealLeaf?.(explorer);
+    return true;
   }
   // The range button names the range; the filter buttons count what they hold; the fold button says what it does next.
   labels() {
@@ -155,6 +274,7 @@ class BulletinView extends ItemView {
   // calls the view's Component load, which must stay Obsidian's, or the events registered in onOpen are never released.
   async read() {
     const generation = ++this.generation;
+    this.feedRead = true;
     this.drawing++; this.end?.disconnect(); this.end = null; this.data = null; this.checks.clear(); this.expanded.clear();
     this.labels();
     this.body.replaceChildren();
@@ -547,9 +667,9 @@ class BulletinView extends ItemView {
       for (const [id, label, icon] of GROUPINGS) kit.popRow(section, { label: t(label), icon, checked: this.state().grouping === id, onClick: () => { close(); this.setState({ grouping: id }); } }).dataset.value = id;
     }, { placement: "bottom-end", width: 220 });
   }
-  // Row 2: one chip per active filter, then Clear; the kit hides the row while it is empty.
+  // Row 2: one chip per active filter, then Clear; the kit hides the row while it is empty. The dashboard has its own.
   chips() {
-    if (!this.sub) return;
+    if (!this.sub || this.mode !== "feed") return;
     const { start } = this.sub, state = this.state(), roster = this.data?.roster || [];
     start.replaceChildren();
     const few = (names, more) => (names.length > 2 ? `${names.slice(0, 2).join("、")} +${names.length - 2}` : names.join("、")) || more;
@@ -746,7 +866,7 @@ class Bulletin {
     const workspace = this.app.workspace;
     let leaf = workspace.getLeavesOfType(BULLETIN).find(item => item.getRoot?.() === workspace.rootSplit);
     const open = leaf?.view instanceof BulletinView ? leaf.view : null;
-    if (open && focus) void open.read();
+    if (open && focus) void (open.mode === "stats" ? open.board?.read() : open.read());
     if (!leaf) {
       const previous = workspace.getMostRecentLeaf?.(workspace.rootSplit) || null;
       leaf = workspace.getLeaf("tab");
@@ -786,13 +906,16 @@ class Bulletin {
 }
 
 // The board's device state, as read from local storage or a patch: grouping (day, member or folder), chosen members (none:
-// all), hidden types (moves by default), own activity, and folded groups (key → false; the newest FOLDS_MAX kept).
+// all), hidden types (moves by default), own activity, folded groups (key → false; the newest FOLDS_MAX kept), the view
+// (feed or stats, 0.1.0-dev.7) and the dashboard's choices (stats-view.js boardState: range, scope, layout, hidden
+// tiles, each tile's metric and table twin, the layout's version).
 function bulletinState(value) {
   const list = (items, test, max) => (Array.isArray(items) ? [...new Set(items.filter(test))].slice(0, max) : null);
   const folds = value?.folds && typeof value.folds === "object" && !Array.isArray(value.folds)
     ? Object.fromEntries(Object.entries(value.folds).filter(([key, open]) => typeof key === "string" && key.length <= 300 && open === false).slice(-FOLDS_MAX)) : {};
   return { grouping: GROUPINGS.some(([id]) => id === value?.grouping) ? value.grouping : "day", members: list(value?.members, validLogin, 50) || [],
-    hidden: list(value?.hidden, id => feed.TYPE_IDS.includes(id), feed.TYPE_IDS.length) || [...feed.HIDDEN_TYPES], own: value?.own === true, folds };
+    hidden: list(value?.hidden, id => feed.TYPE_IDS.includes(id), feed.TYPE_IDS.length) || [...feed.HIDDEN_TYPES], own: value?.own === true, folds,
+    view: value?.view === "stats" ? "stats" : "feed", stats: boardState(value?.stats) };
 }
 
 module.exports = { BulletinView, Bulletin, BULLETIN, bulletinState };

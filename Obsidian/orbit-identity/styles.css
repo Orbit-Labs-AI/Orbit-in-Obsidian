@@ -1066,9 +1066,13 @@ body {
   --orbit-ui-bad: var(--color-red);
   --orbit-ui-good-text: color-mix(in srgb, var(--color-green) 60%, var(--text-normal));
   --orbit-ui-bad-text: color-mix(in srgb, var(--color-red) 80%, var(--text-normal));
+  /* A series coloured by a hue of its own (a member's roster hue): hsl(<hue> var(--orbit-ui-hue-s) var(--orbit-ui-hue-l)).
+     The theme sets the pair, so a theme switch needs no redraw and a tooltip outside the chart resolves the colour too. */
+  --orbit-ui-hue-s: 70%; --orbit-ui-hue-l: 42%;
 }
 .theme-dark {
   --orbit-ui-widget-tint: 5.5%;
+  --orbit-ui-hue-s: 60%; --orbit-ui-hue-l: 52%;
   --orbit-ui-data-1: #3987e5; --orbit-ui-data-2: #d95926; --orbit-ui-data-3: #199e70; --orbit-ui-data-4: #c98500;
   --orbit-ui-data-5: #d55181; --orbit-ui-data-6: #008300; --orbit-ui-data-7: #9085e9; --orbit-ui-data-8: #e66767;
   --orbit-ui-data-grid: color-mix(in srgb, var(--text-normal) 10%, transparent);
@@ -1199,6 +1203,11 @@ body button.orbit-ui-icon-btn.orbit-ui-widget-remove svg { width: 12px; height: 
 /* Stat: the value in the interface sans at 600 with proportional figures (28px in a one-cell tile, 40px in a larger one,
    56px as the hero), its unit at about 0.42 of it in muted ink, the change chip beside it or under it, the caption faint. */
 .orbit-ui-stat { --orbit-ui-stat-size: 28px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* A small figure in a row of facts: 16px, the label right above it, the caption under it. */
+.orbit-ui-stat.mod-s { --orbit-ui-stat-size: 16px; gap: 3px; }
+.orbit-ui-stat.mod-s .orbit-ui-stat-label { font-size: 12px; font-weight: 400; }
+.orbit-ui-stat.mod-s .orbit-ui-stat-value { letter-spacing: -.01em; }
+.orbit-ui-stat.mod-s .orbit-ui-stat-unit { font-size: 12px; }
 .orbit-ui-stat.mod-l { --orbit-ui-stat-size: 40px; }
 .orbit-ui-stat.mod-hero { --orbit-ui-stat-size: 56px; gap: 8px; }
 @container orbit-ui-widget (min-width: 240px) or (min-height: 150px) { .orbit-ui-stat.mod-auto { --orbit-ui-stat-size: 40px; } }
@@ -1318,6 +1327,15 @@ body button.orbit-ui-legend-item[aria-pressed="false"] { color: var(--text-faint
 .orbit-ui-data-table > .orbit-ui-row { font-size: 12.5px; }
 .orbit-ui-data-table .orbit-ui-cell.mod-num { color: var(--text-normal); font-size: 12.5px; }
 .orbit-ui-data-table .orbit-ui-cell.is-zero { color: var(--text-faint); }
+/* Its header cells are the column headers (aria-sort turns the arrow) around the sort buttons. */
+.orbit-ui-th-cell { display: flex; justify-content: flex-start; min-width: 0; }
+.orbit-ui-th-cell.mod-num { justify-content: flex-end; }
+.orbit-ui-th-cell:is([aria-sort="ascending"], [aria-sort="descending"]) > .orbit-ui-th { color: var(--text-normal); }
+.orbit-ui-th-cell:is([aria-sort="ascending"], [aria-sort="descending"]) > .orbit-ui-th::after {
+  content: ""; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);
+}
+.orbit-ui-th-cell[aria-sort="ascending"] > .orbit-ui-th::after { transform: translateY(1.5px) rotate(-135deg); }
 
 /* Charts: a flex column (legend, plot) that fills its parent's width and the height left to it. SVG text is 11px in
    muted ink with tabular figures; rules and the crosshair are hairlines; dots wear a 2px ring in the surface colour. */

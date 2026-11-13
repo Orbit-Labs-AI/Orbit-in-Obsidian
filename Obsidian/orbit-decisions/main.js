@@ -2140,7 +2140,8 @@ module.exports = {
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
   __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
   __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js"), __orbitUse("orbit-collab-core/locales/storage.js"), __orbitUse("orbit-collab-core/locales/board-links.js"),
-  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js"), __orbitUse("orbit-collab-core/locales/projects.js"), __orbitUse("orbit-collab-core/locales/ui-widgets.js")];
+  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js"), __orbitUse("orbit-collab-core/locales/projects.js"), __orbitUse("orbit-collab-core/locales/ui-widgets.js"),
+  __orbitUse("orbit-collab-core/locales/stats.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
@@ -2152,6 +2153,182 @@ function t(source, values = {}) {
   return result.replace(/\{(\w+)\}/g, (match, key) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
 }
 module.exports = { t, language, configureI18n };
+
+},
+"orbit-collab-core/locales/stats.js": (module, exports) => {
+"use strict";
+
+// The words of the statistics dashboard in the team activity tab (orbit-notify/src/stats-view.js, stats-widgets.js,
+// stats-team.js and the view switch in bulletin.js, 0.1.0-dev.7). The first part serves the two shared view files and
+// names no person and no shared feature, so the single-vault edition can take it as it is; the second part is Orbit
+// Collab's own: its metrics, tiles, the member scope and the rule of who wrote a change. Keys that other catalogs had
+// first (Refresh, Documents, All members, Total, No data, …) stay there.
+module.exports = {
+  // ---- The shared board and its tiles ----
+  "Statistics": "统计",
+  "1 year": "1 年",
+  "{count} days": "{count} 天",
+  "Last {range}": "近 {range}",
+  "vs the {range} before": "与前 {range}相比",
+  "Loading statistics…": "正在加载统计…",
+  "Counting day {done} of {total}…": "正在统计第 {done}/{total} 天…",
+  "Filling in day {done} of {total}…": "正在补全第 {done}/{total} 天…",
+  "Statistics are unavailable.": "统计暂时无法读取。",
+  "No activity in the last {range}.": "近 {range}没有任何活动。",
+  "Show the last {range}": "查看近 {range}",
+  "This widget could not be drawn.": "这个组件无法绘制。",
+  "{count} days of this range are not counted: {days}.": "本期有 {count} 天未计入：{days}。",
+  // A tile's ⋯ menu and the edit mode's gallery.
+  "Show": "显示",
+  "Show chart": "显示图表",
+  "Show data": "显示数据",
+  "Remove widget": "移除组件",
+  "Copy as CSV": "复制为 CSV",
+  "The table could not be copied.": "表格无法复制。",
+  "Widgets to add": "可添加的组件",
+  "Every widget is on the board.": "所有组件都已在面板上。",
+  "How it is computed": "计算方法",
+  // Figures, the score and the heatmap.
+  "{name} per day": "每日{name}",
+  "Day": "日期",
+  "Not scored": "未得分",
+  "Rank {rank} of {count}": "排名 {rank}/{count}",
+  "Active days": "活跃天数",
+  "Longest run": "最长连续",
+  "Current run": "当前连续",
+  "Busiest day": "最活跃的一天",
+  "Pages changed": "改动的文档",
+  "Average": "平均",
+  "{name}, 7 days rolling": "{name}（7 日滚动）",
+  // Folders, keywords, hours, the overview.
+  "{count} pages": "{count} 篇",
+  "No words on this day.": "这一天没有关键词。",
+  "Word": "词",
+  "Times": "次数",
+  "Weekday": "星期",
+  "Hour": "时段",
+  "Most often {weekday} {hour}:00": "最常在{weekday} {hour} 点",
+  "{rate} done": "完成 {rate}",
+  "{count} overdue": "逾期 {count}",
+  "No tasks yet.": "还没有任务。",
+  "Latest release": "最新发布",
+  "Closest: {a} ↔ {b}": "最紧密：{a} ↔ {b}",
+  // The open formula (the breakdown tile).
+  "Each part scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. A day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
+    "每个维度的得分 = 权重 × √(折合每周 ÷ 每周参考值)，最多为权重：达到参考值的四分之一即得一半。每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
+  "Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
+    "每个维度的得分 = 权重 × (折合每周 ÷ 每周参考值)，最多为权重；每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
+  "Dimension": "维度",
+  "Weight": "权重",
+  "What counts": "计入什么",
+  "Weekly reference": "每周参考值",
+  "Daily cap": "每日上限",
+  "This period (counted)": "本期数量（计入）",
+  "{raw} ({counted} counted)": "{raw}（计入 {counted}）",
+  "Per week": "折合每周",
+  "Points": "得分",
+
+  // ---- Orbit Collab: the view switch, the toolbar and the team's model ----
+  "View": "视图",
+  "Focused day": "所选日期",
+  "Edit layout": "编辑布局",
+  "Add widget": "添加组件",
+  "Restore default": "恢复默认",
+  "Done editing": "完成",
+  "Team statistics": "团队统计",
+  "Unrecognized": "未识别",
+  "Not in the average": "不计入平均",
+  "Member average": "成员平均",
+  "Average of {count} members": "{count} 位成员的平均",
+  "Change from before": "变化",
+  "Activity shows how much someone took part, not the quality of the work.": "活跃度反映参与的多少，不代表工作的质量",
+  // Units after a figure.
+  "words": "字",
+  "pages": "篇",
+  // Metrics.
+  "Words": "字数",
+  "Words removed": "删除的字数",
+  "Removed words": "删除",
+  "New documents": "新建文档",
+  "New": "新建",
+  "Deleted documents": "删除的文档",
+  "Agent documents": "Agent 文档",
+  "Agent words": "Agent 字数",
+  "Agent words removed": "Agent 删除的字数",
+  "Bulk documents": "批量文档",
+  "Bulk words": "批量字数",
+  "Bulk words removed": "批量删除的字数",
+  "Commits": "提交",
+  "Decisions started": "发起决策",
+  "Decisions closed": "结束决策",
+  "Tasks created": "新建任务",
+  "Tasks completed": "任务完成",
+  "Mentioned": "被提及",
+  "Edited together": "共同编辑",
+  // The kinds of writing and the score's dimensions.
+  "Member-written": "成员写入",
+  "Agent-written": "Agent 写入",
+  "Bulk-written": "批量写入",
+  "Writing": "写作",
+  "Rhythm": "节奏",
+  "Activity score": "活跃度",
+  // Tiles: titles, captions and the gallery's line on each.
+  "Net {count}": "净增 {count}",
+  "{count} created": "新建 {count}",
+  "{count} documents": "{count} 篇",
+  "{count} resolved": "已解决 {count}",
+  "{votes} votes · {started} started": "投票 {votes} · 发起 {started}",
+  "{count} mentions": "提及 {count}",
+  "{count} active days": "{count} 天活跃",
+  "Activity heatmap": "活跃热力图",
+  "Trend": "趋势",
+  "Member activity": "成员活跃度",
+  "Collaboration": "协作关系",
+  "Active folders": "活跃位置",
+  "Keywords": "关键词",
+  "Active hours": "活跃时段",
+  "Writing sources": "写作来源",
+  "Project overview": "项目概览",
+  "How the score works": "活跃度算法",
+  "Daily details": "每日明细",
+  "Version": "版本",
+  "Contributors": "参与人数",
+  "{reviews} waiting for review · {decisions} decisions in progress": "待审阅 {reviews} · 进行中的决策 {decisions}",
+  "Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100": "每位成员在写作、讨论、决策、任务和节奏上的参与，0–100",
+  "Words members wrote themselves": "成员亲手写下的字数",
+  "Documents with a change of their text": "正文有改动的文档",
+  "Words agents wrote, and in how many documents": "Agent 写下的字数，以及涉及的文档数",
+  "Imports, scripts and large pastes": "导入、脚本和大段粘贴",
+  "Comment threads started and replies": "发起的评论和回复",
+  "Decisions started, votes cast and decisions closed": "发起的决策、投出的票和结束的决策",
+  "Tasks completed and created": "完成和新建的任务",
+  "Mentions, assignments, review requests, vote invitations, replies and verdicts received": "收到的提及、分配、审阅请求、投票邀请、回复和审阅结论",
+  "Commits that changed documents": "改动文档的提交",
+  "Files other than documents that were added": "新增的附件（文档以外的文件）",
+  "Each day of the past year by its activity score": "过去一年每天的活跃度",
+  "A metric day by day, one line per member": "一项指标的每日变化，每位成员一条线",
+  "Members by their activity score, with its parts and change": "按活跃度排列的成员，含各维度得分和变化",
+  "Who works with whom: mentions, replies, reviews, assignments, votes and shared documents": "谁和谁一起工作：提及、回复、审阅、分配、投票和共同编辑",
+  "Where the words went, by kind of writing": "字写在了哪里，按写作来源区分",
+  "The most frequent words of the range or of the focused day": "本期或所选日期最常出现的词",
+  "Commits by weekday and hour": "按星期和钟点统计的提交",
+  "Member-written, agent-written and bulk-written words per day": "每天的成员写入、Agent 写入和批量写入字数",
+  "Version, documents, tasks by status, reviews and the newest release": "版本、文档、按状态统计的任务、审阅和最新发布",
+  "The open formula with this period's numbers": "公开的计算公式和本期的数字",
+  "Every day of the range in one table": "本期每一天的数字，一张表看完",
+  // The rule of who wrote a change (the sources tile's ⓘ), as the contract defines it.
+  "Who wrote a change": "如何判定写作来源",
+  "Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor.": "手动输入：提交信息的 Orbit-Editing 标记写明了这一页，说明是成员在 Obsidian 编辑器里输入的。",
+  "Assisted: the commit has an Assisted-by trailer, so an agent made it.": "Agent 协助：提交信息带有 Assisted-by 标记，说明这次提交由 Agent 完成。",
+  "Other: neither trailer. A change that adds and removes at most {words} words of a page in one commit is small, a larger one is bulk.": "其他：两种标记都没有。一次提交里对一页增删都不超过 {words} 字的算小改动，超过的算批量改动。",
+  "Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark.":
+    "成员写入：手动输入的改动，加上非 Agent 页面上的小改动。Agent 写入：Agent 协助的改动，加上 Agent 页面上的其他所有改动。批量写入：其他页面上的批量改动，比如导入的文件、脚本的输出、没有标记的 Agent 产出。",
+  "An agent page says origin: agent in its properties or lies in an agent folder.": "Agent 页面：属性里写着 origin: agent，或者位于 Agent 文件夹中。",
+  // What the engine could not read (stats-data.js coverage.note, one sentence each).
+  "Some days could not be read from Git.": "有些日期无法从 Git 读取。",
+  "Comments, decisions and tasks could not be read.": "评论、决策和任务无法读取。",
+  "Project facts could not be read.": "项目概况无法读取。",
+};
 
 },
 "orbit-collab-core/locales/ui-widgets.js": (module, exports) => {
@@ -17935,7 +18112,7 @@ const MARKDOWN = ":(glob,icase)**/*.md";
 // a line keeps at most PATCH_LINE characters (longer ones are cut and counted as `cut`), and Git's output waits while
 // more than PATCH_QUEUE bytes are not parsed yet. The parser yields to the event loop after about PATCH_SLICE ms of work,
 // so Obsidian's interface thread is never held longer than that.
-const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 30;
+const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 20;
 const later = () => new Promise(resolve => setTimeout(resolve, 0));
 // --since/--until for a window in ms (0 leaves that end open). Git compares the committer date; callers widen the window
 // and sort commits into days by author time.
@@ -18437,6 +18614,44 @@ class GitHistory {
       child.on("close", (code, signal) => { exit = { code: Number.isInteger(code) ? code : signal ? null : 0, signal: signal || null }; clearTimeout(timer); void pump(); });
       arm();
     });
+  }
+  // Every addition, deletion and rename of non-merge commits committed in the window (ms; 0 leaves an end open), oldest
+  // first by commit date, in changes()' shape ({ sha, email, login, at, changes: [{ status, path, oldPath, oldBlob,
+  // newBlob }] }), all paths. The output of a window is parsed a slice at a time, yielding to the event loop after
+  // PATCH_SLICE ms, so a busy window never holds the interface thread (0.1.0-dev.7: the statistics' test for moves that
+  // Git did not pair reads the days of one chunk with a lookback).
+  async fileEvents({ since = 0, until = 0, head = "HEAD" } = {}) {
+    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--date-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
+      "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, ...windowArgs(since, until), revision(head), "--"], { maxBuffer: 4 * LARGE });
+    const tokens = stdout.toString("utf8").split("\0"), commits = [];
+    let current = null, slice = Date.now();
+    for (let i = 0; i < tokens.length; i++) {
+      if ((i & 1023) === 0 && Date.now() - slice >= PATCH_SLICE) { await later(); slice = Date.now(); if (this.disposed) throw disposedError(); }
+      const token = tokens[i].replace(/^\n+/, "");
+      if (!token) continue;
+      if (token === MARK) {
+        const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+        if (!SHA.test(sha || "")) throw unexpected("log");
+        current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, changes: [] };
+        commits.push(current); continue;
+      }
+      const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
+      const first = tokens[++i], second = two ? tokens[++i] : "";
+      if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
+      const letter = match[5] === "C" ? "A" : match[5];
+      if (!"ADR".includes(letter)) continue;
+      current.changes.push({ status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first,
+        oldBlob: letter === "A" ? "" : zero(match[3]), newBlob: letter === "D" ? "" : zero(match[4]) });
+    }
+    return commits;
+  }
+  // Whether Git ignores a repository path on this device (`git check-ignore -q`: the vault's rules, .git/info/exclude
+  // and this device's global excludes, everything that keeps a file out of this device's commits; a tracked path is
+  // never ignored). check-ignore refuses --literal-pathspecs and reads a leading ":" as pathspec magic, so the path goes
+  // in as "./<path>". A path Git cannot judge (exit 128) fails like any Git error.
+  async ignored(path) {
+    const { code } = await this.run(["check-ignore", "-q", "--", `./${repoPath(path)}`], { codes: [1] });
+    return code === 0;
   }
   // Non-Markdown files added by non-merge commits committed in the window, newest first: [{ sha, email, login, at,
   // paths }], commits without such files left out. A file that arrived by a rename is not added. `exclude` names

@@ -29,16 +29,18 @@
 //     close), actions? }) → { el, head, body, foot, id, size, setSize, setTitle, setCaption, setBusy, setEmpty }. size is
 //     "<columns>x<rows>". The head shows the icon, the title and the caption; hover or focus shows the actions and ⋯;
 //     edit mode shows the handle, the sizes as grid glyphs and the remove badge (onRemove returning false keeps the tile).
-//   stat(parent, { label?, value, unit?, delta?, caption?, size? }) → { el, set(changes) }: size "m" (28px), "l" (40px),
-//     "hero" (56px) or, by default, 28px in a one-cell tile and 40px in a larger one.
+//   stat(parent, { label?, value, unit?, delta?, caption?, size? }) → { el, set(changes) }: size "s" (16px, a figure in a
+//     row of facts), "m" (28px), "l" (40px), "hero" (56px) or, by default, 28px in a one-cell tile and 40px in a larger one.
 //   delta(parent, { value, format = "percent" | "number", good = "up" | "down" | "none", against? }) → chip
 //   barList(parent, { items: [{ id, label, value, hint?, icon?, color?, onClick? }], max?, format?, limit? }) → { el, set }
-//   segmentBar(parent, { parts: [{ id, label, value, color }], tall?, format?, print?, label? }) → { el, set, destroy }
+//   segmentBar(parent, { parts: [{ id, label, value, color }], tall?, format?, print?, label?, focusable = true }) → { el,
+//     set, destroy }: focusable false keeps the parts out of the tab order (a bar inside a row that is itself the control)
 //   meter(parent, { value, max = 100, color?, label? }) → { el, set(value) }
 //   legend(parent, { items: [{ id, label, color, shape?, value?, icon?, on? }], onToggle?(id, on) }) → { el, set(items) }
 //   chartTip(host) → { show(clientX, clientY, build?(panel)), hide(), el }; tipTitle(panel, text); tipRow(panel, { color?,
 //     shape?, label, value })
-//   dataTable(parent, { columns: [{ id, label, align?, format?, width? }], rows, sticky?, onRow?, sort?, onSort? }) → { el, set }
+//   dataTable(parent, { columns: [{ id, label, align?, format?, width? }], rows, sticky?, onRow?, sort?, onSort?,
+//     decorate?(rowElement, row) }) → { el, set }: decorate marks a drawn row (a data- hook, is-selected)
 const { setIcon } = require("obsidian");
 const { t, language } = require("./i18n");
 const { el, iconButton, popover, rows: kitRows, row: kitRow, cell: kitCell, spinner } = require("./ui-kit");
@@ -152,12 +154,14 @@ function tipRow(panel, { color, shape = "line", label = "", value = "" } = {}) {
 
 // --- Figures ------------------------------------------------------------------------------------------------------
 // A change chip: a small triangle and the signed change, green when it goes the good way, red when not, grey when it
-// is zero, unknown or neither way is good. The accessible name (Obsidian's tooltip) adds the period it compares with.
+// is zero, unknown or neither way is good. A rise of ten times or more reads as a multiple ("×36" rather than
+// "+3,500%"). The accessible name (Obsidian's tooltip) adds the period it compares with.
 function delta(parent, { value, format = "percent", good = "up", against } = {}) {
   const chip = el(parent, "span", "orbit-ui-delta");
   const known = isNumber(value), number = known ? Number(value) : 0;
   const text = !known ? "–" : format === "number" ? formatNumber(number, { sign: true })
-    : formatPercent(number, { sign: true, digits: Math.abs(number) < 0.095 ? 1 : 0 });
+    : number >= 9 ? `×${formatNumber(number + 1, { digits: number + 1 < 100 ? 1 : 0 })}`
+      : formatPercent(number, { sign: true, digits: Math.abs(number) < 0.095 ? 1 : 0 });
   const moved = known && /[1-9]/.test(text), up = number > 0;
   chip.dataset.trend = !moved || good === "none" ? "flat" : up === (good !== "down") ? "good" : "bad";
   if (moved) {
@@ -172,7 +176,7 @@ function delta(parent, { value, format = "percent", good = "up", against } = {})
 // A figure: the label (often left to the tile's head), the value as the hero in proportional figures with its unit
 // smaller and muted beside it, the change chip beside or under it, and a caption in faint ink. A number value is
 // shortened from 10,000; in Chinese the 万 or 亿 of a shortened number joins the unit. set() changes the given fields.
-const STAT_SIZES = new Set(["m", "l", "hero"]);
+const STAT_SIZES = new Set(["s", "m", "l", "hero"]);
 function stat(parent, { label, value, unit, delta: change, caption, size } = {}) {
   const root = el(parent, "div", `orbit-ui-stat mod-${STAT_SIZES.has(size) ? size : "auto"}`);
   const labelEl = el(root, "div", "orbit-ui-stat-label");
@@ -274,8 +278,9 @@ const luminance = ([r, g, b]) => [r, g, b].map(v => { const c = v / 255; return 
 // tall (28px blocks with 4px corners and each part's share printed inside where it fits, in white or near-black by the
 // fill), parts in the given order with 2px gaps; a part at zero draws nothing. One tab stop: the arrows walk the parts,
 // and hover or focus shows a part's name, amount and share. A tall bar measures its labels when its width changes
-// (one ResizeObserver, released when the bar leaves the document or on destroy()). `print` "value" prints amounts.
-function segmentBar(parent, { parts = [], tall = false, format = value => formatNumber(value), print = "share", label } = {}) {
+// (one ResizeObserver, released when the bar leaves the document or on destroy()). `print` "value" prints amounts. With
+// focusable false the parts take no tab stop (hover still shows them): for a bar inside a row that is itself the control.
+function segmentBar(parent, { parts = [], tall = false, format = value => formatNumber(value), print = "share", label, focusable = true } = {}) {
   const root = el(parent, "div", `orbit-ui-segbar${tall ? " mod-tall" : ""}`);
   root.setAttribute("role", "group");
   if (label) root.setAttribute("aria-label", label);
@@ -323,7 +328,7 @@ function segmentBar(parent, { parts = [], tall = false, format = value => format
       if (part.id !== undefined) block.dataset.id = String(part.id);
       block.setAttribute("role", "img");
       block.setAttribute("aria-label", `${part.label ?? ""}: ${format(part.value, part)} (${formatPercent(share)})`);
-      block.tabIndex = index === active ? 0 : -1;
+      if (focusable) block.tabIndex = index === active ? 0 : -1;
       if (tall) el(block, "span", "orbit-ui-segbar-text", print === "value" ? format(part.value, part) : formatPercent(share));
       block.addEventListener("pointermove", event => describe(block, event.clientX, event.clientY));
       block.addEventListener("pointerleave", () => tip.hide());
@@ -396,9 +401,10 @@ function legend(parent, { items = [], onToggle } = {}) {
 
 // --- Data table -----------------------------------------------------------------------------------------------------
 // The kit's rows and sticky head (28px rows) with table roles. A column formats its cells (format(value, row) returns
-// text or a node); numbers align at the end in tabular figures, zeros in faint ink. Every header sorts: the table sorts
-// its rows itself (numbers by value, text by the language's order, empty cells last) and tells onSort(id, dir).
-function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort, onSort } = {}) {
+// text or a node); numbers align at the end in tabular figures, zeros in faint ink. Every header sorts: a header cell is
+// the columnheader (with aria-sort) around a sort button; the table sorts its rows itself (numbers by value, text by the
+// language's order, empty cells last) and tells onSort(id, dir).
+function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort, onSort, decorate } = {}) {
   const tracks = columns.map((column, index) => (typeof column.width === "number" ? `${column.width}px` : column.width) || (index ? "minmax(52px, 1fr)" : "minmax(0, 1.6fr)"));
   const list = kitRows(parent, { cols: tracks.join(" ") });
   list.classList.add("orbit-ui-table", "orbit-ui-data-table", "mod-compact");
@@ -408,16 +414,19 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
   head.setAttribute("role", "row");
   let data = [], order = sort?.id !== undefined ? { id: sort.id, dir: /^asc/.test(sort.dir) ? "asc" : "desc" } : null;
   const numeric = column => (column.align ? column.align === "end" : data.some(row => typeof row[column.id] === "number"));
+  // Each header cell is the column header (it carries aria-sort) and holds a real button that sorts.
   const headers = new Map();
   for (const column of columns) {
-    const th = el(head, "button", "orbit-ui-th", column.label ?? "");
-    th.type = "button"; th.setAttribute("role", "columnheader"); th.dataset.column = String(column.id);
+    const cell = el(head, "div", "orbit-ui-th-cell");
+    cell.setAttribute("role", "columnheader");
+    const th = el(cell, "button", "orbit-ui-th", column.label ?? "");
+    th.type = "button"; th.dataset.column = String(column.id);
     th.addEventListener("click", () => {
       const dir = order?.id === column.id ? (order.dir === "asc" ? "desc" : "asc") : numeric(column) ? "desc" : "asc";
       order = { id: column.id, dir };
       render(); onSort?.(column.id, dir);
     });
-    headers.set(column.id, th);
+    headers.set(column.id, { cell, th });
   }
   const collator = () => new Intl.Collator(language(), { numeric: true, sensitivity: "base" });
   function sorted() {
@@ -434,9 +443,9 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
     for (const node of [...list.children]) if (node !== head) node.remove();
     const numbers = new Map(columns.map(column => [column.id, numeric(column)]));
     for (const column of columns) {
-      const th = headers.get(column.id);
-      th.classList.toggle("mod-num", numbers.get(column.id));
-      if (order?.id === column.id) th.setAttribute("aria-sort", order.dir === "asc" ? "ascending" : "descending"); else th.removeAttribute("aria-sort");
+      const { cell, th } = headers.get(column.id);
+      cell.classList.toggle("mod-num", numbers.get(column.id)); th.classList.toggle("mod-num", numbers.get(column.id));
+      if (order?.id === column.id) cell.setAttribute("aria-sort", order.dir === "asc" ? "ascending" : "descending"); else cell.removeAttribute("aria-sort");
     }
     for (const item of sorted()) {
       const line = kitRow(list, { onOpen: onRow ? () => onRow(item) : undefined });
@@ -448,6 +457,7 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
         if (shown?.nodeType) cell.appendChild(shown); else cell.textContent = shown ?? "";
         if (value === 0) cell.classList.add("is-zero");
       }
+      decorate?.(line, item);
     }
   }
   const set = next => { data = Array.isArray(next) ? next : []; render(); };
