@@ -1790,7 +1790,6 @@ module.exports = {
   "{name} per day": "每日{name}",
   "Day": "日期",
   "Not scored": "未得分",
-  "Rank {rank} of {count}": "排名 {rank}/{count}",
   "Active days": "活跃天数",
   "Longest run": "最长连续",
   "Current run": "当前连续",
@@ -1840,6 +1839,7 @@ module.exports = {
   "Average of {count} members": "{count} 位成员的平均",
   "Average of {count} member": "{count} 位成员的平均",
   "Change from before": "变化",
+  "Rank {rank} of {count}": "排名 {rank}/{count}",
   "Activity shows how much someone took part, not the quality of the work.": "活跃度反映参与的多少，不代表工作的质量",
   // Units after a figure.
   "words": "字",

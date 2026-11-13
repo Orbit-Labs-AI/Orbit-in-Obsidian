@@ -10,9 +10,11 @@
 //     neither, are small up to SMALL_EDIT_WORDS added and removed in one commit for one page, else bulk), whether the
 //     page was created or deleted, the day's keywords and the `@` mentions in the added text, by page, target and
 //     who wrote them.
-//     Changes that only touch properties count no words. A file whose exact bytes were added or deleted shortly
-//     before is no new writing (copiesOf): a move Git did not pair or a page a device put back after a sync counts as
-//     nothing, and a copy (a page made from a template) counts as created without its words.
+//     Left out, like pages that do not exist (skipPage): the store, hidden, protected, private and archived paths, a
+//     member's Orbit-managed task and board pages, and Excalidraw drawings (`*.excalidraw.md`, compressed JSON in a
+//     `%%` block, no words). Changes that only touch properties count no words. A file whose exact bytes were added or
+//     deleted shortly before is no new writing (copiesOf): a move Git did not pair or a page a device put back after a
+//     sync counts as nothing, and a copy (a page made from a template) counts as created without its words.
 //     Day records are cached on this device (`<config>/plugins/orbit-notify/stats-cache/days-v1.json`, never in Git,
 //     at most 400 days); a day is computed again when Git's count of its commits or its newest commit changed.
 //   - Facts from Identity's records (never cached): one per comment thread, reply, resolution, mention in a comment,
@@ -89,10 +91,13 @@ const num = value => (Number.isFinite(value) ? value : 0);
 const memberIds = members => [...new Set((members || []).map(member => String((typeof member === "string" ? member : member?.id) || "").toLowerCase()).filter(validLogin))];
 
 // ---- Day records ----------------------------------------------------------------------------------------------------
-// Pages counted: Markdown files outside the store, hidden, protected, private and archived paths, and outside a
-// member's Orbit-managed task and board pages. Agent folders are counted; Orbit's scan scope is not applied.
+// Pages counted: Markdown files outside the store, hidden, protected, private and archived paths, outside a member's
+// Orbit-managed task and board pages, and no Excalidraw drawings (a drawing is compressed JSON in a `%%` block; a patch
+// that moves a shape shows its lines without the block's opener, so they would read as words). Agent folders are
+// counted; Orbit's scan scope is not applied.
+const DRAWING = /\.excalidraw\.md$/i;
 function skipPage(path, app = null) {
-  return typeof path !== "string" || !path || hiddenPath(path) || protectedPath(path) || archivedPath(path, app) || inStore(path) || isPersonalTaskPath(path) || BOARD_PAGE.test(path);
+  return typeof path !== "string" || !path || DRAWING.test(path) || hiddenPath(path) || protectedPath(path) || archivedPath(path, app) || inStore(path) || isPersonalTaskPath(path) || BOARD_PAGE.test(path);
 }
 function skipFile(path, app = null) {
   return typeof path !== "string" || !path || hiddenPath(path) || protectedPath(path) || archivedPath(path, app) || inStore(path) || ORBIT_FILES.has(path.split("/").at(-1));
@@ -149,7 +154,7 @@ function fileChange(file, property = plainProperty) {
     const before = bodyLines(hunk.removed, hunk.oldStart), after = bodyLines(hunk.added, hunk.start);
     if (!before.length && !after.length) continue;
     if (bodyKey(before) !== bodyKey(after)) body = true;
-    const delta = lineDelta(before, after);
+    const delta = lineDelta(before, after, { handles: true });
     added += delta.added; removed += delta.removed;
     if (delta.text && text.length < TEXT_MAX) text += `${delta.text}\n`;
   }
@@ -231,7 +236,7 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
     else if (body) entry[FLAGS] |= kind;
     if (property) series.props.add(path);
     if (!text) return;
-    termCounts(text, { locale, into: series.terms });
+    termCounts(text, { locale, into: series.terms, handles: true });
     const column = kind === TYPED ? 0 : kind === SMALL ? 1 : 2;
     for (const span of mentionSpans(text, members)) {
       const target = span.all ? "all" : roster.has(span.login) ? span.login : "";
@@ -671,7 +676,9 @@ function buildStats({ records = {}, facts = [], attachments = [], roster = [], r
     if (!known(day)) continue;
     const data = measure(day), scored = {};
     for (const [id, metrics] of data.series) scored[id] = dayScoreOf(metrics, SCORE);
-    heat.push({ day, total: averaged((rosterIds.length ? rosterIds : Object.keys(scored).filter(id => id !== "")).map(id => scored[id] || 0)), series: scored });
+    // Whether the day counts as an active day, by the test behind `activeDays` (the repository's: anyone active).
+    const active = { total: data.total.activeDays > 0, series: Object.fromEntries([...data.series].map(([id, metrics]) => [id, metrics.activeDays > 0])) };
+    heat.push({ day, total: averaged((rosterIds.length ? rosterIds : Object.keys(scored).filter(id => id !== "")).map(id => scored[id] || 0)), series: scored, active });
   }
   // Project facts: what Identity says now, and the range's commits, contributors and task flow.
   const taskInfo = project?.tasks || {}, done = num(taskInfo.done), canceled = num(taskInfo.canceled), taskTotal = num(taskInfo.total);
@@ -700,7 +707,7 @@ function statsView(result, { series = null, keywords = true } = {}) {
       folders: { ...out.folders, series: pick(out.folders.series) },
       keywords: { ...out.keywords, series: pick(out.keywords.series), days: Object.fromEntries(Object.entries(out.keywords.days).map(([day, item]) => [day, { ...item, series: pick(item.series) }])) },
       hours: { ...out.hours, series: pick(out.hours.series) }, links: out.links.filter(item => item.a === series || item.b === series),
-      notices: { series: pick(out.notices.series) }, heat: out.heat.map(item => ({ ...item, series: pick(item.series) })) };
+      notices: { series: pick(out.notices.series) }, heat: out.heat.map(item => ({ ...item, series: pick(item.series), active: { ...item.active, series: pick(item.active?.series) } })) };
   }
   if (keywords === false) out = { ...out, keywords: { total: [], series: {}, days: {} } };
   return out;

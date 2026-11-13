@@ -3,7 +3,7 @@
 // its change against the period before and, two cells wide, its daily sparkline; score: the hero figure, its parts as thin
 // meters and, four cells wide, as one tall segmented bar; heatmap: a year of days with a line of facts above it; trend:
 // lines over the range; folders: where the writing went, split by kind of writing; keywords: the word cloud of the range or
-// of the focused day; hours: weekday × hour; sources: the kinds of writing per day; overview: the repository now; breakdown:
+// of the focused day; hours: weekday × hour; sources: the kinds of writing per day; overview: the whole now; breakdown:
 // the open formula with this period's numbers; daily: the table of days; network: the graph of links between nodes.
 // stats-view.js places the tiles and passes each draw a context (below); the model names the metrics, the sources, the
 // dimensions and the statuses, lists the tiles with their texts and sizes, and may bring kinds of its own. Every chart can
@@ -47,17 +47,17 @@ function made(draw, doc) {
 
 // ---- Scores -----------------------------------------------------------------------------------------------------------
 // The score of a scope: that series' Score, else the result's own Score (a suite with one series), else the period's
-// total with each part the mean of the counted series' parts (series marked `roster`; without any, every named series),
-// as the total itself is their mean.
-function countedSeries(stats) {
-  const list = Array.isArray(stats?.series) ? stats.series : [], marked = list.filter(item => item.roster);
+// total with each part the mean of the counted series' parts, as the total itself is their mean. The series that make
+// the whole are the model's series marked `counted`; with none marked, every named series.
+function countedSeries(series) {
+  const list = Array.isArray(series) ? series : [], marked = list.filter(item => item.counted);
   return marked.length ? marked : list.filter(item => item.id !== "");
 }
-function scoreOf(stats, scope) {
+function scoreOf(stats, scope, series = []) {
   const scores = stats?.scores || {};
   if (scope) return scores.series?.[scope] || null;
   if (scores.own) return scores.own;
-  const counted = countedSeries(stats).map(item => scores.series?.[item.id]).filter(Boolean);
+  const counted = countedSeries(series).map(item => scores.series?.[item.id]).filter(Boolean);
   const dimensions = (scores.table?.dimensions || []).map(dimension => {
     const parts = counted.map(score => (score.dimensions || []).find(item => item.id === dimension.id)).filter(Boolean);
     const mean = key => (parts.length ? sum(parts.map(part => part[key])) / parts.length : 0);
@@ -133,7 +133,7 @@ function figureTable(ctx) {
 // points against its weight; four cells wide, the parts also as one tall bar of 100 (what is not scored stays faint); the
 // model's one line on what the score measures at the foot.
 function score(ctx) {
-  const value = scoreOf(ctx.stats, ctx.scope);
+  const value = scoreOf(ctx.stats, ctx.scope, ctx.series());
   if (!value) { ctx.tile.setEmpty(t("No data")); return; }
   const before = previousScore(ctx.stats, ctx.scope), parts = partsOf(ctx, value), wide = ctx.wide >= 4;
   const box = kit.el(ctx.body, "div", `orbit-notify-stats-score${wide ? " mod-wide" : ""}`);
@@ -159,18 +159,21 @@ function score(ctx) {
   const note = ctx.text("scoreNote");
   if (note) kit.el(box, "p", "orbit-notify-stats-note", note);
 }
+// With a scope: its place among the counted series in the model's words (`rank`; without them, the range), or the model's
+// note that it is not counted; without one: the range for a suite with one series, else the model's line on the whole.
 function scoreCaption(ctx) {
+  const counted = countedSeries(ctx.series());
   if (ctx.scope) {
-    const counted = countedSeries(ctx.stats), score = num(ctx.stats.scores?.series?.[ctx.scope]?.score);
+    const score = num(ctx.stats.scores?.series?.[ctx.scope]?.score);
     if (!counted.some(item => item.id === ctx.scope)) return ctx.text("notCounted");
     const rank = 1 + counted.filter(item => num(ctx.stats.scores?.series?.[item.id]?.score) > score).length;
-    return t("Rank {rank} of {count}", { rank, count: counted.length });
+    return ctx.text("rank", { rank, count: counted.length }) || ctx.range();
   }
   if (ctx.stats.scores?.own) return ctx.range();
-  return ctx.text("overall", { count: countedSeries(ctx.stats).length });
+  return ctx.text("overall", { count: counted.length });
 }
 function scoreTable(ctx) {
-  const value = scoreOf(ctx.stats, ctx.scope);
+  const value = scoreOf(ctx.stats, ctx.scope, ctx.series());
   return { columns: [{ id: "label", label: t("Dimension") }, { id: "points", label: t("Points"), format: points => fmt(round1(points), { compact: false }) }, { id: "weight", label: t("Weight") }],
     rows: partsOf(ctx, value).map(part => ({ label: part.label, points: round1(part.points), weight: part.weight })) };
 }
@@ -181,22 +184,33 @@ function scoreTable(ctx) {
 // (stats.js levelsOf) and the chart receives the levels themselves (thresholds 1.5, 2.5, 3.5), so two scales share the
 // five steps. The cells are as large as the tile's height allows, up to 18 px, and the grid shows as many whole weeks as
 // its width holds (a year at most). Beside it on a wide tile, else above it, the facts: active days of the range, the
-// longest and the current run of active days, and the range's busiest day.
+// longest and the current run of active days, and the range's busiest day (the highest value). A day is active when its
+// heat entry says so (`active`: the whole's flag, or the scope's), whatever metric the cells show; a day whose entry has
+// no flag is active when its value is above 0.
+function activeOf(ctx, entry, value) {
+  const flags = entry?.active;
+  if (!flags || typeof flags !== "object") return value > 0;
+  return (ctx.scope ? flags.series?.[ctx.scope] : flags.total) === true;
+}
 function heatValues(ctx, metric) {
-  if (metric === "score") return (ctx.stats.heat || []).map(item => ({ day: item.day, value: num(ctx.scope ? item.series?.[ctx.scope] : item.total), basis: item.basis === "pages" ? "pages" : "score" }));
-  return (ctx.stats.days || []).map(item => ({ day: item.day, value: num(pick(item, ctx.scope)[metric]), basis: metric }));
+  const heat = ctx.stats.heat || [];
+  if (metric === "score") {
+    return heat.map(item => { const value = num(ctx.scope ? item.series?.[ctx.scope] : item.total); return { day: item.day, value, basis: item.basis === "pages" ? "pages" : "score", active: activeOf(ctx, item, value) }; });
+  }
+  const entries = new Map(heat.map(item => [item.day, item]));
+  return (ctx.stats.days || []).map(item => { const value = num(pick(item, ctx.scope)[metric]); return { day: item.day, value, basis: metric, active: activeOf(ctx, entries.get(item.day), value) }; });
 }
 // Runs of active days (ascending days; a day the result does not know breaks a run). The current run ends on the last
 // day, or the day before while the last (today) has nothing yet.
 function runs(days) {
   let longest = 0, run = 0, previous = "";
   for (const item of days) {
-    run = item.value > 0 ? (previous && addDays(previous, 1) === item.day ? run + 1 : 1) : 0;
+    run = item.active ? (previous && addDays(previous, 1) === item.day ? run + 1 : 1) : 0;
     longest = Math.max(longest, run); previous = item.day;
   }
   let current = 0, index = days.length - 1;
-  if (index >= 0 && !(days[index].value > 0)) index--;
-  for (; index >= 0 && days[index].value > 0; index--) { current++; if (index > 0 && addDays(days[index - 1].day, 1) !== days[index].day) break; }
+  if (index >= 0 && !days[index].active) index--;
+  for (; index >= 0 && days[index].active; index--) { current++; if (index > 0 && addDays(days[index - 1].day, 1) !== days[index].day) break; }
   return { longest, current };
 }
 function heatmap(ctx) {
@@ -208,7 +222,7 @@ function heatmap(ctx) {
   // A tile wider than a year of cells puts the facts in a column beside the grid, else above it.
   const side = ctx.width() >= 1180, holder = kit.el(ctx.body, "div", `orbit-notify-stats-heat${side ? " mod-side" : ""}`);
   facts(holder, [
-    { label: t("Active days"), value: `${within.filter(item => item.value > 0).length} / ${inRange.size}`, metric: "active" },
+    { label: t("Active days"), value: `${within.filter(item => item.active).length} / ${inRange.size}`, metric: "active" },
     { label: t("Longest run"), value: daysText(longest), metric: "longest" },
     { label: t("Current run"), value: daysText(current), metric: "current" },
     { label: t("Busiest day"), value: best ? ctx.date(best.day, "day") : "–", caption: best ? `${label} ${valueOf(ctx, metric, best.value)}` : "", metric: "best" },
@@ -262,7 +276,7 @@ function trendValues(ctx, metric, id) {
 }
 function meanLine(ctx, metric) {
   if (metric === "score") return ctx.stats.scores?.rolling?.total || null;
-  const counted = countedSeries(ctx.stats);
+  const counted = countedSeries(ctx.series());
   if (!counted.length) return null;
   return (ctx.stats.days || []).map(item => sum(counted.map(series => item.series?.[series.id]?.[metric])) / counted.length);
 }
@@ -379,7 +393,7 @@ function hoursTable(ctx) {
 
 // ---- Sources ------------------------------------------------------------------------------------------------------------
 // The model's kinds of writing as stacked columns per day, the legend with the period's totals; the caption gives the first
-// kind's share of all words. An action shows the model's rule of who wrote a change.
+// kind's share of all words. An action shows the model's rule of where a change came from.
 function sourceSeries(ctx) {
   const totals = ctx.metrics();
   return (ctx.model.sources || []).map(source => ({ id: source.id, label: source.label, color: source.color, values: ctx.values(source.words), value: fmt(num(totals[source.words])) }));
@@ -410,9 +424,9 @@ function ruleAction(ctx, anchor) {
 }
 
 // ---- Overview -----------------------------------------------------------------------------------------------------------
-// The repository now: the model's small figures, the tasks by status as one tall bar with the completion rate, the
-// model's notes and, when the model names it (its text `release`), the newest release; four cells wide, the tasks take
-// the right half.
+// The whole now: the model's small figures, the tasks by status as one tall bar with the completion rate, the model's
+// notes and an optional line the model names (its text `release`, with the result's `project.release`); four cells wide,
+// the tasks take the right half.
 function overview(ctx) {
   const project = ctx.stats.project || {}, tasks = project.tasks || {}, box = kit.el(ctx.body, "div", `orbit-notify-stats-overview${ctx.wide >= 4 ? " mod-wide" : ""}`);
   facts(box, (ctx.model.overview || []).map(item => {
@@ -457,7 +471,7 @@ function termsText(ctx, dimension) {
   return (dimension.terms || []).map(([metric, weight]) => { const name = ctx.model.metrics?.[metric]?.label || metric; return Number(weight) === 1 ? name : `${name} × ${weight}`; }).join(language() === "en" ? ", " : "、");
 }
 function breakdownRows(ctx) {
-  const value = scoreOf(ctx.stats, ctx.scope);
+  const value = scoreOf(ctx.stats, ctx.scope, ctx.series());
   return partsOf(ctx, value).map(part => ({ id: part.id, label: part.label, color: part.color, weight: part.weight, counts: termsText(ctx, part.dimension), reference: num(part.dimension.reference),
     cap: Number.isFinite(part.dimension.dailyCap) ? part.dimension.dailyCap : null, raw: num(part.found.raw), quantity: num(part.found.quantity), rate: num(part.found.rate), points: round1(part.points) }));
 }

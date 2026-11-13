@@ -128,9 +128,12 @@ function teamModel({ provider = () => null } = {}) {
       { id: "contributors", label: t("Contributors"), value: stats => stats.project?.contributors, format: fmt },
     ],
     overviewNotes: stats => [t("Waiting for review: {reviews} · Decisions in progress: {decisions}", { reviews: fmt(num(stats.project?.reviews?.waiting)), decisions: fmt(num(stats.project?.decisions?.open)) })],
+    // The scope list's first row (all members) wears the group icon.
+    scopeIcon: "users",
     texts: {
-      board: t("Team statistics"), everyone: t("All members"), scopes: t("Members"), score: t("Activity score"), heatScore: t("Activity score"),
+      board: t("Team statistics"), all: t("All members"), scopes: t("Members"), score: t("Activity score"), heatScore: t("Activity score"),
       scoreNote: t("Activity shows how much someone took part, not the quality of the work."), overall: values => plural(values.count, "Average of {count} member", "Average of {count} members"),
+      rank: t("Rank {rank} of {count}"),
       notCounted: t("Not in the average"), average: t("Member average"), total: t("Everyone"), root: t("Vault root"), tasks: t("Tasks"), seriesName: t("Member"),
       release: t("Latest release"), writtenRuleTitle: t("Who wrote a change"),
       writtenRule: [

@@ -34,14 +34,17 @@
 //                               the tiles this board may show (stats-widgets.js has the kinds; an entry with a draw of its
 //                               own is a kind of its own); `metrics` lists a tile's choices or columns ("score" included)
 //   layout: [{ id, size }]      the default board, in order
-//   scopes(result) → [{ id, label, icon?(parent), hint? }]       what the board can narrow to; [] hides the scope control
-//   series(result) → [{ id, label, color, icon?(parent), counted? }]   the lines and rows without a scope
+//   scopes(result) → [{ id, label, icon?(parent), hint? }]       what the board can narrow to (none: the host offers no
+//                               scope control); scopeIcon?: the icon of the scope list's first row, the whole
+//   series(result) → [{ id, label, color, icon?(parent), counted? }]   the lines and rows without a scope; the series
+//                               marked `counted` make the whole (their mean); with none marked, every named series does
 //   graph?(result, scope) → { nodes, links, kinds }; pick?(id, ctx)    the network tile's graph and a node's click
 //   overview: [{ id, label, value(result), format? }]; overviewNotes?(result) → [text]
-//   texts: { board, everyone, scopes, score, scoreNote, overall, notCounted, average, total, root, tasks, heatScore,
+//   texts: { board, all, scopes, score, scoreNote, overall, rank, notCounted, average, total, root, tasks, heatScore,
 //     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
-//     words, with {placeholders}; a text the model leaves out leaves out what it names (the scope list's first row, the
-//     overview's newest release)
+//     words, with {placeholders}. A text the model leaves out leaves out what it names: `all` the scope list's first row
+//     (back to the whole), `rank` a scope's place in the score's caption ({rank}, {count}), `release` the overview's
+//     optional line
 const { Notice } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const w = require("../../orbit-collab-core/ui-widgets");
@@ -434,14 +437,16 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       }
     }, { placement: "bottom-end", width: 360 });
   }
-  // Everything, then each scope with its hint (the host's scope button opens this).
+  // The whole (when the model names it), then each scope with its hint (the host's scope button opens this).
   function openScopes(anchor) {
     if (!stats) return null;
-    const scope = scopeOf(), list = lists().scopes;
+    const scope = scopeOf(), list = lists().scopes, all = text("all");
     return kit.popover(anchor, (panel, close) => {
       panel.classList.add("orbit-notify-stats-scopes");
-      const top = kit.popSection(panel);
-      kit.popRow(top, { label: text("everyone"), icon: "users", hint: Number.isFinite(stats.scores?.total) ? String(Math.round(stats.scores.total)) : "", checked: !scope, onClick: () => { close(); setScope(null); } }).dataset.value = "";
+      if (all) {
+        kit.popRow(kit.popSection(panel), { label: all, icon: model?.scopeIcon, hint: Number.isFinite(stats.scores?.total) ? String(Math.round(stats.scores.total)) : "", checked: !scope,
+          onClick: () => { close(); setScope(null); } }).dataset.value = "";
+      }
       if (!list.length) return;
       const section = kit.popSection(panel, text("scopes"));
       for (const item of list) {

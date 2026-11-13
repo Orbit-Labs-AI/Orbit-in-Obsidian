@@ -82,9 +82,10 @@ const visibleKey = line => visibleText(String(line ?? "").replace(PLAIN_LINKS, "
 // in all. CJK characters are runs of their own, so a cut between two of them stays. Unpaired lines count whole. Lines
 // are compared as visible text without their list marker (hidden blocks across lines blanked first: hiddenLines), so
 // renumbering a list or ticking a task box changes no words, and a pair whose lines differ only in the targets of wiki
-// links without an alias (a renamed page's links) counts nothing. `text` is the added middles (whole words, with a "@"
-// right before one, or from an `@{` that the prefix leaves open), joined by "\n": the input of keywords and of `@`
-// handle detection.
+// links without an alias (a renamed page's links) counts nothing. `text` is the added middles (whole words), joined by
+// "\n": the input of keywords and of `@` handle detection. With `handles: true` a middle reaches back to a "@" right
+// before it, or to an `@{` that the prefix leaves open, so a handle typed across two saves is whole in `text`; without
+// it (the default), "@" is ordinary text.
 const isHigh = code => code >= 0xd800 && code <= 0xdbff;
 const wordsOf = line => visibleText(line).replace(LIST, "");
 // The run of `line` that `index` falls inside (start < index < end), or null.
@@ -112,7 +113,7 @@ function middles(before, after) {
   for (const line of [before, after]) { const run = runAround(line, line.length - end); if (run) end = Math.min(end, line.length - run[1]); }
   return { start, old: before.slice(start, before.length - end), now: after.slice(start, after.length - end) };
 }
-function lineDelta(removed = [], added = []) {
+function lineDelta(removed = [], added = [], { handles = false } = {}) {
   const shown = { before: hiddenLines(removed), after: hiddenLines(added) };
   const before = shown.before.map(wordsOf), after = shown.after.map(wordsOf), pairs = Math.min(before.length, after.length), text = [];
   let plus = 0, minus = 0;
@@ -122,9 +123,9 @@ function lineDelta(removed = [], added = []) {
     minus += countWords(old);
     plus += countWords(now);
     if (!now.trim()) continue;
-    // A `@{Some Name}` typed across two saves: the text starts at its "@".
-    const head = after[i].slice(0, start), brace = head.lastIndexOf("@{");
-    const from = brace >= 0 && !head.slice(brace).includes("}") ? brace : start > 0 && after[i][start - 1] === "@" ? start - 1 : start;
+    // With handles: a `@{Some Name}` or `@name` typed across two saves starts the text at its "@".
+    const head = handles ? after[i].slice(0, start) : "", brace = handles ? head.lastIndexOf("@{") : -1;
+    const from = brace >= 0 && !head.slice(brace).includes("}") ? brace : handles && start > 0 && after[i][start - 1] === "@" ? start - 1 : start;
     text.push(after[i].slice(from, start + now.length));
   }
   for (let i = pairs; i < before.length; i++) minus += countWords(before[i]);
@@ -171,11 +172,12 @@ function segmenter(locale) {
   return segmenters.get(locale);
 }
 // The text that keywords read: front matter, fenced and inline code, math, hidden blocks, URLs, link targets (the link
-// text stays), `@` handles, HTML tags, callout markers and block anchors left out.
-function keywordText(text) {
-  return String(text || "").replace(FRONT_MATTER, "\n").replace(FENCES, "$1").replace(CODE, " ").replace(HIDDEN, " ").replace(URLS, " ")
-    .replace(EMBEDS, " ").replace(WIKILINKS, (_, target, alias) => ` ${alias !== undefined ? alias : leaf(target)} `).replace(LINKS, " $1 ")
-    .replace(HANDLES, "$1 ").replace(TAGS, " ").replace(CALLOUTS, " ").replace(ANCHORS, "$1");
+// text stays), HTML tags, callout markers and block anchors left out; with `handles`, `@` handles too (else "@name" is
+// ordinary text).
+function keywordText(text, handles = false) {
+  const value = String(text || "").replace(FRONT_MATTER, "\n").replace(FENCES, "$1").replace(CODE, " ").replace(HIDDEN, " ").replace(URLS, " ")
+    .replace(EMBEDS, " ").replace(WIKILINKS, (_, target, alias) => ` ${alias !== undefined ? alias : leaf(target)} `).replace(LINKS, " $1 ");
+  return (handles ? value.replace(HANDLES, "$1 ") : value).replace(TAGS, " ").replace(CALLOUTS, " ").replace(ANCHORS, "$1");
 }
 function keep(term) {
   const length = [...term].length;
@@ -183,9 +185,10 @@ function keep(term) {
   if (CJK_CHAR.test(term)) return length > 1;
   return length >= 3 && /\p{L}/u.test(term);
 }
-// Adds the terms of `text` to the counts in `into` (a Map) and returns it, for callers that sum many texts.
-function termCounts(text, { locale = "zh", into = new Map() } = {}) {
-  const clean = keywordText(text);
+// Adds the terms of `text` to the counts in `into` (a Map) and returns it, for callers that sum many texts. `handles:
+// true` leaves `@` handles out of the terms.
+function termCounts(text, { locale = "zh", into = new Map(), handles = false } = {}) {
+  const clean = keywordText(text, handles);
   if (!clean.trim()) return into;
   const add = raw => { const term = raw.toLowerCase(); if (keep(term)) into.set(term, (into.get(term) || 0) + 1); };
   const words = segmenter(locale);
@@ -196,7 +199,7 @@ function termCounts(text, { locale = "zh", into = new Map() } = {}) {
 const byCount = (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 // The `max` most frequent terms of a Map or of [[term, count]] entries, ties by term.
 function topTerms(counts, max = 40) { return [...(counts instanceof Map ? counts : new Map(counts || []))].filter(([, n]) => n > 0).sort(byCount).slice(0, Math.max(0, max)); }
-function keywords(text, { locale = "zh", max = 40 } = {}) { return topTerms(termCounts(text, { locale }), max); }
+function keywords(text, { locale = "zh", max = 40, handles = false } = {}) { return topTerms(termCounts(text, { locale, handles }), max); }
 function mergeTerms(lists, max = 60) {
   const counts = new Map();
   for (const list of lists || []) for (const entry of list || []) {

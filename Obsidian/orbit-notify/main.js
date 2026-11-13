@@ -2260,7 +2260,6 @@ module.exports = {
   "{name} per day": "每日{name}",
   "Day": "日期",
   "Not scored": "未得分",
-  "Rank {rank} of {count}": "排名 {rank}/{count}",
   "Active days": "活跃天数",
   "Longest run": "最长连续",
   "Current run": "当前连续",
@@ -2310,6 +2309,7 @@ module.exports = {
   "Average of {count} members": "{count} 位成员的平均",
   "Average of {count} member": "{count} 位成员的平均",
   "Change from before": "变化",
+  "Rank {rank} of {count}": "排名 {rank}/{count}",
   "Activity shows how much someone took part, not the quality of the work.": "活跃度反映参与的多少，不代表工作的质量",
   // Units after a figure.
   "words": "字",
@@ -14631,9 +14631,11 @@ module.exports = { planBatch, analyzeBatch, groupChanges, rowId, mentionText, di
 //     neither, are small up to SMALL_EDIT_WORDS added and removed in one commit for one page, else bulk), whether the
 //     page was created or deleted, the day's keywords and the `@` mentions in the added text, by page, target and
 //     who wrote them.
-//     Changes that only touch properties count no words. A file whose exact bytes were added or deleted shortly
-//     before is no new writing (copiesOf): a move Git did not pair or a page a device put back after a sync counts as
-//     nothing, and a copy (a page made from a template) counts as created without its words.
+//     Left out, like pages that do not exist (skipPage): the store, hidden, protected, private and archived paths, a
+//     member's Orbit-managed task and board pages, and Excalidraw drawings (`*.excalidraw.md`, compressed JSON in a
+//     `%%` block, no words). Changes that only touch properties count no words. A file whose exact bytes were added or
+//     deleted shortly before is no new writing (copiesOf): a move Git did not pair or a page a device put back after a
+//     sync counts as nothing, and a copy (a page made from a template) counts as created without its words.
 //     Day records are cached on this device (`<config>/plugins/orbit-notify/stats-cache/days-v1.json`, never in Git,
 //     at most 400 days); a day is computed again when Git's count of its commits or its newest commit changed.
 //   - Facts from Identity's records (never cached): one per comment thread, reply, resolution, mention in a comment,
@@ -14710,10 +14712,13 @@ const num = value => (Number.isFinite(value) ? value : 0);
 const memberIds = members => [...new Set((members || []).map(member => String((typeof member === "string" ? member : member?.id) || "").toLowerCase()).filter(validLogin))];
 
 // ---- Day records ----------------------------------------------------------------------------------------------------
-// Pages counted: Markdown files outside the store, hidden, protected, private and archived paths, and outside a
-// member's Orbit-managed task and board pages. Agent folders are counted; Orbit's scan scope is not applied.
+// Pages counted: Markdown files outside the store, hidden, protected, private and archived paths, outside a member's
+// Orbit-managed task and board pages, and no Excalidraw drawings (a drawing is compressed JSON in a `%%` block; a patch
+// that moves a shape shows its lines without the block's opener, so they would read as words). Agent folders are
+// counted; Orbit's scan scope is not applied.
+const DRAWING = /\.excalidraw\.md$/i;
 function skipPage(path, app = null) {
-  return typeof path !== "string" || !path || hiddenPath(path) || protectedPath(path) || archivedPath(path, app) || inStore(path) || isPersonalTaskPath(path) || BOARD_PAGE.test(path);
+  return typeof path !== "string" || !path || DRAWING.test(path) || hiddenPath(path) || protectedPath(path) || archivedPath(path, app) || inStore(path) || isPersonalTaskPath(path) || BOARD_PAGE.test(path);
 }
 function skipFile(path, app = null) {
   return typeof path !== "string" || !path || hiddenPath(path) || protectedPath(path) || archivedPath(path, app) || inStore(path) || ORBIT_FILES.has(path.split("/").at(-1));
@@ -14770,7 +14775,7 @@ function fileChange(file, property = plainProperty) {
     const before = bodyLines(hunk.removed, hunk.oldStart), after = bodyLines(hunk.added, hunk.start);
     if (!before.length && !after.length) continue;
     if (bodyKey(before) !== bodyKey(after)) body = true;
-    const delta = lineDelta(before, after);
+    const delta = lineDelta(before, after, { handles: true });
     added += delta.added; removed += delta.removed;
     if (delta.text && text.length < TEXT_MAX) text += `${delta.text}\n`;
   }
@@ -14852,7 +14857,7 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
     else if (body) entry[FLAGS] |= kind;
     if (property) series.props.add(path);
     if (!text) return;
-    termCounts(text, { locale, into: series.terms });
+    termCounts(text, { locale, into: series.terms, handles: true });
     const column = kind === TYPED ? 0 : kind === SMALL ? 1 : 2;
     for (const span of mentionSpans(text, members)) {
       const target = span.all ? "all" : roster.has(span.login) ? span.login : "";
@@ -15292,7 +15297,9 @@ function buildStats({ records = {}, facts = [], attachments = [], roster = [], r
     if (!known(day)) continue;
     const data = measure(day), scored = {};
     for (const [id, metrics] of data.series) scored[id] = dayScoreOf(metrics, SCORE);
-    heat.push({ day, total: averaged((rosterIds.length ? rosterIds : Object.keys(scored).filter(id => id !== "")).map(id => scored[id] || 0)), series: scored });
+    // Whether the day counts as an active day, by the test behind `activeDays` (the repository's: anyone active).
+    const active = { total: data.total.activeDays > 0, series: Object.fromEntries([...data.series].map(([id, metrics]) => [id, metrics.activeDays > 0])) };
+    heat.push({ day, total: averaged((rosterIds.length ? rosterIds : Object.keys(scored).filter(id => id !== "")).map(id => scored[id] || 0)), series: scored, active });
   }
   // Project facts: what Identity says now, and the range's commits, contributors and task flow.
   const taskInfo = project?.tasks || {}, done = num(taskInfo.done), canceled = num(taskInfo.canceled), taskTotal = num(taskInfo.total);
@@ -15321,7 +15328,7 @@ function statsView(result, { series = null, keywords = true } = {}) {
       folders: { ...out.folders, series: pick(out.folders.series) },
       keywords: { ...out.keywords, series: pick(out.keywords.series), days: Object.fromEntries(Object.entries(out.keywords.days).map(([day, item]) => [day, { ...item, series: pick(item.series) }])) },
       hours: { ...out.hours, series: pick(out.hours.series) }, links: out.links.filter(item => item.a === series || item.b === series),
-      notices: { series: pick(out.notices.series) }, heat: out.heat.map(item => ({ ...item, series: pick(item.series) })) };
+      notices: { series: pick(out.notices.series) }, heat: out.heat.map(item => ({ ...item, series: pick(item.series), active: { ...item.active, series: pick(item.active?.series) } })) };
   }
   if (keywords === false) out = { ...out, keywords: { total: [], series: {}, days: {} } };
   return out;
@@ -15786,9 +15793,10 @@ const visibleKey = line => visibleText(String(line ?? "").replace(PLAIN_LINKS, "
 // in all. CJK characters are runs of their own, so a cut between two of them stays. Unpaired lines count whole. Lines
 // are compared as visible text without their list marker (hidden blocks across lines blanked first: hiddenLines), so
 // renumbering a list or ticking a task box changes no words, and a pair whose lines differ only in the targets of wiki
-// links without an alias (a renamed page's links) counts nothing. `text` is the added middles (whole words, with a "@"
-// right before one, or from an `@{` that the prefix leaves open), joined by "\n": the input of keywords and of `@`
-// handle detection.
+// links without an alias (a renamed page's links) counts nothing. `text` is the added middles (whole words), joined by
+// "\n": the input of keywords and of `@` handle detection. With `handles: true` a middle reaches back to a "@" right
+// before it, or to an `@{` that the prefix leaves open, so a handle typed across two saves is whole in `text`; without
+// it (the default), "@" is ordinary text.
 const isHigh = code => code >= 0xd800 && code <= 0xdbff;
 const wordsOf = line => visibleText(line).replace(LIST, "");
 // The run of `line` that `index` falls inside (start < index < end), or null.
@@ -15816,7 +15824,7 @@ function middles(before, after) {
   for (const line of [before, after]) { const run = runAround(line, line.length - end); if (run) end = Math.min(end, line.length - run[1]); }
   return { start, old: before.slice(start, before.length - end), now: after.slice(start, after.length - end) };
 }
-function lineDelta(removed = [], added = []) {
+function lineDelta(removed = [], added = [], { handles = false } = {}) {
   const shown = { before: hiddenLines(removed), after: hiddenLines(added) };
   const before = shown.before.map(wordsOf), after = shown.after.map(wordsOf), pairs = Math.min(before.length, after.length), text = [];
   let plus = 0, minus = 0;
@@ -15826,9 +15834,9 @@ function lineDelta(removed = [], added = []) {
     minus += countWords(old);
     plus += countWords(now);
     if (!now.trim()) continue;
-    // A `@{Some Name}` typed across two saves: the text starts at its "@".
-    const head = after[i].slice(0, start), brace = head.lastIndexOf("@{");
-    const from = brace >= 0 && !head.slice(brace).includes("}") ? brace : start > 0 && after[i][start - 1] === "@" ? start - 1 : start;
+    // With handles: a `@{Some Name}` or `@name` typed across two saves starts the text at its "@".
+    const head = handles ? after[i].slice(0, start) : "", brace = handles ? head.lastIndexOf("@{") : -1;
+    const from = brace >= 0 && !head.slice(brace).includes("}") ? brace : handles && start > 0 && after[i][start - 1] === "@" ? start - 1 : start;
     text.push(after[i].slice(from, start + now.length));
   }
   for (let i = pairs; i < before.length; i++) minus += countWords(before[i]);
@@ -15875,11 +15883,12 @@ function segmenter(locale) {
   return segmenters.get(locale);
 }
 // The text that keywords read: front matter, fenced and inline code, math, hidden blocks, URLs, link targets (the link
-// text stays), `@` handles, HTML tags, callout markers and block anchors left out.
-function keywordText(text) {
-  return String(text || "").replace(FRONT_MATTER, "\n").replace(FENCES, "$1").replace(CODE, " ").replace(HIDDEN, " ").replace(URLS, " ")
-    .replace(EMBEDS, " ").replace(WIKILINKS, (_, target, alias) => ` ${alias !== undefined ? alias : leaf(target)} `).replace(LINKS, " $1 ")
-    .replace(HANDLES, "$1 ").replace(TAGS, " ").replace(CALLOUTS, " ").replace(ANCHORS, "$1");
+// text stays), HTML tags, callout markers and block anchors left out; with `handles`, `@` handles too (else "@name" is
+// ordinary text).
+function keywordText(text, handles = false) {
+  const value = String(text || "").replace(FRONT_MATTER, "\n").replace(FENCES, "$1").replace(CODE, " ").replace(HIDDEN, " ").replace(URLS, " ")
+    .replace(EMBEDS, " ").replace(WIKILINKS, (_, target, alias) => ` ${alias !== undefined ? alias : leaf(target)} `).replace(LINKS, " $1 ");
+  return (handles ? value.replace(HANDLES, "$1 ") : value).replace(TAGS, " ").replace(CALLOUTS, " ").replace(ANCHORS, "$1");
 }
 function keep(term) {
   const length = [...term].length;
@@ -15887,9 +15896,10 @@ function keep(term) {
   if (CJK_CHAR.test(term)) return length > 1;
   return length >= 3 && /\p{L}/u.test(term);
 }
-// Adds the terms of `text` to the counts in `into` (a Map) and returns it, for callers that sum many texts.
-function termCounts(text, { locale = "zh", into = new Map() } = {}) {
-  const clean = keywordText(text);
+// Adds the terms of `text` to the counts in `into` (a Map) and returns it, for callers that sum many texts. `handles:
+// true` leaves `@` handles out of the terms.
+function termCounts(text, { locale = "zh", into = new Map(), handles = false } = {}) {
+  const clean = keywordText(text, handles);
   if (!clean.trim()) return into;
   const add = raw => { const term = raw.toLowerCase(); if (keep(term)) into.set(term, (into.get(term) || 0) + 1); };
   const words = segmenter(locale);
@@ -15900,7 +15910,7 @@ function termCounts(text, { locale = "zh", into = new Map() } = {}) {
 const byCount = (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 // The `max` most frequent terms of a Map or of [[term, count]] entries, ties by term.
 function topTerms(counts, max = 40) { return [...(counts instanceof Map ? counts : new Map(counts || []))].filter(([, n]) => n > 0).sort(byCount).slice(0, Math.max(0, max)); }
-function keywords(text, { locale = "zh", max = 40 } = {}) { return topTerms(termCounts(text, { locale }), max); }
+function keywords(text, { locale = "zh", max = 40, handles = false } = {}) { return topTerms(termCounts(text, { locale, handles }), max); }
 function mergeTerms(lists, max = 60) {
   const counts = new Map();
   for (const list of lists || []) for (const entry of list || []) {
@@ -18009,9 +18019,12 @@ function teamModel({ provider = () => null } = {}) {
       { id: "contributors", label: t("Contributors"), value: stats => stats.project?.contributors, format: fmt },
     ],
     overviewNotes: stats => [t("Waiting for review: {reviews} · Decisions in progress: {decisions}", { reviews: fmt(num(stats.project?.reviews?.waiting)), decisions: fmt(num(stats.project?.decisions?.open)) })],
+    // The scope list's first row (all members) wears the group icon.
+    scopeIcon: "users",
     texts: {
-      board: t("Team statistics"), everyone: t("All members"), scopes: t("Members"), score: t("Activity score"), heatScore: t("Activity score"),
+      board: t("Team statistics"), all: t("All members"), scopes: t("Members"), score: t("Activity score"), heatScore: t("Activity score"),
       scoreNote: t("Activity shows how much someone took part, not the quality of the work."), overall: values => plural(values.count, "Average of {count} member", "Average of {count} members"),
+      rank: t("Rank {rank} of {count}"),
       notCounted: t("Not in the average"), average: t("Member average"), total: t("Everyone"), root: t("Vault root"), tasks: t("Tasks"), seriesName: t("Member"),
       release: t("Latest release"), writtenRuleTitle: t("Who wrote a change"),
       writtenRule: [
@@ -18956,14 +18969,17 @@ module.exports = {
 //                               the tiles this board may show (stats-widgets.js has the kinds; an entry with a draw of its
 //                               own is a kind of its own); `metrics` lists a tile's choices or columns ("score" included)
 //   layout: [{ id, size }]      the default board, in order
-//   scopes(result) → [{ id, label, icon?(parent), hint? }]       what the board can narrow to; [] hides the scope control
-//   series(result) → [{ id, label, color, icon?(parent), counted? }]   the lines and rows without a scope
+//   scopes(result) → [{ id, label, icon?(parent), hint? }]       what the board can narrow to (none: the host offers no
+//                               scope control); scopeIcon?: the icon of the scope list's first row, the whole
+//   series(result) → [{ id, label, color, icon?(parent), counted? }]   the lines and rows without a scope; the series
+//                               marked `counted` make the whole (their mean); with none marked, every named series does
 //   graph?(result, scope) → { nodes, links, kinds }; pick?(id, ctx)    the network tile's graph and a node's click
 //   overview: [{ id, label, value(result), format? }]; overviewNotes?(result) → [text]
-//   texts: { board, everyone, scopes, score, scoreNote, overall, notCounted, average, total, root, tasks, heatScore,
+//   texts: { board, all, scopes, score, scoreNote, overall, rank, notCounted, average, total, root, tasks, heatScore,
 //     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
-//     words, with {placeholders}; a text the model leaves out leaves out what it names (the scope list's first row, the
-//     overview's newest release)
+//     words, with {placeholders}. A text the model leaves out leaves out what it names: `all` the scope list's first row
+//     (back to the whole), `rank` a scope's place in the score's caption ({rank}, {count}), `release` the overview's
+//     optional line
 const { Notice } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const w = __orbitUse("orbit-collab-core/ui-widgets.js");
@@ -19356,14 +19372,16 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       }
     }, { placement: "bottom-end", width: 360 });
   }
-  // Everything, then each scope with its hint (the host's scope button opens this).
+  // The whole (when the model names it), then each scope with its hint (the host's scope button opens this).
   function openScopes(anchor) {
     if (!stats) return null;
-    const scope = scopeOf(), list = lists().scopes;
+    const scope = scopeOf(), list = lists().scopes, all = text("all");
     return kit.popover(anchor, (panel, close) => {
       panel.classList.add("orbit-notify-stats-scopes");
-      const top = kit.popSection(panel);
-      kit.popRow(top, { label: text("everyone"), icon: "users", hint: Number.isFinite(stats.scores?.total) ? String(Math.round(stats.scores.total)) : "", checked: !scope, onClick: () => { close(); setScope(null); } }).dataset.value = "";
+      if (all) {
+        kit.popRow(kit.popSection(panel), { label: all, icon: model?.scopeIcon, hint: Number.isFinite(stats.scores?.total) ? String(Math.round(stats.scores.total)) : "", checked: !scope,
+          onClick: () => { close(); setScope(null); } }).dataset.value = "";
+      }
       if (!list.length) return;
       const section = kit.popSection(panel, text("scopes"));
       for (const item of list) {
@@ -19428,7 +19446,7 @@ module.exports = { createStatsBoard, boardState, RANGES, dateText };
 // its change against the period before and, two cells wide, its daily sparkline; score: the hero figure, its parts as thin
 // meters and, four cells wide, as one tall segmented bar; heatmap: a year of days with a line of facts above it; trend:
 // lines over the range; folders: where the writing went, split by kind of writing; keywords: the word cloud of the range or
-// of the focused day; hours: weekday × hour; sources: the kinds of writing per day; overview: the repository now; breakdown:
+// of the focused day; hours: weekday × hour; sources: the kinds of writing per day; overview: the whole now; breakdown:
 // the open formula with this period's numbers; daily: the table of days; network: the graph of links between nodes.
 // stats-view.js places the tiles and passes each draw a context (below); the model names the metrics, the sources, the
 // dimensions and the statuses, lists the tiles with their texts and sizes, and may bring kinds of its own. Every chart can
@@ -19472,17 +19490,17 @@ function made(draw, doc) {
 
 // ---- Scores -----------------------------------------------------------------------------------------------------------
 // The score of a scope: that series' Score, else the result's own Score (a suite with one series), else the period's
-// total with each part the mean of the counted series' parts (series marked `roster`; without any, every named series),
-// as the total itself is their mean.
-function countedSeries(stats) {
-  const list = Array.isArray(stats?.series) ? stats.series : [], marked = list.filter(item => item.roster);
+// total with each part the mean of the counted series' parts, as the total itself is their mean. The series that make
+// the whole are the model's series marked `counted`; with none marked, every named series.
+function countedSeries(series) {
+  const list = Array.isArray(series) ? series : [], marked = list.filter(item => item.counted);
   return marked.length ? marked : list.filter(item => item.id !== "");
 }
-function scoreOf(stats, scope) {
+function scoreOf(stats, scope, series = []) {
   const scores = stats?.scores || {};
   if (scope) return scores.series?.[scope] || null;
   if (scores.own) return scores.own;
-  const counted = countedSeries(stats).map(item => scores.series?.[item.id]).filter(Boolean);
+  const counted = countedSeries(series).map(item => scores.series?.[item.id]).filter(Boolean);
   const dimensions = (scores.table?.dimensions || []).map(dimension => {
     const parts = counted.map(score => (score.dimensions || []).find(item => item.id === dimension.id)).filter(Boolean);
     const mean = key => (parts.length ? sum(parts.map(part => part[key])) / parts.length : 0);
@@ -19558,7 +19576,7 @@ function figureTable(ctx) {
 // points against its weight; four cells wide, the parts also as one tall bar of 100 (what is not scored stays faint); the
 // model's one line on what the score measures at the foot.
 function score(ctx) {
-  const value = scoreOf(ctx.stats, ctx.scope);
+  const value = scoreOf(ctx.stats, ctx.scope, ctx.series());
   if (!value) { ctx.tile.setEmpty(t("No data")); return; }
   const before = previousScore(ctx.stats, ctx.scope), parts = partsOf(ctx, value), wide = ctx.wide >= 4;
   const box = kit.el(ctx.body, "div", `orbit-notify-stats-score${wide ? " mod-wide" : ""}`);
@@ -19584,18 +19602,21 @@ function score(ctx) {
   const note = ctx.text("scoreNote");
   if (note) kit.el(box, "p", "orbit-notify-stats-note", note);
 }
+// With a scope: its place among the counted series in the model's words (`rank`; without them, the range), or the model's
+// note that it is not counted; without one: the range for a suite with one series, else the model's line on the whole.
 function scoreCaption(ctx) {
+  const counted = countedSeries(ctx.series());
   if (ctx.scope) {
-    const counted = countedSeries(ctx.stats), score = num(ctx.stats.scores?.series?.[ctx.scope]?.score);
+    const score = num(ctx.stats.scores?.series?.[ctx.scope]?.score);
     if (!counted.some(item => item.id === ctx.scope)) return ctx.text("notCounted");
     const rank = 1 + counted.filter(item => num(ctx.stats.scores?.series?.[item.id]?.score) > score).length;
-    return t("Rank {rank} of {count}", { rank, count: counted.length });
+    return ctx.text("rank", { rank, count: counted.length }) || ctx.range();
   }
   if (ctx.stats.scores?.own) return ctx.range();
-  return ctx.text("overall", { count: countedSeries(ctx.stats).length });
+  return ctx.text("overall", { count: counted.length });
 }
 function scoreTable(ctx) {
-  const value = scoreOf(ctx.stats, ctx.scope);
+  const value = scoreOf(ctx.stats, ctx.scope, ctx.series());
   return { columns: [{ id: "label", label: t("Dimension") }, { id: "points", label: t("Points"), format: points => fmt(round1(points), { compact: false }) }, { id: "weight", label: t("Weight") }],
     rows: partsOf(ctx, value).map(part => ({ label: part.label, points: round1(part.points), weight: part.weight })) };
 }
@@ -19606,22 +19627,33 @@ function scoreTable(ctx) {
 // (stats.js levelsOf) and the chart receives the levels themselves (thresholds 1.5, 2.5, 3.5), so two scales share the
 // five steps. The cells are as large as the tile's height allows, up to 18 px, and the grid shows as many whole weeks as
 // its width holds (a year at most). Beside it on a wide tile, else above it, the facts: active days of the range, the
-// longest and the current run of active days, and the range's busiest day.
+// longest and the current run of active days, and the range's busiest day (the highest value). A day is active when its
+// heat entry says so (`active`: the whole's flag, or the scope's), whatever metric the cells show; a day whose entry has
+// no flag is active when its value is above 0.
+function activeOf(ctx, entry, value) {
+  const flags = entry?.active;
+  if (!flags || typeof flags !== "object") return value > 0;
+  return (ctx.scope ? flags.series?.[ctx.scope] : flags.total) === true;
+}
 function heatValues(ctx, metric) {
-  if (metric === "score") return (ctx.stats.heat || []).map(item => ({ day: item.day, value: num(ctx.scope ? item.series?.[ctx.scope] : item.total), basis: item.basis === "pages" ? "pages" : "score" }));
-  return (ctx.stats.days || []).map(item => ({ day: item.day, value: num(pick(item, ctx.scope)[metric]), basis: metric }));
+  const heat = ctx.stats.heat || [];
+  if (metric === "score") {
+    return heat.map(item => { const value = num(ctx.scope ? item.series?.[ctx.scope] : item.total); return { day: item.day, value, basis: item.basis === "pages" ? "pages" : "score", active: activeOf(ctx, item, value) }; });
+  }
+  const entries = new Map(heat.map(item => [item.day, item]));
+  return (ctx.stats.days || []).map(item => { const value = num(pick(item, ctx.scope)[metric]); return { day: item.day, value, basis: metric, active: activeOf(ctx, entries.get(item.day), value) }; });
 }
 // Runs of active days (ascending days; a day the result does not know breaks a run). The current run ends on the last
 // day, or the day before while the last (today) has nothing yet.
 function runs(days) {
   let longest = 0, run = 0, previous = "";
   for (const item of days) {
-    run = item.value > 0 ? (previous && addDays(previous, 1) === item.day ? run + 1 : 1) : 0;
+    run = item.active ? (previous && addDays(previous, 1) === item.day ? run + 1 : 1) : 0;
     longest = Math.max(longest, run); previous = item.day;
   }
   let current = 0, index = days.length - 1;
-  if (index >= 0 && !(days[index].value > 0)) index--;
-  for (; index >= 0 && days[index].value > 0; index--) { current++; if (index > 0 && addDays(days[index - 1].day, 1) !== days[index].day) break; }
+  if (index >= 0 && !days[index].active) index--;
+  for (; index >= 0 && days[index].active; index--) { current++; if (index > 0 && addDays(days[index - 1].day, 1) !== days[index].day) break; }
   return { longest, current };
 }
 function heatmap(ctx) {
@@ -19633,7 +19665,7 @@ function heatmap(ctx) {
   // A tile wider than a year of cells puts the facts in a column beside the grid, else above it.
   const side = ctx.width() >= 1180, holder = kit.el(ctx.body, "div", `orbit-notify-stats-heat${side ? " mod-side" : ""}`);
   facts(holder, [
-    { label: t("Active days"), value: `${within.filter(item => item.value > 0).length} / ${inRange.size}`, metric: "active" },
+    { label: t("Active days"), value: `${within.filter(item => item.active).length} / ${inRange.size}`, metric: "active" },
     { label: t("Longest run"), value: daysText(longest), metric: "longest" },
     { label: t("Current run"), value: daysText(current), metric: "current" },
     { label: t("Busiest day"), value: best ? ctx.date(best.day, "day") : "–", caption: best ? `${label} ${valueOf(ctx, metric, best.value)}` : "", metric: "best" },
@@ -19687,7 +19719,7 @@ function trendValues(ctx, metric, id) {
 }
 function meanLine(ctx, metric) {
   if (metric === "score") return ctx.stats.scores?.rolling?.total || null;
-  const counted = countedSeries(ctx.stats);
+  const counted = countedSeries(ctx.series());
   if (!counted.length) return null;
   return (ctx.stats.days || []).map(item => sum(counted.map(series => item.series?.[series.id]?.[metric])) / counted.length);
 }
@@ -19804,7 +19836,7 @@ function hoursTable(ctx) {
 
 // ---- Sources ------------------------------------------------------------------------------------------------------------
 // The model's kinds of writing as stacked columns per day, the legend with the period's totals; the caption gives the first
-// kind's share of all words. An action shows the model's rule of who wrote a change.
+// kind's share of all words. An action shows the model's rule of where a change came from.
 function sourceSeries(ctx) {
   const totals = ctx.metrics();
   return (ctx.model.sources || []).map(source => ({ id: source.id, label: source.label, color: source.color, values: ctx.values(source.words), value: fmt(num(totals[source.words])) }));
@@ -19835,9 +19867,9 @@ function ruleAction(ctx, anchor) {
 }
 
 // ---- Overview -----------------------------------------------------------------------------------------------------------
-// The repository now: the model's small figures, the tasks by status as one tall bar with the completion rate, the
-// model's notes and, when the model names it (its text `release`), the newest release; four cells wide, the tasks take
-// the right half.
+// The whole now: the model's small figures, the tasks by status as one tall bar with the completion rate, the model's
+// notes and an optional line the model names (its text `release`, with the result's `project.release`); four cells wide,
+// the tasks take the right half.
 function overview(ctx) {
   const project = ctx.stats.project || {}, tasks = project.tasks || {}, box = kit.el(ctx.body, "div", `orbit-notify-stats-overview${ctx.wide >= 4 ? " mod-wide" : ""}`);
   facts(box, (ctx.model.overview || []).map(item => {
@@ -19882,7 +19914,7 @@ function termsText(ctx, dimension) {
   return (dimension.terms || []).map(([metric, weight]) => { const name = ctx.model.metrics?.[metric]?.label || metric; return Number(weight) === 1 ? name : `${name} × ${weight}`; }).join(language() === "en" ? ", " : "、");
 }
 function breakdownRows(ctx) {
-  const value = scoreOf(ctx.stats, ctx.scope);
+  const value = scoreOf(ctx.stats, ctx.scope, ctx.series());
   return partsOf(ctx, value).map(part => ({ id: part.id, label: part.label, color: part.color, weight: part.weight, counts: termsText(ctx, part.dimension), reference: num(part.dimension.reference),
     cap: Number.isFinite(part.dimension.dailyCap) ? part.dimension.dailyCap : null, raw: num(part.found.raw), quantity: num(part.found.quantity), rate: num(part.found.rate), points: round1(part.points) }));
 }
