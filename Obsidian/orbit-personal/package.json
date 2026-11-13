@@ -1,15 +1,20 @@
 {
   "name": "@orbit-labs-ai/orbit-personal",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
-  "description": "Orbit Personal: the Orbit plugins for one person's Obsidian vault, built from the Orbit collaboration suite without its team parts",
+  "description": "Orbit Personal: tasks, to-dos and a split file explorer for one person's Obsidian vault",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/Orbit-Labs-AI/orbit-tools.git", "directory": "Obsidian/orbit-personal" },
-  "engines": { "node": ">=22.19" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "directory": "Obsidian/orbit-personal"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
   "scripts": {
     "build": "node build.mjs",
-    "vendor:check": "node vendor.mjs --check",
-    "check": "node vendor.mjs --check && for f in src/*.js; do node --check \"$f\" || exit 1; done && node --check install.mjs && node build.mjs --check",
+    "check": "for f in core/*.js core/locales/*.js plugins/*/src/*.js plugins/orbit-split-explorer/main.js; do node --check \"$f\" || exit 1; done && node --check install.mjs && node --check agent.mjs && node build.mjs --check",
     "test": "npm run check"
   }
 }

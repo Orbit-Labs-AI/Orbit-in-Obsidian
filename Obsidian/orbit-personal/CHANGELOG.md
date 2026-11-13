@@ -4,6 +4,55 @@ All notable changes to Orbit Personal are recorded here. Versions follow the rep
 
 ## Unreleased
 
+## 0.0.2 — 2026-11-13
+
+Orbit Personal becomes a product for one person in every part: nothing in it names a person, and everything it keeps in the vault is in one folder, `Orbit/`.
+
+### Highlights
+
+- **No people anywhere.** Tasks have no assignee, owner or creator; reviews have no reviewer list; notices have no sender; the activity view has no roster. The "Related to me" filter, `@` handling and every other trace of shared use are gone from the interface, from the files the plugins write and from the agent requests.
+- **One folder, `Orbit/`.** Your task list is `Orbit/任务.md`; what only the plugins read is in `Orbit/data/`. The folders `Collaboration/` and `<name> (@me)/` are no longer used.
+- **Its own sources.** Orbit Personal is no longer built from a snapshot of Orbit Collab by patches. It has its own `core/` and `plugins/`, and its rules are written down in `docs/design.md`.
+
+### Changed
+
+- The record service has the plugin ID `orbit-personal` (it was `orbit-identity`). All four plugins carry the version of Orbit Personal.
+- Storage: `Orbit/store.json` marks the store; `Orbit/data/` holds the scan scope, the task history (`history/<YYYY-MM>/<device>.jsonl`), Split View's history (`explorer/`) and per-device state files (`state/<name>--<device>.json`). A device writes only files that carry its own ID. Diagnostics stay on the device, in the record service's plugin folder.
+- Tasks: a task has a title, description, status, priority, due date, labels, project, cycle, parent, related tasks, prerequisites and linked documents, and nothing else. The task list is found by its property `orbit_kind: tasks`. Task history records what changed, not who changed it.
+- Board: two tabs, Tasks and Reviews. The row of person filters is replaced by one switch, **Checkboxes of notes**. No assignee, owner or permission fields, columns, groupings or filters; no linked decisions, discussions or shared views.
+- Reviews: a page waits for review when its properties hold `status: review`; `orbit_review` tells the step (`pending`, `changes-requested`, `revised`, `approved`) and `orbit_reviewed` the date of approval. A step changes only these properties. The properties `orbit_reviewers` and `origin` are no longer needed.
+- Notify: the panel has the tabs To-do and Notices. The activity view reads the change log directly and shows the sources Me and Outside without a roster. The saved state holds no account.
+- Split View: no maintainers, access rules or member folders; its review list has Approve and Request changes buttons.
+- Agent requests: `review.get`, `review.approve`, `review.changes`, `scope.get` and `scope.set` are new; `task.link` and `task.unlink` take a task and a document path. Requests about people, decisions, comments and shared settings are gone.
+- A checkbox of a note whose line is longer than 300 characters is renamed only in its note: a rename from Board no longer cuts the end of the line. A rename that leaves the title as it is leaves the line untouched.
+- The scan scope can be set from Board and by agents while a start is stopped by the scan limits or by a scope file that cannot be used; the start then goes on.
+- Task history is kept for 24 months; each device removes its own older files.
+- Notify keeps which banners were sent and the notices from agents in a file of the device (`delivery/<device>.json` in its plugin folder). Its `data.json` holds only settings, so a sync tool that carries it between devices no longer replaces one device's notices with another's.
+- Archiving a to-do archives that to-do only: a task that gets a new due date, or a page that waits again, raises a new one.
+- The scan skips `Orbit/`, hidden folders and the files excluded in Obsidian. Folders named `archive` or `private` and the fixed list of top-level folders are no longer skipped by name.
+- `install.mjs`: `--tasks` is gone (the task list is `Orbit/任务.md`); `--exclude` writes the scan scope; a vault with a folder `Orbit` that Orbit did not create is refused.
+- `build.mjs` refuses an interface text that holds a banned word (team, member, assignee, owner, author, mention, permission, decision, vote, comment and their Chinese forms).
+
+### Coming from 0.0.1
+
+- The installer replaces the plugin folder `orbit-identity` with `orbit-personal` and carries the language, reminder and text width settings and the excluded folders over.
+- At their first start the plugins move the tasks into `Orbit/任务.md` and the quarter pages, without the fields that named a person, Split View's history into `Orbit/data/explorer/` and exported canvases into `Orbit/画布/` (rewritten so that they name nobody and show the tasks where they are now). The old task documents are found by their own properties, also when they were moved or when the old store is damaged.
+- With Obsidian Sync, a device waits up to a minute for Sync before it creates the store or moves old records, and always at its first start, so it receives another device's result instead of repeating the work.
+- A folder of the old version that still holds your own files and lies inside `Orbit/` moves to the top of the vault, where its notes are read again. `Collaboration/` and the Orbit files of the old task folder go to the vault's `.trash` folder, each folder in one piece when it holds only Orbit's files; a file that you added there stays.
+- Read marks and snoozes of 0.0.1 are not carried over. To-dos that are open at the first start count as known, so the update raises no banner.
+- A My activity tab that 0.0.1 left open becomes the new My activity tab.
+
+### Removed
+
+- The fixed account `me` in files and in the interface, mention parsing, people pickers and avatars.
+- Decisions, comments, discussions, posts, team settings, device readiness, folder owners, member folders, release notices and every Git reader.
+- `upstream/`, `upstream.json`, `patches.mjs`, `edition.mjs` and `vendor.mjs`.
+
+### Notes
+
+- Checked in an isolated Obsidian 1.15.0 on macOS with a synthetic vault that ran the released 0.0.1 first: two full runs (0.0.1, the installer's update, a first start and a restart of this version) and one short launch for the settings pages. Windows, Linux, mobile and several devices with a real sync service are not checked.
+- An independent review found ten defects before the release; all are fixed in this version.
+
 ## 0.0.1 — 2026-11-13
 
 The first release: the Orbit suite for one person's Obsidian vault, built from Orbit Collab 0.1.0-dev.6.

@@ -27,7 +27,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [Orbit Notify](Obsidian/orbit-notify/) | Native macOS/Windows banners from read-only Git activity (mentions including `@all`, comments, edits, decision results), Orbit reminders and agent review requests; a two-section inbox, folding, snooze and local deduplication | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-notify/README.md) · [简体中文](Obsidian/orbit-notify/README.zh-CN.md) |
 | [Orbit Sync](Obsidian/orbit-sync/) | Desktop Git sync for a shared vault: commit, fetch, merge simultaneous edits without conflict markers and push in one cycle, with conflict records and the team's shared plugin settings | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-sync/README.md) · [简体中文](Obsidian/orbit-sync/README.zh-CN.md) |
 | [Orbit Projects](Obsidian/orbit-projects/) | Project folders of a team vault bound to GitHub repositories: issues and pull requests in Obsidian, reviews with your own GitHub account, and final pages published as pull requests; nothing from GitHub is written into the vault. Part of the Orbit collaboration suite from the 0.1.0 development builds on | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-projects/README.md) · [简体中文](Obsidian/orbit-projects/README.zh-CN.md) |
-| [Orbit Personal](Obsidian/orbit-personal/) | The Orbit suite for one person's vault: tasks, to-dos with due-date banners, a feed of what changed in the vault, and the file explorer split into Human and Agent. Built from the Orbit collaboration suite without identity, Git or team parts | Obsidian desktop 1.14+ | [English](Obsidian/orbit-personal/README.md) · [简体中文](Obsidian/orbit-personal/README.zh-CN.md) |
+| [Orbit Personal](Obsidian/orbit-personal/) | Four plugins for one person's vault: tasks, reviews of pages that agents wrote, to-dos with due-date banners, a view of what changed in the vault, and the file explorer split into Human and Agent. No accounts, no names, no Git | Obsidian desktop 1.14+ | [English](Obsidian/orbit-personal/README.md) · [简体中文](Obsidian/orbit-personal/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Activity TTFT/TPS and a performance-first single-line footer; opt-in child/other-agent observations, native usage and separate Translator receipt subtotals | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Native macOS banners by default, optional sound/bell, a Pi adapter and the shared native module used by Orbit Notify; OS permissions govern visibility | macOS 12+, Python 3.10+; Pi 1.4.0 verified; desktop JS adapter | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
@@ -121,9 +121,9 @@ Use each plugin's installer only for an authorized vault. The GitHub Release car
 
 ### Orbit Personal
 
-The Orbit suite for one person's vault, built from the collaboration suite's sources without the parts that only a team needs: Orbit Board (tasks and reviews), Orbit Notify (to-dos, due-date banners and **My activity**, a feed of what changed in the vault), Orbit Split View and the record service behind them. There is no account to set up, the vault does not have to be a Git repository, no plugin can start a process, and syncing stays with what you already use. A vault runs either Orbit Personal or Orbit Collab, never both.
+Four plugins for one person's vault: Orbit Board (tasks and reviews), Orbit Notify (to-dos, due-date banners, notices from agents and **My activity**, a view of what changed in the vault), Orbit Split View and the record service behind them. Every task, review and notification belongs to the one person who uses the vault, so nothing in it names a person: no accounts, no `@`, no shared features. The vault does not have to be a Git repository, no plugin can start a process, and syncing stays with what you already use. Everything the plugins keep in the vault is in one folder, `Orbit/`. A vault runs either Orbit Personal or Orbit Collab, never both.
 
-[**0.0.1**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.1) is the first release, built from Orbit Collab 0.1.0-dev.6.
+[**0.0.2**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.2) is the current release. From this version on Orbit Personal has its own source tree; it was derived from Orbit Collab 0.1.0-dev.6 and no longer follows it.
 
 ```sh
 cd "Orbit Tools/Obsidian/orbit-personal"
@@ -131,7 +131,7 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-The [Orbit Personal guide](Obsidian/orbit-personal/README.md) covers what each plugin does, what the suite writes in a vault, its settings and its limits; the [changelog](Obsidian/orbit-personal/CHANGELOG.md) lists what differs from Orbit Collab.
+The [Orbit Personal guide](Obsidian/orbit-personal/README.md) covers what each plugin does, what the plugins write in a vault, their settings and their limits; the [design](Obsidian/orbit-personal/docs/design.md) holds the rules of the product and its storage.
 
 ### WeChat Gateway
 
@@ -195,7 +195,7 @@ Orbit Tools/
 │   ├── orbit-sync/              # Desktop Git sync, merging and shared plugin settings
 │   ├── orbit-projects/          # Orbit Projects: project folders bound to GitHub repositories
 │   ├── orbit-collab-core/       # Shared protocol, builder and offline checks (not a plugin)
-│   ├── orbit-personal/          # Orbit Personal: the suite for one person, built from the collaboration suite's sources
+│   ├── orbit-personal/          # Orbit Personal: four plugins for one person's vault, with their own sources
 │   ├── diagrams/                # Diagrams (an Orbit Collab plugin): Obsidian plugin, installer and documentation
 │   ├── split-explorer/          # Orbit Split View: Obsidian plugin, installer, documentation and tests
 │   └── tweet-card/              # Orbit Cards, formerly Tweet Card (an Orbit Collab plugin): sources, installer, documentation and tests
