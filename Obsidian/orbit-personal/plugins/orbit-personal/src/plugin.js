@@ -4,15 +4,14 @@
 // writes the diagnostics of every Orbit plugin on this device, holds the settings and the text width slider, and answers
 // Orbit Board, Orbit Notify, Orbit Split View and agents through `api`.
 const { Plugin, Notice, setIcon } = require("obsidian");
-const { SELF } = require("../../../core/self");
 const { newId } = require("../../../core/core");
-const { WorkspaceService } = require("../../../core/workspace");
-const { ReminderService } = require("../../../core/reminders");
-const { ReviewService } = require("../../../core/review");
+const { WorkspaceService } = require("./workspace");
+const { ReminderService } = require("./reminders");
+const { ReviewService } = require("./review");
 const { t, configureI18n } = require("../../../core/i18n");
 const { forgetPhysicalPaths } = require("../../../core/markdown");
-const properties = require("../../../core/properties");
-const textWidth = require("../../../core/text-width");
+const properties = require("./properties");
+const textWidth = require("./text-width");
 const { createLogger, sinkOf, fileWriter, diagnosticsFile } = require("../../../core/diagnostics");
 const { settled, ensureStore, ensureFolder } = require("./store-start");
 const { migrate } = require("./migrate");
@@ -182,8 +181,6 @@ class OrbitPersonalPlugin extends Plugin {
       // The order in which Orbit writes a note's properties.
       properties: Object.freeze({ version: 1, order: properties.ORDER }),
       ready: () => this.ready(),
-      // Kept for callers that still ask for an identity: a fixed value once the service is ready, null before.
-      getActor: () => this.ready() ? SELF : null,
       // Any argument is ignored.
       refresh: () => this.refresh(),
       errors: () => this.errors(),
@@ -437,8 +434,6 @@ class OrbitPersonalPlugin extends Plugin {
     this.saveLocalValue(DEVICE_KEY, id);
     return this.localValue(DEVICE_KEY) === id ? (this.device = id) : null;
   }
-  // Kept for services that still ask for an identity: a fixed value while the plugin runs. It is never written or shown.
-  getActor() { return this.disposed ? null : SELF; }
 
   // This plugin's folder in the vault's configuration folder: device-local, never part of the notes.
   pluginFolder() { return this.manifest?.dir || `${this.app.vault.configDir}/plugins/${this.manifest?.id || "orbit-personal"}`; }

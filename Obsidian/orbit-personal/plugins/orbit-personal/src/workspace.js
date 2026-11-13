@@ -13,15 +13,15 @@
 // (history-store.js) and the whiteboard layout (board-layout.js). Store paths come from store-layout.js.
 const { parseYaml, TFile } = require("obsidian");
 const { randomUUID } = require("node:crypto");
-const { place, stateFile, stateFileOf } = require("./store-layout");
-const { DEFAULT_SCOPE, digest, safePath, archivedPath, hiddenPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = require("./markdown");
+const { place, stateFile, stateFileOf } = require("../../../core/store-layout");
+const { DEFAULT_SCOPE, digest, safePath, archivedPath, hiddenPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = require("../../../core/markdown");
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { STATUSES, PRIORITIES, taskDocumentKind, taskData, parsePersonalTasks, appendTask, updatePersonalTask, staleParentLabel, emptyRegion, taskListText, quarterPageText, taskBlock,
-  quarterOf, quarterPagePath, periodOfPath, removeBlocks, insertBlocks } = require("./personal-tasks");
-const { t } = require("./i18n");
+  quarterOf, quarterPagePath, periodOfPath, removeBlocks, insertBlocks } = require("../../../core/personal-tasks");
+const { t } = require("../../../core/i18n");
 const { HistoryStore, observedItem, changedPair, changeKey, stable } = require("./history-store");
 const { parse: parseLayout, serialize: serializeLayout, fold: foldLayout, merge: mergeLayout, node: layoutNode, MAX_NODES, STATE_NAME, STATE_EXTENSION } = require("./board-layout");
-const { refusal, REASONS } = require("./task-graph");
+const { refusal, REASONS } = require("../../../core/task-graph");
 const clone = value => JSON.parse(JSON.stringify(value));
 const newId = () => randomUUID();
 const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

@@ -22,9 +22,9 @@ const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
 
 const validNamespace = namespace => typeof namespace === "string" && namespace.length <= 32 && NAMESPACE.test(namespace);
 // The folder of every state file. A caller's first argument is ignored.
-const accountFolder = () => place("state");
+const stateFolder = () => place("state");
 // A device's file of a namespace. The first parameter is ignored.
-const accountPath = (ignored, namespace, device) => stateFile(namespace, device);
+const statePath = (ignored, namespace, device) => stateFile(namespace, device);
 // The file name below the state folder.
 const fileName = (namespace, device) => `${namespace}--${device}.json`;
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -64,7 +64,7 @@ function changedKeys(before, after) {
   return keys;
 }
 
-class AccountState {
+class RoamingState {
   // app: Obsidian's App. namespace: the plugin's namespace, the name part of its state files. device: this device's ID
   // (the record service's `api.deviceId()`, a UUID). Other options are ignored. onChange(keys) runs after other
   // devices' files changed merged values; this device's own writes never call it. retentionDays: entries older than
@@ -354,7 +354,7 @@ function deviceIdOf(app) {
   } catch { return null; }
 }
 
-// Every live state of this bundle, so they can all read their files again (reloadAccountStates).
+// Every live state of this bundle, so they can all read their files again (reloadRoamingStates).
 const LIVE = new Set();
-function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
-module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
+function reloadRoamingStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
+module.exports = { RoamingState, reloadRoamingStates, stateFolder, statePath, validateFile, deviceIdOf };

@@ -1,8 +1,7 @@
 "use strict";
 
-// Rows of the Mentions, Reviews, Decisions and Posts tabs (round Feature 12): the kit's rows on one grid, a row that
-// opens on click and Enter, its kind mark, its time and its inline thread. The Tasks tab builds its rows in
-// tasks-panel.js, where cells are edited in place.
+// Rows of the Reviews tab: the kit's rows on one grid, a row that opens on click and Enter, its kind mark and its time.
+// The Tasks tab builds its rows in tasks-panel.js, where cells are edited in place.
 const { setIcon } = require("obsidian");
 const kit = require("../../../core/ui-kit");
 
@@ -14,12 +13,9 @@ function rowList(parent, { cols, compact = false, className = "" } = {}) {
   list.classList.toggle("mod-compact", compact);
   return list;
 }
-// One row that opens on click and Enter (kit.row); ↑ and ↓ move to the previous and next row of the Board. A click in
-// the row's inline thread (comment text, its links and controls) belongs to the thread and never opens the row.
-const THREAD = ".orbit-board-discussion-slot";
+// One row that opens on click and Enter (kit.row); ↑ and ↓ move to the previous and next row of the Board.
 function itemRow(list, { onOpen, focusKey = "", className = "" } = {}) {
-  const open = onOpen ? event => { if (!event?.target?.closest?.(THREAD)) onOpen(event); } : undefined;
-  const row = kit.row(list, { onOpen: open });
+  const row = kit.row(list, { onOpen });
   row.classList.add("orbit-board-row");
   if (className) for (const name of className.split(" ")) row.classList.add(name);
   if (focusKey) row.dataset.focusKey = focusKey;
@@ -46,9 +42,5 @@ function timeCell(row, at, className = "") {
   if (Number.isFinite(ms) && ms > 0) cell.title = new Date(ms).toLocaleString();
   return cell;
 }
-// A row's inline thread spans the row's grid below its cells, so it goes last.
-function threadLast(row) {
-  for (const slot of [...row.children].filter(node => node.classList.contains("orbit-board-discussion-slot"))) row.appendChild(slot);
-}
 
-module.exports = { rowList, itemRow, kindIcon, timeCell, threadLast };
+module.exports = { rowList, itemRow, kindIcon, timeCell };

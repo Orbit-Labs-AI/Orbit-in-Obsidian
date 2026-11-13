@@ -3,7 +3,7 @@
 // applies at once and is saved in this plugin's data.json; the width of this device stays in its local storage.
 const { PluginSettingTab, Setting } = require("obsidian");
 const { t } = require("../../../core/i18n");
-const textWidth = require("../../../core/text-width");
+const textWidth = require("./text-width");
 
 class PersonalSettingsTab extends PluginSettingTab {
   constructor(app, plugin) {

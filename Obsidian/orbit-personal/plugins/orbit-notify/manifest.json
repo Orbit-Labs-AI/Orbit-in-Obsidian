@@ -3,7 +3,7 @@
   "name": "Orbit Notify",
   "version": "0.0.2",
   "minAppVersion": "1.5.0",
-  "description": "To-dos with due-date banners and a feed of what changed in the vault. Part of Orbit Personal.",
+  "description": "To-dos with due-date banners, notices from your agents and a feed of what changed in the vault. Part of Orbit Personal.",
   "author": "Orbit Labs",
   "authorUrl": "https://github.com/Orbit-Labs-AI",
   "isDesktopOnly": true

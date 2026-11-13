@@ -19,7 +19,7 @@
 
 /* The record service's dialog uses the kit skeleton (.orbit-ui-modal). The hidden attribute wins over kit display rules
    (buttons, rows) inside it and inside the pickers. */
-.orbit-personal-dialog [hidden], .orbit-member-picker [hidden] { display: none !important; }
+.orbit-personal-dialog [hidden]{ display: none !important; }
 .orbit-personal-banner-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .orbit-personal-banner-fix { color: var(--text-muted); font-size: 12.5px; }
 /* Reminders (reminders.js) keep this inline error style. */
@@ -29,73 +29,9 @@
 /* Settings tab. */
 .orbit-personal-settings-note { margin: 4px 0 12px; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.5; }
 
-/* Pickers (people.js): search on top, a list with its own scroll, and an Apply footer when several can be chosen. */
-.modal.orbit-ui-modal.orbit-member-picker { --orbit-ui-modal-width: 440px; }
-/* Anchored near the top like Obsidian's quick switcher, so filtering never makes the dialog jump. */
-.modal-container:has(> .modal.orbit-member-picker) { align-items: flex-start; }
-.modal.orbit-ui-modal.orbit-member-picker { margin-top: min(14vh, 120px); }
-.orbit-member-picker > .modal-content { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-/* Like a command menu: the search field and the row highlights share the column edge; the typed text and each row's
-   content share the 12px inset. The list's 2px padding keeps focus rings clear of its scroll edge. */
-.orbit-member-picker input.orbit-member-search { width: 100%; height: 34px; margin: 0; padding: 0 calc(var(--orbit-ui-inset) - 1px); border-radius: var(--orbit-ui-radius-s); font-size: 14px; }
-.orbit-member-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; max-height: min(52vh, 440px); margin: 0 -2px; padding: 2px; overflow-y: auto; }
-.orbit-member-row {
-  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 6px var(--orbit-ui-inset);
-  border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); cursor: pointer;
-}
-body button.orbit-member-row { height: auto; margin: 0; border: 0; background: transparent; box-shadow: none; font: inherit; text-align: start; }
-.orbit-member-row:hover, body button.orbit-member-row:hover, .orbit-member-row:has(.orbit-member-control:focus-visible) { background: var(--orbit-ui-hover); }
-body button.orbit-member-row:focus-visible, .orbit-member-row:has(.orbit-member-control:focus-visible) { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-member-row:has(input:checked) { background: hsla(var(--interactive-accent-hsl), .07); }
-/* While typing, the row that Enter picks is highlighted. */
-.orbit-member-picker:has(.orbit-member-search:focus) .orbit-member-row[data-active="true"] { background: var(--orbit-ui-hover); }
-.orbit-member-row input[type="checkbox"] { flex: 0 0 auto; margin: 0; }
-.orbit-member-row-text { display: flex; flex: 1 1 auto; align-items: baseline; gap: 8px; min-width: 0; }
-.orbit-member-row-name { overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-member-row-login { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-person.orbit-member-none { border: 1px dashed var(--text-faint); background: transparent; color: var(--text-faint); }
-.orbit-member-none svg { width: 14px; height: 14px; }
-.orbit-member-empty { padding: 16px var(--orbit-ui-inset); color: var(--text-muted); font-size: 13px; text-align: center; }
-.orbit-member-error:empty { display: none; }
-.orbit-member-picker .orbit-ui-modal-footer { margin-top: 4px; }
-.orbit-member-count { color: var(--text-muted); font-size: 12px; }
-
 @media (prefers-reduced-motion: reduce) {
   .orbit-personal-status { transition: none; }
 }
-
-/* Avatars and pills (people.js), shared by the Orbit plugins. */
-.orbit-person {
-  --orbit-person-hue: 215;
-  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
-  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;
-  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);
-  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);
-  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;
-  vertical-align: middle; user-select: none; text-decoration: none;
-}
-.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }
-button.orbit-person { cursor: pointer; }
-button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }
-.orbit-person:focus-visible, .orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }
-.orbit-mention .orbit-person-mention {
-  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;
-  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);
-  border-radius: 999px; vertical-align: baseline; line-height: inherit;
-  background: hsl(var(--orbit-person-hue) 60% 92%);
-  color: hsl(var(--orbit-person-hue) 65% 26%);
-  font: inherit; font-weight: 500; letter-spacing: normal;
-  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;
-}
-.theme-dark .orbit-mention .orbit-person-mention {
-  background: hsl(var(--orbit-person-hue) 30% 26%);
-  color: hsl(var(--orbit-person-hue) 70% 84%);
-}
-.orbit-mention .orbit-person-mention { user-select: text; }
-.orbit-mention .orbit-person-mention:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }
-.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }
-.orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }
-.orbit-member-option small { color: var(--text-muted); }
 
 /* Text width: a compact slider and its value. The value takes this device back to the default width; a note with its own
    width (editor-width) shows that value in the accent tone. */
@@ -118,17 +54,6 @@ button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(
 .orbit-text-width-value:hover, .orbit-text-width-value:focus-visible { color: var(--text-normal); background: var(--background-modifier-active-hover, var(--background-modifier-hover)); }
 .orbit-text-width-value:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .orbit-text-width-value[data-source="note"] { color: var(--text-accent); background: hsla(var(--interactive-accent-hsl), .15); }
-
-/* The accent pill in Reading view and the picker's avatar for "all" (people.js). The body prefix outranks the per-color
-   rules in either rule order; theme variables keep it legible in light and dark themes. */
-body .orbit-mention .orbit-person-mention.orbit-mention-all,
-body .orbit-person.orbit-mention-all-avatar {
-  border-color: hsla(var(--interactive-accent-hsl), .45);
-  background: hsla(var(--interactive-accent-hsl), .15);
-  color: var(--text-accent);
-}
-body .orbit-mention .orbit-person-mention.orbit-mention-all:hover { border-color: var(--interactive-accent); }
-.orbit-mention-all-avatar svg { width: 14px; height: 14px; }
 
 /* ==========================================================================
    Orbit UI kit, shared by Board and Notify. The record service runs whenever
@@ -159,9 +84,6 @@ body {
   /* Property lists: one label column; a value line is one 28px quiet control and its label centers on that line. */
   --orbit-ui-label-width: 84px;
   --orbit-ui-line: 28px;
-  /* Threads: the avatar column, and the indent step (avatar plus 8px) for bodies and each reply level. */
-  --orbit-ui-avatar: 24px;
-  --orbit-ui-indent: 32px;
   /* Lists in rendered Markdown: markers hang on the text edge; item text indents by this much. */
   --orbit-ui-list-indent: 1.25em;
   /* Controls: one height per size, one radius, one motion. Motion answers an action: hover and press in
@@ -415,24 +337,13 @@ body .orbit-ui-segmented > button:is([aria-current="true"], [aria-pressed="true"
 .orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }
 .orbit-ui-toolbar.mod-sub { height: 28px; }
 .orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }
-/* Metadata lines: items 8px apart with "·" between them; chips, avatars and plain items (.orbit-ui-meta-plain) take no
-   separator before them, and a hidden item is passed over. The separator belongs to the item before it:
+/* Metadata lines: items 8px apart with "·" between them; chips take no separator before them, and a hidden item is
+   passed over. The separator belongs to the item before it:
    that item ends with it, joined to its last word, so a line that wraps never starts with "·" (in rows, cards and
-   dialogs alike). After a box (a chip, an avatar, a kit button) the separator sits outside the box, in its end margin;
+   dialogs alike). After a box (a chip, a kit button) the separator sits outside the box, in its end margin;
    a truncated path keeps its separator at the end of its box. The spacing is the old one (separator before the next
    item) within a pixel. */
 .orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }
-.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {
-  content: "\2060·"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;
-}
-.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {
-  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);
-}
-.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {
-  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;
-}
-.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }
-.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }
 
 /* Sections: one disclosure level for groups. Use <details class="orbit-ui-section"> with
    <summary class="orbit-ui-section-header">, or a plain <section> without a chevron. */
@@ -468,7 +379,6 @@ details.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: t
   transform: rotate(-45deg); transition: transform 120ms ease;
 }
 .orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }
-.orbit-ui-stack { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
 /* Cards: the unit of content. A card has a header (title + meta), a body (content) and quiet actions. */
 .orbit-ui-card {
@@ -483,13 +393,6 @@ details.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: t
   content: ""; position: absolute; inset-block: 10px; inset-inline-start: -1px; width: 3px; border-radius: 0 3px 3px 0; background: var(--interactive-accent);
 }
 .orbit-ui-card.is-muted { background: var(--orbit-ui-surface-alt); }
-.orbit-ui-card-header { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-.orbit-ui-card-heading { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; }
-.orbit-ui-card-title { margin: 0; color: var(--text-normal); font: 600 14px / 1.4 var(--font-interface); overflow-wrap: anywhere; }
-.orbit-ui-card-body { margin-top: 8px; min-width: 0; }
-.orbit-ui-card-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; opacity: .55; transition: opacity 120ms ease; }
-.orbit-ui-card:hover .orbit-ui-card-actions, .orbit-ui-card:focus-within .orbit-ui-card-actions, .orbit-ui-card-actions:focus-within { opacity: 1; }
-@media (hover: none) { .orbit-ui-card-actions { opacity: 1; } }
 
 /* Rendered Markdown inside cards, rows and dialogs: compact but complete (headings, lists, tables, code, callouts, math). */
 .orbit-ui-markdown { min-width: 0; color: var(--text-normal); font-size: var(--orbit-ui-body-size); line-height: 1.6; overflow-wrap: anywhere; }
@@ -587,11 +490,10 @@ body button.orbit-ui-more:focus-visible { outline: none; box-shadow: var(--orbit
 
 /* Property lists (label column + value column) and form fields. */
 /* One label column for every dialog. A value line is one 28px control; each label centers on its value's first line, so
-   a value that wraps (several people, long text) keeps its label at the top. Wrapping text values use .orbit-ui-prop-text. */
+   a value that wraps (several labels, long text) keeps its label at the top. */
 .orbit-ui-props { display: grid; grid-template-columns: var(--orbit-ui-label-width) minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0; }
 .orbit-ui-props > dt { margin: 0; padding-block: calc((var(--orbit-ui-line) - 20px) / 2); color: var(--text-muted); font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; }
 .orbit-ui-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: var(--orbit-ui-line); margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
-.orbit-ui-prop-text { padding-block: calc((var(--orbit-ui-line) - 20px) / 2); line-height: 20px; overflow-wrap: anywhere; }
 .orbit-ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }
 .orbit-ui-field-label { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }
 .orbit-ui-field-help { color: var(--text-faint); font-size: 12px; line-height: 1.4; }
@@ -711,7 +613,7 @@ body button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }
 /* Rows on one grid: the list sets --orbit-ui-cols once, so every row and the table head share the columns and a
    property sits at the same x in every row. A row is 34px (28px in .mod-compact); hover and focus tint it,
    .is-selected tints it with the accent. Cells truncate: .mod-title is the title (13px), .mod-meta and .mod-num are
-   12px muted (numbers right-aligned and tabular), .mod-icon holds a mark or avatars, .mod-chips a few chips (cut at
+   12px muted (numbers right-aligned and tabular), .mod-icon holds a mark, .mod-chips a few chips (cut at
    the column's edge), .mod-actions shows on hover or focus, and .mod-detail is an optional 12px second line (its
    columns: --orbit-ui-detail-col, all by default). */
 .orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }
@@ -802,15 +704,6 @@ body button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-
 :is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }
 :is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }
 
-/* People: up to three 20px avatars overlapping by 6px, then +n; the first lies on top, so its initials stay whole. */
-.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }
-.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }
-.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }
-.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }
-.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }
-.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }
-.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }
-
 /* Spinner: 14px, in the current text tone. */
 .orbit-ui-spinner {
   display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;
@@ -819,11 +712,11 @@ body button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-
 }
 @keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
-/* A trailing icon, the open look of a disclosure, a link inside a sentence, a value chip and an avatar filter. */
+/* A trailing icon, the open look of a disclosure, a link inside a sentence and a value chip. */
 /* A trailing icon (a menu trigger's chevron) follows the label: 12px, muted unless the button is filled or pressed. */
 body button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }
 body button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed="true"]) > svg.orbit-ui-btn-trail { color: inherit; }
-/* A labelled button that discloses something (a section, a thread, a menu) keeps a pressed surface while it is open
+/* A labelled button that discloses something (a section, a menu) keeps a pressed surface while it is open
    (aria-expanded="true"), and its trailing chevron turns over. */
 body button.orbit-ui-btn[aria-expanded="true"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed="true"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }
 body button.orbit-ui-btn.mod-quiet[aria-expanded="true"]:not([aria-pressed="true"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }
@@ -840,22 +733,7 @@ body button.orbit-ui-btn[aria-expanded="true"] > svg.orbit-ui-btn-chevron { tran
 .orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }
 .orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }
 .orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }
-/* Avatar filter (avatarFilter): 24px avatars 3px apart; a chosen one wears an accent ring, and while any is chosen the
-   others dim. +n and Clear are quiet small buttons. */
-.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }
-body .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-fast) ease, box-shadow var(--orbit-ui-fast) ease; }
-body .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }
-.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed="true"]) { opacity: .4; }
-.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed="true"]):hover { opacity: .75; }
-body .orbit-ui-avatar-filter > .orbit-person[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }
-body .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }
-.orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }
-
 /* The kit's display rules must not defeat the hidden attribute (last, so it outranks every rule above of equal weight). */
-body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, button.orbit-ui-more, .orbit-ui-chip, .orbit-ui-count, .orbit-ui-banner, .orbit-ui-segmented,
-  .orbit-ui-segmented > button, .orbit-ui-btn-group, .orbit-ui-search, .orbit-ui-filter-chip, .orbit-ui-toolbar, .orbit-ui-row, .orbit-ui-group, .orbit-ui-thead,
-  button.orbit-ui-switch, .orbit-ui-avatars, .orbit-ui-empty, .orbit-ui-pop-row, .orbit-ui-pop-section, .orbit-ui-spinner, .orbit-ui-kbd)[hidden] { display: none; }
-body :is(.orbit-ui-avatar-filter, .orbit-ui-link)[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,
@@ -863,13 +741,13 @@ body :is(.orbit-ui-avatar-filter, .orbit-ui-link)[hidden] { display: none; }
   .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,
   body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-group:not(.is-open) > .orbit-ui-group-body,
   body button.orbit-ui-th,
-  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }
+  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after{ transition: none; }
   body button.orbit-ui-btn:active:not(:disabled, [aria-disabled="true"]) { transform: none; }
   .orbit-ui-popover { animation: none; }
   .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }
 }
 @media (prefers-reduced-motion: reduce) {
-  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }
+  body button.orbit-ui-btn > svg.orbit-ui-btn-trail{ transition: none; }
 }
 
 /* ==========================================================================
@@ -923,7 +801,6 @@ body .orbit-ui-date-picker input.orbit-ui-date-picker-input:focus { box-shadow: 
 .orbit-ui-date-picker-body { display: flex; min-height: 0; }
 /* The quick choices are the kit's popover rows (popRow). */
 .orbit-ui-date-picker-quick { display: flex; flex: 0 0 200px; flex-direction: column; gap: 1px; padding: 8px; border-inline-end: 1px solid var(--orbit-ui-border); }
-.orbit-ui-date-picker-divider { height: 1px; margin: 4px 2px; background: var(--orbit-ui-border); }
 .orbit-ui-date-picker-calendar { flex: 1 1 auto; min-width: 0; padding: 8px; }
 .orbit-ui-date-picker-month { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 28px; margin-bottom: 4px; }
 .orbit-ui-date-picker-month-title { color: var(--text-normal); font: 600 13px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }
@@ -957,140 +834,21 @@ body button.orbit-ui-date-picker-day:disabled { opacity: .3; cursor: default; }
 }
 
 /* ==========================================================================
-   Reviews (shared): review state chips, avatar groups and step buttons, and
-   the review history (core/trajectory.js) that Board and Notify open. Theme
-   variables and avatar hues only.
+   Reviews (shared): review state chips and step buttons (core/trajectory.js)
+   that Board and Notify draw. Theme variables only.
    ========================================================================== */
-/* Shared review controls (trajectory.js): state chips, avatar groups and step buttons. */
 body {
   --orbit-review-approved-fill: color-mix(in srgb, rgb(var(--color-green-rgb)) 74%, #000);
   --orbit-review-approved-text: color-mix(in srgb, rgb(var(--color-green-rgb)) 72%, var(--text-normal));
 }
 .orbit-review-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .orbit-review-steps[hidden] { display: none; }
-.orbit-review-glyph { display: inline-flex; flex: 0 0 auto; }
 body button.orbit-ui-btn.mod-primary.orbit-review-approve { border-color: var(--orbit-review-approved-fill); background: var(--orbit-review-approved-fill); color: #fff; }
 body button.orbit-ui-btn.mod-primary.orbit-review-approve:hover { border-color: var(--orbit-review-approved-fill); background: var(--orbit-review-approved-fill); filter: brightness(1.08); }
 body button.orbit-ui-btn.mod-quiet.orbit-review-approve { color: var(--orbit-review-approved-text); }
-.orbit-review-people { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
-.orbit-review-people-label { color: var(--text-muted); white-space: nowrap; }
-.orbit-review-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
-.orbit-review-people .orbit-person + .orbit-person { margin-inline-start: -5px; box-shadow: 0 0 0 2px var(--orbit-ui-surface); }
-
-/* Review history (core/trajectory.js): a graph of the history, newest on top, one lane each; rows are 44px and sit to
-   the right of the graph. Colors come from theme variables and avatar hues only. */
-.orbit-trajectory { --orbit-trajectory-surface: var(--background-primary); position: relative; min-width: 0; font-family: var(--font-interface); }
-.modal .orbit-trajectory { --orbit-trajectory-surface: var(--modal-background, var(--background-primary)); }
-/* Non-fatal problems: one muted line above the graph. */
-.orbit-trajectory-notes { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); margin-bottom: 12px; color: var(--text-muted); }
-.orbit-trajectory-empty { padding: 24px 12px; }
-.orbit-trajectory-body { position: relative; min-width: 0; }
-.orbit-trajectory-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: visible; pointer-events: none; }
-/* Lane heads and the legend stay in view while a long history scrolls (the only in-flow child of the body). */
-.orbit-trajectory-heads {
-  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end;
-  padding-inline: calc(var(--orbit-trajectory-graph) + 12px) 4px; border-bottom: 1px solid var(--orbit-ui-border); background: var(--orbit-trajectory-surface);
-}
-/* In the dialog the header sticks flush to the scroll edge, above the content's 14px top padding. */
-.orbit-trajectory-modal .orbit-trajectory-heads { top: -14px; }
-.orbit-trajectory-head { position: absolute; top: 50%; display: inline-flex; transform: translate(-50%, -50%); }
-.orbit-trajectory-head .orbit-person, .orbit-trajectory-who .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
-.orbit-trajectory-head .orbit-person { box-shadow: 0 0 0 2px var(--orbit-trajectory-surface); }
-.orbit-person.orbit-trajectory-unknown { --orbit-person-hue: 220; border-style: dashed; background: transparent; color: var(--text-faint); }
-.orbit-trajectory-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 12px; min-width: 0; color: var(--text-muted); font-size: 11.5px; }
-.orbit-trajectory-legend-item { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
-.orbit-trajectory-legend-glyph { flex: none; overflow: visible; }
-.orbit-trajectory-row {
-  position: absolute; inset-inline: calc(var(--orbit-trajectory-graph) + 2px) 0; display: flex; align-items: center; gap: 10px;
-  padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;
-}
-.orbit-trajectory-row:hover, .orbit-trajectory-row:focus-visible { background: var(--orbit-ui-hover); }
-.orbit-trajectory-row.is-action { cursor: pointer; }
-.orbit-trajectory-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-trajectory-who { display: inline-flex; flex: 0 0 120px; align-items: center; gap: 7px; min-width: 0; }
-.orbit-trajectory-name { min-width: 0; overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-trajectory-what { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
-.orbit-trajectory-verb { flex: none; color: var(--text-muted); }
-.orbit-trajectory-subject { min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; }
-.orbit-trajectory-sha { flex: none; padding: 1px 5px; border-radius: 4px; background: var(--background-modifier-hover); color: var(--text-muted); font: 500 11.5px / 1.4 var(--font-monospace); }
-.orbit-trajectory-stats { display: inline-flex; flex: none; gap: 5px; font: 500 11.5px / 1 var(--font-monospace); font-variant-numeric: tabular-nums; }
-.orbit-trajectory-stats > .is-added { color: var(--orbit-review-approved-text); }
-.orbit-trajectory-stats > .is-removed { color: var(--text-error); }
-.orbit-trajectory-arrow { flex: none; color: var(--text-faint); }
-.orbit-trajectory-what .orbit-review-state.is-from { opacity: .7; }
-.orbit-trajectory-note { flex: none; color: var(--text-faint); font-size: 12px; }
-.orbit-trajectory-what > .orbit-ui-chip { flex: none; }
-.orbit-trajectory-when { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.orbit-trajectory-row.is-done .orbit-trajectory-when { color: var(--orbit-review-approved-text); font-weight: 500; }
-.orbit-trajectory-row.is-failed .orbit-trajectory-when { max-width: 50%; overflow: hidden; color: var(--text-error); text-overflow: ellipsis; }
-.orbit-trajectory-cue { display: inline-flex; flex: 0 0 14px; margin-inline-start: -4px; color: var(--text-faint); opacity: 0; transition: opacity 120ms ease; }
-.orbit-trajectory-cue svg { width: 14px; height: 14px; }
-.orbit-trajectory-row.is-action:is(:hover, :focus-visible) .orbit-trajectory-cue { opacity: 1; }
-.orbit-trajectory-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.orbit-trajectory-rule { position: absolute; inset-inline: 0; display: flex; align-items: center; pointer-events: none; }
-.orbit-trajectory-rule::before { content: ""; position: absolute; top: 50%; inset-inline: 0; border-top: 1px dashed var(--background-modifier-border-hover); }
-.orbit-trajectory-rule-label {
-  position: relative; margin-inline-start: calc(var(--orbit-trajectory-graph) + 10px); padding: 2px 9px; border-radius: 999px;
-  background: var(--orbit-trajectory-surface); box-shadow: inset 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted); font: 600 11.5px / 1.4 var(--font-interface);
-}
-/* Graph: lanes, the history line and nodes in the lane's hue; review states use their own colors. */
-:is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) { --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 55% 46%); }
-.theme-dark :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) { --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 62% 66%); }
-:is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane).is-unknown { --orbit-trajectory-color: var(--text-faint); }
-.orbit-trajectory-node.is-legend { --orbit-trajectory-color: var(--text-muted); }
-.orbit-trajectory-lane { stroke: var(--orbit-trajectory-color); stroke-opacity: .2; stroke-width: 2; stroke-linecap: round; }
-.orbit-trajectory-edge { fill: none; stroke: var(--orbit-trajectory-color); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.orbit-trajectory-edge.is-unsynced { stroke-dasharray: 3 4; }
-.orbit-trajectory-mark { transform-box: fill-box; transform-origin: center; transition: transform 120ms ease; }
-.orbit-trajectory-node.is-active .orbit-trajectory-mark { transform: scale(1.3); }
-.orbit-trajectory-dot { fill: var(--orbit-trajectory-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2.5; }
-.orbit-trajectory-ring { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.8; }
-.orbit-trajectory-spark, .orbit-trajectory-speech { fill: var(--orbit-trajectory-color); }
-.orbit-trajectory-state { --orbit-review-color: var(--interactive-accent); fill: var(--orbit-review-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2.5; }
-.orbit-trajectory-state[data-state="changes-requested"] { --orbit-review-color: rgb(var(--color-orange-rgb)); }
-.orbit-trajectory-state[data-state="revised"] { --orbit-review-color: rgb(var(--color-blue-rgb)); }
-.orbit-trajectory-state[data-state="approved"] { --orbit-review-color: rgb(var(--color-green-rgb)); }
-.orbit-trajectory-state.is-unsynced { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-review-color); stroke-width: 2; stroke-dasharray: 3 2.4; }
-.orbit-trajectory-core { fill: var(--orbit-trajectory-surface); }
-.orbit-trajectory-diamond { fill: rgb(var(--color-green-rgb)); stroke: var(--orbit-trajectory-surface); stroke-width: 2; }
-.orbit-trajectory-diamond[data-choice="revise"] { fill: rgb(var(--color-orange-rgb)); }
-.orbit-trajectory-diamond[data-choice="withdrawn"] { fill: var(--text-faint); }
-.orbit-trajectory-bubble { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.6; }
-.orbit-trajectory-square { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.8; }
-.orbit-trajectory-square[data-step="closed"] { fill: var(--orbit-trajectory-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2; }
-.orbit-trajectory-square[data-step="closed"][data-outcome="approve"] { fill: rgb(var(--color-green-rgb)); }
-.orbit-trajectory-square[data-step="closed"][data-outcome="revise"] { fill: rgb(var(--color-orange-rgb)); }
-.orbit-trajectory-square[data-step="reopened"] { stroke-dasharray: 2.5 2; }
-/* Dialog: a small title above the page name, which is the hero; the graph follows. */
-.modal.orbit-trajectory-modal .modal-title { color: var(--text-muted); font: 600 12.5px / 1.3 var(--font-interface); letter-spacing: .02em; }
-.orbit-trajectory-hero { gap: 9px; margin-bottom: 14px; }
-body button.orbit-trajectory-page {
-  display: inline-flex; align-items: center; align-self: flex-start; gap: 8px; max-width: 100%; height: auto; min-height: 30px; padding: 2px 6px; margin: 0 -6px;
-  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none; color: var(--text-normal);
-  font: 650 20px / 1.35 var(--font-interface); letter-spacing: -.01em; text-align: start; white-space: normal; cursor: pointer;
-}
-body button.orbit-trajectory-page:hover { background: var(--orbit-ui-hover); }
-body button.orbit-trajectory-page:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-trajectory-page .orbit-review-glyph { color: var(--text-muted); }
-.orbit-trajectory-page .orbit-review-glyph svg { width: 18px; height: 18px; }
-.orbit-trajectory-page-title { min-width: 0; overflow-wrap: anywhere; }
-.orbit-trajectory-meta { gap: 6px 10px; }
-.orbit-trajectory-hero > .orbit-review-steps { margin-top: 2px; }
-.orbit-trajectory-status { margin: -4px 0 12px; }
-.orbit-trajectory-status[hidden] { display: none; }
-.orbit-trajectory-section { min-width: 0; }
-.orbit-trajectory-loading { margin: 0; padding: 18px 2px; color: var(--text-muted); font-size: 13px; }
-.orbit-trajectory-footer .orbit-ui-btn[hidden] { display: none; }
-@media (max-width: 640px) {
-  .orbit-trajectory-who { flex-basis: auto; }
-  .orbit-trajectory-name, .orbit-trajectory-legend-item > span { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .orbit-trajectory-mark, .orbit-trajectory-cue { transition: none; }
-}
 
 /* ==========================================================================
-   Lists with drag ordering: related items as uniform rows (orbit-board/src/ui.js sortableList). Grip on hover, leading checkbox or icon, title with an optional meta line, chip, people, then ⋯ and ×
+   Lists with drag ordering: related items as uniform rows (orbit-board/src/ui.js sortableList). Grip on hover, leading checkbox or icon, title with an optional meta line, chip, then ⋯ and ×
    on hover. The dragged row fades (is-dragging), one accent line marks where it lands (orbit-ui-drop-line) and a row
    that will receive a child gets an accent outline (is-drop-into).
    ========================================================================== */
@@ -1118,8 +876,6 @@ body button.orbit-ui-list-title:focus-visible { outline: none; border-radius: 4p
 .orbit-ui-list-row:is([data-status="done"], [data-status="canceled"]) .orbit-ui-list-text { color: var(--text-muted); }
 .orbit-ui-list-row.is-unavailable .orbit-ui-list-text { color: var(--text-faint); font-style: italic; }
 .orbit-ui-list-chip { flex: none; }
-.orbit-ui-list-people { flex: none; display: inline-flex; align-items: center; gap: 2px; }
-.orbit-ui-list-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
 .orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }
 /* The end of a windowed list (core/windowed-list.js): a centered row whose quiet text button draws the next
    page; scrolling near it does the same. */
@@ -1179,8 +935,3 @@ body button.orbit-ui-sentinel-more:focus-visible { outline: none; box-shadow: va
 .orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }
 .orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }
-
-/* Parts of Board's task dialog that one person has no use for stay hidden. */
-.orbit-board-detail-thread,
-.modal [data-field="decisionId"],
-.modal [data-field="permission"] { display: none !important; }

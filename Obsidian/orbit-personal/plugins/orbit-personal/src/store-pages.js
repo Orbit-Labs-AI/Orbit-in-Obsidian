@@ -2,8 +2,8 @@
 // The one page the store writes about itself: Orbit/README.md, which says what the folder holds, in the interface
 // language of the moment it is written. The record service writes it where it is missing; the caller adds the front
 // matter. Pure text with no Obsidian imports; store-layout.js has the places.
-const { place, PLACES } = require("./store-layout");
-const { language } = require("./i18n");
+const { place, PLACES } = require("../../../core/store-layout");
+const { language } = require("../../../core/i18n");
 
 // A place's path below the store root, and its last segment, as the README names them.
 const below = key => PLACES[key].slice(PLACES.root.length + 1);

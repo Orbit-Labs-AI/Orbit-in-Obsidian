@@ -1,6 +1,6 @@
 "use strict";
 
-const { STATUSES } = require("./personal-tasks");
+const { STATUSES } = require("../../../core/personal-tasks");
 const MAX_CANVAS_ITEMS = 200;
 const escape = text => String(text || "").replace(/[\\`*_{}\[\]()#+.!|<>$]/g, "\\$&").replace(/[\r\n]+/g, " ");
 

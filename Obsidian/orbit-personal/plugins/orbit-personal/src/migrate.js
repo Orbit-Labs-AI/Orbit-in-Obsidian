@@ -5,6 +5,8 @@
 // - brings the tasks of 任务与待办.md and of its quarter pages into the task list (the workspace's importLegacy, which
 //   leaves out their people fields);
 // - moves Split View's history from Collaboration/log/explorer/ to Orbit/data/explorer/;
+// - keeps the scan scope that Collaboration/team/scope.json held (the folders read for checkboxes and the folders
+//   skipped inside them);
 // - puts the old task folder's Orbit files and Collaboration/ into Obsidian's trash (the vault's .trash folder). A file
 //   the person added stays where it is.
 // It does nothing in a vault without that store.json. It can run again after an interruption: tasks come over without
@@ -123,10 +125,27 @@ async function moveHistory(adapter, store) {
   return added;
 }
 
+// The scan scope of 0.0.1 (<store>/team/scope.json): its skipped folders join this version's scope, and its folders to
+// read replace the default (the whole vault) unless the person chose folders here already. Resolves with whether the
+// scope changed. A scope file that cannot be used is left out: the whole vault is read, as without one.
+async function carryScope(adapter, store, workspace) {
+  const old = await readJson(adapter, `${store.path}/team/scope.json`);
+  if (!old || typeof old !== "object" || typeof workspace?.configure !== "function") return false;
+  const folders = value => Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string"))] : [];
+  const wholeVault = list => !list.length || list.includes("");
+  const now = { watched: folders(workspace.scope?.watchedFolders), excluded: folders(workspace.scope?.excludedFolders) };
+  const watched = folders(old.watchedFolders), excluded = [...new Set([...now.excluded, ...folders(old.excludedFolders)])];
+  const next = {};
+  if (!wholeVault(watched) && wholeVault(now.watched)) next.watchedFolders = watched;
+  if (excluded.length > now.excluded.length) next.excludedFolders = excluded;
+  if (!Object.keys(next).length) return false;
+  try { await workspace.configure(next); return true; } catch { return false; }
+}
+
 // Runs the move when the vault holds the store of 0.0.1; resolves with null otherwise, else with
-// { tasks, history, trashed, failed }: the tasks brought over, the history lines added, the paths put into the trash, and
-// the files that could not be put there ({ path, error }). Throws when the tasks or the history could not be brought
-// over; nothing is put into the trash then.
+// { tasks, history, scope, trashed, failed }: the tasks brought over, the history lines added, whether the scan scope
+// changed, the paths put into the trash, and the files that could not be put there ({ path, error }). Throws when the
+// tasks or the history could not be brought over; nothing is put into the trash then.
 async function migrate(app, workspace) {
   const adapter = app.vault.adapter, store = await legacyStore(app);
   if (!store) return null;
@@ -142,6 +161,7 @@ async function migrate(app, workspace) {
     tasks = (await workspace.importLegacy(sources.map(file => file.path)))?.tasks ?? 0;
   }
   const history = await moveHistory(adapter, store);
+  const scope = await carryScope(adapter, store, workspace);
 
   const trashed = [], failed = [], gone = new Set();
   const trash = async item => {
@@ -169,7 +189,7 @@ async function migrate(app, workspace) {
     if (marker) await trash(marker);
     if (!failed.length && store.children.every(child => gone.has(child.path))) await trash(store);
   }
-  return { tasks, history, trashed, failed };
+  return { tasks, history, scope, trashed, failed };
 }
 
 module.exports = { migrate };

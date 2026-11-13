@@ -4,9 +4,9 @@
 // property keeps its place and value, and the text of the page is never touched. After a step, "orbit-reviews:changed"
 // fires on the workspace with the page's path.
 const { TFile } = require("obsidian");
-const { archivedPath } = require("./markdown");
-const { t } = require("./i18n");
-const { reviewState, waitsFor, nextSteps, STATES, WAITING, MOVES } = require("./review-state");
+const { archivedPath } = require("../../../core/markdown");
+const { t } = require("../../../core/i18n");
+const { reviewState, waitsFor, nextSteps, STATES, WAITING, MOVES } = require("../../../core/review-state");
 
 // How many steps this device remembers per page, and for how many pages.
 const STEPS_PER_PAGE = 50, PAGES = 500;

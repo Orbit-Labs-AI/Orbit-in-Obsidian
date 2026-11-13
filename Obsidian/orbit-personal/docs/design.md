@@ -11,7 +11,7 @@ Orbit Personal serves one person in their own vault. Every task, every review an
 - **No team features.** No decisions or votes, no comments or discussion threads, no posts, no team settings, no device readiness, no folder owners, no member folders, no releases, no sync engine, no Git.
 - **No team wording.** No interface text, generated file or command says team, collaboration, member, assignee, owner, author, mention, permission, decision, vote or comment (Chinese: 团队, 协作, 成员, 负责人, 所有者, 作者, 提及, 权限, 决策, 投票, 评论, 讨论, 分配, 与我相关).
 
-Code that an upstream interface forced to pass an identity keeps one private constant, `SELF` (`core/self.js`), in memory only. It is never written to a file and never shown.
+The code keeps no identity at all, not even a fixed one: there is no "current user" value to pass around, to write or to show.
 
 ## Plugins
 
@@ -111,7 +111,7 @@ The installer replaces the plugin folder `orbit-identity` by `orbit-personal` an
 
 - `core/` holds what two plugins share; a module only one plugin uses lives in that plugin's `src/`.
 - No module starts a process, calls Git or makes a network request. `build.mjs` refuses a bundle that names `child_process`.
-- No file the plugins write holds a people field or `SELF`.
+- No file the plugins write holds a field that names a person.
 - Interface text goes through `t()` (`core/i18n.js`) with the English text as key and the Chinese text in `core/locales/`. A catalog holds only keys the code uses.
 - A background failure becomes a status issue of the record service or a diagnostics record, never a popup.
 - Derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`). The two code bases no longer follow each other: a fix that both need is made in both.

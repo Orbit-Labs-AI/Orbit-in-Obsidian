@@ -1,16 +1,16 @@
 "use strict";
 // The person's reminders, of two kinds: a task of the task list that is not done, canceled or archived and is due within
 // three days or overdue (category "deadline"), and a page that waits for the person's review (category "page-review").
-// Receipts (shown, acknowledged) live in the state that follows the person to their other devices (account-state.js),
+// Receipts (shown, acknowledged) live in the state that follows the person to their other devices (roaming-state.js),
 // so acknowledging a reminder on one device archives it on all. Only tasks and page properties are read, never note text,
 // and nothing is sent to a network service.
 const { Modal } = require("obsidian");
-const { digest } = require("./markdown");
-const { t } = require("./i18n");
-const kit = require("./ui-kit");
-const { revealInNote } = require("./reveal");
-const { AccountState } = require("./account-state");
-const { WAITING } = require("./review-state");
+const { digest } = require("../../../core/markdown");
+const { t } = require("../../../core/i18n");
+const kit = require("../../../core/ui-kit");
+const { revealInNote } = require("../../../core/reveal");
+const { RoamingState } = require("../../../core/roaming-state");
+const { WAITING } = require("../../../core/review-state");
 
 const DAY = 86400000;
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -114,7 +114,7 @@ class ReminderService {
     if (this.started || this.disposed) return;
     await this.readLegacy();
     // Review marks are part of the page reminders' IDs: the state loads before the first listing.
-    this.accountStore();
+    this.stateStore();
     if (this.storeLoad) {
       let timer;
       await Promise.race([this.storeLoad, new Promise(resolve => { timer = setTimeout(resolve, LOAD_WAIT_MS); })]);
@@ -162,7 +162,7 @@ class ReminderService {
     if (this.status.hidden !== hidden) this.status.hidden = hidden;
   }
   assertAvailable() {
-    if (this.disposed || !this.started || this.accountStore() === PENDING) throw new Error(t("Local reminders are not ready."));
+    if (this.disposed || !this.started || this.stateStore() === PENDING) throw new Error(t("Local reminders are not ready."));
     const scan = this.plugin.workspaceService;
     if (this.plugin.settingsTrusted === false || scan?.scopeError || scan?.diagnostics?.length) throw new Error(t("Resolve the problems shown in Orbit's status before reading reminders."));
   }
@@ -190,7 +190,7 @@ class ReminderService {
 
   // The state store: the store once loaded, PENDING while it loads, null without a device ID or when it cannot open
   // (receipts then stay in reminders.json and review marks in memory).
-  accountStore() {
+  stateStore() {
     if (this.disposed) return null;
     if (!this.storeOpened) this.openStore();
     return this.store ? (this.storeReady ? this.store : PENDING) : null;
@@ -202,7 +202,7 @@ class ReminderService {
     if (!device || !this.app?.vault) return;
     let store;
     // The first-run guide's mark (guide.js) shares this store and never expires.
-    try { store = new AccountState(this.app, { namespace: NAMESPACE, device, forever: ["onboarding.v1"], onChange: () => this.remoteChanged() }); }
+    try { store = new RoamingState(this.app, { namespace: NAMESPACE, device, forever: ["onboarding.v1"], onChange: () => this.remoteChanged() }); }
     catch (error) { console.error("Orbit reminders", error); return; }
     this.store = store;
     this.storeLoad = store.load().then(() => {
@@ -257,18 +257,18 @@ class ReminderService {
     if (this.disposed || typeof path !== "string" || !path) return;
     const key = SINCE + digest(path), at = Date.now(), write = store => { try { store.setMany({ [key]: at }); } catch (error) { console.error("Orbit reminders", error); } };
     this.marks.set(key, at);
-    const store = this.accountStore();
+    const store = this.stateStore();
     if (store === PENDING) { const loading = this.store; void this.storeLoad?.then(() => { if (this.store === loading && this.storeReady) write(loading); }); }
     else if (store) write(store);
   }
   // Records receipts. While the store loads, shown receipts wait for the next refresh; an acknowledgement waits for it.
   async record(kind, ids, { wait = false } = {}) {
-    let store = this.accountStore();
+    let store = this.stateStore();
     if (store === PENDING) {
       if (!wait) return false;
       const pending = this.store;
       await pending.load();
-      store = this.store === pending && this.storeReady ? pending : this.accountStore();
+      store = this.store === pending && this.storeReady ? pending : this.stateStore();
       if (store === PENDING) throw new Error(t("Local reminders are not ready."));
     }
     const time = Date.now();

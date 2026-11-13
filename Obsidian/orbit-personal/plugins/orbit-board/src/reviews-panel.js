@@ -1,85 +1,63 @@
 "use strict";
 
-// Reviews tab ("审阅", round Feature 12): OrbitBoardView methods applied by plugin.js. Agent pages under review in one
-// list, grouped by state (pending, changes requested, revised, and approved in the last 30 days, which starts folded),
-// one row per page: its state, name and round, folder, reviewers and the time of its last change, with the steps the
-// reader may take now on hover. Every step goes through Identity's api.reviews.transition() with the state the row
-// displayed, and its result appears under the row.
+// The Reviews tab: OrbitBoardView methods applied by plugin.js. The pages under review (the record service's
+// api.reviews.list()) in one list, grouped by state: pending review, revised, changes requested, and approved in the last
+// 30 days (folded at first). A row shows the page's name with its state chip, its folder and the time of its last change;
+// the steps the person can take now (Approve, Request changes) show on hover, and a click opens the page. Row 2 of the
+// header chooses between the pages that wait for review (the default) and all of them.
 const kit = require("../../../core/ui-kit");
 const { t } = require("../../../core/i18n");
-const { MOVES, VERDICTS, waitsFor } = require("../../../core/review-state");
-const { openTrajectory, reviewsApi, reviewSteps, performStep, doneText, REVIEW_STATES } = require("../../../core/trajectory");
-const { friendly, errorText, openMenu, commentsApi, collator } = require("./ui");
+const { reviewsApi, reviewSteps, stateChip, REVIEW_STATES } = require("../../../core/trajectory");
+const { friendly, errorText, openMenu, collator } = require("./ui");
 const { rowList, itemRow, kindIcon, timeCell } = require("./rows");
 
 const GROUPS = [
   ["pending", "eye", "accent"],
-  ["changes-requested", "pencil-line", "orange"],
   ["revised", "file-check-2", "blue"],
+  ["changes-requested", "pencil-line", "orange"],
   ["approved", "circle-check", "green"],
 ];
 const RECENT = 30 * 86400000;
-// The member filter's "All I am involved in": pages the reader reviews or wrote, in any state.
-const INVOLVED = "@involved";
-
-// Waiting for the reader, like their reminders: pending or revised pages they review, requested changes on pages they wrote.
-function waitingFor(row, actor) {
-  return waitsFor(row, actor, row.requester || "");
-}
-// Why a page cannot take a step: the step does not exist from its state, or the reader may not take it.
-function refusal(row, to) {
-  if (!to || row.state === to) return "";
-  if (!MOVES[row.state]?.includes(to)) {
-    return to === "revised" ? "Only pages with requested changes can be marked as revised."
-      : to === "pending" ? "Only approved pages can be reopened for review." : "Reopen the review before changing an approved page.";
-  }
-  return VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page.";
-}
 
 const reviewsPanel = {
-  // Member filter: "Related to me" lists the pages waiting for the reader (the tab count's rule), "All I am involved in"
-  // and a member avatar the pages that member reviews or wrote; search: title and path.
-  reviewMatches(row, snapshot, member = this.state.filters.assignee, query = this.state.filters.query) {
-    const who = member === "@me" || member === INVOLVED ? snapshot.actor : member;
-    if (member === "@me" && !waitingFor(row, who)) return false;
-    if (member && member !== "@me" && (!who || ![...row.reviewers, ...row.authors].includes(who))) return false;
+  // The pages under review, newest change first; none while the record service is off.
+  reviewRows() {
+    try { return reviewsApi(this.app || this.plugin.app)?.list() || []; } catch { return []; }
+  },
+
+  // Whether the tab lists a page: only pages that wait for review while the filter says so, and the search (title and
+  // path).
+  reviewMatches(row, { waiting = this.opt("waiting", "reviews") !== false, query = this.state.filters.query } = {}) {
+    if (waiting && !row.waiting) return false;
     const text = String(query || "").trim().toLocaleLowerCase();
     return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
   },
 
-  // Whether a member filter lists a page (openReviews keeps "Related to me" when it does, else switches to All).
-  reviewListed(path, member) {
-    let rows = [];
-    try { rows = reviewsApi(this.app || this.plugin.app)?.list() || []; } catch { return false; }
-    const row = rows.find(item => item.path === path);
-    return Boolean(row) && this.reviewMatches(row, this.plugin.snapshot(), member, "");
+  // Tab count: the pages that wait for review and match the search.
+  reviewCount() {
+    return this.reviewRows().filter(row => this.reviewMatches(row, { waiting: true })).length;
   },
 
-  // Tab count: reviews waiting for the reader that match the search.
-  reviewCount(snapshot) {
-    const reviews = reviewsApi(this.app || this.plugin.app);
-    return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length;
-  },
-
-  renderReviews(snapshot) {
+  renderReviews() {
     const app = this.app || this.plugin.app, reviews = reviewsApi(app);
     this.reviewCards = new Map();
-    if (!reviews) { kit.empty(this.board, { icon: "file-check-2", text: t("Update and enable Orbit Identity first.") }); return; }
+    if (!reviews) { kit.empty(this.board, { icon: "file-check-2", text: t("Enable Orbit Personal first.") }); return; }
     let rows = [];
     try { rows = reviews.list(); } catch (error) { kit.empty(this.board, { icon: "triangle-alert", text: errorText(error) }); return; }
-    // A page opened through openReviews stays visible whatever the filters or its age.
+    // A page opened through openReviews stays visible whatever the filter or its age.
     const focus = this.focusReview || "", now = Date.now();
-    const shown = rows.filter(row => row.path === focus || this.reviewMatches(row, snapshot)), filtered = shown.length < rows.length;
+    const shown = rows.filter(row => row.path === focus || this.reviewMatches(row));
     const names = collator();
     const order = this.sortFor?.("reviews") === "title" ? (a, b) => names.compare(a.title, b.title) || b.updated - a.updated
       : (a, b) => b.updated - a.updated || a.path.localeCompare(b.path);
     if (!shown.length) {
-      kit.empty(this.board, { icon: "file-check-2", text: t(filtered ? "No reviews match these filters." : "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.") });
+      const text = rows.length ? (String(this.state.filters.query || "").trim() ? "No reviews match these filters." : "No pages wait for your review. Choose All to see the others.")
+        : "No pages are under review. A page waits for your review when its properties hold status: review.";
+      kit.empty(this.board, { icon: "file-check-2", text: t(text) });
       return;
     }
-    const comments = this.reviewComments(app);
-    // State | page and round | folder | reviewers | when; the steps show on hover.
-    const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 144px 64px 76px", compact: this.opt("density", "reviews") === "compact", className: "is-reviews" });
+    // State | page | folder | when; the steps show over the end of the row on hover.
+    const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 144px 76px", compact: this.opt("density", "reviews") === "compact", className: "is-reviews" });
     list.style.setProperty("--orbit-ui-detail-col", "2 / -1");
     for (const [state, icon, tone] of GROUPS) {
       let items = shown.filter(row => row.state === state), older = 0;
@@ -89,10 +67,9 @@ const reviewsPanel = {
       }
       if (!items.length) continue;
       items.sort(order);
-      const label = REVIEW_STATES[state].lane;
-      const group = this.tabGroup(list, { key: `reviews:${state}`, title: t(label), icon: kindIcon(list.ownerDocument.createElement("span"), icon, "", tone), count: items.length,
+      const group = this.tabGroup(list, { key: `reviews:${state}`, title: t(REVIEW_STATES[state].lane), icon: kindIcon(list.ownerDocument.createElement("span"), icon, "", tone), count: items.length,
         folded: state === "approved" && !items.some(row => row.path === focus), build: body => {
-          this.pageRows(body, `reviews:${state}`, items, row => this.renderReviewRow(body, row, { icon, tone, comments: comments.get(row.path) || 0 }), row => `review:${row.path}`);
+          this.pageRows(body, `reviews:${state}`, items, row => this.renderReviewRow(body, row, { icon, tone }), row => `review:${row.path}`);
           if (older) kit.el(body, "p", "orbit-board-group-note", t("{count} approved earlier are not shown.", { count: older }));
         } });
       group.el.dataset.group = state;
@@ -100,48 +77,23 @@ const reviewsPanel = {
     this.revealReview();
   },
 
-  // Comments in the page's document threads, by path; counts are optional.
-  reviewComments(app) {
-    const counts = new Map(), comments = commentsApi(app);
-    if (typeof comments?.topics !== "function") return counts;
-    try {
-      for (const topic of comments.topics({}) || []) {
-        if ((topic.topicKind || topic.kind) !== "document" || !topic.path) continue;
-        counts.set(topic.path, (counts.get(topic.path) || 0) + (Number(topic.commentCount) || 0));
-      }
-    } catch { /* A failing comment provider only hides the counts. */ }
-    return counts;
-  },
-
-  // A row: state, page name (round and comments as marks), folder, reviewers, when; the reader's steps, the trajectory
-  // and the menu on hover; a step's result on a second line.
-  renderReviewRow(body, row, { icon, tone, comments = 0 } = {}) {
-    const app = this.app || this.plugin.app, key = `review:${row.path}`, snapshot = this.plugin.snapshot();
+  // A row: the state's icon, the page's name and state chip, folder, when; the person's steps and the menu on hover; a
+  // step's result on a second line.
+  renderReviewRow(body, row, { icon, tone } = {}) {
+    const app = this.app || this.plugin.app, key = `review:${row.path}`;
     const node = itemRow(body, { focusKey: key, className: "orbit-board-review", onOpen: () => { void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this); } });
     node.dataset.path = row.path; node.dataset.state = row.state;
     this.reviewCards.set(row.path, node);
     kindIcon(kit.cell(node, "mod-icon orbit-board-cell is-kind"), icon, t(REVIEW_STATES[row.state]?.label || "Unknown"), tone);
     const title = kit.cell(node, "mod-title orbit-board-cell is-title");
     kit.el(title, "span", "orbit-board-title", friendly(row.title)).title = row.path;
-    const marks = kit.el(title, "span", "orbit-board-marks");
-    if (row.round > 1) kit.el(marks, "span", "orbit-board-mark", t("Round {n}", { n: row.round }));
-    if (comments) {
-      const count = kit.el(marks, "span", "orbit-board-mark");
-      kindIcon(count, "message-square"); kit.el(count, "span", "", String(comments));
-      count.setAttribute("aria-label", t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }));
-    }
+    stateChip(kit.el(title, "span", "orbit-board-marks"), row.state);
     const folder = row.path.split("/").slice(0, -1).filter(Boolean).slice(-2).map(part => friendly(part)).join(" › ");
     const where = kit.cell(node, "mod-meta orbit-board-cell is-folder", folder);
     where.title = row.path;
-    const people = kit.cell(node, "mod-icon orbit-board-cell is-people");
-    this.renderPeople(people, row.reviewers || [], snapshot, { max: 3 });
-    people.setAttribute("aria-label", t("{field}: {value}", { field: t("Reviewers"), value: (row.reviewers || []).map(login => `@${login}`).join(", ") || "—" }));
     timeCell(node, row.updated);
-    // Reopening an approved page lives in the menu; every other available step is a button.
     const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
-    const steps = row.next.filter(to => to !== "pending");
-    if (steps.length) reviewSteps(actions, row, { app, steps, focusKey: key, report: (text, result) => this.reviewReport(row.path, text, result), onDone: to => this.reviewMoved(row.path, to) });
-    kit.iconButton(actions, { icon: "git-graph", label: t("Review trajectory"), size: "small", onClick: () => { void this.plugin.run("Review trajectory", () => openTrajectory(app, row.path), null, this); } }).dataset.focusKey = `${key}-trajectory`;
+    if (row.next?.length) reviewSteps(actions, row, { app, focusKey: key, report: (text, result) => this.reviewReport(row.path, text, result), onDone: to => this.reviewMoved(row.path, to) });
     // The menu opens straight from the click: a run's closing refresh would redraw the row and close it.
     const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.reviewMenu(row), event, more, this) });
     more.dataset.focusKey = `${key}-more`; more.setAttribute("aria-haspopup", "menu");
@@ -151,31 +103,14 @@ const reviewsPanel = {
   },
 
   reviewMenu(row) {
-    const app = this.app || this.plugin.app;
     return [
       { title: "Open document", icon: "file-text", action: () => this.plugin.openNote(row.path) },
-      ...(row.decisionId ? [{ title: "Open review decision", icon: "vote", action: () => this.plugin.openDecision(row.decisionId) }] : []),
       { title: "Copy link", icon: "link", action: async () => {
         if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
         await globalThis.navigator.clipboard.writeText(this.plugin.reviewLink(row.path));
         this.reviewReport(row.path, t("Copied"), "success");
       } },
-      ...(row.next.includes("pending") ? ["separator", { title: "Reopen review", icon: "rotate-ccw", action: () => this.reviewStep(row, "pending") }] : []),
-      "separator",
-      { title: "Review trajectory", icon: "git-graph", action: () => openTrajectory(app, row.path) },
     ];
-  },
-
-  // A step from the menu; the row's buttons use reviewSteps with the same reporting.
-  async reviewStep(row, to) {
-    this.reviewReport(row.path, "", "");
-    const refused = row.next.includes(to) ? "" : refusal(row, to);
-    if (refused) { this.reviewReport(row.path, t(refused), "error"); return; }
-    try {
-      await performStep(this.app || this.plugin.app, row, to);
-      this.reviewReport(row.path, doneText(to), "success");
-      this.reviewMoved(row.path, to);
-    } catch (error) { this.reviewReport(row.path, errorText(error), "error"); }
   },
 
   // The moved row flashes in its new group and keeps keyboard focus. The metadata cache may report the new state a
@@ -233,4 +168,4 @@ const reviewsPanel = {
   },
 };
 
-module.exports = { reviewsPanel, waitingFor, refusal, INVOLVED };
+module.exports = { reviewsPanel };

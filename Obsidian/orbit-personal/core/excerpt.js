@@ -1,13 +1,13 @@
 "use strict";
 
-// Markdown fragments that render as they do in their note. A span of a note is widened to whole Markdown blocks (a list
-// item, a paragraph, a quote or callout, a table, a fenced code, math, HTML or %% comment block) and made self-contained:
-// the indentation that a nested item, a continuation or a quote gives its lines is removed, so a nested item never turns
-// into an indented code block, and math, code and HTML keep both delimiters. Orbit's own markers stay out.
-// Offsets and lines refer to the note text with CRLF turned into LF and without a leading BOM (`normalize`), the text
-// CodeMirror and the comment anchors use. Lines are 0-based.
+// The Markdown blocks of a note, and lines of a note as Markdown that renders on its own. A span of a note is widened to
+// whole blocks (a list item, a paragraph, a quote or callout, a table, a fenced code, math, HTML or %% comment block);
+// displayLines makes such lines self-contained: the indentation that a nested item, a continuation or a quote gives
+// them is removed, so a nested item never turns into an indented code block, and math, code and HTML keep both
+// delimiters. Orbit's own markers stay out. Lines refer to the note text with CRLF turned into LF and without a leading
+// BOM (`normalize`), the text CodeMirror uses. Lines are 0-based.
 
-const TAB = 4, MAX_CHARS = 4000;
+const TAB = 4;
 const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/;
 const FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/;
 const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
@@ -16,14 +16,6 @@ const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
 
 const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, "");
-// Where each line of a text starts (offsets), and the line (0-based) of an offset: shared by navigation, the activity
-// feed and Notify's excerpts.
-const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
-function lineAt(starts, offset) {
-  let low = 0, high = starts.length - 1;
-  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
-  return low;
-}
 // Leading whitespace as columns: a tab moves to the next multiple of four.
 function columns(line) {
   let width = 0;
@@ -104,9 +96,6 @@ function widenLines(text, start, end = start) {
   if (!hit.length) return null;
   return { start: Math.min(...hit.map(block => block.start)), end: Math.max(...hit.map(block => block.end)), types: [...new Set(hit.map(block => block.type))] };
 }
-function lineOf(text, offset) { let line = 0; for (let index = text.indexOf("\n"); index !== -1 && index < offset; index = text.indexOf("\n", index + 1)) line++; return line; }
-function lineStart(lines, line) { let offset = 0; for (let index = 0; index < line; index++) offset += lines[index].length + 1; return offset; }
-
 // Self-contained Markdown for whole lines of a note: one quote level and the common indentation are removed, a callout
 // header becomes its bold title, Orbit markers are dropped, and an unclosed fence or $$ block is closed. Front matter
 // shows as YAML code.
@@ -133,65 +122,5 @@ function balance(markdown) {
   if (open) return `${markdown}\n${open}`;
   return math % 2 ? `${markdown}\n$$` : markdown;
 }
-// Cuts long fragments at a line boundary and marks the cut.
-function cap(markdown, maxChars) {
-  if (markdown.length <= maxChars) return markdown;
-  const cut = markdown.lastIndexOf("\n", maxChars);
-  return `${balance(markdown.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n…`;
-}
 
-// The whole blocks around lines `start`..`end` of `text`, as display Markdown with their line span.
-// Returns { markdown, start, end, from, to, types } or null when the lines are blank or outside the note.
-function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
-  const source = normalize(text), lines = source.split("\n");
-  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
-  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
-  if (!span) return null;
-  const markdown = cap(displayLines(lines.slice(span.start, span.end + 1), span.types), maxChars);
-  const from = lineStart(lines, span.start);
-  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + lines.slice(span.start, span.end + 1).join("\n").length, types: span.types } : null;
-}
-// The same for a character range [from, to).
-function excerptRange(text, from, to = from, options) {
-  const source = normalize(text);
-  return excerptLines(source, lineOf(source, Math.max(0, from)), lineOf(source, Math.max(from, to - 1)), options);
-}
-
-// Inline constructs a selection must not cut when it is shown on its own: code spans, $…$ math, wikilinks, Markdown links
-// and highlights. Returns the [start, end) spans of `line`.
-function inlineSpans(line) {
-  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g];
-  for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
-  return spans;
-}
-// A quoted passage (an exact selection, as a comment anchor stores it) as display Markdown. The shown span grows only
-// to whole inline constructs at its two ends; the first line stays as it starts, later lines lose their common indentation
-// and quote markers, and a passage inside a code or math block keeps its fence or $$ delimiters.
-function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
-  const source = normalize(text), lines = source.split("\n");
-  from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
-  const first = lineOf(source, from), last = lineOf(source, Math.max(from, to - 1));
-  const grow = (line, offset, side) => {
-    const base = lineStart(lines, line), column = offset - base;
-    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) return base + (side < 0 ? start : end);
-    return offset;
-  };
-  const start = grow(first, from, -1), end = grow(last, to, 1);
-  const owner = blocks(source).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
-  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
-  if (owner?.type === "code" && owner.start < first && owner.end > last) {
-    const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
-    return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
-  }
-  if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
-  let rest = body.slice(1);
-  if (rest.length) {
-    if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
-    const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
-    if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
-  }
-  body = [body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
-  return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
-}
-
-module.exports = { normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
+module.exports = { normalize, blocks, widenLines, displayLines };

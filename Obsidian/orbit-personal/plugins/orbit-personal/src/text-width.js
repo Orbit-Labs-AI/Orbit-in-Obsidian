@@ -10,7 +10,7 @@
 // applies to the panes that show it, so split panes with different notes each keep their width.
 
 const { setIcon, Notice } = require("obsidian");
-const { t } = require("./i18n");
+const { t } = require("../../../core/i18n");
 
 const MIN = 0, MAX = 100, STEP = 5, BASE_PX = 700, STEP_PX = 10;
 const VARIABLES = Object.freeze(["--file-line-width", "--line-width"]);

@@ -6,7 +6,10 @@
 //   node build.mjs [--out <dir>]   write <dir>/<plugin id>/{main.js,manifest.json,styles.css}, <dir>/agent.mjs and
 //                                  <dir>/suite.json (default: dist/)
 //   node build.mjs --check         build in memory only: every module resolves, every bundle parses, the rules below hold
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+//
+// The build stops when a manifest's id or version is wrong, when a bundle names child_process, and when an interface
+// text holds a word that docs/design.md bans.
+import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -68,6 +71,31 @@ for (const plugin of PLUGINS) {
   if (main.includes('child_process')) throw new Error(`${plugin.id}/main.js names child_process: Orbit Personal must not be able to start a process.`);
   built.push({ id: plugin.id, files: { 'main.js': main, 'manifest.json': `${JSON.stringify(manifest, null, 2)}\n`, 'styles.css': await readFile(path.join(folder, 'styles.css'), 'utf8') } });
 }
+
+// Orbit Personal serves one person (docs/design.md): no interface text names a person or a shared feature. Checked are
+// the texts passed to t() in every bundled module, both sides of every catalog entry in core/locales/, and Split View's
+// table of texts.
+const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
+const wording = [];
+for (const id of bundled) {
+  if (id.startsWith('core/locales/')) continue;
+  const code = await readFile(path.join(tool, id), 'utf8');
+  for (const match of code.matchAll(/\bt\(\s*(["'`])((?:\\.|(?!\1).)*)\1/g)) if (BANNED.test(match[2])) wording.push(`${id}: t(${match[1]}${match[2].slice(0, 80)}${match[1]})`);
+}
+for (const name of (await readdir(path.join(tool, 'core/locales'))).filter(file => file.endsWith('.js'))) {
+  const code = await readFile(path.join(tool, 'core/locales', name), 'utf8');
+  for (const match of code.matchAll(/^\s*(["'])((?:\\.|(?!\1).)*)\1\s*:\s*(["'])((?:\\.|(?!\3).)*)\3/gm)) {
+    const hit = [match[2], match[4]].find(text => BANNED.test(text));
+    if (hit) wording.push(`core/locales/${name}: ${hit.slice(0, 80)}`);
+  }
+}
+// Split View keeps its texts in one table of its main.js (const STRINGS = { ... };).
+{
+  const code = await readFile(path.join(tool, 'plugins/orbit-split-explorer/main.js'), 'utf8'), start = code.indexOf('const STRINGS = {'), end = code.indexOf('\n};', start);
+  if (start < 0 || end < 0) throw new Error('plugins/orbit-split-explorer/main.js has no STRINGS table to check.');
+  for (const line of code.slice(start, end).split('\n')) if (BANNED.test(line)) wording.push(`plugins/orbit-split-explorer/main.js: ${line.trim().slice(0, 80)}`);
+}
+if (wording.length) throw new Error(`Interface text holds a word that docs/design.md bans:\n  ${wording.join('\n  ')}`);
 
 if (check) console.log(`Verified ${built.length} plugins from ${bundled.size} modules`);
 else {

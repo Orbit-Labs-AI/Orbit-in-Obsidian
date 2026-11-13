@@ -1,6 +1,6 @@
 "use strict";
-// Date picker for due dates and deadlines: a Linear/Notion-style popover with a typed entry, quick choices and a
-// Monday-first month calendar. Contract (stable for Board, Notify and Decisions):
+// Date picker for due dates: a popover with a typed entry, quick choices and a Monday-first month calendar. Contract
+// (Board and Notify draw with it):
 // - openDatePicker(anchor, { value, onPick, onClear }) opens the popover next to anchor and returns a close function;
 //   onPick(YYYY-MM-DD) and onClear() run only on an explicit choice, never on a keystroke.
 // - dateField(parent, { value, onChange, placeholder, disabled, label, overdue, className }) renders a field button that
@@ -10,8 +10,8 @@
 // Explicit choices: a calendar day, a quick choice, Enter in the typed entry, or leaving the popover with a complete
 // typed date (year, month and day). Only dates from 2000-01-01 to 2100-12-31 commit.
 const { Platform, Scope, setIcon } = require("obsidian");
-const { t, language } = require("./i18n");
-const kit = require("./ui-kit");
+const { t, language } = require("../../../core/i18n");
+const kit = require("../../../core/ui-kit");
 
 const MIN = "2000-01-01", MAX = "2100-12-31", DAY = 86400000;
 const pad = number => String(number).padStart(2, "0");

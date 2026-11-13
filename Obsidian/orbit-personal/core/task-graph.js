@@ -14,7 +14,7 @@ const REASONS = Object.freeze({
   self: "A task cannot be related to itself.",
   missing: "Task unavailable.",
   notTask: "Only formal tasks can be related.",
-  inline: "This to-do takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.",
+  inline: "This checkbox takes its parent from its indentation in its note. Indent it there.",
   cycle: "This would close a cycle of subtasks and prerequisites.",
   family: "A task cannot wait for its own parent or subtask.",
 });

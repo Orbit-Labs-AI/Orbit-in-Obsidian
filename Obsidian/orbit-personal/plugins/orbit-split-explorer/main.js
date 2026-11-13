@@ -390,7 +390,7 @@ const STRINGS = {
     resolve: 'Keep both sides',
     rules: 'Agent rules on this device',
     rulesDesc: 'The same patterns, kept in this device’s plugin settings. They apply after this vault’s rules, so a line here wins. Moves are saved here when Save moves in is set to This device only.',
-    shareName: 'Share this device’s rules',
+    shareName: 'Use this device’s rules on all your devices',
     share: 'Move to this vault’s rules',
     shareDesc: (n) => `${n} ${n === 1 ? 'line applies' : 'lines apply'} only on this device. Move them to .split-explorer, and your other devices show the same split.`,
     check: 'Check an item',
@@ -674,7 +674,7 @@ const STRINGS = {
     resolve: '保留两侧',
     rules: '本设备的智能体规则',
     rulesDesc: '写法相同，保存在本设备的插件设置中，在本仓库的规则之后生效，所以这里的行优先。“移动后保存到”选“仅本设备”时，移动会写在这里。',
-    shareName: '共享本设备的规则',
+    shareName: '把本设备的规则用于你的所有设备',
     share: '移入本仓库的规则',
     shareDesc: (n) => `有 ${n} 行规则只在本设备生效。把它们移入 .split-explorer 后，你的其他设备也会显示相同的分区。`,
     check: '检查某一项',
@@ -4184,12 +4184,19 @@ class SplitExplorerPlugin extends Plugin {
     if (!this.reviewPagesCache[pane]) {
       const tops = this.paneTops(pane), pages = [];
       for (const [file, state] of this.reviewNotes) {
+        // A page among Obsidian's excluded files is not listed: Orbit Personal takes no review step on it.
+        if (this.excludedInObsidian(file.path)) continue;
         const slash = file.path.indexOf('/');
         if (slash < 0 ? pane === 'upper' : tops.has(file.path.slice(0, slash))) pages.push({ file, state });
       }
       this.reviewPagesCache[pane] = pages.sort((a, b) => treeOrder(a.file.path, b.file.path, newestFirst));
     }
     return this.reviewPagesCache[pane];
+  }
+
+  // Whether a path is among the files excluded in Obsidian (Settings → Files and links → Excluded files).
+  excludedInObsidian(path) {
+    try { return this.app.metadataCache.isUserIgnored?.(path) === true; } catch { return false; }
   }
 
   // How many pages wait for review in a view's pane: the number on its switch.

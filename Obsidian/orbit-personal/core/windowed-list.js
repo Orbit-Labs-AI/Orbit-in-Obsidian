@@ -1,7 +1,7 @@
 "use strict";
-// Windowed lists (Orbit Collab 0.1.0). A long list draws its first page of rows and adds the next page when the end of
-// what is drawn comes near the viewport, so opening a pane or a tab never builds hundreds of rows, excerpts and avatars at
-// once. The caller owns the rows and the count of rows it has drawn; this module owns only the end marker:
+// Windowed lists. A long list draws its first page of rows and adds the next page when the end of what is drawn comes
+// near the viewport, so opening a pane or a tab never builds hundreds of rows at once. The caller owns the rows and the
+// count of rows it has drawn; this module owns only the end marker:
 //
 //   const end = sentinel(listEl, { root: scrollEl, more: () => drawNextPage(), label: left => t("Show {count} more", { count: left }) });
 //   end.update(total - drawn);   // after every draw: hides the marker when nothing is left, else keeps it last in the list

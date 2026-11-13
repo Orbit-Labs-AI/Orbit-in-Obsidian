@@ -1,14 +1,14 @@
 "use strict";
-// Field controls shared by Board, Decisions and Notify: each field gets the control its function needs instead of
-// free text. Contract (stable; feature-detect new exports):
+// Field controls of Orbit Board's dialogs: each field gets the control its function needs instead of free text.
+// Contract:
 // - openListPicker(app, { title, items, multiple, selected, max, placeholder, empty, note, applyLabel, onApply })
 //   A searchable dialog. items: [{ id, title, meta, chip: { text, tone }, icon, disabled, search }]. Single: a click or
 //   Enter applies one id. Multiple: click rows to check several, then Add/Apply. onApply(id | ids) may be async; a
 //   thrown error shows inline and the dialog stays open.
-// - pickTasks(app, { tasks, selected, exclude, multiple, title, applyLabel, describe, onApply }) and
-//   pickDecision(app, { decisions, selected, onApply }) build items from records (taskItem / decisionItem).
-// - pickNotes(app, { exclude, max, note, onApply }) multi-selects Markdown notes (never Archive, private, hidden or
-//   Orbit data); onApply(paths).
+// - pickTasks(app, { tasks, selected, exclude, multiple, title, applyLabel, describe, onApply }) builds items from
+//   tasks (taskItem).
+// - pickNotes(app, { exclude, max, note, onApply }) multi-selects Markdown notes (never hidden notes, Obsidian's excluded
+//   files or Orbit's own files); onApply(paths).
 // - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips,
 //   drawn as the UI kit's filter chips (value only; no field name).
 // - tokenField(parent, { value, suggestions, placeholder, label, onChange, disabled, maxLength }) multi-select labels:
@@ -20,22 +20,19 @@
 // Every field element dispatches "change" after an explicit change and exposes `value` and `disabled` like a control.
 const obsidian = require("obsidian");
 const { Modal, setIcon } = obsidian;
-const { t } = require("./i18n");
-const kit = require("./ui-kit");
-const { archivedPath, within } = require("./markdown");
-const { inStore } = require("./store-layout");
-const { safeNotePath } = require("./core");
+const { t } = require("../../../core/i18n");
+const kit = require("../../../core/ui-kit");
+const { archivedPath, safePath } = require("../../../core/markdown");
+const { inStore } = require("../../../core/store-layout");
 
 // One tone per status and per priority for every chip that shows them (Board's cards, rows and dialogs, these pickers).
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
 const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
 const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
-const DECISION_STATES = { draft: ["Draft", "gray"], open: ["Voting", "accent"], closed: ["Closed", "green"] };
 const MAX_ROWS = 150;
-const ORBIT_KINDS = ["personal-tasks", "personal-board"];
 
 let styled = new WeakSet(), serial = 0;
-// One stylesheet per document, so every plugin that bundles this module gets the same look without Identity changes.
+// One stylesheet per document, injected the first time a control is drawn there.
 function ensureStyles(doc) {
   if (!doc?.head || styled.has(doc)) return;
   styled.add(doc);
@@ -71,7 +68,7 @@ function plainText(text) {
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "").replace(/\s+/g, " ").trim();
 }
 const fold = text => String(text ?? "").normalize("NFKC").toLocaleLowerCase();
-// Substring match on every word, so "周会 记录" finds "团队/会议记录/周会".
+// Substring match on every word, so "周会 记录" finds "工作/会议记录/周会".
 function matcher(query) {
   const words = fold(query).split(/\s+/).filter(Boolean);
   return text => { const haystack = fold(text); return words.every(word => haystack.includes(word)); };
@@ -214,21 +211,19 @@ function openListPicker(app, options) { const picker = new ListPicker(app, optio
 
 // ---- Record items ------------------------------------------------------------------------------------------------
 
-const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-// A task's status as shown everywhere: Archived wins over the stored status (old builds keep both fields).
+// A task's status as shown everywhere: Archived wins over the stored status (the task keeps both fields).
 function taskStatus(record) { return record?.values?.archived ? "archived" : record?.values?.status || "todo"; }
 function statusChip(record) {
-  if (conflicted(record)) return { text: t("Conflict"), tone: "red" };
   const status = taskStatus(record);
   return { text: t(STATUS_LABELS[status] || status), tone: STATUS_TONES[status] || "gray" };
 }
-// Where a task lives, as a short breadcrumb: its note (or project) and heading.
+// Where a task lives, as a short breadcrumb: its project, or its note and heading.
 function taskPlace(record) {
   const path = record?.source?.path || record?.values?.note || "";
   const file = path ? path.split("/").at(-1).replace(/\.md$/i, "") : "";
   const headings = (record?.source?.headings || []).map(item => plainText(typeof item === "string" ? item : item?.text ?? "")).filter(Boolean);
   if (headings[0] && fold(headings[0]) === fold(file)) headings.shift();
-  // Member task notes all share one file name; the project says more there.
+  // Every task of the task list lives in the same note; the project says more there.
   if (record?.source?.personal) return [plainText(record.values?.project || ""), ...headings.slice(-1)].filter(Boolean).join(" › ");
   return [record?.values?.project ? plainText(record.values.project) : "", plainText(file), ...headings.slice(-1)].filter(Boolean).join(" › ");
 }
@@ -236,23 +231,16 @@ function taskItem(record) {
   return { id: record.id, title: plainText(record.values?.title) || t("Untitled task"), meta: taskPlace(record), chip: statusChip(record),
     search: [record.values?.project, ...(record.values?.labels || [])].join(" ") };
 }
-function decisionItem(record) {
-  const [text, tone] = conflicted(record) ? ["Conflict", "red"] : record.archived ? ["Archived", "gray"] : DECISION_STATES[record.values?.status] || DECISION_STATES.open;
-  return { id: record.id, title: plainText(record.values?.title) || t("Untitled decision"), chip: { text: t(text), tone }, icon: "vote" };
-}
 function pickTasks(app, { tasks = [], selected = [], exclude = [], multiple = false, title, applyLabel, describe = taskItem, onApply, max, empty, note } = {}) {
   const skip = new Set(exclude);
   return openListPicker(app, { title: title || t(multiple ? "Choose tasks" : "Choose a task"), multiple, max, note, selected, applyLabel: applyLabel || t("Add"),
     placeholder: t("Find a task…"), empty: empty || t("No other tasks yet."), items: tasks.filter(task => !skip.has(task.id)).map(describe), onApply });
 }
-function pickDecision(app, { decisions = [], selected = "", onApply, title } = {}) {
-  return openListPicker(app, { title: title || t("Choose a decision"), selected: selected ? [selected] : [], placeholder: t("Find a decision…"),
-    empty: t("No decisions yet."), items: decisions.map(decisionItem), onApply });
-}
-// Markdown notes a task or decision may link: never Archive, private, hidden or ignored notes, nor Orbit's own data.
+// Markdown notes a task may link: never hidden notes or Obsidian's excluded files, nor Orbit's own files (its folder and
+// the task list and its quarter pages, wherever they are).
 function linkableNotes(app) {
-  const orbitData = file => inStore(file.path) || ORBIT_KINDS.includes(app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind);
-  return (app.vault?.getMarkdownFiles?.() || []).filter(file => safeNotePath(file.path) && !archivedPath(file.path, app) && !orbitData(file));
+  const orbitData = file => inStore(file.path) || app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind === "tasks";
+  return (app.vault?.getMarkdownFiles?.() || []).filter(file => safePath(file.path) && !archivedPath(file.path, app) && !orbitData(file));
 }
 function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply } = {}) {
   const skip = new Set(exclude);
@@ -572,7 +560,7 @@ const CSS = `
 `;
 
 module.exports = {
-  openListPicker, pickTasks, pickDecision, pickNotes, linkableNotes, taskItem, decisionItem, taskStatus, statusChip, taskPlace, plainText,
+  openListPicker, pickTasks, pickNotes, linkableNotes, taskItem, taskStatus, statusChip, taskPlace, plainText,
   chipList, tokenField, comboField, frequencyField, parseFrequency, formatFrequency, frequencyValue,
   STATUS_TONES, PRIORITY_TONES, STATUS_LABELS, ensureStyles,
 };

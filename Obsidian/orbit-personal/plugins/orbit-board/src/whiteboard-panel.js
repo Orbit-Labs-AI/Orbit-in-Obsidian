@@ -1,20 +1,19 @@
 "use strict";
 
-// Whiteboard layout of the Tasks tab (0.1.0-dev.5): OrbitBoardView methods applied by plugin.js. The visible formal
-// tasks (the tab's filters apply) are cards on a plane that pans and zooms; their parents, prerequisites and related
-// tasks are the edges of one SVG overlay. Only cards near the visible area are in the DOM. Dragging a card moves it on an
-// 8 px grid; dragging from a card's handle to another card connects them, and a small menu asks which relation. Every
-// edge edit is a task write (ui.js addRelation / removeRelation). Positions are this device's file in the store
-// (Identity's `board.layout.get` returns the team's fold, `board.layout.set` writes this device's moves), saved five
-// seconds after the last move and when the view closes. Tasks without a position take automatic places in free space,
-// to the right of the placed cards (wbAutoPlaces), which are saved only when a member moves the task or chooses Tidy
-// layout.
+// The whiteboard layout of the Tasks tab: OrbitBoardView methods applied by plugin.js. The tasks the tab shows (its
+// filters apply) are cards on a plane that pans and zooms; their parents, prerequisites and related tasks are the edges
+// of one SVG overlay. Only cards near the visible area are in the DOM. Dragging a card moves it on an 8 px grid; dragging
+// from a card's handle to another card connects them, and a small menu asks which relation. Every edge edit is a task
+// write (ui.js addRelation / removeRelation). Positions come from the record service (workspace.boardLayout() folds the
+// files of the person's devices; setBoardLayout() writes this device's moves), saved five seconds after the last move and
+// when the view closes. Tasks without a position take automatic places in free space, to the right of the placed cards
+// (wbAutoPlaces), which are saved only when the person moves the task or chooses Tidy layout.
 const { Menu } = require("obsidian");
 const kit = require("../../../core/ui-kit");
 const { t } = require("../../../core/i18n");
 const graph = require("../../../core/task-graph");
-const { statusChip } = require("../../../core/pickers");
-const { element, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, addRelation, removeRelation, errorText, plainTitleOf } = require("./ui");
+const { statusChip } = require("./pickers");
+const { element, dueLabel, isOverdue, addRelation, removeRelation, errorText, plainTitleOf } = require("./ui");
 
 const CARD = { width: 240, height: 96 }, GRID = 8, MARGIN = 240, MIN_ZOOM = 0.25, MAX_ZOOM = 2, SAVE_DELAY = 5000, GAP = 32, COLUMNS = 8;
 const SVG = "http://www.w3.org/2000/svg";
@@ -26,16 +25,16 @@ const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const finite = value => typeof value === "number" && Number.isFinite(value);
 
 const whiteboardPanel = {
-  // The view's whiteboard state outlives redraws: pan and zoom, the team's positions (`folded`), this device's moves not
+  // The view's whiteboard state outlives redraws: pan and zoom, the stored positions (`folded`), this device's moves not
   // saved yet (`pending`), refusals shown on cards.
   wbState() {
-    return this.wb ||= { x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), errors: new Map(), selected: "", unsupported: false, loading: null, timer: 0 };
+    return this.wb ||= { x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), errors: new Map(), selected: "", loading: null, timer: 0 };
   },
 
   renderWhiteboard(tasks, snapshot) {
     const wb = this.wbState(), doc = this.board.ownerDocument;
     this.board.classList.remove("is-scroll", "is-list", "is-lanes"); this.board.classList.add("is-whiteboard");
-    const nodes = tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind));
+    const nodes = tasks;
     Object.assign(wb, { nodes, byId: new Map(nodes.map(task => [task.id, task])), snapshot, auto: new Map(), autoKey: "",
       edges: graph.edgesOf(nodes), cycles: graph.cycleKeys(snapshot.tasks), cards: new Map() });
     // The whiteboard's controls live in the header's second row (view-options.js), where the progress is otherwise.
@@ -46,7 +45,6 @@ const whiteboardPanel = {
       control.dataset.focusKey = `wb-${key}`;
       return control;
     };
-    wb.notice = element(bar, "span", "orbit-board-wb-notice");
     icon("zoom-out", "Zoom out", () => this.wbZoom(wb.zoom / 1.25), "zoom-out");
     wb.zoomLabel = element(bar, "span", "orbit-board-wb-zoom");
     icon("zoom-in", "Zoom in", () => this.wbZoom(wb.zoom * 1.25), "zoom-in");
@@ -64,15 +62,14 @@ const whiteboardPanel = {
     const svg = wb.svg = doc.createElementNS?.(SVG, "svg") || element(layer, "div");
     svg.setAttribute("class", "orbit-board-wb-edges");
     if (svg.parentNode !== layer) layer.appendChild(svg);
-    if (!nodes.length) element(viewport, "p", "orbit-ui-empty orbit-board-empty", "No tasks match these filters. Clear the search or choose All.");
+    if (!nodes.length) element(viewport, "p", "orbit-ui-empty orbit-board-empty", "No tasks match these filters. Clear the search or the filters.");
     this.wbEvents(viewport);
-    this.wbNotice();
     this.wbApply();
     void this.wbLoad();
   },
 
-  // Where a task sits: this device's unsaved move, else the team's fold, else its automatic place (wbAutoPlaces, kept
-  // current by wbApply).
+  // Where a task sits: this device's unsaved move, else the stored position, else its automatic place (wbAutoPlaces,
+  // kept current by wbApply).
   wbPosition(id) {
     const wb = this.wb;
     return wb.pending.get(id) || wb.folded.get(id) || wb.auto.get(id) || { x: 0, y: 0 };
@@ -108,36 +105,25 @@ const whiteboardPanel = {
     return places;
   },
 
-  // The team's positions (Identity's board.layout.get). Without the request (an older Identity) positions stay in
-  // memory for this session and a note says so.
+  // The stored positions: the fold of every device's position file (the record service's workspace.boardLayout()).
   async wbLoad() {
     const wb = this.wbState(), api = this.plugin.provider();
-    if (wb.loading || !api) return;
-    if (typeof api.request !== "function") { wb.unsupported = true; this.wbNotice(); return; }
+    if (wb.loading || typeof api?.workspace?.boardLayout !== "function") return;
     wb.loading = (async () => {
       try {
-        const result = await api.request({ operation: "board.layout.get" }), folded = new Map();
+        const result = await api.workspace.boardLayout(), folded = new Map();
         for (const node of Array.isArray(result?.nodes) ? result.nodes : []) if (typeof node?.id === "string" && finite(node.x) && finite(node.y)) folded.set(node.id, { x: node.x, y: node.y, at: String(node.at || "") });
         const changed = JSON.stringify([...folded]) !== JSON.stringify([...wb.folded]);
-        wb.folded = folded; wb.unsupported = false;
+        wb.folded = folded;
         if (changed && wb.viewport?.isConnected) this.wbApply();
       } catch (error) {
-        if (/Unknown Identity request operation/.test(String(error?.message || ""))) wb.unsupported = true;
-        else this.plugin.logger?.warn?.("board.layout-read-failed", { error: error?.name || 'Error' });
-      } finally { wb.loading = null; this.wbNotice(); }
+        this.plugin.logger?.warn?.("board.layout-read-failed", { error: error?.name || 'Error' });
+      } finally { wb.loading = null; }
     })();
     return wb.loading;
   },
 
-  wbNotice() {
-    const wb = this.wb;
-    if (!wb?.notice) return;
-    wb.notice.textContent = wb.unsupported ? t("The layout is not saved: update Orbit Identity to share it.") : "";
-    wb.notice.hidden = !wb.unsupported;
-  },
-
-  // Moves a card (also the e2e harness's entry point): the position snaps to the grid and is saved five seconds after
-  // the last move.
+  // Moves a card: the position snaps to the grid and is saved five seconds after the last move.
   wbMove(id, x, y) {
     const wb = this.wbState();
     wb.pending.set(id, { id, x: snap(x), y: snap(y), at: new Date().toISOString() });
@@ -146,30 +132,26 @@ const whiteboardPanel = {
     if (wb.viewport?.isConnected) this.wbApply();
   },
 
-  // Writes this device's unsaved moves (board.layout.set merges them into this device's file). Kept in memory when the
-  // request is missing or fails; a later save tries again.
+  // Writes this device's unsaved moves (workspace.setBoardLayout merges them into this device's position file). They
+  // stay in memory when the write fails; a later save tries again.
   async wbSave() {
     const wb = this.wb;
     clearTimeout(wb?.timer);
-    if (!wb?.pending.size || wb.unsupported) { this.wbNotice(); return false; }
+    if (!wb?.pending.size) return false;
     const api = this.plugin.provider(), nodes = [...wb.pending.values()].sort((a, b) => a.id.localeCompare(b.id));
-    if (typeof api?.request !== "function") { wb.unsupported = Boolean(api); this.wbNotice(); return false; }
+    if (typeof api?.workspace?.setBoardLayout !== "function") return false;
     try {
-      await api.request({ operation: "board.layout.set", nodes });
+      await api.workspace.setBoardLayout({ nodes });
       for (const node of nodes) { if (wb.pending.get(node.id) === node) wb.pending.delete(node.id); wb.folded.set(node.id, node); }
       return true;
     } catch (error) {
-      if (/Unknown Identity request operation/.test(String(error?.message || ""))) wb.unsupported = true;
-      else {
-        this.plugin.logger?.warn?.("board.layout-write-failed", { nodes: nodes.length, error: error?.name || 'Error' });
-        this.showStatus?.(t("{field}: {value}", { field: t("Save layout"), value: errorText(error) }));
-      }
-      this.wbNotice();
+      this.plugin.logger?.warn?.("board.layout-write-failed", { nodes: nodes.length, error: error?.name || 'Error' });
+      this.showStatus?.(t("{field}: {value}", { field: t("Save layout"), value: errorText(error) }));
       return false;
     }
   },
 
-  // Tidy layout: every shown task arranged anew (wbArrange) becomes this device's newest entries, so the team sees them.
+  // Tidy layout: every shown task arranged anew (wbArrange) becomes this device's newest positions.
   async wbTidy() {
     const wb = this.wb, at = new Date().toISOString(), places = this.wbArrange(wb.nodes);
     for (const task of wb.nodes) { const place = places.get(task.id); if (place) wb.pending.set(task.id, { id: task.id, x: place.x, y: place.y, at }); }
@@ -217,16 +199,15 @@ const whiteboardPanel = {
     this.wbEdges();
   },
 
-  // A card: title, status, people and due date; the handle on its right edge starts a connection.
+  // A card: title, status and due date; the handle on its right edge starts a connection.
   wbCard(task) {
-    const wb = this.wb, value = task.values, snapshot = wb.snapshot;
+    const wb = this.wb, value = task.values;
     const card = element(wb.layer, "article", "orbit-board-wb-card orbit-ui-card");
     card.dataset.taskId = task.id; card.dataset.focusKey = `${task.id}-wb`; card.tabIndex = 0; card.dataset.status = value.status || "";
     element(card, "div", "orbit-board-wb-title").textContent = plainTitleOf(task);
     const meta = element(card, "div", "orbit-board-wb-meta");
     const status = statusChip(task), state = element(meta, "span", "orbit-ui-chip"); state.textContent = status.text; state.dataset.tone = status.tone;
     if (value.due) { const due = element(meta, "span", "orbit-ui-chip orbit-board-due"); due.textContent = dueLabel(value.due); due.dataset.tone = isOverdue(value) ? "red" : "gray"; }
-    if (assigneesOf(task).length) this.renderPeople(meta, assigneesOf(task), snapshot, { max: 3 });
     const error = wb.errors.get(task.id);
     if (error) { const line = element(card, "p", "orbit-board-wb-error"); line.textContent = error; line.setAttribute("role", "alert"); }
     const handle = element(card, "span", "orbit-board-wb-handle");
@@ -242,7 +223,7 @@ const whiteboardPanel = {
     return card;
   },
 
-  // Dragging a card: it follows the pointer and lands on the grid. A press without movement selects nothing.
+  // Dragging a card: it follows the pointer and lands on the grid. A press without movement changes nothing.
   wbMoveDrag(event, card, task) {
     const wb = this.wb, start = this.wbPosition(task.id), from = { x: event.clientX, y: event.clientY };
     let moved = false;
@@ -287,8 +268,8 @@ const whiteboardPanel = {
     doc.addEventListener("pointermove", move); doc.addEventListener("pointerup", end);
   },
 
-  // Adds a relation (also the e2e harness's entry point): `parent` makes `to` a subtask of `from`, `blocks` makes `to`
-  // wait for `from`, `related` relates them. A refusal shows on the card that would change; returns { ok, error }.
+  // Adds a relation: `parent` makes `to` a subtask of `from`, `blocks` makes `to` wait for `from`, `related` relates them.
+  // A refusal shows on the card that would change; returns { ok, error }.
   async connectTasks(kind, from, to) {
     return this.wbEdit(to, () => addRelation(this.plugin, kind, from, to));
   },

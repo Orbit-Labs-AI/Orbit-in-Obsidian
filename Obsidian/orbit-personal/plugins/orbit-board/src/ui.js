@@ -1,34 +1,32 @@
 "use strict";
 
-// Shared Board constants and DOM/format helpers used by several panels and modals.
+// Orbit Board's shared helpers: constants, DOM builders, how values read, the filters, the order and ranks of tasks,
+// menus, the list rows of the dialogs, and the relations between tasks (parent, subtasks, related tasks, prerequisites).
 const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
 const kit = require("../../../core/ui-kit");
 const { normalize, blocks, displayLines } = require("../../../core/excerpt");
-const { canEdit } = require("../../../core/permissions");
 const { t, language } = require("../../../core/i18n");
-const relevance = require("../../../core/relevance");
-const { PRIORITIES, safeNotePath } = require("../../../core/core");
+const { formatFrequency } = require("./pickers");
+const { PRIORITIES } = require("../../../core/core");
+const graph = require("../../../core/task-graph");
 
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
-const OTHER_ASSIGNEES = "@unregistered";
-const TASK_FIELDS = [
-  "title", "description", "status", "assignee", "priority", "labels", "project",
-  "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission",
-];
-// Scanned records that are not tasks: mentions and decision requests (Mentions & requests).
-const MENTION_KINDS = ["mention", "request"];
-const PERMISSION_LABELS = { team: "Team", participants: "Participants", owner: "Owner only" };
-const FILTER_FIELDS = ["assignee", "status", "priority", "label", "project", "cycle", "query"];
+// The fields of a task that the task editor reads and writes.
+const TASK_FIELDS = ["title", "description", "status", "priority", "labels", "project", "cycle", "due", "parentId", "blockedBy", "rank", "archived"];
 const STATUS_LABELS = {
   backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review",
   done: "Done", canceled: "Canceled", archived: "Archived",
 };
 const DEFAULT_TASK = {
-  title: "", description: "", status: "todo", assignee: "", priority: "none",
-  labels: [], project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [],
-  rank: 1024, archived: false, parentId: "", permission: "team",
+  title: "", description: "", status: "todo", priority: "none", labels: [], project: "", cycle: "", due: "",
+  parentId: "", blockedBy: [], rank: 1024, archived: false,
 };
+const FIELD_LABELS = { parentId: "Parent task", blockedBy: "Blocked by", related: "Related tasks", links: "Related documents", due: "Due date" };
+
+// A checkbox of a note (nativeKind "todo"), as opposed to a task of the task list: it keeps the Markdown of its note,
+// so the Board changes only its title and its completion.
+const isTodo = record => record?.nativeKind === "todo";
 
 function element(parent, tag, className, text) {
   const node = parent.ownerDocument.createElement(tag);
@@ -69,19 +67,8 @@ function select(parent, entries, value) {
   return node;
 }
 
-function property(parent, name, help, wide = false) {
-  const wrap = element(parent, "label", `orbit-board-property${wide ? " is-wide" : ""}`);
-  element(wrap, "span", "orbit-board-property-name", name);
-  if (help) element(wrap, "span", "orbit-board-help", help);
-  return wrap;
-}
-
 function titleCase(value) {
   return STATUS_LABELS[value] || (value ? value[0].toUpperCase() + value.slice(1) : "None");
-}
-
-function conflicted(record) {
-  return Object.keys(record?.conflicts || {}).length > 0;
 }
 
 function same(a, b) {
@@ -104,11 +91,6 @@ function display(value) {
   return JSON.stringify(value, null, 2);
 }
 
-function short(value, length = 140) {
-  const text = display(value);
-  return text.length > length ? `${text.slice(0, length)}…` : text;
-}
-
 function dateTime(value) {
   if (!value) return t("Time unavailable");
   const date = new Date(value);
@@ -116,23 +98,20 @@ function dateTime(value) {
 }
 
 function taskTitle(record) {
-  return friendly(record?.values?.title) || t(conflicted(record) ? "Task needs resolution" : "Untitled task");
+  return friendly(record?.values?.title) || t("Untitled task");
 }
 
-// Never use journal IDs, document hashes or generated filenames as UI labels.
+// Record IDs and content hashes never show as labels.
 function friendly(value) {
   return String(value ?? "").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi, t("Reference"));
-}
-function sourceLabel(record) {
-  return record?.source?.managed ? taskTitle(record) : friendly(record?.source?.path || record?.values?.note || "");
 }
 function richText(record, full = false) {
   const text = full ? record.source?.text || record.values.description || record.values.title : record.values.title;
   return String(text || "").replace(/<!--\s*orbit-[\s\S]*?-->/g, "").replace(/\s+\^orbit-[\w-]+(?=\s|$)/g, "");
 }
-// A source block (a mention, an inline todo line) rendered on its own as it reads in its note (R7): the indentation a
-// nested item or continuation has in the note is removed, so it never turns into a code block, and code fences and $$
-// math keep both delimiters. Orbit markers stay out.
+// A checkbox's block rendered on its own as it reads in its note: the indentation a nested item or a continuation has in
+// the note is removed, so it never turns into a code block, and code fences and $$ math keep both delimiters. Orbit's
+// markers stay out.
 function sourceMarkdown(record) {
   const text = record?.source?.text;
   if (typeof text !== "string" || !text.trim()) return richText(record, true);
@@ -141,23 +120,13 @@ function sourceMarkdown(record) {
 }
 function renderMarkdown(app, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
-  void Promise.resolve(MarkdownRenderer.render(app, text || "", target, sourcePath || "", owner)).then(() => tidyMentions(target), () => {
+  void Promise.resolve(MarkdownRenderer.render(app, text || "", target, sourcePath || "", owner)).catch(() => {
     target.textContent = t("Preview unavailable. Open the source to read this content.");
   });
   return target;
 }
-// Chinese text puts no space before full-width punctuation: "@Alice ：" reads "@Alice：", and a mention drawn as a
-// circle never leaves an orphaned gap before "：". Only whitespace next to a rendered mention pill changes.
-const FULL_WIDTH_AFTER = /^\s+(?=[：，。；、！？）】」』])/u, FULL_WIDTH_BEFORE = /(?<=[（【「『])\s+$/u;
-function tidyMentions(root) {
-  for (const mention of root?.querySelectorAll?.(".orbit-mention") || []) {
-    const next = mention.nextSibling, previous = mention.previousSibling;
-    if (next?.nodeType === 3 && FULL_WIDTH_AFTER.test(next.textContent)) next.textContent = next.textContent.replace(FULL_WIDTH_AFTER, "");
-    if (previous?.nodeType === 3 && FULL_WIDTH_BEFORE.test(previous.textContent)) previous.textContent = previous.textContent.replace(FULL_WIDTH_BEFORE, "");
-  }
-}
-// Labels by ID for one record list (a snapshot's tasks or decisions), built once per list, fallback and language: a
-// dialog asks for several labels per refresh, and each listing sorts every record.
+// Labels by ID for one list of tasks, built once per list and language: a dialog asks for several labels per refresh,
+// and each listing sorts every task.
 const entryCache = new WeakMap();
 function entryLabels(records, fallback) {
   let byKind = entryCache.get(records);
@@ -166,41 +135,40 @@ function entryLabels(records, fallback) {
   if (!byKind.has(key)) byKind.set(key, new Map(recordEntries(records, fallback)));
   return byKind.get(key);
 }
+// A unique label per task: its title, then its project (a task of the task list) or its note and line (a checkbox).
 function recordEntries(records, fallback) {
   const entries = [...records].sort((a, b) => a.id.localeCompare(b.id));
   const counts = new Map(), used = new Set();
   return entries.map(record => {
     const title = friendly(record.values.title) || t(fallback);
-    const context = record.source?.managed ? record.values.project : sourceLabel(record) && `${sourceLabel(record)}:${(record.source?.line || 0) + 1}`;
+    const context = record.source?.personal ? friendly(record.values.project || "") : record.source?.path ? `${friendly(record.source.path)}:${(record.source.line || 0) + 1}` : "";
     const label = context ? `${title} — ${context}` : title;
     let count = (counts.get(label) || 0) + 1, unique = count > 1 ? `${label} (${count})` : label;
     while (used.has(unique)) { count++; unique = `${label} (${count})`; }
     counts.set(label, count); used.add(unique);
-    return [record.id, `${unique}${conflicted(record) ? ` · ${t("Conflict")}` : ""}`];
+    return [record.id, unique];
   });
 }
 function fieldLabel(field) {
-  return t({ parentId: "Parent task", decisionId: "Linked decision", taskId: "Linked task", blockedBy: "Blocked by", permission: "Permissions", assignee: "Assigned to", due: "Due date" }[field] || titleCase(field));
+  return t(FIELD_LABELS[field] || titleCase(field));
 }
-function fieldValue(field, value, snapshot = {}, record) {
-  const lookup = (records, id, fallback) => (records ? entryLabels(records, fallback).get(id) : null) || t(fallback);
-  if (["parentId", "taskId"].includes(field)) return value ? lookup(snapshot.tasks, value, "Unavailable task") : t("None");
-  if (field === "blockedBy") return (value || []).map(id => lookup(snapshot.tasks, id, "Unavailable task")).join(", ") || t("None");
-  if (field === "decisionId") return value ? lookup(snapshot.decisions, value, "Unavailable decision") : t("None");
-  if (field === "permission") return t(PERMISSION_LABELS[value] || "Team");
-  if (field === "outcome") return value ? friendly(record?.values.options?.find(option => option.id === value)?.label) || t("Unavailable option") : t("Not finalized");
-  if (field === "options") return (value || []).map(option => friendly(option.label)).join("\n");
+// How a stored value reads: tasks by their titles, documents by their names, statuses and priorities in words.
+function fieldValue(field, value, snapshot = {}) {
+  const lookup = id => (snapshot.tasks ? entryLabels(snapshot.tasks, "Unavailable task").get(id) : null) || t("Unavailable task");
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  if (value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length)) return t("None");
+  if (field === "parentId") return lookup(value);
+  if (field === "blockedBy" || field === "related") return list.map(lookup).join(t(", "));
+  if (field === "links" || field === "note") return list.map(noteName).join(t(", "));
+  if (field === "status" || field === "priority") return t(titleCase(value));
+  if (field === "cycle") return friendly(formatFrequency(value));
+  if (field === "labels") return list.map(friendly).join(t(", "));
   if (typeof value === "boolean") return t(value ? "Yes" : "No");
-  return friendly(t(display(value)));
-}
-function canWriteTask(record, actor, resolve = false) {
-  if (!record) return false;
-  if (resolve && !record.conflicts?.permission && !record.conflicts?.owner) return canEdit({ ...record, conflicts: {} }, actor);
-  return canEdit(record, actor);
+  return friendly(display(value));
 }
 
-// Keep every visible item, even when its parent is filtered, in another status,
-// missing, or cyclic. Only same-group parents determine ordering/indentation.
+// Keep every visible item, even when its parent is filtered, in another status, missing, or cyclic. Only parents in the
+// same group decide the order and the indentation.
 function hierarchy(records) {
   const byId = new Map(records.map(record => [record.id, record])), children = new Map(), seen = new Set(), result = [];
   for (const record of records) {
@@ -222,73 +190,7 @@ function hierarchy(records) {
   return result;
 }
 
-function emptyFilters() {
-  return Object.fromEntries(FILTER_FIELDS.map((field) => [field, ""]));
-}
-
-// Members by login, sorted, once per snapshot (snapshots are cached per data revision): every card's people line asks.
-const memberCache = new WeakMap();
-function memberEntries(snapshot) {
-  if (memberCache.has(snapshot)) return memberCache.get(snapshot);
-  const members = new Map();
-  for (const member of snapshot.members) {
-    if (!conflicted(member)) members.set(member.id, member.values.label || member.id);
-  }
-  // Source mentions are not membership records.
-  if (snapshot.actor && !members.has(snapshot.actor)) members.set(snapshot.actor, snapshot.actor);
-  const entries = [...members].sort(([a], [b]) => a.localeCompare(b)).map(([id, label]) => [id, label === id ? `@${id}` : `${label} · @${id}`]);
-  memberCache.set(snapshot, entries);
-  return entries;
-}
-// The same members as a Map from login to label, once per snapshot.
-const memberMaps = new WeakMap();
-function memberIndex(snapshot) {
-  if (!memberMaps.has(snapshot)) memberMaps.set(snapshot, new Map(memberEntries(snapshot)));
-  return memberMaps.get(snapshot);
-}
-
-function assigneesOf(task) {
-  return task.assignees || (task.values.assignee ? [task.values.assignee] : []);
-}
-
-function hasOnlyUnregisteredAssignees(task, members) {
-  const assigned = assigneesOf(task);
-  return assigned.length > 0 && !assigned.some(id => members.has(id));
-}
-
-// What a snapshot knows about relations (relevance.js), built once per snapshot: the mentions a task converted or
-// linked, and the documents assigned to each member.
-const relationCache = new WeakMap();
-function relations(snapshot) {
-  let context = relationCache.get(snapshot);
-  if (!context) {
-    const tasks = snapshot.tasks || [], assigned = new Map();
-    context = { converted: relevance.convertedMentions(tasks), assigned: login => {
-      if (!assigned.has(login)) assigned.set(login, relevance.assignedDocuments(tasks, login));
-      return assigned.get(login);
-    } };
-    relationCache.set(snapshot, context);
-  }
-  return context;
-}
-
-// The member filter. "Related to me" (@me) is relevance.md's rule for the record's kind; a member avatar lists the tasks
-// assigned to that member and the mentions that name them in their own lines. `context` is relations(snapshot) plus
-// `broadcast` (Mentions' "Include @all"). Other symbols (@unassigned aside) do not narrow.
-function memberMatch(task, member, actor, context) {
-  if (!member) return true;
-  if (member === "@unassigned") return !assigneesOf(task).length;
-  if (member.startsWith("@") && member !== "@me") return true;
-  const login = member === "@me" ? actor : member;
-  if (!login) return false;
-  if (MENTION_KINDS.includes(task.nativeKind)) {
-    return relevance.mentionRelated(task, login, { converted: context.converted, assignedDocuments: context.assigned(login), broadcast: context.broadcast === true });
-  }
-  return member === "@me" ? relevance.taskRelated(task, login) : assigneesOf(task).includes(login);
-}
-
-// A filter's values: a list (the Board's filters, 0.1.0-dev.6), or one text in which a saved view joins several values
-// with line breaks (journal views hold one text per field).
+// A filter's values: a list, or one text that holds several values on separate lines.
 const filterList = value => Array.isArray(value) ? value : value ? String(value).split("\n").filter(Boolean) : [];
 // Due date filters: overdue (open tasks only), due today, due within the next 7 days, no due date.
 function dueMatch(value, kinds) {
@@ -297,29 +199,23 @@ function dueMatch(value, kinds) {
   return kinds.some(kind => kind === "none" ? !due : kind === "overdue" ? isOverdue(value) : kind === "today" ? due === today : kind === "week" ? Boolean(due) && due >= today && due <= week : false);
 }
 
-function matches(task, state, actor, context = {}) {
+// The Tasks filters ({ status, priority, labels, project, due, query }). Archived is a status: the status filter's
+// Archived lists archived tasks, and every view without it hides them.
+function matches(task, filters = {}) {
   const value = task.values;
-  const f = state.filters;
-  // Archived is a status: the status filter's Archived lists archived tasks, and every view without it hides them.
-  // Under Archived, "Related to me" asks whether the task was related before it was archived.
-  if (conflicted(task)) return false;
-  const statuses = filterList(f.status), archived = statuses.includes("archived");
+  const statuses = filterList(filters.status), archived = statuses.includes("archived");
   if (value.archived ? !archived : statuses.length && !statuses.includes(value.status)) return false;
-  if (!memberMatch(value.archived ? { ...task, values: { ...value, archived: false } } : task, f.assignee, actor, context)) return false;
-  for (const key of ["priority", "project", "cycle"]) {
-    const list = filterList(f[key]);
+  for (const key of ["priority", "project"]) {
+    const list = filterList(filters[key]);
     if (list.length && !list.includes(key === "priority" ? value.priority || "none" : value[key] || "")) return false;
   }
-  const labels = filterList(f.label);
+  const labels = filterList(filters.labels);
   if (labels.length && !(value.labels || []).some(label => labels.includes(label))) return false;
-  // The Filter popover's assignees (several members, or @unassigned): any of them.
-  const people = filterList(f.assignees);
-  if (people.length && !people.some(login => login === "@unassigned" ? !assigneesOf(task).length : assigneesOf(task).includes(login))) return false;
-  const due = filterList(f.due);
+  const due = filterList(filters.due);
   if (due.length && !dueMatch(value, due)) return false;
-  const query = String(f.query || "").trim().toLocaleLowerCase();
-  // The source path is searchable too, so a document's name or path finds the tasks written in it.
-  return !query || [task.id, value.title, value.description, value.assignee, value.project, value.cycle, task.source?.path, value.note, ...(value.labels || [])]
+  const query = String(filters.query || "").trim().toLocaleLowerCase();
+  // The note's path is searchable too, so a note's name finds the checkboxes written in it.
+  return !query || [value.title, value.description, value.project, value.cycle, task.source?.path, ...(value.labels || [])]
     .some((part) => String(part || "").toLocaleLowerCase().includes(query));
 }
 
@@ -336,22 +232,20 @@ function reachable(id, tasks, linked) {
 // A task's subtasks at any depth; none of them can become its parent.
 const descendantsOf = (id, tasks) => reachable(id, tasks, task => [task.values.parentId]);
 
-// Documents a task links. Member task notes keep a list (`links`); other tasks have their single linked note, if it is
-// not the task's own source.
+// The documents a task of the task list links (`links`). A checkbox links none: its note is its source.
 function documentLinks(record) {
-  if (record?.source?.personal) return [...(record.values.links || [])];
-  const note = record?.values?.note;
-  return note && note !== record.source?.path ? [note] : [];
+  return record?.source?.personal ? [...(record.values.links || [])] : [];
 }
 const noteName = path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""));
+// Whether a linked document is gone from the vault.
+const missingNote = (app, path) => !app?.vault?.getAbstractFileByPath?.(path);
 
 function rank(record) {
   return Number.isFinite(record.values.rank) ? record.values.rank : 0;
 }
 
-// When a task was created, for "Newest first": its `createdAt` (from 0.1.0), else a rank that is a timestamp (the
-// bridge's default rank was Date.now() and is −Date.now() from 0.1.0), else nothing. [known, value]: tasks with a time
-// come first, newest first; the others follow by rank, the highest (the latest added before 0.1.0) first.
+// When a task was created, for "Newest first": its `createdAt`, else a rank that is a timestamp, else nothing.
+// [known, value]: tasks with a time come first, newest first; the others follow by rank, the highest first.
 function createdKey(record) {
   const at = Date.parse(record.values?.createdAt || "");
   if (Number.isFinite(at)) return [0, at];
@@ -363,10 +257,9 @@ function newerFirst(a, b) {
   return ka - kb || vb - va;
 }
 
-// rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI
-// language. Each key has its own direction (most urgent, earliest due, newest and A to Z first); `direction` "asc" or
-// "desc" may reverse it (Manual order has none), and tasks without a priority or a due date stay last either way.
-// Ties go newest first, then by rank.
+// Each sort key has its own direction (most urgent, earliest due, newest and A to Z first); `direction` "asc" or "desc"
+// may reverse it (Manual order has none), and tasks without a priority or a due date stay last either way. "updated"
+// needs the caller's clock. Ties go newest first, then by rank.
 const NATURAL_ORDER = { priority: "desc", due: "asc", updated: "desc", title: "asc", created: "desc" };
 function compareTasks(sortBy, updatedAt, direction) {
   const titles = sortBy === "title" ? collator() : null, sign = direction && NATURAL_ORDER[sortBy] && direction !== NATURAL_ORDER[sortBy] ? -1 : 1;
@@ -384,7 +277,7 @@ function compareTasks(sortBy, updatedAt, direction) {
     return order || newerFirst(a, b) || rank(a) - rank(b) || a.id.localeCompare(b.id);
   };
 }
-// Names sort the way the UI language reads them (pinyin order in Chinese), with numbers in numeric order.
+// Names sort the way the interface language reads them (pinyin order in Chinese), with numbers in numeric order.
 function collator() {
   try { return new Intl.Collator(language() === "en" ? "en" : "zh-CN", { numeric: true, sensitivity: "base" }); }
   catch { return { compare: (a, b) => String(a).localeCompare(String(b)) }; }
@@ -401,13 +294,13 @@ function between(before, after) {
 }
 
 function nextRank(tasks) {
-  const maximum = tasks.filter((task) => !conflicted(task)).reduce((value, task) => Math.max(value, rank(task)), 0);
+  const maximum = tasks.reduce((value, task) => Math.max(value, rank(task)), 0);
   return between({ values: { rank: maximum } }, null);
 }
 
-// The rank of a new task: before every other, so it comes first in Manual order (0.1.0).
+// The rank of a new task: before every other, so it comes first in Manual order.
 function firstRank(tasks) {
-  const minimum = tasks.filter((task) => !conflicted(task)).reduce((value, task) => Math.min(value, rank(task)), 0);
+  const minimum = tasks.reduce((value, task) => Math.min(value, rank(task)), 0);
   return between(null, { values: { rank: minimum } });
 }
 
@@ -422,27 +315,13 @@ function assertUnchanged(base, current, fields) {
   }
 }
 
-function renderConflicts(parent, record, snapshot) {
-  for (const [field, candidates] of Object.entries(record.conflicts || {})) {
-    const detail = element(parent, "details", "orbit-board-conflict");
-    element(detail, "summary", "", t("{field} · conflicting versions", { field: fieldLabel(field) }));
-    for (const candidate of candidates) {
-      element(detail, "p", "orbit-board-help", `${candidate.by || candidate.actor ? `@${candidate.by || candidate.actor}` : t("Unknown")} · ${dateTime(candidate.at)}`);
-      element(detail, "pre", "orbit-board-plain", fieldValue(field, candidate.value, snapshot, record));
-    }
-  }
-}
-
 module.exports = {
-  VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, MENTION_KINDS, relations, memberMatch, memberIndex,
-  reachable, descendantsOf, documentLinks, noteName, PERMISSION_LABELS, FILTER_FIELDS, STATUS_LABELS, DEFAULT_TASK,
-  element, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
-  taskTitle, friendly, sourceLabel, richText, sourceMarkdown, renderMarkdown, recordEntries, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters,
-  memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, firstRank, changedFields, assertUnchanged,
-  renderConflicts,
+  VIEW_TYPE, DRAG_TYPE, TASK_FIELDS, STATUS_LABELS, DEFAULT_TASK, isTodo, reachable, descendantsOf, documentLinks, noteName, missingNote,
+  element, input, options, select, titleCase, same, copy, display, dateTime, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown,
+  recordEntries, fieldLabel, fieldValue, hierarchy, matches, rank, compareTasks, collator, between, nextRank, firstRank, changedFields, assertUnchanged,
 };
 
-// Tasks panel helpers: inline errors, compact due dates, subtask progress, the single jump target and assignee picking.
+// Inline errors, due dates, subtask progress and the jump to a task's place in its note.
 
 // Localized, ID-free text for an inline status line. Untranslated low-level text falls back to a generic message.
 function errorText(error) {
@@ -458,7 +337,7 @@ function localDay(date = new Date()) {
 function isOverdue(values) {
   return Boolean(values?.due) && values.due < localDay() && !["done", "canceled"].includes(values.status);
 }
-// Month and day in the current year, the full date otherwise; the UI language decides the format.
+// Month and day in the current year, the full date otherwise; the interface language decides the format.
 function dueLabel(value) {
   const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(value || "");
   if (!match) return friendly(value);
@@ -466,68 +345,36 @@ function dueLabel(value) {
   try { return date.toLocaleDateString(language() === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }); }
   catch { return value; }
 }
-// Prefer the store's progress; the fallback also counts task-like children that are neither canceled nor archived.
+// The record service's progress; the fallback counts the subtasks that are neither canceled nor archived.
 function subtaskProgress(task, tasks = []) {
   if (Number.isFinite(task.progress?.total) && Number.isFinite(task.progress?.done)) return { done: task.progress.done, total: task.progress.total };
-  const children = tasks.filter(record => record.id !== task.id && record.values.parentId === task.id && !MENTION_KINDS.includes(record.nativeKind)
-    && record.values.status !== "canceled" && !record.values.archived);
+  const children = tasks.filter(record => record.id !== task.id && record.values.parentId === task.id && record.values.status !== "canceled" && !record.values.archived);
   return { done: children.filter(record => record.values.status === "done").length, total: children.length };
 }
-// One jump per task: its member-document block, inline todo line or document task; a journal task falls back to its linked note.
+// Every task has one place to jump to: its block in the task list, or its checkbox line in its note.
 function taskLocation(record) {
-  return record?.source?.path ? "source" : record?.values?.note ? "note" : "";
+  return record?.source?.path ? "source" : "";
 }
 async function openTaskLocation(plugin, record) {
-  if (record.source?.path) {
-    const api = plugin.provider();
-    if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
-    return api.workspace.openSource(record.id);
-  }
-  if (record.values.note) return plugin.openNote(record.values.note);
-  throw new Error("This task has no source document.");
-}
-// Opens the member picker and saves against the displayed revision; `run` reports errors inline.
-function pickAssignees(plugin, task, run) {
+  if (!record?.source?.path) throw new Error("This task has no source document.");
   const api = plugin.provider();
-  const save = selected => run(async () => {
-    const current = await plugin.readyProvider(true);
-    if (!canEdit(current.get("task", task.id), current.getActor())) throw new Error("You do not have permission to edit this item.");
-    await current.mutate("task", task.id, task.source ? { assignees: selected } : { assignee: selected[0] || "" }, { expectedHeads: task.heads });
-  });
-  if (task.source) api?.pickMembers(assigneesOf(task), save);
-  else api?.pickMember(selected => save(selected ? [selected] : []), true);
+  if (!api) throw new Error("Enable Orbit Personal first.");
+  return api.workspace.openSource(record.id);
 }
-Object.assign(module.exports, { errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, pickAssignees });
+Object.assign(module.exports, { errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation });
 
-// Orbit Comments renders every discussion. Reacquire its API for each render: null while it is disabled, outdated or unloading.
-const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
-const retiredComments = new WeakSet();
-function commentsApi(app) {
-  const api = app?.plugins?.plugins?.["orbit-comments"]?.api;
-  return api?.version === 1 && typeof api.renderDiscussion === "function" && !retiredComments.has(api) ? api : null;
-}
-// An unloading instance may still expose its API while it disposes the threads it rendered; never render through it again.
-function retireComments(app) {
-  const api = app?.plugins?.plugins?.["orbit-comments"]?.api;
-  if (api && typeof api === "object") retiredComments.add(api);
-}
-// One muted line where a thread would be.
-function commentsPlaceholder(parent) {
-  return element(parent, "p", "orbit-board-comments-missing", COMMENTS_MISSING);
-}
-Object.assign(module.exports, { COMMENTS_MISSING, commentsApi, retireComments, commentsPlaceholder });
-
-// Board UI kit helpers: tinted chips, overflow menus and click-versus-selection checks.
-// The kit's tinted pill (orbit-ui-chip) for a kind, state or priority; text is translated unless raw (user content such
-// as member names or values). `options` is { raw, className }, or `true` for raw.
+// Tinted chips, menus and the click-versus-selection check.
+// The kit's tinted pill (orbit-ui-chip) for a state or a priority; text is translated unless raw (the person's own text
+// such as labels). `options` is { raw, className }, or `true` for raw.
 function chip(parent, text, tone = "gray", options = {}) {
   const { raw = false, className = "" } = typeof options === "boolean" ? { raw: options } : options || {};
   const node = element(parent, "span", `orbit-ui-chip${className ? ` ${className}` : ""}`);
   if (raw) node.textContent = String(text ?? ""); else node.textContent = t(String(text ?? ""));
   node.dataset.tone = tone; return node;
 }
-// Entries: { title, icon, action, disabled, checked, warning, label } or "separator"; `label` shows user text as is.
-// Opens at the pointer, or under the anchor when the keyboard activated it. Failures go to the view's status line.
+// Entries: { title, icon, action, disabled, checked, warning, label } or "separator"; `label` shows the person's text
+// as it is. Opens at the pointer, or under the anchor when the keyboard activated it. Failures go to the view's status
+// line.
 function openMenu(plugin, entries, event, anchor, view = null) {
   if (typeof Menu !== "function") return null;
   const menu = new Menu();
@@ -554,46 +401,16 @@ function selectionWithin(node) {
   const selection = node?.ownerDocument?.getSelection?.();
   return Boolean(selection && !selection.isCollapsed && node.contains(selection.anchorNode));
 }
-Object.assign(module.exports, { chip, openMenu, selectionWithin, tidyMentions, collator });
+Object.assign(module.exports, { chip, openMenu, selectionWithin });
 
-// Where a stored document path lives now (Identity's moves; the path itself while it exists or when nothing is known).
-function followPath(api, path) {
-  let next = null;
-  try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
-  return next && safeNotePath(next) ? next : path;
-}
-// Journal tasks (older builds) keep their related note in the journal; the Board shows it at its current path. Indexed
-// tasks already come followed from the workspace.
-function followTasks(api, tasks) {
-  return tasks.map(task => {
-    const note = task?.values?.note;
-    if (task?.source || typeof note !== "string" || !note) return task;
-    const next = followPath(api, note);
-    return next === note ? task : { ...task, values: { ...task.values, note: next } };
-  });
-}
-Object.assign(module.exports, { followPath, followTasks });
-
-// The admin role (Orbit Identity 0.0.9+, feature-detected): whether the reader is one of the team's admins. An admin's
-// write into another member's item goes out in a form every build reads (the journal writes it in the owner's name with
-// an admin receipt), so it never waits for members' builds: `ready` is true for every admin. Never throws.
-function adminState(app) {
-  let api = null;
-  try { api = app?.plugins?.plugins?.["orbit-personal"]?.api || null; } catch { api = null; }
-  let admin = false;
-  try { admin = api?.isAdmin?.() === true; } catch { admin = false; }
-  return { admin, ready: admin, waiting: [] };
-}
-Object.assign(module.exports, { adminState });
-
-// Orbit list rows (kit `orbit-ui-list`, Identity's stylesheet): the related items of a task (subtasks, documents,
-// prerequisites, linked mentions) as one uniform row each, in their stored order: a grip that shows on hover, a leading
-// checkbox or icon, the title (opens the item), a meta line, a status chip, people, then ⋯ and × on hover. A list with
-// `onMove` sorts by drag (from the grip; one accent line shows where the row lands; Escape cancels) and by keyboard
+// The kit's list rows (`orbit-ui-list`, in the record service's stylesheet): the related items of a task (subtasks,
+// documents, prerequisites, related tasks) as one uniform row each, in their stored order: a grip that shows on hover,
+// a leading checkbox or icon, the title (opens the item), a meta line, a status chip, then ⋯ and × on hover. A list
+// with `onMove` sorts by drag (from the grip; one accent line shows where the row lands; Escape cancels) and by keyboard
 // (Move up and Move down in the row's ⋯ menu, also Alt+Arrow on a focused row). `onMove(ids, id)` receives the whole
-// new order and the moved ID; `onRemove(id)` unlinks one. Rows: { id, check: { checked, disabled, label, onChange },
-// icon, title (text) or render(node), hint, onOpen, openLabel, meta, chip: { text, tone }, people: [login], sortable, removable,
-// status }. Failures of onMove, onRemove and onChange go to `run(label, action, control)`.
+// new order and the moved ID; `onRemove(id)` removes one. Rows: { id, check: { checked, disabled, label, onChange },
+// icon, title (text) or render(node), hint, onOpen, openLabel, meta, chip: { text, tone }, sortable, removable, status }.
+// Failures of onMove, onRemove and onChange go to `run(label, action, control)`.
 let listSerial = 0;
 function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, removeLabel = "Remove", focusKey = "list", empty = "", className = "" } = {}) {
   const doc = parent.ownerDocument, list = element(parent, "div", `orbit-ui-list${className ? ` ${className}` : ""}`);
@@ -645,11 +462,6 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
     else text.textContent = String(row.title ?? "");
     if (row.meta) element(title, "span", "orbit-ui-list-meta").textContent = row.meta;
     if (row.chip?.text) chip(item, row.chip.text, row.chip.tone || "gray", { raw: true, className: "orbit-ui-list-chip" });
-    if (row.people?.length) {
-      const people = element(item, "span", "orbit-ui-list-people");
-      for (const login of row.people.slice(0, 3)) plugin.provider?.()?.renderPerson?.(people, login);
-      if (row.people.length > 3) element(people, "span", "orbit-ui-list-more", `+${row.people.length - 3}`);
-    }
     const actions = element(item, "span", "orbit-ui-list-actions");
     const entries = [
       movable && { title: "Move up", icon: "arrow-up", disabled: index === 0, action: () => moveTo(row.id, index - 1) },
@@ -703,68 +515,58 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
 }
 Object.assign(module.exports, { sortableList });
 
-// Task relations (0.1.0-dev.5): parent, subtasks, related tasks and prerequisites, in the dialogs and on the whiteboard.
-const graph = require("../../../core/task-graph");
-// Whether a task stores `related`: member task blocks and front-matter tasks do; inline to-dos and journal tasks do not.
-const holdsRelated = record => Boolean(record?.source && (record.source.managed || record.source.documentTask));
+// Relations between tasks: parent, subtasks, related tasks and prerequisites, in the dialogs and on the whiteboard.
+// Whether a task stores `related`: a task of the task list does, a checkbox of a note does not.
+const holdsRelated = record => Boolean(record?.source?.personal);
 // Plain text of a title for messages.
 const plainTitleOf = record => taskTitle(record).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
-// The snapshot's tasks with a dialog's unsaved task in place of its stored version (or added, for a new task), and the
-// subtasks it would adopt pointing at it, so the checks see the relations as they would be after saving.
+// The tasks with a dialog's unsaved task in place of its stored version (or added, for a new task), and the subtasks it
+// would adopt pointing at it, so the checks see the relations as they would be after saving.
 function draftTasks(tasks, draft, adopted = []) {
   if (!draft) return tasks;
   const ids = new Set(adopted), found = tasks.some(task => task.id === draft.id);
   const merged = tasks.map(task => task.id === draft.id ? { ...task, values: { ...task.values, ...draft.values } }
     : ids.has(task.id) ? { ...task, values: { ...task.values, parentId: draft.id } } : task);
-  return found ? merged : [...merged, { id: draft.id, conflicts: {}, values: { parentId: "", blockedBy: [], related: [], ...draft.values } }];
+  return found ? merged : [...merged, { id: draft.id, nativeKind: "task", source: { personal: true }, values: { parentId: "", blockedBy: [], related: [], ...draft.values } }];
 }
-// Why the reader cannot add the edge `kind` from `from` to `to` (task-graph.js: `parent` makes `to` a subtask of
-// `from`, `blocks` makes `to` wait for `from`, `related` relates them), or "" when they can: the graph's checks, then
-// the permission to edit the task that stores the edge, and for a parent whose permission is owner or participants the
-// permission to edit that parent. `tasks` may come from draftTasks.
+// Why the edge `kind` from `from` to `to` cannot be added (task-graph.js: `parent` makes `to` a subtask of `from`,
+// `blocks` makes `to` wait for `from`, `related` relates them), or "" when it can. A related edge needs one of the two
+// tasks to be a task of the task list, which stores it. `tasks` may come from draftTasks.
 function relationRefusal(snapshot, kind, from, to, tasks = snapshot.tasks) {
   const reason = graph.refusal(tasks, kind, from, to);
   if (reason) return t(reason);
+  if (kind !== "related") return "";
   const find = id => tasks.find(task => task.id === id), source = find(from), target = find(to);
-  // A task the dialog is still creating has no stored version yet; its creator will store it.
-  const stored = record => snapshot.tasks.find(task => task.id === record.id), editable = record => !stored(record) || canEdit(stored(record), snapshot.actor);
-  if (kind === "related") {
-    if (graph.relatedOf(source).includes(to) || graph.relatedOf(target).includes(from)) return "";
-    return [source, target].some(record => (!stored(record) || holdsRelated(stored(record))) && editable(record)) ? ""
-      : t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.");
-  }
-  if (!editable(target)) return t("You may not edit “{title}”.", { title: plainTitleOf(target) });
-  if (kind === "parent" && ["owner", "participants"].includes(source.values.permission) && !editable(source)) return t("You may not add subtasks to “{title}”.", { title: plainTitleOf(source) });
-  return "";
+  if (graph.relatedOf(source).includes(to) || graph.relatedOf(target).includes(from)) return "";
+  return [source, target].some(holdsRelated) ? "" : t("Checkboxes of notes cannot hold related tasks.");
 }
 // One relation edit as an idempotent set operation on one field of one task (parentId, blockedBy or related): `change`
-// maps the field's current value to the new one. A task in a member task note changes its heads whenever another block
-// of that note changes, so a write refused as changed reads the task again and applies the same operation while the
-// field still holds what was displayed (`shown`, when given); at most two retries. Returns false when nothing changed.
+// maps the field's current value to the new one. Every task of the task list carries the revision of the whole list, so
+// a write refused as changed reads the task again and applies the same operation while the field still holds what was
+// displayed (`shown`, when given); at most two retries. Returns false when nothing changed.
 async function editRelation(plugin, id, field, change, shown) {
   for (let attempt = 0; ; attempt++) {
     const api = await plugin.readyProvider(true), task = api.get("task", id);
-    if (!task || conflicted(task)) throw new Error(t("The task is missing or has unresolved conflicts. Refresh and resolve it before moving."));
-    if (!canEdit(task, api.getActor())) throw new Error(t("You may not edit “{title}”.", { title: plainTitleOf(task) }));
+    if (!task) throw new Error("This task is no longer available.");
     const current = field === "parentId" ? task.values.parentId || "" : [...(task.values[field] || [])];
     if (shown !== undefined && !same(current, shown)) throw new Error(t("“{title}” changed since it was displayed. Review it and try again.", { title: plainTitleOf(task) }));
     const next = change(current);
     if (same(next, current)) return false;
-    try { await api.mutate("task", id, { [field]: next }, { expectedHeads: task.heads }); return true; }
+    try { await api.workspace.updateTask(id, { [field]: next }, { expectedHeads: task.heads }); return true; }
     catch (error) { if (attempt >= 2 || !/changed/i.test(String(error?.message || ""))) throw error; }
   }
 }
-// Adds the edge `kind` from `from` to `to` as the reader may: the subtask's parentId, the waiting task's blockedBy, or
-// `related` on the first of the two tasks the reader may edit that can hold it. Refusals throw readable messages.
+// Adds the edge `kind` from `from` to `to`: the subtask's parentId, the waiting task's blockedBy, or `related` on the
+// first of the two tasks that can hold it. Refusals throw readable messages.
 async function addRelation(plugin, kind, from, to) {
   const snapshot = plugin.snapshot(), refused = relationRefusal(snapshot, kind, from, to);
   if (refused) throw new Error(refused);
   const find = id => snapshot.tasks.find(task => task.id === id);
   if (kind === "parent") return editRelation(plugin, to, "parentId", () => from, find(to).values.parentId || "");
   if (kind === "blocks") return editRelation(plugin, to, "blockedBy", list => list.includes(from) ? list : [...list, from]);
-  const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && canEdit(find(id), snapshot.actor)) || [];
-  if (!store) throw new Error(t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks."));
+  const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id))) || [];
+  if (!store) throw new Error(t("Checkboxes of notes cannot hold related tasks."));
   return editRelation(plugin, store, "related", list => list.includes(other) ? list : [...list, other]);
 }
 // Removes an edge from the task that stores it; a related edge may be stored on either side.
@@ -775,11 +577,8 @@ async function removeRelation(plugin, kind, from, to) {
   const store = (find(from)?.values?.related || []).includes(to) ? from : to, other = store === from ? to : from;
   return editRelation(plugin, store, "related", list => list.filter(id => id !== other));
 }
-// The tasks related to `record` in either direction: what it stores, its `relatedIds` (the workspace's union, from
-// 0.1.0-dev.5) and, without them, the tasks that store it.
+// The tasks related to `record` in either direction (the record service's `relatedIds` hold both).
 function relatedTasks(snapshot, record) {
-  const own = graph.relatedOf(record);
-  const stored = Array.isArray(record?.relatedIds) ? [] : snapshot.tasks.filter(task => task.id !== record.id && (task.values?.related || []).includes(record.id)).map(task => task.id);
-  return [...new Set([...own, ...stored])];
+  return graph.relatedOf(record);
 }
 Object.assign(module.exports, { relatedTasks, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf });

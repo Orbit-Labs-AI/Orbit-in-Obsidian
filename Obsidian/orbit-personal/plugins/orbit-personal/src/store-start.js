@@ -3,8 +3,8 @@
 // Orbit/, its README.md (store-pages.js) and, last, the marker store.json. Before that first creation on a device,
 // settled() waits for Obsidian Sync, so a second device of the person receives the store instead of creating its own.
 const { place, markerText } = require("../../../core/store-layout");
-const { storeReadme } = require("../../../core/store-pages");
-const { serialize } = require("../../../core/properties");
+const { storeReadme } = require("./store-pages");
+const { serialize } = require("./properties");
 
 const pad = value => String(value).padStart(2, "0");
 // Today's local date, YYYY-MM-DD.

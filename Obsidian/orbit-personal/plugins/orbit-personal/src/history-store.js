@@ -9,8 +9,8 @@
 // the recorded fields that differ, a field missing on one side being empty there) or "removed" (`before` holds all its
 // recorded fields). The recorded fields are those of observedItem.
 const { createHash } = require("node:crypto");
-const { place, deviceFile, deviceFileOf, monthFolder } = require("./store-layout");
-const { assertPhysicalPath } = require("./markdown");
+const { place, deviceFile, deviceFileOf, monthFolder } = require("../../../core/store-layout");
+const { assertPhysicalPath } = require("../../../core/markdown");
 
 // The fields worth recording. Left out on purpose: rank (reordering is no history), createdAt and updatedAt (they change
 // with every write), and everything derived (depth, children, progress, hashes, line numbers, headings).

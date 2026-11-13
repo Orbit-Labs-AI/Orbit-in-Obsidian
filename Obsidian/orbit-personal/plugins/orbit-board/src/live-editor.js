@@ -1,9 +1,9 @@
 "use strict";
-// Obsidian-like Markdown composer. Prefers the host's own embedded Markdown editor (Live
-// Preview, the approach of the Kanban plugin); every internal step is feature-detected.
-// Fallback: an auto-growing textarea with a debounced native MarkdownRenderer preview.
+// A Markdown editor for multi-line fields (a task's description). Prefers the host's own embedded Markdown editor (Live
+// Preview, the approach of the Kanban plugin); every internal step is feature-detected. Fallback: an auto-growing
+// textarea with a debounced native MarkdownRenderer preview.
 const obsidian = require("obsidian");
-const { liveMarkdown } = require("./comment-render");
+const { t } = require("../../../core/i18n");
 
 const PREVIEW_DELAY = 150;
 const editorClasses = new WeakMap();
@@ -47,9 +47,8 @@ function keyScope(app, el) {
   return pop;
 }
 
-// Base look, injected once per document so every host (Board and Decisions dialogs, comment threads) gets the same
-// editor even when the plugin that styles comments is disabled. The editor grows with its text up to
-// --orbit-live-editor-max (options.maxHeight), then scrolls.
+// Base look, injected once per document, so the editor looks the same in every dialog. The editor grows with its text up
+// to --orbit-live-editor-max (options.maxHeight), then scrolls.
 const CSS = `
 .orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); transition: border-color 120ms ease, box-shadow 120ms ease; }
 .orbit-live-editor:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .16); }
@@ -85,8 +84,8 @@ function container(parent, options, kind) {
   if (options.minHeight) el.style.setProperty("--orbit-live-editor-min", options.minHeight);
   parent.appendChild(el); return el;
 }
-// Escape that a popup inside the editor already used (the link or @ suggestion, which Obsidian handles on window
-// capture and prevents) must not also close the surrounding form or dialog.
+// Escape that a popup inside the editor already used (a link suggestion, which Obsidian handles on window capture and
+// prevents) must not also close the surrounding form or dialog.
 function watchEscape(el) {
   let used = false;
   el.addEventListener("keydown", event => { if (event.key === "Escape") used = event.defaultPrevented; }, true);
@@ -100,8 +99,8 @@ function nativeEditor(app, parent, options, Base) {
   const el = container(parent, options, "is-native");
   let silent = false, finished = false, editor = null, popScope = () => {};
   const owner = { app, orbitLiveEditor: true, getMode: () => "source", onMarkdownScroll() {}, syncScroll() {}, onMarkdownFold() {}, applyScope() {}, getHoverSource: () => "editor", get path() { return pathOf(options.sourcePath); } };
-  // The @ picker serves a file-less composer only while it is the workspace's active editor. The host sets that on
-  // focus too, but a leaf switch right after a programmatic focus clears it, so typing claims it again.
+  // Obsidian's link suggestions serve a file-less editor only while it is the workspace's active editor. The host sets
+  // that on focus too, but a leaf switch right after a programmatic focus clears it, so typing claims it again.
   const claim = () => { try { if (!finished && app.workspace && app.workspace.activeEditor !== owner) app.workspace.activeEditor = owner; } catch { /* Read-only host field. */ } };
   const finish = () => {
     if (finished) return; finished = true; popScope();
@@ -153,6 +152,36 @@ function nativeEditor(app, parent, options, Base) {
     destroy() { if (finished) return; try { options.owner.removeChild(editor); } catch { /* Owner already unloaded. */ } finish(); },
   };
   return api;
+}
+
+// The fallback's preview: renders off-DOM and publishes only the newest completed render. Obsidian has no render
+// AbortSignal, so superseded renders are unloaded at once and again after they settle, and late work never installs
+// stale output or resources. The render on screen stays until its successor is published, so the preview never flashes
+// empty while it renders again.
+function liveMarkdown(app, owner, target, sourcePath = "") {
+  let current = null, shown = null, alive = true;
+  const release = job => { if (job) { owner.removeChild(job.component); job.target.replaceChildren(); } };
+  const replaceShown = job => { if (shown && shown !== job) release(shown); shown = job; };
+  async function update(text) {
+    if (!alive) return false;
+    // A render still in flight is superseded at once; the one on screen waits for this one.
+    if (current && current !== shown) release(current);
+    const job = { component: new obsidian.Component(), target: target.ownerDocument.createElement("div") };
+    job.target.className = "orbit-live-editor-render markdown-rendered";
+    current = job; owner.addChild(job.component);
+    target.setAttribute("aria-busy", "true");
+    try {
+      await obsidian.MarkdownRenderer.render(app, text || "", job.target, typeof sourcePath === "function" ? sourcePath() : sourcePath, job.component);
+      if (!alive || current !== job) { release(job); return false; }
+      target.replaceChildren(); target.appendChild(job.target); replaceShown(job); return true;
+    } catch {
+      if (alive && current === job) { target.textContent = t("Preview unavailable. Your text is kept."); replaceShown(null); }
+      release(job); return false;
+    } finally { if (alive && current === job) target.setAttribute("aria-busy", "false"); }
+  }
+  function dispose() { if (!alive) return; alive = false; if (current !== shown) release(current); release(shown); current = null; shown = null; }
+  owner.register(dispose);
+  return { update, dispose };
 }
 
 function fallbackEditor(app, parent, options) {
@@ -221,7 +250,7 @@ function fallbackEditor(app, parent, options) {
 // Returns { el, native, input, preview, focus(), getValue(), setValue(text), refreshPreview(), layout(), hasFocus(),
 // composing, disabled (get/set), destroy() }.
 function createLiveEditor(app, parent, options = {}) {
-  if (!options.owner || typeof options.owner.addChild !== "function") throw new Error("Invalid discussion context.");
+  if (!options.owner || typeof options.owner.addChild !== "function") throw new Error("The editor needs a loaded owner component.");
   const Base = options.native === false ? null : markdownEditorClass(app);
   let editor = null;
   if (Base) { try { editor = nativeEditor(app, parent, options, Base); } catch { editor = null; } }
