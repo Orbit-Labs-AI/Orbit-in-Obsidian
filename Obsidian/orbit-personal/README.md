@@ -2,35 +2,25 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Orbit Personal is the Orbit suite for one person's Obsidian vault: tasks, to-dos with due-date banners, a feed of what changed in the vault, and a file explorer split into your own notes and your agents' files. It is built from the [Orbit collaboration suite](../orbit-collab-core/README.md) (Orbit Collab) without the parts that only a team needs. There is no account to set up, the vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
+Orbit Personal is four Obsidian plugins for one person's vault: tasks, reviews of pages that your agents wrote, to-dos with due-date banners, a view of what changed in the vault, and a file explorer split into your own notes and your agents' files.
 
-**Current version: 0.0.1**, built from Orbit Collab 0.1.0-dev.6. Obsidian desktop 1.14 or newer; checked on Obsidian 1.15.0 on macOS.
+Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
+
+**Current version: 0.0.2.** Obsidian desktop 1.14 or newer; checked on Obsidian 1.15.0 on macOS.
 
 | Plugin | In Obsidian's list | What it does |
 | --- | --- | --- |
-| `orbit-identity` | Orbit Personal | The record service behind the other plugins: it keeps tasks, reminders and reviews in the vault. It has no identity features here. Also the text width slider in the status bar. |
-| `orbit-board` | Orbit Board | Your tasks in list, table, board and whiteboard layouts, with subtasks, due dates, priorities, projects and relations; the checkboxes of your notes; reviews of pages that agents wrote. |
-| `orbit-notify` | Orbit Notify | To-dos for tasks that are due soon or overdue and for pages that wait for your review, with system banners; notices from your agents; **My activity**, a feed of what changed in the vault. |
+| `orbit-personal` | Orbit Personal | The record service behind the other plugins: it keeps your tasks, reminders and reviews in the vault and answers your agents' requests. Also the text width slider in the status bar. |
+| `orbit-board` | Orbit Board | Your tasks in list, table, board and whiteboard layouts, with subtasks, due dates, priorities, projects and relations; the checkboxes of your notes; the pages that wait for your review. |
+| `orbit-notify` | Orbit Notify | To-dos for tasks that are due soon or overdue and for pages that wait for your review, with system banners; notices from your agents; **My activity**, a view of what changed in the vault. |
 | `orbit-split-explorer` | Orbit Split View | The file explorer in a Human and an Agent section over the same folders, with a row of icons for your top-level folders, drops that move files, archiving and an undo history. |
-
-The plugin IDs and versions are those of the upstream plugins (the plugins find each other by ID, and a version names the upstream code), so a vault runs either Orbit Personal or Orbit Collab, never both.
-
-## What it leaves out
-
-| Orbit Collab has | Orbit Personal |
-| --- | --- |
-| A GitHub identity read from the vault's Git repository, members, aliases, mentions | One fixed local account, `me`, shown as "Me". Nothing reads Git, nothing asks for a name. An `@name` in a note is plain text, and typing `@` opens no picker. |
-| Orbit Sync: Git commit, merge and push, team settings, team layout | Not included. No plugin commits, pulls, pushes or starts any process. |
-| Authors recorded in each note's properties, document priority and permission, folder owners | Not included. The plugins never add author properties to your notes. |
-| Orbit Decisions (votes), Orbit Comments (threads), Orbit Projects (GitHub), Orbit Cards, Diagrams | Not included. Board shows two tabs, Tasks and Reviews. |
-| A Git activity feed and the team activity board | **My activity**: the same view, fed by a change log that Orbit Notify keeps on this device. |
-| A getting-started guide for new members, release notices, team maintenance | Not included. |
 
 ## Requirements
 
 - Obsidian desktop 1.14 or newer (the plugins are desktop only). Obsidian 1.15.0 on macOS is the version this release was checked on; Windows and Linux are not checked.
 - Node.js 22.19 or newer, to build and install from this repository. No other dependency, no network access.
-- A vault that does not run the Orbit collaboration suite. The installer refuses a vault that has Orbit Sync, Orbit Decisions, Orbit Comments or Orbit Projects.
+- A vault that does not run the Orbit suite for shared vaults (Orbit Collab). The installer refuses a vault that has Orbit Sync, Orbit Decisions, Orbit Comments, Orbit Projects or Orbit Identity.
+- No folder named `Orbit` at the top of the vault, unless Orbit Personal created it: the plugins keep their files there.
 
 ## Install
 
@@ -42,36 +32,57 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-Or unpack `orbit-personal-0.0.1.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.1) and run its `install.mjs` the same way; without Node.js, copy the four plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
+Or unpack `orbit-personal-0.0.2.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.2) and run its `install.mjs` the same way; without Node.js, copy the four plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
 
 The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin into `<vault>/.obsidian/plugins/<id>/`. It keeps every `data.json` and changes no note. Its options:
 
 | Option | Effect | Default |
 | --- | --- | --- |
 | `--enable` | Adds the four plugins to `community-plugins.json`; restart Obsidian to load them. Without it, turn them on in **Settings → Community plugins**, Orbit Personal first. | off |
-| `--tasks <folder>` | The folder in which Orbit creates your task folder (see [Tasks](#tasks)). | `Orbit` |
-| `--projects <folder>` | The folder whose subfolders Board offers as projects of a task. | `项目` |
-| `--exclude <folder>` | A folder that Orbit does not read tasks in; repeat it for several. | none |
+| `--projects <folder>` | The folder whose subfolders Board offers as projects of a task. | every top-level folder is offered |
+| `--exclude <folder>` | A folder whose notes are not read for checkboxes; repeat it for several. You can change this later in Board (**Scan scope…**). | none |
 | `--from <folder>` | Where the built plugins are. | `dist/` |
 | `--config <name>` | The vault's configuration folder. | `.obsidian` |
 
-In a vault that has no Orbit store, the installer also creates `Collaboration/store.json`, which makes `Collaboration/` the place of Orbit's records (the record service does the same on its first start). A vault that already ran Split Explorer keeps its settings; its change history moves from `.split-explorer-history/` into `Collaboration/log/explorer/`.
-
 To update, build or unpack the new version, run `install.mjs` again and restart Obsidian.
+
+### Coming from 0.0.1
+
+Version 0.0.1 kept its records in a folder named `Collaboration/` and your task list in a folder named `我 (@me)` or `Me (@me)`, and its record service had the plugin ID `orbit-identity`. Run the installer of this version on the vault and restart Obsidian:
+
+- The installer replaces the plugin folder `orbit-identity` with `orbit-personal` and carries your language, reminder and text width settings and your excluded folders over.
+- At their first start the plugins move your tasks into `Orbit/任务.md` (closed ones into `Orbit/已完成任务 <year> Q<n>.md`), Split View's history into `Orbit/data/explorer/` and canvases exported from Board into `Orbit/画布/`. Fields that named a person are left behind. The old task list is found by its own properties, also when you moved it.
+- With Obsidian Sync, update one device first and let it sync before you start the others: each device waits up to a minute for Sync before it moves anything, so it receives the first device's result instead of repeating the move.
+- `Collaboration/` and the Orbit files of the old task folder go to the `.trash` folder of the vault, whatever you chose for deleted files in **Settings → Files and links**, so nothing is deleted for good. A folder that holds only Orbit's files goes in one piece; a file that you added to those folders stays where it is. Delete them from `.trash` when you no longer want them.
+- To-dos that are open at the first start count as known: the update itself raises no banner.
+- Read marks and snoozes of 0.0.1 are not carried over: a to-do that is still open shows once more.
 
 ## What you get
 
 ### Tasks
 
-- **Open Board** from the ribbon or with the command **Open board**. **New task** creates a task with a title, description, status, due date, priority, labels, project, repeat cycle, parent and related tasks.
-- Your tasks live in one note that Orbit maintains, `任务与待办.md`, in your task folder `<tasks folder>/我 (@me)/` (`Me (@me)` when the interface was English at the first start). `个人看板.md` beside it links to the Board. Edit tasks in Board, not in that note. Closed tasks roll over into `已完成任务 <year> Q<n>.md`. You can move the task folder in Obsidian; Orbit finds it again.
-- Every checkbox (`- [ ]`) in your notes is listed too, under **All**. Board starts on **Related to me**, which shows the tasks of your task list.
-- Reviews: a page with `origin: agent`, `orbit_reviewers: [me]` and `status: review` in its properties waits for your review. Board's Reviews tab, Split View's review switch and a to-do in Notify show it; approving or asking for changes is one click.
+- **Open Board** from the ribbon or with the command **Open board**. **New task** creates a task with a title, description, status, due date, priority, labels, project, repeat cycle, parent, related tasks and prerequisites.
+- Your tasks live in one note that Orbit maintains, `Orbit/任务.md`. Edit tasks in Board, not in that note. Closed tasks roll over into `Orbit/已完成任务 <year> Q<n>.md`. You may move or rename the task list; Orbit finds it by its property `orbit_kind: tasks`.
+- Board has four layouts (list, table, board, whiteboard) with grouping, sorting, filters and search. Your view choices are kept on the device.
+- The switch **Checkboxes of notes** adds every checkbox (`- [ ]`) of the notes in the scan scope. A checkbox has a title and a state; ticking it in Board ticks it in the note. Renaming it in Board replaces the text of its line; a checkbox whose line is longer than 300 characters is renamed only in its note, so nothing is cut.
+
+### Reviews
+
+A page waits for your review when its properties hold `status: review`. Your agents set that through the request `review.request`, or you set it yourself.
+
+| `status` | `orbit_review` | Meaning |
+| --- | --- | --- |
+| `review` | absent or `pending` | Waits for your review |
+| `review` | `changes-requested` | You asked for changes; the page waits for its writer |
+| `review` | `revised` | Revised; waits for your review again |
+| absent | `approved` | Approved, with the date in `orbit_reviewed` |
+
+Board's **Reviews** tab, a to-do in Notify and Split View's review list show these pages; **Approve** and **Request changes** are one click. A step changes only those properties and nothing in the page's text. It goes through Obsidian's own property writer, which may rewrite a list such as `tags: [a, b]` in its block form, as it does when you edit a property in Obsidian.
 
 ### To-dos and banners
 
-- Orbit Notify's panel (the bell in the ribbon) has two tabs. **To-do** lists tasks of your task list that are due within three days or overdue, and pages that wait for your review. **Activity** lists notices that your agents sent.
-- A new to-do raises one system banner; a click on it opens the task or the page. Due-date banners repeat once a day while the task is open. Turn banners off in the plugin's settings, where the banner test and the macOS permission are too.
+- Orbit Notify's panel (the bell in the ribbon) has two tabs. **To-do** lists tasks of your task list that are due within three days or overdue, and pages that wait for your review. **Notices** lists what your agents sent.
+- A new to-do or notice raises one system banner; a click on it opens the task or the page. Due-date banners repeat once a day while the task is open. Turn banners off in the plugin's settings, where the banner test and the macOS permission are too.
 - A task without a due date raises no to-do.
 
 ### My activity
@@ -81,13 +92,13 @@ To update, build or unpack the new version, run `install.mjs` again and restart 
 The view shows two sources:
 
 - **Me**: changes made in Obsidian on this device. An edit counts as yours when you typed in that note within the last 30 seconds; a new note when it opens right after it was created; a file added, renamed or deleted when it follows your own input within 3 seconds; and a save that follows your click or your own file operation within a second or two (a task ticked in Board, the links Obsidian rewrites after you rename a note).
-- **Outside**: every other change. An agent or another program that writes files, Obsidian Sync bringing another device's work, and whatever changed while Obsidian was closed (found at the next start by comparing the vault with its last known state).
+- **Outside**: every other change. An agent or another program that writes files, your sync bringing another device's work, and whatever changed while Obsidian was closed (found at the next start by comparing the vault with its last known state).
 
-That split is a best guess from timing, not a record of who wrote what. The log holds paths, times and the kind of change, never text, and keeps 120 days. It is per device: `log.jsonl` and `snapshot.json` in `<vault>/.obsidian/plugins/orbit-notify/activity/<device>/`, a folder that Obsidian Sync does not carry (a tool that syncs the whole vault folder does carry it; each device still writes only its own files). The view lists changes in every folder, also in those you excluded from the task scan. "Since your last visit" counts from the time you last marked the view as seen, on any of your devices. A row opens the note; there is no "View changes", because no earlier version of a note is kept. The view opens by itself on start only if you turn on **Show my activity on start** in Notify's settings.
+That split is a best guess from timing, not a record of who wrote what. The log holds paths, times and the kind of change, never text, and keeps 120 days. It is per device: `log.jsonl` and `snapshot.json` in `<vault>/.obsidian/plugins/orbit-notify/activity/<device>/`, a folder that Obsidian Sync does not carry. "Since your last visit" counts from the time you last marked the view as seen, on any of your devices. A row opens the note; there is no "View changes", because no earlier version of a note is kept.
 
 ### Split View
 
-Orbit Split View works as [its own guide](../split-explorer/README.md) describes, with these differences: a pane starts on all of its folders, like the file explorer it replaces; the change history is kept for 24 months instead of 3, because no Git history stands behind it; the file menu has no "Owners and permissions" item. Orbit's `Collaboration/` folder is always in the Agent section.
+Orbit Split View shows the file explorer in two sections over the same folders: **Human** for your notes and **Agent** for your agents' files (`AGENTS.md`, the folders you name in the rules, notes with `workspace: agent`). It adds a row of icons for your top-level folders, drops that move files between the sections, archiving into a folder you choose, a list of the pages that wait for your review, and a change history with undo, kept for 24 months in `Orbit/data/explorer/`. `Orbit/` is always in the Agent section.
 
 ### Agents
 
@@ -97,37 +108,66 @@ Agents reach the plugins through the request bridge, `agent.mjs` (in the build f
 node agent.mjs --vault "<vault name>" --path "/path/to/your vault" --input request.json
 ```
 
-A request is one JSON object, for example `{"operation":"task.create","values":{"title":"Read the paper","due":"2026-11-20"}}`. Useful operations: `task.create`, `task.update`, `task.toggle`, `workspace.query`, `reminders.list`, `review.request`, `notify.review`, `notify.list`, `diagnostics.recent`. The [upstream contract](../orbit-collab-core/CONTRACT.md) describes each one. An agent acts as you: there is one account.
+A request is one JSON object, for example `{"operation":"task.create","values":{"title":"Read the paper","due":"2026-11-20"}}`. The operations:
+
+| Operations | For |
+| --- | --- |
+| `workspace.query`, `workspace.scan` | Reading the tasks and checkboxes; scanning the vault again |
+| `task.create`, `task.update`, `task.toggle`, `task.link`, `task.unlink` | Tasks and their linked documents |
+| `scope.get`, `scope.set` | The folders that are read for checkboxes |
+| `reminders.list` | The to-dos |
+| `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes` | Reviews: an agent sends a page with `review.request` and reports a revision with `review.revised` |
+| `notify.review`, `notify.list`, `notify.read` | Notices: an agent tells you what it did and which pages or tasks to look at |
+| `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild` | Diagnostics and repair |
+
+No request carries a name: there is nobody else to name.
 
 ## What it writes in your vault
 
-- **`Collaboration/`**, Orbit's store: task events and history, your reminders' state, device records, review records and the plugins' diagnostics (errors, warnings and slow operations, no note text). It is ordinary files in the vault, so your sync carries it to your other devices.
-- **Your task folder** (see [Tasks](#tasks)), with a `周报` folder inside it that Orbit creates and that holds only a marker file.
-- **Your notes, only when you act on them through Orbit**: changing or ticking a checkbox task in Board rewrites that line and adds a block ID (`^orbit-…`); a review step rewrites the reviewed page's properties and its first line; Split View writes the `workspace` property when you move a note to the other section, and rewrites links in notes you move. Nothing is written into a note that you only type in.
-- **`.obsidian/`**: each plugin's `data.json`, device-local caches in the plugins' folders, and the sidebar layout that Split View arranges.
+Everything Orbit keeps in the vault is in one folder at its top, `Orbit/`. What you open is at the top of that folder; what only the plugins read is in `Orbit/data/`.
 
-The plugins make no network request and cannot start a process: the build refuses a bundle that names Node's `child_process` module.
+```text
+Orbit/
+  store.json                          marks the folder as Orbit's
+  README.md                           what this folder holds
+  任务.md                              your task list
+  已完成任务 <year> Q<n>.md             the tasks closed in a quarter
+  画布/                                canvases exported from Board (created on first export)
+  data/
+    scope.json                        the folders read for checkboxes, once you changed the default
+    history/<YYYY-MM>/<device>.jsonl  changes to tasks
+    explorer/<YYYY-MM>/<device>.jsonl Split View's change history
+    state/<name>--<device>.json       what follows you to your other devices: reminder receipts, read marks,
+                                      snoozes, your last visit of the activity view, whiteboard positions
+```
+
+- Each device writes only files that carry its own ID, so two of your devices never write the same file and your sync has nothing to merge.
+- **Your notes change only when you act on them through Orbit**: ticking or renaming a checkbox in Board rewrites that line and adds a block ID (`^orbit-…`); a review step changes the page's review properties; Split View writes the `workspace` property when you move a note to the other section, and Obsidian rewrites links to notes you move. Nothing is written into a note that you only type in.
+- **`.obsidian/`**: each plugin's `data.json` (only what you set), and device-local files in the plugins' folders (diagnostics, caches, the activity log, which banners were sent and the notices from your agents). Split View arranges the sidebar layout.
+- **`.split-explorer`** at the vault root: your rules for the Agent section, written when you save the split. It is the one Orbit file outside `Orbit/`, so that every device shows the same split.
+- Task history and Split View's history are kept for 24 months; each device removes its own older files.
+
+No file that the plugins write holds a name or an account. The plugins make no network request and cannot start a process: the build refuses a bundle that names Node's `child_process` module.
 
 ## Settings
 
-- **Orbit Personal**: language (Simplified Chinese by default, or English), local reminders, the text width slider, where the task folder is created, and folders that Orbit does not read tasks in.
-- **Orbit Board**: view choices are kept per device; **Scan scope…** in Board's More menu chooses the folders that are read for checkboxes.
-- **Orbit Notify**: system banners, the banner test, what a click opens, **Show my activity on start**, previews in banners, and notifications for agent page reviews and agent notices.
-- **Orbit Split View**: as upstream, including the folders and icons of the panes.
+- **Orbit Personal**: language (Simplified Chinese by default, or English), local reminders, and the text width slider.
+- **Orbit Board**: no settings tab. View choices (layout, grouping, sorting, fields, filters) are kept per device; **Scan scope…** in Board's More menu chooses the folders that are read for checkboxes. `projectRoot` in the plugin's `data.json` (the installer's `--projects`) names the folder whose subfolders are offered as projects.
+- **Orbit Notify**: system banners, the banner test, what a click opens, **Show my activity on start**, previews in banners, and one switch each for banners about page reviews and about agent notices.
+- **Orbit Split View**: the folders and icons of the panes, the Agent rules, the archive folder and the history.
 
 ## Limits
 
-- One vault scan reads at most 5,000 notes and lists at most 10,000 items; beyond that the scan stops with an error and tasks cannot be edited. Narrow the scan scope or exclude folders. Notes in `Templates`, `Attachments`, `Tools`, `Memory`, `Guides` and `Collaboration` at the vault root, and in folders named `archive` or `private`, are never read.
-- The account is always `me`. Records are not meant to be merged with a team vault's.
-- The task folder keeps upstream's name form, `<name> (@me)`, and the interface still says "member" or "team" in a few places (for example the **Related to me** filter and the task list's file names, which are Chinese in every language).
+- One vault scan reads at most 5,000 notes and lists at most 10,000 items; beyond that the scan stops with an error and tasks cannot be edited. Narrow the scan scope in Board (**More → Scan scope…**), which works in that state too. `Orbit/`, hidden folders and the files you excluded in Obsidian (**Settings → Files and links → Excluded files**) are never read.
 - The activity log is per device: another device's changes arrive as **Outside** when your sync brings them. A rename made outside Obsidian is seen as a rename only when the file's size and modification time are unchanged; otherwise as a deletion and a new file.
-- A second device: let your sync finish before you turn the plugins on there, so that the store and your task folder arrive instead of being created twice. With Obsidian Sync set up for the vault, the record service waits by itself, for up to a minute at the first start on a device, until Sync has nothing left to download; with any other sync tool it cannot know.
-- Without Git, a note renamed while Obsidian is closed is not followed: a review record or task link that named it keeps the old path.
+- A second device: let your sync finish before you turn the plugins on there, so that `Orbit/` arrives instead of being created twice. With Obsidian Sync set up for the vault, the record service waits by itself, for up to a minute at the first start on a device, until Sync has nothing left to download; with any other sync tool it cannot know.
+- If two of your devices move closed tasks into a quarter page at the same moment, a task can appear twice there. Delete one copy.
+- A note renamed while Obsidian is closed is not followed: a task link that named it keeps the old path.
 - Desktop only. Mobile devices sync the files but do not run the plugins.
 
 ## How it is built
 
-`upstream/` holds the upstream sources that the four plugins need, copied byte for byte from one commit of this repository's `orbit-collab` branch (`upstream.json` records the commit and a SHA-256 for each file). `patches.mjs` lists every change the edition makes to them as an exact-text patch with its reason; `src/` holds the edition's own modules (the account, the store's start, the change log, the stand-in for the Git feed, wording). `build.mjs` applies the patches while it bundles and stops when a patch no longer matches, so an upstream change can never drop one silently. [docs/development.md](docs/development.md) describes how to take a newer upstream snapshot and how to release.
+`core/` holds the modules that the plugins share, `plugins/<id>/` each plugin. `build.mjs` bundles them and refuses a bundle that can start a process or an interface text that names a person or a shared feature. Orbit Personal was derived from Orbit Collab 0.1.0-dev.6 and has its own sources since 0.0.2; the two no longer follow each other. [docs/design.md](docs/design.md) holds the rules of the product and its storage, [docs/development.md](docs/development.md) how to change, check and release it.
 
 ## Checks
 
@@ -136,13 +176,13 @@ cd "Orbit Tools/Obsidian/orbit-personal"
 npm run check
 ```
 
-`npm run check` verifies the upstream snapshot against its recorded hashes, checks the syntax of the edition's modules and builds in memory: every patch applies, every bundle parses, no bundle can start a process, and every wording override still matches an upstream text. It needs no Obsidian and no network. `npm test` runs the same check; the edition has no unit tests of its own, and the upstream suites stay with the upstream sources on the `orbit-collab` branch.
+`npm run check` checks the syntax of every source file and builds in memory: every module resolves, every bundle parses, no bundle can start a process, every manifest carries the version of `suite.json`, and no interface text holds a banned word. It needs no Obsidian and no network. `npm test` runs the same check; there are no unit tests.
 
-For 0.0.1 the built plugins were also run once in an isolated Obsidian 1.15.0 (its own profile and a synthetic vault without Git): first start, a normal start and a start after outside edits. Checked there: all four plugins load without errors; the store and the task folder appear; a task with a due date raises a to-do; typed edits, outside edits and edits made while Obsidian was closed appear in My activity under the right source; `@names` and `#decision` tags create no records; no note changes except through the actions listed above; an old Split Explorer 0.0.5 setup upgrades and its history moves into the store. Not checked: Windows and Linux, mobile, vaults near the scan limits, and several devices of one person syncing at the same time.
+For 0.0.2 the built plugins were also run in an isolated Obsidian 1.15.0 (its own profile, a synthetic vault without Git): the released 0.0.1 first, then the installer's update, a first start and a restart of this version, twice, and one short launch for the settings pages. Checked there: the tasks of 0.0.1 arrive in `Orbit/任务.md` without fields that name a person; the old folders and an exported canvas go where this guide says; no file under `Orbit/` and no settings file holds a name; no screen, dialog, settings page or command shows a banned word in Chinese or English; a page under review is approved in one step; a due task raises a to-do and one banner, and the update itself raises none; typed edits appear in My activity as Me, and edits by another program or while Obsidian was closed as Outside; a checkbox longer than a title is not cut; nothing is moved twice at a restart. Not checked: Windows and Linux, mobile, vaults near the scan limits in a running Obsidian, and several devices with a real sync service.
 
 ## Uninstall
 
-Turn the four plugins off and delete their folders in `<vault>/.obsidian/plugins/`. Delete `Collaboration/` and your task folder if you no longer want the records. Notes keep the block IDs that Board added; they are harmless. Split View's rules file `.split-explorer` at the vault root can be deleted too.
+Turn the four plugins off and delete their folders in `<vault>/.obsidian/plugins/`. Delete `Orbit/` if you no longer want your tasks and the records. Notes keep the block IDs that Board added and their review properties; both are harmless. Split View's rules file `.split-explorer` at the vault root can be deleted too.
 
 ## License
 
