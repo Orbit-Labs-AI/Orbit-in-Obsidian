@@ -1,8 +1,8 @@
 "use strict";
-// Coalescing helpers for views (Orbit Collab 0.1.0). One store change fires several workspace events (orbit-collab,
-// orbit-workspace, orbit-personal …); a view that redraws on each of them redraws several times for one change. A
-// frame-batched callback runs once in the next animation frame however often it is called before then. While the window is
-// hidden, frames do not run, so the call waits on a slow timer instead (views in a pop-out window still follow).
+// Coalescing helpers for views. One change in the vault can fire several workspace events (orbit-workspace,
+// orbit-personal …); a view that redraws on each of them redraws several times for one change. A frame-batched callback
+// runs once in the next animation frame however often it is called before then. While the window is hidden, frames do
+// not run, so the call waits on a slow timer instead (views in a pop-out window still follow).
 const HIDDEN_DELAY_MS = 1000, FALLBACK_MS = 16;
 
 function hiddenWindow(win) { try { return win?.document?.hidden === true; } catch { return false; } }

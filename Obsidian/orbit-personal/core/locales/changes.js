@@ -1,14 +1,11 @@
 "use strict";
 
-// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights. 0.1.0-dev.6: the changes
-// view in a tab (the history rail, the member filter, the range and display switches).
+// A note's changes: the changes view in a tab (the history rail, the range and display switches), the diff and edit
+// highlights.
 module.exports = {
-  // Notify: a task you created was completed (Activity, kind task).
+  // Notify: a task was completed (Activity, kind task).
   "{name} completed your task {item}": "{name} 完成了你的任务{item}",
   "{name} completed your task": "{name} 完成了你的任务",
-  // Comments: the changes button beside the comment chip and in the open rail's header.
-  "Show changes by other members": "查看其他成员的修改",
-  "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
   // The changes view: title, toolbar and history rail.
   "Changes to {name}": "「{name}」的改动",
   "Changes": "改动",

@@ -1,6 +1,6 @@
 "use strict";
-// The Orbit UI kit's helpers (round Feature 12, 0.1.0-dev.6): plain DOM builders for the kit classes in Orbit
-// Identity's stylesheet (`orbit-ui-*`), so every surface draws buttons, toolbars, popovers and rows the same way.
+// The Orbit UI kit's helpers: plain DOM builders for the kit classes in the record service's stylesheet (`orbit-ui-*`,
+// plugins/orbit-personal/styles.css), so every surface draws buttons, toolbars, popovers and rows the same way.
 // A helper returns DOM, registers nothing on the window or the document while nothing is open, and leaves cleanup to the
 // caller's view: a popover adds its listeners when it opens and removes them when it closes, and nothing keeps a timer
 // while nothing is shown. Text reaches the helpers translated by the caller's t(); the kit's own words (More, Clear,
@@ -306,7 +306,7 @@ function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } =
   remove.addEventListener("click", event => { event.stopPropagation(); onRemove?.(); });
   return chip;
 }
-// [icon value ×] without a field name: a chosen value that shows what it is by itself (a member, a label, a state).
+// [icon value ×] without a field name: a chosen value that shows what it is by itself (a label, a state).
 // The value opens the popover only with onOpen, else it is text; × appears only with onRemove. `title` names the chip
 // (its tooltip, and the name of its buttons).
 function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
@@ -649,8 +649,6 @@ function relativeTime(ms, now = Date.now()) {
 }
 
 module.exports = {
-  el, button, iconButton, segmented, toolbar, search, filterChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
-  avatarStack, statusIcon, priorityIcon, spinner, empty, relativeTime,
-  // Added in 0.1.0-dev.6 by the kit sweep.
-  inlineLink, valueChip, avatarFilter,
+  el, button, iconButton, inlineLink, segmented, toolbar, search, filterChip, valueChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
+  avatarStack, avatarFilter, statusIcon, priorityIcon, spinner, empty, relativeTime,
 };

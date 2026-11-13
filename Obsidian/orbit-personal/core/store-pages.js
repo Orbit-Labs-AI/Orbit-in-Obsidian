@@ -1,56 +1,51 @@
 "use strict";
-// The pages the collaboration store writes about itself where they are missing: README pages for its root, for layout
-// 2's groups and for the places people browse, a README for the history packs, and the task Bases file. Identity's
-// workspace writes them (ensureStore, ensurePackFolder); the store move tells them apart from pages that someone wrote or
-// changed, which survive the move (store-move.js). Pure text helpers with no Obsidian imports; store-layout.js has the
-// places.
-const { GROUPS, rootOf, storePath } = require("./store-layout");
+// The one page the store writes about itself: Orbit/README.md, which says what the folder holds, in the interface
+// language of the moment it is written. The record service writes it where it is missing; the caller adds the front
+// matter. Pure text with no Obsidian imports; store-layout.js has the places.
+const { place, PLACES } = require("./store-layout");
+const { language } = require("./i18n");
 
-// README pages of the store's folders. Layout 1 keeps the pages it always wrote; layout 2 describes its groups.
-const GROUP_TEXT = {
-  team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
-  records: "What people open: task notes (tasks/) and their Bases view (tasks.base), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
-  log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
-  state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/) and sync conflict records (conflicts/).",
-  reports: "Agent run reports.",
-};
-function storeReadme(layout, root, folder) {
-  if (layout !== 2) return folder === root ? "# Collaboration records\n\n[Tasks](tasks/README.md) · [Decision drafts](decisions/README.md) · [Indexes](index/README.md) · [History](history/README.md) · [Events](events/README.md) · [Canvas snapshots](canvases/README.md)\n\nMarkdown task notes are editable. Index snapshots are derived. History and journal events are append-only.\n"
-    : `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
-  if (folder === root) return `# Collaboration records\n\nThe Orbit collaboration suite keeps its shared records here, grouped by what they are. Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only. Keep originals and both sides of conflicts.\n\n${GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`).join("\n")}\n- \`store.json\`: the layout marker. Its presence tells every Orbit build to read this layout.\n`;
-  const relative = folder.slice(root.length + 1), depth = relative.split("/").length;
-  if (depth === 1) return `# ${relative}\n\n${GROUP_TEXT[relative] || "Managed collaboration records."}\n\n[Collaboration index](../README.md)\n`;
-  return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[${relative.split("/")[0]}](../README.md) · [Collaboration index](${"../".repeat(depth)}README.md)\n`;
-}
-// The README of the history packs links the history folder's README: its parent in layout 1, a sibling of packs/ in
-// layout 2.
-const packsReadme = layout => `# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](${layout === 2 ? "../../history/README.md" : "../README.md"})\n`;
-// The task Bases file; its filter names the layout's task folder.
-const tasksBase = layout => `filters:\n  and:\n    - 'file.inFolder("${storePath(layout, "tasks")}")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
-// The folders whose README the store writes, root first; layout 2 adds its group folders before the places in them. The
-// index place is dead since 0.1.0 (index snapshots stay on each device): its README is no longer written, and a
-// maintainer's shared clean-up removes the folder once nothing else is in it.
-function readmeFolders(layout) {
-  const root = rootOf(layout), places = ["tasks", "history", "decisions", "events", "canvases", "memberFolders"].map(key => storePath(layout, key));
-  return layout === 2 ? [root, ...GROUPS.map(group => `${root}/${group}`), ...places] : [root, ...places];
-}
-// What the store writes at a path in a layout (a README page without its front matter), or "" where it writes nothing.
-function pageText(layout, path) {
-  if (typeof path !== "string") return "";
-  if (path === storePath(layout, "tasksBase")) return tasksBase(layout);
-  if (path === `${storePath(layout, "historyPacks")}/README.md`) return packsReadme(layout);
-  const folder = path.endsWith("/README.md") ? path.slice(0, -"/README.md".length) : "";
-  // Earlier builds wrote the index place's README: it still counts as the store's own page.
-  return folder && (readmeFolders(layout).includes(folder) || folder === storePath(layout, "index")) ? storeReadme(layout, rootOf(layout), folder) : "";
-}
-// A page's text as pages are compared: without its front matter (the dates it was written on) and the destinations of
-// its Markdown links (Obsidian rewrites them when pages move), line endings and outer white space aside.
-const prose = text => String(text).replace(/\r\n?/g, "\n").replace(/^﻿?---\n[\s\S]*?\n---(?:\n|$)/, "")
-  .replace(/\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"\n]*")?\)/g, "]()").trim();
-// Whether a page says what the store writes at its path in a layout.
-function generatedPage(layout, path, text) {
-  const page = pageText(layout, path);
-  return Boolean(page) && typeof text === "string" && prose(text) === prose(page);
+// A place's path below the store root, and its last segment, as the README names them.
+const below = key => PLACES[key].slice(PLACES.root.length + 1);
+const name = key => PLACES[key].split("/").at(-1);
+
+function chinese() {
+  return `# Orbit
+
+Orbit 插件在这个库里保存的内容都在这个文件夹里。
+
+- \`${below("tasks")}\`：任务清单。请在 Orbit Board 里编辑任务。这个文件可以移动或改名，Orbit 按它的属性 \`orbit_kind: tasks\` 找到它。
+- \`已完成任务 <年份> Q<季度>.md\`：一个季度里关闭的任务，从任务清单移到这里。
+- \`${below("canvases")}/\`：从 Orbit Board 导出的画布，第一次导出时创建。
+- \`${below("data")}/\`：只给插件读写的数据，请不要手动修改。
+  - \`${name("scope")}\`：读取复选框的文件夹，改过默认设置后才有。
+  - \`${name("history")}/\`：任务的改动记录，每台设备每月一个文件。
+  - \`${name("explorer")}/\`：Orbit Split View 的改动记录，每台设备每月一个文件。
+  - \`${name("state")}/\`：在你的其他设备上也要用到的状态：提醒回执、已读标记、稍后提醒、上次查看动态的时间和白板位置。每台设备只写自己的文件。
+- \`${below("marker")}\`：标明这个文件夹是 Orbit 的存储。
+`;
 }
 
-module.exports = { GROUP_TEXT, storeReadme, packsReadme, tasksBase, readmeFolders, pageText, prose, generatedPage };
+function english() {
+  return `# Orbit
+
+The Orbit plugins keep everything they store in this vault in this folder.
+
+- \`${below("tasks")}\`: the task list. Edit tasks in Orbit Board. You may move or rename this file: Orbit finds it by its property \`orbit_kind: tasks\`.
+- \`已完成任务 <year> Q<quarter>.md\`: the tasks closed in a quarter, moved here out of the task list.
+- \`${below("canvases")}/\`: canvases exported from Orbit Board, created on the first export.
+- \`${below("data")}/\`: data that only the plugins read and write. Do not edit it by hand.
+  - \`${name("scope")}\`: the folders that are read for checkboxes, there only once you changed the default.
+  - \`${name("history")}/\`: changes to tasks, one file per device and month.
+  - \`${name("explorer")}/\`: Orbit Split View's change history, one file per device and month.
+  - \`${name("state")}/\`: what follows you to your other devices: reminder receipts, read marks, snoozes, your last visit of the activity view and whiteboard positions. Each device writes only its own files.
+- \`${below("marker")}\`: marks this folder as Orbit's store.
+`;
+}
+
+// The README's text, without front matter. Earlier callers pass (layout, root, folder); they are ignored.
+function storeReadme() { return language() === "en" ? english() : chinese(); }
+// The folders whose README the store writes: only its root.
+const readmeFolders = () => [place("root")];
+
+module.exports = { storeReadme, readmeFolders };

@@ -1,153 +1,35 @@
-/* Status bar order (CSS order; Obsidian's and other plugins' items keep 0). The document badge describes the note in
-   front, so it follows the note items (50), then the text width slider (60). The Orbit group closes the bar, the same after any plugin reload: identity
-   (101), to-do count (102: Notify's, or this fallback reminder count while Notify is off), Orbit Sync (103); Notify and
-   Sync set theirs in their own stylesheets. A little extra space marks where the group starts. */
-.status-bar-item.orbit-document-priority { order: 50; }
+/* Status bar order (CSS order; Obsidian's and other plugins' items keep 0): the text width slider follows the note items
+   (60). The Orbit group closes the bar, the same after any plugin reload: the record service's problems (101), then the
+   to-do count (102: Notify's, or this fallback reminder count while Notify is off), which Notify sets in its own
+   stylesheet. A little extra space marks where the group starts. */
 .status-bar-item.orbit-text-width { order: 60; }
 .status-bar-item.orbit-personal-status { order: 101; margin-inline-start: 8px; }
 .status-bar-item.orbit-personal-reminders { order: 102; }
-.status-bar-item.orbit-personal-reminders[hidden] { display: none !important; }
+.status-bar-item.orbit-personal-status[hidden], .status-bar-item.orbit-personal-reminders[hidden] { display: none !important; }
 
-/* Status bar: avatar and name. A small dot on the avatar flags a missing identity, pending folder work or problems. */
+/* The record service's status item: shown only while there is a problem; a click lists the problems. */
 .orbit-personal-status {
   display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--radius-s);
-  cursor: pointer; color: var(--text-muted); transition: background-color 120ms ease, color 120ms ease;
+  cursor: pointer; color: var(--text-error); transition: background-color 120ms ease;
 }
-.orbit-personal-status:hover, .orbit-personal-status:focus-visible { color: var(--text-normal); background: var(--background-modifier-hover); }
+.orbit-personal-status:hover, .orbit-personal-status:focus-visible { background: var(--background-modifier-hover); }
 .orbit-personal-status:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
-.orbit-personal-status-person { position: relative; display: inline-flex; }
-.orbit-personal-status-person .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
-.orbit-personal-status:not([data-state="ready"]) .orbit-personal-status-person::after {
-  content: ""; position: absolute; inset-inline-end: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--color-orange); box-shadow: 0 0 0 2px var(--status-bar-background, var(--background-secondary));
-}
-.orbit-personal-status[data-state="error"] { color: var(--text-error); }
-.orbit-personal-status[data-state="error"] .orbit-personal-status-person::after { background: var(--color-red); }
-.orbit-personal-status[data-state="pending"] { color: var(--text-warning, var(--color-orange)); }
+.orbit-personal-status-icon { display: inline-flex; }
+.orbit-personal-status-icon svg { width: 14px; height: 14px; }
 
-/* Identity dialogs use the kit skeleton (.orbit-ui-modal); these rules only lay out their parts. */
-/* The hidden attribute wins over kit display rules (buttons, rows) inside these dialogs and the pickers. */
+/* The record service's dialog uses the kit skeleton (.orbit-ui-modal). The hidden attribute wins over kit display rules
+   (buttons, rows) inside it and inside the pickers. */
 .orbit-personal-dialog [hidden], .orbit-member-picker [hidden] { display: none !important; }
-.orbit-ui-modal-hero.orbit-personal-hero { flex-direction: row; align-items: center; gap: 14px; }
-.orbit-personal-hero > .orbit-person.orbit-person-large { width: 48px; height: 48px; min-width: 48px; font-size: 16px; }
-.orbit-personal-hero > .orbit-person-large.orbit-person-cjk { font-size: 20px; }
-.orbit-personal-hero-copy { display: flex; flex: 1 1 auto; flex-direction: column; gap: 5px; min-width: 0; }
-.orbit-personal-hero-title { color: var(--text-normal); font: 650 17px / 1.3 var(--font-interface); overflow-wrap: anywhere; }
-.orbit-person.orbit-personal-placeholder { border: 1px dashed var(--text-faint); background: transparent; color: var(--text-faint); }
-.orbit-personal-placeholder svg { width: 20px; height: 20px; }
-.orbit-personal-lead { color: var(--text-muted); font-size: 13px; line-height: 1.5; }
-.orbit-personal-muted { color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.5; }
-.orbit-personal-banners { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .orbit-personal-banner-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .orbit-personal-banner-fix { color: var(--text-muted); font-size: 12.5px; }
-.orbit-personal-diagnostics, .orbit-personal-conflict-list { margin: 4px 0 0; padding-inline-start: 18px; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
-.orbit-personal-note, .orbit-personal-error { margin-top: 16px; overflow-wrap: anywhere; }
-.orbit-personal-banners:empty, .orbit-personal-note:empty, .orbit-personal-error:empty, .orbit-personal-validation:empty { display: none; }
 /* Reminders (reminders.js) keep this inline error style. */
 .orbit-personal-inline-error { color: var(--text-error); font-size: var(--font-ui-small); line-height: 1.5; overflow-wrap: anywhere; }
 .orbit-personal-inline-error:empty { display: none; }
 
-/* Identity and members. */
-.orbit-personal-section-header { display: flex; align-items: center; gap: 6px; }
-.orbit-personal-members { display: flex; flex-direction: column; gap: 1px; margin: 0 -8px; }
-body button.orbit-personal-member {
-  display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-height: 40px; padding: 6px 8px; margin: 0;
-  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;
-  color: var(--text-normal); font: inherit; text-align: start; cursor: pointer;
-}
-body button.orbit-personal-member:hover { background: var(--orbit-ui-hover); }
-body button.orbit-personal-member:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-personal-member-copy { display: flex; flex: 1 1 auto; align-items: baseline; gap: 8px; min-width: 0; }
-.orbit-personal-member-name { overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-personal-member-login { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-personal-empty { color: var(--text-muted); font-size: 13px; }
-.orbit-personal-setup { color: var(--text-muted); font-size: 13px; line-height: 1.55; }
-/* Like every dialog disclosure: the title keeps the column edge and the chevron follows it. */
-.orbit-personal-setup > summary { display: flex; align-items: center; gap: 6px; width: fit-content; min-height: 26px; list-style: none; cursor: pointer; border-radius: var(--orbit-ui-radius-s); }
-.orbit-personal-setup > summary::-webkit-details-marker { display: none; }
-.orbit-personal-setup > summary::after {
-  content: ""; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);
-  transform: rotate(-45deg); transition: transform 120ms ease;
-}
-.orbit-personal-setup[open] > summary::after { margin-top: -5px; transform: rotate(45deg); }
-.orbit-personal-setup > summary:hover { color: var(--text-normal); }
-.orbit-personal-setup > summary:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-personal-setup p { margin: 0; }
-.orbit-personal-setup[open] > summary { margin-bottom: 8px; }
-.orbit-personal-code { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 12px; border-radius: var(--orbit-ui-radius-s); background: var(--background-secondary); }
-.orbit-personal-code code { flex: 1 1 auto; min-width: 0; padding: 0; background: none; color: var(--text-normal); font-size: 12px; overflow-wrap: anywhere; }
-.orbit-personal-footnote { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-
-/* Forms: member card and new note. */
-.orbit-personal-form { display: flex; flex-direction: column; gap: 16px; }
-.orbit-personal-dialog .orbit-ui-field input[type="text"] { height: 34px; padding: 0 calc(var(--orbit-ui-inset) - 1px); font-size: 14px; }
-.orbit-personal-dialog .orbit-ui-field input[aria-invalid="true"] { border-color: var(--text-error); }
-.orbit-personal-validation { color: var(--text-muted); font-size: 12px; line-height: 1.45; }
-.orbit-personal-validation[data-state="error"] { color: var(--text-error); }
-.orbit-personal-path-preview { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 16px; color: var(--text-muted); font-size: 12px; }
-.orbit-personal-path-value { color: var(--text-normal); font-family: var(--font-monospace); font-size: 12px; overflow-wrap: anywhere; }
-.orbit-personal-chips, .orbit-personal-people { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.orbit-personal-people-list { display: contents; }
-.orbit-personal-person {
-  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 10px 0 3px;
-  border-radius: 999px; background: var(--orbit-ui-hover); font-size: 13px;
-}
-.orbit-personal-person:has(> button) { padding-inline-end: 2px; }
-.orbit-personal-person > .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
-.orbit-personal-person-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-personal-person-note { color: var(--text-muted); font-size: 12px; }
-.orbit-personal-check { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; color: var(--text-normal); cursor: pointer; }
-.orbit-personal-check input { flex: 0 0 auto; margin: 2px 0 0; }
-
-/* Member profile. */
-.orbit-personal-aliases { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 16px; }
-.orbit-personal-aliases-label { color: var(--text-muted); font-size: 12px; }
-.orbit-personal-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.orbit-personal-stat { padding: 8px calc(var(--orbit-ui-inset) - 1px); border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m); }
-.orbit-personal-stat-value { color: var(--text-normal); font: 650 22px / 1.25 var(--font-interface); font-variant-numeric: tabular-nums; }
-.orbit-personal-stat-label { color: var(--text-muted); font-size: 12px; }
-
-/* Document priority and permissions. */
-.orbit-personal-file { flex-wrap: nowrap; gap: 6px; }
-.orbit-personal-file-icon { display: inline-flex; flex: 0 0 auto; color: var(--text-faint); }
-.orbit-personal-file-icon svg { width: 14px; height: 14px; }
-.orbit-personal-policy { row-gap: 12px; }
-/* The permission choices are cards: that label centers on the first choice's title line. */
-.orbit-personal-policy > dt:has(+ dd .orbit-personal-choices) { padding-top: 9.5px; }
-.orbit-personal-priority > button::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
-.orbit-personal-priority > button[data-priority="none"]::before { display: none; }
-.orbit-personal-priority > button[data-priority="low"]::before { background: var(--color-blue); }
-.orbit-personal-priority > button[data-priority="medium"]::before { background: var(--color-yellow); }
-.orbit-personal-priority > button[data-priority="high"]::before { background: var(--color-orange); }
-.orbit-personal-priority > button[data-priority="urgent"]::before { background: var(--color-red); }
-body .orbit-personal-priority > button:disabled { cursor: default; opacity: .6; }
-.orbit-personal-choices { display: flex; flex: 1 1 100%; flex-direction: column; gap: 6px; }
-.orbit-personal-choice {
-  display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border: 1px solid var(--orbit-ui-border);
-  border-radius: var(--orbit-ui-radius-s); cursor: pointer; transition: border-color 120ms ease, background-color 120ms ease;
-}
-.orbit-personal-choice:hover { border-color: var(--orbit-ui-border-strong); }
-.orbit-personal-choice:has(input:checked) { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }
-.orbit-personal-choice:has(input:focus-visible) { box-shadow: var(--orbit-ui-focus); }
-.orbit-personal-choice:has(input:disabled) { cursor: default; }
-.orbit-personal-choice:has(input:disabled):not(:has(input:checked)) { opacity: .6; }
-.orbit-personal-choice input { flex: 0 0 auto; margin: 3px 0 0; }
-.orbit-personal-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.orbit-personal-choice-title { color: var(--text-normal); font-size: 13.5px; font-weight: 500; }
-.orbit-personal-choice-help { color: var(--text-muted); font-size: 12px; line-height: 1.4; }
-
 /* Settings tab. */
-.orbit-personal-settings-state { margin-bottom: 12px; }
-.orbit-personal-settings textarea { min-width: 240px; min-height: 84px; resize: vertical; }
-.orbit-personal-settings-status { margin-top: 6px; color: var(--text-muted); font-size: 12px; }
-.orbit-personal-settings-status:empty { display: none; }
-.orbit-personal-settings-status[data-state="saved"] { color: var(--color-green); }
-.orbit-personal-settings-status[data-state="pending"] { color: var(--text-warning, var(--color-orange)); }
-.orbit-personal-settings-status[data-state="error"] { color: var(--text-error); }
 .orbit-personal-settings-note { margin: 4px 0 12px; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.5; }
-.orbit-personal-settings-footnote { margin-top: 18px; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
 
-/* Member pickers (people.js): search on top, a list with its own scroll, and an Apply footer for several members. */
+/* Pickers (people.js): search on top, a list with its own scroll, and an Apply footer when several can be chosen. */
 .modal.orbit-ui-modal.orbit-member-picker { --orbit-ui-modal-width: 440px; }
 /* Anchored near the top like Obsidian's quick switcher, so filtering never makes the dialog jump. */
 .modal-container:has(> .modal.orbit-member-picker) { align-items: flex-start; }
@@ -179,10 +61,10 @@ body button.orbit-member-row:focus-visible, .orbit-member-row:has(.orbit-member-
 .orbit-member-count { color: var(--text-muted); font-size: 12px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .orbit-personal-status, .orbit-personal-setup > summary::after, .orbit-personal-choice { transition: none; }
+  .orbit-personal-status { transition: none; }
 }
 
-/* Person avatars and mention pills, shared by every Orbit plugin. */
+/* Avatars and pills (people.js), shared by the Orbit plugins. */
 .orbit-person {
   --orbit-person-hue: 215;
   display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
@@ -196,26 +78,7 @@ body button.orbit-member-row:focus-visible, .orbit-member-row:has(.orbit-member-
 button.orbit-person { cursor: pointer; }
 button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }
 .orbit-person:focus-visible, .orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }
-.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }
-/* A contributor chip: the avatar plus a small remove button that shows on hover or keyboard focus (always on touch). */
-.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }
-.orbit-author-remove {
-  position: absolute; top: -5px; right: -5px; display: inline-flex; align-items: center; justify-content: center;
-  width: 14px; height: 14px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid var(--background-modifier-border);
-  background: var(--background-primary); color: var(--text-muted); box-shadow: none; font: 600 10px / 1 var(--font-interface);
-  cursor: pointer; opacity: 0; transition: opacity 120ms ease;
-}
-.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { opacity: 1; }
-.orbit-author-remove:hover { color: var(--text-error); border-color: var(--text-error); }
-.is-mobile .orbit-author-remove, .orbit-author-remove:focus { opacity: 1; }
-@media (hover: none) { .orbit-author-remove { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .orbit-author-remove { transition: none; } }
-.orbit-author-control[hidden] { display: none !important; }
-.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }
-.orbit-property-person .metadata-property-value { min-height: 30px; }
-/* Member mentions: one pill per member color in Reading view, Live Preview and Source mode. */
-.orbit-mention .orbit-person-mention,
-.cm-content .orbit-mention-live {
+.orbit-mention .orbit-person-mention {
   display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;
   border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);
   border-radius: 999px; vertical-align: baseline; line-height: inherit;
@@ -224,34 +87,17 @@ button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(
   font: inherit; font-weight: 500; letter-spacing: normal;
   white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;
 }
-.theme-dark .orbit-mention .orbit-person-mention,
-.theme-dark .cm-content .orbit-mention-live {
+.theme-dark .orbit-mention .orbit-person-mention {
   background: hsl(var(--orbit-person-hue) 30% 26%);
   color: hsl(var(--orbit-person-hue) 70% 84%);
 }
 .orbit-mention .orbit-person-mention { user-select: text; }
-.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }
-.orbit-mention .orbit-person-mention:hover,
-.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }
+.orbit-mention .orbit-person-mention:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }
 .orbit-person-cjk { font-size: 12px; letter-spacing: 0; }
-.orbit-person.orbit-person-large { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }
 .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }
 .orbit-member-option small { color: var(--text-muted); }
 
-/* Document priority and permission. */
-.orbit-document-priority { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
-.orbit-document-priority[hidden] { display: none !important; }
-.orbit-document-priority:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
-.orbit-document-priority-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex: 0 0 auto; }
-.orbit-document-priority[data-priority="low"] .orbit-document-priority-dot { background: var(--color-blue); }
-.orbit-document-priority[data-priority="medium"] .orbit-document-priority-dot { background: var(--color-yellow); }
-.orbit-document-priority[data-priority="high"] .orbit-document-priority-dot { background: var(--color-orange); }
-.orbit-document-priority[data-priority="urgent"] .orbit-document-priority-dot { background: var(--color-red); }
-.orbit-document-priority[data-priority="urgent"] { color: var(--color-red); font-weight: var(--font-semibold); }
-.orbit-document-priority-lock { display: inline-flex; color: var(--text-muted); }
-.orbit-document-priority-lock svg { width: 12px; height: 12px; }
-
-/* Text width: a compact slider and its value. The value resets this device to the team default; a note with its own
+/* Text width: a compact slider and its value. The value takes this device back to the default width; a note with its own
    width (editor-width) shows that value in the accent tone. */
 .orbit-text-width { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
 .orbit-text-width[hidden] { display: none !important; }
@@ -273,28 +119,25 @@ button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(
 .orbit-text-width-value:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .orbit-text-width-value[data-source="note"] { color: var(--text-accent); background: hsla(var(--interactive-accent-hsl), .15); }
 
-/* Broadcast mentions (@all) */
-/* One accent pill in Reading view, Live Preview and Source mode, and the picker's avatar. The body prefix outranks
-   the per-theme member colors in either rule order; theme variables keep it legible in light and dark themes. */
+/* The accent pill in Reading view and the picker's avatar for "all" (people.js). The body prefix outranks the per-color
+   rules in either rule order; theme variables keep it legible in light and dark themes. */
 body .orbit-mention .orbit-person-mention.orbit-mention-all,
-body .cm-content .orbit-mention-live.orbit-mention-all,
 body .orbit-person.orbit-mention-all-avatar {
   border-color: hsla(var(--interactive-accent-hsl), .45);
   background: hsla(var(--interactive-accent-hsl), .15);
   color: var(--text-accent);
 }
-body .orbit-mention .orbit-person-mention.orbit-mention-all:hover,
-body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }
+body .orbit-mention .orbit-person-mention.orbit-mention-all:hover { border-color: var(--interactive-accent); }
 .orbit-mention-all-avatar svg { width: 14px; height: 14px; }
 
 /* ==========================================================================
-   Orbit UI kit, shared by Board, Decisions, Comments and Notify.
-   Identity is loaded whenever any of them runs, so the kit lives here once.
+   Orbit UI kit, shared by Board and Notify. The record service runs whenever
+   either of them runs, so the kit lives here once.
    Theme-native: only Obsidian variables, no remote assets. Content is the hero
    (14px, normal color); metadata is secondary (12px, muted); controls are quiet
    until hovered or focused. Kinds and states use tinted "highlighter" pills.
-   orbit-collab-core/ui-kit.js builds this markup (0.1.0-dev.6: buttons, toolbars,
-   popovers, rows and groups); older markup keeps its classes and the new look.
+   core/ui-kit.js builds this markup (buttons, toolbars, popovers, rows and
+   groups); markup built by hand uses the same classes.
    ========================================================================== */
 body {
   --orbit-ui-radius-s: 6px;
@@ -321,7 +164,7 @@ body {
   --orbit-ui-indent: 32px;
   /* Lists in rendered Markdown: markers hang on the text edge; item text indents by this much. */
   --orbit-ui-list-indent: 1.25em;
-  /* Controls (0.1.0-dev.6): one height per size, one radius, one motion. Motion answers an action: hover and press in
+  /* Controls: one height per size, one radius, one motion. Motion answers an action: hover and press in
      --orbit-ui-fast, unfolding, popovers and the segmented thumb in --orbit-ui-slow. */
   --orbit-ui-row: 34px;
   --orbit-ui-row-compact: 28px;
@@ -573,7 +416,7 @@ body .orbit-ui-segmented > button:is([aria-current="true"], [aria-pressed="true"
 .orbit-ui-toolbar.mod-sub { height: 28px; }
 .orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }
 /* Metadata lines: items 8px apart with "·" between them; chips, avatars and plain items (.orbit-ui-meta-plain) take no
-   separator before them, and a hidden item is passed over. The separator belongs to the item before it (0.1.0-dev.6):
+   separator before them, and a hidden item is passed over. The separator belongs to the item before it:
    that item ends with it, joined to its last word, so a line that wraps never starts with "·" (in rows, cards and
    dialogs alike). After a box (a chip, an avatar, a kit button) the separator sits outside the box, in its end margin;
    a truncated path keeps its separator at the end of its box. The spacing is the old one (separator before the next
@@ -976,8 +819,7 @@ body button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-
 }
 @keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
-/* Added by the kit sweep (0.1.0-dev.6): a trailing icon, the open look of a disclosure, a link inside a sentence, a
-   value chip and an avatar filter. */
+/* A trailing icon, the open look of a disclosure, a link inside a sentence, a value chip and an avatar filter. */
 /* A trailing icon (a menu trigger's chevron) follows the label: 12px, muted unless the button is filled or pressed. */
 body button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }
 body button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed="true"]) > svg.orbit-ui-btn-trail { color: inherit; }
@@ -1031,9 +873,9 @@ body :is(.orbit-ui-avatar-filter, .orbit-ui-link)[hidden] { display: none; }
 }
 
 /* ==========================================================================
-   Date picker (orbit-collab-core/date-picker.js), shared by Board, Decisions
-   and Notify: a field button and a popover with a typed entry, quick choices
-   and a Monday-first month calendar. Theme variables only.
+   Date picker (core/date-picker.js), shared by Board and Notify: a field
+   button and a popover with a typed entry, quick choices and a Monday-first
+   month calendar. Theme variables only.
    ========================================================================== */
 /* The field: a form control by default; .mod-quiet reads as a property value until hovered. */
 body button.orbit-ui-date-field {
@@ -1079,7 +921,7 @@ body .orbit-ui-date-picker input.orbit-ui-date-picker-input:focus { box-shadow: 
 .orbit-ui-date-picker-preview-hint { margin-inline-start: auto; color: var(--text-faint); }
 .orbit-ui-date-picker-preview[data-state="error"] { color: var(--text-error); }
 .orbit-ui-date-picker-body { display: flex; min-height: 0; }
-/* The quick choices are the kit's popover rows (popRow) since 0.1.0-dev.6; their private option rules are gone. */
+/* The quick choices are the kit's popover rows (popRow). */
 .orbit-ui-date-picker-quick { display: flex; flex: 0 0 200px; flex-direction: column; gap: 1px; padding: 8px; border-inline-end: 1px solid var(--orbit-ui-border); }
 .orbit-ui-date-picker-divider { height: 1px; margin: 4px 2px; background: var(--orbit-ui-border); }
 .orbit-ui-date-picker-calendar { flex: 1 1 auto; min-width: 0; padding: 8px; }
@@ -1115,11 +957,11 @@ body button.orbit-ui-date-picker-day:disabled { opacity: .3; cursor: default; }
 }
 
 /* ==========================================================================
-   Reviews (shared): review state and round chips, people groups and step
-   buttons, and the review trajectory (orbit-collab-core/trajectory.js) that
-   Board, Decisions and Notify open. Theme variables and member hues only.
+   Reviews (shared): review state chips, avatar groups and step buttons, and
+   the review history (core/trajectory.js) that Board and Notify open. Theme
+   variables and avatar hues only.
    ========================================================================== */
-/* Shared review controls (trajectory.js): state and round chips, people groups and step buttons. */
+/* Shared review controls (trajectory.js): state chips, avatar groups and step buttons. */
 body {
   --orbit-review-approved-fill: color-mix(in srgb, rgb(var(--color-green-rgb)) 74%, #000);
   --orbit-review-approved-text: color-mix(in srgb, rgb(var(--color-green-rgb)) 72%, var(--text-normal));
@@ -1135,11 +977,11 @@ body button.orbit-ui-btn.mod-quiet.orbit-review-approve { color: var(--orbit-rev
 .orbit-review-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
 .orbit-review-people .orbit-person + .orbit-person { margin-inline-start: -5px; box-shadow: 0 0 0 2px var(--orbit-ui-surface); }
 
-/* Review trajectory (orbit-collab-core/trajectory.js): a Git-graph-like history, newest on top. One lane per person;
-   rows are 44px and sit to the right of the graph. Colors come from theme variables and member hues only. */
+/* Review history (core/trajectory.js): a graph of the history, newest on top, one lane each; rows are 44px and sit to
+   the right of the graph. Colors come from theme variables and avatar hues only. */
 .orbit-trajectory { --orbit-trajectory-surface: var(--background-primary); position: relative; min-width: 0; font-family: var(--font-interface); }
 .modal .orbit-trajectory { --orbit-trajectory-surface: var(--modal-background, var(--background-primary)); }
-/* Non-fatal problems (for example Git unavailable): one muted line above the graph. */
+/* Non-fatal problems: one muted line above the graph. */
 .orbit-trajectory-notes { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); margin-bottom: 12px; color: var(--text-muted); }
 .orbit-trajectory-empty { padding: 24px 12px; }
 .orbit-trajectory-body { position: relative; min-width: 0; }
@@ -1191,7 +1033,7 @@ body button.orbit-ui-btn.mod-quiet.orbit-review-approve { color: var(--orbit-rev
   position: relative; margin-inline-start: calc(var(--orbit-trajectory-graph) + 10px); padding: 2px 9px; border-radius: 999px;
   background: var(--orbit-trajectory-surface); box-shadow: inset 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted); font: 600 11.5px / 1.4 var(--font-interface);
 }
-/* Graph: lanes, the history line and nodes in the member's hue; review states use their own colors. */
+/* Graph: lanes, the history line and nodes in the lane's hue; review states use their own colors. */
 :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) { --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 55% 46%); }
 .theme-dark :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) { --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 62% 66%); }
 :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane).is-unknown { --orbit-trajectory-color: var(--text-faint); }
@@ -1248,41 +1090,7 @@ body button.orbit-trajectory-page:focus-visible { outline: none; box-shadow: var
 }
 
 /* ==========================================================================
-   Team: the settings tab's "Team decisions" section (the tie-breaker, decision format 2 and each member's readiness).
-   ========================================================================== */
-.orbit-personal-team { display: flex; flex-direction: column; }
-.orbit-personal-team > .orbit-ui-banner { margin: 8px 0; }
-.orbit-personal-team-current { display: flex; flex: none; align-items: center; gap: 6px; }
-.orbit-personal-team-none { color: var(--text-muted); font-size: 13px; white-space: nowrap; }
-.orbit-personal-team-format .setting-item-control > .orbit-ui-chip { flex: none; }
-/* Readiness: one block per member (avatar and name with a state chip, then under the name each device that records a
-   build reading format 2, with when it recorded itself with that build). */
-.orbit-personal-readiness {
-  display: flex; flex-direction: column; gap: 2px; margin: 4px 0 8px; padding: 8px var(--orbit-ui-inset, 12px);
-  border-radius: var(--orbit-ui-radius-m, 10px); background: var(--orbit-ui-surface-alt, var(--background-secondary));
-}
-.orbit-personal-readiness-title { margin-bottom: 4px; color: var(--text-muted); font: 600 12px / 1.4 var(--font-interface); letter-spacing: .02em; }
-.orbit-personal-readiness-row { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; }
-.orbit-personal-readiness-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 28px; }
-.orbit-personal-readiness-head > .orbit-personal-person { min-width: 8em; }
-.orbit-personal-readiness-meta { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.orbit-personal-readiness-row > .orbit-personal-readiness-meta { margin-left: calc(var(--orbit-ui-avatar, 24px) + 6px); }
-/* Only the tie-breaker changes the team settings: one quiet line for everyone else. */
-.orbit-personal-team-guard { margin: 4px 0; color: var(--text-muted); font-size: 13px; }
-/* Under the tie-breaker: what changing it does to the ties already broken. */
-.orbit-personal-team-warning { margin-top: 4px; color: var(--text-muted); }
-/* Switching format 2 on: one or two steps, each a banner that says what happens and its two buttons; the last one also
-   asks the maintainer to confirm the members who use several devices. */
-.orbit-personal-team-confirm { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 8px; }
-.orbit-personal-team-confirm > .orbit-ui-banner { margin: 0; }
-.orbit-personal-team-several { color: var(--text-muted); font-size: 13px; }
-.orbit-personal-team-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; cursor: pointer; }
-.orbit-personal-team-check > input { flex: none; margin: 2px 0 0; }
-.orbit-personal-team-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-
-/* ==========================================================================
-   Lists with drag ordering (W2 Board, Orbit Collab 0.0.6): related items as uniform rows (orbit-board/src/ui.js
-   sortableList). Grip on hover, leading checkbox or icon, title with an optional meta line, chip, people, then ⋯ and ×
+   Lists with drag ordering: related items as uniform rows (orbit-board/src/ui.js sortableList). Grip on hover, leading checkbox or icon, title with an optional meta line, chip, people, then ⋯ and ×
    on hover. The dragged row fades (is-dragging), one accent line marks where it lands (orbit-ui-drop-line) and a row
    that will receive a child gets an accent outline (is-drop-into).
    ========================================================================== */
@@ -1313,7 +1121,7 @@ body button.orbit-ui-list-title:focus-visible { outline: none; border-radius: 4p
 .orbit-ui-list-people { flex: none; display: inline-flex; align-items: center; gap: 2px; }
 .orbit-ui-list-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
 .orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }
-/* The end of a windowed list (orbit-collab-core/windowed-list.js): a centered row whose quiet text button draws the next
+/* The end of a windowed list (core/windowed-list.js): a centered row whose quiet text button draws the next
    page; scrolling near it does the same. */
 .orbit-ui-sentinel { display: flex; justify-content: center; padding: 6px 0; }
 .orbit-ui-sentinel[hidden] { display: none; }
@@ -1335,7 +1143,7 @@ body button.orbit-ui-sentinel-more:focus-visible { outline: none; box-shadow: va
 @media (prefers-reduced-motion: reduce) { .orbit-ui-list-grip, .orbit-ui-list-actions > button { transition: none; } }
 
 /* ==========================================================================
-   Panes (W3 Notify, Orbit Collab 0.0.6): sections that share a view's height, one above the other.
+   Panes (Notify): sections that share a view's height, one above the other.
    .orbit-ui-panes > (.orbit-ui-pane | .orbit-ui-pane-divider)*. A pane is a header (chevron, chip or title, count; role
    button with aria-expanded) and a body that scrolls by itself. Open panes share the height by their flex-grow (1 each
    by default, so equal); a folded or empty pane keeps only its header. A divider between two panes resizes the nearest
@@ -1372,40 +1180,7 @@ body button.orbit-ui-sentinel-more:focus-visible { outline: none; box-shadow: va
 .orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }
 
-/* Owners and permissions (0.1.0): the bar on a note the member may not edit, the dialog 负责人与权限 and the live block. */
-.orbit-access-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 8px; padding: 6px 12px; border-bottom: 1px solid var(--background-modifier-border); background: var(--background-secondary); color: var(--text-muted); font-size: var(--orbit-ui-meta-size, 12px); }
-.orbit-access-bar[data-enforced="true"] { color: var(--text-normal); }
-.orbit-access-bar-icon { display: inline-flex; color: var(--text-faint); }
-.orbit-access-bar-icon svg { width: 14px; height: 14px; }
-.orbit-access-bar-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.orbit-access-bar-note { color: var(--text-faint); }
-/* The dialog's tabs are a block of their own (an inline control would add the line's descent below it), so only the
-   kit's section gap separates them from the divider of the page below. */
-.orbit-access-dialog .orbit-ui-segmented[data-group="tab"] { display: flex; width: fit-content; margin: 8px 0 0; }
-.orbit-access-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 30px; }
-.orbit-access-line > .orbit-ui-field-label { flex: 0 0 5em; }
-.orbit-access-value { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
-.orbit-access-duty { flex: 1 1 16em; min-width: 0; }
-.orbit-access-honest { margin-top: 12px; }
-.orbit-access-note { display: block; }
-.orbit-access-note a { margin-inline-start: 4px; }
-.orbit-access-block .orbit-ui-list-people { margin-inline-start: auto; }
-/* The getting started guide (0.1.0). */
-.orbit-guide-steps { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.orbit-guide-step { display: flex; align-items: flex-start; gap: 10px; }
-.orbit-guide-mark { flex: none; display: inline-flex; padding-top: 2px; color: var(--text-faint); }
-.orbit-guide-mark svg { width: 16px; height: 16px; }
-.orbit-guide-step[data-done="true"] .orbit-guide-mark { color: var(--color-green, var(--interactive-accent)); }
-.orbit-guide-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
-.orbit-guide-title { font-weight: 600; }
-
-/* --- Orbit Personal --- */
-/* The record service's status item: upstream shows the account's name there. In a one-person vault it appears only when
-   something needs attention (an error, or folders that wait for a rename). */
-.status-bar-item.orbit-personal-status:not([data-state="error"]):not([data-state="pending"]) { display: none; }
-
-/* Task dialogs: no discussion (it needs Orbit Comments), no linked decision (Orbit Decisions) and no edit permission
-   (there is one person). The fields keep their data-field names from upstream. */
+/* Parts of Board's task dialog that one person has no use for stay hidden. */
 .orbit-board-detail-thread,
 .modal [data-field="decisionId"],
 .modal [data-field="permission"] { display: none !important; }

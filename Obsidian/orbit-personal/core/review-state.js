@@ -1,72 +1,56 @@
 "use strict";
-// Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
-const { loginList } = require("./markdown");
-const { documentAuthors } = require("./document-metadata");
+// The review state of a page, from its properties alone. The review service, the reminders, Board, Notify and Split View
+// read a page through these rules, so they agree on every page.
+//
+//   status   orbit_review                   state              meaning
+//   review   absent or pending              pending            waits for the person's review
+//   review   changes-requested              changes-requested  the person asked for changes; waits for the writer
+//   review   revised                        revised            revised; waits for the person's review again
+//   not set  approved                       approved           approved on orbit_reviewed (YYYY-MM-DD)
+//
+// Any other page is not under review. A status other than review on an approved page (set by hand later) keeps it
+// approved.
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MARKER = "> [!danger] Agent 撰写";
-// Text written into shared pages and journal records is fixed Chinese, never the reader's interface language.
-const BANNERS = Object.freeze({
-  pending: who => `待 ${who} 审阅`, "changes-requested": who => `${who} 要求修改`,
-  revised: who => `已修改，待 ${who} 复审`, approved: who => `${who} 已审阅通过`,
+// The states in which a page waits for the person's review.
+const WAITING = Object.freeze(["pending", "revised"]);
+// The steps the review service takes from each state: while a page waits, the person approves it or asks for changes;
+// after a request for changes the writer reports a revision (or the person approves after all); a new request for
+// review reopens an approved page.
+const MOVES = Object.freeze({
+  pending: Object.freeze(["approved", "changes-requested"]),
+  revised: Object.freeze(["approved", "changes-requested"]),
+  "changes-requested": Object.freeze(["revised", "approved"]),
+  approved: Object.freeze(["pending"]),
 });
-const OPTIONS = Object.freeze([{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }]);
-// Allowed steps. Reviewers give verdicts (approved, changes-requested) and may reopen an approved page; anyone who may
-// edit the page reports a revision.
-const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
-  "changes-requested": ["revised", "approved"], approved: ["pending"] });
-const VERDICTS = ["approved", "changes-requested", "pending"];
+// The person's verdicts: the steps offered as buttons while a page waits for review.
+const VERDICTS = Object.freeze(["approved", "changes-requested"]);
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-// Review state of one page from its front matter, or null when the page is not an agent page under review.
-// A page set back to status: review by hand is pending again in the same round (only Orbit moves the round on); a page
-// whose status a person cleared counts as approved while orbit_review has a value, and is not under review otherwise.
+// The date of an approval as written in orbit_reviewed (YYYY-MM-DD), or "" when it holds none.
+function reviewedDate(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  const text = typeof value === "string" ? value.trim().slice(0, 10) : "";
+  return DATE.test(text) ? text : "";
+}
+// { state, reviewed } of a page from its properties, or null when the page is not under review. `reviewed` is the date
+// of the approval, "" in every other state.
 function reviewState(frontmatter) {
-  if (!frontmatter || frontmatter.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers")) return null;
-  const reviewers = loginList(frontmatter.orbit_reviewers);
-  if (!reviewers.length) return null;
-  const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
-  const open = frontmatter.status === "review";
-  const state = open ? (declared && declared !== "approved" ? declared : "pending") : declared ? "approved" : "";
-  if (!state) return null;
-  const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
-  // Each reported revision starts a new round, so a re-review is a new to-do and a new banner.
-  const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
-  return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
+  if (!frontmatter || typeof frontmatter !== "object") return null;
+  const step = frontmatter.orbit_review;
+  if (frontmatter.status === "review") {
+    if (step === undefined || step === null || step === "" || step === "pending") return { state: "pending", reviewed: "" };
+    return step === "changes-requested" || step === "revised" ? { state: step, reviewed: "" } : null;
+  }
+  return step === "approved" ? { state: "approved", reviewed: reviewedDate(frontmatter.orbit_reviewed) } : null;
 }
-// The member whose agent asked for a page's review: the owner of its review decision (`decision`, a clean journal
-// record, with the owner's own `ballot` when there is one). A reviewer who owns the decision asked for the review only
-// when the decision existed before their first verdict: a verdict on a page without a decision creates it together with
-// that ballot (review.js decisionFor), owned by the reviewer.
-function reviewRequester(info, decision, ballot) {
-  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
-  const owner = decision.values.owner;
-  if (typeof owner !== "string" || !owner) return "";
-  if (!info.reviewers.includes(owner)) return owner;
-  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
-  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+// Whether a page waits for the person's review: pending or revised. The second and third parameters are ignored.
+function waitsFor(info) {
+  return Boolean(info) && WAITING.includes(info.state);
 }
-// Whom a page under review waits for, the suite's one rule (Board's 审阅 tab, Split View's 待审阅 list and Notify's review
-// to-dos all use it, so their counts agree): its reviewers while it is pending or revised; after a request for changes
-// its authors, or, when it names no member author (an agent page keeps `Author: []`), the member who asked for the
-// review, so that a request for changes is never nobody's. Nobody once it is approved.
-function waitsFor(info, actor, requester = "") {
-  if (!info || !actor) return false;
-  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
-  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
-}
-function bannerLine(state, reviewers, actor = "") {
-  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
-  return `${MARKER} · ${BANNERS[state](who)}`;
-}
-// Replaces the first body line when it is the agent banner, else inserts the banner there. Everything else is kept.
-function withBanner(raw, line) {
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  const front = /^(?:﻿)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw), start = front ? front[0].length : 0;
-  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
-  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
-  if (first.startsWith(MARKER)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
-  return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
+// The steps the person can take on a page now, in button order: the verdicts while it waits for review, else none.
+function nextSteps(state) {
+  return WAITING.includes(state) ? [...VERDICTS] : [];
 }
 
-module.exports = { reviewState, reviewRequester, waitsFor, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+module.exports = { reviewState, waitsFor, nextSteps, reviewedDate, STATES, WAITING, MOVES, VERDICTS };

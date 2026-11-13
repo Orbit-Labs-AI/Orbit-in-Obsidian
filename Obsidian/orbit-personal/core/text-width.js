@@ -1,12 +1,12 @@
 "use strict";
-// Text width: how wide notes are on this device, a team default, and a per-note override (the `editor-width` property).
+// Text width: how wide notes are on this device, a default width, and a per-note override (the `editor-width` property).
 // Inspired by Editor Width Slider by MugishoMp (MIT); written anew for the suite.
 //
 // One scale everywhere: 0–100, width = 700 px + value × 10 px (0 is Obsidian's readable line length, 100 is 1700 px).
 // The width sets Obsidian's readable-line-length variables (--file-line-width, --line-width), so it shows only while
-// "Readable line length" is on. Each device keeps its own value in Obsidian's local storage (screens differ); the team
-// default and the slider's appearance are Identity's team settings (data.json). While a device never moved its slider and
-// the team default is 0, nothing is set at all, so installing the build changes nobody's layout. A note's own width
+// "Readable line length" is on. Each device keeps its own value in Obsidian's local storage (screens differ); the default
+// width and the slider's appearance are settings of the record service (data.json). While a device never moved its slider
+// and the default width is 0, nothing is set at all, so turning the plugin on changes no layout. A note's own width
 // applies to the panes that show it, so split panes with different notes each keep their width.
 
 const { setIcon, Notice } = require("obsidian");
@@ -16,10 +16,10 @@ const MIN = 0, MAX = 100, STEP = 5, BASE_PX = 700, STEP_PX = 10;
 const VARIABLES = Object.freeze(["--file-line-width", "--line-width"]);
 // The front matter key of a note's own width (the same key Editor Width Slider reads, so existing notes keep working).
 const PROPERTY = "editor-width";
-// This device's value in Obsidian's local storage for the vault: never in data.json, Git or sync.
+// This device's value in Obsidian's local storage for the vault: never in data.json, so it stays on this device.
 const STORAGE_KEY = "orbit-personal-text-width";
 const SLIDER_LENGTH = Object.freeze({ min: 60, max: 240 });
-// Team settings in Identity's data.json.
+// Settings in the record service's data.json.
 const DEFAULTS = Object.freeze({ textWidthSlider: true, textWidthDefault: 0, textWidthSliderLength: 100 });
 const KEYS = Object.freeze(Object.keys(DEFAULTS));
 
@@ -35,13 +35,16 @@ function widthValue(value) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < MIN || value > MAX) return null;
   return Math.round(value);
 }
-// Whether the text width team settings in a settings object are valid (strict, like the rest of Identity's settings).
-function validSettings(settings) {
-  const length = settings?.textWidthSliderLength, fallback = settings?.textWidthDefault;
-  return typeof settings?.textWidthSlider === "boolean"
-    && Number.isInteger(fallback) && fallback >= MIN && fallback <= MAX
-    && Number.isInteger(length) && length >= SLIDER_LENGTH.min && length <= SLIDER_LENGTH.max;
-}
+// Whether each text width setting is valid.
+const VALID = Object.freeze({
+  textWidthSlider: value => typeof value === "boolean",
+  textWidthDefault: value => Number.isInteger(value) && value >= MIN && value <= MAX,
+  textWidthSliderLength: value => Number.isInteger(value) && value >= SLIDER_LENGTH.min && value <= SLIDER_LENGTH.max,
+});
+// Whether the text width settings in a settings object are all valid.
+function validSettings(settings) { return KEYS.every(key => VALID[key](settings?.[key])); }
+// The text width settings of a settings object, each its default when it is missing or invalid.
+function settingsFrom(settings) { return Object.fromEntries(KEYS.map(key => [key, VALID[key](settings?.[key]) ? settings[key] : DEFAULTS[key]])); }
 function setWidth(el, value) { for (const name of VARIABLES) el.style.setProperty(name, `${pixels(value)}px`); }
 function clearWidth(el) { for (const name of VARIABLES) el.style.removeProperty?.(name); }
 
@@ -62,7 +65,7 @@ class TextWidth {
     const settings = this.plugin.settings || {};
     return validSettings(settings) ? settings : DEFAULTS;
   }
-  // This device's value: its own, else the team default.
+  // This device's value: its own, else the default width.
   value() { return this.device ?? this.settings.textWidthDefault; }
   // Whether anything is set at all.
   active() { return this.device !== null || this.settings.textWidthDefault !== MIN; }
@@ -115,7 +118,7 @@ class TextWidth {
     this.render();
   }
   step(delta) { this.set(this.value() + delta); this.announce(); }
-  // Back to the team default: this device stores no value of its own, so later team changes reach it.
+  // Back to the default width: this device stores no value of its own, so a later change of the default reaches it.
   reset() {
     if (this.disposed) return;
     this.device = null;
@@ -130,7 +133,7 @@ class TextWidth {
     new Notice(t("Text width: {px} px ({value})", { px: pixels(value), value }), 2000);
   }
 
-  // The team settings changed (a save here, or Orbit Sync).
+  // The settings changed (in the settings tab, or data.json from another device).
   settingsChanged() { if (this.disposed) return; this.applyDevice(); this.render(); }
 
   applyDevice() {
@@ -176,20 +179,20 @@ class TextWidth {
   render() {
     const item = this.item;
     if (!item || this.disposed) return;
-    const settings = this.settings, value = this.value(), team = settings.textWidthDefault;
+    const settings = this.settings, value = this.value(), fallback = settings.textWidthDefault;
     item.hidden = !settings.textWidthSlider;
     item.style.setProperty("--orbit-text-width-slider", `${settings.textWidthSliderLength}px`);
     this.input.value = String(value);
     this.input.style.setProperty("--slider-fill-ratio", String((value - MIN) / (MAX - MIN)));
-    const tip = t("Text width: {px} px ({value}). Click the number to reset it to the team default ({team}).", { px: pixels(value), value, team });
+    const tip = t("Text width: {px} px ({value}). Click the number to go back to the default width ({fallback}).", { px: pixels(value), value, fallback });
     this.input.setAttribute("aria-label", tip);
     this.input.setAttribute("aria-valuetext", `${pixels(value)} px`);
     const note = this.noteValue(this.app.workspace.getActiveFile?.());
     const shown = note ?? value, badge = this.badge;
     badge.setText(String(shown));
-    badge.dataset.source = note !== null ? "note" : this.device !== null ? "device" : "team";
+    badge.dataset.source = note !== null ? "note" : this.device !== null ? "device" : "default";
     badge.setAttribute("aria-label", note !== null
-      ? t("This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click to reset it to the team default ({team}).", { px: pixels(note), value: note, property: PROPERTY, team })
+      ? t("This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click the number to go back to the default width ({fallback}).", { px: pixels(note), value: note, property: PROPERTY, fallback })
       : tip);
   }
 
@@ -205,4 +208,4 @@ class TextWidth {
   }
 }
 
-module.exports = { TextWidth, DEFAULTS, KEYS, MIN, MAX, STEP, BASE_PX, STEP_PX, PROPERTY, STORAGE_KEY, SLIDER_LENGTH, pixels, widthValue, validSettings };
+module.exports = { TextWidth, DEFAULTS, KEYS, MIN, MAX, STEP, BASE_PX, STEP_PX, PROPERTY, STORAGE_KEY, SLIDER_LENGTH, pixels, widthValue, validSettings, settingsFrom };

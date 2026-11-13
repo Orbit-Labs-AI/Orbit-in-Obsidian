@@ -1,21 +1,22 @@
 "use strict";
-// Whiteboard positions (Orbit Collab 0.1.0-dev.5): where each task card sits on Board's whiteboard. Pure: text in,
-// plain values out; nothing here reads the vault or imports Obsidian.
+// Whiteboard positions: where each task card sits on Board's whiteboard. Pure: text in, plain values out; nothing here
+// reads the vault or imports Obsidian.
 //
-// Every device keeps its own file, `<store>/state/boards/default/<login>--<device>.jsonl`, and rewrites only that one,
-// so two devices never write the same file. A file is JSON Lines, one line per task this device moved, sorted by task
-// ID, so a rewrite changes only the lines of the tasks that moved:
+// Every device keeps its own file, the state file `whiteboard--<device>.jsonl` (store-layout.js stateFile), and rewrites
+// only that one, so two devices never write the same file. A file is JSON Lines, one line per task this device moved,
+// sorted by task ID, so a rewrite changes only the lines of the tasks that moved:
 //
 //   {"id":"<task>","x":0,"y":0,"at":"<ISO time of the move>"}
 //
-// The layout everyone sees is the fold of all files: for each task the entry with the newest `at`. A line that is no
-// valid entry is skipped, never repaired: the next move of that task writes a good one.
+// The layout shown is the fold of all files: for each task the entry with the newest `at`. A line that is no valid entry
+// is skipped, never repaired: the next move of that task writes a good one.
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/;
 // A board is a drawing surface, not a number line: positions beyond this are a slip, and a file holds at most this
 // many entries (the index holds at most 10,000 items).
 const MAX_COORDINATE = 1e7, MAX_NODES = 10000;
-const DEVICE_FILE = /^([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)--([0-9a-f-]{36})\.jsonl$/;
+// The name and extension of the state files (store-layout.js stateFile).
+const STATE_NAME = "whiteboard", STATE_EXTENSION = "jsonl";
 
 // One entry in its stored form, or null when `value` is none.
 function node(value) {
@@ -65,8 +66,4 @@ function merge(own, nodes, exists = () => true) {
   if (kept.length > MAX_NODES) kept = kept.sort((a, b) => compare(b.at, a.at)).slice(0, MAX_NODES).sort((a, b) => compare(a.id, b.id));
   return kept;
 }
-// The name of a device's file, and its parts back from a name (null for any other file).
-function fileName(login, device) { return `${login}--${device}.jsonl`; }
-function fileOwner(name) { const match = DEVICE_FILE.exec(String(name || "")); return match ? { login: match[1], device: match[2] } : null; }
-
-module.exports = { MAX_NODES, node, parse, serialize, fold, merge, fileName, fileOwner };
+module.exports = { MAX_NODES, STATE_NAME, STATE_EXTENSION, node, parse, serialize, fold, merge };

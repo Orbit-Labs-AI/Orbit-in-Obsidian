@@ -1,30 +1,27 @@
 "use strict";
-// Relations between tasks as a graph (Orbit Collab 0.1.0-dev.5): the edges Board's whiteboard draws, the checks a new
-// edge must pass before it is written, the edges that already lie on a cycle, and an automatic layered layout. Pure:
-// records in, plain values out; nothing here reads the vault, imports Obsidian or translates.
+// Relations between tasks as a graph: the edges Board's whiteboard draws, the checks a new edge must pass before it is
+// written, the edges that already lie on a cycle, and an automatic layered layout. Pure: records in, plain values out;
+// nothing here reads the vault, imports Obsidian or translates.
 //
 // Edges: `parent` runs from a parent to its subtask (the subtask stores `parentId`), `blocks` from a prerequisite to the
 // task that waits for it (the waiting task stores `blockedBy`), `related` between two tasks (stored once, on either side,
 // in `related`; `relatedIds` on a record is the union of both directions). The checks apply to the edge being added,
-// never to the whole graph: the previous build and merges of two valid edits can already hold cycles, so every walk
-// carries a visited set and every function tolerates them.
+// never to the whole graph: a hand edit can already hold a cycle, so every walk carries a visited set and every function
+// tolerates them.
 
-const MENTIONS = ["mention", "request"];
 // Refusal reasons; Board shows them through its translation catalog.
 const REASONS = Object.freeze({
   self: "A task cannot be related to itself.",
   missing: "Task unavailable.",
-  conflicted: "This task has unresolved conflicts. Resolve them first.",
   notTask: "Only formal tasks can be related.",
   inline: "This to-do takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.",
   cycle: "This would close a cycle of subtasks and prerequisites.",
   family: "A task cannot wait for its own parent or subtask.",
 });
 
-const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-const formal = record => Boolean(record?.values) && !MENTIONS.includes(record.nativeKind);
-// An inline to-do takes its parent from the note; a task patch cannot set it.
-const inline = record => Boolean(record?.source && !record.source.managed && !record.source.documentTask && !record.source.personal);
+const formal = record => Boolean(record?.values);
+// A checkbox of a note takes its parent from the note's indentation; a task patch cannot set it.
+const inline = record => Boolean(record?.source) && !record.source.personal;
 const list = value => Array.isArray(value) ? value.filter(id => typeof id === "string" && id) : [];
 
 function byId(records) {
@@ -93,12 +90,11 @@ function edgesOf(records) {
 }
 
 // Why the edge `kind` from `from` to `to` cannot be added, or "" when it can: `parent` makes `to` a subtask of `from`,
-// `blocks` makes `to` wait for `from`, `related` relates the two. Permissions are the caller's (they need the actor).
+// `blocks` makes `to` wait for `from`, `related` relates the two.
 function refusal(records, kind, from, to) {
   const map = byId(records), source = map.get(from), target = map.get(to);
   if (from === to) return REASONS.self;
   if (!source || !target) return (records || []).some(record => [from, to].includes(record?.id) && !formal(record)) ? REASONS.notTask : REASONS.missing;
-  if (conflicted(source) || conflicted(target)) return REASONS.conflicted;
   if (kind === "related") return "";
   if (kind === "parent") {
     if (target.values.parentId === from) return "";
@@ -142,8 +138,8 @@ function cycleKeys(records) {
       work.pop();
       if (work.length) { const parent = work[work.length - 1][0]; low.set(parent, Math.min(low.get(parent), low.get(id))); }
       if (low.get(id) === index.get(id)) {
-        let member;
-        do { member = stack.pop(); onStack.delete(member); component.set(member, group); } while (member !== id);
+        let node;
+        do { node = stack.pop(); onStack.delete(node); component.set(node, group); } while (node !== id);
         group++;
       }
     }

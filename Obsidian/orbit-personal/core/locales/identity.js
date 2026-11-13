@@ -1,7 +1,7 @@
 "use strict";
 
+// The record service: its settings, dialogs, commands, notices and the getting started guide.
 module.exports = {
-  "Add document author": "添加文档作者",
   "No document authors": "尚无文档作者",
   "Choose document authors": "选择文档作者",
   "Remove {name} from the document authors": "从文档作者中移除 {name}",
@@ -34,15 +34,10 @@ module.exports = {
   "Overdue": "已逾期",
   "Due soon": "即将到期",
   "Waiting for your acceptance": "等待你验收",
-  "Assigned to you": "指派给你",
   "Document review pending": "文档待审阅",
   "Draft decision needs owner action": "决策草稿待你处理",
-  "Decision deadline reached; owner review required": "决策已到截止时间，待你处理",
   "Your vote is requested": "邀请你投票",
-  // A vote without a deadline that every eligible member answered: its owner ends it (0.0.9).
   "All votes are in: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
-  // The end of voting (computed by every device), a step that moved the deadline of an unanswered vote, and a ballot an
-  // edit of the decision affected.
   "Voting has ended: open it to see the result": "投票已截止，点击查看结果",
   "Tied at the deadline: break the tie": "截止时平票，请你拍板",
   "Tied at the deadline: you can break the tie once decision editing is switched on": "截止时平票；团队开启决策编辑后你才能拍板",
@@ -138,7 +133,6 @@ module.exports = {
   "This document is excluded by the shared scope.": "此文档已被扫描范围排除。",
   "Save the document's unsaved text before changing its author.": "请先保存文档中尚未保存的文字，再修改作者。",
   "Author changed while choosing; review the property again.": "选择期间作者已改变，请重新检查属性。",
-  "Set document author": "设置文档作者",
   "Refresh your own Git identity before managing member folders.": "请先刷新你的身份，再管理成员文件夹。",
   "Resolve member-card conflicts before managing folders.": "请先解决成员名片冲突，再管理文件夹。",
   "Identity changed before the member-folder operation.": "成员文件夹操作前，身份已改变。",
@@ -200,13 +194,10 @@ module.exports = {
   "The comment was restored, but its Markdown projection could not be updated: {error}": "评论已恢复，但任务文档中的评论区未能同步更新：{error}",
   "The decision was restored, but its note could not be recreated: {error}": "决策已恢复，但未能重新创建它的笔记：{error}",
   // Shared dialog parts
-  "Remove {name}": "移除 {name}",
   "You": "我",
   "Not joined": "未加入",
-  "Members": "成员",
   "No members yet. Teammates appear here after they join and sync.": "还没有成员。队友加入并同步后会显示在这里。",
   "Identity not set up": "尚未设置身份",
-  // Identity and members
   "Identity and members": "身份与成员",
   "Git email": "Git 邮箱",
   "Recognized": "已识别",
@@ -229,12 +220,10 @@ module.exports = {
   "{count} collaboration record(s) cannot be read.": "有 {count} 条协作记录无法读取。",
   "Fix the original records outside Orbit, then refresh. Orbit never deletes or silently repairs history.": "请在 Orbit 之外修复这些原始记录，然后刷新。Orbit 不会删除或悄悄修复历史记录。",
   "Open profile of {name}": "查看 {name} 的资料",
-  // My member card
   "Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated.": "队友会看到这个名字，并用它来 @ 你。别名会公开记录在协作日志和 Git 历史中，最多 60 个字符。你的成员文件夹和周报文件夹会随之改名，链接也会同步更新。",
   "Refresh your identity before editing your member card.": "请先刷新身份，再编辑成员名片。",
   "Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed.": "旧别名仍会指向你，之前的 @ 提及不会失效，因此无法删除。",
   "Keep the alias above and resolve the conflict. All earlier aliases keep pointing to you.": "采用上面的别名并解决冲突。之前的别名仍会指向你。",
-  // New attributed note
   "New attributed note": "新建带署名的笔记",
   "Creates a new Markdown note that records you as its author and owner. Existing notes are never changed.": "新建一篇 Markdown 笔记，并记录你为作者和所有者。不会改动已有笔记。",
   "Folder": "文件夹",
@@ -250,14 +239,12 @@ module.exports = {
   "Refresh your identity before creating a note.": "请先刷新身份，再创建笔记。",
   "Will create": "将创建",
   "The note was created, but {name} could not be added as an author: {error}": "笔记已创建，但未能把 {name} 添加为作者：{error}",
-  // Member profile
   "Member profile": "成员资料",
   "Not in the roster": "不在成员列表中",
   "Also known as": "曾用名",
   "Open tasks": "未完成任务",
   "Open task list": "打开任务清单",
   "View on the board": "在看板中查看",
-  // Document priority and permission
   "Document owner": "所有者",
   "Team can edit": "团队可编辑",
   "Participants only": "仅参与者",
@@ -271,7 +258,6 @@ module.exports = {
   "Only the owner can change who may edit.": "只有所有者可以修改编辑权限。",
   "No editors chosen": "尚未指定编辑者",
   // Settings
-  "Identity": "身份",
   "New notes": "新笔记",
   "Reminders": "提醒",
   "Privacy": "隐私",
@@ -279,7 +265,6 @@ module.exports = {
   "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
   "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
   "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
-  "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
   "Save settings": "保存设置",
   "Unsaved changes.": "有未保存的更改。",
   "The journal refreshes when its store files change and when Git updates; a check every minute covers the rest and pauses while the window is hidden. Window focus rereads only the Git identity. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志在存储文件变化和 Git 更新时刷新，另外每分钟检查一次，窗口隐藏时暂停。窗口获得焦点时只重新读取 Git 身份。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
@@ -287,16 +272,13 @@ module.exports = {
   "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
   "No GitHub noreply identity yet.": "尚未识别 GitHub noreply 身份。",
   "Set this vault's Git user.email to your GitHub noreply address, then refresh.": "请把此仓库的 Git user.email 设为你的 GitHub noreply 邮箱，然后刷新。",
-  // Member pickers
   "No member matches “{query}”.": "没有与“{query}”匹配的成员。",
   "{count} selected": "已选 {count} 人",
-  // Journal storage tiers (status issues)
   "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.": "协作日志即将用满：已有 {active} 条活跃条目，上限为 {limit} 条。请将已结束的讨论串标记为已解决，并结束旧决策；Orbit 随后会把已完结的历史记录移入历史记录包。",
   "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.": "协作日志文件夹中的文件已超过 100,000 个。Orbit 仍可正常使用，但加载会变慢；请将已结束的讨论串标记为已解决并结束旧决策，以便把已完结的历史记录移入历史记录包。",
   "Orbit could not move settled history into packs: {error}": "Orbit 未能把已完结的历史记录移入历史记录包：{error}",
   "{count} task history file(s) could not be read and were skipped; they stay in the vault for review.": "{count} 个任务历史记录文件无法读取，已跳过；这些文件仍保留在仓库中，便于检查。",
   "Orbit could not pack older task history records: {error}": "Orbit 未能打包较早的任务历史记录：{error}",
-  // Team settings (team.json) and device readiness
   "Team settings must be one small JSON file.": "团队设置必须是一个较小的 JSON 文件。",
   "The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}": "{path} 中的团队设置无效，Orbit 暂用默认设置（不指定拍板成员，不开启决策编辑）：{error}",
   "A device readiness record must be one small JSON file.": "设备就绪记录必须是一个较小的 JSON 文件。",
@@ -314,7 +296,6 @@ module.exports = {
   "Fix the collaboration journal's diagnostics before switching the decision format.": "请先修复协作日志中的问题，再切换决策格式。",
   "Recorded with this build": "使用此版本记录",
   "The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.": "团队设置文件 {path} 不存在，Orbit 沿用上一次有效的拍板成员（@{login}），并在文件恢复前关闭决策编辑。",
-  // Settings tab: Team decisions (the tie-breaker and decision format 2; 团队设置 is Orbit Sync's shared configuration)
   "Team decisions": "团队决策",
   "Shared with every member through {path}, and saved at once.": "通过 {path} 与全体成员共享，修改会立即保存。",
   "Shared with every member through {path}. Refresh your GitHub identity to change them.": "通过 {path} 与全体成员共享。刷新你的 GitHub 身份后才能修改。",
@@ -344,7 +325,6 @@ module.exports = {
   "Turn on decision format 2 before {members} update? Their Orbit stops syncing the shared log until they do.": "要在 {members} 更新之前开启决策格式 2 吗？在他们更新之前，他们的 Orbit 会停止同步共享日志。",
   "Decision format 2 is on for the team.": "已为团队开启决策格式 2。",
   "Saved for the team.": "已为团队保存。",
-  // Orbit Sync bootstrap (orbit-personal/src/plugin.js bootstrapSync).
   "Orbit could not turn on Orbit Sync: {error}": "Orbit 无法开启 Orbit Sync：{error}",
   "Obsidian did not load it.": "Obsidian 未能加载它。",
   "Orbit Sync is turned on but did not load, so this device does not sync. Let Obsidian Git sync it until Orbit Sync is fixed.": "Orbit Sync 已开启但未能加载，本设备目前不会同步。在 Orbit Sync 修复前，可改由 Obsidian Git 同步。",
@@ -356,11 +336,8 @@ module.exports = {
   "Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one.": "根据本机已有的协作记录显示提醒。标为已读会在你的所有设备上归档该提醒，但不代表任何人已收到。",
   "Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.": "Orbit 无法读取 {path} 中旧的提醒已读记录，因此没有迁移到你的账号；该文件保持原样。",
   "The shared Orbit Identity settings are invalid, so this device keeps its current settings: {error}": "共享的 Orbit Identity 设置无效，本机继续使用当前设置：{error}",
-  "Language of the Orbit collaboration plugins and Orbit Split View. Member aliases and note content are not translated.": "Orbit 协作插件和 Orbit Split View 的界面语言。成员别名和笔记内容不会被翻译。",
-  "Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own.": "保存在此插件的 data.json 中，不写入协作日志。由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里。",
   "Settings saved.": "设置已保存。",
   "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
-  "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.": "由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里；否则这些设置只保存在本机。",
   "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
   "Admin": "管理员",
   "Admins": "管理员",
@@ -368,25 +345,20 @@ module.exports = {
   "Nobody: Orbit Sync's team file names no maintainers.": "暂无：Orbit Sync 的团队文件没有指定维护者。",
   "Text width": "正文宽度",
   "Text width: {px} px ({value})": "正文宽度：{px} px（{value}）",
-  "Text width: {px} px ({value}). Click the number to reset it to the team default ({team}).": "正文宽度：{px} px（{value}）。点击数值恢复为团队默认值（{team}）。",
-  "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click to reset it to the team default ({team}).": "此笔记设置了自己的宽度：{px} px（{value}，{property}）。滑块仍会调整本机其他笔记的宽度；点击可恢复为团队默认值（{team}）。",
+  "Text width: {px} px ({value}). Click the number to go back to the default width ({fallback}).": "正文宽度：{px} px（{value}）。点击数值恢复为默认宽度（{fallback}）。",
+  "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click the number to go back to the default width ({fallback}).": "此笔记设置了自己的宽度：{px} px（{value}，{property}）。滑块仍会调整本机其他笔记的宽度；点击数值可恢复为默认宽度（{fallback}）。",
   "Make text wider": "加宽正文",
   "Make text narrower": "收窄正文",
   "Reset text width": "恢复默认正文宽度",
   "Show the text width slider": "显示正文宽度滑块",
-  "A slider and its value in the status bar set how wide notes are on this device. Each device keeps its own width; clicking the value goes back to the team default.": "状态栏中的滑块和数值设置本机笔记的显示宽度。每台设备各自保存自己的宽度；点击数值即恢复为团队默认值。",
-  "Team default width": "团队默认宽度",
   "The width of devices that have not chosen their own: 0 is Obsidian's 700 px, each step adds 10 px, 100 is 1700 px.": "尚未自行调整的设备使用此宽度：0 即 Obsidian 默认的 700 px，每一级增加 10 px，100 为 1700 px。",
   "Slider length": "滑块长度",
   "Length of the status-bar slider in pixels (60–240).": "状态栏滑块的长度，单位为像素（60–240）。",
   "The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).": "只有在 Obsidian 的“缩减栏宽”（设置 → 编辑器）开启时，宽度才会生效。笔记可以用属性 editor-width（0–100）设置自己的宽度。",
-  "Member folders": "成员文件夹",
-  "Member root": "成员根目录",
-  "Where a member's folder is created: <member root>/<alias> (@<login>). Folders that already exist are found by their bindings wherever they are moved. Default: 团队/成员与分工.": "新建成员文件夹的位置：<成员根目录>/<别名> (@<账号>)。已有的文件夹无论移到哪里，都按其绑定文件找到。默认：团队/成员与分工。",
   "Weekly folder": "周报文件夹",
   "Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报.": "新建成员周报文件夹的位置：{member} 表示成员文件夹，{name} 表示“<别名> (@<账号>)”。默认：团队/进展汇报/周报/{name}；周报文件夹放在成员文件夹内时：{member}/周报。",
   "Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying.": "两个文件夹带有同一个成员文件夹绑定。请保留两者，确认归属后再重试。",
-  // 0.1.0-dev.5: the canonical property writer, 规范全部文档属性 and 重建缓存并清理.
+  // The property writer and the maintenance commands (规范全部文档属性, 重建缓存并清理).
   "Normalize all document properties": "规范全部文档属性",
   "Rebuild caches and clean up": "重建缓存并清理",
   "The properties of {path} were left as they are because of {reason}. Fix them by hand.": "{path} 的属性保持原样，原因是{reason}。请手动修正。",
@@ -428,7 +400,7 @@ module.exports = {
   "Only a maintainer can normalize the properties of all documents.": "只有维护者可以规范全部文档的属性。",
   "Document properties are already being normalized. Please wait.": "正在规范文档属性，请稍候。",
   "Orbit Sync did not pause, so no document was changed.": "Orbit Sync 没有暂停，因此没有改动任何文档。",
-  // 0.1.0-dev.5 part B: owners and permissions, the getting started guide.
+  // Page dialogs and the getting started guide.
   "Open the getting started guide": "打开新手指南",
   "Owners and permissions of this note": "本笔记的负责人与权限",
   "{count} note(s) could not be read for tasks and are set aside, so their tasks may be out of date: {files}": "有 {count} 篇笔记无法读取任务，已暂时搁置，其中的任务可能不是最新的：{files}",
@@ -457,7 +429,6 @@ module.exports = {
   "Every member": "所有成员",
   "Owners only": "仅负责人",
   "Duty": "职责",
-  // The owners dialog's one notice: what holds for the member here, and whether the team enforces the rules.
   "The team enforces these rules: you may edit here.": "团队已启用这些规则：你可以在这里编辑。",
   "The team enforces these rules: you cannot edit here.": "团队已启用这些规则：你不能在这里编辑。",
   "These rules are only shown for now; once the team enforces them, you may still edit here.": "这些规则目前只显示、不强制执行；团队启用后你仍可以在这里编辑。",
@@ -494,7 +465,6 @@ module.exports = {
   "Your first comment": "第一条评论",
   "Select text in a note and press the comment button beside it to start a thread there.": "在笔记中选中文字，点击旁边的评论按钮，就能在那里开始讨论。",
   "See what everyone is doing": "看看大家在做什么",
-  "The team activity board lists what changed since your last visit.": "团队动态列出你上次查看之后的变化。",
   "Getting started": "新手指南",
   "Full guide": "完整指南",
   // The guide's closing button has a key of its own: "Done" is the Board's task status (已完成) in the shared catalogs.
@@ -507,4 +477,20 @@ module.exports = {
   "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 会拒绝在那里新建、移动、重命名或删除，Orbit Sync 会把这类修改留在成员的设备上、不同步给团队，这类页面也不能发布到仓库。已设置 {count} 条规则。",
   "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
   "The index folder, which no build uses any more": "已没有版本使用的索引文件夹",
+
+  // Starting, settings, maintenance and agent requests.
+  "Orbit Personal is still starting. Try again in a moment.": "Orbit Personal 仍在启动，请稍后再试。",
+  "Orbit Personal is not running. Enable the plugin and try again.": "Orbit Personal 没有运行。请启用这个插件后重试。",
+  "Unknown request operation.": "未知的请求操作。",
+  "scope.set takes watchedFolders and excludedFolders, each a list of vault folders.": "scope.set 只接受 watchedFolders 和 excludedFolders，两者都是库中文件夹的列表。",
+  "Orbit could not read its settings, so it uses the defaults: {error}": "Orbit 无法读取它的设置，暂用默认设置：{error}",
+  "Orbit brought over the tasks of Orbit Personal 0.0.1, but {count} old file(s) could not be put into the trash: {files}. Orbit tries again at the next start.": "Orbit 已迁入 Orbit Personal 0.0.1 的任务，但有 {count} 个旧文件没能移到回收站：{files}。Orbit 会在下次启动时重试。",
+  "Orbit could not bring over the tasks of Orbit Personal 0.0.1: {error} Nothing was put into the trash; Orbit tries again at the next start.": "Orbit 没能迁入 Orbit Personal 0.0.1 的任务：{error} 没有文件被移到回收站；Orbit 会在下次启动时重试。",
+  "Language of the Orbit plugins. Note content is not translated.": "Orbit 插件的界面语言。不翻译笔记内容。",
+  "Reminds you on this device of tasks that are due and of pages that wait for your review. Acknowledging a reminder clears it on all your devices.": "在这台设备上提醒你到期的任务和等待你审阅的页面。标为已读的提醒会在你的所有设备上清除。",
+  "A slider and its value in the status bar set how wide notes are on this device. Each device keeps its own width; clicking the value goes back to the default width.": "状态栏里的滑块和数值设置这台设备上笔记的宽度。每台设备各自保存宽度；点击数值回到默认宽度。",
+  "Default width": "默认宽度",
+  "Rebuild caches": "重建缓存",
+  "Rebuilding reads the tasks and their history again on this device. Your notes stay as they are.": "重建会在这台设备上重新读取任务及其改动记录。你的笔记保持不变。",
+  "Caches rebuilt.": "缓存已重建。",
 };

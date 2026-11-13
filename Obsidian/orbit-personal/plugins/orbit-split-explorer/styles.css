@@ -4,7 +4,7 @@
  * is-drop-target while items hover over it), the hint the Agent section shows while it is empty, the
  * records and audit buttons, the 待审阅 list, the settings page and the history window. The
  * lists themselves are Obsidian's own file explorer and keep the theme's styles. Colours and
- * sizes come from Obsidian's variables, and the Orbit suite's where it is loaded, so that light
+ * sizes come from Obsidian's variables, and Orbit's own where they are loaded, so that light
  * and dark themes both apply.
  */
 
@@ -269,35 +269,6 @@
   overflow-y: auto;
 }
 
-/* A setting the team shares: a quiet chip after its name, in the Orbit suite's pill style when it is loaded. */
-.split-explorer-team {
-  display: inline-flex;
-  align-items: center;
-  margin-inline-start: var(--size-4-2);
-  padding: 0 var(--size-4-2);
-  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
-  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
-  color: var(--text-accent);
-  font-size: var(--font-ui-smaller);
-  font-weight: var(--font-medium);
-  line-height: 1.6;
-  vertical-align: middle;
-}
-
-.split-explorer-team-note {
-  margin-top: var(--size-4-2);
-  padding-top: var(--size-4-2);
-  border-top: var(--border-width) solid var(--orbit-ui-border, var(--background-modifier-border));
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-  line-height: var(--line-height-tight);
-}
-
-/* Team settings that only maintainers may change. */
-.split-explorer-locked .setting-item-control {
-  opacity: 0.6;
-}
-
 /* The Undo button in the notice after a drop. */
 .split-explorer-notice-undo {
   margin-inline-start: var(--size-4-2);
@@ -474,8 +445,8 @@ body.split-explorer-unified .mod-left-split .workspace-tabs > .workspace-leaf-re
   color: var(--icon-color-active, var(--text-accent));
 }
 
-/* The 待审阅 switch: a small count while pages wait for the member's review, dimmed while none does, hidden while Orbit
-   Identity does not run. While its list shows, the Logs and Agent docs switches do not apply and look disabled. */
+/* The 待审阅 switch: a small count while pages wait for review, dimmed while none does, hidden where the switch does not
+   apply. While its list shows, the Logs and Agent docs switches do not apply and look disabled. */
 .split-explorer-review-button {
   position: relative;
 }
@@ -513,7 +484,8 @@ body.split-explorer-unified .mod-left-split .workspace-tabs > .workspace-leaf-re
 
 /* The 待审阅 list stands in for the pane's tree, which stays as it is underneath (hidden, with the filter box), and
    scrolls on its own like the tree. Its rows are Files' own rows (tree-item-self): the page's name, then its folder in a
-   muted second line, and a chip at the end when changes were requested or the review is in a later round. */
+   muted second line, a chip when the page was revised, and at the end the buttons Approve and Request changes while
+   Orbit Personal runs. */
 .split-explorer-reviewing > .nav-files-container,
 .split-explorer-reviewing > .nav-header {
   display: none;
@@ -554,6 +526,34 @@ body.split-explorer-unified .mod-left-split .workspace-tabs > .workspace-leaf-re
 
 .split-explorer-review-row.is-active .split-explorer-review-folder {
   color: var(--text-muted);
+}
+
+/* The two review steps of a row: quiet until the row is under the pointer or chosen, never wrapping the row. */
+.split-explorer-review-steps {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 1px;
+}
+
+.split-explorer-review-step {
+  padding: var(--size-2-1) var(--size-2-2);
+  color: var(--text-faint);
+  --icon-size: var(--icon-xs);
+  --icon-stroke: var(--icon-xs-stroke-width);
+}
+
+.split-explorer-review-row:hover .split-explorer-review-step,
+.split-explorer-review-row.has-focus .split-explorer-review-step {
+  color: var(--icon-color);
+}
+
+.split-explorer-review-step:hover {
+  color: var(--icon-color-hover);
+}
+
+.split-explorer-review-step > * {
+  pointer-events: none;
 }
 
 .split-explorer-review-more {

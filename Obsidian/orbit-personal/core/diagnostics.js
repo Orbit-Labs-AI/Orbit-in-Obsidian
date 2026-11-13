@@ -1,30 +1,29 @@
 "use strict";
-// Structured diagnostics that agents can read (Orbit Collab 0.1.0). Every suite plugin reports errors, warnings and slow
-// operations as JSON objects, one per line (JSONL), so an agent can find a defect or a slow path across all devices with
-// one filter instead of a member's description.
+// Structured diagnostics that agents can read. Every Orbit plugin reports errors, warnings and slow operations as JSON
+// objects, one per line (JSONL), so an agent can find a defect or a slow path with one filter instead of a description.
 //
-// One sink per Obsidian app (`app.orbitDiagnostics`) collects the records of every suite plugin. Each plugin bundles its
+// One sink per Obsidian app (`app.orbitDiagnostics`) collects the records of every Orbit plugin. Each plugin bundles its
 // own copy of this module, so the sink is a plain versioned object that any copy can use. The sink keeps the last records
-// in memory (a ring that `recent()` returns) and hands the records worth keeping to a writer that the store's owner
-// (Orbit Identity) configures; until then they wait in memory. The writer appends them to
-// <store>/log/diagnostics/<YYYY-MM>/<login>--<device>.jsonl: one file per device and month, one writer per file, so Git
-// merges never meet two writers.
+// in memory (a ring that `recent()` returns) and hands the records worth keeping to a writer that the record service
+// (Orbit Personal) configures; until then they wait in memory. The writer appends them to one file per month in the
+// record service's plugin folder, <config>/plugins/orbit-personal/diagnostics/<YYYY-MM>.jsonl, which stays on this
+// device and never enters the vault's notes.
 //
 // Record (JSONL, schema v1):
-//   {"v":1,"ts":"2026-11-09T04:00:00.000Z","login":"yhyfhgs","device":"dd0a0f1d","plugin":"orbit-sync",
-//    "build":"0.0.9+2026.11.09-dev.4","level":"perf","event":"sync.cycle","ms":312,"data":{"phase":"merge"}}
+//   {"v":1,"ts":"2026-11-09T04:00:00.000Z","device":"dd0a0f1d","plugin":"orbit-board",
+//    "build":"0.0.2","level":"perf","event":"tasks.render","ms":312,"data":{"rows":40}}
 // Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and is among the
 // three slowest records of its event in a flush (SLOWEST), and otherwise counted in the `perf.summary` record of that
 // flush; info stays in memory unless `keep: true`.
 // The files stay bounded (fileWriter): above three quarters of a month file's size limit only errors, warnings and kept
-// info records are written, and the writing device removes its own files of months that ended over three months ago.
+// info records are written, and the files of months that ended over three months ago are removed.
 // A perf record never includes time the device slept (sleepGuard).
 // Privacy: callers MUST NOT pass note text, front matter values, tokens or e-mail addresses. Vault paths, counts, timings,
 // error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
 // Before a record is kept, the sink redacts local details that error messages and stacks carry: the vault's absolute path
 // becomes `<vault>` (configure's `base`), the home directory `~`, and anything shaped like an e-mail address `<email>`.
-// Credentials go too, which a Git error message can carry: the user part of a URL (`https://user:token@host/…`,
-// `https://token@host/…`) becomes `<credentials>`, and a GitHub token (`ghp_…`, `gho_…`, `github_pat_…`) `<token>`.
+// Credentials go too, which an error message can carry: the user part of a URL (`https://user:token@host/…`,
+// `https://token@host/…`) becomes `<credentials>`, and a GitHub-shaped token (`ghp_…`, `gho_…`, `github_pat_…`) `<token>`.
 
 const SINK_VERSION = 1;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
@@ -37,10 +36,10 @@ const DEFAULTS = Object.freeze({
   maxPending: 1000, // records waiting for a writer; older ones are dropped first
 });
 const MAX_STRING = 300, MAX_MESSAGE = 500, MAX_STACK = 2000, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30;
-// Per flush and event the slowest perf records are written, the rest only counted. A device's month file takes perf
-// records up to PERF_BYTES and everything else up to FILE_BYTES, so errors and warnings always have room; a device keeps
-// its files of the current month and the KEEP_MONTHS before it. A perf record that spans a sleep of the device (the wall
-// clock ran SLEEP_MS or more ahead of the monotonic one) is dropped.
+// Per flush and event the slowest perf records are written, the rest only counted. A month file takes perf records up to
+// PERF_BYTES and everything else up to FILE_BYTES, so errors and warnings always have room; the files of the current
+// month and the KEEP_MONTHS before it are kept. A perf record that spans a sleep of the device (the wall clock ran
+// SLEEP_MS or more ahead of the monotonic one) is dropped.
 const SLOWEST = 3, FILE_BYTES = 4 * 1048576, PERF_BYTES = 3 * 1048576, KEEP_MONTHS = 3, SLEEP_MS = 60 * 1000;
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
@@ -140,7 +139,7 @@ function thin(records) {
   }
   const out = records.filter(record => record?.level !== "perf" || kept.has(record));
   const from = summaries.at(-1) || records.at(-1);
-  if (data) out.push({ v: 1, ts: from.ts, login: from.login, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data });
+  if (data) out.push({ v: 1, ts: from.ts, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data });
   return out;
 }
 
@@ -174,7 +173,7 @@ function sinkOf(app) {
 function createSink(options = {}) {
   const settings = { ...DEFAULTS, ...options };
   const ring = [], pending = [], summary = new Map(), plugins = new Set();
-  let writer = null, identity = { login: "", device: "" }, timer = null, timerAt = 0, flushing = null, dropped = 0;
+  let writer = null, device = "", timer = null, timerAt = 0, flushing = null, dropped = 0;
   const home = homeDirectory();
   let scrub = redactor("", home);
   let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, dropped: 0 };
@@ -209,7 +208,7 @@ function createSink(options = {}) {
     push(record) {
       const level = LEVELS.includes(record?.level) ? record.level : "info";
       const time = now();
-      const entry = { v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
+      const entry = { v: 1, ts: iso(time), device: device || undefined,
         plugin: cut(String(record?.plugin || "orbit"), 40), build: record?.build ? cut(String(record.build), 64) : undefined,
         level, event: cut(String(record?.event || "event"), 80) };
       if (Number.isFinite(record?.ms)) entry.ms = Math.round(record.ms);
@@ -223,18 +222,19 @@ function createSink(options = {}) {
       } else if (record?.keep) { keep(entry); schedule(settings.flushMs); }
       return entry;
     },
-    // The store's owner tells the sink who this device is and how to append lines for a month:
-    // write(month, text) appends `text` (JSONL lines, each ending in "\n") to that month's file of this device.
+    // The record service tells the sink which device this is and how to append lines for a month:
+    // write(month, text) appends `text` (JSONL lines, each ending in "\n") to that month's file.
     // `base` (optional) is the vault's absolute path (adapter.getBasePath()), redacted from records as `<vault>`.
-    configure({ login, device, write, base } = {}) {
-      identity = { login: typeof login === "string" ? login : "", device: typeof device === "string" ? device.slice(0, 8) : "" };
+    // Other fields are ignored.
+    configure({ device: id, write, base } = {}) {
+      device = typeof id === "string" ? id.slice(0, 8) : "";
       writer = typeof write === "function" ? write : null;
       if (typeof base === "string" && base) {
         scrub = redactor(base, home);
         // Records kept before the vault was known are redacted again.
         for (const entry of [...pending, ...ring]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
       }
-      for (const entry of pending) { entry.login ??= identity.login || undefined; entry.device ??= identity.device || undefined; }
+      for (const entry of pending) entry.device ??= device || undefined;
       schedule(settings.urgentMs);
     },
     configured() { return !!writer; },
@@ -254,16 +254,14 @@ function createSink(options = {}) {
           const data = {};
           for (const [event, entry] of summary) data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
           summary.clear();
-          waiting.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-            plugin: "orbit", level: "perf", event: "perf.summary", data });
+          waiting.push({ v: 1, ts: iso(time), device: device || undefined, plugin: "orbit", level: "perf", event: "perf.summary", data });
         }
         // Of each event only the slowest perf records are written, so slow paths never crowd out errors.
         const all = thin(waiting), batch = all.slice(0, settings.maxPerFlush);
         for (const entry of batch) if (entry.event === "perf.summary") entry.data = clean(entry.data);
         dropped += all.length - batch.length;
         if (dropped) {
-          batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-            plugin: "orbit", level: "warn", event: "diagnostics.dropped", data: { count: dropped } });
+          batch.push({ v: 1, ts: iso(time), device: device || undefined, plugin: "orbit", level: "warn", event: "diagnostics.dropped", data: { count: dropped } });
           counts.dropped += dropped; dropped = 0;
         }
         const byMonth = new Map();
@@ -296,7 +294,7 @@ function createSink(options = {}) {
   return sink;
 }
 
-// A plugin's logger. `build` is the suite build this plugin reports (Identity's `<version>+<BUILD>`, else the manifest version).
+// A plugin's logger. `build` is the build this plugin reports (its manifest version, or the record service's build).
 function createLogger(app, { plugin, build } = {}) {
   const sink = sinkOf(app), name = String(plugin || "orbit"), asleep = sleepGuard();
   sink.attach(name);
@@ -335,27 +333,25 @@ function createLogger(app, { plugin, build } = {}) {
   return logger;
 }
 
-// The path of a device's diagnostics file for a month, relative to the store's log folder: diagnostics/<YYYY-MM>/<login>--<device>.jsonl.
-function diagnosticsFile(month, login, device) {
+// The file of a month, relative to the record service's plugin folder: diagnostics/<YYYY-MM>.jsonl. The plugin folder
+// belongs to this device, so the month alone names the file; the second and third parameters are ignored.
+function diagnosticsFile(month) {
   if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
-  const who = String(login || "unknown").toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 39) || "unknown";
-  const id = String(device || "device").replace(/[^A-Za-z0-9-]/g, "").slice(0, 36) || "device";
-  return `diagnostics/${month}/${who}--${id}.jsonl`;
+  return `diagnostics/${month}.jsonl`;
 }
 
-
-// The writer that the store's owner gives the sink (`configure({write})`): it appends a flush's lines to this device's
-// file of a month and keeps the files bounded. `adapter` is the vault's adapter; `folder()` returns the store's
-// diagnostics place now; `check(path)` runs before a path is touched and throws when it must not be (the store is
-// moving, the path leaves the vault); `mkdir(path)` creates the parent folders of a new file. The writer
-// - thins the lines again (thin), for a sink that an earlier build of another plugin created and that is still in use;
-// - writes no perf line once the file has reached PERF_BYTES, and nothing above FILE_BYTES (the write then fails, as
-//   before), so errors and warnings keep their room for the rest of the month;
-// - once per month and session removes this device's own files of months before the KEEP_MONTHS that precede it.
+// The writer that the record service gives the sink (`configure({write})`): it appends a flush's lines to the file of a
+// month and keeps the files bounded. `adapter` is the vault's adapter; `folder()` returns the diagnostics folder now
+// (<config>/plugins/orbit-personal/diagnostics); `check(path)` runs before a path is touched and throws when it must not
+// be; `mkdir(path)` creates the parent folders of a new file. Other fields are ignored. The writer
+// - thins the lines again (thin), for a sink that an earlier copy of this module created and that is still in use;
+// - writes no perf line once the file has reached PERF_BYTES, and nothing above FILE_BYTES (the write then fails), so
+//   errors and warnings keep their room for the rest of the month;
+// - once per month and session removes the files of months before the KEEP_MONTHS that precede it.
 // It resolves with the number of lines written.
-function fileWriter({ adapter, folder, login, device, check = () => {}, mkdir = async () => {} }) {
+function fileWriter({ adapter, folder, check = () => {}, mkdir = async () => {} }) {
   let pruned = "";
-  const own = month => diagnosticsFile(month, login, device).slice("diagnostics/".length);
+  const own = month => diagnosticsFile(month).slice("diagnostics/".length);
   return async (month, text) => {
     const root = folder(), path = `${root}/${own(month)}`;
     await check(path);
@@ -370,11 +366,12 @@ function fileWriter({ adapter, folder, login, device, check = () => {}, mkdir = 
       pruned = month;
       try {
         const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS, oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
-        for (const sub of (await adapter.list(root)).folders || []) {
-          const name = sub.slice(sub.lastIndexOf("/") + 1), old = `${root}/${name}/${own(month).slice(month.length + 1)}`;
-          if (!MONTH.test(name) || name >= oldest) continue;
+        for (const file of (await adapter.list(root)).files || []) {
+          const name = file.slice(file.lastIndexOf("/") + 1), match = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
+          if (!match || !MONTH.test(match[1]) || match[1] >= oldest) continue;
+          const old = `${root}/${name}`;
           await check(old);
-          if (await adapter.exists(old)) await adapter.remove(old);
+          await adapter.remove(old);
         }
       } catch { /* Old files are removed with a later month's first write. */ }
     }

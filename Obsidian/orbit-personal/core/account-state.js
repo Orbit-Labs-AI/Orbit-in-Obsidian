@@ -1,31 +1,32 @@
 "use strict";
 
-// Account state: what one member's devices must agree on (read marks, archived to-dos, snoozes, delivered banners, the
-// start of the activity feed, the last workspace), shared through Git like every collaboration record. Each account,
-// plugin namespace and device writes one file, `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`, so no
-// two devices ever write the same file and Git never conflicts on it. Reading folds the files of one account and
-// namespace key by key: the newest write wins, a tie goes to the greater device ID, and `null` deletes a key (the
-// tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
-// IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
-// collaboration records, not secrets.
+// What follows the person to their other devices: read marks, archived to-dos, snoozes, delivered banners, reminder
+// receipts, the last visit of the activity view. Each plugin namespace and device writes one file,
+// `Orbit/data/state/<namespace>--<device>.json` (store-layout.js stateFile), so two devices never write the same file
+// and a sync tool has nothing to merge. Reading folds every device's file of a namespace key by key: the newest write
+// wins, a tie goes to the greater device ID, and `null` deletes a key (the deletion stays until it expires, so an older
+// value on another device cannot come back). Values are small: IDs, paths, times and flags, never note text.
 const { assertPhysicalPath } = require("./markdown");
-const { place } = require("./store-layout");
+const { place, stateFile, stateFileOf } = require("./store-layout");
 
-const ACCOUNTS_ROOT_OF = () => place("accounts");
 const SCHEMA = 1;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
+// Lowercase words joined by single hyphens: the name part of a state file (store-layout.js).
+const NAMESPACE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
-const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
 // A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
-// account never reaches MAX_BYTES, where readers would ignore the file.
+// file never reaches MAX_BYTES, where readers would ignore it.
 const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
 // A write that failed is tried again after these delays (the last one repeats) until one succeeds.
 const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
 
-const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
-const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
+const validNamespace = namespace => typeof namespace === "string" && namespace.length <= 32 && NAMESPACE.test(namespace);
+// The folder of every state file. A caller's first argument is ignored.
+const accountFolder = () => place("state");
+// A device's file of a namespace. The first parameter is ignored.
+const accountPath = (ignored, namespace, device) => stateFile(namespace, device);
+// The file name below the state folder.
+const fileName = (namespace, device) => `${namespace}--${device}.json`;
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 // JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
 function validValue(value) {
@@ -37,12 +38,12 @@ function validValue(value) {
   } catch { return false; }
 }
 
-// Strict: the file's own login, namespace and device (also in its name), and entries `key: [value, atMs]`.
+// Strict: the file's own namespace and device (also in its name), and entries `key: [value, atMs]`.
 function validateFile(value, name = "") {
-  const fail = () => { throw new Error("Invalid account state file."); };
-  if (!isObject(value) || value.schema !== SCHEMA || !LOGIN.test(value.login) || !NAMESPACE.test(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
-  if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
-  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.namespace || match[2] !== value.device) fail(); }
+  const fail = () => { throw new Error("Invalid state file."); };
+  if (!isObject(value) || value.schema !== SCHEMA || !validNamespace(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
+  if (Object.keys(value).sort().join(",") !== "device,entries,namespace,schema") fail();
+  if (name && name !== fileName(value.namespace, value.device)) fail();
   const entries = Object.entries(value.entries);
   if (entries.length > MAX_ENTRIES) fail();
   for (const [key, entry] of entries) {
@@ -64,22 +65,21 @@ function changedKeys(before, after) {
 }
 
 class AccountState {
-  // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
-  // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
-  // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
-  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
-  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:"); they
-  // still expire by age. forever: keys and key prefixes that never expire and that trimming never drops (a mark that must
-  // hold for good, such as "onboarding.v1" or "visit:"), with no need to `touch` them. Every store of one namespace must
-  // name the same ones, on every device, because a reader applies its own retention to the other devices' files; a build
-  // that does not know them ignores such an entry once it is older than its own retention.
+  // app: Obsidian's App. namespace: the plugin's namespace, the name part of its state files. device: this device's ID
+  // (the record service's `api.deviceId()`, a UUID). Other options are ignored. onChange(keys) runs after other
+  // devices' files changed merged values; this device's own writes never call it. retentionDays: entries older than
+  // this are dropped from this device's file and ignored in other files (call `touch` to keep a long-lived key); a
+  // number, or { default, prefixes: { "r:": 30 } } for shorter lives of busy keys. keep: key prefixes that trimming never
+  // drops (long-lived marks such as "feed:"); they still expire by age. forever: keys and key prefixes that never expire
+  // and that trimming never drops (a mark that must hold for good, such as "onboarding.v1" or "visit:"), with no need to
+  // `touch` them. Every store of one namespace must name the same ones on every device, because a reader applies its own
+  // retention to the other devices' files.
   // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
   // until a write succeeds.
-  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], forever = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
-    if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
-    if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
-    if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
-    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
+  constructor(app, { namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], forever = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+    if (!validNamespace(namespace)) throw new Error("State needs a valid namespace.");
+    if (!DEVICE.test(device || "")) throw new Error("State needs this device's ID.");
+    Object.assign(this, { app, namespace, device, onChange, onError, clock, debounce });
     const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
     this.retention = Math.max(1, Number(days.default) || 180) * DAY;
     this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
@@ -96,9 +96,8 @@ class AccountState {
     this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
     LIVE.add(this);
   }
-  // The store layout switched: Git deleted the legacy files (so `others` lost them) and wrote the new ones before the
-  // marker, while name() still matched layout 1. Every file of the account is read again from the current folder, and
-  // keys whose merged value changed are reported like remote changes.
+  // Reads every file of the namespace again (after the state folder was replaced, for example by a sync tool) and
+  // reports the keys whose merged value changed like changes from other devices.
   async reload() {
     if (this.disposed) return;
     for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
@@ -108,17 +107,16 @@ class AccountState {
     if (this.disposed) return;
     const changed = new Set();
     for (const key of new Set([...before.keys(), ...this.merged.keys()])) if (JSON.stringify(before.get(key)?.value ?? null) !== JSON.stringify(this.merged.get(key)?.value ?? null)) changed.add(key);
-    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit state", error); } }
   }
   get adapter() { return this.app.vault.adapter; }
-  get folder() { return accountFolder(this.login); }
-  get path() { return accountPath(this.login, this.namespace, this.device); }
-  get fileName() { return `${this.namespace}--${this.device}.json`; }
+  get folder() { return place("state"); }
+  get path() { return stateFile(this.namespace, this.device); }
+  get fileName() { return fileName(this.namespace, this.device); }
+  // The file name of a state file of this namespace written by any device, or "".
   name(path) {
-    const prefix = `${this.folder}/`;
-    if (typeof path !== "string" || !path.startsWith(prefix)) return "";
-    const name = path.slice(prefix.length), match = FILE.exec(name);
-    return match && match[1] === this.namespace ? name : "";
+    const file = stateFileOf(path);
+    return file && file.extension === "json" && file.name === this.namespace && DEVICE.test(file.device) ? fileName(file.name, file.device) : "";
   }
   retentionFor(key) {
     for (const prefix of this.forever) if (key.startsWith(prefix)) return Infinity;
@@ -127,8 +125,8 @@ class AccountState {
   }
   expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
 
-  // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
-  // the folder through vault events. Safe to call again: it returns the same promise.
+  // Reads the namespace's files once (this device's own file seeds its entries) and starts watching the folder through
+  // vault events. Safe to call again: it returns the same promise.
   load() {
     if (!this.loading) this.loading = (async () => {
       this.watch();
@@ -159,16 +157,15 @@ class AccountState {
     try {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
-      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Account state file too large.");
+      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("State file too large.");
       // This device's own write comes back as a vault event: the file holds what memory holds, so it is not read
       // (its stat is the written one) or at least not parsed and folded again (its text is the written one).
       const own = name === this.fileName && this.ownText !== null;
       if (own && stat && this.ownStat && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime) return;
       const raw = await this.adapter.read(path);
       if (own && raw === this.ownText) return;
-      if (raw.length > MAX_BYTES) throw new Error("Account state file too large.");
+      if (raw.length > MAX_BYTES) throw new Error("State file too large.");
       file = validateFile(JSON.parse(raw), name);
-      if (file.login !== this.login) file = null;
     } catch { file = null; }
     if (this.disposed || this.generations.get(name) !== generation) return;
     const entries = new Map();
@@ -214,7 +211,7 @@ class AccountState {
       }
       this.merged = next; this.foldedAt = now;
     }
-    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit state", error); } }
     return changed;
   }
 
@@ -229,7 +226,7 @@ class AccountState {
     return out;
   }
 
-  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
+  // Writes. null deletes. Without `at` a write is the person's action now: it wins over every value seen so far, even one
   // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
   // the merged value is ignored, so the newer one stays.
   set(key, value, at) { return this.setMany({ [key]: value }, at); }
@@ -241,8 +238,8 @@ class AccountState {
     const explicit = at !== undefined && at !== null, now = this.clock();
     const changed = new Set();
     for (const [key, value] of Object.entries(values)) {
-      if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
-      if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
+      if (!KEY.test(key)) throw new Error(`Invalid state key: ${key}`);
+      if (value === undefined || !validValue(value)) throw new Error(`Invalid state value for ${key}.`);
       const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
       const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
       if (explicit && current && current.at > stamp) continue;
@@ -264,9 +261,9 @@ class AccountState {
     clearTimeout(this.timer); this.retrying = false;
     this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.debounce);
   }
-  // Writes this device's file now if anything changed. The text goes to a temporary name first (`*.tmp` stays out of
-  // Git), then replaces the file in one rename, so a reader never sees half a file.
-  // A write that fails is tried again by itself (RETRY_MS), so a mark never waits for the member's next action; the
+  // Writes this device's file now if anything changed. The text goes to a temporary name first, then replaces the file
+  // in one rename, so a reader never sees half a file.
+  // A write that fails is tried again by itself (RETRY_MS), so a mark never waits for the person's next action; the
   // failure is reported once, not once per attempt.
   flush() {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
@@ -277,7 +274,7 @@ class AccountState {
       const now = this.clock();
       for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
       // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
-      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
+      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The person hears about it
       // once per session through onError, and the newest marks always stay.
       const kept = key => this.keep.some(prefix => key.startsWith(prefix));
       const byAge = [...this.own].filter(([key]) => !kept(key))
@@ -289,11 +286,11 @@ class AccountState {
       }
       const keys = [...this.own.keys()].sort(), entries = {};
       for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
-      const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
-      // One entry per line, keys sorted: a change touches only its own lines in Git.
+      const file = validateFile({ schema: SCHEMA, namespace: this.namespace, device: this.device, entries });
+      // One entry per line, keys sorted: a change touches only its own lines.
       const lines = keys.map(key => line([key, this.own.get(key)]));
-      const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
-      if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
+      const text = `{\n  "schema": ${file.schema},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
+      if (text.length > MAX_BYTES) throw new Error("State file too large.");
       await this.writeText(text);
       if (dropped) this.fold();
       // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
@@ -309,13 +306,18 @@ class AccountState {
     return this.writing;
   }
   report(error, level = "error") {
-    console[level]("Orbit account state", error);
+    console[level]("Orbit state", error);
     try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
   }
   async writeText(text) {
     const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
     assertPhysicalPath(base, path);
-    for (const folder of [ACCOUNTS_ROOT_OF(), this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    // The state folder and the folders above it, outermost first.
+    const parts = this.folder.split("/");
+    for (let index = 1; index <= parts.length; index++) {
+      const folder = parts.slice(0, index).join("/");
+      if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    }
     try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
     this.ownText = text; this.ownStat = null;
     let written = false;
@@ -332,7 +334,7 @@ class AccountState {
     this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
     try { this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(path) || null : null; } catch { this.ownStat = null; }
   }
-  // Writes what is pending, then stops watching. A consumer calls it on unload and when the actor changes.
+  // Writes what is pending, then stops watching. A consumer calls it on unload.
   async dispose() {
     if (this.disposed) return;
     try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
@@ -343,18 +345,16 @@ class AccountState {
   }
 }
 
-// This device's ID: Orbit Identity's (it also names the device readiness record), else the same local-storage key.
+// This device's ID: the record service's (`api.deviceId()`), else the local-storage key it keeps the ID under.
 function deviceIdOf(app) {
-  try { const id = app?.plugins?.plugins?.["orbit-personal"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* Identity not ready. */ }
+  try { const id = app?.plugins?.plugins?.["orbit-personal"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* The record service is not ready. */ }
   try {
     const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-personal-device") : null;
     return DEVICE.test(stored || "") ? stored : null;
   } catch { return null; }
 }
 
-// Every live account state of this bundle, so a store layout switch reloads them all (reloadAccountStates).
+// Every live state of this bundle, so they can all read their files again (reloadAccountStates).
 const LIVE = new Set();
 function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
 module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
-// Read at access time: the place follows the vault's store layout.
-Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
