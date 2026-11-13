@@ -61,6 +61,10 @@ export default [
       if (await host.eval(() => window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view?.mode !== 'stats')) await click(host, T.stats);
       await waitFor(host, T.score, { label: 'the dashboard’s score' });
       await waitFor(host, T.day, { label: 'the heatmap’s days' });
+      // After its first result the board fills in earlier days and then draws once more: the picture waits for that
+      // second drawing, or a step's target could be measured while the tiles are being replaced.
+      await host.eval(() => new Promise(resolve => setTimeout(() => resolve(true), 2500)));
+      await waitFor(host, T.day, { label: 'the heatmap’s days after the board settled' });
     },
     // The shots after this one find the feed again.
     async cleanup({ host }) {
@@ -70,10 +74,10 @@ export default [
       { target: T.view, text: '在团队动态顶部切换到“统计”，看团队这段时间的整体情况。' },
       { target: T.range, text: '选择统计的时间范围：7 天、30 天、90 天或 1 年。' },
       { target: T.scope, text: '“全部成员”可以换成某位成员，整个面板就只看他的数字。' },
-      { target: T.day, text: '点热力图里的一天，数字卡片、趋势和关键词都会落到那一天。', badge: 'top' },
+      { target: T.day, text: '点热力图里的一天，关键数字和关键词就只看那一天；再点一次取消。', badge: 'top' },
       { target: T.layout, text: '“编辑布局”可以拖动、调整大小、移除或添加组件，像整理手机桌面一样。' },
     ],
-    // The toolbar, the score with the key figures and the heatmap; room at the sides for the badges.
-    clip: { extend: { top: 14, left: 44, right: 44, bottom: 24 } },
+    // The toolbar with its title, the score with the key figures and the heatmap; room at the sides for the badges.
+    clip: { extend: { top: 14, left: 68, right: 44, bottom: 24 } },
   },
 ];
