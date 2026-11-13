@@ -1,9 +1,0 @@
-/* The record service's status item: upstream shows the account's name there. In a one-person vault it appears only when
-   something needs attention (an error, or folders that wait for a rename). */
-.status-bar-item.orbit-identity-status:not([data-state="error"]):not([data-state="pending"]) { display: none; }
-
-/* Task dialogs: no discussion (it needs Orbit Comments), no linked decision (Orbit Decisions) and no edit permission
-   (there is one person). The fields keep their data-field names from upstream. */
-.orbit-board-detail-thread,
-.modal [data-field="decisionId"],
-.modal [data-field="permission"] { display: none !important; }
