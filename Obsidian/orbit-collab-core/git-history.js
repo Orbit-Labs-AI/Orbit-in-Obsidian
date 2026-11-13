@@ -181,7 +181,7 @@ const MARKDOWN = ":(glob,icase)**/*.md";
 // a line keeps at most PATCH_LINE characters (longer ones are cut and counted as `cut`), and Git's output waits while
 // more than PATCH_QUEUE bytes are not parsed yet. The parser yields to the event loop after about PATCH_SLICE ms of work,
 // so Obsidian's interface thread is never held longer than that.
-const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 30;
+const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 20;
 const later = () => new Promise(resolve => setTimeout(resolve, 0));
 // --since/--until for a window in ms (0 leaves that end open). Git compares the committer date; callers widen the window
 // and sort commits into days by author time.
@@ -683,6 +683,44 @@ class GitHistory {
       child.on("close", (code, signal) => { exit = { code: Number.isInteger(code) ? code : signal ? null : 0, signal: signal || null }; clearTimeout(timer); void pump(); });
       arm();
     });
+  }
+  // Every addition, deletion and rename of non-merge commits committed in the window (ms; 0 leaves an end open), oldest
+  // first by commit date, in changes()' shape ({ sha, email, login, at, changes: [{ status, path, oldPath, oldBlob,
+  // newBlob }] }), all paths. The output of a window is parsed a slice at a time, yielding to the event loop after
+  // PATCH_SLICE ms, so a busy window never holds the interface thread (0.1.0-dev.7: the statistics' test for moves that
+  // Git did not pair reads the days of one chunk with a lookback).
+  async fileEvents({ since = 0, until = 0, head = "HEAD" } = {}) {
+    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--date-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
+      "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, ...windowArgs(since, until), revision(head), "--"], { maxBuffer: 4 * LARGE });
+    const tokens = stdout.toString("utf8").split("\0"), commits = [];
+    let current = null, slice = Date.now();
+    for (let i = 0; i < tokens.length; i++) {
+      if ((i & 1023) === 0 && Date.now() - slice >= PATCH_SLICE) { await later(); slice = Date.now(); if (this.disposed) throw disposedError(); }
+      const token = tokens[i].replace(/^\n+/, "");
+      if (!token) continue;
+      if (token === MARK) {
+        const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+        if (!SHA.test(sha || "")) throw unexpected("log");
+        current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, changes: [] };
+        commits.push(current); continue;
+      }
+      const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
+      const first = tokens[++i], second = two ? tokens[++i] : "";
+      if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
+      const letter = match[5] === "C" ? "A" : match[5];
+      if (!"ADR".includes(letter)) continue;
+      current.changes.push({ status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first,
+        oldBlob: letter === "A" ? "" : zero(match[3]), newBlob: letter === "D" ? "" : zero(match[4]) });
+    }
+    return commits;
+  }
+  // Whether Git ignores a repository path on this device (`git check-ignore -q`: the vault's rules, .git/info/exclude
+  // and this device's global excludes, everything that keeps a file out of this device's commits; a tracked path is
+  // never ignored). check-ignore refuses --literal-pathspecs and reads a leading ":" as pathspec magic, so the path goes
+  // in as "./<path>". A path Git cannot judge (exit 128) fails like any Git error.
+  async ignored(path) {
+    const { code } = await this.run(["check-ignore", "-q", "--", `./${repoPath(path)}`], { codes: [1] });
+    return code === 0;
   }
   // Non-Markdown files added by non-merge commits committed in the window, newest first: [{ sha, email, login, at,
   // paths }], commits without such files left out. A file that arrived by a rename is not added. `exclude` names

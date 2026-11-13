@@ -43,6 +43,35 @@ function visibleText(line) {
   return value.replace(HIDDEN, " ").replace(EMBEDS, " ").replace(WIKILINKS, (_, target, alias) => (alias !== undefined ? alias : leaf(target)))
     .replace(LINKS, "$1").replace(TAGS, " ").replace(ANCHOR, "$1");
 }
+// Hidden blocks across lines: the lines between an opener (`%%` or `<!--`) that its own line does not close and its
+// closer are hidden text, and so are the hidden parts of the opener's and the closer's lines. The pre-pass blanks them
+// in one list of consecutive lines (a hunk's removed or added lines). A patch shows changed lines only, so a line typed
+// later inside a block that was already there still counts: its opener is not in the patch.
+function hiddenLines(lines) {
+  const out = [];
+  let open = "";
+  for (const raw of lines || []) {
+    let rest = String(raw ?? ""), kept = "";
+    while (rest) {
+      if (open) {
+        const closer = open === "%%" ? "%%" : "-->", close = rest.indexOf(closer);
+        if (close < 0) break;
+        rest = rest.slice(close + closer.length); open = "";
+        continue;
+      }
+      const percent = rest.indexOf("%%"), angle = rest.indexOf("<!--");
+      if (percent < 0 && angle < 0) { kept += rest; break; }
+      const first = percent >= 0 && (angle < 0 || percent < angle), at = first ? percent : angle;
+      kept += `${rest.slice(0, at)} `; rest = rest.slice(at + (first ? 2 : 4)); open = first ? "%%" : "<!--";
+    }
+    out.push(kept);
+  }
+  return out;
+}
+// A line's visible text as a key for "did it change": wiki links without an alias stand as one placeholder (Obsidian
+// rewrites their targets when a page is renamed), white space is left out.
+const PLAIN_LINKS = /\[\[[^\]|\n]*\]\]/g;
+const visibleKey = line => visibleText(String(line ?? "").replace(PLAIN_LINKS, "\u0001")).replace(/\s+/g, "");
 
 // ---- Line deltas ----------------------------------------------------------------------------------------------------
 // One hunk of a `-U0` patch (or two versions of a note's lines): removed[i] pairs with added[i] in order; for a pair the
@@ -51,9 +80,11 @@ function visibleText(line) {
 // middles count, so an edited line counts the words that changed, not the whole line, and an autosave inside a word
 // ("the space betw", then "the space between words") removes the part and adds the whole word, so the word counts once
 // in all. CJK characters are runs of their own, so a cut between two of them stays. Unpaired lines count whole. Lines
-// are compared as visible text without their list marker, so renumbering a list or ticking a task box changes no
-// words. `text` is the added middles (whole words, with a "@" right before one), joined by "\n": the input of keywords
-// and of `@` handle detection.
+// are compared as visible text without their list marker (hidden blocks across lines blanked first: hiddenLines), so
+// renumbering a list or ticking a task box changes no words, and a pair whose lines differ only in the targets of wiki
+// links without an alias (a renamed page's links) counts nothing. `text` is the added middles (whole words, with a "@"
+// right before one, or from an `@{` that the prefix leaves open), joined by "\n": the input of keywords and of `@`
+// handle detection.
 const isHigh = code => code >= 0xd800 && code <= 0xdbff;
 const wordsOf = line => visibleText(line).replace(LIST, "");
 // The run of `line` that `index` falls inside (start < index < end), or null.
@@ -82,13 +113,19 @@ function middles(before, after) {
   return { start, old: before.slice(start, before.length - end), now: after.slice(start, after.length - end) };
 }
 function lineDelta(removed = [], added = []) {
-  const before = Array.from(removed || [], wordsOf), after = Array.from(added || [], wordsOf), pairs = Math.min(before.length, after.length), text = [];
+  const shown = { before: hiddenLines(removed), after: hiddenLines(added) };
+  const before = shown.before.map(wordsOf), after = shown.after.map(wordsOf), pairs = Math.min(before.length, after.length), text = [];
   let plus = 0, minus = 0;
   for (let i = 0; i < pairs; i++) {
+    if (visibleKey(shown.before[i]) === visibleKey(shown.after[i])) continue;
     const { start, old, now } = middles(before[i], after[i]);
     minus += countWords(old);
     plus += countWords(now);
-    if (now.trim()) text.push(start > 0 && after[i][start - 1] === "@" ? `@${now}` : now);
+    if (!now.trim()) continue;
+    // A `@{Some Name}` typed across two saves: the text starts at its "@".
+    const head = after[i].slice(0, start), brace = head.lastIndexOf("@{");
+    const from = brace >= 0 && !head.slice(brace).includes("}") ? brace : start > 0 && after[i][start - 1] === "@" ? start - 1 : start;
+    text.push(after[i].slice(from, start + now.length));
   }
   for (let i = pairs; i < before.length; i++) minus += countWords(before[i]);
   for (let i = pairs; i < after.length; i++) { plus += countWords(after[i]); if (after[i].trim()) text.push(after[i]); }
@@ -235,7 +272,8 @@ function dayScoreOf(metrics, table) {
 }
 
 // ---- Heat levels ------------------------------------------------------------------------------------------------------
-// Thresholds at the quantiles of the values above zero (quartiles for four steps); level 0 is nothing, 1 … steps rise.
+// Thresholds at the quantiles of the values above zero (quartiles for four steps); level 0 is nothing, 1 … steps rise:
+// a value at or above a threshold reaches the next level, so equal values share the top one.
 function levelsOf(values, steps = 4) {
   const sorted = Array.from(values || [], Number).filter(value => Number.isFinite(value) && value > 0).sort((a, b) => a - b), count = Math.max(1, Math.trunc(steps));
   if (!sorted.length) return [];
@@ -245,7 +283,7 @@ function levelsOf(values, steps = 4) {
 function levelOf(value, thresholds) {
   if (!(Number(value) > 0)) return 0;
   let level = 1;
-  for (const threshold of thresholds || []) if (value > threshold) level++;
+  for (const threshold of thresholds || []) if (value >= threshold) level++;
   return Math.min(level, (thresholds || []).length + 1);
 }
 
@@ -258,5 +296,5 @@ function linkWeight(kinds, weights = {}) {
   return weight;
 }
 
-module.exports = { countWords, visibleText, lineDelta, keywords, termCounts, topTerms, mergeTerms, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
+module.exports = { countWords, visibleText, visibleKey, hiddenLines, lineDelta, keywords, termCounts, topTerms, mergeTerms, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
   emptyMetrics, addMetrics, scoreOf, dayScoreOf, levelsOf, levelOf, linkWeight };
