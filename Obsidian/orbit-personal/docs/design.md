@@ -21,8 +21,9 @@ The code keeps no identity at all, not even a fixed one: there is no "current us
 | `orbit-board` | Orbit Board | Tasks (list, table, board, whiteboard) and the Reviews tab |
 | `orbit-notify` | Orbit Notify | To-dos, notices from agents, system banners, the activity view with its change log |
 | `orbit-split-explorer` | Orbit Split View | The file explorer in a Human and an Agent section |
+| `orbit-pdf` | Orbit PDF | The export of notes to PDF: the hidden print window, the export dialog with its preview, and the replacement of Obsidian's own export |
 
-Board, Notify and Split View reach the record service as `app.plugins.plugins["orbit-personal"]?.api` on every use.
+Board, Notify and Split View reach the record service as `app.plugins.plugins["orbit-personal"]?.api` on every use. Orbit PDF takes only two things from it: the interface language and the styles of the interface kit, which its dialog is drawn with.
 
 ## Storage
 
@@ -99,6 +100,18 @@ The person approves or asks for changes with one click (Board's Reviews tab, Not
 
 `agent.mjs` sends one JSON request to the running plugins. Operations: `workspace.query`, `workspace.scan`, `task.create`, `task.update`, `task.toggle`, `task.link`, `task.unlink`, `scope.get`, `scope.set`, `reminders.list`, `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes`, `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild`, and Notify's `notify.review`, `notify.list`, `notify.read`.
 
+## PDF export
+
+Orbit PDF exports notes to PDF. Its rule is one sentence: the PDF looks like the note on screen.
+
+- **The same renderer and the same styles.** A note is rendered by Obsidian's own Markdown renderer into a hidden window, inside the same chain of elements that the reading view uses, with every block in a `div.el-<tag>` as the reading view has it. The app's style sheets are copied in from their text, because rules read back from the browser lose declarations. Rules for `screen` are kept and rules for `print` are dropped; the person can ask for the theme's print rules. The window is in standard layout mode, as the app is.
+- **Paper is CSS.** Page size, margins, the page background, the header and the footer are an `@page` rule with margin boxes. Electron prints the window; the outline comes from the headings. What cannot scroll on paper is made to fit: tables, formulas and long code lines.
+- **Text in every script.** On macOS the app draws Chinese, Japanese and Korean text with a hidden system font that cannot be stored in a PDF. The print window names public fonts at the end of every font list (`src/fonts.js`).
+- **The dialog shows the result.** The preview is the printed file, drawn by the PDF reader that Obsidian ships. The note is rendered once; a changed option lays it out and prints it again. A page range belongs to one export and is not remembered; the other options are remembered in the plugin's `data.json`.
+- **Obsidian's own export is replaced, not removed.** The entry in a note's menu, the File menu entry and the command all call one method of the note view. Orbit PDF replaces that method while it is on and puts the original back when it is turned off.
+- **Nothing in the vault.** Orbit PDF writes the PDF where the person saves it, preview files in the system's temporary folder, and its settings. It reads no record of the store and writes none.
+- **Obsidian's internals.** The hidden window (opened with the app's window token from Obsidian 1.15.1 on) and the print request are the ones Obsidian's own export uses. They are not in the public plugin interface; `src/print-document.js` is the one place that knows them.
+
 ## Coming from 0.0.1
 
 0.0.1 kept its records in `Collaboration/` and the task list in a folder named `<name> (@me)`, and its record service was the plugin `orbit-identity`. The first start of 0.0.2 moves what matters and puts the rest into the vault's `.trash` folder:
@@ -114,7 +127,7 @@ The installer replaces the plugin folder `orbit-identity` by `orbit-personal` an
 ## Code rules
 
 - `core/` holds what two plugins share; a module only one plugin uses lives in that plugin's `src/`.
-- No module starts a process, calls Git or makes a network request. `build.mjs` refuses a bundle that names `child_process`. One button asks the operating system for something: **Open System Settings** in Notify opens the system's notification settings page, so the person can allow banners.
+- No module starts a process, calls Git or makes a network request. `build.mjs` refuses a bundle that names `child_process`. Two things ask the operating system for something: **Open System Settings** in Notify opens the system's notification settings page, so the person can allow banners; and Orbit PDF shows the system's save dialog and, when the person wants it, opens the PDF it has just saved. Orbit PDF reads the app's own style sheet from the app's local address (`app://`), never from the web.
 - No file the plugins write holds a field that names a person.
 - Interface text goes through `t()` (`core/i18n.js`) with the English text as key and the Chinese text in `core/locales/`. A catalog holds only keys the code uses.
 - A background failure becomes a status issue of the record service or a diagnostics record, never a popup.

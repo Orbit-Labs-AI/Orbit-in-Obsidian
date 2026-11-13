@@ -4,6 +4,34 @@ All notable changes to Orbit Personal are recorded here. Versions follow the rep
 
 ## Unreleased
 
+## 0.0.3 — 2026-11-13
+
+Orbit Personal gets a fifth plugin, Orbit PDF: an export to PDF that looks like the note on screen and keeps Chinese text.
+
+### Highlights
+
+- **Orbit PDF.** **Export to PDF** in a note's menu, in the File menu and in the command list now opens Orbit PDF. It renders the note with your theme, your CSS snippets and your fonts in the layout of the reading view, and shows the finished PDF beside the options before you save it.
+- **Chinese, Japanese and Korean text is in the file.** On macOS Obsidian's own export can lose these characters, because the app draws them with a hidden system font that a PDF cannot hold. Orbit PDF names the public fonts behind every font list.
+
+### Added
+
+- The export dialog: a preview that is the result, printed again after each change; a page range that you type (`2-5, 8`) or set by clicking pages in the preview; paper sizes A3 to A5, B5, Letter, Legal, Tabloid, a size of your own and one long page; margins; a scale, or the same line breaks as the note view.
+- Header and footer with three places each: nothing, the note's title, the date, the page number, the page number with the total, or your own text.
+- Bookmarks from headings, links that work inside the PDF, and links to other notes that open them in Obsidian.
+- Page breaks at headings or horizontal lines; images, tables and code blocks kept on one page; wide tables and formulas shrunk to the page.
+- Properties of the note, folded callouts opened, a light or dark page, and fonts for the text and for Chinese, Japanese and Korean.
+- **Export to PDF…** in the file explorer's menu for a note, for a selection and for a folder: one PDF, or one PDF for each note.
+- `exportFile()` on the plugin, for scripts.
+
+### Changed
+
+- The installer and the release archive hold five plugins. `--enable` turns Orbit PDF on with the others.
+
+### Notes
+
+- Orbit PDF uses the hidden window and the print request of Obsidian's own export. They are not part of Obsidian's public plugin interface. Obsidian 1.15.1 changed how such a window opens, and Orbit PDF handles both ways.
+- Checked in an isolated Obsidian 1.15.1 on a synthetic vault, on macOS; the same code ran on Obsidian 1.15.0 before it joined Orbit Personal. Windows and Linux are not checked.
+
 ## 0.0.2 — 2026-11-13
 
 Orbit Personal becomes a product for one person in every part: nothing in it names a person, and everything it keeps in the vault is in one folder, `Orbit/`.

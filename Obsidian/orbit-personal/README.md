@@ -2,11 +2,11 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Orbit Personal is four Obsidian plugins for one person's vault: tasks, reviews of pages that your agents wrote, to-dos with due-date banners, a view of what changed in the vault, and a file explorer split into your own notes and your agents' files.
+Orbit Personal is five Obsidian plugins for one person's vault: tasks, reviews of pages that your agents wrote, to-dos with due-date banners, a view of what changed in the vault, a file explorer split into your own notes and your agents' files, and an export to PDF that looks like the note on screen.
 
 Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
 
-**Current version: 0.0.2.** Obsidian desktop 1.14 or newer; checked on Obsidian 1.15.0 on macOS.
+**Current version: 0.0.3.** Obsidian desktop 1.14 or newer; checked on Obsidian 1.15.0 and 1.15.1 on macOS.
 
 | Plugin | In Obsidian's list | What it does |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ Every task, review and notification in it is yours. So nothing names a person: t
 | `orbit-board` | Orbit Board | Your tasks in list, table, board and whiteboard layouts, with subtasks, due dates, priorities, projects and relations; the checkboxes of your notes; the pages that wait for your review. |
 | `orbit-notify` | Orbit Notify | To-dos for tasks that are due soon or overdue and for pages that wait for your review, with system banners; notices from your agents; **My activity**, a view of what changed in the vault. |
 | `orbit-split-explorer` | Orbit Split View | The file explorer in a Human and an Agent section over the same folders, with a row of icons for your top-level folders, drops that move files, archiving and an undo history. |
+| `orbit-pdf` | Orbit PDF | Exports notes to PDF as the note view shows them, Chinese text included, with a live preview, a page range, bookmarks, headers and footers. It takes the place of Obsidian's **Export to PDF**. |
 
 ## Requirements
 
@@ -32,13 +33,13 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-Or unpack `orbit-personal-0.0.2.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.2) and run its `install.mjs` the same way; without Node.js, copy the four plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
+Or unpack `orbit-personal-0.0.3.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.3) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
 
 The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin into `<vault>/.obsidian/plugins/<id>/`. It keeps every `data.json` and changes no note. Its options:
 
 | Option | Effect | Default |
 | --- | --- | --- |
-| `--enable` | Adds the four plugins to `community-plugins.json`; restart Obsidian to load them. Without it, turn them on in **Settings → Community plugins**, Orbit Personal first. | off |
+| `--enable` | Adds the five plugins to `community-plugins.json`; restart Obsidian to load them. Without it, turn them on in **Settings → Community plugins**, Orbit Personal first. | off |
 | `--projects <folder>` | The folder whose subfolders Board offers as projects of a task. | every top-level folder is offered |
 | `--exclude <folder>` | A folder whose notes are not read for checkboxes; repeat it for several. You can change this later in Board (**Scan scope…**). | none |
 | `--from <folder>` | Where the built plugins are. | `dist/` |
@@ -100,6 +101,22 @@ That split is a best guess from timing, not a record of who wrote what. The log 
 
 Orbit Split View shows the file explorer in two sections over the same folders: **Human** for your notes and **Agent** for your agents' files (`AGENTS.md`, the folders you name in the rules, notes with `workspace: agent`). It adds a row of icons for your top-level folders, drops that move files between the sections, archiving into a folder you choose, a list of the pages that wait for your review, and a change history with undo, kept for 24 months in `Orbit/data/explorer/`. `Orbit/` is always in the Agent section.
 
+### PDF export
+
+Orbit PDF exports a note to a PDF that looks like the note on screen. **Export to PDF** in a note's menu, in the File menu and in the command list opens it in place of Obsidian's own export. The file explorer's menu has **Export to PDF…** for a note, for several selected notes and for a folder.
+
+- **The same look.** The note is rendered by Obsidian's own renderer with your theme, your CSS snippets and your fonts, in the layout of the reading view: callouts, tables, code, formulas, diagrams, embeds, highlights and footnotes come out as you see them. Styles that a theme keeps for printing are left out unless you turn them on.
+- **Chinese, Japanese and Korean text.** On macOS Obsidian draws these scripts with a hidden system font that a PDF cannot hold, so an export can lose the characters. Orbit PDF names the public fonts (PingFang, Hiragino Sans, Apple SD Gothic Neo) behind every font list, and the text is in the file, selectable and searchable. You can choose another installed font, such as Songti SC.
+- **A preview that is the result.** The dialog shows the finished PDF beside the options and prints it again after each change. Click a page to export from there and Shift-click a page to export up to there, or type a range such as `2-5, 8`.
+- **Paper.** A3 to A5, B5, Letter, Legal, Tabloid, a size of your own or one long page without page breaks; portrait or landscape; margins; a scale, or **Same lines as the note**, which ends every line where the note view ends it.
+- **Header and footer.** Three places each (left, center, right) that show nothing, the note's title, the date, the page number, the page number with the total, or your own text.
+- **Bookmarks and links.** Headings become the PDF's outline. Links to headings and footnotes jump inside the file, links to other notes open them in Obsidian, and web links stay web links.
+- **Page breaks.** Headings stay with their text; images, tables and code blocks stay on one page where they fit; a new page can start at each heading 1, each heading 1 and 2, or each horizontal line. Wide tables and formulas shrink to the page.
+- **Several notes.** A folder or a selection becomes one PDF, or one PDF for each note.
+- **Scripts.** `app.plugins.plugins["orbit-pdf"].exportFile("Folder/Note.md", "/path/note.pdf", { pageSize: "A5", pageRange: "2-5" })` exports without the dialog.
+
+Orbit PDF writes nothing into your vault: the PDF goes where you save it, and the options you used last stay in the plugin's `data.json`. Its dialog is drawn with the interface kit that the record service carries, so Orbit Personal must be on.
+
 ### Agents
 
 Agents reach the plugins through the request bridge, `agent.mjs` (in the build folder and in the release archive), which needs the `obsidian` command-line tool on the PATH and Obsidian running with the vault:
@@ -155,6 +172,7 @@ No file that the plugins write holds a name or an account. The plugins make no n
 - **Orbit Board**: no settings tab. View choices (layout, grouping, sorting, fields, filters) are kept per device; **Scan scope…** in Board's More menu chooses the folders that are read for checkboxes. `projectRoot` in the plugin's `data.json` (the installer's `--projects`) names the folder whose subfolders are offered as projects.
 - **Orbit Notify**: system banners, the banner test, what a click opens, **Show my activity on start**, previews in banners, and one switch each for banners about page reviews and about agent notices.
 - **Orbit Split View**: the folders and icons of the panes, the Agent rules, the archive folder and the history.
+- **Orbit PDF**: whether it replaces Obsidian's own export, and extra CSS for exported files. Paper, content, header, footer and fonts are chosen in the export dialog, which remembers what you used last.
 
 ## Limits
 
@@ -164,6 +182,9 @@ No file that the plugins write holds a name or an account. The plugins make no n
 - If two of your devices move closed tasks into a quarter page at the same moment, a task can appear twice there. Delete one copy.
 - A note renamed while Obsidian is closed is not followed: a task link that named it keeps the old path.
 - Desktop only. Mobile devices sync the files but do not run the plugins.
+
+- Orbit PDF prints through the hidden window and the print request that Obsidian's own export uses. They are not part of Obsidian's public plugin interface, so a new Obsidian version can change them, as 1.15.1 did; Orbit PDF handles 1.15.0 and 1.15.1. Headers, footers and the page background need the Chromium of a recent Obsidian installer (Electron 33 or newer).
+- On macOS the PingFang fonts are stored in a PDF as outlines; the text stays selectable and searchable. Choose Songti SC or another installed font to store a regular font. Orbit PDF is checked on macOS only.
 
 ## How it is built
 
@@ -180,9 +201,11 @@ npm run check
 
 For 0.0.2 the built plugins were also run in an isolated Obsidian 1.15.0 (its own profile, a synthetic vault without Git): the released 0.0.1 first, then the installer's update, a first start and a restart of this version, twice, and one short launch for the settings pages. Checked there: the tasks of 0.0.1 arrive in `Orbit/任务.md` without fields that name a person; the old folders and an exported canvas go where this guide says; no file under `Orbit/` and no settings file holds a name; no screen, dialog, settings page or command shows a banned word in Chinese or English; a page under review is approved in one step; a due task raises a to-do and one banner, and the update itself raises none; typed edits appear in My activity as Me, and edits by another program or while Obsidian was closed as Outside; a checkbox longer than a title is not cut; nothing is moved twice at a restart. Not checked: Windows and Linux, mobile, vaults near the scan limits in a running Obsidian, and several devices with a real sync service.
 
+For 0.0.3 the build was run in an isolated Obsidian 1.15.1 (its own profile, a synthetic vault without Git): all five plugins loaded; Orbit PDF exported a sample note, two merged notes, a page range, one long page and a dark page; the print window was compared with the same note in the app's own note view (177 elements, their computed styles and the position of every block: no difference); the dialog was opened through Obsidian's own **Export to PDF**, its page range, header choices and export were exercised, in Chinese and in English.
+
 ## Uninstall
 
-Turn the four plugins off and delete their folders in `<vault>/.obsidian/plugins/`. Delete `Orbit/` if you no longer want your tasks and the records. Notes keep the block IDs that Board added and their review properties; both are harmless. Split View's rules file `.split-explorer` at the vault root can be deleted too.
+Turn the five plugins off and delete their folders in `<vault>/.obsidian/plugins/`. Delete `Orbit/` if you no longer want your tasks and the records. Notes keep the block IDs that Board added and their review properties; both are harmless. Split View's rules file `.split-explorer` at the vault root can be deleted too.
 
 ## License
 
