@@ -116,4 +116,5 @@ module.exports = {
   "Invalid personal task priority.": "个人任务的优先级无效。",
   "Invalid personal task related tasks.": "个人任务的关联任务无效。",
   "Invalid task history line.": "任务历史中有一行无效。",
+  "This checkbox is longer than its title shows. Edit it in its note.": "这个复选框的文字比标题能显示的更长，请在它所在的笔记里编辑。",
 };

@@ -22,6 +22,8 @@ const { PersonalSettingsTab } = require("./settings-tab");
 // This device's random ID, per vault, in Obsidian's local storage: never in data.json, so another device of the person
 // that receives the vault never takes it over.
 const DEVICE_KEY = "orbit-personal-device";
+// Whether this device completed a start in this vault before (local storage as well).
+const STARTED_KEY = "orbit-personal-started";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LANGUAGES = Object.freeze(["zh-CN", "en"]);
 // The settings in data.json. A missing or invalid value is its default.
@@ -106,7 +108,8 @@ class OrbitPersonalPlugin extends Plugin {
   async startOnce() {
     try {
       if (!this.storeReady) {
-        await settled(this.app, { report: error => this.logger?.warn("store.sync-wait-failed", { error: messageOf(error) }) });
+        // A device's first start waits for Obsidian Sync in any case: what another device created may still be on its way.
+        await settled(this.app, { first: this.localValue(STARTED_KEY) !== true, report: error => this.logger?.warn("store.sync-wait-failed", { error: messageOf(error) }) });
         if (this.disposed) return;
         await ensureStore(this.app);
         this.storeReady = true;
@@ -121,6 +124,7 @@ class OrbitPersonalPlugin extends Plugin {
       if (this.disposed) return;
       this.started = true;
       this.setIssue("startup", null);
+      this.saveLocalValue(STARTED_KEY, true);
       await this.reminderService.start();
     } catch (error) {
       if (this.disposed) return;
@@ -137,7 +141,8 @@ class OrbitPersonalPlugin extends Plugin {
     try {
       const result = await migrate(this.app, this.workspaceService);
       if (!result) { this.setIssue("migration", null); return; }
-      this.logger?.info("migration.done", { tasks: result.tasks, history: result.history, trashed: result.trashed.length, failed: result.failed.length }, { keep: true });
+      this.logger?.info("migration.done", { tasks: result.tasks, history: result.history, scope: result.scope, canvases: result.canvases, moved: result.moved.length,
+        trashed: result.trashed.length, failed: result.failed.length }, { keep: true });
       this.setIssue("migration", result.failed.length ? new Error(t("Orbit brought over the tasks of Orbit Personal 0.0.1, but {count} old file(s) could not be put into the trash: {files}. Orbit tries again at the next start.", {
         count: result.failed.length, files: result.failed.slice(0, 3).map(item => item.path).join(", ") })) : null);
     } catch (error) {
@@ -214,7 +219,13 @@ class OrbitPersonalPlugin extends Plugin {
   assertActive() {
     if (this.disposed) throw new Error(t("Orbit Personal is not running. Enable the plugin and try again."));
   }
-  // Workspace, task, scope and reminder requests wait for the start.
+  // The scan scope can be read and set once the workspace runs, also while the start waits for a scope that one scan
+  // can read.
+  assertScope() {
+    this.assertActive();
+    if (!this.workspaceStarted || !this.workspaceService?.started) throw new Error(t("Orbit Personal is still starting. Try again in a moment."));
+  }
+  // Workspace, task and reminder requests wait for the start.
   assertReady() {
     this.assertActive();
     if (!this.started) throw new Error(this.issues.startup || t("Orbit Personal is still starting. Try again in a moment."));
@@ -244,8 +255,15 @@ class OrbitPersonalPlugin extends Plugin {
         this.assertReady();
         return workspace.linkDocument(args.taskId, args.path, args.expectedHeads, operation === "task.link");
       // The folders that are read for checkboxes (Orbit/data/scope.json, or the default).
-      case "scope.get": this.assertReady(); return copy(workspace.scope);
-      case "scope.set": this.assertReady(); return workspace.configure(scopePatch(args));
+      case "scope.get": this.assertScope(); return copy(workspace.scope);
+      case "scope.set": {
+        this.assertScope();
+        const scope = await workspace.configure(scopePatch(args));
+        // A start that stopped at the first scan (more notes than one scan reads, a scope file that could not be used)
+        // goes on with the new scope.
+        if (!this.started) await this.start();
+        return scope;
+      }
       case "reminders.list": {
         this.assertReady();
         // Orbit Notify lists reminders through here, so the receipts of listed reminders stay alive from here.

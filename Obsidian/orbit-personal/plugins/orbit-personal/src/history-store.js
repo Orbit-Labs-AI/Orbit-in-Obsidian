@@ -1,7 +1,7 @@
 "use strict";
 // Task history: what changed in each task, one JSON line per change, in one file per device and month (store-layout.js
 // deviceFile: Orbit/data/history/<YYYY-MM>/<device>.jsonl, the UTC month of the change). A device appends only to its
-// own files; readers combine every device's files. A line:
+// own files and removes those older than 24 months; readers combine every device's files. A line:
 //
 //   {"v":1,"at":"<ISO time>","id":"<task id>","event":"changed","before":{"status":"todo"},"after":{"status":"done"}}
 //
@@ -17,6 +17,8 @@ const { assertPhysicalPath } = require("../../../core/markdown");
 const RECORDED = Object.freeze(["title", "description", "status", "priority", "due", "labels", "project", "cycle", "parentId", "related", "blockedBy", "links", "note", "archived"]);
 const EVENTS = Object.freeze(["created", "changed", "removed"]);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// A device keeps its own files for this many months and removes older ones at the start of a session.
+const KEEP_MONTHS = 24;
 // A recorded description longer than this is stored as its digest: readers only compare it.
 const TEXT_LIMIT = 240, TEXT_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const textDigest = text => `sha256:${createHash("sha256").update(text).digest("hex")}`;
@@ -176,6 +178,28 @@ class HistoryStore {
       const wanted = new Set(ids), found = new Map();
       for (const line of await this.all()) if (wanted.has(line.id)) found.set(line.id, line.at);
       return found;
+    });
+  }
+  // Removes this device's files of months older than KEEP_MONTHS, and a month folder that is empty afterwards. The
+  // files of the person's other devices are theirs to remove. Resolves with the number of files removed.
+  prune(now = new Date()) {
+    return this.locked(async () => {
+      const device = this.device?.();
+      if (!device) return 0;
+      const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - KEEP_MONTHS, 1)).toISOString().slice(0, 7);
+      let removed = 0;
+      for (const path of [...await this.list()]) {
+        const file = deviceFileOf("history", path);
+        if (!file || file.device !== device || file.month >= first) continue;
+        assertPhysicalPath(this.adapter.getBasePath?.(), path);
+        await this.adapter.remove(path);
+        this.files.delete(path); removed++;
+        const folder = path.slice(0, path.lastIndexOf("/"));
+        try { const rest = await this.adapter.list(folder); if (!rest.files.length && !rest.folders.length) await this.adapter.rmdir(folder, true); }
+        catch { /* The folder stays; nothing reads an empty one. */ }
+      }
+      if (removed) this.listing = null;
+      return removed;
     });
   }
   dispose() { this.reset(); return Promise.resolve(); }

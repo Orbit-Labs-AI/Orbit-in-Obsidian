@@ -15,17 +15,25 @@
 //
 // The log holds paths, task IDs, times and kinds of change, never text, and stays on this device: log.jsonl and
 // snapshot.json in <config>/plugins/orbit-notify/activity/<device>/, each device writing only its own folder (named by an
-// ID kept in Obsidian's local storage). Files inside Orbit's store and the task list are no file changes of the log. One
-// entry is one batch of changes from one source, kept 120 days:
+// ID kept in Obsidian's local storage). One entry is one batch of changes from one source, kept 120 days:
 //   {"id":"<40 hex>","at":<ms>,"source":"local"|"outside","changes":[["A"|"M"|"D","<path>"],["R","<path>","<old path>"],
 //     ["T","<task id>","created"|"completed"],["V","<path>","requested"|"approved"|"changes"]]}
+//
+// Files that Orbit keeps by itself are no changes of the vault and stay out of the watched set: Orbit's store (Orbit/),
+// the task list and its quarter pages, and what Orbit Personal 0.0.1 left: its store, a folder at the vault root named
+// "Collaboration" (in any letter case) while its store.json says that 0.0.1 set it up ("movedBy": "me"), and its own
+// files in the task folder "<name> (@me)". The snapshot names the folders that were left out when it was written
+// (`excluded`; a snapshot of 0.0.1 names none and is read with that version's rules). A file that joins or leaves the
+// watched set only because the folders left out changed (an update, the old store emptied by the first start) joins or
+// leaves quietly: it was not added or deleted. A file moved between the watched set and a folder left out is a move.
 const fs = require("node:fs");
 const paths = require("node:path");
-const { createHash, randomBytes } = require("node:crypto");
-const { inStore } = require("../../../core/store-layout");
+const { createHash } = require("node:crypto");
+const { inStore, within, storeRoot } = require("../../../core/store-layout");
 const { isPersonalTaskPath } = require("../../../core/personal-tasks");
 const { reviewState } = require("../../../core/review-state");
 const { t } = require("../../../core/i18n");
+const { localDevice, pluginFolder } = require("./common");
 
 const LOCAL = "local", OUTSIDE = "outside", SOURCES = Object.freeze([LOCAL, OUTSIDE]);
 // Each entry's ID chains to the one before it, starting here.
@@ -42,7 +50,31 @@ const TYPED_MS = 30000, INPUT_MS = 3000, OPENED_MS = 5000, CLICK_MS = 1500, FOLL
 const TASK_MS = 60000, STEP_MS = 2000;
 // Review properties are compared once Obsidian has read every page; at the latest after this long.
 const RESOLVE_WAIT_MS = 15000;
-const DEVICE_KEY = "orbit-personal-history-device";
+// The watched set is drawn again this long after the marker of 0.0.1's store changed (several changes join).
+const REWATCH_MS = 2000;
+// Orbit Personal 0.0.1: its store's folder at the vault root (compared without regard to case), the marker in it and
+// the name that marks it as that version's, at most this large.
+const LEGACY_STORE = "collaboration", LEGACY_MARKER = "store.json", LEGACY_BY = "me", MARKER_BYTES = 262144;
+// 0.0.1's own files in its task folders "<name> (@login)": the task list and its quarter pages, the folder's marker and
+// the board's link page, matched as 0.0.1 matched them.
+const LEGACY_OWN = Object.freeze([
+  /^(?:[^/]+\/)*[^/]+ \(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\)\/(?:任务与待办|已完成任务 \d{4} Q[1-4])\.md$/i,
+  /(?:^|\/)[^/]+ \(@[a-z0-9-]+\)\/(?:(?:[^/]+\/)?orbit-member-folder\.json|个人看板\.md)$/i,
+]);
+const legacyOwn = path => LEGACY_OWN.some(pattern => pattern.test(path));
+// 0.0.1's own files wherever the person keeps them, as its migration finds them (Orbit Personal's migrate.js): the file
+// that marks a folder as its own, by name, and the notes that it wrote, by their properties.
+const LEGACY_BINDING = "orbit-member-folder.json", LEGACY_KINDS = Object.freeze(["personal-tasks", "personal-board"]);
+// What 0.0.1 left out of its log: any folder at the vault root named "collaboration" (in any letter case, marker or
+// not), the store of the suite's first layout (Agent/collaboration/, exactly) and its own files.
+const excludedIn001 = path => path.split("/")[0].toLowerCase() === LEGACY_STORE || within(path, "Agent/collaboration") || legacyOwn(path);
+// Whether a path is 0.0.1's store folder at the vault root, or its marker.
+const legacyPlace = path => {
+  if (typeof path !== "string") return false;
+  const parts = path.split("/");
+  return parts[0].toLowerCase() === LEGACY_STORE && (parts.length === 1 || (parts.length === 2 && parts[1] === LEGACY_MARKER));
+};
+const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]);
 // A review state as the step that led to it.
 const STEP = Object.freeze({ pending: "requested", revised: "requested", approved: "approved", "changes-requested": "changes" });
 const TASK_STEPS = Object.freeze(["created", "completed"]), REVIEW_STEPS = Object.freeze(["requested", "approved", "changes"]);
@@ -82,13 +114,17 @@ function paired(changes) {
 const sameMap = (a, b) => a.size === b.size && [...a].every(([key, value]) => b.get(key) === value);
 
 class ChangeLog {
-  // app: Obsidian's app. folder: the absolute folder of the log's two files. records(): the record service's API or null.
-  constructor({ app, folder, records = () => null, clock = Date.now, logger = null }) {
-    Object.assign(this, { app, folder, records, clock, logger });
+  // app: Obsidian's app. folder: the absolute folder of the log's two files. root: the vault's folder on disk (where the
+  // marker of 0.0.1's store is read). records(): the record service's API or null.
+  constructor({ app, folder, root = "", records = () => null, clock = Date.now, logger = null }) {
+    Object.assign(this, { app, folder, root, records, clock, logger });
     this.entries = [];
     // The vault as last known: files with [modification time, size]; tasks with whether they are done; the review state
-    // of pages under review. Tasks and reviews are null until first known.
+    // of pages under review. Tasks and reviews are null until first known. `before` holds the folders that the snapshot
+    // read at the start had left out (null for a snapshot of 0.0.1); `legacy` the root folders of 0.0.1's store now.
+    // `tasksAt`: since when the task list is known, so a task that comes in with an earlier time was not created now.
     this.files = new Map(); this.tasks = null; this.reviews = null; this.snapshotAt = 0; this.hadSnapshot = false; this.dirty = false;
+    this.before = null; this.legacy = []; this.tasksAt = 0; this.rewatchTimer = null;
     // The open batches per source: file changes by path, and task and review changes.
     this.pending = { [LOCAL]: new Map(), [OUTSIDE]: new Map() }; this.events = { [LOCAL]: [], [OUTSIDE]: [] };
     this.typed = new Map(); this.fresh = new Map(); this.lastInput = 0; this.lastPointer = 0; this.lastOwn = 0; this.taskWrite = null;
@@ -111,6 +147,7 @@ class ChangeLog {
   begin(plugin) {
     this.started = true;
     fs.mkdirSync(this.folder, { recursive: true });
+    this.legacy = this.legacyStores();
     this.load();
     this.reconcile();
     const { vault, workspace, metadataCache } = this.app;
@@ -176,7 +213,10 @@ class ChangeLog {
       if (data && typeof data.files === "object" && data.files && !Array.isArray(data.files)) {
         for (const [path, stamp] of Object.entries(data.files)) if (Array.isArray(stamp) && Number.isFinite(stamp[0]) && Number.isFinite(stamp[1])) this.files.set(path, [stamp[0], stamp[1]]);
         this.hadSnapshot = true; this.snapshotAt = Number.isSafeInteger(data.at) ? data.at : 0;
-        if (data.tasks && typeof data.tasks === "object" && !Array.isArray(data.tasks)) this.tasks = new Map(Object.entries(data.tasks).filter(([, done]) => done === 0 || done === 1));
+        this.before = Array.isArray(data.excluded) ? data.excluded.filter(folder => typeof folder === "string" && folder.length > 0) : null;
+        if (data.tasks && typeof data.tasks === "object" && !Array.isArray(data.tasks)) {
+          this.tasks = new Map(Object.entries(data.tasks).filter(([, done]) => done === 0 || done === 1)); this.tasksAt = this.snapshotAt;
+        }
         if (data.reviews && typeof data.reviews === "object" && !Array.isArray(data.reviews)) this.reviews = new Map(Object.entries(data.reviews).filter(([, state]) => Object.hasOwn(STEP, state)));
       }
     } catch (error) { if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
@@ -186,33 +226,75 @@ class ChangeLog {
     fs.writeFileSync(temporary, text);
     fs.renameSync(temporary, file);
   }
+  // The folders left out now: Orbit's store and the root folders of 0.0.1's store.
+  excludedFolders() { return [storeRoot(), ...this.legacy]; }
   saveSnapshot() {
-    const data = { at: this.clock(), files: Object.fromEntries(this.files) };
+    const data = { at: this.clock(), excluded: this.excludedFolders(), files: Object.fromEntries(this.files) };
     if (this.tasks) data.tasks = Object.fromEntries(this.tasks);
     if (this.reviews) data.reviews = Object.fromEntries(this.reviews);
     this.writeWhole(this.snapshotFile, JSON.stringify(data));
     this.dirty = false;
   }
 
+  // The root folders that hold 0.0.1's store: named "Collaboration" in any letter case, with a store.json that says
+  // "movedBy": "me". The marker is read from the disk, so the answer does not wait for Obsidian to read the file.
+  legacyStores() {
+    const found = [];
+    for (const child of this.app.vault.getRoot?.()?.children || []) {
+      if (!Array.isArray(child?.children) || typeof child.name !== "string" || child.name.toLowerCase() !== LEGACY_STORE || !this.root) continue;
+      try {
+        const file = paths.join(this.root, child.path, LEGACY_MARKER);
+        if (fs.statSync(file).size > MARKER_BYTES) continue;
+        const marker = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (marker && typeof marker === "object" && marker.movedBy === LEGACY_BY) found.push(child.path);
+      } catch { /* No marker: the folder is the person's. */ }
+    }
+    return found.sort();
+  }
   // The task list and its quarter pages are Orbit's own: their writes tell the source of task changes, not page edits.
   taskDocument(path) { return isPersonalTaskPath(path, this.app); }
-  tracks(file) { return Boolean(file && file.stat && typeof file.path === "string" && !inStore(file.path) && !this.taskDocument(file.path)); }
+  // A note that 0.0.1 wrote: `orbit_kind: personal-tasks` or `personal-board`, with `orbit_member: me` or
+  // `orbit_owner: me` (this version writes neither kind).
+  legacyNote(path) {
+    if (!isMarkdown(path)) return false;
+    try {
+      const file = this.app.vault.getAbstractFileByPath(path), front = file ? this.app.metadataCache.getFileCache(file)?.frontmatter : null;
+      return Boolean(front) && LEGACY_KINDS.includes(front.orbit_kind) && (front.orbit_member === LEGACY_BY || front.orbit_owner === LEGACY_BY);
+    } catch { return false; }
+  }
+  // The files that Orbit keeps by itself, outside its store.
+  ownFile(path) { return legacyOwn(path) || path.split("/").at(-1) === LEGACY_BINDING || this.legacyNote(path) || this.taskDocument(path); }
+  // Whether a path is left out now, and whether it was left out when the snapshot read at the start was written.
+  excluded(path) { return inStore(path) || this.legacy.some(folder => within(path, folder)) || this.ownFile(path); }
+  excludedBefore(path) {
+    if (!this.before) return excludedIn001(path);
+    return this.before.some(folder => within(path, folder)) || this.ownFile(path);
+  }
+  tracks(file) { return Boolean(file && file.stat && typeof file.path === "string" && !this.excluded(file.path)); }
   stampOf(file) { return [Number(file.stat?.mtime) || 0, Number(file.stat?.size) || 0]; }
+  // A page's review state as Obsidian read it, or "".
+  reviewOf(file) { try { return reviewState(this.app.metadataCache.getFileCache(file)?.frontmatter)?.state || ""; } catch { return ""; } }
 
   // What changed between the snapshot and the vault as it is now, logged as outside: one entry per day of the files'
   // modification times. A deleted file and a new one with the same time and size are one rename. The first start has no
-  // snapshot and logs nothing, since every file would be new.
+  // snapshot and logs nothing, since every file would be new. A file that the snapshot's rules left out and that is
+  // watched now, and a file that the snapshot holds and that is still in the vault but left out now, joined or left the
+  // watched set because the folders left out changed: no entry.
   reconcile() {
-    const now = new Map();
-    for (const file of this.app.vault.getFiles()) if (this.tracks(file)) now.set(file.path, this.stampOf(file));
+    const now = new Map(), present = new Set();
+    for (const file of this.app.vault.getFiles()) { present.add(file.path); if (this.tracks(file)) now.set(file.path, this.stampOf(file)); }
     if (!this.hadSnapshot) { this.files = now; this.saveSnapshot(); return; }
     const added = [], removed = [], found = [];
+    let quiet = !sameList(this.before, this.excludedFolders());
     for (const [path, stamp] of now) {
       const before = this.files.get(path);
-      if (!before) added.push([path, stamp]);
+      if (!before) { if (this.excludedBefore(path)) quiet = true; else added.push([path, stamp]); }
       else if (before[0] !== stamp[0] || before[1] !== stamp[1]) found.push({ at: stamp[0], change: ["M", path] });
     }
-    for (const [path, stamp] of this.files) if (!now.has(path)) removed.push([path, stamp]);
+    for (const [path, stamp] of this.files) {
+      if (now.has(path)) continue;
+      if (present.has(path)) quiet = true; else removed.push([path, stamp]);
+    }
     const clock = this.clock();
     for (const [path, stamp] of added) {
       const from = stamp[1] > 0 ? removed.findIndex(([, old]) => old && old[0] === stamp[0] && old[1] === stamp[1]) : -1;
@@ -221,9 +303,40 @@ class ChangeLog {
     }
     for (const [path, stamp] of removed) if (stamp) { found.push({ at: clock, change: ["D", path] }); this.moveReview(path, ""); }
     this.files = now;
-    if (!found.length) return;
-    this.appendGrouped(OUTSIDE, found);
-    this.saveSnapshot();
+    if (found.length) this.appendGrouped(OUTSIDE, found);
+    if (found.length || quiet) this.saveSnapshot();
+  }
+  // 0.0.1's store came or went (its marker or its folder changed): the watched set is drawn again, quietly. A file that
+  // joins keeps its state as it is now (a page under review its review state), a file that leaves is forgotten; neither
+  // is a change of the vault. A marker that appears (`now`: created, edited, renamed to its name) counts at once, so the
+  // marker and its folder's files are left out from their first event; a marker that goes counts a moment later, once
+  // the deletions of the rest of its folder have arrived.
+  legacyEvent(path, now = false) {
+    if (!legacyPlace(path)) return;
+    if (now) this.rewatch();
+    this.queueRewatch();
+  }
+  queueRewatch() {
+    clearTimeout(this.rewatchTimer);
+    this.rewatchTimer = setTimeout(() => this.guard(() => this.rewatch()), REWATCH_MS);
+  }
+  rewatch() {
+    clearTimeout(this.rewatchTimer); this.rewatchTimer = null;
+    const legacy = this.legacyStores();
+    if (sameList(legacy, this.legacy)) return;
+    this.legacy = legacy;
+    const now = new Map(), joined = [];
+    for (const file of this.app.vault.getFiles()) {
+      if (!this.tracks(file)) continue;
+      const known = this.files.get(file.path);
+      now.set(file.path, known || this.stampOf(file));
+      if (!known && isMarkdown(file.path)) joined.push(file);
+    }
+    if (this.reviews && this.reviewsSeen) {
+      for (const path of [...this.reviews.keys()]) if (!now.has(path)) this.reviews.delete(path);
+      for (const file of joined) { const state = this.reviewOf(file); if (state) this.reviews.set(file.path, state); }
+    }
+    this.files = now; this.dirty = true; this.schedule();
   }
   // Changes found at a start: they happened after the snapshot was written and before now, whatever time a file itself
   // carries (a file copied into the vault keeps the time of its last edit elsewhere). One entry per day.
@@ -256,6 +369,7 @@ class ChangeLog {
     return now - (this.typed.get(path) || 0) < TYPED_MS || this.recentInput(now) || this.recentClick(now) || now - this.lastOwn < FOLLOW_MS ? LOCAL : OUTSIDE;
   }
   onCreate(file) {
+    this.legacyEvent(file?.path, true);
     if (!file?.stat || typeof file.path !== "string") return;
     const now = this.clock();
     if (this.taskDocument(file.path)) { this.taskWrite = { source: this.taskSource(file.path, now), at: now }; return; }
@@ -276,6 +390,7 @@ class ChangeLog {
     this.pending[OUTSIDE].delete(path); this.pending[LOCAL].set(path, change);
   }
   onModify(file) {
+    this.legacyEvent(file?.path, true);
     if (!file?.stat || typeof file.path !== "string") return;
     const now = this.clock();
     if (this.taskDocument(file.path)) { this.taskWrite = { source: this.taskSource(file.path, now), at: now }; return; }
@@ -287,6 +402,7 @@ class ChangeLog {
   }
   onDelete(file) {
     if (!file || typeof file.path !== "string") return;
+    this.legacyEvent(file.path);
     this.moveReview(file.path, "");
     if (!this.files.has(file.path)) return;
     const now = this.clock(), stamp = this.files.get(file.path), mine = this.recentInput(now);
@@ -295,22 +411,27 @@ class ChangeLog {
     this.note(mine ? LOCAL : OUTSIDE, "D", file.path, "", now, stamp);
   }
   onRename(file, oldPath) {
+    this.legacyEvent(oldPath); this.legacyEvent(file?.path, true);
     if (!file || !file.stat || typeof oldPath !== "string") return;
     const now = this.clock(), known = this.files.delete(oldPath), tracked = this.tracks(file);
     if (this.typed.has(oldPath)) { this.typed.set(file.path, this.typed.get(oldPath)); this.typed.delete(oldPath); }
     this.moveReview(oldPath, tracked ? file.path : "");
     if (tracked) this.files.set(file.path, this.stampOf(file));
+    // A page that comes in from a folder left out brings its review state, quietly.
+    if (tracked && !known && this.reviews && isMarkdown(file.path)) { const state = this.reviewOf(file); if (state) { this.reviews.set(file.path, state); this.dirty = true; } }
+    if (!known && !tracked) return;
     const source = this.recentInput(now) ? LOCAL : OUTSIDE;
     if (source === LOCAL) this.lastOwn = now;
-    // A move out of the store is an addition, a move into it a deletion.
-    if (known && tracked) this.note(source, "R", file.path, oldPath, now);
-    else if (tracked) this.note(source, "A", file.path, "", now);
-    else if (known) this.note(source, "D", oldPath, "", now);
+    // A move into or out of a folder left out (Orbit's store, the store of 0.0.1) is a move as well: the file is still in
+    // the vault.
+    this.note(source, "R", file.path, oldPath, now);
   }
 
   // The record service's tasks against the ones known before: a new task was created, a task that turned done was
   // completed. The first comparison of a session also finds what changed while Obsidian was closed (outside, at the
-  // tasks' own times); without an earlier list it only records the tasks.
+  // tasks' own times); without an earlier list it only records the tasks. A new task whose creation time is before the
+  // task list was known (`tasksAt`) was not created now: the tasks that the first start carries over from 0.0.1 keep
+  // their times and join quietly.
   onTasks() {
     const api = this.records();
     if (!api || typeof api.ready !== "function" || !api.ready()) return;
@@ -329,13 +450,16 @@ class ChangeLog {
     this.tasksSeen = true;
     if (before && sameMap(before, now)) return;
     this.tasks = now; this.dirty = true;
-    if (!before) { this.schedule(); return; }
+    if (!before) { this.tasksAt = this.clock(); this.schedule(); return; }
     const found = [];
     for (const [id, done] of now) {
       const was = before.get(id);
-      if (was === undefined) found.push({ at: Date.parse(values.get(id).createdAt || ""), change: ["T", id, "created"] });
-      else if (!was && done) found.push({ at: Date.parse(values.get(id).updatedAt || ""), change: ["T", id, "completed"] });
+      if (was === undefined) {
+        const created = Date.parse(values.get(id).createdAt || "");
+        if (!Number.isFinite(created) || created >= this.tasksAt) found.push({ at: created, change: ["T", id, "created"] });
+      } else if (!was && done) found.push({ at: Date.parse(values.get(id).updatedAt || ""), change: ["T", id, "completed"] });
     }
+    if (!found.length) { this.schedule(); return; }
     if (first) { this.appendGrouped(OUTSIDE, found); this.saveSnapshot(); return; }
     const clock = this.clock(), source = this.taskWrite && clock - this.taskWrite.at < TASK_MS ? this.taskWrite.source : OUTSIDE;
     for (const item of found) this.event(source, item.change, clock);
@@ -347,8 +471,10 @@ class ChangeLog {
     const step = state === before ? "" : STEP[state] || "";
     return step === "requested" && STEP[before] === "requested" ? "" : step;
   }
-  // A page's review properties changed.
+  // A page's review properties changed. A watched note whose properties now make it one of Orbit's own files (Obsidian
+  // read them only now, or they were changed) leaves the watched set quietly.
   onProperties(file, cache) {
+    if (typeof file?.path === "string" && this.files.has(file.path) && !this.tracks(file)) { this.files.delete(file.path); this.moveReview(file.path, ""); this.dirty = true; return; }
     if (!this.reviews || !this.tracks(file) || !isMarkdown(file.path)) return;
     const state = reviewState(cache?.frontmatter)?.state || "", before = this.reviews.get(file.path) || "";
     if (state === before) return;
@@ -362,18 +488,19 @@ class ChangeLog {
   }
   // The review states of the vault's pages against the ones known before, once Obsidian has read every page: what
   // changed while Obsidian was closed (outside, at the page's modification time). Without an earlier list it only
-  // records them.
+  // records them; a page that the snapshot's rules left out joins with its state, quietly.
   reconcileReviews() {
     const now = new Map(), times = new Map();
     for (const file of this.app.vault.getMarkdownFiles()) {
       if (!this.tracks(file)) continue;
-      const state = reviewState(this.app.metadataCache.getFileCache(file)?.frontmatter)?.state;
+      const state = this.reviewOf(file);
       if (state) { now.set(file.path, state); times.set(file.path, Number(file.stat?.mtime) || 0); }
     }
     const before = this.reviews;
     if (before && sameMap(before, now)) return;
     this.reviews = now; this.dirty = true;
-    if (before) this.appendGrouped(OUTSIDE, [...now].map(([path, state]) => ({ path, step: this.stepOf(before.get(path) || "", state) }))
+    if (before) this.appendGrouped(OUTSIDE, [...now].filter(([path]) => before.has(path) || !this.excludedBefore(path))
+      .map(([path, state]) => ({ path, step: this.stepOf(before.get(path) || "", state) }))
       .filter(item => item.step).map(item => ({ at: times.get(item.path), change: ["V", item.path, item.step] })));
     this.saveSnapshot();
   }
@@ -454,7 +581,7 @@ class ChangeLog {
   }
   dispose() {
     if (this.disposed) return;
-    try { if (this.started) this.flush(); } finally { this.disposed = true; clearTimeout(this.quiet); clearTimeout(this.deadline); }
+    try { if (this.started) this.flush(); } finally { this.disposed = true; clearTimeout(this.quiet); clearTimeout(this.deadline); clearTimeout(this.rewatchTimer); }
   }
 
   // The entries from `since` (ms) on, oldest first, the newest `limit` of them: { entries, more }. What waits in the open
@@ -467,21 +594,14 @@ class ChangeLog {
   }
 }
 
-// This device's ID for the log's folder, kept in Obsidian's local storage for the vault (never in a synced file).
-function deviceId(app) {
-  if (typeof app?.loadLocalStorage !== "function" || typeof app.saveLocalStorage !== "function") return "device";
-  let id = app.loadLocalStorage(DEVICE_KEY);
-  if (typeof id !== "string" || !/^[0-9a-f]{16}$/.test(id)) { id = randomBytes(8).toString("hex"); app.saveLocalStorage(DEVICE_KEY, id); }
-  return id;
-}
-// The change log of Orbit Notify in this vault, started.
+// The change log of Orbit Notify in this vault, started. Its folder carries this device's ID (common.js), as the
+// delivery state's file does.
 function open(plugin) {
-  const root = plugin.app.vault.adapter?.getBasePath?.();
-  if (!root) throw new Error(t("My activity needs a vault folder on this computer."));
-  const log = new ChangeLog({ app: plugin.app, folder: paths.join(root, plugin.app.vault.configDir, "plugins", plugin.manifest?.id || "orbit-notify", "activity", deviceId(plugin.app)),
-    records: () => plugin.provider(), logger: plugin.logger });
+  const root = plugin.app.vault.adapter?.getBasePath?.(), folder = pluginFolder(plugin);
+  if (!root || !folder) throw new Error(t("My activity needs a vault folder on this computer."));
+  const log = new ChangeLog({ app: plugin.app, folder: paths.join(folder, "activity", localDevice(plugin.app)), root, records: () => plugin.provider(), logger: plugin.logger });
   void log.start(plugin);
   return log;
 }
 
-module.exports = { ChangeLog, open, paired, LOCAL, OUTSIDE, SOURCES };
+module.exports = { ChangeLog, open, paired, legacyOwn, excludedIn001, LOCAL, OUTSIDE, SOURCES };

@@ -7,7 +7,8 @@
 // Orbit/data/state, namespace "notify").
 const { Plugin, PluginSettingTab, Setting, Notice, TFile } = require("obsidian");
 const { createNotifier } = require("./native-notification");
-const { NotificationDelivery, migrateState, validRows, noticeId, noticeGroup, KINDS, SUMMARY_CHARS, LIST_MAX, PATH_CHARS, ID_CHARS } = require("./notifications");
+const { NotificationDelivery, readData, stateFrom, validRows, noticeId, noticeGroup, KINDS, SUMMARY_CHARS, LIST_MAX, PATH_CHARS, ID_CHARS } = require("./notifications");
+const { DeliveryFile, deliveryFile } = require("./delivery-file");
 const { TABS, todoSection, noticeSection } = require("./notify-sections");
 const { RoamingState, deviceIdOf } = require("../../../core/roaming-state");
 const { t, configureI18n } = require("../../../core/i18n");
@@ -55,7 +56,7 @@ class NotifySettings extends PluginSettingTab {
     container.replaceChildren(); container.classList.add("orbit-notify-settings");
     this.errorEl = node(container, "p", "", "orbit-notify-settings-error"); this.errorEl.setAttribute("role", "alert");
     if (!plugin.delivery) { this.errorEl.textContent = plugin.lastError || t("Notification state is unavailable."); return; }
-    const state = plugin.delivery.state, save = patch => this.run(async () => { await plugin.delivery.settings(patch); plugin.changed(); plugin.schedule(); });
+    const state = plugin.delivery.config, save = patch => this.run(async () => { await plugin.delivery.settings(patch); plugin.changed(); plugin.schedule(); });
     const toggle = (name, description, value, onChange) => new Setting(container).setName(name).setDesc(description).addToggle(control => control.setValue(value).onChange(onChange));
     new Setting(container).setName(t("System banners")).setHeading();
     toggle(t("Show system banners"), t("On by default. Banners appear in the system notification center. When off, to-dos and notices still arrive in the panel; new ones raise one banner when you turn this on again."),
@@ -103,28 +104,37 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-personal"]?.settings?.language || "zh-CN");
     this.notifier = createNotifier({ Notification: globalThis.Notification, onError: result => { if (this.active) { this.lastError = notifierText(result); this.changed(); } } });
-    let migrated = false;
-    try {
-      const loaded = migrateState(await this.loadData());
-      migrated = loaded.migrated;
-      this.delivery = new NotificationDelivery({ state: loaded.state, save: value => this.saveData(value), notify: input => this.notifier.notify(input), current: () => this.current(),
-        facts: (row, notice) => this.bannerFacts(row, notice), preview: (row, notice) => (notice ? row.summary : ""),
-        open: id => this.run(() => this.openTarget(id)), report: text => { this.lastError = text; this.changed(); },
-        // The person's state tells what another device showed already (no second banner) and shares snoozes and archives.
-        shared: {
-          seen: (id, notice) => { const store = this.store(); return store.get(`b:${id}`) === 1 || store.get(`${notice ? "r" : "t"}:${id}`) === 1; },
-          snooze: id => { const store = this.store(), until = store.get(`z:${id}`); return Number.isSafeInteger(until) ? { until, at: store.stamp(`z:${id}`) } : null; },
-          deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
-          delivered: ids => { try { this.store().setMany(Object.fromEntries(ids.map(id => [`b:${id}`, 1]))); } catch { /* The banners went out. */ } },
-          archived: row => this.archivedAt(row) !== undefined,
-        } });
-    } catch (error) {
-      this.delivery = null;
-      this.lastError = t("Notification state could not be loaded. Keep data.json as it is; no banners are sent until it can be read.");
-      this.logger?.warn("notify.state-unreadable", { error: error?.message || "Error" });
+    // Two files: the settings in data.json, which a sync tool may carry to the person's other devices, and this device's
+    // delivery state in delivery/<device>.json (delivery-file.js), which no other device writes. Neither can stop the
+    // start: a damaged data.json gives the default switches and is left as it is until the person changes one, and a
+    // missing or damaged delivery file the initial state, which records the open to-dos quietly.
+    let data = null;
+    try { data = await this.loadData(); } catch (error) { this.logger?.warn("notify.settings-unreadable", { error: error?.message || "Error" }); }
+    const { settings, state: carried, rewrite } = readData(data);
+    try { this.deliveryFile = deliveryFile(this); } catch (error) { this.deliveryFile = new DeliveryFile(""); this.logger?.warn("notify.state-unplaced", { error: error?.message || "Error" }); }
+    let stored, unreadable = false, keep = false;
+    try { stored = await this.deliveryFile.read(); } catch (error) { unreadable = true; this.logger?.warn("notify.state-unreadable", { error: error?.code || error?.name || "Error" }); }
+    let state = stateFrom(stored);
+    // A data.json of an earlier build held the delivery state: it moves to this device's file once, before data.json is
+    // written in the current shape, so a failed write loses nothing. A device that has its file keeps it. While the file
+    // cannot be read or written, the state of data.json serves in memory and data.json stays as it is.
+    if (carried && (stored === undefined || unreadable)) {
+      state = carried;
+      if (unreadable) keep = true;
+      else try { await this.deliveryFile.write(state); } catch (error) { keep = true; this.logger?.warn("notify.state-unwritten", { error: error?.code || error?.name || "Error" }); }
     }
-    // A file of an earlier build is written in the current shape at once.
-    if (migrated) { try { await this.delivery.persist(this.delivery.state); } catch (error) { this.logger?.warn("notify.state-unwritten", { error: error?.message || "Error" }); } }
+    if (rewrite && !keep) { try { await this.saveData(settings); } catch (error) { this.logger?.warn("notify.settings-unwritten", { error: error?.code || error?.name || "Error" }); } }
+    this.delivery = new NotificationDelivery({ settings, state, saveSettings: value => this.saveData(value), saveState: value => this.deliveryFile.write(value),
+      notify: input => this.notifier.notify(input), current: () => this.current(), facts: (row, notice) => this.bannerFacts(row, notice), preview: (row, notice) => (notice ? row.summary : ""),
+      open: id => this.run(() => this.openTarget(id)), report: text => { this.lastError = text; this.changed(); },
+      // The person's state tells what another device showed already (no second banner) and shares snoozes and archives.
+      shared: {
+        seen: (id, notice) => { const store = this.store(); return store.get(`b:${id}`) === 1 || store.get(`${notice ? "r" : "t"}:${id}`) === 1; },
+        snooze: row => this.snoozeOf(row),
+        deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
+        delivered: ids => { try { this.store().setMany(Object.fromEntries(ids.map(id => [`b:${id}`, 1]))); } catch { /* The banners went out. */ } },
+        archived: row => this.archivedAt(row) !== undefined,
+      } });
     void this.ensureStore();
     this.registerView(VIEW, leaf => new NotifyView(leaf, this));
     this.registerView(ACTIVITY, leaf => new ActivityView(leaf, this));
@@ -133,7 +143,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerCommands();
     // Each of these events can change the to-dos: a new epoch, so the next snapshot reads them again.
     for (const name of ["orbit-workspace:changed", "orbit-personal:changed", "orbit-personal:loaded", "orbit-reviews:changed"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; this.schedule(); }));
-    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => { this.epoch++; this.registerCommands(); this.settingsTab?.refresh(); this.changed(); }));
+    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {
+      this.epoch++; this.registerCommands(); this.settingsTab?.refresh(); this.changed();
+      for (const leaf of this.app.workspace.getLeavesOfType(ACTIVITY)) if (leaf.view instanceof ActivityView) void leaf.view.relabel().catch(() => {});
+    }));
     // Review properties edited by hand, and pages under review that went or moved, change the to-dos before any step fires.
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => { if (this.reviewRelevant(file?.path, cache?.frontmatter)) { this.epoch++; this.schedule(); } }));
     for (const name of ["delete", "rename"]) this.registerEvent(this.app.vault.on(name, (file, oldPath) => { if (this.listedPages.has(file?.path) || this.listedPages.has(oldPath)) { this.epoch++; this.schedule(); } }));
@@ -161,20 +174,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.addCommand({ id: "retry-banners", name: t("Retry failed banners"), callback: () => { void this.run(() => this.retry()); } });
     this.addCommand({ id: "mark-notices-read", name: t("Mark all notices as read"), callback: () => { void this.run(() => this.markAllNoticesRead()); } });
   }
-  // Obsidian calls this when data.json changed on disk (a sync tool brought another device's settings). The settings
-  // apply at once; this device's receipts and notices stay as they are in memory.
+  // Obsidian calls this when data.json changed on disk (a sync tool brought another device's settings). The switches it
+  // holds apply at once and are not written back; this device's delivery state is in its own file and stays as it is.
   async onExternalSettingsChange() {
     if (!this.active || !this.delivery) return;
     let saved = null;
     try { saved = await this.loadData(); } catch { return; }
-    if (!saved || typeof saved !== "object") return;
-    const state = this.delivery.state, patch = {}, kinds = {};
-    for (const key of ["enabled", "previews"]) if (typeof saved[key] === "boolean" && saved[key] !== state[key]) patch[key] = saved[key];
-    for (const kind of KINDS) if (typeof saved.kinds?.[kind] === "boolean" && saved.kinds[kind] !== state.kinds[kind]) kinds[kind] = saved.kinds[kind];
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
+    const config = this.delivery.config, patch = {}, kinds = {};
+    for (const key of ["enabled", "previews"]) if (typeof saved[key] === "boolean" && saved[key] !== config[key]) patch[key] = saved[key];
+    for (const kind of KINDS) if (typeof saved.kinds?.[kind] === "boolean" && saved.kinds[kind] !== config.kinds[kind]) kinds[kind] = saved.kinds[kind];
     if (Object.keys(kinds).length) patch.kinds = kinds;
     if (!Object.keys(patch).length) return;
-    try { await this.delivery.settings(patch); } catch (error) { this.lastError = error?.message || t("Invalid notification preferences."); }
-    this.settingsTab?.refresh(); this.changed();
+    try { await this.delivery.settings(patch, { save: false }); } catch (error) { this.lastError = error?.message || t("Invalid notification preferences."); }
+    this.settingsTab?.refresh(); this.changed(); this.schedule();
   }
   // The record service's API, read again on every use.
   provider() { const api = this.app.plugins?.plugins?.["orbit-personal"]?.api; return this.active && api?.version === 1 ? api : null; }
@@ -253,8 +266,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     } catch { /* The choice holds for this session. */ }
     if (!quiet) this.changed();
   }
-  // The person's state on all their devices (namespace "notify"): `t:<id>` a to-do read · `a:<key>` a to-do archived at
-  // (ms) · `r:<id>` a notice read · `z:<id>` a banner snoozed until (ms) · `b:<id>` a banner delivered · `ui:tab` the
+  // The person's state on all their devices (namespace "notify"): `t:<id>` a to-do's row read · `a:<key>` a to-do archived
+  // at (ms) · `r:<id>` a notice read · `z:<key>` a to-do's banner snoozed until (ms) · `b:<id>` a banner delivered · `ui:tab` the
   // panel's tab · `visit:at` the last visit of My activity (ms). Until the record service gives a device ID, marks live in
   // memory for the session.
   store() { return this.stateStore?.store || (this.memory ||= memoryStore()); }
@@ -358,7 +371,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // The system can say "granted" while it still hides every banner, so the person confirms once per device.
   bannerState() {
     if (!this.delivery) return "unavailable";
-    if (!this.delivery.state.enabled) return "off";
+    if (!this.delivery.config.enabled) return "off";
     const access = this.permissionState(), check = this.device.check;
     return access !== "granted" ? access : check === "seen" ? "confirmed" : ["pending", "missed"].includes(check) ? check : "untested";
   }
@@ -396,9 +409,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async snooze(id, milliseconds) {
     if (!this.delivery) throw new Error(this.lastError || t("Notification state is unavailable."));
     const { rows } = await this.snapshot();
-    await this.delivery.snooze(id, milliseconds, rows);
-    // Every device of the person holds the banner until then.
-    this.store().set(`z:${id}`, Date.now() + milliseconds); this.changed();
+    const until = await this.delivery.snooze(id, milliseconds, rows), row = rows.find(item => item.id === id);
+    // Every device of the person holds the to-do's banner until then, a task's row of the next day too.
+    if (row) this.store().set(`z:${this.todoKey(row)}`, until);
+    this.changed();
   }
   // Completes a task of the task list through the record service, guarded by the task as it is now.
   async completeTask(id) {
@@ -445,7 +459,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // and tasks do. Resolves { id, status }: submitted (a banner went out), folded (an earlier banner covers it), pending (it
   // waits for the next cycle), disabled (banners are off), failed (the system showed no banner) or duplicate.
   async reviewRequest(input) {
-    if (!this.delivery) throw new Error("Orbit Notify could not read its state (data.json), so no notice was recorded.");
+    if (!this.delivery) throw new Error("Orbit Notify is not loaded, so no notice was recorded.");
     const api = this.provider();
     if (!this.current(api)) throw new Error("Orbit Personal is not ready yet, so no notice was recorded. Try again in a moment.");
     const summary = typeof input.summary === "string" ? input.summary.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() : "";
@@ -470,7 +484,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.changed();
     try { await this.refresh(); } catch { /* The notice waits; the next cycle delivers it. */ }
     const status = this.delivery.receipt(id)?.status;
-    return { id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.state.enabled ? "pending" : "disabled" };
+    return { id, status: ["submitted", "folded", "failed"].includes(status) ? status : this.delivery.config.enabled ? "pending" : "disabled" };
   }
   // To-dos and notices without text (no titles, no summaries): each names its section, read and archive marks and its
   // banner's status. `error` says why the to-dos are missing while the record service cannot list them.

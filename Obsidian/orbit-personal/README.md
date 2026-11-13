@@ -51,8 +51,10 @@ To update, build or unpack the new version, run `install.mjs` again and restart 
 Version 0.0.1 kept its records in a folder named `Collaboration/` and your task list in a folder named `我 (@me)` or `Me (@me)`, and its record service had the plugin ID `orbit-identity`. Run the installer of this version on the vault and restart Obsidian:
 
 - The installer replaces the plugin folder `orbit-identity` with `orbit-personal` and carries your language, reminder and text width settings and your excluded folders over.
-- At their first start the plugins move your tasks into `Orbit/任务.md` (closed ones into `Orbit/已完成任务 <year> Q<n>.md`) and Split View's history into `Orbit/data/explorer/`. Fields that named a person are left behind.
-- `Collaboration/` and the Orbit files of the old task folder go to Obsidian's trash (`.trash` in the vault, unless you chose another place in **Settings → Files and links**). A file that you added to those folders stays where it is.
+- At their first start the plugins move your tasks into `Orbit/任务.md` (closed ones into `Orbit/已完成任务 <year> Q<n>.md`), Split View's history into `Orbit/data/explorer/` and canvases exported from Board into `Orbit/画布/`. Fields that named a person are left behind. The old task list is found by its own properties, also when you moved it.
+- With Obsidian Sync, update one device first and let it sync before you start the others: each device waits up to a minute for Sync before it moves anything, so it receives the first device's result instead of repeating the move.
+- `Collaboration/` and the Orbit files of the old task folder go to the `.trash` folder of the vault, whatever you chose for deleted files in **Settings → Files and links**, so nothing is deleted for good. A folder that holds only Orbit's files goes in one piece; a file that you added to those folders stays where it is. Delete them from `.trash` when you no longer want them.
+- To-dos that are open at the first start count as known: the update itself raises no banner.
 - Read marks and snoozes of 0.0.1 are not carried over: a to-do that is still open shows once more.
 
 ## What you get
@@ -62,7 +64,7 @@ Version 0.0.1 kept its records in a folder named `Collaboration/` and your task 
 - **Open Board** from the ribbon or with the command **Open board**. **New task** creates a task with a title, description, status, due date, priority, labels, project, repeat cycle, parent, related tasks and prerequisites.
 - Your tasks live in one note that Orbit maintains, `Orbit/任务.md`. Edit tasks in Board, not in that note. Closed tasks roll over into `Orbit/已完成任务 <year> Q<n>.md`. You may move or rename the task list; Orbit finds it by its property `orbit_kind: tasks`.
 - Board has four layouts (list, table, board, whiteboard) with grouping, sorting, filters and search. Your view choices are kept on the device.
-- The switch **Checkboxes of notes** adds every checkbox (`- [ ]`) of the notes in the scan scope. A checkbox has a title and a state; ticking it in Board ticks it in the note.
+- The switch **Checkboxes of notes** adds every checkbox (`- [ ]`) of the notes in the scan scope. A checkbox has a title and a state; ticking it in Board ticks it in the note. Renaming it in Board replaces the text of its line; a checkbox whose line is longer than 300 characters is renamed only in its note, so nothing is cut.
 
 ### Reviews
 
@@ -75,7 +77,7 @@ A page waits for your review when its properties hold `status: review`. Your age
 | `review` | `revised` | Revised; waits for your review again |
 | absent | `approved` | Approved, with the date in `orbit_reviewed` |
 
-Board's **Reviews** tab, a to-do in Notify and Split View's review list show these pages; **Approve** and **Request changes** are one click. A step changes only those properties and nothing in the page's text.
+Board's **Reviews** tab, a to-do in Notify and Split View's review list show these pages; **Approve** and **Request changes** are one click. A step changes only those properties and nothing in the page's text. It goes through Obsidian's own property writer, which may rewrite a list such as `tags: [a, b]` in its block form, as it does when you edit a property in Obsidian.
 
 ### To-dos and banners
 
@@ -141,7 +143,9 @@ Orbit/
 
 - Each device writes only files that carry its own ID, so two of your devices never write the same file and your sync has nothing to merge.
 - **Your notes change only when you act on them through Orbit**: ticking or renaming a checkbox in Board rewrites that line and adds a block ID (`^orbit-…`); a review step changes the page's review properties; Split View writes the `workspace` property when you move a note to the other section, and Obsidian rewrites links to notes you move. Nothing is written into a note that you only type in.
-- **`.obsidian/`**: each plugin's `data.json`, and device-local files in the plugins' folders (diagnostics, caches, the activity log). Split View arranges the sidebar layout.
+- **`.obsidian/`**: each plugin's `data.json` (only what you set), and device-local files in the plugins' folders (diagnostics, caches, the activity log, which banners were sent and the notices from your agents). Split View arranges the sidebar layout.
+- **`.split-explorer`** at the vault root: your rules for the Agent section, written when you save the split. It is the one Orbit file outside `Orbit/`, so that every device shows the same split.
+- Task history and Split View's history are kept for 24 months; each device removes its own older files.
 
 No file that the plugins write holds a name or an account. The plugins make no network request and cannot start a process: the build refuses a bundle that names Node's `child_process` module.
 
@@ -154,7 +158,7 @@ No file that the plugins write holds a name or an account. The plugins make no n
 
 ## Limits
 
-- One vault scan reads at most 5,000 notes and lists at most 10,000 items; beyond that the scan stops with an error and tasks cannot be edited. Narrow the scan scope. `Orbit/`, hidden folders and the files you excluded in Obsidian (**Settings → Files and links → Excluded files**) are never read.
+- One vault scan reads at most 5,000 notes and lists at most 10,000 items; beyond that the scan stops with an error and tasks cannot be edited. Narrow the scan scope in Board (**More → Scan scope…**), which works in that state too. `Orbit/`, hidden folders and the files you excluded in Obsidian (**Settings → Files and links → Excluded files**) are never read.
 - The activity log is per device: another device's changes arrive as **Outside** when your sync brings them. A rename made outside Obsidian is seen as a rename only when the file's size and modification time are unchanged; otherwise as a deletion and a new file.
 - A second device: let your sync finish before you turn the plugins on there, so that `Orbit/` arrives instead of being created twice. With Obsidian Sync set up for the vault, the record service waits by itself, for up to a minute at the first start on a device, until Sync has nothing left to download; with any other sync tool it cannot know.
 - If two of your devices move closed tasks into a quarter page at the same moment, a task can appear twice there. Delete one copy.

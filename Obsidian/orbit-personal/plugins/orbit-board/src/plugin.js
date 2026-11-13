@@ -84,6 +84,13 @@ class OrbitBoardView extends ItemView {
     if (this.plugin.provider()) await this.plugin.run("Refresh board", async () => { await this.plugin.readyProvider(); this.plugin.notify(); }, null, this);
   }
 
+  // The interface language changed: the view is drawn again from the start, and the tab's title follows.
+  async relabel() {
+    this.onClose();
+    await this.onOpen();
+    this.leaf.updateHeader?.();
+  }
+
   // Typing redraws once the typing pauses (the search control's delay), never per keystroke or mid-composition.
   applySearch() {
     if (!this.search || this.state.filters.query === this.search.value) return;
@@ -370,7 +377,10 @@ class OrbitBoardPlugin extends Plugin {
     // Whiteboard positions arrived or changed (the record service folds the position files of the person's devices).
     follow("orbit-board-layout:changed", "boardLayout");
     // Command names and every view follow the interface language.
-    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => { this.registerCommands(); this.changed("service"); }));
+    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {
+      this.registerCommands(); this.changed("service");
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) if (leaf.view instanceof OrbitBoardView) void leaf.view.relabel().catch(() => {});
+    }));
     // Front matter edits of pages under review (by an agent, by hand, or on another device) reach the Board through the
     // metadata cache; only changes of a page's review state redraw.
     this.reviewSignatures = new Map();

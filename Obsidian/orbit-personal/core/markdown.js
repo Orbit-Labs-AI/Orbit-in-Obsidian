@@ -284,11 +284,17 @@ function patchBlock(raw, record, patch) {
   const blockLines = actual.split("\n"), primaryIndex = (source.primaryLine ?? source.line) - source.line, checkbox = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/;
   let block = blockLines[primaryIndex];
   if (!checkbox.test(block)) throw new Error("Source paragraph changed. Refresh and review before editing.");
-  if (patch.title !== undefined) {
-    if (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title)) throw new Error("Task titles must be one nonempty line.");
+  if (patch.title !== undefined && (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title))) throw new Error("Task titles must be one nonempty line.");
+  // A title that is the one the record shows leaves the line as it is. A new title replaces the line's text; the record's
+  // title is that text with its spaces collapsed, cut at 300 characters, so a longer line cannot be renamed from here
+  // without losing its end (a link, a date, a tag).
+  if (patch.title !== undefined && patch.title.trim() !== String(record.values?.title ?? "").trim()) {
     const marker = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
     const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
-    const metadata = [...block.matchAll(/\s*<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g)].map(match => match[0]).join("");
+    const marks = /\s*<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g;
+    const metadata = [...block.matchAll(marks)].map(match => match[0]).join("");
+    const text = block.slice(marker.length, block.length - anchor.length).replace(marks, "").replace(/\s+/g, " ").trim();
+    if (text.length > 300) throw new Error("This checkbox is longer than its title shows. Edit it in its note.");
     block = `${marker}${patch.title.trim()}${metadata}${anchor}`;
   }
   if (patch.status !== undefined) {

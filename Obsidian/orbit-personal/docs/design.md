@@ -46,8 +46,10 @@ Orbit/
 
 - A device writes only files that carry its own device ID, so two devices of the person never write the same file and a sync tool has nothing to merge. Readers combine the devices' files; the newest value wins.
 - The task list is found by its property `orbit_kind: tasks`, not by its path: the person may move or rename it. A new one is created at `Orbit/任务.md`.
-- Device-local data never enters the vault: diagnostics (`<config>/plugins/orbit-personal/diagnostics/<YYYY-MM>.jsonl`), scan and index caches (the plugin folders) and Notify's change log (`<config>/plugins/orbit-notify/activity/<device>/`).
+- Device-local data never enters the vault: diagnostics (`<config>/plugins/orbit-personal/diagnostics/<YYYY-MM>.jsonl`), scan and index caches (the plugin folders), Notify's change log (`<config>/plugins/orbit-notify/activity/<device>/`) and Notify's delivery state (`<config>/plugins/orbit-notify/delivery/<device>.json`: which banners were sent, and the notices from agents). A plugin's `data.json` holds only what the person sets, because a sync tool may carry it to other devices.
+- A device removes its own history files after 24 months (task history and Split View's history).
 - Nothing else is created: no README per folder, no catalog, no empty folders for features that are not used.
+- One file lies outside `Orbit/` by design: `.split-explorer` at the vault root, the person's rules for the Agent section. Split View writes it only when the person saves the split, and it is meant to be the same on every device, so the last save wins. Without the record service Split View also keeps its history in `.split-explorer-history/` at the vault root; it moves into `Orbit/data/explorer/` once the store exists.
 - Paths go through `core/store-layout.js` (`place(key)`, `inStore(path)`). No other module spells a store path.
 
 ### Places (`core/store-layout.js`)
@@ -70,7 +72,7 @@ Orbit/
 - A task is a block of the task list: an `<!-- orbit-task:{json} -->` line, a checkbox line `- [ ] title ^orbit-<id>`, a meta line and a content region, inside `<!-- orbit-tasks:begin -->` … `<!-- orbit-tasks:end -->`, under one of six status sections.
 - Task fields: `id`, `title`, `status` (`backlog`, `todo`, `in-progress`, `in-review`, `done`, `canceled`), `priority`, `due`, `labels`, `project`, `cycle`, `parentId`, `related`, `blockedBy`, `links`, `note`, `rank`, `archived`, `createdAt`, `updatedAt`, `version`. Nothing about people.
 - The task list's properties: `orbit_kind: tasks`; a quarter page adds `orbit_period: <YYYY>-Q<n>`.
-- Every checkbox (`- [ ]`) of a note in the scan scope is listed as well. Its text is read as it is; `@name` and `#tag` mean nothing.
+- Every checkbox (`- [ ]`) of a note in the scan scope is listed as well. Its text is read as it is; `@name` and `#tag` mean nothing. Board can tick it and rename it; a checkbox whose line is longer than a title (300 characters) is renamed only in its note, so no text is cut.
 - Board shows the task list by default; a switch adds the notes' checkboxes. There is no "related to me".
 
 ## Reviews
@@ -99,18 +101,20 @@ The person approves or asks for changes with one click (Board's Reviews tab, Not
 
 ## Coming from 0.0.1
 
-0.0.1 kept its records in `Collaboration/` and the task list in a folder named `<name> (@me)`, and its record service was the plugin `orbit-identity`. The first start of 0.0.2 moves what matters and puts the rest into Obsidian's trash:
+0.0.1 kept its records in `Collaboration/` and the task list in a folder named `<name> (@me)`, and its record service was the plugin `orbit-identity`. The first start of 0.0.2 moves what matters and puts the rest into the vault's `.trash` folder:
 
-- the tasks of `任务与待办.md` and its quarter pages go into `Orbit/任务.md` and `Orbit/已完成任务 <YYYY> Q<n>.md`, without their people fields;
+- the tasks of `任务与待办.md` and its quarter pages go into `Orbit/任务.md` and `Orbit/已完成任务 <YYYY> Q<n>.md`, without their people fields. The old documents are found by their own properties (`orbit_kind: personal-tasks`, `orbit_member: me`), wherever they are;
+- canvases exported from Board (`Collaboration/records/canvases/`) go to `Orbit/画布/`;
 - Split View's history goes to `Orbit/data/explorer/`;
-- `Collaboration/` (only when its `store.json` says `"movedBy": "me"`, which 0.0.1 wrote) and the old task folder's Orbit files (`任务与待办.md`, `个人看板.md`, `orbit-member-folder.json`, the `周报` folder when it holds only its marker) go to the trash; a file the person added there stays.
+- `Collaboration/` (only when its `store.json` says `"movedBy": "me"`, which 0.0.1 wrote) and the old task folder's Orbit files (`任务与待办.md`, `个人看板.md`, `orbit-member-folder.json`, the `周报` folder when it holds only its marker) go to the vault's `.trash` folder, a folder in one piece when it holds only Orbit's files; a file the person added there stays. A folder that still holds the person's files and lies inside `Orbit/` moves to the top of the vault.
+- With Obsidian Sync set up, the start waits (at most a minute) until Sync has nothing left to download before it creates the store or moves old records, so a second device receives the first device's work.
 
 The installer replaces the plugin folder `orbit-identity` by `orbit-personal` and carries the language and text width settings over.
 
 ## Code rules
 
 - `core/` holds what two plugins share; a module only one plugin uses lives in that plugin's `src/`.
-- No module starts a process, calls Git or makes a network request. `build.mjs` refuses a bundle that names `child_process`.
+- No module starts a process, calls Git or makes a network request. `build.mjs` refuses a bundle that names `child_process`. One button asks the operating system for something: **Open System Settings** in Notify opens the system's notification settings page, so the person can allow banners.
 - No file the plugins write holds a field that names a person.
 - Interface text goes through `t()` (`core/i18n.js`) with the English text as key and the Chinese text in `core/locales/`. A catalog holds only keys the code uses.
 - A background failure becomes a status issue of the record service or a diagnostics record, never a popup.

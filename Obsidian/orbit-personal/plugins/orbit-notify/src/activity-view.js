@@ -66,6 +66,12 @@ class ActivityView extends ItemView {
     this.build();
     await this.read();
   }
+  // The interface language changed: the toolbar and the rows are drawn again, and the tab's title follows.
+  async relabel() {
+    this.build();
+    this.leaf.updateHeader?.();
+    await this.read();
+  }
   track(leaf) {
     const now = Date.now();
     if (this.activeSince) { this.activeMs += now - this.activeSince; this.activeSince = 0; }
@@ -546,7 +552,7 @@ class Activity {
     for (const leaf of old) {
       try {
         if (workspace.getLeavesOfType(ACTIVITY).length) leaf.detach();
-        else await leaf.setViewState({ type: ACTIVITY, active: false });
+        else { await leaf.setViewState({ type: ACTIVITY, active: false }); await leaf.loadIfDeferred?.(); }
       } catch { /* The tab stays as it is. */ }
     }
   }

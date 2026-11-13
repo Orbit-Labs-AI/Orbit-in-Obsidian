@@ -115,8 +115,6 @@ module.exports = {
   "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
   // The delivery state in data.json.
   "Notification state is unavailable.": "通知状态不可用。",
-  "Notification state could not be loaded. Keep data.json as it is; no banners are sent until it can be read.": "无法读取通知状态。请保留 data.json 原样；在能读取之前不会发送横幅。",
-  "Invalid notification state. Keep data.json as it is and repair it before banners can be sent.": "通知状态无效。请保留 data.json 原样，修复后才能发送横幅。",
   "Invalid notification preferences.": "通知偏好设置无效。",
   "Invalid notice.": "通知无效。",
   "The reminders could not be read. Update the Orbit plugins together.": "无法读取提醒。请同时更新各个 Orbit 插件。",

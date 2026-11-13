@@ -1,9 +1,14 @@
 "use strict";
 // Orbit Notify: constants and small helpers that the panel, the activity view and the plugin's parts share.
 const { Platform, setIcon } = require("obsidian");
+const paths = require("node:path");
+const { randomBytes } = require("node:crypto");
 const { t, language } = require("../../../core/i18n");
 // The panel's view type and this device's local storage key (never in a synced file).
 const VIEW = "orbit-notify-inbox", DEVICE = "orbit-notify-device", HOUR = 3600000, DAY = 86400000;
+// The local storage key of this device's ID in the names of the files it keeps in the plugin folder (the change log's
+// folder, the delivery state's file).
+const DEVICE_KEY = "orbit-personal-history-device";
 // Panes: a section's share of the panel's height stays within these bounds, and an open pane is never dragged below
 // PANE_MIN pixels (the kit's min-height).
 const SHARE_MIN = 0.05, SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/, PANE_MIN = 104, PANE_STEP = 24;
@@ -53,6 +58,19 @@ function bannerSteps(os) {
   if (os === "windows") return t("Open Settings → System → Notifications and turn on notifications for Obsidian.");
   return t("Allow Obsidian in your system notification settings.");
 }
+// This device's ID for the files it keeps in the plugin folder, from Obsidian's local storage for the vault (never a
+// synced file): 16 hex digits, made once.
+function localDevice(app) {
+  if (typeof app?.loadLocalStorage !== "function" || typeof app.saveLocalStorage !== "function") return "device";
+  let id = app.loadLocalStorage(DEVICE_KEY);
+  if (typeof id !== "string" || !/^[0-9a-f]{16}$/.test(id)) { id = randomBytes(8).toString("hex"); app.saveLocalStorage(DEVICE_KEY, id); }
+  return id;
+}
+// The plugin folder on disk (<vault>/<config>/plugins/orbit-notify), or "" for a vault without a folder on this computer.
+function pluginFolder(plugin) {
+  const root = plugin.app.vault.adapter?.getBasePath?.();
+  return root ? paths.join(root, plugin.app.vault.configDir, "plugins", plugin.manifest?.id || "orbit-notify") : "";
+}
 // Why the system showed no banner, from the notifier's status (native-notification.js).
 function notifierText(result) {
   switch (result?.status) {
@@ -65,4 +83,4 @@ function notifierText(result) {
 }
 
 module.exports = { VIEW, DEVICE, HOUR, DAY, SHARE_MIN, SHARE_MAX, PANE_ID, PANE_MIN, PANE_STEP, HASH, SETTINGS_URL, OPEN_IN, node, glyph, basename, folderOf, platform, record,
-  dueText, priorityChip, bannerNeeds, bannerSteps, notifierText };
+  dueText, priorityChip, bannerNeeds, bannerSteps, notifierText, localDevice, pluginFolder };

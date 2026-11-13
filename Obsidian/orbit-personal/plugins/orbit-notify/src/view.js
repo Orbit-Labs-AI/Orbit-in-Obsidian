@@ -102,7 +102,7 @@ class NotifyView extends ItemView {
     this.alive = true; this.contentEl.classList.add("orbit-notify-inbox");
     for (const name of ["orbit-notify:changed", "orbit-personal:changed", "orbit-workspace:changed", "orbit-reviews:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
     // A new language draws the header again.
-    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => { this.wipe(); this.queue(); }));
+    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => { this.wipe(); this.queue(); this.leaf.updateHeader?.(); }));
     // A panel that is not shown (a collapsed sidebar, another tab in front, a hidden window) draws again once it shows.
     const shown = () => { if (this.redrawWhenShown && this.visible()) this.queue(); };
     for (const name of ["layout-change", "active-leaf-change", "resize"]) this.registerEvent(this.app.workspace.on(name, shown));

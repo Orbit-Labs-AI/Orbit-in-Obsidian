@@ -1,22 +1,25 @@
 "use strict";
-// The first start after Orbit Personal 0.0.1. That version kept its records in Collaboration/, marked by a store.json
-// that it wrote with "movedBy": "me", and the task list in a task folder that Collaboration/team/folders/me.json names
-// (by default Orbit/<name> (@me)/). This start
-// - brings the tasks of 任务与待办.md and of its quarter pages into the task list (the workspace's importLegacy, which
-//   leaves out their people fields);
+// The first start after Orbit Personal 0.0.1. That version kept its records in Collaboration/ (marked by a store.json
+// that it wrote with "movedBy": "me") and the task list 任务与待办.md, with its quarter pages, in a task folder named
+// "<name> (@me)". This start
+// - brings the tasks into the task list (the workspace's importLegacy, which leaves out their people fields). The old
+//   task documents are found by their own properties (orbit_kind: personal-tasks, orbit_member: me), wherever the
+//   person keeps them and whatever became of the old store;
 // - moves Split View's history from Collaboration/log/explorer/ to Orbit/data/explorer/;
 // - keeps the scan scope that Collaboration/team/scope.json held (the folders read for checkboxes and the folders
 //   skipped inside them);
-// - puts the old task folder's Orbit files and Collaboration/ into Obsidian's trash (the vault's .trash folder). A file
-//   the person added stays where it is.
-// It does nothing in a vault without that store.json. It can run again after an interruption: tasks come over without
-// duplicates, history lines without repeats, and the store.json that starts it goes to the trash last, once everything
-// else went.
-const { place, deviceFile } = require("../../../core/store-layout");
+// - moves the canvases exported from Board (Collaboration/records/canvases/) to Orbit/画布/;
+// - puts 0.0.1's own files and Collaboration/ into the vault's .trash folder (whatever the person chose for deleted
+//   files, so nothing is deleted for good), a folder in one piece when it holds only such files. A file the person
+//   added stays; when its folder lies inside Orbit/, where notes are no longer read, the folder moves to the top of the
+//   vault.
+// It does nothing in a vault without files of 0.0.1. It can run again after an interruption: tasks come over without
+// duplicates, history lines without repeats, and the store.json that marks the old store goes to the trash last.
+const { place, deviceFile, inStore } = require("../../../core/store-layout");
 const { ensureFolder } = require("./store-start");
 
-// What 0.0.1 wrote: the fixed name in its records ("me"), its store's folder at the vault root (compared without regard
-// to case), the file that binds a folder to that name, and the Orbit files of the task folder.
+// What 0.0.1 wrote: the fixed name in its files ("me"), its store's folder at the vault root (compared without regard
+// to case), the file that marks a folder as its own, and its notes.
 const NAME = "me", STORE = "collaboration", MARKER = "store.json", BINDING = "orbit-member-folder.json";
 const TASKS = "任务与待办.md", BOARD = "个人看板.md", QUARTER = /^已完成任务 \d{4} Q[1-4]\.md$/;
 // What 0.0.1 kept at the top of its store besides the marker; anything else there is the person's.
@@ -25,6 +28,7 @@ const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/, JSON_BYTES = 262144;
 
 const isFolder = item => Array.isArray(item?.children);
 const nameOf = path => String(path).split("/").at(-1);
+const within = (path, folder) => path === folder || path.startsWith(`${folder}/`);
 
 async function readJson(adapter, path) {
   try {
@@ -33,13 +37,14 @@ async function readJson(adapter, path) {
     return JSON.parse(await adapter.read(path));
   } catch { return null; }
 }
-// A note's `orbit_kind`, read from the file itself (Obsidian's cache may not know the note yet), or "".
-async function kindOf(adapter, file) {
+// What a note's properties say, read from the file itself (Obsidian's cache may not know the note yet): its
+// `orbit_kind`, and whether 0.0.1 wrote it (`orbit_member: me` or `orbit_owner: me`).
+async function propertiesOf(adapter, file) {
   try {
     const text = await adapter.read(file.path), block = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-    const line = block ? /^orbit_kind:[ \t]*["']?([a-z-]+)["']?[ \t]*$/m.exec(block[1]) : null;
-    return line ? line[1] : "";
-  } catch { return ""; }
+    const kind = block ? /^orbit_kind:[ \t]*["']?([a-z-]+)["']?[ \t]*$/m.exec(block[1]) : null;
+    return { kind: kind ? kind[1] : "", own: Boolean(block) && /^orbit_(?:member|owner):[ \t]*["']?me["']?[ \t]*$/m.test(block[1]) };
+  } catch { return { kind: "", own: false }; }
 }
 
 // The store that 0.0.1 created: a folder at the vault root named "Collaboration" (in any letter case) whose store.json
@@ -52,30 +57,21 @@ async function legacyStore(app) {
   }
   return null;
 }
-
-// The folders that me.json binds, { member, weekly, token }: the task folder ("member" in 0.0.1's terms) and the weekly
-// folder, where me.json says or, for a folder the person moved, where its binding file is now. The vault root never
-// counts.
-async function boundFolders(app, store) {
-  const adapter = app.vault.adapter, map = await readJson(adapter, `${store.path}/team/folders/${NAME}.json`);
-  const found = { member: null, weekly: null, token: "" };
-  if (!map || map.schema !== 1 || map.login !== NAME || typeof map.token !== "string" || !map.token || !map.folders || typeof map.folders !== "object") return found;
-  found.token = map.token;
-  let bindings = null;
-  for (const kind of ["member", "weekly"]) {
-    const path = map.folders[kind]?.path, folder = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
-    if (isFolder(folder) && folder.parent) { found[kind] = folder; continue; }
-    bindings ??= app.vault.getFiles().filter(file => file.name === BINDING);
-    for (const file of bindings) {
-      if (file.parent?.parent && await ownBinding(adapter, file, kind, map.token)) { found[kind] = file.parent; break; }
-    }
+// The files of 0.0.1 outside its store, wherever they are now: { tasks, others }. `tasks` are its task documents (the
+// task list and the quarter pages); `others` are its board link page and the files that mark its folders.
+async function legacyFiles(app) {
+  const adapter = app.vault.adapter, tasks = [], others = [];
+  for (const file of app.vault.getFiles()) {
+    if (isFolder(file)) continue;
+    if (file.name === BINDING) { const binding = await readJson(adapter, file.path); if (binding && binding.schema === 1 && binding.login === NAME) others.push(file); continue; }
+    const task = file.name === TASKS || QUARTER.test(file.name);
+    if (!task && file.name !== BOARD) continue;
+    const properties = await propertiesOf(adapter, file);
+    if (!properties.own) continue;
+    if (task && properties.kind === "personal-tasks") tasks.push(file);
+    else if (!task && properties.kind === "personal-board") others.push(file);
   }
-  return found;
-}
-// Whether a binding file is the one 0.0.1 wrote for a folder of this kind.
-async function ownBinding(adapter, file, kind, token) {
-  const binding = await readJson(adapter, file.path);
-  return Boolean(binding) && binding.login === NAME && binding.kind === kind && (!token || binding.token === token);
+  return { tasks, others };
 }
 
 // An entry's key in Split View's history: its ID, or for a line that is no entry the line itself.
@@ -142,54 +138,88 @@ async function carryScope(adapter, store, workspace) {
   try { await workspace.configure(next); return true; } catch { return false; }
 }
 
-// Runs the move when the vault holds the store of 0.0.1; resolves with null otherwise, else with
-// { tasks, history, scope, trashed, failed }: the tasks brought over, the history lines added, whether the scan scope
-// changed, the paths put into the trash, and the files that could not be put there ({ path, error }). Throws when the
-// tasks or the history could not be brought over; nothing is put into the trash then.
-async function migrate(app, workspace) {
-  const adapter = app.vault.adapter, store = await legacyStore(app);
-  if (!store) return null;
-  const folders = await boundFolders(app, store), member = folders.member;
-  const sources = [];
-  for (const file of member?.children || []) {
-    if (isFolder(file) || (file.name !== TASKS && !QUARTER.test(file.name))) continue;
-    if (await kindOf(adapter, file) === "personal-tasks") sources.push(file);
+// The folders directly below Orbit/ that were task folders of 0.0.1 and are still there: those named "<name> (@me)",
+// as 0.0.1 named them, and those that hold one of `folders` (folders known to hold files of 0.0.1).
+function strandedFolders(app, folders) {
+  const root = app.vault.getAbstractFileByPath(place("root")), found = new Set();
+  for (const child of isFolder(root) ? root.children : []) {
+    if (isFolder(child) && (/ \(@me\)$/.test(child.name) || folders.some(folder => within(folder.path, child.path)))) found.add(child);
   }
+  return [...found];
+}
+
+// The canvases that 0.0.1 exported from Board (<store>/records/canvases/*.canvas) go to Orbit/画布/. A canvas whose name
+// is taken there gets a number. Resolves with the number moved.
+async function moveCanvases(app, store) {
+  const folder = app.vault.getAbstractFileByPath(`${store.path}/records/canvases`);
+  const canvases = (isFolder(folder) ? folder.children : []).filter(file => !isFolder(file) && file.extension === "canvas");
+  if (!canvases.length) return 0;
+  const adapter = app.vault.adapter, target = place("canvases");
+  if (!app.vault.getAbstractFileByPath(target)) {
+    try { await app.vault.createFolder(target); } catch (error) { if (!await adapter.exists(target)) throw error; }
+  }
+  let moved = 0;
+  for (const file of canvases) {
+    let path = `${target}/${file.name}`;
+    for (let n = 2; await adapter.exists(path); n++) path = `${target}/${file.basename} ${n}.canvas`;
+    await app.fileManager.renameFile(file, path);
+    moved++;
+  }
+  return moved;
+}
+
+// Runs the move when the vault holds files of 0.0.1; resolves with null otherwise, else with
+// { tasks, history, scope, canvases, moved, trashed, failed }: the tasks brought over, the history lines added, whether
+// the scan scope changed, the canvases moved, the folders of the person moved out of Orbit/ ({ from, to }), the paths
+// put into the trash, and the files that could not be put there ({ path, error }). Throws when the tasks, the history
+// or the canvases could not be brought over; nothing is put into the trash then.
+async function migrate(app, workspace) {
+  const adapter = app.vault.adapter, store = await legacyStore(app), files = await legacyFiles(app);
+  // Files inside the old store are the store's: they go with it.
+  const outside = file => !store || !within(file.path, store.path);
+  const sources = files.tasks.filter(outside), own = new Set([...sources, ...files.others.filter(outside)]);
+  if (!store && !own.size && !strandedFolders(app, []).length) return null;
   let tasks = 0;
   if (sources.length) {
     if (typeof workspace?.importLegacy !== "function") throw new Error("The workspace cannot bring over the tasks of Orbit Personal 0.0.1.");
     tasks = (await workspace.importLegacy(sources.map(file => file.path)))?.tasks ?? 0;
   }
-  const history = await moveHistory(adapter, store);
-  const scope = await carryScope(adapter, store, workspace);
+  const history = store ? await moveHistory(adapter, store) : 0;
+  const scope = store ? await carryScope(adapter, store, workspace) : false;
+  const canvases = store ? await moveCanvases(app, store) : 0;
 
-  const trashed = [], failed = [], gone = new Set();
+  const trashed = [], failed = [], moved = [];
   const trash = async item => {
-    try { await app.vault.trash(item, false); trashed.push(item.path); gone.add(item.path); }
-    catch (error) { failed.push({ path: item.path, error: error?.message || String(error) }); }
+    try { await app.vault.trash(item, false); trashed.push(item.path); return true; }
+    catch (error) { failed.push({ path: item.path, error: error?.message || String(error) }); return false; }
   };
-  for (const file of sources) await trash(file);
-  for (const file of [...(member?.children || [])]) {
-    if (isFolder(file) || gone.has(file.path)) continue;
-    const ours = file.name === BOARD ? await kindOf(adapter, file) === "personal-board"
-      : file.name === BINDING && await ownBinding(adapter, file, "member", folders.token);
-    if (ours) await trash(file);
+  // The folders that hold 0.0.1's files. One that holds nothing else, at any depth, goes in one piece (never the vault
+  // root and never Orbit's own folder), so the trash keeps it together; elsewhere only 0.0.1's files go.
+  const whole = folder => folder.children.length > 0 && folder.children.every(child => isFolder(child) ? whole(child) : own.has(child));
+  const parents = [...new Set([...own].map(file => file.parent))].filter(folder => folder?.parent && folder.path !== place("root"));
+  const wholes = parents.filter(whole), covered = item => wholes.some(folder => item.path !== folder.path && within(item.path, folder.path));
+  for (const folder of wholes) if (!covered(folder)) await trash(folder);
+  for (const file of own) if (!wholes.some(folder => within(file.path, folder.path))) await trash(file);
+  // A task folder of 0.0.1 that still holds the person's files and lies inside Orbit/ (0.0.1 created it there by
+  // default) moves to the top of the vault under its own name: notes inside Orbit/ are not read for checkboxes.
+  for (const top of strandedFolders(app, parents.filter(folder => !wholes.includes(folder) && !covered(folder)))) {
+    let target = top.name;
+    for (let n = 2; await adapter.exists(target); n++) target = `${top.name} ${n}`;
+    const from = top.path;
+    try { await app.fileManager.renameFile(top, target); moved.push({ from, to: target }); }
+    catch (error) { failed.push({ path: from, error: error?.message || String(error) }); }
   }
-  // The weekly folder goes when it holds only its binding file; otherwise only the binding file goes.
-  const weekly = folders.weekly, binding = weekly?.children.find(file => file.name === BINDING && !isFolder(file));
-  if (binding && await ownBinding(adapter, binding, "weekly", folders.token)) await trash(weekly.children.some(file => file.path !== binding.path) ? binding : weekly);
-  // An old task folder that holds nothing more goes too (never the store's own folder).
-  if (member?.parent && member.path !== place("root") && member.children.every(child => gone.has(child.path))) await trash(member);
-  // Collaboration/ last, and only when everything above went: me.json in it finds the task folder on the next try.
-  if (!failed.length) {
-    for (const child of [...store.children]) if (child.name !== MARKER && STORE_ENTRIES.has(child.name)) await trash(child);
+  // Collaboration/ last, and only when everything above went, so that an interrupted move starts again. It goes in one
+  // piece when it holds only what 0.0.1 kept there; otherwise entry by entry, the marker last.
+  if (store && !failed.length) {
+    if (store.children.every(child => child.name === MARKER || STORE_ENTRIES.has(child.name))) await trash(store);
+    else {
+      for (const child of [...store.children]) if (child.name !== MARKER && STORE_ENTRIES.has(child.name)) await trash(child);
+      const marker = store.children.find(child => child.name === MARKER && !isFolder(child));
+      if (!failed.length && marker) await trash(marker);
+    }
   }
-  if (!failed.length) {
-    const marker = store.children.find(child => child.name === MARKER && !isFolder(child));
-    if (marker) await trash(marker);
-    if (!failed.length && store.children.every(child => gone.has(child.path))) await trash(store);
-  }
-  return { tasks, history, scope, trashed, failed };
+  return { tasks, history, scope, canvases, moved, trashed, failed };
 }
 
 module.exports = { migrate };

@@ -21,8 +21,8 @@ const NAMESPACE = "personal";
 // Receipts: `reminder.shown:<id>` and `reminder.ack:<id>`, valued with the time (ms).
 const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
 // Review marks: `review.since:<digest of the path>`, when the page last started to wait for review through the review
-// service (ms). The mark is part of the page's reminder ID, so a page that waits again after a request for changes or
-// after an approval is announced again on every device.
+// service, or last stopped waiting (ms). The mark is part of the page's reminder ID, so a page that waits again after a
+// request for changes or after an approval is announced again on every device.
 const SINCE = "review.since:";
 // A receipt or review mark of a reminder that is still listed is refreshed when it is this old, so retention never drops
 // it while the reminder applies. The migration of reminders.json copies at most MIGRATE_MAX receipts of each kind, none
@@ -169,10 +169,14 @@ class ReminderService {
   list() {
     this.assertAvailable();
     const tasks = this.plugin.api.list("task");
-    let reviews = [];
-    try { reviews = this.plugin.reviewService?.list?.() || []; } catch { reviews = []; }
+    let reviews = [], read = true;
+    try { reviews = this.plugin.reviewService?.list?.() || []; } catch { reviews = []; read = false; }
+    // A page that waited at the last listing and waits no more gets a new mark, so its next wait is a new reminder also
+    // when that wait starts by an edit of the page's properties and not through the review service.
+    const waiting = new Set(reviews.filter(row => row.waiting).map(row => row.path));
+    if (read) for (const path of this.listedPages || []) if (!waiting.has(path)) this.reviewStarted(path);
     const pages = reviews.filter(row => row.waiting).map(row => ({ path: row.path, state: row.state, since: this.since(row.path) }));
-    this.listedPages = new Set(pages.map(page => page.path));
+    if (read) this.listedPages = waiting;
     return collectReminders({ tasks, pages }).map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
   }
   // While Orbit Notify runs it lists the reminders itself (reminders.list keeps their receipts alive) and this count is

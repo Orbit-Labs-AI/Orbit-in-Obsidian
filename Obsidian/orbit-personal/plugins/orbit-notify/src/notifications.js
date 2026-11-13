@@ -1,15 +1,19 @@
 "use strict";
-// Orbit Notify's delivery state and its rules for system banners. The state is this device's own (Notify's data.json):
-// the settings, one receipt per to-do and notice (whether and how its banner went out), the fold times that keep repeated
-// notices about one page to one banner, and the notices that agents sent with notify.review. What the person's devices
-// must agree on (read marks, delivered banners, snoozes, archived to-dos) lives in Notify's state in Orbit/data/state;
-// the plugin passes it in through the `shared` hooks. A notice holds IDs, paths, a time and the agent's summary; no note
-// text is kept.
+// Orbit Notify's delivery and its rules for system banners. Two files hold it:
+//   - the settings, in Notify's data.json: { schema: 5, enabled, previews, kinds: { review, agent } }, what the person sets
+//     and what a sync tool may carry to their other devices;
+//   - the delivery state, this device's own (delivery-file.js): { schema: 1, receipts, folds, notices, rebaseline }, one
+//     receipt per to-do and notice (whether and how its banner went out), the fold times that keep repeated notices about
+//     one page to one banner, the notices that agents sent with notify.review, and whether the next cycle records the
+//     open to-dos quietly.
+// What the person's devices must agree on (read marks, delivered banners, snoozes, archived to-dos) lives in Notify's
+// state in Orbit/data/state; the plugin passes it in through the `shared` hooks. A notice holds IDs, paths, a time and
+// the agent's summary; no note text is kept.
 const { digest } = require("../../../core/markdown");
 const { t } = require("../../../core/i18n");
 
 const HASH = /^[a-f0-9]{64}$/;
-const SCHEMA = 4, LIMIT = 20000, MINUTE = 60000, DAY = 86400000;
+const SETTINGS_SCHEMA = 5, STATE_SCHEMA = 1, LIMIT = 20000, MINUTE = 60000, DAY = 86400000;
 // Notices stay 30 days, at most NOTICES of them. Receipts that no listed to-do, notice or running snooze needs leave after
 // RETENTION, and beyond CAP the oldest of them leave first, so the file never stops accepting writes.
 const NOTICES = 500, RETENTION = 30 * DAY, CAP = 15000;
@@ -34,9 +38,8 @@ const receipt = (status, at, until = 0) => ({ status, at, until });
 const validReceipt = (id, entry) => HASH.test(id) && object(entry) && Object.keys(entry).sort().join(",") === "at,status,until" && STATUSES.includes(entry.status)
   && stamp(entry.at) && stamp(entry.until);
 
-function initialState() {
-  return { schema: SCHEMA, enabled: true, previews: false, kinds: { review: true, agent: true }, receipts: {}, folds: {}, notices: [], rebaseline: true };
-}
+function initialSettings() { return { schema: SETTINGS_SCHEMA, enabled: true, previews: false, kinds: { review: true, agent: true } }; }
+function initialState() { return { schema: STATE_SCHEMA, receipts: {}, folds: {}, notices: [], rebaseline: true }; }
 // A notice's ID: the same request (the same `key`, else the same summary, pages and tasks) gives the same ID, so a repeated
 // request is recognized and raises no second banner.
 const noticeId = parts => digest(JSON.stringify(["notice", parts]));
@@ -47,27 +50,51 @@ function validNotice(value) {
     && value.group.length > 0 && stamp(value.at) && text(value.summary, SUMMARY_CHARS) && value.summary.trim().length > 0 && strings(PATH_CHARS)(value.paths)
     && strings(ID_CHARS)(value.tasks);
 }
-// The state exactly as data.json holds it; a copy of it is returned.
+// The settings exactly as data.json holds them; a copy is returned.
+function validateSettings(value) {
+  if (!object(value) || Object.keys(value).sort().join(",") !== "enabled,kinds,previews,schema" || value.schema !== SETTINGS_SCHEMA || typeof value.enabled !== "boolean"
+    || typeof value.previews !== "boolean" || !object(value.kinds) || Object.keys(value.kinds).sort().join(",") !== [...KINDS].sort().join(",")
+    || !KINDS.every(kind => typeof value.kinds[kind] === "boolean")) throw new Error(t("Invalid notification preferences."));
+  return clone(value);
+}
+// The settings from what data.json holds, of any shape: each switch that is missing or of another type is at its default.
+function settingsFrom(value) {
+  const next = initialSettings(), source = object(value) ? value : {};
+  if (typeof source.enabled === "boolean") next.enabled = source.enabled;
+  if (typeof source.previews === "boolean") next.previews = source.previews;
+  for (const kind of KINDS) if (typeof source.kinds?.[kind] === "boolean") next.kinds[kind] = source.kinds[kind];
+  return next;
+}
+// The delivery state exactly as this device's file holds it; a copy is returned.
 function validateState(value) {
-  const fail = () => { throw new Error(t("Invalid notification state. Keep data.json as it is and repair it before banners can be sent.")); };
-  if (!object(value) || Object.keys(value).sort().join(",") !== "enabled,folds,kinds,notices,previews,rebaseline,receipts,schema" || value.schema !== SCHEMA) fail();
-  if (typeof value.enabled !== "boolean" || typeof value.previews !== "boolean" || typeof value.rebaseline !== "boolean") fail();
-  if (!object(value.kinds) || Object.keys(value.kinds).sort().join(",") !== [...KINDS].sort().join(",") || !KINDS.every(kind => typeof value.kinds[kind] === "boolean")) fail();
+  const fail = () => { throw new Error(t("Notification state is unavailable.")); };
+  if (!object(value) || Object.keys(value).sort().join(",") !== "folds,notices,rebaseline,receipts,schema" || value.schema !== STATE_SCHEMA || typeof value.rebaseline !== "boolean") fail();
   if (!object(value.receipts) || Object.keys(value.receipts).length > LIMIT || !Object.entries(value.receipts).every(([id, entry]) => validReceipt(id, entry))) fail();
   if (!object(value.folds) || Object.keys(value.folds).length > LIMIT || !Object.entries(value.folds).every(([group, at]) => group.length > 0 && group.length <= PATH_CHARS + 8 && stamp(at))) fail();
   if (!Array.isArray(value.notices) || value.notices.length > NOTICES || !value.notices.every(validNotice) || new Set(value.notices.map(notice => notice.id)).size !== value.notices.length) fail();
   return clone(value);
 }
-// The state from what data.json holds: { state, migrated }. Nothing there is the initial state. A file of an earlier
-// build kept everything per account (`actors`), `me` being the only one: its receipts and its agents' notices are taken
-// over once, and `migrated` asks the plugin to write the new shape at once. Any other file must be valid as it is.
-function migrateState(value) {
-  if (value === null || value === undefined) return { state: initialState(), migrated: false };
-  if (!object(value) || ![1, 2, 3].includes(value.schema)) return { state: validateState(value), migrated: false };
+// The delivery state from this device's file: as it is when it is valid, else the initial state (a missing or damaged
+// file starts anew, quietly).
+function stateFrom(value) { try { return validateState(value); } catch { return initialState(); } }
+// What data.json holds, in any shape it had: { settings, state, rewrite }. `state` is the delivery state that a data.json
+// of an earlier build still holds (null when none), for this device's file; `rewrite` asks for data.json in the current
+// shape. Schema 4 kept the delivery state beside the settings. Schemas 1 to 3 (Orbit Personal 0.0.1) kept it per account
+// (`actors`), `me` being the only one: its agents' notices and their receipts come over, and the open to-dos are recorded
+// quietly at the first refresh. A file of an unknown shape gives the switches it can, and is left as it is.
+function readData(value) {
+  if (!object(value)) return { settings: initialSettings(), state: null, rewrite: false };
+  const settings = settingsFrom(value);
+  if (value.schema === 4) {
+    const state = { schema: STATE_SCHEMA, receipts: object(value.receipts) ? value.receipts : {}, folds: object(value.folds) ? value.folds : {},
+      notices: Array.isArray(value.notices) ? value.notices : [], rebaseline: typeof value.rebaseline === "boolean" ? value.rebaseline : true };
+    return { settings, state: stateFrom(state), rewrite: true };
+  }
+  if ([1, 2, 3].includes(value.schema)) return { settings, state: legacyState(value), rewrite: true };
+  return { settings, state: null, rewrite: false };
+}
+function legacyState(value) {
   const next = initialState();
-  if (typeof value.enabled === "boolean") next.enabled = value.enabled;
-  if (typeof value.previews === "boolean") next.previews = value.previews;
-  for (const kind of KINDS) if (typeof value.kinds?.[kind] === "boolean") next.kinds[kind] = value.kinds[kind];
   const bucket = object(value.actors) && object(value.actors.me) ? value.actors.me : null;
   if (bucket) {
     // Schema 1 kept only the receipts.
@@ -79,12 +106,17 @@ function migrateState(value) {
       const paths = strings(PATH_CHARS)(row.paths) ? [...row.paths] : [], tasks = strings(ID_CHARS)(row.tasks) ? [...row.tasks] : [];
       if (summary) next.notices.push({ id: row.id, group: noticeGroup(row.id, paths), at: row.at, summary, paths, tasks });
     }
-    next.rebaseline = value.schema === 1 || bucket.rebaseline === true;
+    // Only the receipts of the notices stay. A to-do has another ID in this version, so its old receipt would never
+    // match again.
+    const kept = new Set(next.notices.map(notice => notice.id));
+    for (const id of Object.keys(next.receipts)) if (!kept.has(id)) delete next.receipts[id];
   }
+  // The to-dos that are open at the first start after the update count as known: the update itself raises no banner.
+  next.rebaseline = true;
   next.notices.sort((a, b) => b.at - a.at).splice(NOTICES);
   const receipts = Object.entries(next.receipts);
   if (receipts.length > CAP) next.receipts = Object.fromEntries(receipts.sort((a, b) => b[1].at - a[1].at).slice(0, CAP));
-  return { state: validateState(next), migrated: true };
+  return stateFrom(next);
 }
 // The record service's reminder rows (reminders.list), each ID once.
 function validRows(rows) {
@@ -150,16 +182,17 @@ function bannerText(row, notice = false) {
 const contextText = (parts = []) => parts.map(part => part?.text || "").filter(Boolean).join(" · ");
 
 class NotificationDelivery {
-  // save(state) writes data.json; notify(input) shows a system banner (native-notification.js); current() says whether the
-  // record service is ready; open(id) opens a row (null: the panel); report(text) shows a failure in the panel. facts(row,
-  // notice) reads what a banner names, live: { item, context: [{ text }] }; preview(row, notice) the text a preview shows.
-  // shared, the person's state on all their devices: seen(id, notice) is true when another device delivered the banner or
-  // the person read the row; snooze(id) is { until, at } of a snooze; deliveredAt(id) is when a device last delivered the
-  // banner; delivered(ids) records banners; archived(row) is true for an archived to-do.
-  constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, facts = async () => ({}), preview = async () => "",
-    clock = Date.now, shared = {} }) {
-    this.state = validateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report;
-    this.facts = facts; this.preview = preview; this.clock = clock;
+  // saveSettings(settings) writes data.json, saveState(state) this device's delivery file; notify(input) shows a system
+  // banner (native-notification.js); current() says whether the record service is ready; open(id) opens a row (null: the
+  // panel); report(text) shows a failure in the panel. facts(row, notice) reads what a banner names, live: { item,
+  // context: [{ text }] }; preview(row, notice) the text a preview shows. shared, the person's state on all their devices:
+  // seen(id, notice) is true when another device delivered the banner or the person read the row; snooze(row) is { until,
+  // at } of the to-do's snooze; deliveredAt(id) is when a device last delivered the banner; delivered(ids) records banners;
+  // archived(row) is true for an archived to-do.
+  constructor({ settings = initialSettings(), state = initialState(), saveSettings = async () => {}, saveState = async () => {}, notify, current = () => true, open = async () => {},
+    report = () => {}, facts = async () => ({}), preview = async () => "", clock = Date.now, shared = {} }) {
+    this.config = validateSettings(settings); this.state = validateState(state); this.saveSettings = saveSettings; this.saveState = saveState;
+    this.notify = notify; this.current = current; this.open = open; this.report = report; this.facts = facts; this.preview = preview; this.clock = clock;
     const call = (name, fallback) => (...args) => { try { return typeof shared[name] === "function" ? shared[name](...args) : fallback; } catch { return fallback; } };
     this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined), archived: call("archived", false) };
     this.queue = Promise.resolve(); this.disposed = false;
@@ -170,19 +203,20 @@ class NotificationDelivery {
     this.queue = result.catch(() => {});
     return result;
   }
-  // A checked copy goes to the file; `next` becomes the state.
-  async persist(next) { await this.save(validateState(next)); this.state = next; }
+  // A checked copy goes to this device's file; `next` becomes the state.
+  async persist(next) { await this.saveState(validateState(next)); this.state = next; }
   receipt(id) { return this.state.receipts[id] || null; }
   // The notices, newest first, each with its banner's status.
   notices() { return this.state.notices.map(notice => ({ ...clone(notice), delivery: this.state.receipts[notice.id]?.status || "" })); }
-  settings(patch) {
+  // Changes switches. `save: false` takes settings that data.json holds already (another device's, brought by a sync tool).
+  settings(patch, { save = true } = {}) {
     return this.serial(async () => {
       const valid = object(patch) && Object.keys(patch).length > 0 && Object.entries(patch).every(([key, value]) => (["enabled", "previews"].includes(key) ? typeof value === "boolean"
         : key === "kinds" && object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean")));
       if (!valid) throw new Error(t("Invalid notification preferences."));
-      const next = { ...clone(this.state), ...clone(patch) };
-      if (patch.kinds) next.kinds = { ...this.state.kinds, ...patch.kinds };
-      await this.persist(next);
+      const next = { ...clone(this.config), ...clone(patch), kinds: { ...this.config.kinds, ...(patch.kinds || {}) } };
+      if (save) await this.saveSettings(validateSettings(next));
+      this.config = validateSettings(next);
     });
   }
   // Adds an agent's notice. A notice whose ID arrived before is a duplicate and changes nothing; a notice about a page whose
@@ -213,17 +247,20 @@ class NotificationDelivery {
         next.rebaseline = false; dirty = baseline = true;
       }
       if (prune(next, rows, now)) dirty = true;
-      if (!next.enabled) { if (dirty) await this.persist(next); return { status: baseline ? "baseline" : "disabled", count: 0 }; }
+      const config = this.config;
+      if (!config.enabled) { if (dirty) await this.persist(next); return { status: baseline ? "baseline" : "disabled", count: 0 }; }
       const banner = [], quiet = [], previous = new Map(), shared = this.shared;
       const reserve = group => { if (!previous.has(group)) previous.set(group, next.folds[group]); next.folds[group] = now; };
       const recent = group => next.folds[group] !== undefined && now - next.folds[group] < FOLD_MS;
       for (const notice of next.notices) {
-        if (next.receipts[notice.id]?.status === "pending") (next.kinds.agent && !shared.seen(notice.id, true) ? banner : quiet).push({ notice: true, row: notice });
+        if (next.receipts[notice.id]?.status === "pending") (config.kinds.agent && !shared.seen(notice.id, true) ? banner : quiet).push({ notice: true, row: notice });
       }
-      // A snooze set on another device applies here too, once it is newer than this device's receipt.
+      // A to-do's snooze holds its row here too: one set on another device once it is newer than this device's receipt,
+      // and a running one for a row that has no receipt yet (a task's row of a new day).
       for (const row of rows) {
-        const snooze = shared.snooze(row.id), entry = next.receipts[row.id];
-        if (!snooze || !Number.isSafeInteger(snooze.until) || (entry && entry.at >= snooze.at) || (entry?.status === "snoozed" && entry.until === snooze.until)) continue;
+        const snooze = shared.snooze(row), entry = next.receipts[row.id];
+        if (!snooze || !Number.isSafeInteger(snooze.until)) continue;
+        if (entry ? entry.at >= snooze.at || (entry.status === "snoozed" && entry.until === snooze.until) : snooze.until <= now) continue;
         next.receipts[row.id] = receipt("snoozed", now, snooze.until); dirty = true;
       }
       banner.sort((a, b) => b.row.at - a.row.at);
@@ -239,9 +276,9 @@ class NotificationDelivery {
         if (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now)) continue;
         // An expired snooze is the person's own request: its banner comes once, not again from another device that
         // delivered it after the snooze was set.
-        const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
+        const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row) : null;
         if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ notice: false, row }); continue; }
-        const silent = shared.archived(row) || (!snoozed && (shared.seen(row.id, false) || (row.kind === "page" && (!next.kinds.review || recent(`review:${row.targetId}`)))));
+        const silent = shared.archived(row) || (!snoozed && (shared.seen(row.id, false) || (row.kind === "page" && (!config.kinds.review || recent(`review:${row.targetId}`)))));
         (silent ? quiet : banner).push({ notice: false, row });
         if (!silent && row.kind === "page") reserve(`review:${row.targetId}`);
       }
@@ -252,7 +289,7 @@ class NotificationDelivery {
       const lead = banner[0];
       let facts = {}, excerpt = "";
       try { facts = (await this.facts(lead.row, lead.notice)) || {}; } catch { facts = {}; }
-      if (next.previews) { try { excerpt = plainText(await this.preview(lead.row, lead.notice), EXCERPT_CHARS); } catch { excerpt = ""; } }
+      if (config.previews) { try { excerpt = plainText(await this.preview(lead.row, lead.notice), EXCERPT_CHARS); } catch { excerpt = ""; } }
       if (this.disposed || !this.current()) return { status: "changed", count: 0 };
       // Receipts are kept before the banner goes out: a reload or a crash never repeats a burst of banners (it can lose one).
       for (const { row } of banner) next.receipts[row.id] = receipt("submitted", now);
@@ -266,7 +303,7 @@ class NotificationDelivery {
       };
       if (this.disposed || !this.current()) { await fail(); return { status: "changed", count: 0 }; }
       // One system banner per cycle, however many rows arrived; every row stays in the panel.
-      const item = plainTitle(String(facts.item || ""), ITEM_CHARS), first = this.line(lead, next, facts, excerpt), id = banner.length === 1 ? lead.row.id : null;
+      const item = plainTitle(String(facts.item || ""), ITEM_CHARS), first = this.line(lead, config, facts, excerpt), id = banner.length === 1 ? lead.row.id : null;
       const body = banner.length === 1 ? first : t("{count} new updates · {text}", { count: banner.length, text: first });
       let result;
       try { result = this.notify({ title: item || "Orbit", body, tag: "orbit-notify", onClick: () => { if (!this.disposed) return this.open(id); } }); }
@@ -280,17 +317,18 @@ class NotificationDelivery {
   }
   // A banner's body: what it is about, then one line of context ("This task is due soon · Due Nov 28 · High"); with
   // previews on, the start of a notice's summary. Plain text only: banners cannot render Markdown.
-  line({ row, notice }, state, facts = {}, excerpt = "") {
+  line({ row, notice }, config, facts = {}, excerpt = "") {
     const text = [bannerText(row, notice), contextText(facts.context)].filter(Boolean).join(" · ");
-    return state.previews && excerpt ? t("{text}: {excerpt}", { text, excerpt }) : text;
+    return config.previews && excerpt ? t("{text}: {excerpt}", { text, excerpt }) : text;
   }
   // Holds a listed to-do's banner until then (between one minute and 30 days).
   snooze(id, milliseconds, rows) {
     return this.serial(async () => {
       if (!this.current() || !validRows(rows).some(row => row.id === id && !row.acknowledged)) throw new Error(t("This to-do changed. Refresh before snoozing it."));
       if (!Number.isSafeInteger(milliseconds) || milliseconds < MINUTE || milliseconds > 30 * DAY) throw new Error(t("Snooze must be between one minute and 30 days."));
-      const now = this.clock();
-      await this.persist({ ...this.state, receipts: { ...this.state.receipts, [id]: receipt("snoozed", now, now + milliseconds) } });
+      const now = this.clock(), until = now + milliseconds;
+      await this.persist({ ...this.state, receipts: { ...this.state.receipts, [id]: receipt("snoozed", now, until) } });
+      return until;
     });
   }
   // Banners that failed are tried again in the next cycle.
@@ -306,5 +344,5 @@ class NotificationDelivery {
   dispose() { this.disposed = true; }
 }
 
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRows, validNotice, noticeId, noticeGroup, plainText, plainTitle, bannerText,
-  KINDS, NOTICES, SUMMARY_CHARS, LIST_MAX, PATH_CHARS, ID_CHARS };
+module.exports = { NotificationDelivery, initialSettings, initialState, validateSettings, settingsFrom, validateState, stateFrom, readData, validRows, validNotice, noticeId,
+  noticeGroup, plainText, plainTitle, bannerText, KINDS, NOTICES, SUMMARY_CHARS, LIST_MAX, PATH_CHARS, ID_CHARS };

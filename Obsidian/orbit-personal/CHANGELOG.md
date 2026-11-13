@@ -24,6 +24,11 @@ Orbit Personal becomes a product for one person in every part: nothing in it nam
 - Notify: the panel has the tabs To-do and Notices. The activity view reads the change log directly and shows the sources Me and Outside without a roster. The saved state holds no account.
 - Split View: no maintainers, access rules or member folders; its review list has Approve and Request changes buttons.
 - Agent requests: `review.get`, `review.approve`, `review.changes`, `scope.get` and `scope.set` are new; `task.link` and `task.unlink` take a task and a document path. Requests about people, decisions, comments and shared settings are gone.
+- A checkbox of a note whose line is longer than 300 characters is renamed only in its note: a rename from Board no longer cuts the end of the line. A rename that leaves the title as it is leaves the line untouched.
+- The scan scope can be set from Board and by agents while a start is stopped by the scan limits or by a scope file that cannot be used; the start then goes on.
+- Task history is kept for 24 months; each device removes its own older files.
+- Notify keeps which banners were sent and the notices from agents in a file of the device (`delivery/<device>.json` in its plugin folder). Its `data.json` holds only settings, so a sync tool that carries it between devices no longer replaces one device's notices with another's.
+- Archiving a to-do archives that to-do only: a task that gets a new due date, or a page that waits again, raises a new one.
 - The scan skips `Orbit/`, hidden folders and the files excluded in Obsidian. Folders named `archive` or `private` and the fixed list of top-level folders are no longer skipped by name.
 - `install.mjs`: `--tasks` is gone (the task list is `Orbit/任务.md`); `--exclude` writes the scan scope; a vault with a folder `Orbit` that Orbit did not create is refused.
 - `build.mjs` refuses an interface text that holds a banned word (team, member, assignee, owner, author, mention, permission, decision, vote, comment and their Chinese forms).
@@ -31,8 +36,11 @@ Orbit Personal becomes a product for one person in every part: nothing in it nam
 ### Coming from 0.0.1
 
 - The installer replaces the plugin folder `orbit-identity` with `orbit-personal` and carries the language, reminder and text width settings and the excluded folders over.
-- At their first start the plugins move the tasks into `Orbit/任务.md` and the quarter pages, without the fields that named a person, and Split View's history into `Orbit/data/explorer/`. `Collaboration/` and the Orbit files of the old task folder go to Obsidian's trash; a file that you added there stays.
-- Read marks and snoozes of 0.0.1 are not carried over.
+- At their first start the plugins move the tasks into `Orbit/任务.md` and the quarter pages, without the fields that named a person, Split View's history into `Orbit/data/explorer/` and exported canvases into `Orbit/画布/`. The old task documents are found by their own properties, also when they were moved or when the old store is damaged.
+- With Obsidian Sync, a device waits up to a minute for Sync before it creates the store or moves old records, and always at its first start, so it receives another device's result instead of repeating the work.
+- A folder of the old version that still holds your own files and lies inside `Orbit/` moves to the top of the vault, where its notes are read again. `Collaboration/` and the Orbit files of the old task folder go to the vault's `.trash` folder, each folder in one piece when it holds only Orbit's files; a file that you added there stays.
+- Read marks and snoozes of 0.0.1 are not carried over. To-dos that are open at the first start count as known, so the update raises no banner.
+- A My activity tab that 0.0.1 left open becomes the new My activity tab.
 
 ### Removed
 

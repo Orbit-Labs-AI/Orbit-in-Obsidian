@@ -149,8 +149,11 @@ class ScopeModal extends BoardModal {
     form.addEventListener("submit", event => {
       event.preventDefault();
       void this.attempt("Save and scan", async () => {
-        const api = await this.plugin.readyProvider(true), folders = lines(watched);
-        await api.workspace.configure({ watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
+        // Through the record service's request, which also works while its start waits for a narrower scope (a vault
+        // with more notes than one scan reads).
+        const api = this.plugin.provider(), folders = lines(watched);
+        if (!this.plugin.active || !api) throw new Error("Enable Orbit Personal first.");
+        await api.request({ operation: "scope.set", watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
         this.close();
       }, save);
     });

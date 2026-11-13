@@ -252,6 +252,8 @@ class WorkspaceService {
     this.started = true;
     await this.loadScope();
     await this.scan();
+    // Once per session: this device's history files of months long past go.
+    void this.historyStore.prune().catch(error => this.plugin.logger?.warn?.("history.prune-failed", { error: error?.message }));
   }
   // A vault create, delete or rename: where a record's documents are may have changed, and a change in the history
   // folder means the reader's listing is out of date.
@@ -316,7 +318,9 @@ class WorkspaceService {
   // Sets the scan scope ({ watchedFolders?, excludedFolders? }: vault-relative folders, "" for the whole vault), writes
   // Orbit/data/scope.json and scans. Resolves with the scope as stored.
   async configure(scope) {
-    this.assertWrite();
+    // Also while the scope file cannot be used (scopeError): writing a valid one is how the person repairs it.
+    if (this.disposed || this.plugin.disposed) throw new Error(t("Orbit Personal is not running. Enable it and try again."));
+    if (!this.started) throw new Error(t("Orbit Personal is starting. Try again in a moment."));
     const next = validateScope({ version: 1, watchedFolders: this.scope.watchedFolders, excludedFolders: this.scope.excludedFolders, ...scope });
     const path = place("scope"), adapter = this.app.vault.adapter, stored = { version: 1, watchedFolders: next.watchedFolders, excludedFolders: next.excludedFolders };
     assertPhysicalPath(adapter.getBasePath?.(), path);
