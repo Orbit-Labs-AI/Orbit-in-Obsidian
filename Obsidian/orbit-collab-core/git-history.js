@@ -5,6 +5,7 @@
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const paths = require("node:path");
+const { StringDecoder } = require("node:string_decoder");
 const { loginFromEmail } = require("./core");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -171,6 +172,56 @@ function movesOf(commits) {
   });
   return moves;
 }
+
+// ---- Statistics reads (0.1.0-dev.7, Notify's statistics) ------------------------------------------------------------
+// Markdown paths of the statistics reads; `--full-history` keeps the commits that history simplification would drop with
+// a side branch, so the day index and the patch log list exactly the same commits.
+const MARKDOWN = ":(glob,icase)**/*.md";
+// patchLog bounds its memory: per file at most PATCH_LINES changed lines are kept (the rest are counted as `dropped`),
+// a line keeps at most PATCH_LINE characters (longer ones are cut and counted as `cut`), and Git's output waits while
+// more than PATCH_QUEUE bytes are not parsed yet. The parser yields to the event loop after about PATCH_SLICE ms of work,
+// so Obsidian's interface thread is never held longer than that.
+const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 30;
+const later = () => new Promise(resolve => setTimeout(resolve, 0));
+// --since/--until for a window in ms (0 leaves that end open). Git compares the committer date; callers widen the window
+// and sort commits into days by author time.
+function windowArgs(since, until) {
+  const args = [];
+  if (Number.isSafeInteger(since) && since > 0) args.push(`--since=${Math.floor(since / 1000)}`);
+  if (Number.isSafeInteger(until) && until > 0) args.push(`--until=${Math.ceil(until / 1000)}`);
+  return args;
+}
+// A name in a patch header, without Git's C-style quotes: escapes (\t, \", \\, octal bytes …) give their bytes, and
+// the bytes are read as UTF-8.
+function unquote(text) {
+  if (!text.startsWith("\"")) return text;
+  const bytes = [], simple = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+  for (let i = 1; i < text.length; i++) {
+    const char = text[i];
+    if (char === "\"") break;
+    if (char !== "\\") { const point = text.codePointAt(i); for (const byte of Buffer.from(String.fromCodePoint(point), "utf8")) bytes.push(byte); if (point > 0xffff) i++; continue; }
+    const next = text[++i];
+    if (/[0-7]/.test(next || "")) { const digits = /^[0-7]{1,3}/.exec(text.slice(i))[0]; bytes.push(parseInt(digits, 8) & 255); i += digits.length - 1; }
+    else if (next !== undefined) bytes.push(Object.hasOwn(simple, next) ? simple[next] : next.charCodeAt(0) & 255);
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+// The path of a `--- a/…` or `+++ b/…` header (null for /dev/null); Git adds a tab after a name that holds a space.
+function headerPath(rest, prefix) {
+  const value = unquote(rest.replace(/\t$/, ""));
+  if (value === "/dev/null") return null;
+  return value.startsWith(prefix) ? value.slice(prefix.length) : value;
+}
+// The path of a `diff --git a/X b/X` line, for a change without ---/+++ lines (a mode change, a binary file): quoted
+// names, or the two equal halves of an unquoted line. "" when the line is ambiguous (a rename names its paths apart).
+function diffGitPath(rest) {
+  if (rest.startsWith("\"")) { const match = /^("(?:[^"\\]|\\.)*")\s+("(?:[^"\\]|\\.)*"|\S.*)$/.exec(rest); return match ? headerPath(match[2], "b/") || "" : ""; }
+  const size = (rest.length - 5) / 2;
+  if (!Number.isInteger(size) || size < 1 || !rest.startsWith("a/")) return "";
+  const first = rest.slice(2, 2 + size), second = rest.slice(5 + size);
+  return rest.slice(2 + size, 5 + size) === " b/" && first === second ? first : "";
+}
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 // The logger of the plugin whose bundle holds this copy of the module (every plugin bundles its own copy).
 let gitLogger = null;
@@ -457,6 +508,204 @@ class GitHistory {
       child.stdin.on("error", () => { /* Reported by close. */ });
       arm(); child.stdin.end(`${list.join("\n")}\n`);
     });
+  }
+  // ---- Statistics reads (0.1.0-dev.7) -------------------------------------------------------------------------------
+  // Every non-merge commit that touches Markdown, committed in the window (ms; 0 leaves an end open), newest first, in
+  // Git's commit-date order: [{ sha, at }] with `at` the author time (ms), by which callers sort commits into days.
+  async dayIndex({ since = 0, until = 0, head = "HEAD" } = {}) {
+    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--no-color", "--no-show-signature", "--format=%H %at", ...windowArgs(since, until), revision(head), "--", MARKDOWN], { maxBuffer: LARGE });
+    const out = [];
+    for (const line of stdout.toString("utf8").split("\n")) {
+      const match = /^([0-9a-f]{40}|[0-9a-f]{64}) (\d+)$/.exec(line.trim());
+      if (match) out.push({ sha: match[1], at: Number(match[2]) * 1000 });
+    }
+    return out;
+  }
+  // The patches of the same commits as dayIndex, read as one stream: `git log -p -U0 -M` of Markdown paths, parsed as it
+  // arrives. `onCommit({ sha, email, login, at, message, files })` is called once per commit, newest first (Git's
+  // commit-date order), and awaited before the stream goes on; a callback that throws stops the read with its error.
+  // `files`: [{ path, oldPath, status: "A"|"M"|"D"|"R", hunks: [{ start, oldStart, removed: [lines], added: [lines] }],
+  // oldBlob?, newBlob?, binary?, dropped?, cut? }]: `path` is the path in that commit (the deleted path for "D"),
+  // `oldPath` the earlier name of a rename (the path itself for "M" and "D", "" for "A"), `start` the hunk's first line
+  // in the new file and `oldStart` in the old one, `oldBlob` and `newBlob` the blob IDs of both versions ("" for none;
+  // absent on a change without content, such as a pure rename). Messages end at NUL bytes, which Git never writes into
+  // a message or a patch line, so no text of a message is ever read as a patch. `commits` (optional, full SHAs, as
+  // dayIndex listed them) reads exactly those commits (`--no-walk --stdin`, by commit date like dayIndex) instead of
+  // walking the window: an old window then costs no walk through the newer history. Resolves with { commits }.
+  patchLog({ since = 0, until = 0, head = "HEAD", commits = null } = {}, onCommit) {
+    return new Promise((resolve, reject) => {
+      let args, child, listed = null;
+      try {
+        this.ready();
+        if (typeof onCommit !== "function") throw new TypeError("patchLog needs a callback.");
+        if (commits !== null) listed = [...new Set(Array.from(commits || [], sha => revision(sha, false)))];
+        const flags = ["-p", "-U0", "-M", `-l${RENAME_LIMIT}`, "--full-index", "--no-merges", "--no-color", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--src-prefix=a/", "--dst-prefix=b/",
+          `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%B%x00`];
+        args = this.argv(listed ? ["log", "--no-walk", "--stdin", ...flags, "--", MARKDOWN] : ["log", ...flags, "--full-history", ...windowArgs(since, until), revision(head), "--", MARKDOWN]);
+      } catch (error) { reject(error); return; }
+      if (listed && !listed.length) { resolve({ commits: 0 }); return; }
+      try { child = this.spawn(this.gitPath, args, { env: gitEnv(), windowsHide: true, stdio: [listed ? "pipe" : "ignore", "pipe", "pipe"] }); }
+      catch (error) { reject(gitFailure("log", error)); return; }
+      this.children.add(child);
+      if (listed) { child.stdin.on("error", () => { /* Reported by close. */ }); child.stdin.end(`${listed.join("\n")}\n`); }
+      const started = Date.now(), decoder = new StringDecoder("utf8"), queue = [], ready = [];
+      let queued = 0, paused = false, working = false, exit = null, settled = false, timer = null, stderr = "", count = 0, slice = Date.now();
+      // Parser state: the line being read (a cut line keeps its head), the header text of a commit until its sixth NUL,
+      // and the commit, file and hunk being filled.
+      let partial = "", cutting = false, header = null, commit = null, file = null, hunk = null;
+      const finish = error => {
+        if (settled) return;
+        settled = true; clearTimeout(timer); this.children.delete(child);
+        if (this.logger) {
+          this.logger.perf?.("git.log-patch", Date.now() - started);
+          if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: "log-patch", code: error.code ?? null });
+        }
+        if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(this.disposed ? disposedError() : error); }
+        else resolve({ commits: count });
+      };
+      // Inactivity timeout while Git owes output; never while the parser holds Git back (paused) or works.
+      const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { killed: true }, stderr)), this.timeout); };
+      const closeFile = () => {
+        if (file && commit) {
+          const { kept: _kept, ...entry } = file;
+          if (!entry.path) entry.path = entry.oldPath || "";
+          if (entry.status === "A") entry.oldPath = "";
+          else if (entry.status !== "R") entry.oldPath = entry.path;
+          if (entry.path) commit.files.push(entry);
+        }
+        file = null; hunk = null;
+      };
+      const closeCommit = () => { closeFile(); if (commit) { ready.push(commit); count++; } commit = null; };
+      const keepLine = (list, text, cut) => {
+        if (cut) file.cut = (file.cut || 0) + 1;
+        if (file.kept >= PATCH_LINES) { file.dropped = (file.dropped || 0) + 1; return; }
+        file.kept++; list.push(text);
+      };
+      const startHeader = fields => {
+        const [, , sha = "", email = "", time = "", message = ""] = fields;
+        if (!SHA.test(sha)) throw unexpected("log");
+        commit = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, message: message.slice(0, 65536), files: [] };
+      };
+      const line = (text, cut) => {
+        if (header !== null) {
+          header += `\n${text}`;
+          if (header.length > PATCH_HEADER) throw unexpected("log");
+          const fields = header.split("\0");
+          if (fields.length >= 7) { header = null; startHeader(fields); }
+          return;
+        }
+        if (text.startsWith(`\0${MARK}\0`)) {
+          closeCommit();
+          const fields = text.split("\0");
+          if (fields.length >= 7) startHeader(fields); else header = text;
+          return;
+        }
+        if (!commit) return;
+        if (hunk && (hunk.removedLeft > 0 || hunk.addedLeft > 0)) {
+          const sign = text[0];
+          if (sign === "-" && hunk.removedLeft > 0) { hunk.removedLeft--; keepLine(hunk.entry.removed, text.slice(1), cut); return; }
+          if (sign === "+" && hunk.addedLeft > 0) { hunk.addedLeft--; keepLine(hunk.entry.added, text.slice(1), cut); return; }
+          if (sign === "\\" || sign === " ") return;
+          // A hunk that ends early (Git's own output never does): what follows is read as headers.
+          hunk = null;
+        }
+        if (text.startsWith("\\")) return;
+        if (text.startsWith("diff --git ")) { closeFile(); file = { path: diffGitPath(text.slice(11)), oldPath: "", status: "M", hunks: [], kept: 0 }; return; }
+        if (!file) return;
+        const match = HUNK.exec(text);
+        if (match) {
+          const entry = { start: Number(match[3]), oldStart: Number(match[1]), removed: [], added: [] };
+          file.hunks.push(entry);
+          hunk = { entry, removedLeft: match[2] === undefined ? 1 : Number(match[2]), addedLeft: match[4] === undefined ? 1 : Number(match[4]) };
+          return;
+        }
+        if (text.startsWith("new file mode")) file.status = "A";
+        else if (text.startsWith("deleted file mode")) file.status = "D";
+        else if (text.startsWith("rename from ")) { file.status = "R"; file.oldPath = unquote(text.slice(12)); }
+        else if (text.startsWith("rename to ")) { file.status = "R"; file.path = unquote(text.slice(10)); }
+        else if (text.startsWith("index ")) { const blobs = /^index ([0-9a-f]{40,64})\.\.([0-9a-f]{40,64})(?: |$)/.exec(text); if (blobs) { file.oldBlob = zero(blobs[1]); file.newBlob = zero(blobs[2]); } }
+        else if (text.startsWith("Binary files ") || text.startsWith("GIT binary patch")) file.binary = true;
+        else if (text.startsWith("--- ")) { const path = headerPath(text.slice(4), "a/"); if (path && file.status !== "R") file.oldPath = path; if (path && !file.path) file.path = path; }
+        else if (text.startsWith("+++ ")) { const path = headerPath(text.slice(4), "b/"); if (path) file.path = path; else if (file.status !== "R") file.status = "D"; }
+      };
+      // Text in, whole lines out. A patch line whose text (after its +/- sign) is longer than PATCH_LINE keeps its head
+      // and drops the rest; header lines (they start with a NUL, or continue a message) are never cut, up to PATCH_HEADER.
+      const feed = text => {
+        let at = 0;
+        while (at < text.length) {
+          const newline = text.indexOf("\n", at), end = newline < 0 ? text.length : newline;
+          if (!cutting) {
+            partial += text.slice(at, end);
+            if (partial.length > PATCH_LINE + 1) {
+              if (header === null && partial.charCodeAt(0) !== 0) { partial = partial.slice(0, PATCH_LINE + 1); cutting = true; }
+              else if (partial.length > PATCH_HEADER) throw unexpected("log");
+            }
+          }
+          if (newline < 0) break;
+          const value = header === null && partial.endsWith("\r") ? partial.slice(0, -1) : partial, wasCut = cutting;
+          partial = ""; cutting = false; at = newline + 1;
+          line(value, wasCut);
+        }
+      };
+      const pace = async () => { if (Date.now() - slice >= PATCH_SLICE) { await later(); slice = Date.now(); } if (!paused && !exit) arm(); };
+      const pump = async () => {
+        if (working || settled) return;
+        working = true;
+        try {
+          while (!settled && (queue.length || ready.length)) {
+            if (ready.length) { clearTimeout(timer); await onCommit(ready.shift()); await pace(); continue; }
+            const chunk = queue.shift(); queued -= chunk.length;
+            feed(decoder.write(chunk));
+            await pace();
+            if (paused && queued < PATCH_QUEUE / 4 && !settled) { paused = false; child.stdout.resume(); arm(); }
+          }
+          if (!settled && exit) {
+            if (this.disposed) { finish(disposedError()); return; }
+            if (exit.code !== 0) { finish(gitFailure("log", { code: exit.code, signal: exit.signal, killed: Boolean(exit.signal) }, stderr)); return; }
+            feed(decoder.end());
+            if (header !== null) throw unexpected("log");
+            if (partial) { const value = partial; partial = ""; line(value, cutting); }
+            closeCommit();
+            while (!settled && ready.length) { clearTimeout(timer); await onCommit(ready.shift()); await pace(); }
+            finish(null);
+          }
+        } catch (error) { finish(error); } finally { working = false; }
+        if (!settled && (queue.length || ready.length || exit)) void pump();
+      };
+      child.stdout.on("data", chunk => {
+        if (settled) return;
+        queue.push(chunk); queued += chunk.length;
+        if (queued > PATCH_QUEUE && !paused) { paused = true; child.stdout.pause(); clearTimeout(timer); } else arm();
+        void pump();
+      });
+      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", error => finish(gitFailure("log", error, stderr)));
+      child.on("close", (code, signal) => { exit = { code: Number.isInteger(code) ? code : signal ? null : 0, signal: signal || null }; clearTimeout(timer); void pump(); });
+      arm();
+    });
+  }
+  // Non-Markdown files added by non-merge commits committed in the window, newest first: [{ sha, email, login, at,
+  // paths }], commits without such files left out. A file that arrived by a rename is not added. `exclude` names
+  // folders (repository paths, any letter case) whose files are no one's attachments, such as the store, so Git leaves
+  // them out of its answer.
+  async addedFiles({ since = 0, until = 0, head = "HEAD", exclude = [] } = {}) {
+    const skip = [...new Set(Array.from(exclude || [], repoPath))].map(path => `:(exclude,literal,icase)${path}`);
+    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--diff-filter=A", "-M", `-l${RENAME_LIMIT}`, "--name-only", "-z", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00`, ...windowArgs(since, until), revision(head), "--", ":(exclude,glob,icase)**/*.md", ...skip], { maxBuffer: 4 * LARGE });
+    const tokens = stdout.toString("utf8").split("\0"), out = [];
+    let current = null;
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i].replace(/^\n+/, "");
+      if (!token) continue;
+      if (token === MARK) {
+        const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+        if (!SHA.test(sha || "")) throw unexpected("log");
+        current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] };
+        out.push(current); continue;
+      }
+      if (current && !/\.md$/i.test(token)) current.paths.push(token);
+    }
+    return out.filter(commit => commit.paths.length);
   }
   async blame(rev, path, lines) {
     const target = revision(rev), file = repoPath(path);

@@ -24,6 +24,7 @@ const { Lists } = require("./todos");
 const { Navigation } = require("./navigate");
 const { Releases } = require("./releases");
 const { BulletinView, Bulletin, BULLETIN, bulletinState } = require("./bulletin");
+const { Stats } = require("./stats-data");
 // A reminder snapshot serves its epoch for at most this long (release records and plugin versions fire no event).
 const SNAPSHOT_MS = 30000;
 // A start (0.1.0-dev.6): until the first background cycle succeeds, and for at most START_QUIET_MS after the layout is
@@ -999,6 +1000,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     if (input.operation === "notify.review") return this.reviewRequest(input);
     if (input.operation === "notify.list") return this.listRequest();
+    // The statistics dashboard's data (stats-data.js, 0.1.0-dev.7).
+    if (input.operation === "notify.stats") return this.statsRequest(input);
     if (input.operation === "notify.resend") {
       const unknown = Object.keys(input).filter(key => !["operation", "path"].includes(key));
       if (unknown.length) throw new Error(`Unknown notify.resend fields: ${unknown.join(", ")}.`);
@@ -1111,7 +1114,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   unload() { this.unloading = true; return super.unload(); }
   onunload() {
     void this.logger?.dispose().catch(() => {});
-    this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); clearTimeout(this.startTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null; this.dropReader(); this.announce?.cancel();
+    this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); clearTimeout(this.startTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null; this.dropStats(); this.dropReader(); this.announce?.cancel();
     // Pending account marks are written before the plugin goes.
     void this.account?.store?.dispose?.(); this.account = null;
     // The inbox's leaves stay where they are: Obsidian opens them again when the plugin loads again (an update through
@@ -1120,9 +1123,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.app.workspace.trigger("orbit-notify:changed");
   }
 };
-// The plugin's parts (0.1.0): the lists (todos.js), navigation (navigate.js), release records (releases.js) and the team's
-// activity board (bulletin.js) are
+// The plugin's parts (0.1.0): the lists (todos.js), navigation (navigate.js), release records (releases.js), the team's
+// activity board (bulletin.js) and, from 0.1.0-dev.7, the statistics' data (stats-data.js) are
 // methods of the plugin, defined in their own files.
-for (const part of [Lists, Navigation, Releases, Bulletin]) {
+for (const part of [Lists, Navigation, Releases, Bulletin, Stats]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(module.exports.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }
