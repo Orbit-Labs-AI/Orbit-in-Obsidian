@@ -290,9 +290,9 @@ async function moveStore(app, { actor, at = new Date().toISOString(), progress =
     done++;
     try {
       const place = places.get(path), page = isPage(placeOf(path));
-      // The root README that the store wrote links layout 1 folders, and layout 2 writes its own page; one that someone
-      // wrote moves like the other pages.
-      if (path === storePath(1, "readme") && written(path, place.target, await readText(adapter, path))) { await removeFile(app, path); result.removed++; continue; }
+      // The root README that the store wrote links layout 1 folders, and layout 2 writes its own page; untouched legacy
+      // tasks.base (retired in 0.1.0-dev.8) is also removed; one that someone wrote moves like the other pages.
+      if ((path === storePath(1, "readme") || place.key === "tasksBase") && written(path, place.target, await readText(adapter, path))) { await removeFile(app, path); result.removed++; continue; }
       if (await adapter.exists(place.target)) {
         const outcome = await same(adapter, path, place.target) ? "remove" : page ? await pageClash(adapter, path, place.target, place.key) : "keep";
         if (outcome === "remove") { await removeFile(app, path); result.removed++; continue; }

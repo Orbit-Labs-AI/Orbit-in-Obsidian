@@ -2,7 +2,7 @@
 
 const { validLogin } = require("../runtime/login");
 const {
-  VERSION, MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_BYTES, SETTLE_DAYS, HIDDEN_DAYS, DAY, INVALID_PACK, UUID,
+  VERSION, MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_BYTES, DAY, INVALID_PACK, UUID,
   FIELDS, isUuid, safePath, validId, has, plain, ensure, iso, stable, envelope, keyOf,
 } = require("./core-constants");
 
@@ -94,7 +94,7 @@ function touchKeys(kind, id, values = {}) {
 }
 
 function settleTimes(active, limit) {
-  const [topics, hidden] = active >= limit * 0.8 ? [14, 7] : active >= limit * 0.6 ? [60, 14] : [SETTLE_DAYS, HIDDEN_DAYS];
+  const [topics, hidden] = active >= limit * 0.6 ? [7, 3] : [14, 7];
   return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
 }
 

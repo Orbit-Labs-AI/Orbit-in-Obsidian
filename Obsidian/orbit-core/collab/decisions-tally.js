@@ -91,10 +91,36 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
   if (result.kind === "single" && !result.empty && !result.belowQuorum) {
     const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
     const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
-    if (format >= DECISION_FORMAT && leaders.includes("other")) result.other = true;
-    else if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
+    if (format >= DECISION_FORMAT && leaders.length === 1 && leaders[0] === "other") {
+      const answers = new Set(tally.ballots.filter((ballot) => ballot.choices.includes("other")).map((ballot) => ballot.otherText.trim().replace(/\s+/g, " ")));
+      if (answers.size === 1) {
+        result.winner = "other";
+        result.otherText = [...answers][0];
+      } else {
+        result.other = true;
+      }
+    } else if (leaders.length === 1) result.winner = leaders[0];
+    else result.tied = leaders;
   }
   return tally;
+}
+
+function extensionSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, TALLY_FIELDS);
+  return opened > changed ? opened : changed;
+}
+
+function extensionOf(record, flags = []) {
+  if (!record || record.kind !== "decision" || !record.values?.closesAt) return null;
+  const since = extensionSince(record);
+  let best = null;
+  for (const flag of flags) {
+    if (flag.flag !== "extension" || (flag.since || "") !== since) continue;
+    if (!best || flag.extensions > best.extensions || (flag.extensions === best.extensions && flag.at < best.at)) {
+      best = { extensions: flag.extensions, deadline: flag.deadline, reason: flag.reason, since, at: flag.at, actor: flag.actor, flag: flag.id };
+    }
+  }
+  return best;
 }
 
 function voteDeadline(record, ballots, format, now) {
@@ -102,7 +128,20 @@ function voteDeadline(record, ballots, format, now) {
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
   const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
-  let at = Date.parse(closesAt), extensions = 0, unanswered = "", counted = 0;
+  const startAt = Date.parse(closesAt);
+  let at = startAt, extensions = 0, unanswered = "", counted = 0;
+  const persisted = record.extension && record.extension.since === extensionSince(record) ? record.extension : null;
+  if (persisted && persisted.extensions > 0 && Number.isFinite(Date.parse(persisted.deadline)) && startAt + VOTE_GRACE_MS <= now) {
+    const capped = Math.min(persisted.extensions, MAX_EXTENSIONS);
+    const floorAt = Math.max(startAt + capped * length, Date.parse(persisted.deadline));
+    if (floorAt > at) {
+      at = floorAt;
+      extensions = capped;
+      const priorWindowEnd = startAt + (extensions - 1) * length;
+      while (counted < times.length && times[counted] <= priorWindowEnd) counted++;
+      unanswered = persisted.reason || (counted ? "quorum" : "empty");
+    }
+  }
   while (at + VOTE_GRACE_MS <= now) {
     while (counted < times.length && times[counted] <= at) counted++;
     if (counted > 0 && counted >= values.quorum) break;
@@ -209,6 +248,8 @@ module.exports = {
   voidReason,
   tallyDecision,
   voteDeadline,
+  extensionSince,
+  extensionOf,
   latestWith,
   decisionState,
   tiedAt,
