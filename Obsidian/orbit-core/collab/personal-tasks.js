@@ -19,6 +19,32 @@ const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑
 const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
 const hash = text => createHash("sha256").update(text).digest("hex");
 const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
+const commentHash = text => hash(String(text || "").replace(/\r\n?/g, "\n"));
+function maskCodeFences(raw) {
+  let out = "", fence = null, pos = 0;
+  while (pos <= raw.length) {
+    const nl = raw.indexOf("\n", pos);
+    const lineEnd = nl === -1 ? raw.length : nl;
+    const hasCr = lineEnd > pos && raw[lineEnd - 1] === "\r";
+    const bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
+    const line = raw.slice(pos, bodyEnd);
+    const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
+    let masked = false;
+    if (fence) {
+      masked = true;
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+      masked = true;
+      fence = marker[1];
+    }
+    out += masked ? " ".repeat(line.length) : line;
+    if (hasCr) out += "\r";
+    if (nl === -1) break;
+    out += "\n";
+    pos = nl + 1;
+  }
+  return out;
+}
 const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
 function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
@@ -58,7 +84,7 @@ function parentContext(parsed, data, context = {}) {
 function metaEdit(block, task, meta, eol) {
   const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
   const to = region ? from + region.index : task.closeStart - task.start;
-  const hits = [...block.slice(from, to).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
+  const hits = [...maskCodeFences(block.slice(from, to)).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
   if (hits.length > 1) return null;
   if (hits.length) {
     const start = from + hits[0].index; let end = start + hits[0][0].length; if (block[end] === "\n") end++;
@@ -121,63 +147,63 @@ function validateMetadata(data) {
   for (const field of ["createdAt", "updatedAt"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 40 || !Number.isFinite(Date.parse(data[field])))) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["createdBy", "updatedBy"]) if (data[field] !== undefined && !LOGIN.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
 }
-function uniqueLine(raw, text, required = true) {
-  let fence = null;
-  const hits = [...raw.matchAll(/^.*$/gm)].filter(match => {
-    const line = match[0].replace(/\r$/, ""), marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; return false; }
-    if (marker) { fence = marker[1]; return false; }
-    return line === text;
-  });
+function uniqueLine(raw, text, required = true, masked = null) {
+  const source = masked ?? maskCodeFences(raw);
+  const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
   if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
   if (!hits[0]) return null;
   const end = hits[0].index + hits[0][0].length;
   return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
 }
-function contentRange(block) {
-  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false), end = uniqueLine(block, "<!-- orbit-content:end -->", false);
+function contentRange(block, masked = null) {
+  const source = masked ?? maskCodeFences(block);
+  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false, source), end = uniqueLine(block, "<!-- orbit-content:end -->", false, source);
   if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
   return begin ? { start: begin.end, end: end.start } : null;
 }
-function commentRange(block, id) {
-  const openings = [...block.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
-  const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false);
+function commentRange(block, id, masked = null) {
+  const source = masked ?? maskCodeFences(block);
+  const openings = [...source.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
+  const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false, source);
   if (!openings.length && !end) return null;
   if (openings.length !== 1 || openings[0][1] !== id || !end) throw new Error("Invalid projected comment delimiters.");
   const match = openings[0], start = match.index, from = start + match[0].length + (block[start + match[0].length] === "\n" ? 1 : 0);
-  if (from > end.start || hash(block.slice(from, end.start)) !== match[2]) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
+  const slice = block.slice(from, end.start);
+  if (from > end.start || (commentHash(slice) !== match[2] && hash(slice) !== match[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
   return { start, end: end.end, from, to: end.start };
 }
 function parsePersonalTasks(raw) {
-  const begin = uniqueLine(raw, BEGIN, false), end = uniqueLine(raw, END, false);
+  const masked = maskCodeFences(raw);
+  const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
   if (!begin && !end) return null;
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
-  const headings = [...raw.slice(begin.end, end.start).matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
+  const regionMasked = masked.slice(begin.end, end.start);
+  const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
   if (headings.length !== STATUSES.length || headings.some((heading, index) => heading.status !== STATUSES[index])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
   const tasks = [], ids = new Set();
-  const markers = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
-  if ([...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
+  if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
   for (const match of markers) {
     const data = JSON.parse(match[1]); validateMetadata(data);
     if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
     const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`);
+    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
     if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
     const section = headings.findLast(heading => heading.start < start);
     if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
-    const block = raw.slice(start, close.end), inner = raw.slice(metadataEnd, close.start);
-    const anchors = [...inner.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
+    const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
+    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
     if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
     const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
     if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(inner, anchors[0][0].split(/\r?\n/)[0]); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block), primaryOffset = metadataEnd + anchors[0].index - start;
+    uniqueLine(raw.slice(metadataEnd, close.start), anchors[0][0].split(/\r?\n/)[0], true, innerMasked); // A code example cannot substitute for the primary checkbox.
+    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
     if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
     tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
       primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
       checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
   }
-  const endings = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
+  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
   return { begin, end, headings, tasks };
 }
@@ -186,7 +212,7 @@ function emptyRegion(eol = "\n") {
 }
 function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
 function taskBlock(data, content = "", eol = "\n", context = {}) {
-  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(content)) throw new Error("Task content contains reserved managed delimiters.");
+  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(maskCodeFences(content))) throw new Error("Task content contains reserved managed delimiters.");
   const meta = metaLine(data, context);
   return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
 }
@@ -215,7 +241,7 @@ function updatePersonalTask(raw, id, patch, context = {}) {
   if (patch.assignee !== undefined && patch.assignees === undefined) data.assignees = patch.assignee ? [patch.assignee] : [];
   let block = task.text; const edits = [];
   if (patch.description !== undefined) {
-    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(patch.description)) throw new Error("Task content contains reserved managed delimiters.");
+    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(maskCodeFences(patch.description))) throw new Error("Task content contains reserved managed delimiters.");
     const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
     edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
   }
@@ -319,7 +345,7 @@ function syncComments(raw, id, comments) {
   const eol = eolOf(raw), projected = projectComments(comments, id, eol), range = commentRange(task.text, id), content = contentRange(task.text);
   if (range && content && range.start < content.end && range.end > content.start) throw new Error("Projected comments overlap user-editable content; nothing was overwritten.");
   if (range && task.primaryStart - task.start >= range.start && task.primaryStart - task.start < range.end) throw new Error("Projected comments overlap the primary checkbox.");
-  const next = `<!-- orbit-comments:begin ${id} ${hash(projected)} -->${eol}${projected}<!-- orbit-comments:end ${id} -->${eol}`;
+  const next = `<!-- orbit-comments:begin ${id} ${commentHash(projected)} -->${eol}${projected}<!-- orbit-comments:end ${id} -->${eol}`;
   if (range && task.text.slice(range.start, range.end) === next) return raw;
   if (!range && !projected) return raw;
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);

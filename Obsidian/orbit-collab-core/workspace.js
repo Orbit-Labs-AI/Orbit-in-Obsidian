@@ -3,7 +3,7 @@ const { parseYaml, stringifyYaml, TFile } = require("obsidian");
 const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("./core");
 const { place, storeRoot, currentLayout, recordAt, inStore } = require("./store-layout");
 const { agentFolderOf } = require("./vault-paths");
-const { storeReadme, packsReadme, tasksBase, readmeFolders } = require("./store-pages");
+const { storeReadme, packsReadme, readmeFolders } = require("./store-pages");
 const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = require("./markdown");
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { assertCanEdit, canEdit } = require("./permissions");
@@ -20,6 +20,8 @@ const { refusal, REASONS } = require("./task-graph");
 // A key's place in the canonical property order (properties.js); keys it does not list come after the listed ones.
 const propertyRank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
 const clone = value => JSON.parse(JSON.stringify(value));
+// Batched scan concurrency and baseline write debounce.
+const SCAN_BATCH = 24, BASELINE_DELAY_MS = 1000;
 // History flushes run 60 s after the latest scan that changed what is pending, at most 10 minutes after the first such
 // scan; packing runs once per session, a few minutes after start.
 const FLUSH_DELAY_MS = 60000, FLUSH_MAX_MS = 600000, PACK_DELAY_MS = 180000;
@@ -34,9 +36,12 @@ const BOARD_FILE_BYTES = 4194304, BOARD_EVENT_MS = 300;
 const DAY_MS = 86400000, ROLL_EVERY_MS = DAY_MS, ROLL_BYTES = 262144, ROLL_STALE_MS = 90 * DAY_MS, ROLL_AGE_MS = 30 * DAY_MS, ROLL_PAUSE_MS = 120000, ROLL_RETRY_MS = 600000;
 const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const primaryText = record => record.source.text.split("\n")[(record.source.primaryLine ?? record.source.line) - record.source.line] || "";
+const stripCommentProjection = text => String(text || "").replace(/\r\n/g, "\n").replace(/\n*<!-- orbit-comments:begin [^\n]+\n[\s\S]*?<!-- orbit-comments:end [^\n]+(?:\n|$)/g, "\n").trimEnd();
+function personalTaskHead(fm, blockText) {
+  const header = { orbit_owner: fm?.orbit_owner ?? null, orbit_permission: fm?.orbit_permission || "team", orbit_editors: loginList(fm?.orbit_editors), orbit_kind: fm?.orbit_kind || "" };
+  return digest(`${stable(header)}\0${stripCommentProjection(blockText)}`);
+}
 const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors", related: "orbit_related" };
-// The task Bases file; its filter names the active layout's task folder (store-pages.js has the store's own pages).
-const BASE = () => tasksBase(currentLayout());
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 // Fields a conversion (promote) may set; source tracking and the stable task ID stay with the workspace.
 const PROMOTE_FIELDS = ["title", "description", "assignees", "priority", "due", "labels", "project", "cycle", "status"];
@@ -178,6 +183,7 @@ class WorkspaceService {
     // History: the reader and packer, the pending flush, and tasks whose explicit action explains their next change.
     this.historyStore = new HistoryStore(this.app.vault.adapter, { cache: this.localFile("history-entries.json"), logger: plugin.logger });
     this.flushPlan = null; this.flushing = null; this.flushes = 0; this.explained = new Map();
+    this.baselineTimer = null; this.pendingBaseline = null; this.baselineFlush = null;
     // What views read. `revision` rises only when the records, the documents, the quarantined notes or the diagnostics
     // really changed, and `orbit-workspace:changed` fires only then (publish). stateKey is the signature of the sources
     // behind the records; `settled` says that the last scan's index reached the baseline or a pending flush.
@@ -300,12 +306,40 @@ class WorkspaceService {
     this.projections.set(record, found);
     return found;
   }
-  // The stored paths of one task's data (member task JSON or index values) that moved: { links?, note? }, or null.
-  // `hints` are the meta line's documents (metaHints).
-  staleRelations(data, hints = []) {
+  // Task IDs preserved from the local baseline for files currently quarantined (covers cold-start quarantine).
+  quarantinedPersistedIds() {
+    const ids = new Set();
+    if (!this.quarantine.size || !Array.isArray(this.persisted?.items)) return ids;
+    for (const item of this.persisted.items) if (typeof item?.id === "string" && item?.source?.path && this.quarantine.has(item.source.path)) ids.add(item.id);
+    return ids;
+  }
+  hasQuarantinedTaskSource() {
+    for (const path of this.quarantine.keys()) if (isPersonalTaskPath(path) || within(path, place("tasks"))) return true;
+    return false;
+  }
+  // Whether `refId` in `values.related` is known deleted, archived, or missing in a complete task index.
+  isStaleRelated(refId, ownerId = "", preserved = null) {
+    if (typeof refId !== "string" || !refId || refId === ownerId) return true;
+    if (this.deletedIds.has(refId) || this.archivedIds.has(refId)) return true;
+    const target = this.records.get(refId);
+    if (target?.values?.archived) return true;
+    if (target || preserved?.has(refId) || this.plugin.journal.get("task", refId) || this.plugin.journal.isCold?.("task", refId)) return false;
+    return Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource();
+  }
+  // The stored paths of one task's data (member task JSON or index values) that moved, plus dead/archived related IDs:
+  // { links?, note?, related? }, or null. `hints` are the meta line's documents (metaHints).
+  staleRelations(data, hints = [], preserved = null) {
     const patch = {};
     if (Array.isArray(data?.links) && data.links.length) { const links = this.followLinks(data.links, hints); if (stable(links) !== stable(data.links)) patch.links = links; }
     if (typeof data?.note === "string" && data.note) { const note = this.follow(data.note); if (note !== data.note && safePath(note)) patch.note = note; }
+    if (Array.isArray(data?.related) && data.related.length) {
+      const seen = new Set(), kept = [];
+      for (const refId of data.related) {
+        if (seen.has(refId) || this.isStaleRelated(refId, data.id || "", preserved)) continue;
+        seen.add(refId); kept.push(refId);
+      }
+      if (stable(kept) !== stable(data.related)) patch.related = kept;
+    }
     return Object.keys(patch).length ? patch : null;
   }
   // includeArchived only reveals records flagged orbit_archived; sources under Archive are never scanned or returned.
@@ -390,6 +424,9 @@ class WorkspaceService {
     for (const path of paths) { this.files.delete(path); this.documents.delete(path); }
     for (const path of [...this.quarantine.keys()]) if (gone(path)) this.quarantine.delete(path);
     linkChildren([...this.records.values()]);
+    for (const record of this.records.values()) if (Array.isArray(record.relatedIds) && record.relatedIds.length) {
+      record.relatedIds = record.relatedIds.filter(refId => !this.archivedIds.has(refId) && !this.deletedIds.has(refId) && !this.records.get(refId)?.values?.archived);
+    }
     // The sources' signature no longer describes the records, so the next scan builds and publishes them again.
     this.stateKey = ""; this.itemsKey = ""; if (ids.length) this.recordsRevision++;
     this.publish(true);
@@ -480,8 +517,6 @@ class WorkspaceService {
         await this.app.vault.create(path, `${serialize({ added: localDate(), updated: localDate(), workspace: "agent" })}\n${storeReadme(layout, root, folder)}`);
       }
     }
-    const base = place("tasksBase");
-    if (!await this.app.vault.adapter.exists(base)) await this.app.vault.create(base, BASE());
   }
   async mirrorLegacy() {
     // Copy validated immutable events byte-for-byte. Never delete or rewrite the old journal.
@@ -556,6 +591,10 @@ class WorkspaceService {
     await this.syncRoster(); checkScope();
     const sourceFiles = this.app.vault.getMarkdownFiles().filter(file => this.allowedSource(file.path));
     if (sourceFiles.length > this.scope.maxFiles) throw new Error("Watched scope exceeds 5000 notes. Narrow the folders before scanning.");
+    // Deterministic file order: live personal task files before ordinary notes before rolled period files, so an ID in
+    // an archive file can never quarantine the live task file.
+    const fileRank = path => isLiveTaskPath(path) ? 0 : isRolledTaskPath(path) ? 2 : 1;
+    sourceFiles.sort((a, b) => fileRank(a.path) - fileRank(b.path) || a.path.localeCompare(b.path));
     // Incremental: a note whose size and times in Obsidian's index are unchanged since its last clean parse, for the same
     // members and store layout, reuses that parse without being read again, and the index reuses the parse's records
     // as they are: a scan copies nothing. A note that failed is read and parsed again on every scan, so its message
@@ -565,11 +604,11 @@ class WorkspaceService {
     for (const path of [...parsed.keys()]) if (!listedPaths.has(path)) parsed.delete(path);
     // One note that cannot be indexed never stops the scan: it is quarantined (`failed`: path → { stage, message }), its
     // last good records stay, and only writes to it are refused (assertSourceEditor).
-    const entries = [], failed = new Map();
-    for (const file of sourceFiles) {
+    const results = new Array(sourceFiles.length), failed = new Map(), misses = [];
+    for (let index = 0; index < sourceFiles.length; index++) {
       if (this.disposed) return;
       checkScope();
-      const listed = file.path;
+      const file = sourceFiles[index], listed = file.path;
       try {
         if (file.stat.size > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
         const path = file.path;
@@ -577,28 +616,57 @@ class WorkspaceService {
         // Without a modification time (synthetic adapters) nothing is reused.
         const stampOf = () => Number.isFinite(file.stat?.mtime) && file.stat.mtime > 0 ? `${file.stat.size}:${file.stat.mtime}:${file.stat.ctime}\0${context}` : null;
         const stamp = stampOf(), earlier = stamp ? parsed.get(path) : null;
-        let parse = earlier?.stamp === stamp ? earlier : null;
+        const parse = earlier?.stamp === stamp ? earlier : null;
         if (!parse) {
           parsed.delete(path);
-          const raw = await this.app.vault.read(file); checkScope();
-          if (file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file || !this.allowedSource(path)) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
-          if (Buffer.byteLength(raw, "utf8") > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
-          const records = scanMarkdown(path, raw, parseYaml, members);
-          const properties = splitFrontmatter(raw, parseYaml).properties;
-          const documentKey = properties.orbit_document_id || "";
-          if (documentKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(documentKey)) throw new Error("Invalid orbit_document_id; review the source identity.");
-          parse = { stamp, records, document: { ...this.documentSnapshot(path, raw), documentKey, file }, signature: digest(raw) };
-          // A note read while its stamp changed is parsed again next time.
-          if (stamp && stampOf() === stamp) parsed.set(path, parse);
-        } else if (this.app.vault.getAbstractFileByPath(path) !== file) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
-        if (parse.document.file !== file) parse.document = { ...parse.document, file };
-        if (isPersonalTaskPath(path)) this.personalPaths.add(path); // Period pages too: Orbit's data, never attributed.
-        entries.push({ path, parse });
+          misses.push({ index, file, path, listed, stamp, stampOf });
+        } else {
+          if (this.app.vault.getAbstractFileByPath(path) !== file) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
+          if (parse.document.file !== file) parse.document = { ...parse.document, file };
+          if (isPersonalTaskPath(path)) this.personalPaths.add(path);
+          results[index] = { path, parse };
+        }
       } catch (e) {
-        if (scopeChanged()) throw e; // The scope's problem, not this note's.
+        if (scopeChanged()) throw e;
         parsed.delete(listed); if (!left(listed)) failed.set(listed, { stage: "parse", message: e.message });
       }
     }
+    for (let at = 0; at < misses.length; at += SCAN_BATCH) {
+      if (this.disposed) return;
+      checkScope();
+      let scopeError = null;
+      await Promise.all(misses.slice(at, at + SCAN_BATCH).map(async ({ index, file, path, listed, stamp, stampOf }) => {
+        try {
+          const raw = await this.app.vault.read(file); checkScope();
+          if (file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file || !this.allowedSource(path)) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
+          if (Buffer.byteLength(raw, "utf8") > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
+          const rawHash = digest(raw);
+          const lfHash = raw.includes("\r\n") || raw.charCodeAt(0) === 0xFEFF ? digest(raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "")) : rawHash;
+          let cachedYaml, yamlParsed = false;
+          const onceParseYaml = text => (yamlParsed ? cachedYaml : (yamlParsed = true, cachedYaml = parseYaml(text)));
+          const fm = splitFrontmatter(raw, onceParseYaml).properties;
+          const documentKey = fm.orbit_document_id || "";
+          if (documentKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(documentKey)) throw new Error("Invalid orbit_document_id; review the source identity.");
+          const records = scanMarkdown(path, raw, onceParseYaml, members);
+          for (const record of records) if (record.source?.personal) {
+            const blockHead = personalTaskHead(fm, record.source.text);
+            record.heads = [blockHead];
+            record.source.blockHead = blockHead;
+          }
+          const parse = { stamp, records, document: { ...this.documentSnapshot(path, raw, { fm, documentHash: rawHash, editorHash: lfHash }), documentKey, file }, signature: rawHash };
+          // A note read while its stamp changed is parsed again next time.
+          if (stamp && stampOf() === stamp) parsed.set(path, parse);
+          if (isPersonalTaskPath(path)) this.personalPaths.add(path); // Period pages too: Orbit's data, never attributed.
+          results[index] = { path, parse };
+        } catch (e) {
+          if (scopeChanged()) scopeError = scopeError || e; // The scope's problem, not this note's.
+          else { parsed.delete(listed); if (!left(listed)) failed.set(listed, { stage: "parse", message: e.message }); }
+        }
+      }));
+      if (scopeError) throw scopeError;
+      checkScope();
+    }
+    const entries = results.filter(Boolean);
     // The signature of everything the records come from: the context, each indexed note's content in scan order, and
     // each quarantined note with its message and the content its last good records came from.
     // `itemsOnly` leaves out the notes that hold no item: the signature of the records alone (recordsRevision).
@@ -681,16 +749,36 @@ class WorkspaceService {
       // From here to the swap nothing waits, so no reader sees half of a scan.
       for (const [record, depth] of depths) if (next.get(record.id) === record) { record.depth = depth; record.parentId = record.values.parentId || ""; }
       linkChildren([...next.values()]); // childIds and progress span files: member subtasks and nested inline todos.
+      const hasQuarantinedTask = [...failed.keys()].some(p => isPersonalTaskPath(p) || within(p, place("tasks")));
+      const preservedIds = !failed.size || !Array.isArray(this.persisted?.items) ? null
+        : new Set(this.persisted.items.filter(item => typeof item?.id === "string" && item?.source?.path && failed.has(item.source.path)).map(item => item.id));
+      for (const record of next.values()) if (Array.isArray(record.relatedIds) && record.relatedIds.length) {
+        record.relatedIds = record.relatedIds.filter(refId => !this.archivedIds.has(refId) && !this.deletedIds.has(refId) && !next.get(refId)?.values?.archived
+          && (next.has(refId) || hasQuarantinedTask || preservedIds?.has(refId) || Boolean(this.plugin.journal.get("task", refId)) || Boolean(this.plugin.journal.isCold?.("task", refId))));
+      }
       for (const [path, problem] of failed) if (!this.quarantine.has(path)) this.plugin.logger?.warn?.("workspace.quarantined", { path, stage: problem.stage });
       this.records = next; this.files = signatures; this.documents = documents; this.stateKey = key; this.journalSeen = journalRevision;
       if (itemsKey !== this.itemsKey) { this.itemsKey = itemsKey; this.recordsRevision++; }
-      this.quarantine = new Map([...failed].map(([path, problem]) => [path, { message: problem.message, since: this.quarantine.get(path)?.since || since }]));
+      this.quarantine = new Map([...failed].map(([path, problem]) => [path, { stage: problem.stage, message: problem.message, since: this.quarantine.get(path)?.since || since }]));
       // A source that is indexed again is no longer archived or deleted.
       for (const id of [...this.archivedIds]) if (next.has(id)) { this.archivedIds.delete(id); this.deletedIds.delete(id); this.recorded.archived.delete(id); this.recorded.deleted.delete(id); }
       this.relationKey = this.relationSignature();
-      // The first scan, and any scan that sees a parent task's title change (here or synced), repairs this member's file.
+      // Repair after a parent task's title changed (since the prior scan), or on first scan when stale links, duplicate
+      // rolled-file IDs, or rollover-eligible closed tasks actually exist.
       const titles = stable([...new Set([...next.values()].filter(record => record.source.personal && record.values.parentId).map(record => record.values.parentId))].sort().map(id => [id, next.get(id)?.values.title ?? null]));
-      if (titles !== this.parentTitles && validLogin(this.actor)) this.scheduleRepair();
+      const ownLive = validLogin(this.actor) ? [...documents.keys()].find(p => isLiveTaskPath(p) && documents.get(p)?.values.owner === this.actor && !failed.has(p)) : "";
+      const preserved = this.quarantinedPersistedIds();
+      const needsOwnRepair = validLogin(this.actor) && [...next.values()].some(record => record.source.personal && documents.get(record.source.path)?.values.owner === this.actor
+        && canEdit(record, this.actor, { admin: false }) && this.needsRepair(record.values, record.source.text, record.source.path, next.get(record.values.parentId)?.values.title, preserved));
+      const needsStartupRepair = this.parentTitles === null && validLogin(this.actor) && (
+        needsOwnRepair
+        || [...failed.entries()].some(([p, prob]) => prob.stage === "duplicate-id" && isRolledTaskPath(p))
+        || Boolean(ownLive && ((documents.get(ownLive)?.file?.stat?.size || 0) > ROLL_BYTES || [...next.values()].some(r => r.source.path === ownLive && ["done", "canceled"].includes(r.values.status))))
+      );
+      if ((this.parentTitles !== null && titles !== this.parentTitles && validLogin(this.actor)) || needsStartupRepair || (needsOwnRepair && this.repairScheduledFor !== key)) {
+        this.repairScheduledFor = key;
+        this.scheduleRepair();
+      }
       this.parentTitles = titles;
       // A task reopened in one of this member's period pages returns to the live file in the repair slot.
       if (validLogin(this.actor) && [...next.values()].some(record => record.source.personal && isRolledTaskPath(record.source.path) && !["done", "canceled"].includes(record.values.status)
@@ -744,13 +832,40 @@ class WorkspaceService {
     if (record.source?.stable !== undefined && item.source) item.source.stable = record.source.stable;
     return item;
   }
-  // Writes `records` (a Map of index records) as this device's baseline.
-  async writeBaseline(actor, records) {
-    const adapter = this.app.vault.adapter, path = this.localIndexPath(actor), folder = path.slice(0, path.lastIndexOf("/"));
-    const text = JSON.stringify({ schema: 1, observer: actor, observedAt: new Date().toISOString(), items: [...records.values()].map(record => this.baselineItem(record)) });
+  buildBaseline(actor, records) {
+    const prevMs = this.persisted?.observer === actor ? Date.parse(this.persisted.observedAt || "") : NaN;
+    const nowMs = Number.isFinite(prevMs) ? Math.max(Date.now(), prevMs + 1) : Date.now();
+    return { schema: 1, observer: actor, observedAt: new Date(nowMs).toISOString(), items: [...records.values()].map(record => this.baselineItem(record)) };
+  }
+  async writeBaselineDisk(snapshot) {
+    const adapter = this.app.vault.adapter, path = this.localIndexPath(snapshot.observer), folder = path.slice(0, path.lastIndexOf("/"));
+    const text = `${JSON.stringify(snapshot)}\n`;
     if (typeof adapter.mkdir === "function" && !await adapter.exists(folder)) await adapter.mkdir(folder);
-    await adapter.write(path, `${text}\n`);
-    this.persisted = JSON.parse(text); // Its own objects: the index's records change with the next scan.
+    await adapter.write(path, text);
+  }
+  // Updates this device's in-memory baseline immediately and debounces disk writes, flushing immediately on first write
+  // or when explicitly requested (`immediate: true`, or via flushBaseline / unload).
+  async writeBaseline(actor, records, { immediate = false } = {}) {
+    const snapshot = this.buildBaseline(actor, records);
+    this.persisted = JSON.parse(JSON.stringify(snapshot)); // Its own objects: the index's records change with the next scan.
+    const adapter = this.app.vault.adapter, path = this.localIndexPath(actor);
+    if (immediate || this.disposed || !await adapter.exists(path)) {
+      clearTimeout(this.baselineTimer); this.baselineTimer = null; this.pendingBaseline = null;
+      return this.writeBaselineDisk(snapshot);
+    }
+    this.pendingBaseline = snapshot;
+    clearTimeout(this.baselineTimer);
+    this.baselineTimer = setTimeout(() => { this.baselineTimer = null; void this.flushBaseline().catch(() => {}); }, BASELINE_DELAY_MS);
+    this.baselineTimer?.unref?.();
+  }
+  async flushBaseline() {
+    clearTimeout(this.baselineTimer); this.baselineTimer = null;
+    const snapshot = this.pendingBaseline;
+    if (!snapshot) return this.baselineFlush || null;
+    this.pendingBaseline = null;
+    const run = (this.baselineFlush || Promise.resolve()).then(() => this.writeBaselineDisk(snapshot));
+    this.baselineFlush = run.catch(() => {}).finally(() => { if (this.baselineFlush === run) this.baselineFlush = null; });
+    return run;
   }
   // Baseline against the index records by their projections: meaningful changes, and removed records whose source
   // moved into an archive or was deleted (one compact observation of their IDs, never full snapshots). Both sides
@@ -789,7 +904,7 @@ class WorkspaceService {
     const baseline = !memory || (stored && String(stored.observedAt) > String(memory.observedAt)) ? stored : memory;
     // One view of the index for the whole write: a scan may replace the records while a record is being written.
     const records = new Map(this.records);
-    if (!baseline) { await this.writeBaseline(actor, records); return; }
+    if (!baseline) { await this.writeBaseline(actor, records, { immediate: true }); return; }
     const plan = this.observation(baseline, records);
     if (!plan.changed.length && !plan.archived.length && !plan.deleted.length) { this.persisted = baseline; return; }
     if (!unloading()) { await this.ensureStore(); check(); }
@@ -823,7 +938,7 @@ class WorkspaceService {
     for (const record of writes) { check(); await this.appendHistory(actor, record, check); }
     for (const id of archived) this.recorded.archived.add(id);
     for (const id of deleted) this.recorded.deleted.add(id);
-    check(); await this.writeBaseline(actor, records);
+    check(); await this.writeBaseline(actor, records, { immediate: unloading() });
     // An explanation is spent on the flush that sees its task change, or dropped after one more flush.
     const changed = new Set(plan.changed);
     for (const [id, flush] of this.explained) if (changed.has(id) || flush < this.flushes) this.explained.delete(id);
@@ -1050,10 +1165,12 @@ class WorkspaceService {
     await this.app.vault.create(path, `${this.personalDocument(member)}\n${emptyRegion()}`);
     return path;
   }
-  documentSnapshot(path, raw) {
-    const fm = splitFrontmatter(raw, parseYaml).properties;
+  documentSnapshot(path, raw, pre = null) {
+    const fm = pre?.fm ?? splitFrontmatter(raw, parseYaml).properties;
+    const documentHash = pre?.documentHash ?? digest(raw);
+    const editorHash = pre?.editorHash ?? (raw.includes("\r\n") || raw.charCodeAt(0) === 0xFEFF ? digest(raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "")) : documentHash);
     return { values: { owner: documentOwner(fm), authors: documentAuthors(fm), permission: fm.orbit_permission || "team", editors: loginList(fm.orbit_editors) },
-      assignees: loginList(fm.orbit_assignees), source: { path, documentHash: digest(raw), editorHash: digest(raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "")) } };
+      assignees: loginList(fm.orbit_assignees), source: { path, documentHash, editorHash } };
   }
   async verifyCandidate(record, actor) {
     const file = this.app.vault.getAbstractFileByPath(record.source.path);
@@ -1133,7 +1250,9 @@ class WorkspaceService {
         await this.app.vault.create(path, prepare(this.personalDocument(member)));
       }
       await this.audit({ action: source ? "accept-candidate-completed" : "create-task-completed", actor, taskId: id, intent, path });
-      await this.scan(); return this.get(id);
+      await this.scan();
+      if (Array.isArray(data.related) && data.related.length) await this.syncSymmetricRelated(id, actor, data.related, []);
+      return this.get(id);
     });
   }
   // What the canonical property writer needs to know about a note: its path, Split Explorer's section and the section
@@ -1144,6 +1263,15 @@ class WorkspaceService {
     return { path, section, location };
   }
   assertActor(actor) { this.assertWrite(); if (this.actor !== actor) throw new Error("Identity changed before the workspace write."); }
+  assertEditorClean(path, expectedHash) {
+    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
+      const view = leaf.view;
+      if (view.file?.path === path && view.editor?.getValue) {
+        const text = view.editor.getValue().replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+        if (digest(text) !== expectedHash) throw new Error("The source editor has unsaved or newer text. Save it and refresh before a board/API edit.");
+      }
+    }
+  }
   assertSourceEditor(record, file = this.app.vault.getAbstractFileByPath(record.source.path), actor = this.actor) {
     this.assertActor(actor);
     if (!(file instanceof TFile) || file.path !== record.source.path || this.app.vault.getAbstractFileByPath(record.source.path) !== file || !this.allowedSource(file.path)) throw new Error("Source moved, was replaced, or left the watched scope. Refresh before writing.");
@@ -1151,13 +1279,7 @@ class WorkspaceService {
     // A quarantined note shows its last good records, so nothing is written into it until it indexes again.
     const quarantined = this.quarantine.get(file.path);
     if (quarantined) throw new Error(t("Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}", { path: file.path, error: quarantined.message }));
-    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
-      const view = leaf.view;
-      if (view.file?.path === record.source.path && view.editor?.getValue) {
-        const text = view.editor.getValue().replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
-        if (digest(text) !== (record.source.editorHash || record.source.documentHash)) throw new Error("The source editor has unsaved or newer text. Save it and refresh before a board/API edit.");
-      }
-    }
+    this.assertEditorClean(record.source.path, record.source.editorHash || record.source.documentHash);
   }
   async writeManaged(record, patch, action = "task-update", actor = this.actor, beforeWrite = () => {}) {
     this.assertWrite(); validateTaskPatch(patch); patch = clone(patch); this.assertSourceEditor(record);
@@ -1199,115 +1321,184 @@ class WorkspaceService {
     });
     await this.audit({ action: `${action}-completed`, actor, taskId: record.id, intent, path: file.path });
   }
-  async updateTask(id, patch, options = {}) {
+  async syncSymmetricRelated(id, actor, added = [], removed = []) {
+    for (const otherId of removed) {
+      if (!otherId || otherId === id) continue;
+      const other = this.get(otherId);
+      const list = Array.isArray(other?.values?.related) ? other.values.related : [];
+      if (!(other?.source?.managed || other?.source?.documentTask) || !list.includes(id) || this.quarantine.has(other.source.path)) continue;
+      const nextList = list.filter(item => item !== id);
+      try {
+        if (!canEdit(other, actor, { related: nextList })) continue;
+        this.assertSourceEditor(other);
+        await this._updateTask(otherId, { related: nextList }, { expectedHeads: other.heads, skipSymmetricRelated: true });
+      } catch { /* Do not block healthy local cleanup on read-only, quarantined, or unsaved peers. */ }
+    }
+    for (const otherId of added) {
+      if (!otherId || otherId === id) continue;
+      const other = this.get(otherId);
+      const list = Array.isArray(other?.values?.related) ? other.values.related : [];
+      if (!(other?.source?.managed || other?.source?.documentTask) || list.includes(id) || this.quarantine.has(other.source.path)) continue;
+      const nextList = [...list, id];
+      try {
+        if (!canEdit(other, actor, { related: nextList })) continue;
+        this.assertSourceEditor(other);
+        await this._updateTask(otherId, { related: nextList }, { expectedHeads: other.heads, skipSymmetricRelated: true });
+      } catch { /* Uneditable or quarantined peer keeps one-sided relation safely. */ }
+    }
+  }
+  updateTask(id, patch, options = {}) { return this.enqueue(() => this._updateTask(id, patch, options)); }
+  async _updateTask(id, patch, options = {}) {
     this.assertWrite(); validateTaskPatch(patch); patch = clone(patch); const actor = this.actor;
     options.beforeWrite?.();
-    const record = this.get(id); if (!record) throw new Error("Native task not found; refresh the watched folders.");
+    let record = this.get(id); if (!record) throw new Error("Native task not found; refresh the watched folders.");
+    // For personal task files, pick up non-conflicting sibling block or comment-projection writes since the last scan
+    // so only edits to this task block (or file header permissions) trigger head conflicts.
+    if (record.source?.personal) {
+      const file = this.app.vault.getAbstractFileByPath(record.source.path);
+      if (file instanceof TFile && this.allowedSource(file.path) && digest(await this.app.vault.read(file)) !== record.source.documentHash) {
+        await this.scan();
+        record = this.get(id);
+        if (!record) throw new Error("Native task not found; refresh the watched folders.");
+      }
+    }
     if (patch.links !== undefined && !record.source.personal) throw new Error("Only tasks in member task notes can link several documents.");
     if (patch.mentions !== undefined && !record.source.personal) throw new Error("Only tasks in member task notes can link mentions.");
     if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before source edits.");
     this.assertSourceEditor(record); assertCanEdit(record, actor, patch);
     if (options.expectedHeads && JSON.stringify(options.expectedHeads) !== JSON.stringify(record.heads)) throw new Error("Task changed after display; review before saving.");
     this.validateRelations(id, { ...record.values, ...patch }, record.values);
-    if (record.source.documentTask) {
-      if (patch.note !== undefined && patch.note !== record.source.path) throw new Error("Document task source paths cannot be changed by a task patch.");
-      const properties = { ...patch }; delete properties.note;
-      await this.updateDocument(record.source.path, properties, record.source.documentHash, options);
-    } else if (record.source.managed) await this.writeManaged(record, patch, "task-update", actor, options.beforeWrite);
-    else {
-      if (!options.nativeToggle && patch.status && (patch.status === "done") !== (record.values.status === "done")) {
-        if (!["todo", "done"].includes(patch.status)) throw new Error("Reopen this inline task with its checkbox before selecting another workflow status.");
+    const prevStored = Array.isArray(record.values.related) ? record.values.related : [];
+    const prevUnion = Array.isArray(record.relatedIds) ? record.relatedIds : [];
+    const hasRelated = Object.prototype.hasOwnProperty.call(patch, "related");
+    const nextRelated = hasRelated && Array.isArray(patch.related) ? patch.related : [];
+    const relatedOnlyNoop = hasRelated && !options.beforeWrite && Object.keys(patch).length === 1 && stable(prevStored) === stable(nextRelated);
+    if (!relatedOnlyNoop) {
+      if (record.source.documentTask) {
+        if (patch.note !== undefined && patch.note !== record.source.path) throw new Error("Document task source paths cannot be changed by a task patch.");
+        const properties = { ...patch }; delete properties.note;
+        await this.updateDocument(record.source.path, properties, record.source.documentHash, options);
+      } else if (record.source.managed) await this.writeManaged(record, patch, "task-update", actor, options.beforeWrite);
+      else {
+        if (!options.nativeToggle && patch.status && (patch.status === "done") !== (record.values.status === "done")) {
+          if (!["todo", "done"].includes(patch.status)) throw new Error("Reopen this inline task with its checkbox before selecting another workflow status.");
+          const changed = Object.keys(patch).filter(key => JSON.stringify(patch[key]) !== JSON.stringify(record.values[key]));
+          if (changed.length > 1) throw new Error("Save the other edits first, then complete this inline task separately so Tasks recurrence stays intact.");
+          return this._toggleTask(id, options.expectedHeads || record.heads, options);
+        }
+        if (patch.note !== undefined && patch.note !== record.source.path) throw new Error("Inline task source paths cannot be changed by a task patch.");
         const changed = Object.keys(patch).filter(key => JSON.stringify(patch[key]) !== JSON.stringify(record.values[key]));
-        if (changed.length > 1) throw new Error("Save the other edits first, then complete this inline task separately so Tasks recurrence stays intact.");
-        return this.toggleTask(id, options.expectedHeads || record.heads, options);
+        if (changed.some(key => !["title", "status", "assignee", "assignees", "note"].includes(key))) throw new Error("Inline tasks support title, status and people. Use a task note for advanced properties.");
+        const file = this.app.vault.getAbstractFileByPath(record.source.path);
+        if (!(file instanceof TFile) || !this.allowedSource(file.path)) throw new Error("Source is outside the watched scope or missing.");
+        const intent = await this.audit({ action: "source-edit-intent", actor, taskId: id, patch, path: file.path });
+        await this.app.vault.process(file, raw => {
+          this.assertSourceEditor(record, file, actor); options.beforeWrite?.();
+          if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before editing.");
+          const live = scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === id);
+          assertCanEdit(live, actor, patch); this.validateRelations(id, { ...live.values, ...patch }, live.values);
+          return patchBlock(raw, record, patch, false, this.members());
+        });
+        await this.audit({ action: "source-edit-completed", actor, taskId: id, intent, path: file.path });
       }
-      if (patch.note !== undefined && patch.note !== record.source.path) throw new Error("Inline task source paths cannot be changed by a task patch.");
-      const changed = Object.keys(patch).filter(key => JSON.stringify(patch[key]) !== JSON.stringify(record.values[key]));
-      if (changed.some(key => !["title", "status", "assignee", "assignees", "note"].includes(key))) throw new Error("Inline tasks support title, status and people. Use a task note for advanced properties.");
-      const file = this.app.vault.getAbstractFileByPath(record.source.path);
-      if (!(file instanceof TFile) || !this.allowedSource(file.path)) throw new Error("Source is outside the watched scope or missing.");
-      const intent = await this.audit({ action: "source-edit-intent", actor, taskId: id, patch, path: file.path });
-      await this.app.vault.process(file, raw => {
-        this.assertSourceEditor(record, file, actor); options.beforeWrite?.();
-        if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before editing.");
-        const live = scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === id);
-        assertCanEdit(live, actor, patch); this.validateRelations(id, { ...live.values, ...patch }, live.values);
-        return patchBlock(raw, record, patch, false, this.members());
-      });
-      await this.audit({ action: "source-edit-completed", actor, taskId: id, intent, path: file.path });
+      await this.scan();
     }
-    await this.scan(); return this.get(id);
+    if (hasRelated && !options.skipSymmetricRelated) {
+      const added = nextRelated.filter(otherId => !prevStored.includes(otherId));
+      const removed = [...new Set([...prevStored, ...prevUnion])].filter(otherId => !nextRelated.includes(otherId));
+      await this.syncSymmetricRelated(id, actor, added, removed);
+    }
+    return this.get(id);
   }
-  async toggleTask(id, expectedHeads, options = {}) {
+  computeTasksApiToggle(record, raw, tasks, status) {
+    const members = this.members();
+    const lines = raw.split(/\r?\n/), actual = lines.slice(record.source.line, record.source.endLine + 1).join("\n");
+    if (digest(raw) !== record.source.documentHash || actual !== record.source.text) throw new Error("Source changed before Tasks API toggle.");
+    assertCanEdit(scanMarkdown(record.source.path, raw, parseYaml, members).find(item => item.id === record.id), this.actor, { status });
+    const stableText = patchBlock(raw, record, {}, false, members), stableLines = stableText.split(/\r?\n/);
+    const targetLine = stableLines[record.source.line] || "";
+    const quotePrefix = /^((?:[ \t]*>[ \t]?)+)/.exec(targetLine)?.[1] || "";
+    const plainLine = targetLine.slice(quotePrefix.length);
+    const result = tasks.executeToggleTaskDoneCommand(plainLine, record.source.path);
+    if (typeof result !== "string" || !result.trim()) throw new Error("Tasks returned no editable Markdown.");
+    if (result.trimEnd() === plainLine.trimEnd()) throw new Error("Tasks could not toggle this task.");
+    const stripQuote = line => quotePrefix && line.startsWith(quotePrefix) ? line.slice(quotePrefix.length) : line.replace(/^(?:[ \t]*>[ \t]?)+/, "");
+    const output = result.split(/\r?\n/).map(line => quotePrefix ? stripQuote(line) : line);
+    const rows = output.map((line, index) => /^\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]/.test(line) ? index : -1).filter(index => index >= 0);
+    const completed = rows.filter(index => /^\s*(?:[-*+]|\d+[.)])\s+\[[xX]\]/.test(output[index]));
+    const original = rows.length === 1 ? rows[0] : status === "done" && completed.length === 1 ? completed[0] : -1;
+    if (original < 0) throw new Error("Tasks returned ambiguous recurring identities; review the task in its source.");
+    if (rows.length > 1 && record.source.endLine !== record.source.line) throw new Error("Complete recurring tasks with continuation text in Tasks directly; Orbit will not guess which occurrence owns those lines.");
+    const anchorOf = line => /\s+\^([\w-]+)\s*$/.exec(line)?.[1];
+    const originalAnchor = anchorOf(plainLine);
+    for (const index of rows) {
+      const nextId = index === original ? record.id : newId();
+      const returnedAnchor = anchorOf(output[index]);
+      const anchor = index === original ? originalAnchor || returnedAnchor
+        : returnedAnchor && returnedAnchor !== originalAnchor ? returnedAnchor : `orbit-${nextId}`;
+      const text = output[index].replace(/\s*<!--\s*orbit-(?:id:[0-9a-f-]{36}|status:[a-z-]+)\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "").trimEnd();
+      output[index] = `${text}${anchor === `orbit-${nextId}` ? "" : ` <!-- orbit-id:${nextId} -->`}${anchor ? ` ^${anchor}` : ""}`;
+    }
+    const prefixed = quotePrefix ? output.map(line => line ? `${quotePrefix}${line}` : quotePrefix.trimEnd()) : output;
+    stableLines.splice(record.source.line, 1, ...prefixed);
+    return stableLines.join(raw.includes("\r\n") ? "\r\n" : "\n");
+  }
+  toggleTask(id, expectedHeads, options = {}) { return this.enqueue(() => this._toggleTask(id, expectedHeads, options)); }
+  async _toggleTask(id, expectedHeads, options = {}) {
     const actor = this.actor; options.beforeWrite?.();
     const record = this.get(id); if (!record) throw new Error("Refresh the source task first.");
     if (!Array.isArray(expectedHeads) || JSON.stringify(record.heads) !== JSON.stringify(expectedHeads)) throw new Error("Query the task, then provide current expectedHeads before toggling.");
     if (record.source.checkbox === null && !record.source.documentTask) throw new Error("Accept this candidate as a task first.");
     const status = record.values.status === "done" ? "todo" : "done";
-    if (record.source.managed || record.source.documentTask) return this.updateTask(id, { status }, { ...options, expectedHeads });
+    if (record.source.managed || record.source.documentTask) return this._updateTask(id, { status }, { ...options, expectedHeads });
     this.assertWrite(); this.assertSourceEditor(record); assertCanEdit(record, actor, { status });
     if (this.diagnostics.length || JSON.stringify(record.heads) !== JSON.stringify(expectedHeads)) throw new Error("Source changed or has diagnostics; refresh before toggling.");
     const tasks = this.app.plugins?.plugins?.["obsidian-tasks-plugin"]?.apiV1;
     if (typeof tasks?.executeToggleTaskDoneCommand !== "function") {
       if (primaryText(record).includes("🔁")) throw new Error("Enable Tasks 7.2+ or toggle this recurring task in its source; Orbit will not approximate recurrence.");
-      return this.updateTask(id, { status }, { ...options, expectedHeads, nativeToggle: true });
+      return this._updateTask(id, { status }, { ...options, expectedHeads, nativeToggle: true });
     }
     const file = this.app.vault.getAbstractFileByPath(record.source.path);
     if (!(file instanceof TFile) || !this.allowedSource(file.path)) throw new Error("Source left the watched scope.");
+    // Run and validate Tasks API output before writing the intent record so failed/ambiguous toggles leave no intent.
+    const initialRaw = await this.app.vault.read(file);
+    this.assertSourceEditor(record, file, actor);
+    const prepared = this.computeTasksApiToggle(record, initialRaw, tasks, status);
     const intent = await this.audit({ action: "tasks-api-toggle-intent", actor, taskId: id, patch: { status }, path: file.path });
     await this.app.vault.process(file, raw => {
       this.assertSourceEditor(record, file, actor); options.beforeWrite?.();
       if (this.app.plugins?.plugins?.["obsidian-tasks-plugin"]?.apiV1 !== tasks) throw new Error("Tasks provider changed; retry after refreshing.");
-      const lines = raw.split(/\r?\n/); const actual = lines.slice(record.source.line, record.source.endLine + 1).join("\n");
-      if (digest(raw) !== record.source.documentHash || actual !== record.source.text) throw new Error("Source changed before Tasks API toggle.");
-      assertCanEdit(scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === id), actor, { status });
-      const stable = patchBlock(raw, record, {}, false, this.members()); const stableLines = stable.split(/\r?\n/);
-      let result = tasks.executeToggleTaskDoneCommand(stableLines[record.source.line], file.path);
-      if (typeof result !== "string" || !result.trim()) throw new Error("Tasks returned no editable Markdown.");
-      const output = result.split(/\r?\n/);
-      const rows = output.map((line, index) => /^\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]/.test(line) ? index : -1).filter(index => index >= 0);
-      const completed = rows.filter(index => /^\s*(?:[-*+]|\d+[.)])\s+\[[xX]\]/.test(output[index]));
-      const original = rows.length === 1 ? rows[0] : status === "done" && completed.length === 1 ? completed[0] : -1;
-      if (original < 0) throw new Error("Tasks returned ambiguous recurring identities; review the task in its source.");
-      if (rows.length > 1 && record.source.endLine !== record.source.line) throw new Error("Complete recurring tasks with continuation text in Tasks directly; Orbit will not guess which occurrence owns those lines.");
-      const anchorOf = line => /\s+\^([\w-]+)\s*$/.exec(line)?.[1];
-      const originalAnchor = anchorOf(stableLines[record.source.line]);
-      for (const index of rows) {
-        const id = index === original ? record.id : newId();
-        const returnedAnchor = anchorOf(output[index]);
-        const anchor = index === original ? originalAnchor || returnedAnchor
-          : returnedAnchor && returnedAnchor !== originalAnchor ? returnedAnchor : `orbit-${id}`;
-        const text = output[index].replace(/\s*<!--\s*orbit-(?:id:[0-9a-f-]{36}|status:[a-z-]+)\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "").trimEnd();
-        output[index] = `${text}${anchor === `orbit-${id}` ? "" : ` <!-- orbit-id:${id} -->`}${anchor ? ` ^${anchor}` : ""}`;
-      }
-      stableLines.splice(record.source.line, 1, ...output);
-      return stableLines.join(raw.includes("\r\n") ? "\r\n" : "\n");
+      if (digest(raw) !== record.source.documentHash) throw new Error("Source changed before Tasks API toggle.");
+      return prepared;
     });
     await this.audit({ action: "tasks-api-toggle-completed", actor, taskId: id, intent, path: file.path });
     await this.scan(); return this.get(id);
   }
-  async pinTask(id, { expectedHeads } = {}) {
-    const actor = this.actor; this.assertWrite(); if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before linking source tasks.");
-    const record = this.get(id); if (!record) throw new Error("Task is no longer indexed.");
-    if (expectedHeads && JSON.stringify(record.heads) !== JSON.stringify(expectedHeads)) throw new Error("Source changed before pinning. Review the current revision.");
-    if (record.source.stable) return record;
-    this.assertWrite(); this.assertSourceEditor(record); assertCanEdit(record, actor);
-    const file = this.app.vault.getAbstractFileByPath(record.source.path);
-    if (!(file instanceof TFile) || !this.allowedSource(file.path) || this.diagnostics.length) throw new Error("Source cannot be pinned safely.");
-    const intent = await this.audit({ action: "pin-source-intent", actor, taskId: id, path: file.path });
-    let pinnedHash;
-    await this.app.vault.process(file, raw => {
-      this.assertSourceEditor(record, file, actor);
-      if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before linking.");
-      assertCanEdit(scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === id), actor);
-      const next = record.source.structure === "document" ? patchProperties(raw, { orbit_document_id: record.id }, this.propertyOptions(file.path)) : patchBlock(raw, record, {}, false, this.members());
-      pinnedHash = digest(next); return next;
+  pinTask(id, options = {}) {
+    return this.enqueue(async () => {
+      const { expectedHeads } = options;
+      const actor = this.actor; this.assertWrite(); if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before linking source tasks.");
+      const record = this.get(id); if (!record) throw new Error("Task is no longer indexed.");
+      if (expectedHeads && JSON.stringify(record.heads) !== JSON.stringify(expectedHeads)) throw new Error("Source changed before pinning. Review the current revision.");
+      if (record.source.stable) return record;
+      this.assertWrite(); this.assertSourceEditor(record); assertCanEdit(record, actor);
+      const file = this.app.vault.getAbstractFileByPath(record.source.path);
+      if (!(file instanceof TFile) || !this.allowedSource(file.path) || this.diagnostics.length) throw new Error("Source cannot be pinned safely.");
+      const intent = await this.audit({ action: "pin-source-intent", actor, taskId: id, path: file.path });
+      let pinnedHash;
+      await this.app.vault.process(file, raw => {
+        this.assertSourceEditor(record, file, actor);
+        if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before linking.");
+        assertCanEdit(scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === id), actor);
+        const next = record.source.structure === "document" ? patchProperties(raw, { orbit_document_id: record.id }, this.propertyOptions(file.path)) : patchBlock(raw, record, {}, false, this.members());
+        pinnedHash = digest(next); return next;
+      });
+      await this.audit({ action: "pin-source-completed", actor, taskId: id, intent, path: file.path });
+      await this.scan();
+      const pinned = this.get(id);
+      if (!pinned || pinned.source.documentHash !== pinnedHash) throw new Error("Source changed after pinning. Review it before linking.");
+      return pinned;
     });
-    await this.audit({ action: "pin-source-completed", actor, taskId: id, intent, path: file.path });
-    await this.scan();
-    const pinned = this.get(id);
-    if (!pinned || pinned.source.documentHash !== pinnedHash) throw new Error("Source changed after pinning. Review it before linking.");
-    return pinned;
   }
   // Links a mention or request to an existing member task instead of converting it (task.link), or unlinks it
   // (task.unlink; also when the mention itself is gone). The task keeps the candidate IDs in `mentions`, in order;
@@ -1362,15 +1553,15 @@ class WorkspaceService {
         if (!byTask.has(record.values.taskId)) byTask.set(record.values.taskId, []);
         byTask.get(record.values.taskId).push([record.id, record.heads]);
       }
-      const notes = [...this.records.values()].filter(record => record.source?.personal).map(record => [record.id, record.source.documentHash]);
+      const notes = [...this.records.values()].filter(record => record.source?.personal).map(record => [record.id, digest(record.source.text)]);
       const signature = JSON.stringify([actor, [...byTask], notes]);
       if (signature === this.discussionSignature) return;
       this.projectedComments ||= new Map(); let complete = true;
       for (const [id, heads] of byTask) {
         const task = this.records.get(id);
         if (!task?.source.personal || !canEdit(task, actor, { admin: false })) continue;
-        if (this.projectedComments.get(id) === JSON.stringify([actor, heads, task.source.documentHash])) continue;
-        try { const after = await this.syncTaskComments(id); this.projectedComments.set(id, JSON.stringify([actor, heads, after?.source?.documentHash || ""])); }
+        if (this.projectedComments.get(id) === JSON.stringify([actor, heads, digest(task.source.text)])) continue;
+        try { const after = await this.syncTaskComments(id); this.projectedComments.set(id, JSON.stringify([actor, heads, after?.source?.text ? digest(after.source.text) : ""])); }
         catch { complete = false; }
       }
       if (complete) this.discussionSignature = signature;
@@ -1417,8 +1608,8 @@ class WorkspaceService {
     this.repairTimer = setTimeout(() => { this.repairTimer = null; void this.repairRelations().catch(() => {}); }, REPAIR_DELAY_MS);
     this.repairTimer?.unref?.();
   }
-  // Whether one task of a member file needs the repair: its stored paths moved, or its parent was renamed.
-  needsRepair(data, text, path, title) { return Boolean(this.staleRelations(data, this.metaHints(text, path))) || staleParentLabel(text, title); }
+  // Whether one task of a member file needs the repair: its stored paths moved, its related IDs went stale, or its parent was renamed.
+  needsRepair(data, text, path, title, preserved = null) { return Boolean(this.staleRelations(data, this.metaHints(text, path), preserved)) || staleParentLabel(text, title); }
   async repairRelations() {
     const actor = this.actor;
     if (this.disposed || !validLogin(actor)) return;
@@ -1426,10 +1617,10 @@ class WorkspaceService {
     return this.enqueue(async () => {
       try { this.assertActor(actor); } catch { return; }
       if (this.diagnostics.length) return;
-      const files = new Map(), title = id => this.records.get(id)?.values.title;
+      const files = new Map(), title = id => this.records.get(id)?.values.title, preserved = this.quarantinedPersistedIds();
       for (const record of this.records.values()) {
         if (!record.source?.personal || this.documents.get(record.source.path)?.values.owner !== actor || !canEdit(record, actor, { admin: false })) continue;
-        if (!this.needsRepair(record.values, record.source.text, record.source.path, title(record.values.parentId))) continue;
+        if (!this.needsRepair(record.values, record.source.text, record.source.path, title(record.values.parentId), preserved)) continue;
         if (!files.has(record.source.path)) files.set(record.source.path, []);
         files.get(record.source.path).push(record.id);
       }
@@ -1446,8 +1637,8 @@ class WorkspaceService {
             let next = raw;
             for (const id of ids) {
               const task = parsePersonalTasks(next)?.tasks.find(item => item.data.id === id);
-              if (!task || !this.needsRepair(task.data, task.text, path, title(task.data.parentId))) continue;
-              const patch = this.staleRelations(task.data, this.metaHints(task.text, path)) || {};
+              if (!task || !this.needsRepair(task.data, task.text, path, title(task.data.parentId), preserved)) continue;
+              const patch = this.staleRelations(task.data, this.metaHints(task.text, path), preserved) || {};
               next = updatePersonalTask(next, id, patch, this.taskContext(path, { ...task.data, ...patch }));
             }
             if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB.");
@@ -1460,23 +1651,53 @@ class WorkspaceService {
       if (wrote) await this.scan();
     }).then(() => this.tidyTaskFiles());
   }
-  // ---- Member task files roll over (0.1.0-dev.5) ----
-  // A member's 任务与待办.md only grows, and at 1 MiB it could no longer be indexed. The owner's own device therefore
-  // moves closed work into period pages beside it ("已完成任务 <YYYY> Q<n>.md", personal-tasks.js): whole member task
-  // documents, so every build indexes the moved tasks with the same IDs, and a task that is reopened comes back.
-  //
-  // What moves (rollPlan): whole subtrees of the live file that are done or canceled and whose newest change is older
-  // than ROLL_AGE_MS, that no task outside them names as parent or blocker, and that no other note links by block ID.
-  // A subtree goes to the page of the quarter of its newest change. It runs in the relation-repair slot, at most once
-  // per ROLL_EVERY_MS, and only when the live file is larger than ROLL_BYTES or holds closed tasks older than
-  // ROLL_STALE_MS. Open tasks found in the member's period pages (reopened there, by any build) return in every slot.
-  //
-  // Both files of a move must reach the other devices as one commit, and two devices of one member must never move
-  // the same task: the move runs only right after an Orbit Sync cycle that left nothing to pull, with the sync paused
-  // for at most ROLL_PAUSE_MS; the destination's task IDs are read just before the append; the source is written with
-  // a digest check, and a failure there takes the append back. A device that Orbit Sync does not sync writes the two
-  // files one after the other. One `tasks-rolled` (or `tasks-returned`) record names the task IDs; observations leave
-  // such a move out (movedBetweenTaskFiles).
+  quarantinedDuplicatePages(actor, live) {
+    const folder = live.slice(0, live.lastIndexOf("/") + 1);
+    return [...this.quarantine.entries()]
+      .filter(([p, q]) => q.stage === "duplicate-id" && isRolledTaskPath(p) && p.startsWith(folder) && !p.slice(folder.length).includes("/"))
+      .map(([p]) => p);
+  }
+  async healRolledDuplicates(actor, live) {
+    const pages = this.quarantinedDuplicatePages(actor, live);
+    if (!pages.length) return 0;
+    const vault = this.app.vault, liveFile = vault.getAbstractFileByPath(live);
+    if (!(liveFile instanceof TFile) || !this.allowedSource(live)) return 0;
+    const liveRec = [...this.records.values()].find(r => r.source.path === live);
+    if (liveRec) this.assertSourceEditor(liveRec, liveFile, actor);
+    const rawLive = await vault.read(liveFile), liveParsed = parsePersonalTasks(rawLive);
+    if (!liveParsed || this.documentSnapshot(live, rawLive).values.owner !== actor) return 0;
+    const liveData = new Map(liveParsed.tasks.map(task => [task.data.id, task.data]));
+    let healed = 0;
+    for (const page of pages) {
+      const pageFile = vault.getAbstractFileByPath(page);
+      if (!(pageFile instanceof TFile) || !this.allowedSource(page)) continue;
+      try {
+        this.assertActor(actor);
+        if (pageFile.path !== page || vault.getAbstractFileByPath(page) !== pageFile || !this.allowedSource(page)) continue;
+        this.plugin.validateNotePath(page);
+        const rawPage = await vault.read(pageFile), snap = this.documentSnapshot(page, rawPage);
+        if (snap.values.owner !== actor) continue;
+        assertCanEdit(snap, actor);
+        this.assertEditorClean(page, snap.source.editorHash || snap.source.documentHash);
+        const parsed = parsePersonalTasks(rawPage);
+        if (!parsed) continue;
+        const dupIds = parsed.tasks.filter(t => liveData.has(t.data.id) && stable(liveData.get(t.data.id)) === stable(t.data)).map(t => t.data.id);
+        if (!dupIds.length) continue;
+        const nextPage = removeBlocks(rawPage, dupIds).raw;
+        if (Buffer.byteLength(nextPage, "utf8") > this.scope.maxFileBytes) continue;
+        scanMarkdown(page, nextPage, parseYaml, this.members());
+        await vault.process(pageFile, current => {
+          this.assertActor(actor);
+          if (digest(current) !== digest(rawPage)) throw new Error("Rolled task note changed during duplicate cleanup.");
+          return nextPage;
+        });
+        await this.audit({ action: "tasks-deduplicated", actor, ids: dupIds, path: page, live });
+        healed += dupIds.length;
+        await this.scan();
+      } catch { /* Divergent or busy file stays quarantined for review. */ }
+    }
+    return healed;
+  }
   async tidyTaskFiles({ now = Date.now() } = {}) {
     if (this.tidying) return this.tidying;
     this.tidying = (async () => {
@@ -1485,14 +1706,16 @@ class WorkspaceService {
       if (this.disposed || !validLogin(actor) || this.diagnostics.length || Date.now() < (this.tidyAfter || 0)) return null;
       const span = this.plugin.logger?.span?.("tasks.rollover");
       const result = { returned: 0, rolled: 0, pages: [], failed: 0, skipped: "" };
+      let deduplicated = 0;
       try {
         const live = this.ownTaskFile(actor);
         if (!live) { result.skipped = "no-task-file"; return result; }
         const back = this.returnPlan(actor, live);
+        const dupPages = this.quarantinedDuplicatePages(actor, live);
         const due = !back.size ? await this.rollDue(actor, live, now) : false;
-        if (!back.size && !due) { result.skipped = "nothing-due"; return result; }
+        if (!back.size && !due && !dupPages.length) { result.skipped = "nothing-due"; return result; }
         // A pass with nothing to move is spent without touching the sync.
-        if (!back.size && !(await this.rollPlan(actor, live, now)).size) { await this.markRolled(actor, now); result.skipped = "nothing-eligible"; return result; }
+        if (!back.size && !dupPages.length && !(await this.rollPlan(actor, live, now)).size) { await this.markRolled(actor, now); result.skipped = "nothing-eligible"; return result; }
         const sync = await this.quietSync();
         if (!sync.ok) { result.skipped = sync.reason; this.tidyAfter = Date.now() + ROLL_RETRY_MS; return result; }
         try {
@@ -1500,6 +1723,7 @@ class WorkspaceService {
           await this.enqueue(async () => {
             this.assertActor(actor);
             if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before moving tasks.");
+            deduplicated += await this.healRolledDuplicates(actor, live);
             // Each move starts from a fresh index (the one before it changed both notes) and stands alone: a page that
             // cannot be written keeps its tasks where they are and stops no other page.
             const move = async (from, to, ids, action) => {
@@ -1520,7 +1744,7 @@ class WorkspaceService {
         result.skipped = "failed"; this.tidyAfter = Date.now() + ROLL_RETRY_MS;
         this.plugin.logger?.warn?.("tasks.rollover-failed", { error: error?.name || "Error" });
         return result;
-      } finally { span?.end({ returned: result.returned, rolled: result.rolled, pages: result.pages.length, failed: result.failed, skipped: result.skipped }); }
+      } finally { span?.end({ returned: result.returned, rolled: result.rolled, deduplicated, pages: result.pages.length, failed: result.failed, skipped: result.skipped }); }
     })().finally(() => { this.tidying = null; });
     return this.tidying;
   }
@@ -1529,15 +1753,47 @@ class WorkspaceService {
     const paths = [...this.documents].filter(([path, doc]) => isLiveTaskPath(path) && doc.values.owner === actor && !this.quarantine.has(path)).map(([path]) => path);
     return paths.length === 1 ? paths[0] : "";
   }
-  // Open tasks in the period pages beside `live` that `actor` owns: Map of page → task IDs.
+  // Open tasks in the period pages beside `live` that `actor` owns, along with their full ancestor/descendant subtrees
+  // inside those period pages (parents before subtasks): Map of page → task IDs.
   returnPlan(actor, live) {
     const folder = live.slice(0, live.lastIndexOf("/") + 1), plan = new Map();
-    for (const record of this.records.values()) {
+    const rolled = [...this.records.values()].filter(record => {
       const path = record.source?.path;
-      if (!record.source?.personal || !isRolledTaskPath(path) || !path.startsWith(folder) || path.slice(folder.length).includes("/") || ["done", "canceled"].includes(record.values.status)) continue;
-      if (this.documents.get(path)?.values.owner !== actor || this.quarantine.has(path)) continue;
-      if (!plan.has(path)) plan.set(path, []);
-      plan.get(path).push(record.id);
+      return Boolean(record.source?.personal && isRolledTaskPath(path) && path.startsWith(folder)
+        && !path.slice(folder.length).includes("/") && this.documents.get(path)?.values.owner === actor && !this.quarantine.has(path));
+    });
+    if (!rolled.length) return plan;
+    const byId = new Map(rolled.map(record => [record.id, record])), children = new Map();
+    for (const record of rolled) {
+      const parentId = record.values.parentId;
+      if (parentId && byId.has(parentId)) {
+        if (!children.has(parentId)) children.set(parentId, []);
+        children.get(parentId).push(record);
+      }
+    }
+    const roots = new Set();
+    for (const record of rolled) {
+      if (["done", "canceled"].includes(record.values.status)) continue;
+      let root = record;
+      const seen = new Set([root.id]);
+      while (root.values.parentId && byId.has(root.values.parentId) && !seen.has(root.values.parentId)) {
+        seen.add(root.values.parentId);
+        root = byId.get(root.values.parentId);
+      }
+      roots.add(root.id);
+    }
+    const added = new Set();
+    for (const rootId of roots) {
+      const stack = [byId.get(rootId)];
+      while (stack.length) {
+        const current = stack.pop();
+        if (!current || added.has(current.id)) continue;
+        added.add(current.id);
+        const path = current.source.path;
+        if (!plan.has(path)) plan.set(path, []);
+        plan.get(path).push(current.id);
+        for (const child of [...(children.get(current.id) || [])].reverse()) stack.push(child);
+      }
     }
     return plan;
   }
@@ -1754,7 +2010,7 @@ class WorkspaceService {
       assertPhysicalPath(adapter.getBasePath?.(), file);
       try { lists.push(parseLayout(await adapter.read(file))); } catch { /* A file that went away mid-sync counts next time. */ }
     }
-    return foldLayout(lists);
+    return foldLayout(lists, { now: Date.now() });
   }
   // Merges the cards this device moved (`nodes`: [{ id, x, y, at }]) into its own file: per task the newer move stays,
   // entries of tasks that no longer exist leave (only while a complete index can say so), and the file is written only
@@ -1768,9 +2024,11 @@ class WorkspaceService {
       const adapter = this.app.vault.adapter, folder = this.boardFolder(), path = `${folder}/${fileName(actor, device)}`;
       assertPhysicalPath(adapter.getBasePath?.(), path);
       const before = await adapter.exists(path) ? await adapter.read(path) : "";
-      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.quarantine.size;
-      const exists = id => !complete || this.records.has(id) || Boolean(this.plugin.journal.get("task", id));
-      const text = serializeLayout(mergeLayout(parseLayout(before), nodes, exists));
+      const peers = await this.foldBoardFiles();
+      const preserved = this.quarantinedPersistedIds();
+      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource();
+      const exists = id => !complete || this.records.has(id) || preserved.has(id) || Boolean(this.plugin.journal.get("task", id));
+      const text = serializeLayout(mergeLayout(parseLayout(before), nodes, exists, { peers }));
       this.assertActor(actor);
       if (text !== before) { await this.ensureFolder(folder); await adapter.write(path, text); }
       await this.boardLayoutChanged();
@@ -1905,9 +2163,9 @@ class WorkspaceService {
     return { path: file.path, count: records.length, snapshot: true };
   }
   dispose() {
-    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.packTimer); clearTimeout(this.repairTimer); clearTimeout(this.boardTimer);
-    void this.flushHistory({ final: true }).catch(() => {}); // Started, never awaited: unload does not wait for it.
+    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.packTimer); clearTimeout(this.repairTimer); clearTimeout(this.boardTimer); clearTimeout(this.baselineTimer); this.baselineTimer = null;
+    void this.flushHistory({ final: true }).catch(() => {}).finally(() => this.flushBaseline()); // Started, never awaited: unload does not wait for it.
     void this.historyStore.dispose?.().catch?.(() => {});
   }
 }
-module.exports = { WorkspaceService, BASE, MAP, localDate, validateTaskPatch, createdKey };
+module.exports = { WorkspaceService, MAP, localDate, validateTaskPatch, createdKey };
