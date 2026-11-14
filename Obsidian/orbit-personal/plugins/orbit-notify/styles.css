@@ -223,6 +223,12 @@ body button.orbit-ui-btn.orbit-notify-feed-more { align-self: flex-start; margin
 .orbit-notify-stats-figure-detail { min-width: 0; overflow: hidden; color: var(--orbit-ui-caption); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-notify-stats-figure.mod-wide { display: grid; flex: 1 1 auto; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 20px; min-height: 0; }
 .orbit-notify-stats-figure.mod-wide > .orbit-ui-chart { align-self: stretch; }
+/* A figure one narrow cell wide shows its change without the triangle (the sign and the colour say the direction), so
+   the detail beside it keeps its words. */
+@container orbit-ui-widget (max-width: 170px) {
+  .orbit-notify-stats-figure-line > .orbit-ui-delta { gap: 0; padding-inline: 6px; }
+  .orbit-notify-stats-figure-line > .orbit-ui-delta > .orbit-ui-delta-mark { display: none; }
+}
 
 /* The heatmap: its facts above the grid, or in a column beside it when the tile is wider than a year of cells. */
 .orbit-notify-stats-heat { display: flex; flex: 1 1 auto; flex-direction: column; gap: 12px; min-height: 0; }

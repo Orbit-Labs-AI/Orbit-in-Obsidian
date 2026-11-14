@@ -44,7 +44,8 @@
 //     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
 //     words, with {placeholders}. A text the model leaves out leaves out what it names: `all` the scope list's first row
 //     (back to the whole), `rank` a scope's place in the score's caption ({rank}, {count}), `release` the overview's
-//     optional line
+//     optional line, `counted` the line on the days the score reads ({day} and {count} of `coverage.counted`; {words}, the
+//     first day with word counts when it comes later, else ""; `whole`, whether the score reads the whole range)
 const { Notice } = require("obsidian");
 const kit = require("../../../core/ui-kit");
 const w = require("../../../core/ui-widgets");
@@ -111,7 +112,7 @@ function dayList(days) {
 function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, notify, logger } = {}) {
   const doc = docOf(host), defs = new Map(catalog(model).map(def => [def.id, def])), version = Number.isSafeInteger(model?.version) ? model.version : 0;
   let choices = boardState(state), stats = null, day = null, editing = false, reading = 0, ended = false, filled = false, busy = false, filling = null;
-  let cache = { stats: null, series: [], scopes: [] }, columns = "";
+  let cache = { stats: null, series: [], scopes: [], estimated: new Set() }, columns = "";
   const root = kit.el(host, "div", "orbit-notify-stats");
   const status = kit.el(root, "div", "orbit-notify-stats-status");
   const frame = kit.el(root, "div", "orbit-notify-stats-frame");
@@ -142,13 +143,15 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   function save() { try { saveState?.(snapshot()); } catch { /* The choice holds for this session. */ } }
   function snapshot() { return { range: choices.range, scope: choices.scope, layout: choices.layout ? choices.layout.map(item => ({ ...item })) : null, hidden: [...choices.hidden], choices: JSON.parse(JSON.stringify(choices.choices)), version: choices.version }; }
 
-  // The model's series and scopes of the result on screen, made once per result.
+  // The model's series and scopes of the result on screen, and the days the result estimates (coverage.estimated), made
+  // once per result.
   function lists() {
     if (cache.stats !== stats) {
       let series = [], scopes = [];
       try { series = stats ? model.series?.(stats) || [] : []; } catch { series = []; }
       try { scopes = stats ? model.scopes?.(stats) || [] : []; } catch { scopes = []; }
-      cache = { stats, series, scopes };
+      const estimated = new Set(Array.isArray(stats?.coverage?.estimated) ? stats.coverage.estimated : []);
+      cache = { stats, series, scopes, estimated };
     }
     return cache;
   }
@@ -331,16 +334,22 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       try { entry.tile.setCaption(entry.def.caption?.(context(entry)) || ""); } catch { /* The caption stays. */ }
     }
   }
-  // One quiet line under the grid: days of the range that are not counted, estimated or outside the score's span, and
-  // what the engine could not read.
+  // One quiet line under the grid: days of the range that are not counted, the days the score reads (and from which day
+  // word counts exist, when that comes later), estimated days, and what the engine could not read. A list of days cut
+  // short ends with "…" and takes no full stop after it.
   function coverage() {
     const info = stats?.coverage || {}, inRange = new Set((stats?.days || []).map(item => item.day)), parts = [];
     const missing = (info.missing || []).filter(key => inRange.has(key)), estimated = (info.estimated || []).filter(key => inRange.has(key));
     if (missing.length) parts.push(t(missing.length === 1 ? "{count} day of this range is not counted: {days}." : "{count} days of this range are not counted: {days}.", { count: missing.length, days: dayList(missing) }));
-    if (info.counted && Number.isFinite(info.counted.days) && info.counted.days < num(stats?.range?.days)) parts.push(text("counted", { day: dateText(info.counted.from), count: info.counted.days }));
+    const counted = info.counted;
+    if (counted && Number.isFinite(counted.days) && typeof counted.from === "string") {
+      const whole = counted.days >= num(stats?.range?.days), later = typeof info.wordsFrom === "string" && info.wordsFrom > counted.from && info.wordsFrom <= String(stats?.range?.to || "");
+      if (!whole || later) parts.push(text("counted", { day: dateText(counted.from), count: counted.days, words: later ? dateText(info.wordsFrom) : "", whole }));
+    }
     if (estimated.length) parts.push(text("estimatedDays", { count: estimated.length, days: dayList(estimated) }));
     for (const sentence of String(info.note || "").split(/(?<=\.)\s+/)) if (sentence.trim()) parts.push(t(sentence.trim()));
-    note.textContent = parts.filter(Boolean).join(language() === "en" ? " " : "");
+    const en = language() === "en";
+    note.textContent = parts.filter(Boolean).map(part => part.replace(/…[.。]$/u, "…")).map(part => (!en && part.endsWith("…") ? `${part} ` : part)).join(en ? " " : "").trim();
     note.hidden = !note.textContent;
   }
   function context(entry, extra = {}) {
@@ -350,7 +359,9 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       stats, model, def, tile, body, scope, day, size, wide, high, choice: choices.choices[def.id] || EMPTY,
       metrics: at => (at ? pick((stats?.days || []).find(item => item.day === at), scope) : pick(stats?.totals, scope)),
       previous: () => (stats?.previous ? pick(stats.previous, scope) : null),
-      values: metric => (stats?.days || []).map(item => num(pick(item, scope)[metric])),
+      // A day the result estimates (coverage.estimated) counts in no figure, so its line has no value there (null).
+      values: metric => (stats?.days || []).map(item => (lists().estimated.has(item.day) ? null : num(pick(item, scope)[metric]))),
+      estimated: at => lists().estimated.has(at),
       color: () => (scope ? entryOf(scope)?.color : null) || "var(--orbit-ui-data-accent)",
       series: () => lists().series,
       entry: id => entryOf(id),

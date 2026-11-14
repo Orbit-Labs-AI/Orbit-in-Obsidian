@@ -63,7 +63,7 @@ class ActivityView extends ItemView {
     this.expanded = new Set();
     // The view's mode ("feed" or "stats", from the device's state on open); the dashboard, made on its first showing; the
     // statistics' listener while the dashboard was shown once; whether new numbers came while the tab was hidden.
-    this.mode = "feed"; this.board = null; this.listRead = false; this.unlisten = null; this.stale = false;
+    this.mode = "feed"; this.board = null; this.listRead = false; this.unlisten = null; this.stale = false; this.waitingForStats = false;
   }
   getViewType() { return ACTIVITY; }
   getDisplayText() { return t("My activity"); }
@@ -78,7 +78,10 @@ class ActivityView extends ItemView {
     this.mode = this.state().view;
     this.track(this.app.workspace.activeLeaf);
     this.build();
-    if (this.mode === "stats") this.showStats(); else await this.read();
+    // A tab restored at start opens before Obsidian has loaded the vault, and the change log starts only then: both modes
+    // show their loading state and read once it has started. onOpen does not wait for that read, because the layout is
+    // not ready until its views have opened.
+    if (this.mode === "stats") this.showStats(); else void this.read();
   }
   // The interface language changed: the toolbar, the rows and the dashboard (with the model's words) are drawn again, and
   // the tab's title follows.
@@ -219,10 +222,18 @@ class ActivityView extends ItemView {
   }
   // The statistics' news (changed days, at most every 10 seconds; and the end of their first reading of the notes): the
   // dashboard reads again, quietly, while it is shown; a tab in the background reads when it comes to the front. The
-  // listener goes when the view closes.
+  // listener goes when the view closes. A dashboard restored at start opens before the statistics exist: it listens once
+  // Notify's start has made them.
   listen() {
     const stats = this.plugin.changeStats;
-    if (this.unlisten || typeof stats?.onChange !== "function") return;
+    if (this.unlisten) return;
+    if (typeof stats?.onChange !== "function") {
+      if (!this.waitingForStats && this.plugin.active) {
+        this.waitingForStats = true;
+        void this.plugin.logStart?.then(() => { this.waitingForStats = false; if (this.board && typeof this.plugin.changeStats?.onChange === "function") this.listen(); });
+      }
+      return;
+    }
     this.unlisten = stats.onChange(() => {
       if (this.mode !== "stats" || !this.board) return;
       if (this.contentEl.isShown?.() === false) { this.stale = true; return; }
@@ -616,16 +627,17 @@ class Activity {
   // The view's device state: grouping, chosen sources, hidden types, folded groups, the mode and the dashboard's choices.
   activityState() { return this.device?.activity || activityState(null); }
   saveActivityState(patch) { this.saveDevice({ activity: activityState({ ...this.activityState(), ...patch }) }, { quiet: true }); }
-  // What the view shows for a range: { at (when it was read), since, more, events }. The change log is read now; the
-  // titles of tasks come from the record service, and a task that no longer exists is left out.
+  // What the view shows for a range: { at (when it was read), since, more, events }. The change log is read now (once it
+  // has started: startedLog waits for that); the titles of tasks come from the record service, and a task that no longer
+  // exists is left out.
   async activityData(range) {
-    if (!this.changeLog) throw new Error(this.changeLogError?.message || t("The change log starts once Obsidian has loaded the vault."));
+    const log = await this.startedLog();
     await this.ensureStore();
     const at = Date.now();
     let since = range === "today" ? new Date(new Date(at).setHours(0, 0, 0, 0)).getTime() : at - (range === "month" ? 30 : 7) * DAY;
     if (range === "visit") { const visit = this.store().get("visit:at"); if (Number.isSafeInteger(visit) && visit > 0) since = visit; }
     const span = this.logger?.span?.("notify.activity");
-    const { entries, more } = await this.changeLog.read({ since, limit: MAX_ENTRIES });
+    const { entries, more } = await log.read({ since, limit: MAX_ENTRIES });
     const vault = this.app.vault, exists = path => Boolean(vault.getAbstractFileByPath(path));
     // Notes and files the view shows: not hidden, not among Obsidian's excluded files, not Orbit's own.
     const shown = path => typeof path === "string" && safePath(path, "") && !protectedPath(path) && !archivedPath(path, this.app) && !inStore(path) && !isPersonalTaskPath(path, this.app);

@@ -36,7 +36,7 @@ function ownModel() {
       agentPages: metric(t("Pages changed from outside")), agentWords: metric(t("Words from outside"), { short: t("Outside words"), unit: words, icon: "globe" }),
       agentRemoved: metric(t("Words removed from outside"), { good: "none" }),
       changes: metric(t("Note changes"), { icon: "history" }), files: metric(t("Attachments"), { icon: "paperclip" }),
-      tasksCreated: metric(t("New tasks")), tasksDone: metric(t("Completed tasks"), { icon: "list-checks" }),
+      tasksCreated: metric(t("New tasks")), tasksDone: metric(t("Completed tasks"), { short: t("Tasks done"), icon: "list-checks" }),
       reviewRequests: metric(t("Review requests")), reviews: metric(t("Reviews"), { icon: "badge-check" }), activeDays: metric(t("Active days")),
     },
     // The change log's two sources, in the colours every tile uses for them.
@@ -55,16 +55,16 @@ function ownModel() {
       { id: "score", title: t("Activity score"), icon: "activity", describe: t("Your writing, what came from outside, reviews, tasks and rhythm, from 0 to 100") },
       { id: "words", kind: "figure", metric: "words", title: t("My words"), icon: "pen-line", describe: t("Words you wrote in Obsidian on this device"),
         detail: m => t("Net {count}", { count: fmt(num(m.words) - num(m.removed)) }) },
-      { id: "pages", kind: "figure", metric: "pages", title: t("Pages I changed"), icon: "file-text", describe: t("Pages whose text you changed"),
+      { id: "pages", kind: "figure", metric: "pages", title: t("Pages edited"), icon: "file-text", describe: t("Pages whose text you changed"),
         detail: m => t("{count} created", { count: fmt(num(m.created)) }) },
       { id: "changes", kind: "figure", metric: "changes", title: t("Note changes"), icon: "history", describe: t("Changes of notes, from you and from outside"),
         detail: m => plural(num(m.activeDays), "{count} active day", "{count} active days", { count: fmt(num(m.activeDays)) }) },
       { id: "outside", kind: "figure", metric: "agentWords", title: t("Words from outside"), icon: "globe", describe: t("Words that agents, other programs and sync tools wrote"),
         detail: m => plural(num(m.agentPages), "{count} page", "{count} pages", { count: fmt(num(m.agentPages)) }) },
-      { id: "tasks", kind: "figure", metric: "tasksDone", title: t("Completed tasks"), icon: "list-checks", describe: t("Tasks completed and created"),
+      { id: "tasks", kind: "figure", metric: "tasksDone", title: t("Tasks done"), icon: "list-checks", describe: t("Tasks completed and created"),
         detail: m => t("{count} created", { count: fmt(num(m.tasksCreated)) }) },
       { id: "reviews", kind: "figure", metric: "reviews", title: t("Reviews"), icon: "badge-check", describe: t("Pages you approved or asked to change"),
-        detail: m => t("{count} sent for review", { count: fmt(num(m.reviewRequests)) }) },
+        detail: m => plural(num(m.reviewRequests), "{count} request", "{count} requests", { count: fmt(num(m.reviewRequests)) }) },
       { id: "files", kind: "figure", metric: "files", title: t("Attachments"), icon: "paperclip", describe: t("Files other than notes that were added") },
       { id: "heatmap", title: t("Activity heatmap"), icon: "calendar-days", metrics: ["score", "words", "pages", "changes"],
         describe: t("Each day of the past year by its activity score; a day without word counts by its pages changed") },
@@ -99,12 +99,16 @@ function ownModel() {
       scoreNote: t("Activity shows how much you put in, not the quality of the work."), root: t("Vault root"), tasks: t("Tasks"), total: t("Whole vault"),
       estimated: t("Estimated from file times"),
       estimatedDays: values => plural(values.count, "{count} day of this range is estimated from file times: {days}.", "{count} days of this range are estimated from file times: {days}.", values),
-      counted: t("The score counts the last {count} days, from {day}."),
+      // The days the score reads, and from which day word counts exist when that comes later (in the first week after the
+      // statistics' first run): values { day, count, words, whole } from the board (stats-view.js).
+      counted: values => (values.whole ? (values.words ? t("Word counts begin on {words}.", values) : "")
+        : values.words ? t("The score counts the last {count} days, from {day}; word counts begin on {words}.", values)
+          : t("The score counts the last {count} days, from {day}.", values)),
       writtenRuleTitle: t("How the source is told"),
       writtenRule: [
         t("Me: what you change in Obsidian on this device: notes you type in, files you add, rename or delete, and what Orbit saves after your click, such as a task ticked in Board or a review step."),
         t("Outside: every other change: agents and other programs that write files, a sync tool that brings work from your other devices, and what changed while Obsidian was closed."),
-        t("The source is a best guess from timing. Words count by lines: a moved paragraph adds nothing, and properties never count."),
+        t("The source is a best guess from timing. In a note that is open or was opened or changed lately, a changed line counts the words that changed in it; in other notes, the whole line. A moved paragraph adds nothing, and properties never count."),
       ].join("\n"),
     },
     // One whole vault: nothing to narrow to and no lines per series.

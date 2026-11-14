@@ -330,6 +330,8 @@ class ChangeStats {
     // The marker (backfill.json) and whether it changed; `halted`: a marker of a later version stops the counting.
     this.marker = null; this.markerDirty = false; this.halted = false; this.prunedOn = ""; this.noPrune = false;
     this.starting = null; this.disposed = false; this.unlisten = null; this.refs = [];
+    // Whether the window is going (pagehide came): what the change log writes then is counted and written at once.
+    this.closing = false;
   }
   get markerFile() { return paths.join(this.folder, "backfill.json"); }
   monthFile(month) { return paths.join(this.folder, `${month}.json`); }
@@ -356,7 +358,8 @@ class ChangeStats {
         this.backfillLog();
       } catch (error) { this.warn(error); }
       this.cursor = this.log.loaded;
-      this.unlisten = this.log.listen(() => this.guard(() => this.catchUp()));
+      // Once the window goes (pagehide), an entry is counted and written at once: no idle moment or timer comes any more.
+      this.unlisten = this.log.listen(() => this.guard(() => { this.catchUp(); if (this.closing || this.log.closing) this.finish(); }));
       const workspace = this.app.workspace;
       if (typeof workspace?.on === "function") {
         this.refs.push(workspace.on("file-open", file => this.guard(() => this.noteShown(file?.path))));
@@ -870,12 +873,12 @@ class ChangeStats {
 }
 
 // The statistics of Orbit Notify in this vault, beside its change log, started. Obsidian quits without unloading its
-// plugins: the counts are completed on quit and when the window goes, as the change log's batches are; the plugin calls
-// finish() itself before it unloads.
+// plugins: the counts are completed on quit and when the window goes (pagehide, never beforeunload: see change-log.js),
+// as the change log's batches are; the plugin calls finish() itself before it unloads.
 function open(plugin, log) {
   const stats = new ChangeStats({ app: plugin.app, log, folder: paths.join(log.folder, "stats"), root: plugin.app.vault.adapter?.getBasePath?.() || "", logger: plugin.logger });
   plugin.registerEvent(plugin.app.workspace.on("quit", () => stats.guard(() => stats.finish())));
-  plugin.registerDomEvent(window, "beforeunload", () => stats.guard(() => stats.finish()));
+  plugin.registerDomEvent(window, "pagehide", () => stats.guard(() => { stats.closing = true; stats.finish(); }));
   plugin.register(() => stats.dispose());
   void stats.start();
   return stats;

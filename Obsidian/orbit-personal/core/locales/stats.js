@@ -87,9 +87,17 @@ module.exports = {
   "Activity shows how much you put in, not the quality of the work.": "活跃度反映投入的多少，不代表工作的质量。",
   // The line under the board and the daily table's mark.
   "The score counts the last {count} days, from {day}.": "活跃度只计算 {day} 起的 {count} 天。",
+  "The score counts the last {count} days, from {day}; word counts begin on {words}.": "活跃度只计算 {day} 起的 {count} 天，字数从 {words} 起统计。",
+  "Word counts begin on {words}.": "字数从 {words} 起统计。",
   "{count} days of this range are estimated from file times: {days}.": "本期有 {count} 天由文件时间估算：{days}。",
   "{count} day of this range is estimated from file times: {days}.": "本期有 {count} 天由文件时间估算：{days}。",
   "Estimated from file times": "由文件时间估算",
+  // The statistics' own notes under the board (change-stats.js): while the first reading of the notes runs, and while
+  // statistics of a later version stop the counting.
+  "Orbit is still reading your notes: the vault's word count and the days before the statistics began fill in when it is done.":
+    "Orbit 还在读取你的笔记：读完后会补上仓库的字数，以及统计开始之前的日子。",
+  "These statistics were written by a later version of Orbit Personal; this version leaves them as they are.":
+    "这些统计由更新版本的 Orbit Personal 写入，当前版本不会改动它们。",
   // Units after a figure.
   "words": "字",
   // Metrics, and the overview's figures.
@@ -108,12 +116,14 @@ module.exports = {
   "Writing": "写作",
   "Rhythm": "节奏",
   // Tiles: titles, details and the gallery's line on each.
-  "Pages I changed": "我改动的页面",
+  "Pages edited": "我改动的页面",
+  "Tasks done": "完成任务",
   "Net {count}": "净增 {count}",
   "{count} created": "新建 {count}",
   "{count} active days": "{count} 天活跃",
   "{count} active day": "{count} 天活跃",
-  "{count} sent for review": "送审 {count}",
+  "{count} requests": "送审 {count}",
+  "{count} request": "送审 {count}",
   "Activity heatmap": "活跃热力图",
   "Trend": "趋势",
   "Related folders": "关联文件夹",
@@ -150,9 +160,6 @@ module.exports = {
     "我：你在本设备的 Obsidian 里做的改动：你输入的笔记，你添加、重命名或删除的文件，以及你点击后 Orbit 保存的改动，比如在 Board 里勾选任务、审阅页面。",
   "Outside: every other change: agents and other programs that write files, a sync tool that brings work from your other devices, and what changed while Obsidian was closed.":
     "外部：其他所有改动：写入文件的 Agent 和其他程序、同步工具从你其他设备带来的改动，以及 Obsidian 关闭期间的改动。",
-  "The source is a best guess from timing. Words count by lines: a moved paragraph adds nothing, and properties never count.":
-    "来源是根据时间做出的推断。字数按行比较：移动的段落不计入，属性也不计入。",
-  // What the statistics say about themselves under the tiles (change-stats.js)
-  "Orbit is still reading your notes: the vault's word count and the days before the statistics began fill in when it is done.": "Orbit 还在读取你的笔记：读完后会补上仓库的字数和开始统计之前的日子。",
-  "These statistics were written by a later version of Orbit Personal; this version leaves them as they are.": "这些统计由更新版本的 Orbit Personal 写入，当前版本不会改动它们。",
+  "The source is a best guess from timing. In a note that is open or was opened or changed lately, a changed line counts the words that changed in it; in other notes, the whole line. A moved paragraph adds nothing, and properties never count.":
+    "来源是根据时间做出的推断。在打开着、或最近打开或改动过的笔记里，改动的行只计入其中改变的字；其他笔记按整行计入。移动的段落不计入，属性也不计入。",
 };

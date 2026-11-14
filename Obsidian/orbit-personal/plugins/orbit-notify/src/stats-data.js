@@ -19,8 +19,11 @@
 // reviews 15, tasks 20 and rhythm 15 points, each full at a weekly reference and half at a quarter of it, with at most
 // 3,000 words a day counted for writing and 10,000 for agents. It reads only days with real word counts: the days from
 // `wordsFrom` (the collector's first run) on that are not estimated, at least the last 7 days and at most the range;
-// days of that span before `wordsFrom` count as empty. Estimated days and days before `wordsFrom` stay in the days, the
-// heat map (as their page count, `basis: "pages"`) and the charts, never in the score.
+// days of that span before `wordsFrom` count as empty. Estimated days and days before `wordsFrom` stay in the days and
+// the heat map (an estimated day as its page count, `basis: "pages"`), never in the score. Whatever sums the period
+// counts the days that were recorded only: the totals (every figure) and the previous period's, the folders, the hours,
+// the links and the keywords; an estimated day is listed in `coverage.estimated`, which the view reads to give it no
+// value in a figure's line or the trend.
 const { t } = require("../../../core/i18n");
 const { dayKey, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf, mergeTerms, linkWeight } = require("../../../core/stats");
 const { STATUSES } = require("../../../core/personal-tasks");
@@ -125,8 +128,12 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
   const cache = new Map(), metricsOf = key => { if (!cache.has(key)) cache.set(key, dayMetrics(byDay.get(key))); return cache.get(key); };
   // A day the score reads (real word counts: from wordsFrom on, not estimated); any other day enters it empty.
   const empty = emptyMetrics(METRICS), real = key => Boolean(wordsFrom) && key >= wordsFrom && byDay.get(key)?.estimated !== true, scored = key => (real(key) ? metricsOf(key) : empty);
-  const keys = dayRange(from, to), totals = totalsOf(keys, byDay, metricsOf);
-  const previous = first && previousFrom >= first ? { total: totalsOf(dayRange(previousFrom, previousTo), byDay, metricsOf), series: {} } : null;
+  // What sums the period (the totals of every figure and of the period before, the folders, the hours, the links, the
+  // keywords) reads the days that were recorded: a day estimated from file times stays out of it and shows only in the
+  // days and the heat map.
+  const recorded = key => byDay.get(key)?.estimated !== true;
+  const keys = dayRange(from, to), kept = keys.filter(recorded), totals = totalsOf(kept, byDay, metricsOf);
+  const previous = first && previousFrom >= first ? { total: totalsOf(dayRange(previousFrom, previousTo).filter(recorded), byDay, metricsOf), series: {} } : null;
   // The score's span: the days from wordsFrom on, at least SCORE_DAYS, at most the range.
   const reach = wordsFrom && wordsFrom <= to ? dayRange(wordsFrom > from ? wordsFrom : from, to).length : 0;
   const counted = Math.min(days, Math.max(SCORE_DAYS, reach)), countedFrom = addDays(to, 1 - counted);
@@ -135,7 +142,7 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
   // Rolling score of a day: the 7 days that end on it.
   const rolling = keys.map(key => scoreOf(dayRange(addDays(key, -6), key).map(scored), SCORE).score);
   const hours = Array.from({ length: 7 }, () => new Array(24).fill(0)), dayTerms = {};
-  for (const key of keys) {
+  for (const key of kept) {
     const record = byDay.get(key);
     if (Array.isArray(record?.hours)) { const row = hours[weekdayOf(key)]; record.hours.slice(0, 24).forEach((value, hour) => { row[hour] += number(value); }); }
     if (Array.isArray(record?.terms) && record.terms.length) dayTerms[key] = { total: mergeTerms([record.terms], DAY_TERMS), series: {} };
@@ -150,10 +157,10 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
     totals: { total: totals, series: {} }, previous,
     scores: { table: SCORE, total: own.score, series: {}, own, previous: previousScore,
       daily: { total: keys.map(key => (real(key) ? dayScoreOf(metricsOf(key), SCORE) : 0)), series: {} }, rolling: { total: rolling, series: {} } },
-    folders: { total: foldersOf(keys, byDay), series: {} },
-    keywords: { total: mergeTerms(keys.map(key => byDay.get(key)?.terms), TERMS), series: {}, days: dayTerms },
+    folders: { total: foldersOf(kept, byDay), series: {} },
+    keywords: { total: mergeTerms(kept.map(key => byDay.get(key)?.terms), TERMS), series: {}, days: dayTerms },
     hours: { total: hours, series: {} },
-    links: linksOf(keys, byDay),
+    links: linksOf(kept, byDay),
     notices: { series: {} },
     // A day the score reads shows its day score; an estimated day or a day before wordsFrom its number of pages changed.
     // `active` is the day's activeDays, so the heat map's active days and runs are the figures' active days.
@@ -187,11 +194,12 @@ function taskFacts(list, { from, to, today }) {
 // The statistics as plugin methods (mixed into the plugin like its other parts).
 class Stats {
   // The dashboard's result for the `days` that end today. `keywords: false` leaves the terms out; `fresh: true` first
-  // writes the open batches of the change log and waits for their words (an explicit refresh, not every read). A change
-  // log that could not start rejects with its own message, as My activity's list does.
+  // writes the open batches of the change log and waits for their words (an explicit refresh, not every read). A read
+  // before Notify's start at layout ready waits for it (startedLog); a change log or statistics that could not start reject
+  // with their own message, as My activity's list does.
   async statsData({ days = 30, keywords = true, fresh = false } = {}) {
-    const collector = this.changeStats, log = this.changeLog;
-    if (!log || !collector) throw new Error(this.changeLogError?.message || t("The change log starts once Obsidian has loaded the vault."));
+    const log = await this.startedLog(), collector = this.changeStats;
+    if (!collector) throw new Error(this.changeStatsError?.message || t("The change log starts once Obsidian has loaded the vault."));
     await log.opened();
     await collector.start();
     if (fresh) await collector.settle();

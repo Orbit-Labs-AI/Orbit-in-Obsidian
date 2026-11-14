@@ -137,6 +137,8 @@ class ChangeLog {
     this.typed = new Map(); this.fresh = new Map(); this.lastInput = 0; this.lastPointer = 0; this.lastOwn = 0; this.taskWrite = null;
     this.tasksSeen = false; this.reviewsSeen = false;
     this.quiet = null; this.deadline = null; this.started = false; this.disposed = false; this.ready = null; this.failure = null;
+    // Whether the window is going (pagehide came): changes are written at once then.
+    this.closing = false;
   }
   get logFile() { return paths.join(this.folder, "log.jsonl"); }
   get snapshotFile() { return paths.join(this.folder, "snapshot.json"); }
@@ -183,9 +185,12 @@ class ChangeLog {
     };
     listen(document);
     plugin.registerEvent(workspace.on("window-open", (opened, popout) => this.guard(() => listen(popout?.document || opened?.doc))));
-    // Obsidian quits without unloading its plugins: the open batches are written when it says so, and when the window goes.
+    // Obsidian quits without unloading its plugins: the open batches are written when it says so (its quit event) and when
+    // the window goes (pagehide). From then on a change is written as soon as it comes (`closing`, see schedule()): the
+    // save of an editor that a quit starts ends after the page hid. Never on beforeunload: with a listener of a plugin
+    // there, Obsidian's quit that has to save an editor first closes the window but leaves Obsidian running (macOS).
     plugin.registerEvent(workspace.on("quit", () => this.guard(() => this.flush())));
-    plugin.registerDomEvent(window, "beforeunload", () => this.guard(() => this.flush()));
+    plugin.registerDomEvent(window, "pagehide", () => this.guard(() => { this.closing = true; this.flush(); }));
     plugin.register(() => this.dispose());
     this.onTasks();
   }
@@ -595,6 +600,8 @@ class ChangeLog {
   // Adds a task or review change to the source's open batch.
   event(source, change, at) { this.events[source].push({ change, at }); this.schedule(); }
   schedule() {
+    // While the window goes no timer fires any more: a change is written at once.
+    if (this.closing) { this.flush(); return; }
     clearTimeout(this.quiet);
     this.quiet = setTimeout(() => this.guard(() => this.flush()), QUIET_MS);
     this.deadline ||= setTimeout(() => this.guard(() => this.flush()), MAX_WAIT_MS);
