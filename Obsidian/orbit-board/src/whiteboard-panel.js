@@ -11,7 +11,7 @@
 // layout.
 const { Menu } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const graph = require("../../orbit-collab-core/task-graph");
 const { statusChip } = require("../../orbit-collab-core/pickers");
 const { element, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, addRelation, removeRelation, errorText, plainTitleOf } = require("./ui");

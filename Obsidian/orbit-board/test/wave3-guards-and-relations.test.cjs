@@ -1,0 +1,601 @@
+"use strict";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { createBoardFixture } = require("./helpers/board-test-env.cjs");
+
+function flushMicrotasks() {
+  return new Promise(resolve => setTimeout(resolve, 15));
+}
+
+test("V3-06: Board access guards block denied writes across API, documentControls, linkMention, mentions, tasks panel, and modals while preserving CONTRACT.md:507", async t => {
+  const deniedPaths = new Set([
+    "docs/locked.md",
+    "公司/公告.md",
+    "团队/成员与分工/Bob (@bob)/任务与待办.md",
+  ]);
+  const f = await createBoardFixture({
+    snapshot: {
+      actor: "alice",
+      available: true,
+      canWrite: true,
+      tasks: [],
+      members: [
+        { id: "alice", kind: "member", values: { login: "alice", label: "Alice" } },
+        { id: "bob", kind: "member", values: { login: "bob", label: "Bob" } },
+      ],
+      documentProps: [
+        { path: "docs/locked.md", values: { reviewStatus: "pending", owner: "bob" }, heads: ["dp1"] },
+        { path: "docs/open.md", values: { reviewStatus: "pending", owner: "alice" }, heads: ["dp2"] },
+      ],
+    },
+  });
+  t.after(() => f.cleanup());
+
+  const mutateCalls = [];
+  const promoteCalls = [];
+  const linkMentionCalls = [];
+  const toggleCalls = [];
+  const docWriteCalls = [];
+  const baseMutate = f.identityApi.mutate.bind(f.identityApi);
+  f.identityApi.refresh = async () => {};
+  f.identityApi.mutate = async (kind, id, patch, opts) => {
+    mutateCalls.push({ kind, id, patch, opts });
+    return baseMutate(kind, id, patch, opts);
+  };
+  f.identityApi.workspace = {
+    ...f.identityApi.workspace,
+    quarantined: [],
+    updateDocument: async (docPath, patch, hash) => {
+      docWriteCalls.push({ docPath, patch, hash });
+      return { ok: true };
+    },
+    promote: async (id, values, opts) => {
+      promoteCalls.push({ id, values, opts });
+      return { id: "t-promoted" };
+    },
+    linkMention: async (mentionId, taskId, heads, link) => {
+      linkMentionCalls.push({ mentionId, taskId, heads, link });
+      return { ok: true };
+    },
+    toggleTask: async (taskId, heads) => {
+      toggleCalls.push({ taskId, heads });
+      return { ok: true };
+    },
+  };
+
+  let readyCount = 0;
+  let accessRule = (_action, notePath) => {
+    if (deniedPaths.has(notePath)) {
+      return { ok: false, reason: "protected", enforced: true, owners: ["bob"] };
+    }
+    return { ok: true };
+  };
+  f.identityApi.access = {
+    can: (action, notePath, opts) => accessRule(action, notePath, opts),
+    ready: async () => {
+      readyCount += 1;
+    },
+    refusalText: verdict => {
+      if (verdict?.reason === "loading") return "Access rules are still loading.";
+      if (verdict?.reason === "unknown") return "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.";
+      return `Protected by ${(verdict?.owners || []).map(o => `@${o}`).join(", ") || "owner"}`;
+    },
+  };
+
+  const alicePersonalTask = f.makeRecord("task", "t-alice", {
+    title: "Alice writable task",
+    status: "todo",
+    owner: "alice",
+    assignee: "alice",
+    mentions: ["m-linked"],
+  }, {
+    heads: ["ha1"],
+    source: { path: "团队/成员与分工/Alice (@alice)/任务与待办.md", managed: true, personal: true, line: 5 },
+  });
+  const bobLockedTask = f.makeRecord("task", "t-bob", {
+    title: "Bob protected task",
+    status: "todo",
+    owner: "alice",
+    assignee: "bob",
+  }, {
+    heads: ["hb1"],
+    source: { path: "团队/成员与分工/Bob (@bob)/任务与待办.md", managed: true, personal: true, line: 6 },
+  });
+  const readonlyMention = f.makeRecord("task", "m-readonly", {
+    title: "Please handle release notes",
+    status: "open",
+    owner: "bob",
+    assignee: "alice",
+  }, {
+    heads: ["hm1"],
+    nativeKind: "mention",
+    source: { path: "公司/公告.md", line: 12, blockId: "b-ro", structure: "paragraph", headings: [], text: "@alice Please handle release notes" },
+  });
+  const docLockedTask = f.makeRecord("task", "doc-locked", {
+    title: "Locked doc item",
+    status: "todo",
+    owner: "alice",
+    assignee: "alice",
+  }, {
+    heads: ["dl1"],
+    nativeKind: "mention",
+    source: { path: "docs/locked.md", line: 3, managed: false, documentHash: "e".repeat(64) },
+  });
+  const docOpenTask = f.makeRecord("task", "doc-open", {
+    title: "Open doc item",
+    status: "todo",
+    owner: "alice",
+    assignee: "alice",
+  }, {
+    heads: ["do1"],
+    nativeKind: "mention",
+    source: { path: "docs/open.md", line: 3, managed: false, documentHash: "f".repeat(64) },
+  });
+  const aliceChildSubtask = f.makeRecord("task", "t-sub", {
+    title: "Protected child subtask",
+    status: "todo",
+    owner: "alice",
+    assignee: "alice",
+    parentId: "t-alice",
+  }, {
+    heads: ["hs1"],
+    source: { path: "docs/locked.md", managed: true, line: 20 },
+  });
+  f.state.tasks = [alicePersonalTask, bobLockedTask, readonlyMention, docLockedTask, docOpenTask, aliceChildSubtask];
+  f.view.state.filters.assignee = "";
+  f.bumpRevision();
+
+  // 1. plugin.api.createTask & updateTask enforce access.can on target path.
+  await assert.rejects(() => Promise.resolve(f.plugin.api.createTask({ title: "For Bob", assignee: "bob" })), /Protected by @bob/);
+  await assert.rejects(() => Promise.resolve(f.plugin.api.updateTask("t-bob", { title: "Edit Bob" })), /Protected by @bob/);
+  assert.equal(mutateCalls.length, 0);
+
+  // 2. plugin.documentControls disables selects/controls on denied note paths and enables allowed ones.
+  const lockedHost = f.doc.createElement("div");
+  f.plugin.documentControls(lockedHost, docLockedTask);
+  const lockedSelects = lockedHost.querySelectorAll("select");
+  assert.ok(lockedSelects.length > 0, "documentControls should render select controls when updateDocument exists");
+  for (const sel of lockedSelects) {
+    assert.equal(sel.disabled, true, "Denied document control select must be disabled");
+    assert.match(sel.title || lockedHost.textContent || "", /Protected by @bob/);
+  }
+  const openHost = f.doc.createElement("div");
+  f.plugin.documentControls(openHost, docOpenTask);
+  const openSelects = openHost.querySelectorAll("select");
+  assert.ok(openSelects.length > 0, "Open documentControls renders select controls");
+  for (const sel of openSelects) {
+    assert.equal(sel.disabled, false, "Writable document control select stays enabled");
+  }
+  // If path becomes denied after render, firing change refuses without calling updateDocument.
+  deniedPaths.add("docs/open.md");
+  openSelects[0].value = "urgent";
+  openSelects[0].emit("change");
+  await flushMicrotasks();
+  assert.equal(docWriteCalls.length, 0, "Post-render denied documentControls change must not call updateDocument");
+  deniedPaths.delete("docs/open.md");
+
+  // 3. CONTRACT.md:507 - linkMention opens picker marking writable target ("Alice writable task") enabled
+  //    even when mention source ("公司/公告.md") is read-only, while Bob's denied task note is marked disabled.
+  await f.plugin.linkMention(readonlyMention);
+  const pickerModal = f.doc.body.querySelector(".orbit-picker");
+  assert.ok(pickerModal, "linkMention opens task picker");
+  const pickerItems = pickerModal.querySelectorAll(".orbit-ui-picker-item, button, [data-id]");
+  const bobItem = pickerItems.find(el => el.textContent.includes("Bob protected task"));
+  const aliceItem = pickerItems.find(el => el.textContent.includes("Alice writable task"));
+  assert.ok(aliceItem && !aliceItem.disabled && aliceItem.getAttribute("aria-disabled") !== "true",
+    "Read-only mention source allows linking to writable personal task");
+  assert.ok(bobItem && (bobItem.disabled || bobItem.getAttribute("aria-disabled") === "true" || bobItem.classList.contains("is-disabled") || bobItem.textContent.includes("Protected by @bob")),
+    "Picker disables or explains denied target task");
+  pickerModal.querySelector(".modal-close-button, button[aria-label='Close']")?.click();
+  pickerModal.remove?.();
+
+  // Mentions panel keeps Convert & Link enabled when Alice's target task note is writable despite read-only mention source.
+  f.view.selectTab("mentions", "");
+  f.view.renderData();
+  const mentionGroupBtn = f.view.board.querySelectorAll("button").find(b => b.dataset.focusKey === "group:mentions:公司/公告.md");
+  if (mentionGroupBtn?.getAttribute("aria-expanded") === "false") mentionGroupBtn.click();
+  const mentionRows = f.view.board.querySelectorAll('[role="listitem"]');
+  const roRow = mentionRows.find(row => row.dataset.focusKey === "m-readonly-row");
+  assert.ok(roRow, "Read-only mention row renders");
+  const rowButtons = roRow.querySelectorAll("button");
+  const convertBtn = rowButtons.find(btn => btn.dataset.focusKey === "m-readonly-promote");
+  const linkBtn = rowButtons.find(btn => btn.dataset.focusKey === "m-readonly-link");
+  assert.ok(convertBtn && linkBtn, "Mentions row should render convert and link buttons");
+  assert.equal(convertBtn.disabled, false, "Read-only mention source must allow convert into writable target note");
+  assert.equal(linkBtn.disabled, false, "Read-only mention source must allow link to writable task");
+
+  // Once Alice's personal task note is also denied (and no writable link targets remain), both mention buttons disable.
+  deniedPaths.add("团队/成员与分工/Alice (@alice)/任务与待办.md");
+  f.bumpRevision();
+  const lockedToggle = f.view.board.querySelectorAll("button").find(b => b.dataset.focusKey === "group:mentions:公司/公告.md");
+  if (lockedToggle?.getAttribute("aria-expanded") === "false") lockedToggle.click();
+  const roRowLocked = f.view.board.querySelectorAll('[role="listitem"]').find(row => row.dataset.focusKey === "m-readonly-row");
+  assert.ok(roRowLocked, "Locked mention row renders");
+  for (const btn of roRowLocked.querySelectorAll("button").filter(b => b.dataset.focusKey === "m-readonly-promote" || b.dataset.focusKey === "m-readonly-link")) {
+    assert.equal(btn.disabled, true, "Mention action should disable when target personal task note is denied");
+  }
+
+  // 4. Tasks panel does NOT exempt ownTaskFile when access.can denies or returns loading/unknown.
+  deniedPaths.delete("团队/成员与分工/Alice (@alice)/任务与待办.md");
+  f.view.selectTab("tasks", "");
+  const prevRule = accessRule;
+  accessRule = (_a, p) => p.includes("Alice (@alice)")
+    ? { ok: false, reason: "protected", enforced: true, owners: ["alice-admin"] }
+    : prevRule(_a, p);
+  f.bumpRevision();
+  assert.ok(f.view.taskLock(f.state.tasks[0], f.plugin.snapshot()), "ownTaskFile must be locked when access.can denies");
+  await assert.rejects(() => f.view.editable("t-alice"), /alice-admin/);
+  await assert.rejects(() => f.view.archiveTask(f.state.tasks[0], true), /alice-admin/);
+
+  // Fail closed on unknown identity.
+  accessRule = (_a, p) => p.includes("Alice (@alice)")
+    ? { ok: false, reason: "unknown", enforced: false }
+    : prevRule(_a, p);
+  assert.ok(f.view.taskLock(f.state.tasks[0], f.plugin.snapshot()), "unknown identity reason must fail closed");
+
+  // 5. assertNoteAccess awaits ready() when access rules are loading, then settles.
+  let flipsToAllowed = true;
+  accessRule = (_a, p) => p.includes("Alice (@alice)")
+    ? (readyCount > 0 && flipsToAllowed ? { ok: true } : { ok: false, reason: "loading" })
+    : prevRule(_a, p);
+  readyCount = 0;
+  f.bumpRevision();
+  await assert.doesNotReject(() => f.view.editable("t-alice"));
+  assert.equal(readyCount, 1, "loading state awaits access.ready()");
+
+  flipsToAllowed = false;
+  readyCount = 0;
+  accessRule = (_a, p) => p.includes("Alice (@alice)")
+    ? (readyCount > 0 ? { ok: false, reason: "protected", enforced: true, owners: ["carol"] } : { ok: false, reason: "loading" })
+    : prevRule(_a, p);
+  await assert.rejects(() => f.view.editable("t-alice"), /@carol/);
+
+  // 6. TaskEditorModal and TaskDetailModal enforce access guards on convert, submit, toggle, unlinkMention, saveField.
+  accessRule = (_a, notePath) => deniedPaths.has(notePath) || notePath.includes("Bob (@bob)") || notePath === "docs/locked.md"
+    ? { ok: false, reason: "protected", enforced: true, owners: ["bob"] }
+    : { ok: true };
+  deniedPaths.add("团队/成员与分工/Alice (@alice)/任务与待办.md");
+  f.bumpRevision();
+
+  const { TaskEditorModal, TaskDetailModal } = f.taskModalsModule;
+  const editor = new TaskEditorModal(f.plugin, f.state.tasks[0], {});
+  editor.onOpen();
+  assert.equal(editor.save.disabled, true, "TaskEditorModal save disables when target note access is denied");
+  assert.match(editor.live.textContent, /Protected by @bob/);
+  await assert.rejects(() => editor.submit(), /Protected by @bob/);
+  editor.onClose();
+
+  // Convert modal check: denied target task note blocks convert(), while read-only source into writable target succeeds.
+  const convertModal = new TaskEditorModal(f.plugin, null, { title: readonlyMention.values.title, assignee: "alice", assignees: ["alice"] }, { convert: readonlyMention });
+  convertModal.onOpen();
+  await assert.rejects(() => convertModal.convert(), /Protected by @bob/);
+  assert.equal(promoteCalls.length, 0);
+  deniedPaths.delete("团队/成员与分工/Alice (@alice)/任务与待办.md");
+  convertModal.updateLive();
+  assert.equal(convertModal.save.disabled, false, "Convert save enables when target note is writable even if source is read-only");
+  await convertModal.convert();
+  assert.equal(promoteCalls.length, 1);
+  convertModal.onClose();
+
+  // TaskDetailModal disables subtask toggle on protected docs/locked.md and blocks saveField/unlinkMention if access drops.
+  f.bumpRevision();
+  const detail = new TaskDetailModal(f.plugin, "t-alice");
+  detail.onOpen();
+  const subtaskCheck = detail.modalEl.querySelectorAll("input").find(el => el.dataset.focusKey === "subtask-t-sub-check");
+  assert.ok(subtaskCheck, "Subtask checkbox should render");
+  assert.equal(subtaskCheck.disabled, true, "Subtask in protected note must disable toggle");
+  deniedPaths.add("团队/成员与分工/Alice (@alice)/任务与待办.md");
+  await assert.rejects(() => detail.unlinkMention(alicePersonalTask, "m-linked"), /Protected by @bob/);
+  detail.saveField("priority", "urgent", null, alicePersonalTask);
+  await flushMicrotasks();
+  assert.match(detail.banner.textContent, /Protected by @bob/);
+  assert.equal(mutateCalls.length, 0, "Denied detail modal actions must not call api.mutate");
+  detail.onClose();
+});
+
+test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes serialize with live current.heads", async t => {
+  const f = await createBoardFixture({
+    snapshot: {
+      actor: "alice",
+      available: true,
+      canWrite: true,
+      tasks: [],
+    },
+  });
+  t.after(() => f.cleanup());
+
+  const t1 = f.makeRecord("task", "t1", {
+    title: "Main task",
+    status: "todo",
+    priority: "low",
+    owner: "alice",
+    assignee: "alice",
+    mentions: ["m1"],
+    archived: false,
+  }, { heads: ["h1"], source: { path: "notes/alice.md", managed: true, personal: true, line: 1 } });
+  const t2 = f.makeRecord("task", "t2", {
+    title: "Sibling task",
+    status: "todo",
+    priority: "low",
+    owner: "alice",
+    assignee: "alice",
+  }, { heads: ["h1"], source: { path: "notes/alice.md", managed: true, personal: true, line: 2 } });
+  const child = f.makeRecord("task", "t-sub", {
+    title: "Subtask",
+    status: "todo",
+    owner: "alice",
+    assignee: "alice",
+    parentId: "t1",
+  }, { heads: ["s1"] });
+  f.state.tasks = [t1, t2, child];
+  f.view.state.filters.assignee = "";
+  f.bumpRevision();
+
+  let seq = 1;
+  let enforceHeadCheck = false;
+  const gates = [];
+  const calls = [];
+  f.identityApi.refresh = async () => {};
+  f.identityApi.mutate = async (kind, id, patch, opts = {}) => {
+    const gate = {};
+    gate.promise = new Promise((resolve, reject) => { gate.resolve = resolve; gate.reject = reject; });
+    calls.push({ kind, id, patch, expectedHeads: [...(opts.expectedHeads || [])] });
+    gates.push(gate);
+    await gate.promise;
+    const rec = f.state.tasks.find(item => item.id === id);
+    if (enforceHeadCheck && opts.expectedHeads && rec && JSON.stringify(rec.heads) !== JSON.stringify(opts.expectedHeads)) {
+      throw new Error("The item changed while you were reviewing it.");
+    }
+    if (rec) {
+      rec.values = { ...rec.values, ...patch };
+      rec.heads = [`h${++seq}`];
+    }
+    return { id };
+  };
+  const unlinkCalls = [];
+  f.identityApi.workspace = {
+    ...f.identityApi.workspace,
+    quarantined: [],
+    linkMention: async (mId, tId, heads, link) => {
+      unlinkCalls.push({ mId, tId, heads: [...(heads || [])], link });
+      const rec = f.state.tasks.find(item => item.id === tId);
+      if (rec && JSON.stringify(rec.heads) !== JSON.stringify(heads)) {
+        throw new Error("The item changed while you were reviewing it.");
+      }
+      if (rec) {
+        rec.values = { ...rec.values, mentions: (rec.values.mentions || []).filter(m => m !== mId) };
+        rec.heads = [`h${++seq}`];
+      }
+      return { ok: true };
+    },
+    toggleTask: async () => ({ ok: true }),
+  };
+
+  // 1. tasks-panel: queue status edit + priority edit, simulate sibling heads bump mid-flight,
+  //    ensure optimistic status stays visible and second write gets fresh heads.
+  f.view.selectTab("tasks", "");
+  f.view.layout = "list";
+  f.view.renderData();
+
+  const t1RowBefore = f.view.board.querySelectorAll(".orbit-board-task-row").find(el => el.dataset.taskId === "t1");
+  const statusBtn = t1RowBefore?.querySelectorAll("button").find(b => b.dataset.focusKey?.endsWith("-status"));
+  const prioBtn = t1RowBefore?.querySelectorAll("button").find(b => b.dataset.focusKey?.endsWith("-priority"));
+  assert.ok(t1RowBefore && statusBtn && prioBtn, "t1 row and inline status/priority buttons render");
+  const p1 = f.view.editTask(t1, { status: "in-progress" }, statusBtn, "Change status");
+  const p2 = f.view.editTask(t1, { priority: "high" }, prioBtn, "Change priority");
+  await flushMicrotasks();
+  assert.equal(calls.length, 1, "Second write waits in editQueue until first finishes");
+  assert.deepEqual(calls[0].expectedHeads, ["h1"]);
+
+  // Sibling task change in the same note bumps t1.heads while t1 write is still in-flight!
+  t1.heads = ["h-sibling"];
+  f.bumpRevision();
+  const t1RowMid = f.view.board.querySelectorAll(".orbit-board-task-row").find(el => el.dataset.taskId === "t1");
+  assert.ok(t1RowMid, "Task row still renders");
+  assert.equal(t1RowMid.dataset.status, "in-progress", "Optimistic status must survive sibling heads bump");
+
+  // Finish p1 cleanly; wait for p2 to run with t1's new live heads ("h2").
+  gates[0].resolve();
+  await p1;
+  await flushMicrotasks();
+  assert.equal(calls.length, 2, "Queued p2 runs after p1 settles");
+  assert.deepEqual(calls[1].expectedHeads, ["h2"], "p2 picks up post-p1 live heads");
+  gates[1].resolve();
+  await p2;
+  await flushMicrotasks();
+  assert.equal(t1.values.status, "in-progress");
+  assert.equal(t1.values.priority, "high");
+
+  // 2. tasks-panel archiveTask: serializes through editQueue, and failure clears optimistic token cleanly.
+  const pArch = f.view.archiveTask(t1, true);
+  await flushMicrotasks();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2].expectedHeads, [`h${seq}`]);
+  gates[2].resolve();
+  await pArch;
+  await flushMicrotasks();
+  assert.equal(t1.values.archived, true);
+
+  // Failed optimistic write drops its optimistic entry when settled.
+  t1.values.archived = false;
+  t1.values.status = "todo";
+  t1.heads = ["h9"];
+  f.bumpRevision();
+  const pFail = f.view.editTask(t1, { status: "done" }, statusBtn, "Change status");
+  await flushMicrotasks();
+  assert.ok(f.view.optimistic.has("t1"), "Optimistic entry active while failing write is in-flight");
+  gates[3].reject(new Error("Simulated write failure"));
+  await pFail;
+  await flushMicrotasks();
+  assert.equal(f.view.optimistic.has("t1"), false, "Failed write clears optimistic entry");
+
+  // Restore non-archived state for TaskDetailModal checks.
+  enforceHeadCheck = true;
+  t1.values.priority = "low";
+  t1.heads = ["h10"];
+  f.bumpRevision();
+
+  // 3. TaskDetailModal: sibling heads bump does NOT block saveField/unlinkMention, and rapid writes serialize via saveQueue.
+  const { TaskDetailModal } = f.taskModalsModule;
+  const detail = new TaskDetailModal(f.plugin, "t1");
+  detail.onOpen();
+  const displayedRecord = JSON.parse(JSON.stringify(t1));
+
+  // External sibling change bumps heads from h10 to h11 without changing status/priority/mentions.
+  t1.heads = ["h11"];
+  detail.saveField("status", "in-progress", null, displayedRecord);
+  detail.saveField("priority", "urgent", null, displayedRecord);
+  const pUnlink = detail.unlinkMention(displayedRecord, "m1");
+  await flushMicrotasks();
+
+  assert.equal(calls.length, 5, "First queued saveField runs");
+  assert.deepEqual(calls[4].expectedHeads, ["h11"], "Uses live heads h11 instead of stale displayed h10");
+  gates[4].resolve();
+  await flushMicrotasks();
+
+  assert.equal(calls.length, 6, "Second queued saveField runs sequentially");
+  assert.deepEqual(calls[5].expectedHeads, [`h${seq}`]);
+  gates[5].resolve();
+  await pUnlink;
+
+  assert.equal(unlinkCalls.length, 1);
+  assert.deepEqual(unlinkCalls[0].heads, [`h${seq - 1}`], "unlinkMention receives fresh heads after prior writes");
+
+  // Intervening peer edit on the SAME field (`priority`) rejects instead of overwriting.
+  const displayedAgain = JSON.parse(JSON.stringify(t1));
+  t1.values.priority = "low";
+  t1.heads = ["h99"];
+  detail.saveField("priority", "medium", null, displayedAgain);
+  await flushMicrotasks();
+  assert.match(detail.banner.textContent, /changed since it was displayed|review it/i);
+  assert.equal(calls.length, 6, "Same-field concurrent edit did not call api.mutate");
+  detail.onClose();
+});
+
+test("S4-03: bilateral related removal clears both editable sides and disables/explains unremovable peer/quarantined links", async t => {
+  const f = await createBoardFixture({
+    snapshot: {
+      actor: "alice",
+      available: true,
+      canWrite: true,
+      tasks: [],
+    },
+  });
+  t.after(() => f.cleanup());
+  f.identityApi.refresh = async () => {};
+
+  const tAlice = f.makeRecord("task", "t-a", {
+    title: "Alice main",
+    status: "todo",
+    owner: "alice",
+    assignee: "alice",
+    related: ["t-b"],
+  }, { heads: ["a1"], source: { path: "notes/a.md", managed: true, line: 1 } });
+  const tBoth = f.makeRecord("task", "t-b", {
+    title: "Alice symmetric",
+    status: "todo",
+    owner: "alice",
+    assignee: "alice",
+    related: ["t-a"],
+  }, { heads: ["b1"], source: { path: "notes/b.md", managed: true, line: 2 } });
+  const tPeer = f.makeRecord("task", "t-peer", {
+    title: "Bob private incoming",
+    status: "todo",
+    owner: "bob",
+    assignee: "bob",
+    permission: "owner",
+    related: ["t-a"],
+  }, { heads: ["p1"], source: { path: "notes/bob.md", managed: true, line: 3 } });
+  const tQuar = f.makeRecord("task", "t-quar", {
+    title: "Quarantined incoming",
+    status: "todo",
+    owner: "alice",
+    assignee: "alice",
+    related: ["t-a"],
+  }, { heads: ["q1"], source: { path: "notes/broken.md", managed: true, line: 4 } });
+
+  f.state.tasks = [tAlice, tBoth, tPeer, tQuar];
+  f.identityApi.workspace = {
+    ...f.identityApi.workspace,
+    quarantined: ["notes/broken.md"],
+  };
+  f.view.state.filters.assignee = "";
+  f.bumpRevision();
+
+  // 1. Bilateral removeRelation clears BOTH t-a and t-b.
+  const removed = await f.uiModule.removeRelation(f.plugin, "related", "t-a", "t-b");
+  assert.equal(removed, true);
+  assert.deepEqual(tAlice.values.related, []);
+  assert.deepEqual(tBoth.values.related, []);
+
+  // 2. TaskDetailModal shows disabled × with clear explanation for peer-owned and quarantined incoming links,
+  //    while allowing editable remote incoming links even if the current record is read-only.
+  tBoth.values.related = ["t-a"];
+  f.bumpRevision();
+
+  const { TaskDetailModal, TaskEditorModal } = f.taskModalsModule;
+  const detail = new TaskDetailModal(f.plugin, "t-a");
+  detail.onOpen();
+  const relatedButtons = detail.relatedSection.querySelectorAll("button.orbit-ui-list-remove");
+  assert.equal(relatedButtons.length, 3, "Should render remove button (enabled or disabled) for each related link");
+
+  const peerBtn = relatedButtons.find(btn => (btn.title || "").includes("Bob private incoming") || btn.closest(".orbit-ui-list-row")?.textContent.includes("Bob private incoming"));
+  const quarBtn = relatedButtons.find(btn => (btn.title || "").includes("Quarantined incoming") || btn.closest(".orbit-ui-list-row")?.textContent.includes("Quarantined incoming"));
+  const ownBtn = relatedButtons.find(btn => btn.closest(".orbit-ui-list-row")?.textContent.includes("Alice symmetric"));
+  assert.equal(peerBtn?.disabled, true, "Peer-owned incoming link × must be disabled");
+  assert.equal(peerBtn?.getAttribute("aria-disabled"), "true");
+  assert.match(peerBtn?.title || "", /cannot be removed|Bob private incoming/i);
+  assert.equal(quarBtn?.disabled, true, "Quarantined incoming link × must be disabled");
+  assert.equal(quarBtn?.getAttribute("aria-disabled"), "true");
+  assert.match(quarBtn?.title || "", /quarantined/i);
+  assert.equal(ownBtn?.disabled, false, "Editable link × stays active");
+  detail.onClose();
+
+  // Even when viewing Bob's peer-owned task (`t-peer`), incoming editable link from `t-a` stays removable.
+  tAlice.values.related = ["t-peer"];
+  f.bumpRevision();
+  const peerDetail = new TaskDetailModal(f.plugin, "t-peer");
+  peerDetail.onOpen();
+  const peerRelatedRemove = peerDetail.relatedSection.querySelector("button.orbit-ui-list-remove");
+  assert.equal(peerRelatedRemove?.disabled, false, "Editable source task incoming link remains removable from read-only peer task view");
+  peerDetail.onClose();
+
+  // 3. TaskEditorModal disables and explains unremovable peer/quarantined incoming links.
+  tAlice.values.related = [];
+  f.bumpRevision();
+  const editor = new TaskEditorModal(f.plugin, tAlice, {});
+  editor.onOpen();
+  const editorBtns = editor.modalEl.querySelectorAll('[data-field="related"] button.orbit-ui-list-remove');
+  const edPeerBtn = editorBtns.find(btn => btn.closest(".orbit-ui-list-row")?.textContent.includes("Bob private incoming"));
+  const edQuarBtn = editorBtns.find(btn => btn.closest(".orbit-ui-list-row")?.textContent.includes("Quarantined incoming"));
+  assert.equal(edPeerBtn?.disabled, true, "TaskEditorModal disables peer-owned incoming link ×");
+  assert.equal(edQuarBtn?.disabled, true, "TaskEditorModal disables quarantined incoming link ×");
+  assert.match(edQuarBtn?.title || "", /quarantined/i);
+  editor.onClose();
+});
+
+test("PERF-03: orbit-board uses orbit-core leaf modules & selective locales while keeping notifications intact", () => {
+  const srcDir = path.resolve(__dirname, "../src");
+  const files = fs.readdirSync(srcDir).filter(name => name.endsWith(".js"));
+  for (const name of files) {
+    const content = fs.readFileSync(path.join(srcDir, name), "utf8");
+    assert.equal(/require\(["']\.\.\/\.\.\/orbit-collab-core\/i18n["']\)/.test(content), false, `${name} must not import orbit-collab-core/i18n`);
+    if (name !== "core.js") {
+      assert.equal(/require\(["']\.\/core["']\)/.test(content), false, `${name} must not import ./core`);
+    }
+    assert.equal(/orbit-core\/collab\/(core|journal)(?:["']|\.js)/.test(content), false, `${name} must not import orbit-core/collab/core or journal directly`);
+  }
+
+  const pluginSource = fs.readFileSync(path.join(srcDir, "plugin.js"), "utf8");
+  assert.match(pluginSource, /registerCatalogs\(/);
+  for (const unused of ["decisions", "identity", "store", "notify", "notify-sections", "projects", "stats", "storage", "sync"]) {
+    assert.equal(new RegExp(`locales/collab/${unused}["']`).test(pluginSource), false, `plugin.js must not register unused catalog ${unused}`);
+  }
+  for (const notifFile of ["plugin.js", "posts-panel.js", "task-activity.js", "task-modals.js", "tasks-panel.js"]) {
+    const content = fs.readFileSync(path.join(srcDir, notifFile), "utf8");
+    assert.match(content, /orbit-collab-core\/notifications/, `${notifFile} keeps notifications import for @integrator`);
+  }
+});

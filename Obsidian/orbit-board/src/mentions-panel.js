@@ -9,8 +9,9 @@
 // (re-sent rounds count); documents Notify has no time for follow by activity. "Title" orders documents by file name;
 // entries keep document order. A group draws its rows when first opened, a page at a time.
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t, language } = require("../../orbit-collab-core/i18n");
-const { conflicted, friendly, richText, hierarchy, assigneesOf, errorText, collator, openMenu, MENTION_KINDS } = require("./ui");
+const { t, language } = require("../../orbit-core/runtime/i18n");
+const { canEdit } = require("../../orbit-collab-core/permissions");
+const { conflicted, friendly, richText, hierarchy, assigneesOf, errorText, collator, openMenu, MENTION_KINDS, MEMBER_ROOT, docPolicyOf, noteAccessRefusal, taskCreateTargetPath } = require("./ui");
 const { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups } = require("./rows");
 
 // Granularity follows the scanned Markdown structure; decision requests keep their own kind.
@@ -134,12 +135,13 @@ const mentionsPanel = {
         },
         rowKey: ({ record }) => record.id,
         rowSig: ({ record, depth }) => {
-          const assignees = assigneesOf(record);
+          const assignees = assigneesOf(record), access = this.mentionActionAccess(record, snapshot);
           return JSON.stringify([
             record.heads, record.values?.title, record.nativeKind, record.source,
             Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id),
             assignees, assignees.map(id => memberLabels.get(id) || ""),
             docTaskCounts.get(record.id) || 0, snapshot.canWrite, conflicted(record),
+            access.convert?.text || "", access.link?.text || "",
             this.mentionErrors?.get(record.id)?.text || "", compact, lang,
           ]);
         },
@@ -180,6 +182,26 @@ const mentionsPanel = {
     return latest;
   },
 
+  mentionActionAccess(record, snapshot) {
+    if (!snapshot.canWrite || conflicted(record)) return { convert: null, link: null };
+    const api = this.plugin.provider?.() || null;
+    if (!api?.access || typeof api.access.can !== "function") return { convert: null, link: null };
+    const app = this.app || this.plugin.app;
+    const promoteTarget = taskCreateTargetPath(app, api, snapshot, { assignees: record.assignees || [] }, { candidate: record }) || `${MEMBER_ROOT}/`;
+    const convert = noteAccessRefusal(app, api, promoteTarget, { action: "edit", actor: snapshot.actor });
+    const candidates = (snapshot.tasks || []).filter(task => !MENTION_KINDS.includes(task.nativeKind) && !conflicted(task) && task.source?.personal && canEdit(task, snapshot.actor));
+    let link = null;
+    if (candidates.length) {
+      const anyAllowed = candidates.some(task => !noteAccessRefusal(app, api, task.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(task) }));
+      if (!anyAllowed) link = noteAccessRefusal(app, api, candidates[0].source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(candidates[0]) });
+    } else {
+      const probeTarget = taskCreateTargetPath(app, api, snapshot, {}, {}) || `${MEMBER_ROOT}/`;
+      const probe = noteAccessRefusal(app, api, probeTarget, { action: "edit", actor: snapshot.actor });
+      if (probe && ["loading", "unknown", "protected", "folder"].includes(probe.verdict?.reason)) link = probe;
+    }
+    return { convert, link };
+  },
+
   // A mention: its kind, the heading trail and its first line (the rest on a second line), whom it names, when Notify
   // told the reader; convert and link on hover. A document card (the whole note assigned) names how many tasks it holds.
   renderMentionRow(body, record, snapshot, depth, notified) {
@@ -204,10 +226,13 @@ const mentionsPanel = {
     this.renderPeople(kit.cell(row, "mod-icon orbit-board-cell is-people"), assigneesOf(record), snapshot, { max: 3 });
     timeCell(row, notified);
     const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions"), blocked = !snapshot.canWrite || conflicted(record);
+    const access = this.mentionActionAccess(record, snapshot);
     const convert = kit.iconButton(actions, { icon: "list-plus", label: t("Convert to task"), size: "small", onClick: () => this.attemptMention(record.id, "Convert to task", () => this.plugin.promote(record)) });
-    convert.disabled = blocked; convert.dataset.focusKey = `${record.id}-promote`;
+    convert.disabled = blocked || Boolean(access.convert); convert.dataset.focusKey = `${record.id}-promote`;
+    if (access.convert) convert.title = access.convert.text;
     const link = kit.iconButton(actions, { icon: "link", label: t("Link to task"), size: "small", onClick: () => this.attemptMention(record.id, "Link to task", () => this.plugin.linkMention(record)) });
-    link.disabled = blocked; link.dataset.focusKey = `${record.id}-link`;
+    link.disabled = blocked || Boolean(access.link); link.dataset.focusKey = `${record.id}-link`;
+    if (access.link) link.title = access.link.text;
     const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, [
       { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openTask(record.id) },
       { title: "Open source", icon: "file-text", action: () => this.openMention(record) },

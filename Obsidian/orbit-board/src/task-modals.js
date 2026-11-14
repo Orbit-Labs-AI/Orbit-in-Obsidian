@@ -5,14 +5,16 @@
 const { Component, Notice } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { canEdit, PERMISSIONS } = require("../../orbit-collab-core/permissions");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { dateField } = require("../../orbit-collab-core/date-picker");
 const { createLiveEditor } = require("../../orbit-collab-core/live-editor");
 const { flashElement } = require("../../orbit-collab-core/reveal");
 const {
   pickTasks, pickDecision, pickNotes, taskItem, statusChip, chipList, tokenField, comboField, frequencyField, formatFrequency, PRIORITY_TONES,
 } = require("../../orbit-collab-core/pickers");
-const { STATUSES, newId, safeNotePath } = require("./core");
+const { STATUSES } = require("../../orbit-core/collab/core-constants");
+const { newId } = require("../../orbit-core/runtime/ids");
+const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const {
   VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, input, select, titleCase, conflicted, same, copy,
   short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, firstRank,
@@ -20,6 +22,9 @@ const {
   pickAssignees, commentsApi, commentsPlaceholder, localDay, options, collator, followTasks, chip,
   sortableList, compareTasks, between, rank, adminState, MENTION_KINDS, documentLinks, noteName, relatedTasks,
   holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf,
+} = require("./ui");
+const {
+  docPolicyOf, noteAccessRefusal, assertNoteAccess, taskCreateTargetPath, relatedLinkState, isQuarantinedTask,
 } = require("./ui");
 const { BoardModal, kitButton, kitField } = require("./modals");
 const { breadcrumb, fileName } = require("./mentions-panel");
@@ -553,10 +558,26 @@ class TaskEditorModal extends BoardModal {
     if (!box) return;
     for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
     const snapshot = this.plugin.snapshot(), find = id => snapshot.tasks.find(task => task.id === id);
-    const rows = [...this.related.map(id => taskListRow(find(id), id, null)),
-      ...this.incoming.filter(id => !this.related.includes(id)).map(id => ({ ...taskListRow(find(id), id, null), removable: false, hint: t("Stored on the other task: remove it there.") }))];
-    sortableList(this.plugin, box, { rows, focusKey: "editor-related", removeLabel: "Remove related task", empty: this.locked ? t("None") : "", run: (label, action, control) => this.attempt(label, action, control),
-      onRemove: this.locked ? null : id => { this.related = this.related.filter(item => item !== id); this.touch("related"); this.renderRelated(); } });
+    const api = this.plugin.provider?.() || null, current = this.id ? find(this.id) : null;
+    const draftRecord = { ...(current || { id: this.id }), values: { ...(current?.values || {}), related: this.related } };
+    const quarantined = Boolean(current && isQuarantinedTask(snapshot, current));
+    const accessRefusal = current?.source?.path ? noteAccessRefusal(this.app, api, current.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(current) }) : null;
+    const locked = this.locked || quarantined || Boolean(accessRefusal) || Boolean(current && !canWriteTask(current, snapshot.actor, true, api, this.app));
+    const ownRows = this.related.map(id => {
+      const row = taskListRow(find(id), id, null);
+      if (!locked) return row;
+      const reason = accessRefusal?.text || (quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(current) }) : "");
+      return { ...row, removeDisabled: true, ...(reason ? { removeHint: reason, hint: row.hint || reason } : {}) };
+    });
+    const incomingRows = this.incoming.filter(id => !this.related.includes(id)).map(id => {
+      const link = relatedLinkState(snapshot, this.plugin, draftRecord, id);
+      const row = taskListRow(find(id), id, null);
+      if (!link.canRemove) return { ...row, removable: true, removeDisabled: true, removeHint: link.reason, hint: link.reason };
+      return { ...row, removable: false, hint: t("Stored on the other task: remove it there.") };
+    });
+    const rows = [...ownRows, ...incomingRows];
+    sortableList(this.plugin, box, { rows, focusKey: "editor-related", removeLabel: "Remove related task", empty: locked ? t("None") : "", run: (label, action, control) => this.attempt(label, action, control),
+      onRemove: locked ? null : id => { this.related = this.related.filter(item => item !== id); this.touch("related"); this.renderRelated(); } });
     if (this.locked) return;
     kitButton(box, "Add related tasks", () => {
       pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [this.id, ...this.incoming], multiple: true, selected: this.related, title: t("Related tasks"), applyLabel: t("Apply"),
@@ -649,6 +670,8 @@ class TaskEditorModal extends BoardModal {
       const api = await this.plugin.readyProvider(true), live = api.get("task", this.candidate.id);
       if (!live || conflicted(live)) throw new Error("Source is unavailable.");
       if (typeof api.workspace?.promote !== "function") throw new Error("Update and enable Orbit Identity first.");
+      const targetPath = taskCreateTargetPath(this.app, api, this.plugin.snapshot(), values, { candidate: live });
+      if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
       this.created = await api.workspace.promote(this.candidate.id, values, { notes });
       this.plugin.notify();
       // A source that could not be pinned still converts; the dialog says so quietly before it closes.
@@ -753,16 +776,29 @@ class TaskEditorModal extends BoardModal {
 
   updateLive() {
     const snapshot = this.plugin.snapshot();
+    const api = this.plugin.provider?.() || null;
     const current = snapshot.tasks.find(task => task.id === this.id);
     const changed = this.record && (!current || !same(this.record.heads, current.heads) || !same(this.base, current.values) || !same(this.conflictBase, current.conflicts || {}));
     // A conversion follows its source: an edited mention re-renders the quote (inputs stay); a vanished one blocks saving.
     const live = this.candidate && snapshot.tasks.find(task => task.id === this.candidate.id);
     if (live && !same(live.heads, this.candidate.heads)) { this.candidate = copy(live); this.renderQuote(); }
     const missing = Boolean(this.candidate) && snapshot.available && !live;
+    let draftValues = {};
+    if (!current && api) {
+      try { draftValues = this.candidate ? this.conversion() : this.draft(); } catch { draftValues = {}; }
+    }
+    const targetPath = current?.source?.path || (!this.record && api ? taskCreateTargetPath(this.app, api, snapshot, draftValues, { candidate: this.candidate }) : "");
+    const accessRefusal = targetPath && api
+      ? noteAccessRefusal(this.app, api, targetPath, { action: "edit", actor: snapshot.actor, ...(current ? { doc: docPolicyOf(current) } : {}) })
+      : null;
+    const quarantined = Boolean(current && isQuarantinedTask(snapshot, current));
     // The status line appears only when it has something to say.
     const message = this.error || (this.unsupported.length ? t("Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.", { fields: this.unsupported.map(fieldLabel).join(", ") })
-      : !snapshot.canWrite ? snapshot.reason : missing ? "Source is unavailable." : changed ? "This task changed elsewhere. Your inputs are kept. Review the latest values before saving."
-        : conflicted(this.record) ? "Normal edits are blocked until all conflicts are explicitly resolved." : "");
+      : !snapshot.canWrite ? snapshot.reason : missing ? "Source is unavailable."
+        : quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(current) })
+          : accessRefusal ? accessRefusal.text
+            : changed ? "This task changed elsewhere. Your inputs are kept. Review the latest values before saving."
+              : conflicted(this.record) ? "Normal edits are blocked until all conflicts are explicitly resolved." : "");
     this.setStatus(this.live, message, this.error ? "error" : "warning");
     // A packed linked decision gets its title once loaded.
     const missingDecision = Boolean(this.decisionValue) && !snapshot.decisions.some(item => item.id === this.decisionValue);
@@ -781,7 +817,7 @@ class TaskEditorModal extends BoardModal {
     }
     this.reload.hidden = !changed;
     this.reload.disabled = !snapshot.available || this.saving;
-    this.save.disabled = !snapshot.canWrite || (current && !canWriteTask(current, snapshot.actor, true)) || this.unsupported.length > 0 || this.saving || missing;
+    this.save.disabled = !snapshot.canWrite || (current && !canWriteTask(current, snapshot.actor, true, api, this.app)) || quarantined || Boolean(accessRefusal) || this.unsupported.length > 0 || this.saving || missing;
   }
 
   async submit() {
@@ -794,7 +830,9 @@ class TaskEditorModal extends BoardModal {
       if (this.record) {
         const current = followTasks(api, [api.get("task", this.id)].filter(Boolean))[0]; // As the dialog showed it.
         if (!current) throw new Error("Task unavailable. Your inputs are kept.");
+        if (isQuarantinedTask(this.plugin.snapshot(), current)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(current) }));
         if (!canWriteTask(current, api.getActor(), true)) throw new Error("You do not have permission to edit this item.");
+        if (current.source?.path) await assertNoteAccess(this.app, api, current.source.path, { action: "edit", doc: docPolicyOf(current) });
         if (!same(this.conflictBase, current.conflicts || {})) throw new Error("The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.");
         const conflictKeys = Object.keys(this.conflictBase);
         if (this.unsupported.length) throw new Error("This version cannot resolve all conflicting fields.");
@@ -811,6 +849,8 @@ class TaskEditorModal extends BoardModal {
         if (!Object.hasOwn(this.base, field) && same(this.rawField(field), this.initialControls[field])) delete patch[field];
       }
       let result = null;
+      const targetPath = !this.record ? taskCreateTargetPath(this.app, api, this.plugin.snapshot(), patch) : "";
+      if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
       try { if (Object.keys(patch).length) result = await api.mutate("task", this.id, patch, { resolve, ...(this.record ? { expectedHeads: this.record.heads } : {}) }); }
       catch (error) {
         // An Identity build before 0.1.0-dev.5 knows neither field.
@@ -908,18 +948,40 @@ class TaskDetailModal extends BoardModal {
     if (this.discussion?.toggle) this.threadActions.appendChild(this.discussion.toggle);
   }
 
+  enqueueSave(action) {
+    const run = (this.saveQueue || Promise.resolve()).then(action);
+    this.saveQueue = run.catch(() => {});
+    return run;
+  }
+
   update() {
     const snapshot = this.plugin.snapshot();
+    const api = this.plugin.provider?.() || null;
     const record = snapshot.tasks.find((task) => task.id === this.id);
     this.mountDiscussion(); this.discussion?.refresh?.();
+    const quarantined = Boolean(record && isQuarantinedTask(snapshot, record));
+    const accessRefusal = record?.source?.path ? noteAccessRefusal(this.app, api, record.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(record) }) : null;
     const message = this.error || (!snapshot.available ? snapshot.reason : !record ? "Task unavailable. Your unsent comment is kept."
-      : conflicted(record) ? "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally." : !snapshot.canWrite ? snapshot.reason : "");
+      : conflicted(record) ? "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally."
+        : !snapshot.canWrite ? snapshot.reason
+          : quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(record) })
+            : accessRefusal ? accessRefusal.text : "");
     this.setStatus(this.banner, message, this.error ? "error" : "warning");
     // The linked decision, or the state of loading it when it is packed (settled): loading, failed, or here.
     const decisionId = record?.values.decisionId, linked = decisionId ? snapshot.decisions.find(item => item.id === decisionId) : null;
     const cold = decisionId && !linked ? coldRecord(this.plugin, "decision", decisionId) : null;
     // Rebuild only when the task changed, so a refresh never closes an open select or replaces focus.
+    const relatedMeta = record ? relatedTasks(snapshot, record).map(id => {
+      const other = snapshot.tasks.find(item => item.id === id);
+      const refusal = other?.source?.path && api ? noteAccessRefusal(this.app, api, other.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(other) })?.text || "" : "";
+      return [id, other?.heads, other?.values?.related, other?.source?.path, isQuarantinedTask(snapshot, other), refusal];
+    }) : null;
+    const subtaskMeta = record ? snapshot.tasks.filter(item => item.values.parentId === record.id).map(item => {
+      const refusal = item.source?.path && api ? noteAccessRefusal(this.app, api, item.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(item) })?.text || "" : "";
+      return [item.id, item.heads, item.source?.path, isQuarantinedTask(snapshot, item), refusal];
+    }) : null;
     const signature = JSON.stringify([record?.heads, record?.values, record?.assignees, record?.conflicts, record?.progress, record?.source?.path, snapshot.canWrite, snapshot.actor,
+      quarantined, accessRefusal?.text || "", relatedMeta, subtaskMeta,
       snapshot.tasks.filter(task => task.values.parentId === this.id || task.id === record?.values.parentId || (task.values.blockedBy || []).includes(this.id) || (record?.values.blockedBy || []).includes(task.id)
         || (record && relatedTasks(snapshot, record).includes(task.id)))
         .map(task => [task.id, task.heads, task.values.status, task.values.archived]), snapshot.decisions.length, this.error,
@@ -941,7 +1003,7 @@ class TaskDetailModal extends BoardModal {
     if (this.history.open) void this.loadActivity();
     if (!record) { this.documents.hidden = this.subtasks.hidden = this.prerequisites.hidden = this.relatedSection.hidden = this.mentions.hidden = this.history.hidden = true; return; }
     const value = record.values, native = MENTION_KINDS.includes(record.nativeKind);
-    const writable = snapshot.canWrite && !conflicted(record) && canWriteTask(record, snapshot.actor);
+    const writable = snapshot.canWrite && !conflicted(record) && !quarantined && canWriteTask(record, snapshot.actor, false, api, this.app);
     this.heading.replaceChildren();
     renderMarkdown(this.app, this.heading, richText(record), record.source?.path || value.note, this.summaryOwner);
     this.renderHero(record, snapshot);
@@ -1062,17 +1124,20 @@ class TaskDetailModal extends BoardModal {
         onApply: ids => { this.pendingFocus = "subtasks-adopt"; void this.attempt("Add existing tasks", () => this.adopt(record.id, ids), adopt); } }), { icon: "list-tree", mods: ["quiet", "small"] });
       adopt.dataset.focusKey = "subtasks-adopt";
     }
-    const editable = task => snapshot.canWrite && !conflicted(task) && canWriteTask(task, snapshot.actor);
+    const editable = task => snapshot.canWrite && !conflicted(task) && !isQuarantinedTask(snapshot, task) && canWriteTask(task, snapshot.actor, false, this.plugin.provider?.() || null, this.app);
     const inline = task => Boolean(task.source && !task.source.managed && !task.source.documentTask);
     const rows = children.map(task => ({
       id: task.id, title: plainTitle(task), status: task.values.status,
       render: node => renderMarkdown(this.app, node, richText(task), task.source?.path || task.values.note, this.summaryOwner),
-      check: { checked: task.values.status === "done", disabled: !editable(task), label: t("Toggle {title}", { title: taskTitle(task) }), onChange: async () => {
-        const api = await this.plugin.readyProvider(true);
-        if (!canEdit(api.get("task", task.id), api.getActor())) throw new Error("You do not have permission to edit this item.");
-        if (task.source) await api.workspace.toggleTask(task.id, task.heads);
-        else await api.mutate("task", task.id, { status: task.values.status === "done" ? "todo" : "done" }, { expectedHeads: task.heads });
-      } },
+      check: { checked: task.values.status === "done", disabled: !editable(task), label: t("Toggle {title}", { title: taskTitle(task) }), onChange: () => this.enqueueSave(async () => {
+        const api = await this.plugin.readyProvider(true), current = api.get("task", task.id);
+        if (!current || conflicted(current) || current.values.status !== task.values.status) throw new Error("The task changed since it was displayed. Review it and try again.");
+        if (isQuarantinedTask(this.plugin.snapshot(), current)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(current) }));
+        if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+        if (current.source?.path) await assertNoteAccess(this.app, api, current.source.path, { action: "edit", doc: docPolicyOf(current) });
+        if (current.source) await api.workspace.toggleTask(task.id, current.heads);
+        else await api.mutate("task", task.id, { status: current.values.status === "done" ? "todo" : "done" }, { expectedHeads: current.heads });
+      }) },
       onOpen: async () => { await this.plugin.openTask(task.id); this.close(); }, hint: t("Open details"),
       chip: conflicted(task) ? { text: t("Conflict"), tone: "red" } : statusChip(task),
       people: assigneesOf(task), sortable: editable(task) && !inline(task), removable: editable(task) && !inline(task),
@@ -1103,6 +1168,8 @@ class TaskDetailModal extends BoardModal {
   // task named, when the reader may not edit it). One button adds several.
   renderRelated(record, snapshot, writable, native) {
     const section = this.relatedSection, ids = relatedTasks(snapshot, record), editable = writable && !native;
+    const links = ids.map(id => [id, relatedLinkState(snapshot, this.plugin, record, id)]);
+    const anyRemovable = links.some(([, link]) => link.canRemove);
     section.hidden = native || (!ids.length && !(editable && holdsRelated(record)));
     if (section.hidden) return;
     const header = element(section, "div", "orbit-board-section-header");
@@ -1112,14 +1179,19 @@ class TaskDetailModal extends BoardModal {
     if (editable) {
       const add = kitButton(header, "Add related tasks", () => pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [record.id, ...ids], multiple: true, title: t("Related tasks"), applyLabel: t("Apply"),
         describe: this.reasons("related", task => [record.id, task.id]),
-        onApply: chosen => { this.pendingFocus = "related-add"; void this.attempt("Add related tasks", async () => { for (const id of chosen) await addRelation(this.plugin, "related", record.id, id); }, add); } }), { icon: "plus", mods: ["quiet", "small"] });
+        onApply: chosen => { this.pendingFocus = "related-add"; void this.attempt("Add related tasks", () => this.enqueueSave(async () => { for (const id of chosen) await addRelation(this.plugin, "related", record.id, id); }), add); } }), { icon: "plus", mods: ["quiet", "small"] });
       add.dataset.focusKey = "related-add";
     }
     const find = id => snapshot.tasks.find(task => task.id === id);
     const open = id => async () => { await this.plugin.openTask(id); this.close(); };
-    sortableList(this.plugin, section, { rows: ids.map(id => taskListRow(find(id), id, find(id) ? open(id) : null)), focusKey: "related", empty: t("None"), removeLabel: "Remove related task",
+    const rows = links.map(([id, link]) => {
+      const row = { ...taskListRow(find(id), id, find(id) ? open(id) : null), removable: true };
+      if (link.canRemove) return row;
+      return { ...row, removeDisabled: true, removeHint: link.reason, hint: row.hint ? `${row.hint} · ${link.reason}` : link.reason };
+    });
+    sortableList(this.plugin, section, { rows, focusKey: "related", empty: t("None"), removeLabel: "Remove related task",
       run: (label, action, control) => this.attempt(label, action, control),
-      onRemove: editable ? id => { this.pendingFocus = "related-add"; return removeRelation(this.plugin, "related", record.id, id); } : null });
+      onRemove: !native && anyRemovable ? id => { this.pendingFocus = editable ? "related-add" : "related"; return this.enqueueSave(() => removeRelation(this.plugin, "related", record.id, id)); } : null });
   }
 
   // Stores a subtask's place among its siblings: a rank between its new neighbours. When they have no room between them
@@ -1128,12 +1200,14 @@ class TaskDetailModal extends BoardModal {
     const api = await this.plugin.readyProvider(true), byId = new Map(children.map(task => [task.id, task])), index = order.indexOf(id);
     // Tasks of one member task note share its revision, so after the first write a renumbering continues from the
     // current revision of each sibling (its rank was checked against the displayed order before).
-    const write = async (task, value, guarded = true) => {
+    const write = (task, value, guarded = true) => this.enqueueSave(async () => {
       const current = api.get("task", task.id);
-      if (!current || conflicted(current) || (guarded && !same(current.heads, task.heads)) || rank(current) !== rank(task)) throw new Error("The task changed since it was displayed. Review it and try again.");
+      if (!current || conflicted(current) || (guarded && rank(current) !== rank(task))) throw new Error("The task changed since it was displayed. Review it and try again.");
+      if (isQuarantinedTask(this.plugin.snapshot(), current)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(current) }));
       if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+      if (current.source?.path) await assertNoteAccess(this.app, api, current.source.path, { action: "edit", doc: docPolicyOf(current) });
       if (rank(current) !== value) await api.mutate("task", task.id, { rank: value }, { expectedHeads: current.heads });
-    };
+    });
     let value = null;
     try { value = between(byId.get(order[index - 1]), byId.get(order[index + 1])); } catch { value = null; }
     if (value !== null) { await write(byId.get(id), value); return; }
@@ -1142,12 +1216,16 @@ class TaskDetailModal extends BoardModal {
     for (const [position, task] of tasks.entries()) await write(task, (position + 1) * 1024, position === 0);
   }
 
-  async detachSubtask(task) {
+  detachSubtask(task) {
     if (!task) return;
-    const api = await this.plugin.readyProvider(true), current = api.get("task", task.id);
-    if (!current || conflicted(current) || !same(current.heads, task.heads)) throw new Error("The task changed since it was displayed. Review it and try again.");
-    if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
-    await api.mutate("task", task.id, { parentId: "" }, { expectedHeads: task.heads });
+    return this.enqueueSave(async () => {
+      const api = await this.plugin.readyProvider(true), current = api.get("task", task.id);
+      if (!current || conflicted(current) || (current.values.parentId || "") !== (task.values.parentId || "")) throw new Error("The task changed since it was displayed. Review it and try again.");
+      if (isQuarantinedTask(this.plugin.snapshot(), current)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(current) }));
+      if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+      if (current.source?.path) await assertNoteAccess(this.app, api, current.source.path, { action: "edit", doc: docPolicyOf(current) });
+      await api.mutate("task", task.id, { parentId: "" }, { expectedHeads: current.heads });
+    });
   }
 
   // Prerequisites (Blocked by) work like subtasks: one list row per task in the stored order of `blockedBy` (sortable by
@@ -1201,11 +1279,17 @@ class TaskDetailModal extends BoardModal {
       onRemove: editable ? id => this.unlinkMention(record, id) : null });
   }
 
-  async unlinkMention(record, id) {
-    const api = await this.plugin.readyProvider(true), current = api.get("task", record.id);
-    if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("The task changed since it was displayed. Review it and try again.");
-    await api.workspace.linkMention(id, record.id, record.heads, false);
-    this.plugin.notify();
+  unlinkMention(record, id) {
+    return this.enqueueSave(async () => {
+      const api = await this.plugin.readyProvider(true), current = api.get("task", record.id);
+      const shownMentions = record.values.mentions || [], liveMentions = current?.values?.mentions || [];
+      if (!current || conflicted(current) || !same(liveMentions, shownMentions)) throw new Error("The task changed since it was displayed. Review it and try again.");
+      if (isQuarantinedTask(this.plugin.snapshot(), current)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(current) }));
+      if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+      if (current.source?.path) await assertNoteAccess(this.app, api, current.source.path, { action: "edit", doc: docPolicyOf(current) });
+      await api.workspace.linkMention(id, record.id, current.heads, false);
+      this.plugin.notify();
+    });
   }
 
   addPrerequisites(record, snapshot) {
@@ -1359,12 +1443,21 @@ class TaskDetailModal extends BoardModal {
     label ||= { status: "Change status", priority: "Change priority", due: "Change due date", links: "Link document", note: "Link document", labels: "Change labels",
       project: "Change project", cycle: "Change cycle", parentId: "Change parent task", decisionId: "Change linked decision", blockedBy: "Change prerequisites",
       permission: "Change permissions", archived: "Change status" }[name] || "Save task";
-    void this.attempt(label, async () => {
+    const fieldShown = (task, key) => {
+      const val = task?.values?.[key];
+      if (key === "archived") return Boolean(val);
+      if (Array.isArray(val) || ["labels", "blockedBy", "related", "links", "assignees"].includes(key)) return val || [];
+      return val ?? "";
+    };
+    void this.attempt(label, () => this.enqueueSave(async () => {
       const api = await this.plugin.readyProvider(true), current = api.get("task", this.id);
-      if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("The task changed since it was displayed. Review it and try again.");
+      if (!current || conflicted(current)) throw new Error("The task changed since it was displayed. Review it and try again.");
+      if (isQuarantinedTask(this.plugin.snapshot(), current)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(current) }));
       if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
-      await api.mutate("task", this.id, patch, { expectedHeads: record.heads });
-    }, control);
+      if (current.source?.path) await assertNoteAccess(this.app, api, current.source.path, { action: "edit", doc: docPolicyOf(current) });
+      if (Object.keys(patch).some(key => !same(fieldShown(current, key), fieldShown(record, key)))) throw new Error("The task changed since it was displayed. Review it and try again.");
+      await api.mutate("task", this.id, patch, { expectedHeads: current.heads });
+    }), control);
   }
 
   renderFooter(record, snapshot, writable, native) {

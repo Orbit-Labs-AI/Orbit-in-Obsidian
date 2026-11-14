@@ -3,7 +3,7 @@
 // A task's History section (task details): audit actions, observed changes, moves and deletions of its documents, as one
 // list of rows, newest first. Read when History opens, never on a refresh.
 const { setIcon } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { observedItem, stable, changedPair } = require("../../orbit-collab-core/history-store");
 const { documentEvents, documentLifecycle } = require("../../orbit-collab-core/notifications");
 const { relativeTime } = require("../../orbit-collab-core/ui-kit");

@@ -5,7 +5,7 @@
 // tasks-panel.js, where cells are edited in place.
 const { setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-list");
 
 // The rows of a tab on one grid (`cols`), compact when the tab's density says so.
