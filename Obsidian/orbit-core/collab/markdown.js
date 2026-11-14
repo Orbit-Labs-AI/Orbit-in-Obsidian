@@ -141,6 +141,21 @@ function pickSafeAnchorIndex(blockLines, preferredIndex, allowedIndices = null) 
   return -1;
 }
 
+const stripCommentProjection = (text) => String(text || "")
+  .replace(/\r\n/g, "\n")
+  .replace(/\n*<!-- orbit-comments:begin [^\n]+\n[\s\S]*?<!-- orbit-comments:end [^\n]+(?:\n|$)/g, "\n")
+  .trimEnd();
+
+function taskBlockHead(fm, blockText) {
+  const header = JSON.stringify({
+    orbit_editors: loginList(fm?.orbit_editors),
+    orbit_kind: fm?.orbit_kind || "",
+    orbit_owner: fm?.orbit_owner ?? null,
+    orbit_permission: fm?.orbit_permission || "team",
+  });
+  return digest(`${header}\0${stripCommentProjection(blockText)}`);
+}
+
 function scanMarkdown(path, raw, parseYaml, members = []) {
   if (!safePath(path)) return [];
   if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) {
@@ -211,29 +226,34 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
       if (data.note && !safePath(data.note)) throw new Error("Personal task has an unsafe related-note path.");
       if (Buffer.byteLength(text, "utf8") > 65536) throw new Error("A task block exceeds 64 KiB.");
       const line = raw.slice(0, task.start).split("\n").length - 1;
-      records.push(makeRecord(
-        data.id,
-        "task",
-        data.assignees,
-        { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line },
-        {
-          line,
-          endLine: line + text.split("\n").length - 1,
-          primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1,
-          blockId: `orbit-${data.id}`,
-          text,
-          hash: digest(text),
-          checkbox: task.checkbox,
-          checkStatus: checkState(task.checkbox),
-          managed: true,
-          personal: true,
-          stable: true,
-          structure: "task",
-          section: task.section,
-          headings: [],
-          headingLink: "",
-        }
-      ));
+      const blockHead = taskBlockHead(fm, text);
+      records.push({
+        ...makeRecord(
+          data.id,
+          "task",
+          data.assignees,
+          { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line },
+          {
+            line,
+            endLine: line + text.split("\n").length - 1,
+            primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1,
+            blockId: `orbit-${data.id}`,
+            text,
+            hash: digest(text),
+            blockHead,
+            checkbox: task.checkbox,
+            checkStatus: checkState(task.checkbox),
+            managed: true,
+            personal: true,
+            stable: true,
+            structure: "task",
+            section: task.section,
+            headings: [],
+            headingLink: "",
+          }
+        ),
+        heads: [blockHead],
+      });
     }
     const start = raw.slice(0, personal.begin.start).split("\n").length - 1 - offset;
     const end = raw.slice(0, personal.end.start).split("\n").length - 1 - offset;
@@ -681,4 +701,5 @@ module.exports = {
   patchBlock,
   linkChildren,
   emojiPriority,
+  taskBlockHead,
 };

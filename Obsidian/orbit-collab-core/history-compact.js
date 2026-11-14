@@ -21,10 +21,11 @@
 // differing copies of one record. A pass that stopped halfway is finished by running it again. A dry run reads and
 // counts and writes nothing.
 const { createHash } = require("node:crypto");
-const { gitIgnores, validLogin } = require("./core");
+const { gitIgnores } = require("../orbit-core/node/git-ignores");
+const { validLogin } = require("../orbit-core/runtime/login");
 const { assertPhysicalPath } = require("./markdown");
 const { observedItem, changedPair, stable, entryOf, packChunks, PACK_LIMITS } = require("./history-store");
-const { t } = require("./i18n");
+const { t } = require("../orbit-core/runtime/i18n");
 
 const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
 const HOUR_MS = 3600000, READ_BATCH = 16;

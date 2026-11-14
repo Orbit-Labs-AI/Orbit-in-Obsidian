@@ -1,7 +1,7 @@
 "use strict";
 // Shared helpers for inline discussion consumers and adjacent nonmodal panels.
 // Keep both interfaces available while consumers are upgraded together.
-const { t } = require("./i18n");
+const { t } = require("../orbit-core/runtime/i18n");
 function rectOf(anchor) {
   try {
     const target = typeof anchor === "function" ? anchor() : anchor;

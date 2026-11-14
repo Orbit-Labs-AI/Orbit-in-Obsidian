@@ -15,6 +15,7 @@ const coreConst = require("./core-constants");
 const { assertCanEdit } = require("./permissions");
 const tallyMod = require("./decisions-tally");
 const packMod = require("./pack");
+const { gitIgnores } = require("../node/git-ignores");
 
 const {
   ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
@@ -56,28 +57,22 @@ function loginFromEmail(email) {
   return validLogin(login) ? login : null;
 }
 
-function readIdentity(basePath) {
-  return new Promise((resolve, reject) => {
-    execFile("git", ["-C", basePath, "rev-parse", "--show-toplevel"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (error, stdout) => {
-      if (error) return reject(new Error("Cannot read this vault's Git repository. Git must be installed and the vault must be a repository."));
-      const { resolve: resolvePath } = require("node:path");
-      const { realpathSync } = require("node:fs");
-      try { ensure(realpathSync(resolvePath(stdout.trim())) === realpathSync(resolvePath(basePath)), "The vault must be the Git repository root."); }
-      catch (failure) { return reject(failure); }
-      execFile("git", ["-C", basePath, "config", "--get", "user.email"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (failure, email) => {
-        if (failure && failure.code !== 1) return reject(new Error("Git user.email could not be read. No identity was selected."));
-        resolve(loginFromEmail(email));
-      });
-    });
+function gitOutput(basePath, args) {
+  return new Promise((resolve) => {
+    execFile("git", ["-C", basePath, ...args], { timeout: 5000, maxBuffer: 8192, windowsHide: true },
+      (error, stdout) => resolve({ error, stdout }));
   });
 }
 
-// Whether Git ignores any of these vault paths (`git check-ignore --no-index -q`): true or false, or null without a vault
-// path, a repository or Git. Packing removes loose files only when its packs reach the team.
-function gitIgnores(base, paths) {
-  if (!base || !paths.length) return Promise.resolve(null);
-  return new Promise((resolve) => execFile("git", ["-C", base, "check-ignore", "--no-index", "-q", "--", ...paths], { timeout: 5000, maxBuffer: 8192, windowsHide: true },
-    (error) => resolve(!error ? true : error.code === 1 ? false : null)));
+async function readIdentity(basePath) {
+  const [top, email] = await Promise.all([
+    gitOutput(basePath, ["rev-parse", "--show-toplevel"]),
+    gitOutput(basePath, ["config", "--get", "user.email"]),
+  ]);
+  if (top.error) throw new Error("Cannot read this vault's Git repository. Git must be installed and the vault must be a repository.");
+  ensure(fs.realpathSync(paths.resolve(top.stdout.trim())) === fs.realpathSync(paths.resolve(basePath)), "The vault must be the Git repository root.");
+  if (email.error && email.error.code !== 1) throw new Error("Git user.email could not be read. No identity was selected.");
+  return loginFromEmail(email.stdout);
 }
 
 class Journal {
@@ -499,13 +494,32 @@ class Journal {
   async verify() {
     if (this.verifying || this.disposed) return 0;
     this.verifying = true;
+    const VERIFY_SAMPLE = 8;
     const span = this.logger?.span?.("journal.verify"), items = [];
-    let differing = 0;
+    let differing = 0, checked = 0;
     try {
       for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) if (entry.unverified) items.push([path, entry, cache === this.looseFiles ? entry.event : entry.value]);
       this.unverified = 0;
-      await inBatches(items, READ_BATCH, async ([path, entry, value]) => {
+      const mustRead = [], matching = [];
+      await inBatches(items, READ_BATCH, async (item) => {
+        const [path, entry] = item;
         delete entry.unverified;
+        let info = null;
+        try {
+          info = (this.adapter.stat ? await this.adapter.stat(path) : null) || (this.fileStat ? this.syncStat(path) : null);
+        } catch { info = null; }
+        const mtime = info?.mtime ?? info?.mtimeMs;
+        const sameStat = Boolean(info && Number.isFinite(entry.size) && Number.isFinite(entry.mtime) && info.size === entry.size && mtime === entry.mtime);
+        if (sameStat) matching.push(item);
+        else mustRead.push(item);
+      });
+      const sampleCount = Math.min(VERIFY_SAMPLE, Math.floor(matching.length / 8));
+      if (sampleCount > 0) {
+        const step = matching.length / sampleCount;
+        for (let i = 0; i < sampleCount; i++) mustRead.push(matching[Math.floor(i * step)]);
+      }
+      checked = mustRead.length;
+      await inBatches(mustRead, READ_BATCH, async ([path, entry, value]) => {
         let text;
         // A file that went or cannot be read now is the next load's matter.
         try { text = await this.adapter.read(path); } catch { return; }
@@ -515,10 +529,10 @@ class Journal {
         if (!same) { differing++; entry.size = NaN; this.touch(path); }
       });
       if (differing) {
-        this.logger?.warn?.("journal.cache-mismatch", { files: differing, checked: items.length });
+        this.logger?.warn?.("journal.cache-mismatch", { files: differing, checked });
         try { await this.refresh(); } catch { /* Diagnostics stay visible to the next refresh. */ }
       }
-    } finally { this.verifying = false; span?.end({ files: items.length, differing }); }
+    } finally { this.verifying = false; span?.end({ files: items.length, checked, differing }); }
     return differing;
   }
   // Stops the background work of this journal and writes its cache now (Identity calls it when it unloads).

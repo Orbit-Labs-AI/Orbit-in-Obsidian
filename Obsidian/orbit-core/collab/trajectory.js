@@ -11,8 +11,9 @@
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const { button } = require("./ui-kit");
-const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = require("./core");
-const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = require("./notifications");
+const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = require("./core-constants");
+const { decisionState, voteDeadline } = require("./decisions-tally");
+const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = require("./notification-links");
 
 // Review states: chip label and tone, and the lane title on the Board.
 const REVIEW_STATES = Object.freeze({

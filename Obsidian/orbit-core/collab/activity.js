@@ -2,7 +2,8 @@
 
 // Activity rows for Orbit Notify (Orbit-Tools/docs/orbit-notifications-design.md, sections 3 and 4): the net change from
 // base to head made by other members, classified for one reader. Rows hold kinds, logins, paths, lines, IDs and times, never text.
-const { validLogin, validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS } = require("./core");
+const { validLogin } = require("../runtime/login");
+const { validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS } = require("./core-constants");
 const { storePath, recordPath, recordAt, inStore, ROOT, PLACES, canonicalPath, spelledLike } = require("./store-layout");
 const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { documentAuthors, documentOwner } = require("./document-metadata");

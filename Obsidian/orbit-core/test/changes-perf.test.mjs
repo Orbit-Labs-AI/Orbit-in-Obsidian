@@ -29,4 +29,44 @@ describe("collab changes shared utilities (V3-33b, V2-COMP-04, S6-03, PERF-06)",
     assert.equal(mapped.get(1), 2);
     assert.equal(mapped.get(2), 3);
   });
+
+  it("bounds listChanges concurrency (<= 2), deduplicates in-flight calls, and caches per HEAD (PERF-06, PERF-15)", async () => {
+    let head = "1111111111111111111111111111111111111111";
+    let active = 0;
+    let peakActive = 0;
+    let noteLogCalls = 0;
+    const mockGit = {
+      head: async () => head,
+      noteLog: async (p) => {
+        noteLogCalls++;
+        active++;
+        peakActive = Math.max(peakActive, active);
+        await new Promise(resolve => setTimeout(resolve, 12));
+        active--;
+        return [{ sha: head, parents: [], at: Date.now(), login: "alice", message: "edit", paths: [{ status: "M", path: p, oldPath: p }] }];
+      },
+    };
+    const app = { vault: { adapter: { getBasePath: () => "/synthetic" } } };
+
+    // Concurrency cap across 5 distinct files <= 2, while duplicate concurrent path shares in-flight promise.
+    const results = await Promise.all([
+      changes.listChanges(app, "a.md", { git: mockGit }),
+      changes.listChanges(app, "a.md", { git: mockGit }),
+      changes.listChanges(app, "b.md", { git: mockGit }),
+      changes.listChanges(app, "c.md", { git: mockGit }),
+      changes.listChanges(app, "d.md", { git: mockGit }),
+    ]);
+    assert.equal(results.length, 5);
+    assert.ok(peakActive <= 2, `peak concurrency ${peakActive} exceeded 2`);
+    assert.equal(noteLogCalls, 4, "duplicate in-flight a.md call should share single noteLog");
+
+    // Repeated read with unchanged HEAD hits cache without calling noteLog again.
+    await changes.listChanges(app, "a.md", { git: mockGit });
+    assert.equal(noteLogCalls, 4);
+
+    // Advancing HEAD invalidates cached entry.
+    head = "2222222222222222222222222222222222222222";
+    await changes.listChanges(app, "a.md", { git: mockGit });
+    assert.equal(noteLogCalls, 5);
+  });
 });

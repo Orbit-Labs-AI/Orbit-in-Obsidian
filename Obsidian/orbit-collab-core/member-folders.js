@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const paths = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { parseYaml } = require("obsidian");
-const { validLogin } = require("./core");
+const { validLogin } = require("../orbit-core/runtime/login");
 const { assertPhysicalPath, splitFrontmatter, hiddenPath } = require("./markdown");
 const { place, inStore } = require("./store-layout");
 const { MANAGED_NOTICE } = require("./personal-tasks");
@@ -12,7 +12,7 @@ const { documentPolicy } = require("./document-metadata");
 const { serialize } = require("./properties");
 const { validateAlias } = require("./people");
 const { assertCanEdit } = require("./permissions");
-const { t } = require("./i18n");
+const { t } = require("../orbit-core/runtime/i18n");
 
 // These paths are data-format defaults, independent of the UI language.
 // The default layout (0.0.x and other vaults): member folders under 团队/成员与分工, weekly folders under 团队/进展汇报/周报.

@@ -8,7 +8,8 @@
 const constants = require("./core-constants");
 const tally = require("./decisions-tally");
 const pack = require("./pack");
-const { Journal, gitIgnores, loginFromEmail, readIdentity } = require("./journal");
+const { Journal, loginFromEmail, readIdentity } = require("./journal");
+const { gitIgnores } = require("../node/git-ignores");
 const { newId } = require("../runtime/ids");
 
 module.exports = {
