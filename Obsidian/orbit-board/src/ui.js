@@ -7,6 +7,7 @@ const { normalize, blocks, displayLines } = require("../../orbit-collab-core/exc
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t, language } = require("../../orbit-collab-core/i18n");
 const relevance = require("../../orbit-collab-core/relevance");
+const { sanitizeRenderedDom } = require("../../orbit-core/markdown/safe-markdown");
 const { PRIORITIES, safeNotePath } = require("./core");
 
 const VIEW_TYPE = "orbit-board";
@@ -139,9 +140,188 @@ function sourceMarkdown(record) {
   const source = normalize(text);
   return displayLines(source.split("\n"), [...new Set(blocks(source).map(block => block.type))]) || richText(record, true);
 }
+// V3-22: neutralize inline raw HTML tags/autolinks outside CommonMark code fences & multi-backtick code spans,
+// then delegate baseline DOM sanitization to orbit-core and enforce Board's link-scheme & tracking-media policy.
+const HTML_START_CHAR = /[A-Za-z!/\?%]/;
+const BOARD_MEDIA_TAGS = new Set(["IMG", "VIDEO", "AUDIO", "SOURCE", "TRACK", "IMAGE", "FEIMAGE"]);
+const BOARD_URL_ATTRS = new Set(["href", "xlink:href", "action", "formaction", "data-href"]);
+const BOARD_MEDIA_ATTRS = new Set(["src", "poster", "data"]);
+const BOARD_SAFE_LINK_SCHEMES = new Set(["http:", "https:", "mailto:"]);
+const BOARD_LOCAL_OBSIDIAN_ASSET = /^app:\/\/obsidian\.md\//i;
+const BOARD_URL_SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+
+function escapeHtmlOutsideCode(input) {
+  const source = String(input ?? "").replace(/\0/g, "\uFFFD");
+  if (!source.includes("<")) return source;
+  const out = [];
+  let i = 0, atLineStart = true, fenceChar = "", fenceLen = 0;
+  while (i < source.length) {
+    if (atLineStart) {
+      let j = i, spaces = 0;
+      while (j < source.length && source[j] === " " && spaces < 4) { spaces++; j++; }
+      const ch = source[j];
+      if (spaces <= 3 && (ch === "`" || ch === "~")) {
+        let run = 0;
+        while (source[j + run] === ch) run++;
+        if (run >= 3) {
+          const lineEnd = source.indexOf("\n", j + run);
+          const endIdx = lineEnd < 0 ? source.length : lineEnd + 1;
+          const tail = source.slice(j + run, lineEnd < 0 ? source.length : lineEnd);
+          if (!fenceChar) {
+            if (ch !== "`" || !tail.includes("`")) {
+              fenceChar = ch; fenceLen = run;
+              out.push(source.slice(i, endIdx));
+              i = endIdx; atLineStart = true;
+              continue;
+            }
+          } else if (ch === fenceChar && run >= fenceLen && /^[ \t]*\r?$/.test(tail)) {
+            fenceChar = ""; fenceLen = 0;
+            out.push(source.slice(i, endIdx));
+            i = endIdx; atLineStart = true;
+            continue;
+          }
+        }
+      }
+      if (fenceChar) {
+        const lineEnd = source.indexOf("\n", i);
+        const endIdx = lineEnd < 0 ? source.length : lineEnd + 1;
+        out.push(source.slice(i, endIdx));
+        i = endIdx; atLineStart = true;
+        continue;
+      }
+    }
+    const ch = source[i];
+    if (ch === "\n") {
+      out.push(ch); i++; atLineStart = true; continue;
+    }
+    atLineStart = false;
+    if (ch === "\\" && i + 1 < source.length) {
+      out.push(ch, source[i + 1]); i += 2; continue;
+    }
+    if (ch === "`") {
+      let run = 0;
+      while (source[i + run] === "`") run++;
+      let scan = i + run, closeIdx = -1;
+      while (scan < source.length) {
+        if (source[scan] === "`") {
+          let closeRun = 0;
+          while (source[scan + closeRun] === "`") closeRun++;
+          if (closeRun === run) { closeIdx = scan + closeRun; break; }
+          scan += closeRun;
+        } else scan++;
+      }
+      if (closeIdx > 0) {
+        out.push(source.slice(i, closeIdx));
+        i = closeIdx;
+        atLineStart = source[i - 1] === "\n";
+      } else {
+        out.push(source.slice(i, i + run));
+        i += run;
+      }
+      continue;
+    }
+    if (ch === "<" && i + 1 < source.length && HTML_START_CHAR.test(source[i + 1])) {
+      out.push("&lt;");
+      i++;
+      continue;
+    }
+    out.push(ch);
+    i++;
+  }
+  return out.join("");
+}
+
+function normalizedScheme(value) {
+  const cleaned = String(value ?? "").replace(/[\u0000-\u0020\u007f]+/g, "");
+  if (!cleaned) return { cleaned, scheme: "", protocolRelative: false };
+  if (cleaned.startsWith("//")) return { cleaned, scheme: "", protocolRelative: true };
+  const match = BOARD_URL_SCHEME.exec(cleaned);
+  return { cleaned, scheme: match ? match[1].toLowerCase() + ":" : "", protocolRelative: false };
+}
+
+function isSafeLinkUrl(value) {
+  const { cleaned, scheme, protocolRelative } = normalizedScheme(value);
+  if (!cleaned) return true;
+  if (protocolRelative) return false;
+  if (!scheme) return true;
+  return BOARD_SAFE_LINK_SCHEMES.has(scheme);
+}
+
+function isSafeMediaUrl(value) {
+  const { cleaned, scheme, protocolRelative } = normalizedScheme(value);
+  if (!cleaned) return false;
+  if (protocolRelative) return false;
+  if (!scheme) return true;
+  return BOARD_LOCAL_OBSIDIAN_ASSET.test(cleaned);
+}
+
+function neutralizeMediaNode(node) {
+  const doc = node.ownerDocument;
+  if (String(node.tagName || "").toUpperCase() === "IMG" && doc?.createTextNode) {
+    const alt = String(node.getAttribute?.("alt") || "").trim();
+    node.replaceWith(doc.createTextNode(alt ? `[${alt}]` : ""));
+  } else {
+    node.remove();
+  }
+}
+
+function sanitizeBoardMarkdown(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return root;
+  sanitizeRenderedDom(root);
+  const nodes = Array.from(root.querySelectorAll("*"));
+  for (const node of nodes) {
+    if (!node || !node.parentNode) continue;
+    const tag = String(node.tagName || "").toUpperCase();
+    let removedMedia = false;
+    for (const attr of Array.from(node.attributes || [])) {
+      const name = String(attr.name || "").toLowerCase();
+      const val = String(attr.value || "");
+      if (name === "background") {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+      if (BOARD_URL_ATTRS.has(name)) {
+        const valid = BOARD_MEDIA_TAGS.has(tag) ? isSafeMediaUrl(val) : isSafeLinkUrl(val);
+        if (!valid) {
+          node.removeAttribute(attr.name);
+          if (BOARD_MEDIA_TAGS.has(tag)) removedMedia = true;
+        }
+        continue;
+      }
+      if (BOARD_MEDIA_ATTRS.has(name)) {
+        if (!isSafeMediaUrl(val)) {
+          node.removeAttribute(attr.name);
+          if (BOARD_MEDIA_TAGS.has(tag) && (name === "src" || name === "poster" || name === "data")) removedMedia = true;
+        }
+        continue;
+      }
+      if (name === "srcset") {
+        const urls = val.split(",").map(part => part.trim().split(/\s+/)[0]).filter(Boolean);
+        if (urls.some(url => !isSafeMediaUrl(url))) {
+          node.removeAttribute(attr.name);
+          if (BOARD_MEDIA_TAGS.has(tag)) removedMedia = true;
+        }
+      }
+    }
+    if (removedMedia) {
+      neutralizeMediaNode(node);
+      continue;
+    }
+    if (tag === "A") {
+      const href = node.getAttribute?.("href") || "";
+      if (/^https?:/i.test(href)) node.setAttribute?.("rel", "noopener noreferrer");
+    }
+  }
+  return root;
+}
+
 function renderMarkdown(app, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
-  void Promise.resolve(MarkdownRenderer.render(app, text || "", target, sourcePath || "", owner)).then(() => tidyMentions(target), () => {
+  const safeText = escapeHtmlOutsideCode(text || "");
+  void Promise.resolve(MarkdownRenderer.render(app, safeText, target, sourcePath || "", owner)).then(() => {
+    sanitizeBoardMarkdown(target);
+    tidyMentions(target);
+  }, () => {
     target.textContent = t("Preview unavailable. Open the source to read this content.");
   });
   return target;
@@ -426,10 +606,16 @@ function renderConflicts(parent, record, snapshot) {
   for (const [field, candidates] of Object.entries(record.conflicts || {})) {
     const detail = element(parent, "details", "orbit-board-conflict");
     element(detail, "summary", "", t("{field} · conflicting versions", { field: fieldLabel(field) }));
-    for (const candidate of candidates) {
-      element(detail, "p", "orbit-board-help", `${candidate.by || candidate.actor ? `@${candidate.by || candidate.actor}` : t("Unknown")} · ${dateTime(candidate.at)}`);
-      element(detail, "pre", "orbit-board-plain", fieldValue(field, candidate.value, snapshot, record));
-    }
+    let built = false;
+    const fill = () => {
+      if (built) return;
+      built = true;
+      for (const candidate of candidates) {
+        element(detail, "p", "orbit-board-help", `${candidate.by || candidate.actor ? `@${candidate.by || candidate.actor}` : t("Unknown")} · ${dateTime(candidate.at)}`);
+        element(detail, "pre", "orbit-board-plain", fieldValue(field, candidate.value, snapshot, record));
+      }
+    };
+    detail.addEventListener("toggle", () => { if (detail.open) fill(); });
   }
 }
 
@@ -439,7 +625,7 @@ module.exports = {
   element, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
   taskTitle, friendly, sourceLabel, richText, sourceMarkdown, renderMarkdown, recordEntries, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters,
   memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, firstRank, changedFields, assertUnchanged,
-  renderConflicts,
+  renderConflicts, escapeHtmlOutsideCode, sanitizeBoardMarkdown,
 };
 
 // Tasks panel helpers: inline errors, compact due dates, subtask progress, the single jump target and assignee picking.
@@ -480,8 +666,8 @@ function taskLocation(record) {
 async function openTaskLocation(plugin, record) {
   if (record.source?.path) {
     const api = plugin.provider();
-    if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
-    return api.workspace.openSource(record.id);
+    if (typeof api?.workspace?.openSource === "function") return api.workspace.openSource(record.id);
+    return plugin.openNote(record.source.path);
   }
   if (record.values.note) return plugin.openNote(record.values.note);
   throw new Error("This task has no source document.");
@@ -489,13 +675,17 @@ async function openTaskLocation(plugin, record) {
 // Opens the member picker and saves against the displayed revision; `run` reports errors inline.
 function pickAssignees(plugin, task, run) {
   const api = plugin.provider();
+  if (!api || (task.source ? typeof api.pickMembers !== "function" : typeof api.pickMember !== "function")) {
+    void run(async () => { await plugin.readyProvider(true); });
+    return;
+  }
   const save = selected => run(async () => {
     const current = await plugin.readyProvider(true);
     if (!canEdit(current.get("task", task.id), current.getActor())) throw new Error("You do not have permission to edit this item.");
     await current.mutate("task", task.id, task.source ? { assignees: selected } : { assignee: selected[0] || "" }, { expectedHeads: task.heads });
   });
-  if (task.source) api?.pickMembers(assigneesOf(task), save);
-  else api?.pickMember(selected => save(selected ? [selected] : []), true);
+  if (task.source) api.pickMembers(assigneesOf(task), save);
+  else api.pickMember(selected => save(selected ? [selected] : []), true);
 }
 Object.assign(module.exports, { errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, pickAssignees });
 
@@ -586,7 +776,7 @@ function adminState(app) {
 }
 Object.assign(module.exports, { adminState });
 
-// Orbit list rows (kit `orbit-ui-list`, Identity's stylesheet): the related items of a task (subtasks, documents,
+// Orbit list rows (kit `orbit-ui-list`, Orbit Core styles): the related items of a task (subtasks, documents,
 // prerequisites, linked mentions) as one uniform row each, in their stored order: a grip that shows on hover, a leading
 // checkbox or icon, the title (opens the item), a meta line, a status chip, people, then ⋯ and × on hover. A list with
 // `onMove` sorts by drag (from the grip; one accent line shows where the row lands; Escape cancels) and by keyboard
@@ -608,8 +798,9 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
     if (from === order.indexOf(id)) return;
     act("Change order", () => onMove(order, id));
   };
-  let dragged = null, line = null;
-  const clear = () => { line?.remove(); for (const node of list.querySelectorAll(".is-dragging")) node.classList.remove("is-dragging"); dragged = null; };
+  let dragged = null, line = null, rects = null, cachedScrollTop = 0, cachedScrollY = 0;
+  const clear = () => { line?.remove(); for (const node of list.querySelectorAll(".is-dragging")) node.classList.remove("is-dragging"); dragged = null; rects = null; };
+  list.addEventListener("scroll", () => { rects = null; }, { passive: true });
   for (const [index, row] of rows.entries()) {
     const item = element(list, "div", "orbit-ui-list-row");
     item.setAttribute("role", "listitem"); item.dataset.id = row.id;
@@ -623,7 +814,7 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
       item.addEventListener("pointerdown", event => { item.draggable = Boolean(event.target.closest?.(".orbit-ui-list-grip")); });
       item.addEventListener("dragstart", event => {
         if (!item.draggable || !event.dataTransfer) { event.preventDefault(); return; }
-        dragged = row.id; event.dataTransfer.setData(type, row.id); event.dataTransfer.effectAllowed = "move";
+        dragged = row.id; rects = null; event.dataTransfer.setData(type, row.id); event.dataTransfer.effectAllowed = "move";
         item.classList.add("is-dragging");
       });
       // A drag cancelled by Escape or dropped elsewhere changes nothing.
@@ -677,11 +868,22 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
   }
   if (!rows.length && empty) element(list, "p", "orbit-ui-list-empty", empty);
   if (!onMove || rows.length < 2) return list;
-  // Drop targets: the line sits between rows at the pointer's half of the row below it.
-  const slot = event => {
+  // Drop targets: cache row geometry per drag and clear only on scroll/end so dragover causes zero per-frame reflows.
+  const measureRows = () => {
+    const scrollTop = list.scrollTop || 0, scrollY = doc?.defaultView?.scrollY || 0;
+    if (rects && scrollTop === cachedScrollTop && scrollY === cachedScrollY) return rects;
     const items = [...list.children].filter(node => node.classList?.contains("orbit-ui-list-row") && node.dataset.id !== dragged);
-    const index = items.findIndex(node => { const box = node.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
-    return { items, index: index < 0 ? items.length : index };
+    rects = items.map(node => {
+      const box = node.getBoundingClientRect();
+      return { node, mid: box.top + box.height / 2 };
+    });
+    cachedScrollTop = scrollTop; cachedScrollY = scrollY;
+    return rects;
+  };
+  const slot = event => {
+    const measured = measureRows();
+    const index = measured.findIndex(entry => event.clientY < entry.mid);
+    return { items: measured.map(entry => entry.node), index: index < 0 ? measured.length : index };
   };
   list.addEventListener("dragover", event => {
     if (!dragged || !event.dataTransfer?.types?.includes?.(type)) return;

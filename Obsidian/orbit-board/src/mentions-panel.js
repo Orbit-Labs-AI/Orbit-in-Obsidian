@@ -9,9 +9,9 @@
 // (re-sent rounds count); documents Notify has no time for follow by activity. "Title" orders documents by file name;
 // entries keep document order. A group draws its rows when first opened, a page at a time.
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-collab-core/i18n");
 const { conflicted, friendly, richText, hierarchy, assigneesOf, errorText, collator, openMenu, MENTION_KINDS } = require("./ui");
-const { rowList, itemRow, kindIcon, timeCell, threadLast } = require("./rows");
+const { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups } = require("./rows");
 
 // Granularity follows the scanned Markdown structure; decision requests keep their own kind.
 const GRANULARITY = { heading: ["Section", "heading"], list: ["List", "list"], paragraph: ["Paragraph", "pilcrow"], blockquote: ["Quote", "quote"], document: ["Document", "file-text"] };
@@ -99,11 +99,58 @@ const mentionsPanel = {
       return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot) };
     }).sort((a, b) => (byTitle ? datedFirst(fileName(a.path), fileName(b.path)) || names.compare(fileName(a.path), fileName(b.path))
       : Number(!a.notified) - Number(!b.notified) || b.notified - a.notified || b.activity - a.activity) || a.path.localeCompare(b.path));
-    if (!tasks.length) { kit.empty(this.board, { icon: "at-sign", text: t("No mentions match these filters. Choose All or clear the search.") }); return; }
+    const compact = this.opt("density", "mentions") === "compact", lang = language();
+    const api = this.plugin.provider(), canUpdateDoc = typeof api?.workspace?.updateDocument === "function";
+    const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
+    const docTaskCounts = new Map();
+    if (tasks.length) {
+      for (const item of snapshot.tasks) {
+        if (MENTION_KINDS.includes(item.nativeKind)) continue;
+        const p = item.parentId || item.values?.parentId;
+        if (p) docTaskCounts.set(p, (docTaskCounts.get(p) || 0) + 1);
+      }
+    }
     // Kind | heading trail and text | people | when; convert, link and the menu show on hover.
-    const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 64px 76px", compact: this.opt("density", "mentions") === "compact", className: "is-mentions" });
-    list.style.setProperty("--orbit-ui-detail-col", "2 / -1");
-    for (const { path, records } of ordered) this.renderMentionGroup(list, path, records, snapshot, timeOf, byTitle);
+    const groupSpecs = !tasks.length ? [] : ordered.map(({ path, records }) => {
+      const first = records[0], folder = path.split("/").slice(0, -1).join("/");
+      const editable = first.source && !first.source.managed && canUpdateDoc;
+      return {
+        key: `mentions:${path}`,
+        pageKey: `mentions:${path}`,
+        datasetGroup: path,
+        title: friendly(fileName(path)) || t("Untitled document"),
+        icon: "file-text",
+        iconKey: "file-text",
+        folder: folder ? friendly(folder) : "",
+        count: records.length,
+        folded: true,
+        actions: editable ? [{ icon: "sliders-horizontal", label: t("Source document properties"), onClick: event => kit.popover(event.currentTarget || event.target, panel => {
+          panel.classList.add("orbit-board-doc-popover");
+          this.plugin.documentControls(panel, first, { compact: true });
+        }, { width: 300 }) }] : [],
+        items: () => {
+          const sorted = [...records].sort((a, b) => (a.source?.line || 0) - (b.source?.line || 0));
+          return byTitle ? hierarchy(sorted) : newestFirst(hierarchy(sorted), timeOf);
+        },
+        rowKey: ({ record }) => record.id,
+        rowSig: ({ record, depth }) => {
+          const assignees = assigneesOf(record);
+          return JSON.stringify([
+            record.heads, record.values?.title, record.nativeKind, record.source,
+            Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id),
+            assignees, assignees.map(id => memberLabels.get(id) || ""),
+            docTaskCounts.get(record.id) || 0, snapshot.canWrite, conflicted(record),
+            this.mentionErrors?.get(record.id)?.text || "", compact, lang,
+          ]);
+        },
+        renderRow: (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id)),
+      };
+    });
+    syncPanelGroups(this, {
+      mode: "mentions", cols: "20px minmax(0, 1fr) 64px 76px", compact, className: "is-mentions", detailCol: "2 / -1",
+      groups: groupSpecs,
+      empty: !groupSpecs.length ? { icon: "at-sign", text: t("No mentions match these filters. Choose All or clear the search.") } : null,
+    });
   },
 
   // The notification time of each shown mention (0 when Notify has none), and the key mentionTimesChanged compares.
@@ -131,28 +178,6 @@ const mentionsPanel = {
       if (ids.has(comment.values?.taskId)) latest = Math.max(latest, Date.parse(comment.history?.at(-1)?.at || "") || 0);
     }
     return latest;
-  },
-
-  // One folding group per document: file icon, file name, folder and count; Source document properties (priority and
-  // permission) open from its header. Rows follow the document, or newest notification first.
-  renderMentionGroup(list, path, records, snapshot, timeOf, byTitle) {
-    const first = records[0], folder = path.split("/").slice(0, -1).join("/");
-    const api = this.plugin.provider(), editable = first.source && !first.source.managed && typeof api?.workspace?.updateDocument === "function";
-    const handle = this.tabGroup(list, { key: `mentions:${path}`, title: friendly(fileName(path)) || t("Untitled document"), icon: "file-text", count: records.length, folded: true,
-      actions: editable ? [{ icon: "sliders-horizontal", label: t("Source document properties"), onClick: event => kit.popover(event.currentTarget || event.target, panel => {
-        panel.classList.add("orbit-board-doc-popover");
-        this.plugin.documentControls(panel, first, { compact: true });
-      }, { width: 300 }) }] : [],
-      build: body => {
-        const ordered = [...records].sort((a, b) => (a.source?.line || 0) - (b.source?.line || 0));
-        const items = byTitle ? hierarchy(ordered) : newestFirst(hierarchy(ordered), timeOf);
-        this.pageRows(body, `mentions:${path}`, items, ({ record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id)), item => item.record.id);
-      } });
-    if (folder) {
-      const where = kit.el(handle.header.querySelector(".orbit-ui-group-toggle"), "span", "orbit-board-group-folder", friendly(folder));
-      handle.header.querySelector(".orbit-ui-count")?.before(where);
-    }
-    handle.el.dataset.group = path;
   },
 
   // A mention: its kind, the heading trail and its first line (the rest on a second line), whom it names, when Notify

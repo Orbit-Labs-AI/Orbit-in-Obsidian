@@ -2,7 +2,6 @@
 
 const { Plugin, ItemView, Notice, TFile, Component } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { registerBoardBase } = require("../../orbit-collab-core/bases-view");
 const { mentions } = require("../../orbit-collab-core/markdown");
 const permissions = require("../../orbit-collab-core/permissions");
 const { canEdit, PERMISSIONS } = permissions;
@@ -153,7 +152,7 @@ class OrbitBoardView extends ItemView {
   }
 
   // The next notify redraws everything (a Comments instance came or left, so every thread must mount again).
-  invalidate() { this.headerKey = this.bodyKey = this.frame = null; }
+  invalidate() { this.headerKey = this.bodyKey = this.layoutKey = this.frame = null; }
 
   exportCanvas() {
     if (!["tasks", "mentions"].includes(this.mode)) throw new Error("Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.");
@@ -232,8 +231,12 @@ class OrbitBoardView extends ItemView {
     clearTimeout(this.statusTimer); clearTimeout(this.decisionTimer);
     // Whiteboard moves not saved yet are written when the view closes.
     if (this.wb?.pending.size) void this.wbSave();
+    clearTimeout(this.wbTimer);
+    this.wbDispose?.();
     this.dropSentinels();
     this.taskList?.dispose(); this.taskList = null;
+    this.boardLanes?.dispose?.(); this.boardLanes = null;
+    this.panelList?.dispose?.(); this.panelList = null;
     this.unsubscribe?.();
     this.disposeDiscussions();
     if (this.cardsOwner) this.removeChild(this.cardsOwner);
@@ -429,13 +432,25 @@ class OrbitBoardView extends ItemView {
     // A host without revisions (no Board plugin around the view) redraws on every refresh.
     const snapshot = this.plugin.snapshot(), revisions = typeof this.plugin.revisions === "function" ? this.plugin.revisions() : null, view = this.viewKey(snapshot);
     force ||= !revisions;
-    const headerKey = JSON.stringify([view, revisions]);
-    const bodyKey = JSON.stringify([view, (TAB_DATA[this.mode] || []).map(name => revisions?.[name])]);
+    const whiteboard = this.mode === "tasks" && this.layout === "whiteboard";
+    const bodySources = (TAB_DATA[this.mode] || []).filter(name => name !== "boardLayout");
+    const headerRevs = revisions ? { ...revisions, boardLayout: undefined } : null;
+    const headerKey = JSON.stringify([view, headerRevs]);
+    const bodyKey = JSON.stringify([view, bodySources.map(name => revisions?.[name])]);
+    const layoutKey = whiteboard ? JSON.stringify([view, revisions?.boardLayout]) : "";
     const header = force || headerKey !== this.headerKey, body = force || bodyKey !== this.bodyKey;
-    if (!header && !body) { this.refreshThreads(); return; }
+    const layoutOnly = !body && whiteboard && layoutKey !== this.layoutKey;
+    if (!header && !body && !layoutOnly) { this.refreshThreads(); return; }
     const tasks = ["tasks", "mentions"].includes(this.mode) ? this.visibleTasks(snapshot) : [];
     if (header) { this.renderHeader(snapshot, tasks, revisions); this.headerKey = headerKey; }
-    if (body ? this.renderBody(snapshot, tasks) : (this.refreshThreads(), false)) this.bodyKey = bodyKey;
+    if (body) {
+      if (this.renderBody(snapshot, tasks)) { this.bodyKey = bodyKey; this.layoutKey = layoutKey; }
+    } else if (layoutOnly) {
+      if (this.wb?.viewport?.isConnected) { void this.wbLoad(); this.layoutKey = layoutKey; }
+      else if (this.renderBody(snapshot, tasks)) { this.bodyKey = bodyKey; this.layoutKey = layoutKey; }
+    } else {
+      this.refreshThreads();
+    }
   }
 
   // Mounted threads follow their own changes; a refresh that redraws nothing still lets them check (they compare first).
@@ -460,7 +475,12 @@ class OrbitBoardView extends ItemView {
     // Lists draw far enough to include the focused control and the item an opener asked for.
     this.focusTargets = [focusedKey, this.focusPost && `${this.focusPost.kind}:${this.focusPost.id}`, this.focusReview && `review:${this.focusReview}`].filter(Boolean);
     const frame = this.frameKey(snapshot);
-    const keep = mode === "tasks" && ["list", "table"].includes(this.layout) && frame === this.frame && Boolean(this.taskList?.root?.isConnected);
+    const keep = Boolean(snapshot.available) && frame === this.frame && (
+      (mode === "tasks" && ["list", "table"].includes(this.layout) && Boolean(this.taskList?.root?.isConnected)) ||
+      (mode === "tasks" && this.layout === "whiteboard" && Boolean(this.wb?.viewport?.isConnected)) ||
+      (mode === "tasks" && this.layout === "board" && Boolean(this.boardLanes?.el?.isConnected && this.boardLanes.field === this.state.groupBy)) ||
+      (["mentions", "reviews", "decisions", "posts"].includes(mode) && Boolean(this.panelList?.el?.isConnected && this.panelList.mode === mode))
+    );
     const retainedFocus = [...this.discussions.values()].some(entry => entry.host.contains(active)) ? active : null;
     const selection = retainedFocus?.tagName === "TEXTAREA" ? [retainedFocus.selectionStart, retainedFocus.selectionEnd, retainedFocus.selectionDirection] : null;
     // Lanes scroll on their own; remember each lane body's offset by its group (or position) so a refresh does not jump.
@@ -470,8 +490,11 @@ class OrbitBoardView extends ItemView {
     const laneScroll = keep ? new Map() : new Map(laneBodies().map(([key, body]) => [key, body?.scrollTop || 0]));
     if (!keep) {
       for (const entry of this.discussions.values()) entry.host.remove();
+      this.wbDispose?.();
       this.dropSentinels();
       this.taskList?.dispose(); this.taskList = null;
+      this.boardLanes?.dispose?.(); this.boardLanes = null;
+      this.panelList?.dispose?.(); this.panelList = null;
       if (this.cardsOwner) this.removeChild(this.cardsOwner);
       this.cardsOwner = new Component(); this.addChild(this.cardsOwner);
       this.board.replaceChildren();
@@ -615,7 +638,6 @@ class OrbitBoardPlugin extends Plugin {
     // A ready or unloading Comments instance replaces every rendered thread.
     this.registerEvent(this.app.workspace.on("orbit-comments:ready", () => this.commentsChanged(false)));
     this.registerEvent(this.app.workspace.on("orbit-comments:unload", () => this.commentsChanged(true)));
-    registerBoardBase(this);
     // The note last open in an editor: the Discussions tab's "This note" filter follows it (only that filter redraws).
     this.lastNote = this.app.workspace.getActiveFile?.()?.path || "";
     this.registerEvent(this.app.workspace.on("file-open", file => {
@@ -654,9 +676,17 @@ class OrbitBoardPlugin extends Plugin {
       openReviews: path => this.openReviews(path),
       personalLink: member => this.personalLink(member),
       query: filters => this.provider()?.workspace?.query(filters) || [],
-      createTask: values => this.provider().workspace.createTask(values),
-      updateTask: (id, patch, options) => this.provider().mutate("task", id, patch, options),
-      history: (id, limit) => this.provider().workspace.history(id, limit),
+      createTask: values => {
+        const api = this.provider();
+        if (!api?.workspace) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+        return api.workspace.createTask(values);
+      },
+      updateTask: (id, patch, options) => {
+        const api = this.provider();
+        if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+        return api.mutate("task", id, patch, options);
+      },
+      history: (id, limit) => this.provider()?.workspace?.history?.(id, limit) || [],
       exportCanvas: async (ids, options) => (await this.readyProvider(true)).workspace.exportCanvas(ids, options),
     };
   }

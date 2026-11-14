@@ -6,11 +6,11 @@
 // reader may take now on hover. Every step goes through Identity's api.reviews.transition() with the state the row
 // displayed, and its result appears under the row.
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-collab-core/i18n");
 const { MOVES, VERDICTS, waitsFor } = require("../../orbit-collab-core/review-state");
 const { openTrajectory, reviewsApi, reviewSteps, performStep, doneText, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
 const { friendly, errorText, openMenu, commentsApi, collator } = require("./ui");
-const { rowList, itemRow, kindIcon, timeCell } = require("./rows");
+const { itemRow, kindIcon, timeCell, syncPanelGroups } = require("./rows");
 
 const GROUPS = [
   ["pending", "eye", "accent"],
@@ -62,11 +62,12 @@ const reviewsPanel = {
   },
 
   renderReviews(snapshot) {
-    const app = this.app || this.plugin.app, reviews = reviewsApi(app);
+    const app = this.app || this.plugin.app, reviews = reviewsApi(app), compact = this.opt("density", "reviews") === "compact", lang = language();
+    const fail = (icon, text) => syncPanelGroups(this, { mode: "reviews", cols: "20px minmax(0, 1fr) 144px 64px 76px", compact, className: "is-reviews", detailCol: "2 / -1", groups: [], empty: { icon, text } });
     this.reviewCards = new Map();
-    if (!reviews) { kit.empty(this.board, { icon: "file-check-2", text: t("Update and enable Orbit Identity first.") }); return; }
+    if (!reviews) { fail("file-check-2", t("Update and enable Orbit Identity first.")); return; }
     let rows = [];
-    try { rows = reviews.list(); } catch (error) { kit.empty(this.board, { icon: "triangle-alert", text: errorText(error) }); return; }
+    try { rows = reviews.list(); } catch (error) { fail("triangle-alert", errorText(error)); return; }
     // A page opened through openReviews stays visible whatever the filters or its age.
     const focus = this.focusReview || "", now = Date.now();
     const shown = rows.filter(row => row.path === focus || this.reviewMatches(row, snapshot)), filtered = shown.length < rows.length;
@@ -74,28 +75,51 @@ const reviewsPanel = {
     const order = this.sortFor?.("reviews") === "title" ? (a, b) => names.compare(a.title, b.title) || b.updated - a.updated
       : (a, b) => b.updated - a.updated || a.path.localeCompare(b.path);
     if (!shown.length) {
-      kit.empty(this.board, { icon: "file-check-2", text: t(filtered ? "No reviews match these filters." : "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.") });
+      fail("file-check-2", t(filtered ? "No reviews match these filters." : "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here."));
       return;
     }
-    const comments = this.reviewComments(app);
+    const comments = this.reviewComments(app), listDoc = this.board.ownerDocument;
+    const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
     // State | page and round | folder | reviewers | when; the steps show on hover.
-    const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 144px 64px 76px", compact: this.opt("density", "reviews") === "compact", className: "is-reviews" });
-    list.style.setProperty("--orbit-ui-detail-col", "2 / -1");
-    for (const [state, icon, tone] of GROUPS) {
+    const groupSpecs = GROUPS.flatMap(([state, icon, tone]) => {
       let items = shown.filter(row => row.state === state), older = 0;
       if (state === "approved") {
         const recent = items.filter(row => now - row.updated <= RECENT || row.path === focus);
         older = items.length - recent.length; items = recent;
       }
-      if (!items.length) continue;
-      items.sort(order);
+      if (!items.length) return [];
       const label = REVIEW_STATES[state].lane;
-      const group = this.tabGroup(list, { key: `reviews:${state}`, title: t(label), icon: kindIcon(list.ownerDocument.createElement("span"), icon, "", tone), count: items.length,
-        folded: state === "approved" && !items.some(row => row.path === focus), build: body => {
-          this.pageRows(body, `reviews:${state}`, items, row => this.renderReviewRow(body, row, { icon, tone, comments: comments.get(row.path) || 0 }), row => `review:${row.path}`);
-          if (older) kit.el(body, "p", "orbit-board-group-note", t("{count} approved earlier are not shown.", { count: older }));
-        } });
-      group.el.dataset.group = state;
+      return [{
+        key: `reviews:${state}`,
+        pageKey: `reviews:${state}`,
+        datasetGroup: state,
+        title: t(label),
+        icon: kindIcon(listDoc.createElement("span"), icon, "", tone),
+        iconKey: `review:${icon}:${tone}`,
+        count: items.length,
+        folded: state === "approved" && !items.some(row => row.path === focus),
+        items: () => [...items].sort(order),
+        rowKey: row => `review:${row.path}`,
+        rowSig: row => {
+          const note = this.reviewNotes?.get(row.path);
+          return JSON.stringify([
+            row.path, row.state, row.title, row.round, row.updated, row.next,
+            row.reviewers, (row.reviewers || []).map(id => memberLabels.get(id) || ""),
+            row.decisionId, comments.get(row.path) || 0,
+            note?.text || "", note?.tone || "", compact, lang,
+          ]);
+        },
+        renderRow: (body, row) => this.renderReviewRow(body, row, { icon, tone, comments: comments.get(row.path) || 0 }),
+        tail: older ? body => kit.el(body, "p", "orbit-board-group-note", t("{count} approved earlier are not shown.", { count: older })) : null,
+        tailSig: older ? `${older}:${lang}` : "",
+      }];
+    });
+    const listState = syncPanelGroups(this, {
+      mode: "reviews", cols: "20px minmax(0, 1fr) 144px 64px 76px", compact, className: "is-reviews", detailCol: "2 / -1",
+      groups: groupSpecs,
+    });
+    for (const entry of listState.groups.values()) {
+      for (const node of entry.rows.values()) if (node.dataset.path) this.reviewCards.set(node.dataset.path, node);
     }
     this.revealReview();
   },

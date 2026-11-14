@@ -606,70 +606,185 @@ const tasksPanel = {
 
   // ---- Board (kanban) ----
   // One column per group, each scrolling on its own; compact cards a page at a time; drag between columns.
+  // Reconciles lanes and cards incrementally by signature (`PERF-10`) so scroll offsets, focus and threads stay put.
   renderLanes(groups, snapshot) {
-    this.board.classList.remove("is-scroll"); this.board.classList.add("is-lanes");
-    const field = this.state.groupBy, doc = this.contentEl.ownerDocument;
-    for (const group of groups) {
-      if (group.other && !group.items.length) continue;
-      const lane = element(this.board, "section", "orbit-board-lane");
-      lane.dataset.group = group.key;
-      const header = element(lane, "header", "orbit-board-lane-header");
-      let icon = group.icon;
-      if (!icon && field === "assignee" && group.key) icon = this.plugin.provider()?.renderPerson?.(holder(doc), group.key) || "user";
-      const box = kit.el(header, "span", "orbit-board-lane-icon");
-      if (typeof icon === "string") setIcon(box, icon); else if (icon) box.appendChild(icon);
-      const title = kit.el(header, "h3", "orbit-board-lane-title", group.name || t("Tasks"));
-      title.id = `${this.uid}-lane-${this.board.children.length}`; lane.setAttribute("aria-labelledby", title.id);
-      kit.el(header, "span", "orbit-ui-count", String(group.count));
-      kit.el(header, "span", "orbit-ui-spacer");
-      if (!group.other && group.key !== "archived" && snapshot.canWrite) {
-        const add = kit.iconButton(header, { icon: "plus", label: t("Add task to {label}", { label: group.name || t("Tasks") }), size: "small", onClick: () => this.openEditor(null, this.groupDefaults(group.key)) });
-        add.dataset.focusKey = `add:${field}:${group.key}`;
+    this.board.classList.remove("is-scroll", "is-whiteboard"); this.board.classList.add("is-lanes");
+    const field = this.state.groupBy, doc = this.contentEl.ownerDocument, lang = language();
+    let board = this.boardLanes;
+    if (!board || board.el !== this.board || board.field !== field) {
+      board?.dispose?.();
+      board = this.boardLanes = {
+        el: this.board,
+        field,
+        lanes: new Map(),
+        dispose() {
+          for (const entry of this.lanes.values()) { entry.end?.disconnect(); entry.el?.remove(); }
+          this.lanes.clear();
+        },
+      };
+    }
+    const shown = groups.filter(group => !(group.other && !group.items.length));
+    const wanted = new Set(shown.map(group => group.key));
+    for (const [key, entry] of board.lanes) {
+      if (!wanted.has(key)) { entry.end?.disconnect(); entry.el.remove(); board.lanes.delete(key); }
+    }
+    let anchor = this.board.firstChild, laneIndex = 0;
+    for (const group of shown) {
+      laneIndex++;
+      const iconKey = field === "assignee" && group.key ? `person:${group.key}:${this.memberLabel(group.key)}`
+        : typeof group.icon === "string" ? group.icon : "el";
+      const staticKey = JSON.stringify([group.other, group.key === "archived", snapshot.canWrite, iconKey]);
+      let entry = board.lanes.get(group.key);
+      if (entry && (entry.staticKey !== staticKey || !entry.el.isConnected)) {
+        entry.end?.disconnect(); entry.el.remove(); board.lanes.delete(group.key); entry = null;
       }
-      const body = element(lane, "div", "orbit-board-lane-body"); body.setAttribute("role", "list");
-      const pager = this.pageRows(body, `tasks:${field}:${group.key}`, group.items, item => this.renderCard(body, item, snapshot), item => item.record.id);
-      body.nextHidden = () => pager.next()?.record.id || null;
-      if (!group.items.length) element(body, "div", "orbit-board-drop-zone", "Drop here");
-      this.acceptDrops(lane, body, group.key, group.other);
+      if (!entry) {
+        const lane = element(this.board, "section", "orbit-board-lane");
+        lane.dataset.group = group.key;
+        const header = element(lane, "header", "orbit-board-lane-header");
+        let icon = group.icon;
+        if (!icon && field === "assignee" && group.key) icon = this.plugin.provider()?.renderPerson?.(holder(doc), group.key) || "user";
+        const box = kit.el(header, "span", "orbit-board-lane-icon");
+        if (typeof icon === "string") setIcon(box, icon); else if (icon) box.appendChild(icon);
+        const title = kit.el(header, "h3", "orbit-board-lane-title", group.name || t("Tasks"));
+        const countEl = kit.el(header, "span", "orbit-ui-count", String(group.count));
+        kit.el(header, "span", "orbit-ui-spacer");
+        entry = {
+          key: group.key, staticKey, group, snapshot, lane, el: lane, title, countEl,
+          cards: new Map(), drawn: Math.max(PAGE, this.pages.get(`tasks:${field}:${group.key}`) || 0),
+          pageKey: `tasks:${field}:${group.key}`,
+        };
+        if (!group.other && group.key !== "archived" && snapshot.canWrite) {
+          const add = kit.iconButton(header, { icon: "plus", label: t("Add task to {label}", { label: group.name || t("Tasks") }), size: "small",
+            onClick: () => this.openEditor(null, this.groupDefaults(entry.group.key)) });
+          add.dataset.focusKey = `add:${field}:${group.key}`;
+        }
+        const body = entry.body = element(lane, "div", "orbit-board-lane-body"); body.setAttribute("role", "list");
+        entry.emptyEl = element(body, "div", "orbit-board-drop-zone", "Drop here");
+        entry.end = sentinel(body, {
+          root: this.board,
+          more: () => { entry.drawn = nextCount(entry.drawn, entry.group.items.length); this.fillLane(entry, entry.snapshot); },
+          label: left => t("Show {count} more", { count: left }),
+        });
+        body.nextHidden = () => entry.group.items[entry.drawn]?.record.id || null;
+        this.acceptDrops(lane, body, group.key, group.other);
+        board.lanes.set(group.key, entry);
+      }
+      entry.group = group; entry.snapshot = snapshot;
+      entry.title.id = `${this.uid}-lane-${laneIndex}`;
+      entry.lane.setAttribute("aria-labelledby", entry.title.id);
+      const laneName = group.name || t("Tasks");
+      if (entry.title.textContent !== laneName) entry.title.textContent = laneName;
+      const countText = String(group.count);
+      if (entry.countEl.textContent !== countText) entry.countEl.textContent = countText;
+      if (entry.el !== anchor) this.board.insertBefore(entry.el, anchor || null);
+      anchor = entry.el.nextSibling;
+      this.fillLane(entry, snapshot, lang);
     }
   },
 
-  // A compact card: the title (two lines at most) and one line of marks and people. A click opens its source (details
-  // for Orbit's own task notes); ⋯ and right-click open its menu; it drags between columns.
-  renderCard(parent, item, snapshot) {
-    const task = item.record, value = task.values, field = this.state.groupBy, fields = this.opt("fields", "tasks");
+  fillLane(entry, snapshot, lang = language()) {
+    const items = entry.group.items, targets = this.focusTargets || [];
+    const wanted = targets.length ? items.findIndex(item => targets.some(target => target.includes(item.record.id))) : -1;
+    const count = Math.min(items.length, Math.max(PAGE, entry.drawn, wanted + 1));
+    entry.drawn = count;
+    if (count > PAGE) this.pages.set(entry.pageKey, count); else this.pages.delete(entry.pageKey);
+    entry.emptyEl.hidden = items.length > 0;
+    const shown = items.slice(0, count), keep = new Set(shown.map(item => item.record.id));
+    for (const [id, card] of entry.cards) {
+      if (!keep.has(id)) { card.remove(); entry.cards.delete(id); }
+    }
+    let index = 0;
+    for (const item of shown) {
+      const sig = this.cardSignature(item, snapshot, lang);
+      let card = entry.cards.get(item.record.id);
+      if (!card) { card = this.makeCard(entry.body, item); entry.cards.set(item.record.id, card); }
+      if (card.dataset.sig !== sig) this.fillCard(card, item, snapshot, sig);
+      card.orbitItem = item;
+      const at = entry.body.children[index];
+      if (at !== card) entry.body.insertBefore(card, at || entry.emptyEl || entry.end.el);
+      index++;
+    }
+    if (entry.emptyEl.parentNode !== entry.body) entry.body.appendChild(entry.emptyEl);
+    if (entry.end.el.parentNode !== entry.body || entry.body.lastChild !== entry.end.el) entry.body.appendChild(entry.end.el);
+    if (entry.emptyEl.nextSibling !== entry.end.el) entry.body.insertBefore(entry.emptyEl, entry.end.el);
+    entry.end.update(items.length - count);
+  },
+
+  cardSignature(item, snapshot, lang = language()) {
+    const task = item.record, value = task.values, fields = this.opt("fields", "tasks");
+    const lock = this.taskLock(task, snapshot), assignees = assigneesOf(task);
+    return JSON.stringify([
+      task.heads, value.title, value.status, value.archived, value.priority, value.due, isOverdue(value),
+      value.labels, value.project, assignees, assignees.map(id => this.memberLabel(id)),
+      subtaskProgress(task, snapshot.tasks), item.depth, item.groupKey,
+      lock?.text || "", inlineTask(task), fields, this.state.groupBy, snapshot.canWrite, lang,
+    ]);
+  },
+
+  makeCard(parent, item) {
+    const task = item.record;
     const card = element(parent, "article", "orbit-board-card orbit-ui-card");
-    card.dataset.taskId = task.id; card.dataset.priority = value.priority || "none"; card.dataset.status = value.status || ""; card.dataset.focusKey = `${task.id}-card`;
+    card.dataset.taskId = task.id; card.dataset.focusKey = `${task.id}-card`;
     card.tabIndex = 0; card.setAttribute("role", "listitem"); card.orbitItem = item;
+    this.dragSource(card, () => card.orbitItem);
+    card.addEventListener("keydown", event => this.rowKey(event, card));
+    card.addEventListener("click", event => {
+      const current = card.orbitItem?.record;
+      if (!current || event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return;
+      void this.runTask("Open source", () => this.openCard(current));
+    });
+    card.addEventListener("contextmenu", event => {
+      const current = card.orbitItem?.record;
+      if (!current) return;
+      event.preventDefault();
+      openMenu(this.plugin, this.taskMenu(current, this.plugin.snapshot()), event, card, this);
+    });
+    card.head = kit.el(card, "div", "orbit-board-card-head");
+    card.meta = kit.el(card, "div", "orbit-board-card-meta");
+    return card;
+  },
+
+  fillCard(card, item, snapshot, sig = "") {
+    const task = item.record, value = task.values, field = this.state.groupBy, fields = this.opt("fields", "tasks");
+    card.dataset.sig = sig;
+    card.dataset.priority = value.priority || "none"; card.dataset.status = value.status || "";
     card.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
     card.style.setProperty("--orbit-board-depth", String(item.depth));
     const lock = this.taskLock(task, snapshot);
     card.draggable = snapshot.canWrite && !lock && !inlineTask(task);
-    this.dragSource(card, () => card.orbitItem);
-    card.addEventListener("keydown", event => this.rowKey(event, card));
-    card.addEventListener("click", event => { if (event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return; void this.runTask("Open source", () => this.openCard(task)); });
-    card.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.taskMenu(task, snapshot), event, card, this); });
-    const head = kit.el(card, "div", "orbit-board-card-head");
-    if (field !== "status") { const status = value.archived ? null : kit.statusIcon(head, value.status); if (!status) setIcon(kit.el(head, "span", "orbit-ui-status"), "archive"); }
-    kit.el(head, "span", "orbit-board-card-title", plainTitleOf(task)).title = plainTitleOf(task);
-    const more = kit.iconButton(head, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => { event.stopPropagation(); openMenu(this.plugin, this.taskMenu(task, snapshot), event, more, this); } });
+    card.orbitItem = item;
+    card.head.replaceChildren();
+    card.meta.replaceChildren();
+    if (field !== "status") { const status = value.archived ? null : kit.statusIcon(card.head, value.status); if (!status) setIcon(kit.el(card.head, "span", "orbit-ui-status"), "archive"); }
+    kit.el(card.head, "span", "orbit-board-card-title", plainTitleOf(task)).title = plainTitleOf(task);
+    const more = kit.iconButton(card.head, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => {
+      event.stopPropagation();
+      const current = card.orbitItem?.record;
+      if (current) openMenu(this.plugin, this.taskMenu(current, this.plugin.snapshot()), event, more, this);
+    } });
     more.classList.add("orbit-board-card-more"); more.dataset.focusKey = `${task.id}-more`; more.setAttribute("aria-haspopup", "menu");
-    const meta = kit.el(card, "div", "orbit-board-card-meta");
-    if (fields.includes("priority") && field !== "priority" && (value.priority || "none") !== "none") kit.priorityIcon(meta, value.priority).setAttribute("aria-label", t("Priority: {priority}", { priority: t(titleCase(value.priority)) }));
+    if (fields.includes("priority") && field !== "priority" && (value.priority || "none") !== "none") kit.priorityIcon(card.meta, value.priority).setAttribute("aria-label", t("Priority: {priority}", { priority: t(titleCase(value.priority)) }));
     if (fields.includes("due") && value.due) {
-      const due = kit.el(meta, "span", "orbit-board-card-due", dueText(value.due));
+      const due = kit.el(card.meta, "span", "orbit-board-card-due", dueText(value.due));
       due.classList.toggle("is-overdue", isOverdue(value)); due.title = t("Due {date}", { date: value.due });
     }
     const progress = subtaskProgress(task, snapshot.tasks);
-    if (progress.total) { const node = kit.el(meta, "span", "orbit-board-mark"); setIcon(kit.el(node, "span", "orbit-board-mark-icon"), "list-tree"); kit.el(node, "span", "", `${progress.done}/${progress.total}`); node.title = t("{done} of {total} subtasks done", progress); }
-    if (fields.includes("labels")) for (const label of (value.labels || []).slice(0, 1)) kit.el(meta, "span", "orbit-ui-chip", friendly(label));
-    if (fields.includes("project") && field !== "project" && value.project) kit.el(meta, "span", "orbit-board-card-project", friendly(value.project)).title = friendly(value.project);
+    if (progress.total) { const node = kit.el(card.meta, "span", "orbit-board-mark"); setIcon(kit.el(node, "span", "orbit-board-mark-icon"), "list-tree"); kit.el(node, "span", "", `${progress.done}/${progress.total}`); node.title = t("{done} of {total} subtasks done", progress); }
+    if (fields.includes("labels")) for (const label of (value.labels || []).slice(0, 1)) kit.el(card.meta, "span", "orbit-ui-chip", friendly(label));
+    if (fields.includes("project") && field !== "project" && value.project) kit.el(card.meta, "span", "orbit-board-card-project", friendly(value.project)).title = friendly(value.project);
     // The discussion mark and the people end the line together, also when a narrow card wraps them to a second line.
-    const end = kit.el(meta, "span", "orbit-board-card-end");
+    const end = kit.el(card.meta, "span", "orbit-board-card-end");
     const comment = kit.el(end, "span", "orbit-board-marks");
     this.discussion(card, task, "task", item.groupKey, comment);
     if (fields.includes("assignees") && assigneesOf(task).length) this.renderPeople(end, assigneesOf(task), snapshot, { max: 3 });
     return card;
+  },
+
+  // A compact card: kept for direct callers.
+  renderCard(parent, item, snapshot) {
+    const card = this.makeCard(parent, item);
+    return this.fillCard(card, item, snapshot, this.cardSignature(item, snapshot));
   },
 
   // ---- Menus and actions ----
@@ -770,15 +885,38 @@ const tasksPanel = {
   // drop makes the task its subtask; below the last one (the group's free space) a subtask becomes a top-level task.
   acceptDrops(container, body, key, other) {
     if (other) return;
+    let cache = null;
+    const clearCache = () => { cache = null; };
+    body?.addEventListener("scroll", clearCache, { passive: true });
+    this.board?.addEventListener("scroll", clearCache, { passive: true });
+    this.board?.addEventListener("dragend", clearCache);
     const itemsOf = () => body ? [...body.children].filter(node => node.dataset?.taskId && node.dataset.taskId !== this.plugin.dragged) : [];
-    const slot = event => {
-      const items = itemsOf(), index = items.findIndex(node => { const box = node.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
-      const into = items.find(node => {
+    const measure = () => {
+      const dragId = this.plugin.dragged;
+      const bodyTop = body?.scrollTop || 0, boardTop = this.board?.scrollTop || 0, boardLeft = this.board?.scrollLeft || 0;
+      if (cache && cache.dragId === dragId && cache.bodyTop === bodyTop && cache.boardTop === boardTop && cache.boardLeft === boardLeft) return cache;
+      const doc = body?.ownerDocument;
+      const nodes = itemsOf();
+      const rects = nodes.map(node => {
         const box = node.getBoundingClientRect(), edge = box.height * (1 - INTO) / 2;
-        return event.clientX >= box.left && event.clientX <= box.right && event.clientY > box.top + edge && event.clientY < box.bottom - edge;
-      }) || null;
-      const last = items.at(-1)?.getBoundingClientRect(), free = !body || !items.length || (Boolean(last) && event.clientY > last.bottom);
-      return { items, index: index < 0 ? items.length : index, into, free };
+        return {
+          node, left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+          mid: box.top + box.height / 2, edgeTop: box.top + edge, edgeBottom: box.bottom - edge,
+          offsetTop: node.offsetTop || 0, offsetHeight: node.offsetHeight || 0,
+        };
+      });
+      const gap = body ? parseFloat(doc?.defaultView?.getComputedStyle?.(body).rowGap) || 0 : 0;
+      const lastBottom = rects.at(-1)?.bottom;
+      cache = { dragId, bodyTop, boardTop, boardLeft, nodes, rects, gap, lastBottom };
+      return cache;
+    };
+    const slot = event => {
+      const measured = measure(), { rects, nodes } = measured;
+      const index = rects.findIndex(entry => event.clientY < entry.mid);
+      const into = rects.find(entry =>
+        event.clientX >= entry.left && event.clientX <= entry.right && event.clientY > entry.edgeTop && event.clientY < entry.edgeBottom)?.node || null;
+      const free = !body || !nodes.length || (measured.lastBottom !== undefined && event.clientY > measured.lastBottom);
+      return { items: nodes, rects, gap: measured.gap, index: index < 0 ? nodes.length : index, into, free };
     };
     container.addEventListener("dragover", event => {
       if (!this.plugin.dragged || !this.plugin.snapshot().canWrite) return;
@@ -786,17 +924,18 @@ const tasksPanel = {
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
       container.classList.add("is-drop-target");
       if (!body || !body.offsetParent) return;
-      const { items, index, into } = slot(event), doc = body.ownerDocument;
+      const { rects, gap, index, into } = slot(event), doc = body.ownerDocument;
       this.markDropInto(into);
       if (into) { this.dropLine?.remove(); return; }
       const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });
       if (line.parentNode !== body) body.appendChild(line);
-      const gap = parseFloat(doc.defaultView?.getComputedStyle?.(body).rowGap) || 0, below = items[index], above = items[index - 1];
+      const below = rects[index], above = rects[index - 1];
       // Kept inside the scroll box: above the first row the line would otherwise be clipped.
       line.style.top = `${Math.max(2, below ? below.offsetTop - gap / 2 - 1 : above ? above.offsetTop + above.offsetHeight + gap / 2 - 1 : 6)}px`;
     });
     container.addEventListener("dragleave", event => {
       if (container.contains(event.relatedTarget)) return;
+      clearCache();
       container.classList.remove("is-drop-target");
       if (body && this.dropInto && body.contains(this.dropInto)) this.clearDropInto();
       if (body && this.dropLine?.parentNode === body) this.dropLine.remove();
@@ -807,9 +946,12 @@ const tasksPanel = {
       this.dropLine?.remove();
       this.clearDropInto();
       const id = this.plugin.dragged, expectedHeads = this.plugin.dragHeads, from = this.plugin.dragLane ?? null;
+      const matchesDrag = Boolean(id && event.dataTransfer?.getData(DRAG_TYPE) === id);
+      const result = matchesDrag ? slot(event) : null;
+      clearCache();
       this.plugin.dragged = null; this.plugin.dragHeads = null; this.plugin.dragLane = null;
-      if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
-      const { items, index, into, free } = slot(event);
+      if (!matchesDrag || !result) return;
+      const { items, index, into, free } = result;
       if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads, key, from)); return; }
       void this.runTask("Move task", () => this.dropTask(id, key, items[index]?.dataset.taskId || body?.nextHidden?.() || null, expectedHeads, free, from));
     });

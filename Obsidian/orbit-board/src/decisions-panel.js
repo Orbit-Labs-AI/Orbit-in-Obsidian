@@ -9,10 +9,10 @@ const { t, language } = require("../../orbit-collab-core/i18n");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { openTrajectory, reviewsByDecision, stateChip, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
 // computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
-const { PRIORITIES, tallyDecision, decisionState: computedState } = require("./core");
+const { PRIORITIES, tallyDecision, decisionState: computedState, VOTE_GRACE_MS = 2 * 60 * 1000 } = require("./core");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip } = require("./ui");
-const { rowList, itemRow, kindIcon, threadLast } = require("./rows");
+const { itemRow, kindIcon, threadLast, syncPanelGroups } = require("./rows");
 const { BoardModal, kitButton } = require("./modals");
 const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 
@@ -104,22 +104,33 @@ const ORDER = {
 // The team's settings for the computed vote (Identity's api.team(): decision format and tie-breaker), or null (format 1).
 function teamOf(plugin) { try { return plugin?.provider?.()?.team?.() || null; } catch { return null; } }
 
-// A decision's state as every device computes it from the records (core decisionState): Draft / Voting / Closed
-// (草稿 / 投票中 / 已结束), a vote past its effective deadline being closed like one its owner ended, with what it still
-// waits for (`note`: a tie for the tie-breaker; a deadline that moved, or that passed, while nobody or too few voted) and
-// the computed vote (`vote`). Nothing is written when a deadline passes. `name` shows a login.
+function shortTime(value) {
+  const date = new Date(value || "");
+  if (!Number.isFinite(date.getTime())) return "";
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+// A decision's state as every device computes it from the records (core decisionState): Draft / Voting / Counting / Closed
+// (草稿 / 投票中 / 计票中 / 已结束), a vote past its effective deadline being closed like one its owner ended, with what it still
+// waits for (`note`: counting grace window, "Other" leading for owner, tie for tie-breaker, or moved/unanswered deadline)
+// and the computed vote (`vote`). Nothing is written when a deadline passes. `name` shows a login.
 function decisionState(record, ballots = [], { team = null, now = Date.now(), name = login => `@${login}` } = {}) {
   if (conflicted(record)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null };
   let vote = null;
   try { vote = Array.isArray(record.values.options) ? computedState(record, ballots, { team, now }) : null; } catch { vote = null; }
   const phase = vote?.phase || (record.values.status === "open" ? "voting" : record.values.status);
+  const readyAt = vote?.counting && vote?.deadline ? shortTime(new Date(Date.parse(vote.deadline) + VOTE_GRACE_MS).toISOString()) : "";
   const note = !vote ? null
-    : phase === "ended" && vote.waiting === "tiebreak" ? { text: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || record.values.owner) }), tone: "orange" }
-      : phase === "ended" && vote.waiting === "owner" ? { text: t(vote.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline"), tone: "orange" }
-        : phase === "voting" && vote.extensions > 0 ? { text: t(vote.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}",
-          { date: shortDateTime(vote.deadline) }), tone: "orange" } : null;
+    : phase === "voting" && vote.counting ? { text: readyAt ? t("Result at {time}", { time: readyAt }) : t("Counting votes"), tone: "orange" }
+      : phase === "ended" && vote.waiting === "tiebreak" ? { text: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || record.values.owner) }), tone: "orange" }
+        : phase === "ended" && vote.waiting === "owner" ? {
+          text: t(vote.result?.other ? "Other leads, waiting for the owner" : vote.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline"),
+          tone: "orange",
+        }
+          : phase === "voting" && vote.extensions > 0 ? { text: t(vote.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}",
+            { date: shortDateTime(vote.deadline) }), tone: "orange" } : null;
   if (phase === "draft") return { key: "draft", label: "Draft", tone: "gray", vote, note };
-  if (phase === "voting") return { key: "open", label: "Voting", tone: "accent", vote, note };
+  if (phase === "voting") return { key: "open", label: vote?.counting ? "Counting" : "Voting", tone: vote?.counting ? "orange" : "accent", vote, note };
   return { key: "closed", label: "Closed", tone: "green", vote, note };
 }
 
@@ -212,33 +223,67 @@ const decisionsPanel = {
     const now = context.now;
     this.decisionStates = context.states;
     const done = record => this.decisionStates.get(record.id)?.key === "closed";
-    // At the next effective deadline a vote moves to Closed: compute the states and draw again then.
+    // At the next effective deadline (or the end of the counting grace period) a vote transitions: refresh then.
     clearTimeout(this.decisionTimer);
-    const next = Math.min(...[...this.decisionStates.values()].filter(state => state.key === "open" && state.vote?.deadline).map(state => Date.parse(state.vote.deadline)).filter(time => time > now));
+    const wakeAt = state => {
+      if (state.key !== "open" || !state.vote?.deadline) return NaN;
+      const end = Date.parse(state.vote.deadline);
+      return state.vote.counting ? end + VOTE_GRACE_MS : end;
+    };
+    const next = Math.min(...[...this.decisionStates.values()].map(wakeAt).filter(time => time > now));
     if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.countsKey = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
     const groups = [
       ["active", "Active decisions", live.filter(record => !done(record)), "vote"],
       ["closed", "Closed", live.filter(done), "circle-check"],
       ["archived", "Archived", archived, "archive"],
     ];
-    if (!records.length && !older) {
-      kit.empty(this.board, { icon: "vote", text: t(filtered ? "No decisions match the current filters." : "No active decisions. Type /decision in a note to start one.") });
-      return;
-    }
-    const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 188px 52px 64px", compact: this.opt("density", "decisions") === "compact", className: "is-decisions" });
-    for (const [id, label, items, icon] of groups) {
+    const compact = this.opt("density", "decisions") === "compact", lang = language();
+    const decisionsApi = app?.plugins?.plugins?.["orbit-decisions"]?.api;
+    const canManageDecisions = decisionsApi?.version === 1 && typeof decisionsApi.openDecision === "function";
+    const canArchive = typeof this.plugin.provider()?.archive === "function", isAdmin = adminState(app).admin;
+    const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
+    const olderCount = narrowed ? 0 : older, olderBusy = Boolean(this.olderLoading?.has("decisions"));
+    const groupSpecs = !records.length && !older ? [] : groups.flatMap(([id, label, items, icon]) => {
       const showOlder = id === "closed" && older;
-      if (!items.length && !showOlder) continue;
+      if (!items.length && !showOlder) return [];
       const order = id === "archived" ? (a, b) => String(b.archived?.at || "").localeCompare(String(a.archived?.at || "")) || byTitle(a, b)
         : id === "closed" && sort === "priority" ? ORDER.updated : ORDER[sort];
-      items.sort((a, b) => Number(conflicted(b)) - Number(conflicted(a)) || order(a, b));
-      const group = this.tabGroup(list, { key: `decisions:${id}`, title: t(label), icon, count: items.length, folded: id === "archived", build: body => {
-        this.pageRows(body, `decisions:${id}`, items, record => this.renderDecisionRow(body, record, snapshot, ballots));
-        if (showOlder) olderRow(this, body, { key: "decisions", label: "Show older decisions", countLabel: "Show {count} older decisions",
-          count: narrowed ? 0 : older, items: ".orbit-board-decision", near: '[data-group="closed"]', narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "decision" }]) });
-      } });
-      group.el.dataset.group = id;
-    }
+      return [{
+        key: `decisions:${id}`,
+        pageKey: `decisions:${id}`,
+        datasetGroup: id,
+        title: t(label),
+        icon,
+        iconKey: `dec:${icon}`,
+        count: items.length,
+        folded: id === "archived",
+        items: () => [...items].sort((a, b) => Number(conflicted(b)) - Number(conflicted(a)) || order(a, b)),
+        rowKey: record => record.id,
+        rowSig: record => {
+          const st = this.decisionStates?.get(record.id), rv = this.reviewIndex?.get(record.id);
+          const people = record.values?.eligible?.length ? record.values.eligible : record.values?.owner ? [record.values.owner] : [];
+          const actorNames = [...people, record.archived?.actor].filter(Boolean);
+          return JSON.stringify([
+            record.heads, record.values, record.archived, record.conflicts,
+            st?.key, st?.label, st?.tone, st?.note?.text, st?.note?.tone,
+            st?.vote?.counting, st?.vote?.deadline, st?.vote?.outcome, st?.vote?.waiting, st?.vote?.result,
+            st?.vote?.tally?.voters, st?.vote?.tally?.counts,
+            rv?.path, rv?.state, rv?.title,
+            snapshot.actor, snapshot.members?.length, canManageDecisions, canArchive, isAdmin,
+            actorNames.map(login => memberLabels.get(login) || ""), lang,
+          ]);
+        },
+        renderRow: (body, record) => this.renderDecisionRow(body, record, snapshot, ballots),
+        tail: showOlder ? body => olderRow(this, body, { key: "decisions", label: "Show older decisions", countLabel: "Show {count} older decisions",
+          count: olderCount, items: ".orbit-board-decision", near: '[data-group="closed"]', narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "decision" }]) }) : null,
+        tailSig: showOlder ? JSON.stringify([olderCount, narrowed, olderBusy, lang]) : "",
+      }];
+    });
+    syncPanelGroups(this, {
+      mode: "decisions", cols: "20px minmax(0, 1fr) 188px 52px 64px", compact, className: "is-decisions",
+      groups: groupSpecs,
+      empty: !groupSpecs.length ? { icon: "vote", text: t(filtered ? "No decisions match the current filters." : "No active decisions. Type /decision in a note to start one.") } : null,
+    });
   },
 
   renderDecisionRow(parent, record, snapshot, ballots = []) {
@@ -248,6 +293,8 @@ const decisionsPanel = {
     const open = () => { void this.plugin.run("Open decision", () => this.openDecisionDocument(record), null, this); };
     const row = itemRow(parent, { focusKey: `${record.id}-card`, className: "orbit-board-decision", onOpen: open });
     row.dataset.status = archived ? "archived" : state.key;
+    if (state.vote?.counting && !archived) row.dataset.counting = "true";
+    else delete row.dataset.counting;
     row.dataset.priority = closed || archived || state.key === "conflict" ? "none" : value.priority || "none";
     row.classList.toggle("is-closed", closed || archived);
     // A decision archived because its page was deleted names that reason instead of Archived.
@@ -280,9 +327,14 @@ const decisionsPanel = {
     const people = value.eligible?.length ? value.eligible : value.owner ? [value.owner] : [];
     this.renderPeople(kit.cell(row, "mod-icon orbit-board-cell is-people"), archived ? [] : people, snapshot, { max: 3 });
     const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
-    // Voting stays where it was: the decision's dialog, opened at its ballot.
-    if (state.key === "open" && snapshot.actor && (!value.eligible?.length || value.eligible.includes(snapshot.actor)) && !review) {
+    const decisionsApi = app?.plugins?.plugins?.["orbit-decisions"]?.api;
+    const canManageDecisions = decisionsApi?.version === 1 && typeof decisionsApi.openDecision === "function";
+    // Voting stays where it was: the decision's dialog, opened at its ballot, hidden during the counting grace window.
+    if (state.key === "open" && !state.vote?.counting && snapshot.actor && (!value.eligible?.length || value.eligible.includes(snapshot.actor)) && !review) {
       kit.button(actions, { label: t("Vote"), icon: "vote", variant: "soft", size: "small", onClick: () => { void this.plugin.run("Vote", () => this.plugin.openDecision(record.id, { ballot: true }), null, this); } }).dataset.focusKey = `${record.id}-vote`;
+    } else if (closed && !archived && state.vote?.waiting === "owner" && state.vote?.result?.other && !review && canManageDecisions
+      && snapshot.actor && (value.owner === snapshot.actor || adminState(app).admin)) {
+      kit.button(actions, { label: t("Choose the result"), icon: "vote", variant: "soft", size: "small", onClick: () => { void this.plugin.run("Choose the result", () => this.plugin.openDecision(record.id), null, this); } }).dataset.focusKey = `${record.id}-choose`;
     }
     const icon = (name, text, key, action) => {
       const control = kit.iconButton(actions, { icon: name, label: t(text), size: "small", onClick: event => { void this.plugin.run(text, () => action(event, control), control, this); } });
@@ -398,17 +450,38 @@ class DecisionSummaryModal extends BoardModal {
     this.update();
   }
 
+  onClose() {
+    clearTimeout(this.voteTimer);
+    this.voteTimer = null;
+    super.onClose();
+  }
+
   update() {
     const snapshot = this.plugin.snapshot();
     const record = snapshot.decisions.find((decision) => decision.id === this.id);
     let ballots = [];
     try { ballots = this.plugin.provider()?.list("ballot") || []; } catch { ballots = []; }
     const review = reviewsByDecision(this.app).get(this.id) || null;
+    const team = teamOf(this.plugin), now = Date.now();
+    const ownBallots = ballots
+      .filter(item => item.values?.decisionId === this.id || String(item.id || "").startsWith(`${this.id}--`))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      .map(item => [item.id, item.heads, item.values, item.conflicts, item.archived]);
+    const state = record ? decisionState(record, ballots, { team, now }) : null;
+    const decisionsApi = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
+    const decisionsReady = decisionsApi?.version === 1 && typeof decisionsApi.openDecision === "function";
     // A packed (settled) decision loads first: the dialog says so, then shows it, instead of calling it unavailable.
     const cold = record ? null : coldRecord(this.plugin, "decision", this.id);
-    const signature = JSON.stringify([record?.heads, record?.values, record?.conflicts, record?.archived, review?.state, ballots.length, snapshot.available, this.error, cold && [cold.loading, cold.error]]);
+    const signature = JSON.stringify([
+      record?.heads, record?.values, record?.conflicts, record?.archived, review?.state,
+      ownBallots, team?.decisionFormat, team?.tieBreaker,
+      state?.key, state?.label, state?.note?.text, state?.vote?.deadline, state?.vote?.counting,
+      decisionsReady, snapshot.available, this.error, cold && [cold.loading, cold.error],
+    ]);
     if (signature === this.signature) return;
     this.signature = signature;
+    clearTimeout(this.voteTimer);
+    this.voteTimer = null;
     for (const part of [this.chips, this.body, this.footerStart, this.footerEnd]) part.replaceChildren();
     if (this.markdownOwner) this.renderOwner.removeChild(this.markdownOwner);
     this.markdownOwner = new Component(); this.renderOwner.addChild(this.markdownOwner);
@@ -420,9 +493,21 @@ class DecisionSummaryModal extends BoardModal {
       } else this.setStatus(this.banner, snapshot.available ? "The linked decision is not available in this journal." : snapshot.reason);
       return;
     }
-    this.setStatus(this.banner, this.error || "Enable Orbit Decisions to vote or manage this decision.", this.error ? "error" : "info");
+    if (state?.key === "open" && state.vote?.deadline) {
+      const end = Date.parse(state.vote.deadline), targetAt = state.vote.counting ? end + VOTE_GRACE_MS : end;
+      if (Number.isFinite(targetAt) && targetAt > now) {
+        this.voteTimer = setTimeout(() => { if (!this.disposed) this.update(); }, Math.min(targetAt - now + 50, 2147483647));
+      }
+    }
+    const countingReady = state?.vote?.counting && state.vote.deadline
+      ? shortTime(new Date(Date.parse(state.vote.deadline) + VOTE_GRACE_MS).toISOString()) : "";
+    if (this.error) this.setStatus(this.banner, this.error, "error");
+    else if (state?.vote?.counting) {
+      this.setStatus(this.banner, countingReady ? t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: countingReady }) : t("Counting votes"), "warning");
+    } else if (!decisionsReady) this.setStatus(this.banner, "Enable Orbit Decisions to vote or manage this decision.", "info");
+    else this.setStatus(this.banner, "");
     // The vote as computed now, with its counts up to the effective deadline.
-    const value = record.values, state = decisionState(record, ballots, { team: teamOf(this.plugin) }), result = state.vote?.tally || tally(record, ballots);
+    const value = record.values, result = state.vote?.tally || tally(record, ballots);
     const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
     this.heading.textContent = friendly(value.title) || t("Decision needs resolution");
     chip(this.chips, state.label, state.tone);
@@ -434,7 +519,8 @@ class DecisionSummaryModal extends BoardModal {
     const options = element(this.body, "section", "orbit-ui-modal-section");
     element(options, "h3", "orbit-ui-modal-section-title", "Options");
     const list = element(options, "ul", "orbit-board-summary-options");
-    for (const option of [...(value.options || []), ...(value.allowOther ? [{ id: "other", label: t("Other") }] : [])]) {
+    const includeOther = value.allowOther || value.outcome === "other" || state.vote?.outcome === "other" || Boolean(result?.counts?.other);
+    for (const option of [...(value.options || []), ...(includeOther ? [{ id: "other", label: t("Other") }] : [])]) {
       const item = element(list, "li");
       element(item, "span", "orbit-board-summary-option").textContent = friendly(option.label);
       if (result) element(item, "span", "orbit-ui-count", String(result.counts[option.id] || 0));
@@ -442,16 +528,17 @@ class DecisionSummaryModal extends BoardModal {
     const facts = element(this.body, "section", "orbit-ui-modal-section");
     element(facts, "h3", "orbit-ui-modal-section-title", "Details");
     const properties = element(facts, "dl", "orbit-ui-props");
+    const closes = state.vote?.deadline || value.closesAt;
     for (const [field, label, text] of [
       ["mode", "Voting mode", value.mode === "multiple" ? "Multiple choices" : "Single choice"],
-      ["closesAt", "Deadline", value.closesAt ? shortDateTime(value.closesAt) : "No deadline"],
+      ["closesAt", "Deadline", closes ? shortDateTime(closes) : "No deadline"],
       ["quorum", "Quorum", String(value.quorum ?? "—")],
       ["eligible", "Eligible voters", value.eligible?.length ? value.eligible.map((login) => `@${login}`).join(", ") : "All identified members"],
       ["owner", "Owner", value.owner ? `@${value.owner}` : "Unknown"],
     ]) {
       element(properties, "dt", "", label);
       const cell = element(properties, "dd");
-      cell.textContent = record.conflicts?.[field] ? t("Unresolved") : t(text);
+      cell.textContent = record.conflicts?.[field] ? t("Unresolved") : (field === "closesAt" && closes ? text : t(text));
     }
     if (value.rationale) {
       const note = element(this.body, "section", "orbit-ui-modal-section");
@@ -470,6 +557,10 @@ class DecisionSummaryModal extends BoardModal {
       await api.openDecision(this.id);
       this.close();
     }, open); }, { icon: "vote", mods: ["primary"] });
+    if (!decisionsReady) {
+      open.disabled = true;
+      open.title = t("Enable Orbit Decisions to vote or manage this decision.");
+    }
   }
 }
 

@@ -1,5 +1,5 @@
-/* Theme-native surfaces; no remote fonts, images or external assets. The kit (.orbit-ui-*: buttons, toolbars, popovers,
-   rows, groups, tables) lives in Orbit Identity's stylesheet; this file lays out the Board's parts on it. */
+/* Theme-native surfaces; no remote fonts, images or external assets. The shared kit (.orbit-ui-*: buttons, toolbars,
+   popovers, rows, groups, tables) lives in Orbit Core's bundled styles; this file lays out the Board's parts on it. */
 
 /* View shell: the two header rows (the kit's toolbars), banners, then the content region, the only part that scrolls. */
 .orbit-board {
