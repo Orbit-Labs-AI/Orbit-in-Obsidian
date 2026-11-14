@@ -281,15 +281,15 @@ class CommentsService {
     })().finally(() => { this.running = null; });
     return this.running;
   }
-  // Which hint files may go. This device's own files go when their thread is gone (deleted or purged, once its undo
-  // window closed), was reattached since (another anchor revision) or is not a range. Any device removes, from every
-  // writer: hints older than the thread's newest hand-chosen ("selected") hint, hints of resolved threads and of packed
-  // threads (found without loading the pack), and hints older than RETIRED_MS of a device that no device record names.
-  // A hint file of another device is removed only by these rules. This device's files first move to its current ID.
+  // Which hint files may go. Any online device removes: hints whose thread is gone (deleted or purged, once its undo
+  // window closed), was reattached since (another anchor revision) or is not a range; hints older than the thread's newest
+  // hand-chosen ("selected") hint; hints of resolved threads and of packed threads (found without loading the pack); and
+  // hints older than RETIRED_MS of a device that no device record names. File removals coalesce into one refresh.
   async cleanHints() {
     const actor = this.plugin.getActor?.(), device = this.deviceId();
     if (this.cleaning || this.disposed || !this.healthy() || !validLogin(actor)) return;
     this.cleaning = true;
+    let removed = false;
     try {
       if (this.formerDevice) await this.adoptHints(actor, device);
       const { records } = this.index(), known = this.knownDevices(), now = Date.now();
@@ -305,13 +305,15 @@ class CommentsService {
         // restore finds the passage from its anchor).
         const undoable = Boolean(hidden) && !(Date.parse(hidden.at || "") + UNDO_MS < now);
         for (const hint of hints) {
-          const own = hint.writer === actor && hint.device === device;
-          const stale = own && (root ? !revision || revision !== hint.anchorHash : !cold && !undoable);
+          const obsolete = root ? !revision || revision !== hint.anchorHash : !cold && !undoable;
           const settled = cold || Boolean(root?.values.resolved) || (chosen !== undefined && hint.anchorHash === revision && hint.at < chosen);
           const retired = Boolean(known) && !known.has(`${hint.writer}\0${hint.device}`) && now - Date.parse(hint.at) > RETIRED_MS;
-          if ((stale || settled || retired) && !this.disposed) await this.hints.remove(topicId, hint.writer, hint.device);
+          if ((obsolete || settled || retired) && !this.disposed) {
+            if (await this.hints.remove(topicId, hint.writer, hint.device, { notify: false })) removed = true;
+          }
         }
       }
+      if (removed && !this.disposed) this.schedule();
     } finally { this.cleaning = false; }
   }
   // The devices the device records name (`login\0device`), or null while there are none to go by.
@@ -326,14 +328,16 @@ class CommentsService {
   // hand-chosen range keeps its time and so its rank).
   async adoptHints(actor, device) {
     const former = this.formerDevice;
+    let moved = false;
     for (const files of [...this.hints.byTopic.values()]) for (const hint of [...files.values()]) {
       if (hint.writer !== actor || hint.device !== former || this.disposed) continue;
       try {
         await this.hints.write({ ...hint, device });
-        await this.hints.remove(hint.topicId, actor, former);
-      } catch (error) { this.log().error("comments.hints-adopt-failed", error, { topicId: hint.topicId }); return; }
+        if (await this.hints.remove(hint.topicId, actor, former, { notify: false })) moved = true;
+      } catch (error) { this.log().error("comments.hints-adopt-failed", error, { topicId: hint.topicId }); if (moved && !this.disposed) this.schedule(); return; }
     }
     this.formerDevice = "";
+    if (moved && !this.disposed) this.schedule();
   }
   // A hint time after every hint of the thread this device has, so a device whose clock is behind still ranks its newer
   // choice above older ones (never more than a day ahead of this clock, the limit every reader accepts).
@@ -433,12 +437,19 @@ class CommentsService {
   }
   // Posts, margins and bubbles. Comments come from the shared index; tasks and decisions are listed only when some
   // comment is about one.
+  /** Deletion receipt hiding a topic root or decision, if any. */
+  topicHidden(kind, id) {
+    try {
+      const entity = kind === "document" ? "comment" : kind;
+      return this.journal.hidden?.(entity, id) || null;
+    } catch { return null; }
+  }
   query(filters = {}) {
     const api = this.plugin.api;
     if (!api || this.disposed) return [];
     const { comments } = this.index(), about = new Set(comments.map(record => commentTopic(record.values).kind));
     return discussionTopics({ tasks: about.has("task") ? api.list("task") : [], decisions: about.has("decision") ? api.list("decision") : [], comments, actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), admins: adminsOf(api) }, filters);
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), hidden: (kind, id) => this.topicHidden(kind, id), admins: adminsOf(api) }, filters);
   }
   // The actor's admin role for views: { admin, ready, waiting } (adminAccess).
   admin() { return adminAccess(this.plugin.api); }
@@ -447,8 +458,10 @@ class CommentsService {
   // restored page brings it back. Only paths are compared; archived files are never read.
   archived(kind, id) {
     if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
+    if (kind === "decision") return !this.plugin.api?.get("decision", id) && Boolean(this.topicHidden("decision", id));
     if (kind !== "document") return false;
     const root = this.journal.get("comment", id), anchor = root?.values.anchor;
+    if (!root) return Boolean(this.topicHidden("document", id));
     if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
     const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
     return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))

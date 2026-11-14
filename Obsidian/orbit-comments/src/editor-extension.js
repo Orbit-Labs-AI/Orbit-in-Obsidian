@@ -5,14 +5,65 @@ const { personColor } = require("../../orbit-collab-core/person-style");
 const { editorRail, pickThread } = require("./margin");
 // A replacement this much larger than the range, or inserting this much more, is a rewrite of the surrounding text (a
 // reload, a large paste): the range only follows it loosely until the service finds the passage again.
-const SLACK = 64, GROWTH = 400, CONTEXT = 16, MIN_CONTEXT = 4;
+const SLACK = 64, GROWTH = 400, CONTEXT = 16, MIN_CONTEXT = 4, MIN_QUOTE_WEIGHT = 8;
+function weightedLength(text) {
+  let score = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if ((code >= 0x2E80 && code <= 0x9FFF) || (code >= 0xF900 && code <= 0xFAFF)) score += 3;
+    else if (code >= 0x3000) score += 2.5;
+    else score += 1;
+  }
+  return score;
+}
+function cutContext(before, from, to) {
+  if (!before) return {};
+  const quote = before.sliceString(from, to);
+  if (!quote) return {};
+  const cutPrefix = before.sliceString(Math.max(0, from - CONTEXT), from);
+  const cutSuffix = before.sliceString(to, Math.min(before.length, to + CONTEXT));
+  return { quote, ...(cutPrefix ? { cutPrefix } : {}), ...(cutSuffix ? { cutSuffix } : {}) };
+}
 // Transactions that are the member's own typing in this editor (not a reload from disk or another plugin's edit).
 const USER_EVENTS = ["input", "delete", "undo", "redo", "move", "paste", "drop"];
 const localEdit = transactions => (transactions || []).some(tr => typeof tr.isUserEvent === "function" && USER_EVENTS.some(event => tr.isUserEvent(event)));
+function findMovedHit(all, exclude, moving, range, after) {
+  const weighted = weightedLength(moving);
+  if (weighted < MIN_QUOTE_WEIGHT && !range.cutPrefix && !range.cutSuffix) {
+    // Still allow exact full-paste of a short cut phrase (e.g. "ab" cut via Mod+X -> Mod+V).
+    for (const change of all) {
+      if (change === exclude || change.toB <= change.fromB) continue;
+      const text = after.sliceString(change.fromB, change.toB);
+      if (text === moving) return { from: change.fromB, to: change.toB };
+    }
+    return null;
+  }
+  const hasContext = Boolean(range.cutPrefix || range.cutSuffix);
+  const hits = [];
+  for (const change of all) {
+    if (change === exclude || change.toB <= change.fromB) continue;
+    const text = after.sliceString(change.fromB, change.toB);
+    for (let at = text.indexOf(moving); at !== -1 && hits.length < 50; at = text.indexOf(moving, at + 1)) {
+      const abs = change.fromB + at;
+      let score = 0;
+      if (range.cutPrefix) score += weightedLength(commonSuffix(range.cutPrefix, after.sliceString(Math.max(0, abs - CONTEXT), abs)));
+      if (range.cutSuffix) score += weightedLength(commonPrefix(range.cutSuffix, after.sliceString(abs + moving.length, Math.min(after.length, abs + moving.length + CONTEXT))));
+      hits.push({ from: abs, to: abs + moving.length, score, exactPaste: text === moving });
+    }
+  }
+  if (!hits.length) return null;
+  if (hits.length === 1 && (weighted >= MIN_QUOTE_WEIGHT || hits[0].score >= MIN_CONTEXT || hits[0].exactPaste)) return hits[0];
+  if (hasContext) {
+    hits.sort((a, b) => b.score - a.score);
+    if (hits[0].score >= MIN_CONTEXT && (hits.length === 1 || hits[0].score > hits[1].score)) return hits[0];
+  }
+  return null;
+}
 // Follows one display range through a CodeMirror change set (R4). Typing inside extends it and typing at its edges
 // does not, except right after the range took inserted text (`grow`): then typing on at its end extends it, so a
 // retyped passage stays underlined. A change that replaces the whole range gives the range the inserted text; deleting
-// it leaves a point that remembers the deleted text, and inserting that text again (undo) restores exactly that range.
+// it leaves a point that remembers the deleted text, and inserting that text again (undo or two-step Mod+X -> Mod+V)
+// restores exactly that range.
 // `mapped` marks a range this editor followed through the member's own edits (`local`); only such a range is ever kept
 // over the service's result and written as a hint. A reload from disk or another member's synced edit never counts as
 // followed, and a range followed before stops counting once such an edit reaches it.
@@ -31,17 +82,23 @@ function mapRange(range, changes, before = null, after = null, local = true) {
     const insertedText = after && inserted ? after.sliceString(whole.fromB, whole.toB) : "";
     // The deleted passage comes back (undo, the same paragraph pasted again, or a drag that moved it in one transaction):
     // exactly its text, not the whole insert. A drag-move deletes it in one change and inserts it in another.
-    const moving = point ? range.quote || "" : length >= 8 && before ? before.sliceString(range.from, range.to) : "";
+    const rawSlice = !point && before ? before.sliceString(range.from, range.to) : "";
+    const moving = point ? range.quote || "" : weightedLength(rawSlice) >= MIN_QUOTE_WEIGHT ? rawSlice : "";
     if (moving && after && !(insertedText && !point && insertedText.includes(moving))) {
-      for (const change of [whole, ...all.filter(item => item !== whole)]) {
+      const candidates = [whole, ...all.filter(item => item !== whole)];
+      for (const change of candidates) {
         const text = change.toB > change.fromB ? (change === whole ? insertedText : after.sliceString(change.fromB, change.toB)) : "";
         const at = text.indexOf(moving);
         if (at !== -1 && text.indexOf(moving, at + 1) === -1) return { from: change.fromB + at, to: change.fromB + at + moving.length, mapped, grow: false };
       }
+      if (range.cutPrefix || range.cutSuffix) {
+        const hit = findMovedHit(candidates, null, moving, range, after);
+        if (hit) return { from: hit.from, to: hit.to, mapped, grow: false };
+      }
     }
     if (whole.toA - whole.fromA <= length + SLACK && inserted <= 4 * length + GROWTH) {
-      const quote = !inserted ? (point ? range.quote || "" : before ? before.sliceString(range.from, range.to) : "") : undefined;
-      return { from: whole.fromB, to: whole.toB, mapped, grow: inserted > 0 && local, ...(quote ? { quote } : {}) };
+      const ctx = !inserted ? (point && range.quote ? { quote: range.quote, ...(range.cutPrefix ? { cutPrefix: range.cutPrefix } : {}), ...(range.cutSuffix ? { cutSuffix: range.cutSuffix } : {}) } : cutContext(before, range.from, range.to)) : {};
+      return { from: whole.fromB, to: whole.toB, mapped, grow: inserted > 0 && local, ...ctx };
     }
     // A file reloaded from disk (a Git pull) arrives as one large replacement: find the old passage in the inserted
     // text where it kept some of its surroundings, so the underline stays put while the service checks it. Otherwise
@@ -52,7 +109,7 @@ function mapRange(range, changes, before = null, after = null, local = true) {
       const expected = range.from - whole.fromA, hits = [];
       for (let at = insertedText.indexOf(quote); at !== -1 && hits.length < 50; at = insertedText.indexOf(quote, at + 1)) {
         const absolute = whole.fromB + at;
-        const kept = commonSuffix(oldBefore, after.sliceString(Math.max(0, absolute - CONTEXT), absolute)) + commonPrefix(oldAfter, after.sliceString(absolute + quote.length, Math.min(after.length, absolute + quote.length + CONTEXT)));
+        const kept = weightedLength(commonSuffix(oldBefore, after.sliceString(Math.max(0, absolute - CONTEXT), absolute))) + weightedLength(commonPrefix(oldAfter, after.sliceString(absolute + quote.length, Math.min(after.length, absolute + quote.length + CONTEXT))));
         if (kept >= MIN_CONTEXT) hits.push(at);
       }
       if (hits.length) {
@@ -61,10 +118,18 @@ function mapRange(range, changes, before = null, after = null, local = true) {
       }
     }
     const size = after ? after.length : Infinity;
-    return { from: Math.min(range.from, size), to: Math.min(range.to, size), mapped: false, loose: true };
+    const cutExtra = !inserted && local ? cutContext(before, range.from, range.to) : {};
+    return { from: Math.min(range.from, size), to: Math.min(range.to, size), mapped: false, loose: true, ...cutExtra };
+  }
+  // Step 2 of two-step Mod+X -> Mod+V: a cut left a remembered quote on a collapsed or loose anchor; when the
+  // next local paste inserts that quote elsewhere in the document, reattach cleanly instead of leaving it at the cut spot.
+  if (local && (point || range.loose) && range.quote && after) {
+    const pasted = findMovedHit(all, null, range.quote, range, after);
+    if (pasted) return { from: pasted.from, to: pasted.to, mapped: true, grow: false };
   }
   const grow = Boolean(range.grow) && atEnd, from = changes.mapPos(range.from, 1), to = changes.mapPos(range.to, grow ? 1 : -1);
-  return { from, to: Math.max(from, to), mapped: mapped && !range.loose, grow, loose: Boolean(range.loose), ...(range.quote && Math.max(from, to) === from ? { quote: range.quote } : {}) };
+  const keepCut = range.quote && (Math.max(from, to) === from || range.loose) ? { quote: range.quote, ...(range.cutPrefix ? { cutPrefix: range.cutPrefix } : {}), ...(range.cutSuffix ? { cutSuffix: range.cutSuffix } : {}) } : {};
+  return { from, to: Math.max(from, to), mapped: mapped && !range.loose, grow, loose: Boolean(range.loose), ...keepCut };
 }
 // Host externals: never bundle a second CodeMirror instance into Obsidian.
 function createCommentsExtension(plugin) {
@@ -96,13 +161,41 @@ function createCommentsExtension(plugin) {
   plugin.flashCommentEditors = topicId => { for (const instance of instances) instance.flash(topicId); };
   // A thread's range was changed by hand: every editor drops the range it followed for it and shows the service's.
   plugin.forgetCommentRange = topicId => { for (const instance of instances) if (instance.anchors.delete(topicId)) instance.send(refresh.of(null)); };
+  function sameAnchorRanges(prevAnchors, nextAnchors, changes) {
+    if (prevAnchors.size !== nextAnchors.size || !changes || typeof changes.mapPos !== "function") return false;
+    const prevList = [], nextList = [];
+    for (const [id, prev] of prevAnchors) {
+      const next = nextAnchors.get(id);
+      if (!next || prev.loose || next.loose || prev.grow || next.grow) return false;
+      const wasPoint = prev.from === prev.to, isPoint = next.from === next.to;
+      if (wasPoint !== isPoint) return false;
+      if (isPoint) {
+        if (next.from !== changes.mapPos(prev.from, 1)) return false;
+      } else {
+        if (next.from !== changes.mapPos(prev.from, 1) || next.to !== changes.mapPos(prev.to, -1)) return false;
+      }
+      prevList.push(prev); nextList.push(next);
+    }
+    for (let i = 0; i < prevList.length; i++) {
+      for (let j = i + 1; j < prevList.length; j++) {
+        const wasOverlap = prevList[i].from < prevList[j].to && prevList[j].from < prevList[i].to;
+        const isOverlap = nextList[i].from < nextList[j].to && nextList[j].from < nextList[i].to;
+        if (wasOverlap !== isOverlap) return false;
+      }
+    }
+    return true;
+  }
   return ViewPlugin.fromClass(class {
     constructor(view) {
-      this.view = view; this.alive = true; instances.add(this); this.decorations = Decoration.none;
+      this.view = view; this.alive = true; this.decorations = Decoration.none;
+      this.embedded = Boolean(view.dom.closest?.(".orbit-live-editor"));
       // Display anchors per thread: offsets proven against a validated snapshot, then mapped through edits so
       // underlines and notes move with the text. A mapped range (`mapped`) outranks a service result that is not exact
       // and is reported as a position hint once the text is saved. Capture and comment writes never use them.
       this.anchors = new Map(); this.owners = new Map(); this.hovered = ""; this.draftPos = null; this.rail = null; this.railSource = null;
+      this.pendingSelectionKey = "";
+      if (this.embedded) return;
+      instances.add(this);
       this.refresh();
     }
     send(effect) { try { this.view.dispatch({ effects: effect }); } catch { /* Mid-update or destroyed editor. */ } }
@@ -172,14 +265,18 @@ function createCommentsExtension(plugin) {
     }
     // Never drops a thread: a collapsed range stays as a point.
     map(changes, before, after, local) {
+      let prev = null;
       if (this.anchors.size) {
+        prev = this.anchors;
         const next = new Map();
         for (const [id, range] of this.anchors) next.set(id, mapRange(range, changes, before, after, local));
         this.anchors = next;
       }
       if (this.draftPos !== null) this.draftPos = changes.mapPos(this.draftPos, 1);
+      return prev;
     }
     refresh() {
+      if (this.embedded) return;
       const context = this.ctx = this.context();
       if (!context) { this.anchors = new Map(); this.owners = new Map(); }
       else if (this.unhealthy(context.api)) { /* Ranges keep following edits until Identity is healthy again. */ }
@@ -187,14 +284,17 @@ function createCommentsExtension(plugin) {
         const valid = this.validated(context);
         if (valid) this.prove(context, valid); else this.reown(context.api);
       }
-      this.syncRail(context); this.decorate(); this.selection();
+      this.syncRail(context); this.decorate(); this.selection(true);
     }
     // A keystroke: anchors were mapped already. The text is proven against the saved file only after a save (the
     // refresh that follows it), never per keystroke.
-    edited() {
+    edited(changes, prevAnchors) {
       const before = this.ctx, context = this.current();
       if (context !== before) { this.refresh(); return; }
-      this.decorate(); this.selection();
+      if (prevAnchors && typeof this.decorations?.map === "function" && (!this.anchors.size || (!this.flashed && sameAnchorRanges(prevAnchors, this.anchors, changes)))) {
+        this.decorations = this.anchors.size ? this.decorations.map(changes) : Decoration.none;
+      } else this.decorate();
+      this.selection(true);
     }
     decorate() {
       const doc = this.view.state.doc, length = Number.isInteger(doc.length) ? doc.length : doc.toString().length, ranges = [];
@@ -260,17 +360,24 @@ function createCommentsExtension(plugin) {
       const { from, to } = this.view.state.selection.main;
       this.rail.cursorAt(pickThread(this.threadsAt(from, to)));
     }
-    selection() {
-      const token = this.selectionToken = {}, context = this.current(), selection = this.view.state.selection;
+    selection(force = false) {
+      if (this.embedded) return;
+      const context = this.current(), selection = this.view.state.selection;
       const toolbar = plugin.toolbar(this.view.dom.ownerDocument);
-      if (!context || selection.ranges.length !== 1 || selection.main.empty || (!this.view.hasFocus && this.view.dom.ownerDocument.activeElement !== toolbar.control)) { toolbar.hide(this); return; }
-      // The document is immutable: the selection's text is the same while the state keeps this document object, so a
-      // scroll or a held selection never turns the note into a string again.
+      if (!context || selection.ranges.length !== 1 || selection.main.empty || (!this.view.hasFocus && this.view.dom.ownerDocument.activeElement !== toolbar.control)) {
+        this.pendingSelectionKey = ""; this.selectionToken = {}; toolbar.hide(this); return;
+      }
       const { from, to } = selection.main, doc = this.view.state.doc;
       const file = context.source.file, path = context.path;
+      const key = `${path}|${from}|${to}|${this.view.hasFocus ? 1 : 0}`;
+      if (!force && this.pendingSelectionKey === key && this.lastDoc === doc) return;
+      this.pendingSelectionKey = key; this.lastDoc = doc;
+      const token = this.selectionToken = {};
+      // The document is immutable: the selection's text is the same while the state keeps this document object, so a
+      // scroll or a held selection never turns the note into a string again.
       // CM positions are LF-normalized; stripping a leading BOM shifts offsets.
       const shift = (typeof doc.sliceString === "function" ? doc.sliceString(0, 1) : doc.toString().slice(0, 1)) === "\uFEFF" ? 1 : 0;
-      if (from < shift) { toolbar.hide(this); return; }
+      if (from < shift) { this.pendingSelectionKey = ""; toolbar.hide(this); return; }
       let measuredRect = null, publishingMeasure = false;
       const anchor = () => {
         if (!this.alive || context.source.file !== file || file.path !== path || this.view.state.doc !== doc) return null;
@@ -282,6 +389,7 @@ function createCommentsExtension(plugin) {
       };
       anchor.ownerDocument = this.view.dom.ownerDocument;
       this.view.requestMeasure({ key: this, read: anchor, write: rect => {
+        if (this.pendingSelectionKey === key) this.pendingSelectionKey = "";
         if (!this.alive || this.selectionToken !== token) return;
         if (!rect) { toolbar.hide(this); return; }
         measuredRect = rect; publishingMeasure = true;
@@ -290,34 +398,39 @@ function createCommentsExtension(plugin) {
       } });
     }
     update(update) {
+      if (this.embedded) return;
       let refreshed = false, hovered = false;
       for (const tr of update.transactions) for (const effect of tr.effects) {
         if (effect.is(refresh)) refreshed = true;
         else if (effect.is(hover) && this.hovered !== effect.value) { this.hovered = effect.value; hovered = true; }
         else if (effect.is(flash) && this.flashed !== effect.value) { this.flashed = effect.value; hovered = true; }
       }
-      if (update.docChanged) this.map(update.changes, update.startState?.doc, update.state?.doc, localEdit(update.transactions));
+      const prevAnchors = update.docChanged ? this.map(update.changes, update.startState?.doc, update.state?.doc, localEdit(update.transactions)) : null;
       if (refreshed) this.refresh();
-      else if (update.docChanged) this.edited();
+      else if (update.docChanged) this.edited(update.changes, prevAnchors);
       else {
         if (hovered) this.decorate();
-        if (update.selectionSet || update.focusChanged || update.geometryChanged || update.viewportChanged) this.selection();
+        if (update.selectionSet || update.focusChanged || update.geometryChanged || update.viewportChanged) {
+          this.selection(Boolean(update.geometryChanged || update.viewportChanged));
+        }
       }
       // Notes follow document, geometry and viewport changes; plain scrolling moves them with the text.
       if (!refreshed && (update.docChanged || update.geometryChanged || update.viewportChanged || update.heightChanged)) this.rail?.place();
       // The cursor entering, leaving or switching underlined text; typing inside one range keeps the same thread.
       if (refreshed || update.selectionSet || update.docChanged) this.trackCursor();
     }
-    destroy() { this.alive = false; this.hovered = ""; clearTimeout(this.flashTimer); instances.delete(this); this.rail?.destroy(); this.rail = null; plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
+    destroy() { this.alive = false; this.hovered = ""; clearTimeout(this.flashTimer); instances.delete(this); this.rail?.destroy(); this.rail = null; if (!this.embedded) plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
   }, { decorations: value => value.decorations, eventHandlers: {
-    pointerup() { this.selection(); }, mouseup() { this.selection(); }, keyup() { this.selection(); },
+    pointerup() { if (!this.embedded) this.selection(); }, mouseup() { if (!this.embedded) this.selection(); }, keyup() { if (!this.embedded) this.selection(); },
     mouseover(event) {
+      if (this.embedded) return false;
       const mark = event.target.closest?.(".orbit-comment-underline, .orbit-comment-point");
       this.rail?.highlight(mark?.getAttribute("data-orbit-topics")?.split(" ").filter(Boolean) || []);
       return false;
     },
-    mouseleave() { this.rail?.highlight([]); return false; },
+    mouseleave() { if (!this.embedded) this.rail?.highlight([]); return false; },
     click(event) {
+      if (this.embedded) return false;
       const mark = event.target.closest?.(".orbit-comment-underline, .orbit-comment-point");
       if (!this.view.state.selection.main.empty) return false;
       // A plain click in the text outside any underline folds a folding margin that is not in use.

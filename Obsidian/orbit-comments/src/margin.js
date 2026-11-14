@@ -131,6 +131,7 @@ class NoteCard {
     el.addEventListener("focus", () => rail.noteFocused(el));
     el.addEventListener("mouseenter", () => rail.hover(id, true));
     el.addEventListener("mouseleave", () => rail.hover(id, false));
+    rail.elToId?.set(el, id); rail.invalidateHeight?.(id);
     rail.observe(el);
   }
   // Rerenders only what changed; the Markdown body renders again only when the headline text changes. The headline
@@ -161,7 +162,9 @@ class NoteCard {
         this.el.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
       }
     }
+    let sizeChanged = false;
     if (this.text !== values.text || this.state !== state || this.deleted !== deleted) {
+      sizeChanged = true;
       this.text = values.text; this.state = state; this.deleted = deleted;
       this.status.hidden = !state; this.body.hidden = Boolean(state) || deleted;
       this.status.textContent = state ? t("Comment has conflicting versions.") : "";
@@ -169,6 +172,7 @@ class NoteCard {
     }
     const foot = JSON.stringify([replies, reactions.like, reactions.dislike, Boolean(topic.resolved), this.document, live.length, label, language()]);
     if (foot !== this.footSignature) {
+      sizeChanged = true;
       this.footSignature = foot; this.foot.replaceChildren();
       if (this.document) node(this.foot, "span", "orbit-ui-chip", "Whole document").dataset.tone = "accent";
       if (replies) {
@@ -189,6 +193,9 @@ class NoteCard {
     const lost = passageState(topic), reattaching = this.rail.plugin.reattaching?.id === this.id;
     let able = false;
     try { able = !this.document && Boolean(api?.comments?.canChangeRange?.(this.id)); } catch { able = false; }
+    const passageSig = `${lost}|${reattaching}|${able}|${Boolean(this.ghost)}`;
+    if (passageSig !== this.passageSignature) { this.passageSignature = passageSig; sizeChanged = true; }
+    if (sizeChanged) this.rail.invalidateHeight?.(this.id);
     this.el.classList.toggle("is-lost", Boolean(lost)); this.el.classList.toggle("is-reselecting", reattaching); this.passage.hidden = !lost && !reattaching;
     this.passageText.textContent = reattaching ? t("Select the new passage in the document, then click “Use as the new range”.") : lost ? t(PASSAGE_STATES[lost]) : "";
     this.reattach.hidden = !able && !reattaching; setLabel(this.reattach, t(reattaching ? "Cancel" : "Change range"));
@@ -201,6 +208,7 @@ class NoteCard {
   expand(open, { focus = false } = {}) {
     if (open === this.expanded || (open && !this.rail.alive)) return;
     this.expanded = open; this.el.classList.toggle("is-expanded", open); this.el.setAttribute("aria-expanded", String(open));
+    this.rail.invalidateHeight?.(this.id);
     if (!open) { const cleanup = this.discussion; this.discussion = null; cleanup?.(); return; }
     const rail = this.rail;
     this.discussion = renderDiscussion(this.thread, { app: rail.app, owner: this.owner, topicKind: "document", topicId: this.id, sourcePath: rail.path, drafts: rail.plugin.drafts,
@@ -209,14 +217,16 @@ class NoteCard {
     this.discussion.open({ focus: false, scroll: false });
     if (focus) this.fold.focus?.({ preventScroll: true });
   }
-  destroy() { this.expand(false); this.rail.unobserve(this.el); this.rail.owner.removeChild(this.owner); this.el.remove(); }
+  destroy() { this.expand(false); this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(this.id); this.rail.dirtyHeights?.delete(this.id); this.rail.owner.removeChild(this.owner); this.el.remove(); }
 }
 
-// A new comment written in place. Escape or Cancel keeps the text for the next draft on this note.
+// A new comment written in place. Escape or Cancel keeps the text for the next draft on that passage/note.
 class DraftCard {
   constructor(rail, capture) {
     this.rail = rail; this.capture = capture; this.id = DRAFT; this.document = capture.anchor.kind === "document"; this.created = ""; this.busy = false; this.wantsFocus = true;
-    const path = capture.anchor.path, kept = rail.plugin.composeDrafts;
+    const path = capture.anchor.path, kept = (rail.plugin.composeDrafts ||= new Map());
+    const draftKey = typeof rail.plugin.composeDraftKey === "function" ? rail.plugin.composeDraftKey(capture.anchor) : path;
+    this.draftKey = draftKey;
     this.owner = rail.owner.addChild(new Component());
     const el = this.el = node(rail.list, "article", "orbit-comments-note is-draft is-expanded");
     el.setAttribute("aria-label", t("New comment"));
@@ -225,9 +235,9 @@ class DraftCard {
     const quote = node(el, "div", `orbit-comments-note-quote${this.document ? " is-document" : ""}`);
     if (this.document) node(quote, "span", "").textContent = t("Whole document");
     else void liveMarkdown(rail.app, this.owner, node(quote, "div", "orbit-comments-quote-render"), path).update(rail.plugin.passageMarkdown(capture.anchor));
-    this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(path) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
+    this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(draftKey) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => kept.set(path, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
+      onChange: text => kept.set(draftKey, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
     const actions = node(el, "div", "orbit-discussion-submit orbit-comments-note-actions");
     node(actions, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
     kit.button(actions, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => rail.cancelDraft() });
@@ -235,6 +245,7 @@ class DraftCard {
     this.postButton.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
     this.error = node(el, "p", "orbit-discussion-error"); this.error.setAttribute("role", "alert"); this.error.hidden = true;
     el.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); rail.cancelDraft(); } });
+    rail.elToId?.set(el, DRAFT); rail.invalidateHeight?.(DRAFT);
     rail.observe(el);
   }
   async post() {
@@ -252,18 +263,20 @@ class DraftCard {
       this.error.hidden = false;
     } finally { this.busy = false; this.postButton.disabled = false; this.postButton.classList.remove("is-loading"); this.postButton.removeAttribute("aria-busy"); }
   }
-  destroy() { this.rail.unobserve(this.el); this.rail.owner.removeChild(this.owner); this.el.remove(); }
+  destroy() { this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(DRAFT); this.rail.dirtyHeights?.delete(DRAFT); this.rail.owner.removeChild(this.owner); this.el.remove(); }
 }
 
 class MarginRail {
   constructor(plugin, adapter) {
     this.plugin = plugin; this.app = plugin.app; this.adapter = adapter; this.alive = true;
     this.cards = new Map(); this.lines = new Map(); this.topics = []; this.items = [];
+    this.cachedHeights = new Map(); this.dirtyHeights = new Set(); this.elToId = new WeakMap();
+    this.appliedStyles = { cardTops: new WeakMap() };
     this.activeId = ""; this.pendingActive = ""; this.mode = ""; this.modeKey = ""; this.path = ""; this.draft = null; this.frame = null; this.syncFrame = null;
     // Folding state: opened in place, the thread under the text cursor, timers, the last pointer position (client
     // coordinates, from pointer events) and the geometry of the last layout (with the header bar's box), so pointer checks
     // read no layout.
-    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null, bar: null, slide: null }; this.pointerFrame = null; this.listeners = [];
+    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null, bar: null, slide: null, scroll: null }; this.pointerFrame = null; this.listeners = [];
     this.pointer = { x: -1, y: -1, buttons: 0, inside: false, moved: false }; this.scrolledAt = 0; this.scrollTop = 0; this.geometry = null;
     // A move of the text column: requested by a fold change (applied in the next write, after the reader's place was
     // measured), then kept for one more measure that scrolls the reader's line back where it was.
@@ -321,7 +334,18 @@ class MarginRail {
     this.olderButton = kit.button(this.older, { label: t("Show {count} older resolved threads", { count: 0 }), icon: "history", variant: "quiet", size: "small", onClick: () => this.showOlder() });
     this.olderLabel = this.olderButton.querySelector(".orbit-ui-btn-label");
     this.olderError = node(this.older, "p", "orbit-discussion-error"); this.olderError.setAttribute("role", "alert"); this.olderError.hidden = true;
-    this.observer = this.win?.ResizeObserver ? new this.win.ResizeObserver(() => this.schedule()) : null;
+    this.observer = this.win?.ResizeObserver ? new this.win.ResizeObserver(entries => {
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          const id = this.elToId.get(entry.target);
+          if (!id) continue;
+          const h = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect?.height;
+          if (Number.isFinite(h) && h > 0) { this.cachedHeights.set(id, h); this.dirtyHeights.delete(id); }
+          else this.dirtyHeights.add(id);
+        }
+      }
+      this.schedule();
+    }) : null;
     // Pointer tracking for folding: at most one check per frame, from cached geometry.
     this.listen(scroller, "pointermove", event => this.pointerMoved(event), { passive: true });
     this.listen(scroller, "pointerleave", () => { this.pointer.inside = false; this.track(); }, { passive: true });
@@ -339,6 +363,7 @@ class MarginRail {
   contains(el) { return Boolean(el) && this.adapter.scroller.contains(el); }
   observe(el) { try { this.observer?.observe(el); } catch { /* Old hosts have no observer. */ } }
   unobserve(el) { try { this.observer?.unobserve(el); } catch { /* Disconnected. */ } }
+  invalidateHeight(id) { if (id) this.dirtyHeights.add(id); }
   listen(target, type, callback, options) { target?.addEventListener?.(type, callback, options); this.listeners.push(() => target?.removeEventListener?.(type, callback, options)); }
   defer(callback) { this.win?.setTimeout(() => { if (this.alive) callback(); }, 0); }
   later(ms, callback) { return this.win?.setTimeout ? this.win.setTimeout(() => { if (this.alive) callback(); }, ms) : null; }
@@ -373,7 +398,10 @@ class MarginRail {
     for (const item of this.filter.el.querySelectorAll("button[data-id]")) { const label = item.querySelector(".orbit-ui-segmented-label"); if (label) label.textContent = t(item.dataset.id === "all" ? "All" : "Unresolved"); }
     this.filter.set(showResolved ? "all" : "unresolved");
     this.filter.el.setAttribute("aria-label", t("Filter")); this.add.disabled = !api;
-    relabel(this.add, "Comment on the selection or the whole document"); relabel(this.board, "Show all comments on the Board");
+    relabel(this.add, "Comment on the selection or the whole document");
+    const boardReady = typeof plugin.hasBoard === "function" ? plugin.hasBoard() : true;
+    this.board.disabled = !boardReady; this.board.setAttribute("aria-disabled", String(!boardReady));
+    relabel(this.board, boardReady ? "Show all comments on the Board" : "Enable Orbit Board to see all comments.");
     this.el.setAttribute("aria-label", t("Comments"));
     // The folded chip counts unresolved threads (orange while some need attention); the header opens their list.
     this.openCount = open.length; this.chipCount.textContent = open.length ? String(open.length) : "";
@@ -450,7 +478,14 @@ class MarginRail {
       headerHeight: this.header.offsetHeight || 0, chip: this.chip.offsetHeight || 0, older: this.older.offsetHeight || 0, inset, scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft,
       // The visible text area in client coordinates (without a scrollbar) for pointer checks between layouts.
       box: { left: box.left, top: box.top, right: box.left + scroller.clientWidth * sx, bottom: box.top + scroller.clientHeight * sy, sx, sy, capTop: cap.top },
-      tops, heights: new Map(this.items.map(item => [item.id, item.el.offsetHeight || 0])) };
+      tops, heights: new Map(this.items.map(item => {
+        let h = !this.dirtyHeights.has(item.id) ? this.cachedHeights.get(item.id) : 0;
+        if (!(h > 0)) {
+          h = item.el.offsetHeight || 0;
+          if (h > 0) { this.cachedHeights.set(item.id, h); this.dirtyHeights.delete(item.id); }
+        }
+        return [item.id, h];
+      })) };
   }
   // Layout writes only. Returns true when the geometry changed and must be measured again.
   write(m) {
@@ -477,37 +512,52 @@ class MarginRail {
     const ending = Boolean(this.glide);
     if (ending && Math.abs(m.drift) >= 0.5) this.adapter.scroller.scrollTop += m.drift;
     const railLeft = Math.max(0, Math.round(left)), railWidth = markers ? MARKER : width;
-    this.el.style.left = `${railLeft}px`; this.el.style.width = `${railWidth}px`;
+    const applied = this.appliedStyles;
+    const leftPx = `${railLeft}px`, widthPx = `${railWidth}px`;
+    if (applied.railLeft !== leftPx) { applied.railLeft = leftPx; this.el.style.left = leftPx; }
+    if (applied.railWidth !== widthPx) { applied.railWidth = widthPx; this.el.style.width = widthPx; }
     // The folded chip sits where the text starts; markers stack below it. The changes button sits left of the chip.
     // Both live in the sticky cap, which already rests below the scroller's padding; only in compact mode (static cap)
     // they keep the document top below that padding.
     const capTop = this.mode === "compact" ? `${Math.round(m.inset)}px` : "0px";
-    this.chip.style.top = capTop;
+    if (applied.chipTop !== capTop) { applied.chipTop = capTop; this.chip.style.top = capTop; this.changes.style.top = capTop; }
     const beside = !this.chip.hidden;
-    this.changes.style.top = capTop; this.changes.classList.toggle("is-beside", beside);
-    this.changes.style.height = beside && m.chip ? `${Math.round(m.chip)}px` : "";
+    this.changes.classList.toggle("is-beside", beside);
+    const changesHeight = beside && m.chip ? `${Math.round(m.chip)}px` : "";
+    if (applied.changesHeight !== changesHeight) { applied.changesHeight = changesHeight; this.changes.style.height = changesHeight; }
     // The header bar's box: the open column, or on a folded rail as wide as the open rail and ending left of the chip
     // and the changes button (CSS reads the two variables).
     const cluster = markers ? (!this.chip.hidden && !this.changes.hidden ? 52 : !this.chip.hidden || !this.changes.hidden ? 24 : 0) : 0;
     const barEnd = cluster ? cluster + 4 : 0, barRight = railLeft + railWidth - barEnd, barLeft = markers ? barRight - width : railLeft;
-    this.el.style.setProperty("--orbit-comments-bar-width", `${width}px`); this.el.style.setProperty("--orbit-comments-bar-end", `${barEnd}px`);
+    const barW = `${width}px`, barE = `${barEnd}px`;
+    if (applied.barWidth !== barW) { applied.barWidth = barW; this.el.style.setProperty("--orbit-comments-bar-width", barW); }
+    if (applied.barEnd !== barE) { applied.barEnd = barE; this.el.style.setProperty("--orbit-comments-bar-end", barE); }
     const placed = layoutNotes(this.items.filter(item => m.tops.has(item.id)).map(item => ({ id: item.id, anchor: m.tops.get(item.id), height: m.heights.get(item.id) || (markers ? MARKER : ESTIMATE), document: item.document, created: item.created })),
       { activeId: markers ? "" : this.draft ? DRAFT : this.activeId, gap: markers ? 2 : GAP, top: markers ? (chip ? m.inset + chip + 6 : 0) : m.header + GAP });
     const tops = new Map(placed.map(note => [note.id, note]));
-    let bottom = m.bottom;
+    let bottom = m.bottom, revealedHeight = false;
     for (const item of this.items) {
-      const note = tops.get(item.id); item.el.hidden = !note;
-      if (note) { item.el.style.top = `${Math.round(note.top)}px`; bottom = Math.max(bottom, note.top + note.height + GAP); }
+      const note = tops.get(item.id), wasHidden = item.el.hidden; item.el.hidden = !note;
+      if (note) {
+        if (wasHidden && !(m.heights.get(item.id) > 0)) { this.dirtyHeights.add(item.id); revealedHeight = true; }
+        const noteTop = `${Math.round(note.top)}px`;
+        if (applied.cardTops.get(item.el) !== noteTop) { applied.cardTops.set(item.el, noteTop); item.el.style.top = noteTop; }
+        bottom = Math.max(bottom, note.top + note.height + GAP);
+      }
       const card = this.cards.get(item.id);
       if (card && m.tops.has(item.id)) card.lastTop = m.tops.get(item.id);
     }
+    if (revealedHeight && !this.observer) this.schedule();
     // The older-threads row follows the last note of an open rail (never on markers).
     this.older.hidden = markers || !(this.coldCount > 0 || this.thawing);
     if (!this.older.hidden) {
       const top = placed.reduce((end, note) => Math.max(end, note.top + note.height + GAP), m.header + GAP);
-      this.older.style.top = `${Math.round(top)}px`; bottom = Math.max(bottom, top + (m.older || 30) + GAP);
+      const olderTop = `${Math.round(top)}px`;
+      if (applied.olderTop !== olderTop) { applied.olderTop = olderTop; this.older.style.top = olderTop; }
+      bottom = Math.max(bottom, top + (m.older || 30) + GAP);
     }
-    this.el.style.height = `${Math.ceil(Math.max(0, bottom))}px`;
+    const railHeight = `${Math.ceil(Math.max(0, bottom))}px`;
+    if (applied.railHeight !== railHeight) { applied.railHeight = railHeight; this.el.style.height = railHeight; }
     this.scrollTop = m.scrollTop;
     const clientX = x => m.box.left + (x - m.scrollLeft) * m.box.sx;
     this.geometry = { ...m.box, railLeft, railWidth, scrollLeft: m.scrollLeft, inset: m.inset, headerHeight: m.headerHeight,
@@ -739,10 +789,13 @@ class MarginRail {
       if (!this.near().band && !this.header.matches?.(":hover")) this.setHeader(false);
     });
   }
-  // Any scroll hides the header; it returns once the text rests and the pointer moves again in its band.
+  // Any scroll hides the header and disables note transitions; they return once scrolling settles.
   scrolled() {
     this.scrolledAt = Date.now(); this.pointer.moved = false;
     try { this.scrollTop = this.adapter.scroller.scrollTop; } catch { /* Detached. */ }
+    this.el.classList.add("is-scrolling");
+    this.clear("scroll");
+    this.timers.scroll = this.later(SCROLL_QUIET, () => { this.timers.scroll = null; this.el.classList.remove("is-scrolling"); });
     this.setHeader(false);
   }
   activate(id, { focus = false, keep = null } = {}) {
@@ -792,7 +845,8 @@ class MarginRail {
     // The provisional range starts at the draft's position, mapped through any edits since capture.
     if (result?.id) { this.adapter.provisional?.(result.id, draft.capture.anchor, this); this.pendingActive = result.id; }
     this.draft = null; draft.destroy(); this.adapter.setDraft(null);
-    this.plugin.composeDrafts.delete(draft.capture.anchor.path);
+    const key = draft.draftKey || (typeof this.plugin.composeDraftKey === "function" ? this.plugin.composeDraftKey(draft.capture.anchor) : draft.capture.anchor.path);
+    this.plugin.composeDrafts?.delete(key);
     this.place(); this.requestSync();
   }
   // A pane narrowed to compact mode moves an open draft to a popover composer; its text is kept per note.

@@ -35,6 +35,13 @@ const LEAVES = Object.freeze(["tab", "split", "window", "current"]);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // A kit button's visible label (ui-kit.js keeps it in .orbit-ui-btn-label).
 function setLabel(button, text) { const label = button.querySelector(".orbit-ui-btn-label"); if (label) label.textContent = text; else button.textContent = text; }
+function obsidianLanguage(app) {
+  try {
+    const lang = globalThis?.localStorage?.getItem?.("language") || app?.vault?.getConfig?.("language") || (typeof moment === "function" ? moment.locale?.() : "");
+    if (typeof lang === "string" && lang.trim()) return /^zh/i.test(lang.trim()) ? "zh-CN" : lang.trim();
+  } catch { /* Restricted environment. */ }
+  return "en";
+}
 
 class PassageBubble extends MarkdownRenderChild {
   constructor(container, plugin, path, info) { super(container); this.plugin = plugin; this.path = path; this.info = info; this.file = plugin.app.vault.getAbstractFileByPath?.(path); }
@@ -55,15 +62,15 @@ class OrbitCommentsPlugin extends Plugin {
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-comments", build: this.manifest?.version }); useGitLogger(this.logger);
     this.active = true; this.bubbles = new Map(); this.sourceSnapshots = new Map(); this.toolbars = new Map(); this.drafts = new Map(); this.composeDrafts = new Map();
-    this.discussions = new Set(); this.rails = new Set(); this.readingRails = new Map(); this.readingSections = new Map(); this.sectionMemo = new WeakMap();
+    this.discussions = new Set(); this.rails = new Set(); this.readingRails = new Map(); this.readingSections = new Map(); this.sectionMemo = new WeakMap(); this.revivedViews = new WeakMap();
     // The floating composer or thread when the margin cannot show one; a thread waiting for its new passage (the
     // re-select tool, also used to attach a lost thread again).
     this.popover = new CommentPopover(this); this.reattaching = null;
     this.settings = { ...settingsFrom(null), ...deviceSettings(this.app, null) };
     if (typeof permissions.configurePermissions === "function") permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
-    configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || obsidianLanguage(this.app));
     // Anchor hints live in the store layout's anchors folder: after a switch they are read again from there.
-    await followLayout(this, () => { const hints = this.service?.hints; if (hints && !hints.disposed) { hints.loading = null; void hints.load(); } });
+    await followLayout(this, () => { const hints = this.service?.hints; if (hints && !hints.disposed) { hints.reset?.(); void hints.load(); } });
     try { if (typeof this.loadData === "function") { const data = await this.loadData(); this.settings = { ...settingsFrom(data), ...deviceSettings(this.app, data) }; } } catch { /* Unreadable local data keeps the defaults. */ }
     if (!this.active) return;
     this.registerEditorExtension(createCommentsExtension(this));
@@ -249,7 +256,7 @@ class OrbitCommentsPlugin extends Plugin {
     Object.defineProperties(tracked, properties); this.discussions.add(tracked);
     return tracked;
   }
-  activeMarkdown() { return this.app.workspace.getActiveViewOfType(MarkdownView) || this.lastMarkdown; }
+  activeMarkdown() { return this.app.workspace?.getActiveViewOfType?.(MarkdownView) || this.lastMarkdown; }
   // Errors of explicit actions show in a popover's own error line when they come from it; otherwise a short notice.
   async run(action) {
     try { await action(); return true; }
@@ -380,6 +387,27 @@ class OrbitCommentsPlugin extends Plugin {
     const snapshot = this.sourceSnapshots.get(anchor.path);
     if (snapshot && snapshot.hash === anchor.documentHash && snapshot.text.slice(anchor.from, anchor.to) === anchor.quote) return quoteMarkdown(snapshot.text, anchor.from, anchor.to) || anchor.quote;
     return quoteMarkdown(anchor.quote, 0, anchor.quote.length) || anchor.quote;
+  }
+  hasBoard() {
+    const board = this.app.plugins?.plugins?.["orbit-board"]?.api;
+    return board?.version === 1 && typeof board.openPosts === "function";
+  }
+  composeDraftKey(anchor) {
+    if (!anchor?.path) return "";
+    if (anchor.kind === "document") return `${anchor.path}::document`;
+    return `${anchor.path}::range::${anchor.from}::${anchor.to}`;
+  }
+  reviveReadingViews(leaves, docs) {
+    for (const { view } of leaves) {
+      const path = view?.file?.path, doc = path && docs.get(path);
+      if (!doc || view?.getMode?.() !== "preview") continue;
+      const sections = this.readingSections?.get(path);
+      const hasSection = sections && [...sections].some(entry => entry.el?.isConnected !== false && (!view.contentEl || view.contentEl.contains?.(entry.el)));
+      if (hasSection) { this.revivedViews?.set(view, doc.documentHash); continue; }
+      if (this.revivedViews?.get(view) === doc.documentHash) continue;
+      this.revivedViews?.set(view, doc.documentHash);
+      try { view.previewMode?.rerender?.(true); } catch { /* Host rerender unavailable. */ }
+    }
   }
   // Every thread of a note lives in Board's Posts, grouped by document (R5).
   async openBoard(path) {
@@ -656,7 +684,7 @@ class OrbitCommentsPlugin extends Plugin {
     clearTimeout(this.viewsTimer); this.viewsTimer = null;
     const api = this.provider(), comments = api?.comments;
     if (comments && typeof comments.healthy === "function" && !comments.healthy()) return;
-    const leaves = this.app.workspace.getLeavesOfType("markdown"), docs = new Map();
+    const leaves = this.app.workspace?.getLeavesOfType?.("markdown") || [], docs = new Map();
     for (const { view } of leaves) { const path = view?.file?.path; if (path && !docs.has(path)) { const doc = documentOf(comments, path); if (doc) docs.set(path, doc); } }
     let members = [];
     try { members = (api?.getMembers?.() || []).map(member => [member?.id, member?.label]); } catch { members = []; }
@@ -669,8 +697,10 @@ class OrbitCommentsPlugin extends Plugin {
     for (const path of this.sourceSnapshots.keys()) if (!docs.has(path)) this.sourceSnapshots.delete(path);
     void this.updateSnapshots(docs, dirty);
     this.syncReadingRails(new Set(docs.keys()), dirty);
+    this.reviveReadingViews(leaves, docs);
     const live = new Set(leaves.map(leaf => leaf.view));
     const current = this.app.workspace.getActiveViewOfType(MarkdownView); if (current?.file) this.lastMarkdown = current;
+    const boardReady = this.hasBoard();
     for (const [view, entry] of this.bubbles) if (!live.has(view) || !docs.has(view.file?.path) || view.file?.path !== entry.path) { entry.button.remove(); entry.host.classList.remove("orbit-comments-source"); this.bubbles.delete(view); }
     for (const { view } of leaves) {
       if (!docs.has(view.file?.path)) continue;
@@ -683,6 +713,8 @@ class OrbitCommentsPlugin extends Plugin {
         const control = kit.button(host, { label: t("Comments ({count})", { count: 0 }), icon: "message-square", onClick: () => { void this.run(() => this.openBoard(path)); } });
         control.classList.add("orbit-comments-bubble"); entry = { path, host, button: control, counted: false }; this.bubbles.set(view, entry);
       }
+      entry.button.disabled = !boardReady; entry.button.setAttribute("aria-disabled", String(!boardReady));
+      entry.button.title = boardReady ? "" : t("Enable Orbit Board to see all comments.");
       if (!entry.counted || dirty.has(entry.path)) {
         const count = api.comments.query({ path: entry.path }).filter(topic => topic.kind === "document" && !topic.resolved).length;
         entry.counted = true; setLabel(entry.button, t("Comments ({count})", { count }));

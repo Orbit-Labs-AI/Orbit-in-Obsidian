@@ -28,17 +28,22 @@ class SelectionToolbar {
     this.control.addEventListener("keydown", event => { if (event.key === "Escape") { this.hide(); } });
     // Scrolling moves the pill at most once per frame, and only while it shows.
     const win = doc.defaultView;
-    let frame = null;
-    const reposition = () => {
-      if (!this.snapshot || frame !== null) return;
-      if (typeof win?.requestAnimationFrame !== "function") { this.place(); return; }
-      frame = win.requestAnimationFrame(() => { frame = null; this.place(); });
+    this.placeFrame = null;
+    const cancelPlace = () => {
+      if (this.placeFrame !== null) { win?.cancelAnimationFrame?.(this.placeFrame); this.placeFrame = null; }
     };
+    this.schedulePlace = () => {
+      if (!this.snapshot || this.disposed) return;
+      if (typeof win?.requestAnimationFrame !== "function") { this.place(); return; }
+      if (this.placeFrame !== null) return;
+      this.placeFrame = win.requestAnimationFrame(() => { this.placeFrame = null; this.place(); });
+    };
+    const reposition = () => this.schedulePlace();
     // A context menu opened over the selection takes over: the pill steps aside instead of covering the menu's items.
-    const menu = () => { this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
+    const menu = () => { cancelPlace(); this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
     doc.addEventListener?.("scroll", reposition, true); win?.addEventListener("resize", reposition); doc.addEventListener?.("contextmenu", menu, true);
     this.release = () => {
-      if (frame !== null) win?.cancelAnimationFrame?.(frame);
+      cancelPlace();
       this.control.remove(); this.extra.remove(); doc.removeEventListener?.("scroll", reposition, true); win?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null;
     };
     owner.register(() => this.dispose());
@@ -54,27 +59,34 @@ class SelectionToolbar {
     let extra = null;
     try { extra = snapshot.refused ? null : this.owner?.selectionExtra?.(snapshot) || null; } catch { extra = null; }
     this.extraAction = extra; this.extraLabel.textContent = extra ? t(extra.label) : "";
+    this.extra.hidden = !extra;
     if (extra) this.extra.setAttribute("aria-label", t(extra.label));
-    this.place();
+    this.schedulePlace();
   }
   place() {
-    if (!this.snapshot) return;
+    if (!this.snapshot || this.disposed) return;
     const rect = rectOf(this.snapshot.anchor), win = this.doc.defaultView, vp = win?.visualViewport;
     if (!rect) { this.control.hidden = true; this.extra.hidden = true; return; }
     const left = vp?.offsetLeft || 0, top = vp?.offsetTop || 0, width = vp?.width || win?.innerWidth || 1024, height = vp?.height || win?.innerHeight || 768;
     if (rect.bottom < top || rect.top > top + height) { this.control.hidden = true; this.extra.hidden = true; return; }
     this.control.hidden = false; this.extra.hidden = !this.extraAction;
+    // Batch all geometry reads before applying fixed style updates so layout runs at most once.
     const w = Math.min(this.control.offsetWidth || 240, Math.max(1, width - 16)), h = this.control.offsetHeight || 32;
-    // Above the note, below Obsidian's menus, modals and notices (their layers start at --layer-modal).
+    const extraWidth = this.extraAction ? this.extra.offsetWidth || 120 : 0;
     const x = Math.max(left + 8, Math.min(rect.right + 6, left + width - w - 8)), y = Math.max(top + 8, Math.min(rect.top - h - 6, top + height - h - 8));
+    // Above the note, below Obsidian's menus, modals and notices (their layers start at --layer-modal).
     Object.assign(this.control.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${x}px`, top: `${y}px` });
     if (this.extraAction) {
       // Beside the main pill when it fits, else just below it.
-      const extraWidth = this.extra.offsetWidth || 120, fits = x + w + 6 + extraWidth <= left + width - 8;
+      const fits = x + w + 6 + extraWidth <= left + width - 8;
       Object.assign(this.extra.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${fits ? x + w + 6 : x}px`, top: `${fits ? y : y + h + 4}px` });
     }
   }
   activate() { if (this.snapshot && !this.disposed) this.snapshot.activate(); }
-  hide(source) { if (source && this.snapshot?.source !== source) return; this.snapshot = null; this.extraAction = null; this.control.hidden = true; this.extra.hidden = true; }
+  hide(source) {
+    if (source && this.snapshot?.source !== source) return;
+    if (this.placeFrame !== null) { this.doc.defaultView?.cancelAnimationFrame?.(this.placeFrame); this.placeFrame = null; }
+    this.snapshot = null; this.extraAction = null; this.control.hidden = true; this.extra.hidden = true;
+  }
 }
 module.exports = { SelectionToolbar };

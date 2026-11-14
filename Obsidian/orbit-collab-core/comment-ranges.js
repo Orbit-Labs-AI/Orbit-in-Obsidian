@@ -93,4 +93,422 @@ function exactSectionMap(source, info, rendered) {
   if (end - from !== rendered.length || source.slice(from, end) !== rendered) return null;
   return { from, length: rendered.length };
 }
-module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap, documentOf, lineStarts };
+const WORD_CHAR = /[\p{L}\p{N}_]/u;
+const PUNCT_CHAR = /[\p{P}\p{S}]/u;
+const ESCAPABLE = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
+function isSpace(ch) { return !ch || /\s/.test(ch); }
+function isPunct(ch) { return Boolean(ch && PUNCT_CHAR.test(ch)); }
+function isWord(ch) { return Boolean(ch && WORD_CHAR.test(ch)); }
+function appendSlice(seq, raw, from, to) {
+  for (let i = from; i < to; i++) seq.push({ ch: raw[i], pos: i });
+}
+function extractBlockSlices(raw) {
+  const chunks = [];
+  let current = [], fence = null;
+  for (let lineStart = 0; lineStart <= raw.length;) {
+    const nl = raw.indexOf("\n", lineStart), lineEnd = nl === -1 ? raw.length : nl;
+    const line = raw.slice(lineStart, lineEnd);
+    const fenceMatch = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (fenceMatch && fenceMatch[1][0] === fence.ch && fenceMatch[1].length >= fence.len && !fenceMatch[2].trim()) {
+        fence = null;
+      } else {
+        chunks.push({ code: true, from: lineStart, to: lineEnd });
+      }
+      if (nl === -1) break;
+      lineStart = nl + 1;
+      continue;
+    }
+    if (fenceMatch && (fenceMatch[1][0] !== "`" || !fenceMatch[2].includes("`"))) {
+      if (current.length) { chunks.push({ code: false, lines: current }); current = []; }
+      fence = { ch: fenceMatch[1][0], len: fenceMatch[1].length };
+      if (nl === -1) break;
+      lineStart = nl + 1;
+      continue;
+    }
+    let off = 0;
+    const quote = line.match(/^(?:[ \t]*>[ \t]?)+/);
+    if (quote) off += quote[0].length;
+    const restAfterQuote = line.slice(off);
+    let flushBefore = false, flushAfter = false, stripTrailingHashes = false;
+    if (quote && /^[ \t]*\[![^\]]+\][+-]?[ \t]*/.test(restAfterQuote)) {
+      const callout = restAfterQuote.match(/^[ \t]*\[![^\]]+\][+-]?[ \t]*/);
+      off += callout[0].length;
+      flushBefore = true;
+    } else if (/^[ \t]{0,3}#{1,6}(?:[ \t]+|$)/.test(restAfterQuote)) {
+      const heading = restAfterQuote.match(/^[ \t]{0,3}#{1,6}[ \t]*/);
+      off += heading[0].length;
+      flushBefore = true; flushAfter = true; stripTrailingHashes = true;
+    } else if (/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/.test(restAfterQuote)) {
+      const list = restAfterQuote.match(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX/\-?!]\][ \t]+)?/);
+      off += list[0].length;
+      flushBefore = true;
+    } else if (/^[ \t]*\[\^[^\]]+\]:[ \t]*/.test(restAfterQuote)) {
+      const fn = restAfterQuote.match(/^[ \t]*\[\^[^\]]+\]:[ \t]*/);
+      off += fn[0].length;
+      flushBefore = true;
+    } else if (/^[ \t]{0,3}(?:[-*_])(?:\s*\1){2,}[ \t]*$/.test(restAfterQuote) && !quote) {
+      off = line.length;
+      flushBefore = true;
+    }
+    let bodyEnd = lineEnd;
+    if (stripTrailingHashes) {
+      const trailing = raw.slice(lineStart + off, lineEnd).match(/[ \t]+#+[ \t]*$/);
+      if (trailing) bodyEnd -= trailing[0].length;
+    }
+    if (flushBefore && current.length) { chunks.push({ code: false, lines: current }); current = []; }
+    if (bodyEnd > lineStart + off) current.push({ from: lineStart + off, to: bodyEnd });
+    if (flushAfter && current.length) { chunks.push({ code: false, lines: current }); current = []; }
+    if (nl === -1) break;
+    lineStart = nl + 1;
+  }
+  if (current.length) chunks.push({ code: false, lines: current });
+  return chunks;
+}
+function findClosingBracket(seq, openIdx, endIdx) {
+  let depth = 1;
+  for (let i = openIdx + 1; i < endIdx; i++) {
+    const ch = seq[i].ch;
+    if (ch === "\\" && i + 1 < endIdx) { i++; continue; }
+    if (ch === "`") {
+      let n = 1; while (i + n < endIdx && seq[i + n].ch === "`") n++;
+      let close = -1;
+      for (let j = i + n; j <= endIdx - n; j++) {
+        if (seq[j].ch === "`") {
+          let m = 0; while (j + m < endIdx && seq[j + m].ch === "`") m++;
+          if (m === n) { close = j + m - 1; break; }
+          j += m - 1;
+        }
+      }
+      if (close !== -1) { i = close; continue; }
+    }
+    if (ch === "[") depth++;
+    else if (ch === "]") { depth--; if (depth === 0) return i; }
+  }
+  return -1;
+}
+function findClosingParen(seq, openIdx, endIdx) {
+  let depth = 1;
+  for (let i = openIdx + 1; i < endIdx; i++) {
+    const ch = seq[i].ch;
+    if (ch === "\\" && i + 1 < endIdx) { i++; continue; }
+    if (ch === "(") depth++;
+    else if (ch === ")") { depth--; if (depth === 0) return i; }
+  }
+  return -1;
+}
+function matchInlineSeq(seq, lo, hi, hidden) {
+  const delims = [];
+  for (let i = lo; i < hi;) {
+    const ch = seq[i].ch;
+    if (ch === "\\" && i + 1 < hi && ESCAPABLE.test(seq[i + 1].ch)) {
+      hidden[i] = 1; i += 2; continue;
+    }
+    if (ch === "%" && i + 1 < hi && seq[i + 1].ch === "%") {
+      let close = -1;
+      for (let j = i + 2; j + 1 < hi; j++) {
+        if (seq[j].ch === "%" && seq[j + 1].ch === "%") { close = j; break; }
+      }
+      if (close !== -1) {
+        for (let k = i; k < close + 2; k++) hidden[k] = 1;
+        i = close + 2; continue;
+      }
+    }
+    if (ch === "`") {
+      let n = 1; while (i + n < hi && seq[i + n].ch === "`") n++;
+      let close = -1;
+      for (let j = i + n; j <= hi - n; j++) {
+        if (seq[j].ch === "`") {
+          let m = 0; while (j + m < hi && seq[j + m].ch === "`") m++;
+          if (m === n) { close = j; break; }
+          j += m - 1;
+        }
+      }
+      if (close !== -1) {
+        for (let k = i; k < i + n; k++) hidden[k] = 1;
+        for (let k = close; k < close + n; k++) hidden[k] = 1;
+        if (close - (i + n) >= 3 && seq[i + n].ch === " " && seq[close - 1].ch === " ") {
+          let hasNonSpace = false;
+          for (let k = i + n + 1; k < close - 1; k++) if (seq[k].ch !== " ") { hasNonSpace = true; break; }
+          if (hasNonSpace) { hidden[i + n] = 1; hidden[close - 1] = 1; }
+        }
+        i = close + n; continue;
+      }
+      i += n; continue;
+    }
+    if (ch === "!" && i + 2 < hi && seq[i + 1].ch === "[" && seq[i + 2].ch === "[") {
+      let close = -1;
+      for (let j = i + 3; j + 1 < hi; j++) {
+        if (seq[j].ch === "]" && seq[j + 1].ch === "]") { close = j; break; }
+      }
+      if (close !== -1) { for (let k = i; k < close + 2; k++) hidden[k] = 1; i = close + 2; continue; }
+    }
+    if (ch === "!" && i + 1 < hi && seq[i + 1].ch === "[") {
+      const cb = findClosingBracket(seq, i + 1, hi);
+      if (cb !== -1 && cb + 1 < hi && seq[cb + 1].ch === "(") {
+        const cp = findClosingParen(seq, cb + 1, hi);
+        if (cp !== -1) { for (let k = i; k <= cp; k++) hidden[k] = 1; i = cp + 1; continue; }
+      }
+    }
+    if (ch === "[" && i + 1 < hi && seq[i + 1].ch === "[") {
+      let close = -1, pipe = -1;
+      for (let j = i + 2; j + 1 < hi; j++) {
+        if (seq[j].ch === "|" && pipe === -1) pipe = j;
+        if (seq[j].ch === "]" && seq[j + 1].ch === "]") { close = j; break; }
+      }
+      if (close !== -1) {
+        if (pipe !== -1) {
+          for (let k = i; k <= pipe; k++) hidden[k] = 1;
+        } else {
+          hidden[i] = 1; hidden[i + 1] = 1;
+        }
+        hidden[close] = 1; hidden[close + 1] = 1;
+        matchInlineSeq(seq, pipe !== -1 ? pipe + 1 : i + 2, close, hidden);
+        i = close + 2; continue;
+      }
+    }
+    if (ch === "[") {
+      const cb = findClosingBracket(seq, i, hi);
+      if (cb !== -1 && cb + 1 < hi && seq[cb + 1].ch === "(") {
+        const cp = findClosingParen(seq, cb + 1, hi);
+        if (cp !== -1) {
+          hidden[i] = 1;
+          for (let k = cb; k <= cp; k++) hidden[k] = 1;
+          matchInlineSeq(seq, i + 1, cb, hidden);
+          i = cp + 1; continue;
+        }
+      }
+    }
+    if (ch === "<") {
+      let end = -1, slice = "";
+      for (let j = i + 1; j < hi; j++) {
+        if (seq[j].ch === ">") { end = j; break; }
+        slice += seq[j].ch;
+      }
+      if (end !== -1) {
+        if (/^(?:https?:\/\/|mailto:)[^\s<]+$/i.test(slice)) {
+          hidden[i] = 1; hidden[end] = 1; i = end + 1; continue;
+        }
+        if (/^\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?$/.test(slice)) {
+          for (let k = i; k <= end; k++) hidden[k] = 1; i = end + 1; continue;
+        }
+      }
+    }
+    if (ch === "*" || ch === "_" || ch === "~" || ch === "=") {
+      let len = 1; while (i + len < hi && seq[i + len].ch === ch) len++;
+      if ((ch === "*" || ch === "_") || len === 2) {
+        const prev = i > lo ? seq[i - 1].ch : "";
+        const next = i + len < hi ? seq[i + len].ch : "";
+        const left = !isSpace(next) && (!isPunct(next) || isSpace(prev) || isPunct(prev));
+        const right = !isSpace(prev) && (!isPunct(prev) || isSpace(next) || isPunct(next));
+        const canOpen = ch === "_" ? left && (!right || isPunct(prev)) : left;
+        const canClose = ch === "_" ? right && (!left || isPunct(next)) : right;
+        if (canOpen || canClose) {
+          delims.push({ ch, start: i, origLen: len, len, canOpen, canClose });
+        }
+      }
+      i += len; continue;
+    }
+    i++;
+  }
+  const openers = [];
+  for (const close of delims) {
+    if (!close.canClose || close.len <= 0) {
+      if (close.canOpen && close.len > 0) openers.push(close);
+      continue;
+    }
+    while (close.len > 0) {
+      let idx = -1;
+      for (let s = openers.length - 1; s >= 0; s--) {
+        const open = openers[s];
+        if (open.len <= 0 || open.ch !== close.ch) continue;
+        if ((open.canClose || close.canOpen) && (open.origLen + close.origLen) % 3 === 0 && (open.origLen % 3 !== 0 || close.origLen % 3 !== 0)) continue;
+        idx = s; break;
+      }
+      if (idx === -1) break;
+      const open = openers[idx];
+      const use = (open.ch === "~" || open.ch === "=") ? 2 : (open.len >= 2 && close.len >= 2 ? 2 : 1);
+      if (use > open.len || use > close.len) break;
+      const openEnd = open.start + open.len, closeStart = close.start + close.origLen - close.len;
+      for (let k = openEnd - use; k < openEnd; k++) hidden[k] = 1;
+      for (let k = closeStart; k < closeStart + use; k++) hidden[k] = 1;
+      open.len -= use; close.len -= use;
+      openers.length = open.len > 0 ? idx + 1 : idx;
+    }
+    if (close.canOpen && close.len > 0) openers.push(close);
+  }
+}
+function extractPlainUnits(raw) {
+  const units = [];
+  for (const chunk of extractBlockSlices(raw)) {
+    if (chunk.code) {
+      for (let i = chunk.from; i < chunk.to; i++) if (!isSpace(raw[i])) units.push({ ch: raw[i], from: i, to: i + 1 });
+      continue;
+    }
+    const seq = [];
+    for (let li = 0; li < chunk.lines.length; li++) {
+      if (li > 0) seq.push({ ch: " ", pos: -1 });
+      appendSlice(seq, raw, chunk.lines[li].from, chunk.lines[li].to);
+    }
+    const hidden = new Uint8Array(seq.length);
+    matchInlineSeq(seq, 0, seq.length, hidden);
+    for (let i = 0; i < seq.length; i++) {
+      if (hidden[i] || seq[i].pos < 0) continue;
+      const ch = seq[i].ch;
+      if (!isSpace(ch)) units.push({ ch, from: seq[i].pos, to: seq[i].pos + 1 });
+    }
+  }
+  return units;
+}
+function alignByLCS(P, pLo, pHi, R, rLo, rHi, pairs) {
+  const n = pHi - pLo, m = rHi - rLo;
+  if (n <= 0 || m <= 0) return;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    const ch = P[pLo + i].ch;
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = ch === R[rLo + j].ch ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (P[pLo + i].ch === R[rLo + j].ch && dp[i][j] === 1 + dp[i + 1][j + 1]) {
+      pairs.push([pLo + i, rLo + j]); i++; j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    else j++;
+  }
+}
+function findBestAnchor(P, pLo, pHi, R, rLo, rHi, minLen) {
+  const n = pHi - pLo, m = rHi - rLo;
+  if (n < minLen || m < minLen) return null;
+  const seen = new Map();
+  for (let i = pLo; i <= pHi - minLen; i++) {
+    let key = ""; for (let k = 0; k < minLen; k++) key += P[i + k].ch;
+    const prev = seen.get(key);
+    if (prev === undefined) seen.set(key, i);
+    else if (prev !== -2) seen.set(key, -2);
+  }
+  let best = null;
+  for (let j = rLo; j <= rHi - minLen;) {
+    let key = ""; for (let k = 0; k < minLen; k++) key += R[j + k].ch;
+    const pAt = seen.get(key);
+    if (pAt !== undefined && pAt >= 0) {
+      let len = minLen;
+      while (pAt + len < pHi && j + len < rHi && P[pAt + len].ch === R[j + len].ch) len++;
+      if (!best || len > best.len) best = { pAt, rAt: j, len };
+      j += len;
+    } else j++;
+  }
+  return best;
+}
+function alignSlice(P, pLo, pHi, R, rLo, rHi, pairs) {
+  while (pLo < pHi && rLo < rHi && P[pLo].ch === R[rLo].ch) pairs.push([pLo++, rLo++]);
+  const suffix = [];
+  while (pHi > pLo && rHi > rLo && P[pHi - 1].ch === R[rHi - 1].ch) suffix.push([--pHi, --rHi]);
+  if (pLo < pHi && rLo < rHi) {
+    if ((pHi - pLo) * (rHi - rLo) <= 2500) {
+      alignByLCS(P, pLo, pHi, R, rLo, rHi, pairs);
+    } else {
+      const anchor = findBestAnchor(P, pLo, pHi, R, rLo, rHi, 4) || findBestAnchor(P, pLo, pHi, R, rLo, rHi, 2);
+      if (anchor) {
+        alignSlice(P, pLo, anchor.pAt, R, rLo, anchor.rAt, pairs);
+        for (let k = 0; k < anchor.len; k++) pairs.push([anchor.pAt + k, anchor.rAt + k]);
+        alignSlice(P, anchor.pAt + anchor.len, pHi, R, anchor.rAt + anchor.len, rHi, pairs);
+      }
+    }
+  }
+  for (let k = suffix.length - 1; k >= 0; k--) pairs.push(suffix[k]);
+}
+function buildSectionResult(from, length, renderedLength, anchors) {
+  return {
+    from, length, renderedLength, formatted: true,
+    range(docFrom, docTo) {
+      const sStart = Math.max(0, docFrom - from), sEnd = Math.min(length, docTo - from);
+      if (sEnd <= sStart || !anchors.length) return null;
+      let first = -1, last = -1;
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i];
+        if (a.sFrom < sEnd && a.sTo > sStart) { if (first === -1) first = i; last = i; }
+      }
+      if (first === -1) return null;
+      return { from: anchors[first].rPos, to: anchors[last].rPos + 1 };
+    },
+    sourceRange(rFrom, rTo) {
+      if (!anchors.length) return null;
+      const lo = Math.max(0, Math.min(renderedLength, rFrom)), hi = Math.max(lo, Math.min(renderedLength, rTo));
+      if (lo === hi) {
+        let prev = null, next = null;
+        for (let i = 0; i < anchors.length; i++) {
+          const a = anchors[i];
+          if (a.rPos < lo) prev = a;
+          else { next = a; break; }
+        }
+        if (next && next.rPos === lo) return { from: from + next.sFrom, to: from + next.sFrom };
+        if (prev && prev.rPos + 1 === lo) return { from: from + prev.sTo, to: from + prev.sTo };
+        const pos = prev && next ? (lo - prev.rPos <= next.rPos - lo ? prev.sTo : next.sFrom) : prev ? prev.sTo : next.sFrom;
+        return { from: from + pos, to: from + pos };
+      }
+      let first = -1, last = -1;
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i];
+        if (a.rPos >= lo && a.rPos < hi) { if (first === -1) first = i; last = i; }
+      }
+      if (first === -1) return null;
+      return { from: from + anchors[first].sFrom, to: from + anchors[last].sTo };
+    },
+    renderedAt(srcRel) {
+      if (!anchors.length) return 0;
+      const clamped = Math.max(0, Math.min(length, srcRel));
+      for (let i = 0; i < anchors.length; i++) {
+        if (anchors[i].sTo > clamped) return anchors[i].rPos;
+      }
+      return Math.min(renderedLength, anchors[anchors.length - 1].rPos + 1);
+    },
+  };
+}
+function formattedSectionMap(source, info, rendered) {
+  if (typeof source !== "string" || typeof rendered !== "string" || !info || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)) return null;
+  if (typeof info.text === "string" && source !== info.text) return null;
+  const list = lineStarts(source);
+  if (info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= list.length) return null;
+  const from = list[info.lineStart], end = info.lineEnd + 1 < list.length ? list[info.lineEnd + 1] - 1 : source.length;
+  const raw = source.slice(from, end);
+  if (!raw || !rendered) return null;
+  if (raw === rendered) {
+    const length = raw.length;
+    return {
+      from, length, renderedLength: rendered.length, formatted: false,
+      range(docFrom, docTo) {
+        const sStart = Math.max(0, docFrom - from), sEnd = Math.min(length, docTo - from);
+        return sEnd > sStart ? { from: sStart, to: sEnd } : null;
+      },
+      sourceRange(rFrom, rTo) {
+        const lo = Math.max(0, Math.min(length, rFrom)), hi = Math.max(lo, Math.min(length, rTo));
+        return { from: from + lo, to: from + hi };
+      },
+      renderedAt(srcRel) { return Math.max(0, Math.min(rendered.length, srcRel)); },
+    };
+  }
+  const pUnits = extractPlainUnits(raw), rUnits = [];
+  for (let i = 0; i < rendered.length; i++) if (!isSpace(rendered[i])) rUnits.push({ ch: rendered[i], pos: i });
+  if (!pUnits.length || !rUnits.length) return null;
+  const pairs = [];
+  if (pUnits.length === rUnits.length && pUnits.every((u, i) => u.ch === rUnits[i].ch)) {
+    for (let i = 0; i < pUnits.length; i++) pairs.push([i, i]);
+  } else {
+    alignSlice(pUnits, 0, pUnits.length, rUnits, 0, rUnits.length, pairs);
+    if (!pairs.length) return null;
+    let good = 0;
+    for (let k = 0; k < pairs.length;) {
+      let run = 1;
+      while (k + run < pairs.length && pairs[k + run][0] === pairs[k + run - 1][0] + 1 && pairs[k + run][1] === pairs[k + run - 1][1] + 1) run++;
+      if (run >= 2) good += run;
+      k += run;
+    }
+    if (good < Math.min(2, rUnits.length)) return null;
+    if (pairs.length / rUnits.length < 0.45 && pairs.length / pUnits.length < 0.6) return null;
+  }
+  const anchors = pairs.map(([pi, ri]) => ({ rPos: rUnits[ri].pos, sFrom: pUnits[pi].from, sTo: pUnits[pi].to }));
+  return buildSectionResult(from, raw.length, rendered.length, anchors);
+}
+module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap, formattedSectionMap, documentOf, lineStarts };
