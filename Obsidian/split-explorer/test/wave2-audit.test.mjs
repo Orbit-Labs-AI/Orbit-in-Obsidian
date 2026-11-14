@@ -799,3 +799,273 @@ test("V3-07: DEFAULT_MAINTAINERS is empty and unconfigured vaults never treat yh
   assert.equal(ctrl.isMaintainer(), true);
   assert.equal(ctrl.mayChange("delete", topFolder), null);
 });
+
+test("constants imported by every split-explorer module are bound cleanly", () => {
+  const constants = Object.keys(require(path.join(srcDir, "constants.js")));
+  for (const name of readdirSync(srcDir)) {
+    if (!name.endsWith(".js") || name === "constants.js") continue;
+    const text = readFileSync(path.join(srcDir, name), "utf8");
+    const importPos = Math.max(text.indexOf("require('./constants')"), text.indexOf('require("./constants")'));
+    if (importPos < 0) continue;
+    const header = text.slice(0, importPos);
+    for (const key of constants) {
+      const pattern = new RegExp(`\\b${key}\\b`);
+      if (pattern.test(text)) {
+        assert.equal(pattern.test(header), true, `${name} references ${key} without importing it from ./constants`);
+      }
+    }
+  }
+});
+
+test("Collab review parity: per-pane review lists, scroll restore, orbit-reviews:changed reload, and show-review command", () => {
+  const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
+  const plugin = new SplitExplorerPlugin();
+  const tree = vault([
+    "RootReview.md",
+    "公司/计划.md",
+    "产品与研发/设计.md",
+    "产品与研发/子目录/测试.md",
+  ]);
+  const rootFile = Object.assign(tree.get("RootReview.md"), { basename: "RootReview" });
+  const upperFile = Object.assign(tree.get("公司/计划.md"), { basename: "计划" });
+  const middleFile = Object.assign(tree.get("产品与研发/设计.md"), { basename: "设计" });
+  const middleSecond = Object.assign(tree.get("产品与研发/子目录/测试.md"), { basename: "测试" });
+  const allFiles = [rootFile, upperFile, middleFile, middleSecond];
+
+  const fmMap = new Map([
+    [rootFile, { orbit_reviewers: ["bob"], status: "review", orbit_review: "pending", orbit_review_round: 1 }],
+    [upperFile, { orbit_reviewers: ["bob"], status: "review", orbit_review: "changes-requested", orbit_review_round: 2, Author: ["bob"] }],
+    [middleFile, { orbit_reviewers: ["bob"], status: "review", orbit_review: "pending", orbit_review_round: 2 }],
+    [middleSecond, { orbit_reviewers: ["alice"], status: "review", orbit_review: "pending" }],
+  ]);
+
+  let waitingMiddleSecond = false;
+  const reviewsApi = {
+    get(p) {
+      if (p === rootFile.path) return { state: "pending", round: 1, reviewers: ["bob"], authors: ["maint"] };
+      if (p === upperFile.path) return { state: "changes-requested", round: 2, reviewers: ["maint"], authors: ["bob"] };
+      if (p === middleFile.path) return { state: "pending", round: 2, reviewers: ["bob"], authors: ["maint"] };
+      if (p === middleSecond.path) return waitingMiddleSecond
+        ? { state: "pending", round: 1, reviewers: ["bob"], authors: ["maint"] }
+        : { state: "pending", round: 1, reviewers: ["alice"], authors: ["maint"] };
+      return null;
+    },
+  };
+
+  const listeners = new Map();
+  const commands = new Map();
+  const makePaneView = (type, scrollTop = 42) => {
+    const container = makeEl("div");
+    const tree = makeEl("div", ["nav-files-container"]);
+    tree.scrollTop = scrollTop;
+    container.appendChild(tree);
+    let recomputes = 0;
+    return {
+      getViewType: () => type,
+      navFileContainerEl: tree,
+      containerEl: container,
+      scope: { parent: { handleKey: () => true }, handleKey: () => true },
+      tree: { infinityScroll: { compute: () => { recomputes++; }, get recomputes() { return recomputes; } } },
+    };
+  };
+  const upperView = makePaneView("file-explorer", 55);
+  const middleView = makePaneView("split-explorer-middle", 88);
+  const views = [upperView, middleView];
+
+  plugin.app = {
+    vault: {
+      getMarkdownFiles: () => allFiles,
+      getAbstractFileByPath: (p) => allFiles.find((f) => f.path === p) ?? null,
+    },
+    metadataCache: { getFileCache: (f) => ({ frontmatter: fmMap.get(f) ?? null }) },
+    workspace: {
+      on: (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+        return { ev, fn };
+      },
+      trigger: (ev, ...args) => { for (const fn of listeners.get(ev) ?? []) fn(...args); },
+      getActiveFile: () => middleFile,
+      openLinkText: () => Promise.resolve(),
+    },
+    plugins: { getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => "bob", reviews: reviewsApi } } : null) },
+  };
+  plugin.settings = { layout: "panes", newestFirst: true, switcher: "default", language: "en" };
+  plugin.classifier = { generation: 1 };
+  plugin.splitOff = false;
+  plugin.explorerViews = () => views;
+  plugin.paneOf = (v) => (v === middleView ? "middle" : "upper");
+  plugin.viewSection = () => "human";
+  plugin.paneTops = (pane) => new Set(pane === "middle" ? ["产品与研发"] : ["公司", "团队", "知识与指南"]);
+  plugin.addCommand = (cmd) => commands.set(cmd.id, cmd);
+  plugin.registerEvent = () => {};
+  plugin.register = () => {};
+  plugin.refresh = () => {};
+  plugin.paintRow = () => {};
+  plugin.redrawSettings = () => {};
+
+  plugin.suite.registerCommands();
+  plugin.suite.attachEvents();
+  plugin.loadReviews();
+
+  assert.equal(plugin.reviewable(upperView), true);
+  assert.deepEqual(plugin.reviewPages("upper").map((p) => p.file.path), ["公司/计划.md", "RootReview.md"]);
+  assert.deepEqual(plugin.reviewPages("middle").map((p) => p.file.path), ["产品与研发/设计.md"]);
+  assert.equal(plugin.reviewCount(upperView), 2);
+  assert.equal(plugin.reviewCount(middleView), 1);
+
+  // Opening and closing review list updates modes, DOM container classes, chips, and restores tree scroll.
+  plugin.setReview(middleView, true);
+  assert.equal(plugin.modes.middle.review, true);
+  assert.equal(plugin.reviewLists.has(middleView), true);
+  assert.equal(plugin.containerOf(middleView).hasClass("split-explorer-reviewing"), true);
+  const chip = plugin.reviewLists.get(middleView).el.querySelector(".split-explorer-review-chip");
+  assert.ok(chip);
+  assert.equal(chip.getAttribute("data-tone"), "gray");
+
+  // Full orbit-reviews:changed event (no path) triggers full reload and refreshes visible open list.
+  waitingMiddleSecond = true;
+  plugin.app.workspace.trigger("orbit-reviews:changed");
+  assert.equal(plugin.reviewCount(middleView), 2);
+  assert.equal(plugin.reviewLists.get(middleView).pages.length, 2);
+
+  // Closing restores tree scroll and triggers infinityScroll.compute().
+  plugin.setReview(middleView, false);
+  assert.equal(plugin.modes.middle.review, false);
+  assert.equal(plugin.reviewLists.has(middleView), false);
+  assert.equal(plugin.containerOf(middleView).hasClass("split-explorer-reviewing"), false);
+  assert.equal(middleView.navFileContainerEl.scrollTop, 88);
+  assert.equal(middleView.tree.infinityScroll.recomputes, 1);
+
+  // Command `show-review` uses checkCallback cleanly.
+  assert.equal(commands.has("show-review"), true);
+  assert.equal(commands.has("show-review-pages"), false);
+  plugin.lastPane = "middle";
+  assert.equal(commands.get("show-review").checkCallback(false), true);
+  assert.equal(plugin.modes.middle.review, true);
+  plugin.suite.onUnload();
+  assert.equal(plugin.reviewLists.size, 0);
+});
+
+test("split-explorer E2E parity: createRefusal strings, owner tooltips inheritance/clearing, and noteReview plugin.markReview hook", async () => {
+  const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
+  const handlers = new Map();
+  const tree = vault([
+    "Guides/readme.md",
+    "产品与研发/示例项目/设计/接口.md",
+    "产品与研发/批量.md",
+  ]);
+  const root = tree.root;
+  const guides = tree.get("Guides");
+  const parentFolder = tree.get("产品与研发");
+  const reviewFile = tree.get("产品与研发/批量.md");
+
+  let rules = {
+    "产品与研发/": { owners: ["maint"], editors: ["*"], duty: "示例职责" },
+    "产品与研发/示例项目/设计/": { owners: ["bob"], editors: ["*"] },
+  };
+  let fm = { origin: "agent", status: "review", orbit_reviewers: ["bob"] };
+  const access = {
+    rules: () => rules,
+    effective(targetPath) {
+      const clean = String(targetPath).replace(/\/$/, "");
+      if (clean === "产品与研发/示例项目") {
+        return rules["产品与研发/"]
+          ? { owners: ["maint"], duty: "示例职责", sources: { owners: ["产品与研发/"] } }
+          : { owners: [], duty: "", sources: { owners: [] } };
+      }
+      if (clean === "产品与研发/示例项目/设计") {
+        return rules["产品与研发/示例项目/设计/"]
+          ? { owners: ["maint", "bob"], duty: "示例职责", sources: { owners: ["产品与研发/", "产品与研发/示例项目/设计/"] } }
+          : { owners: [], duty: "", sources: { owners: [] } };
+      }
+      return { owners: [], duty: "", sources: { owners: [] } };
+    },
+    can(action, targetPath) {
+      if (targetPath === "Guides") return { ok: false, enforced: true, reason: "protected", owners: ["maint"] };
+      if (targetPath === "产品与研发") return { ok: false, enforced: true, reason: "folder", owners: ["alice", "bob"] };
+      return { ok: true };
+    },
+  };
+
+  let lang = "zh";
+  const plugin = new SplitExplorerPlugin();
+  plugin.app = {
+    vault: {
+      adapter: { exists: async () => false },
+      getRoot: () => root,
+      getAbstractFileByPath: (p) => (p === "" ? root : tree.get(p) ?? null),
+      getMarkdownFiles: () => [reviewFile],
+    },
+    metadataCache: { getFileCache: () => ({ frontmatter: fm }) },
+    workspace: {
+      on: (name, cb) => {
+        if (!handlers.has(name)) handlers.set(name, []);
+        handlers.get(name).push(cb);
+        return { name, cb };
+      },
+      trigger: (name, ...args) => { for (const cb of handlers.get(name) ?? []) cb(...args); },
+      getLeavesOfType: () => [],
+    },
+    plugins: {
+      getPlugin: (id) => (id === "orbit-identity"
+        ? { api: { actor: () => "bob", language: () => lang, access, reviews: { get: () => ({ state: "pending", waiting: true, round: 1 }) } } }
+        : null),
+    },
+  };
+  plugin.settings = plugin.sanitize({ layout: "panes" });
+  plugin.applyLanguage();
+  plugin.registerEvent = () => {};
+  plugin.register = () => {};
+  plugin.refresh = () => {};
+  plugin.paintRow = () => {};
+  plugin.redrawSettings = () => {};
+  plugin.suite.policy.maintainers = ["maint"];
+  plugin.suite.policy.protection = { paths: ["Guides/"], allow: [], topLevel: true };
+  plugin.suite.attachEvents();
+
+  // 1. createRefusal returns string codes rather than objects.
+  assert.equal(plugin.createRefusal("folder", root, "human", { quiet: true }), "top");
+  assert.equal(plugin.createRefusal("file", guides, "agent", { quiet: true }), "protected");
+  assert.equal(plugin.createRefusal("file", parentFolder, "human", { quiet: true }), "access:alice,bob");
+  assert.match(plugin.refusalText("access:alice,bob"), /alice, bob/);
+
+  // 2. Owner tooltips show handles, inherited source, duty, and clear stale tooltip/aria-label on removal.
+  const makeRow = (folderPath) => {
+    const attrs = new Map();
+    return {
+      dataset: { path: folderPath },
+      attrs,
+      setAttribute: (k, v) => attrs.set(k, v),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      removeAttribute: (k) => attrs.delete(k),
+    };
+  };
+  const inheritedRow = makeRow("产品与研发/示例项目");
+  const ownRow = makeRow("产品与研发/示例项目/设计");
+  plugin.suite.paintRowMeta(inheritedRow);
+  plugin.suite.paintRowMeta(ownRow);
+  assert.equal(inheritedRow.dataset.orbitOwnersTip, "负责人：@maint（继承自 产品与研发） · 示例职责");
+  assert.equal(ownRow.dataset.orbitOwnersTip, "负责人：@bob；@maint（继承自 产品与研发） · 示例职责");
+
+  inheritedRow.setAttribute("aria-label", inheritedRow.dataset.orbitOwnersTip);
+  rules = {};
+  plugin.app.workspace.trigger("orbit-access:changed");
+  plugin.suite.paintRowMeta(inheritedRow);
+  assert.equal(inheritedRow.dataset.orbitOwnersTip, "");
+  assert.equal(inheritedRow.getAttribute("aria-label"), null);
+
+  // 3. noteReview routes through plugin.markReview so runtime hooks/tests observe review metadata updates.
+  plugin.loadReviews();
+  let markCalls = 0;
+  plugin.markReview = () => { markCalls += 1; };
+  plugin.noteReview(reviewFile);
+  assert.equal(markCalls, 0);
+  fm = { origin: "agent", status: "review", orbit_reviewers: ["bob"], orbit_review: "pending" };
+  plugin.noteReview(reviewFile);
+  assert.equal(markCalls, 1);
+
+  lang = "en";
+  plugin.applyLanguage();
+  plugin.suite.onUnload();
+});

@@ -127,10 +127,9 @@ class Lists {
       const read = mark === 1 || mark === 0 ? mark === 1
         : this.todoRead(row.id) || this.archivedAt(row, store) !== undefined || this.delivery?.receipt(actor, row.id)?.status === "baseline" || (Number.isSafeInteger(before) && at <= before);
       const comment$ = row.category === "comment-mention" || Boolean(row.commentId), news = !isMention(row);
-      const entry = { id: row.id, group: `reminder:${row.id}`, kind: news ? row.kind : comment$ ? "comment" : "mention", reason: news ? row.category : comment$ ? "comment-mention" : row.category === "decision-request-candidate" ? "decision-request" : "mention",
+      const item = { id: row.id, group: `reminder:${row.id}`, kind: news ? row.kind : comment$ ? "comment" : "mention", reason: news ? row.category : comment$ ? "comment-mention" : row.category === "decision-request-candidate" ? "decision-request" : "mention",
         category: row.category || "comment-mention", at, count: 1, read, reminder: row, ...(row.sender ? { sender: row.sender, senders: [row.sender] } : { senders: [] }) };
-      entry.rows = [entry];
-      return entry;
+      return { ...item, rows: [item] };
     });
   }
   // api.mentionTimes(ids): for each mention or request record (Identity task records), the newest `at` of the reader's

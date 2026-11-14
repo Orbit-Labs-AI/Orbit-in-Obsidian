@@ -287,7 +287,13 @@ function tokenizeJavaScript(source) {
       pushToken("num", source.slice(start, i), start, i);
       continue;
     }
-    // Multi-character operators relevant to property access (`?.`) and regex lookbehind (`++`, `--`).
+    // Multi-character operators relevant to spread (`...require(...)`), property access (`?.`), and regex lookbehind (`++`, `--`).
+    const three = source.slice(i, i + 3);
+    if (three === "..." || three === "===" || three === "!==") {
+      pushToken("punct", three, i, i + 3);
+      i += 3;
+      continue;
+    }
     const two = source.slice(i, i + 2);
     if (two === "?." && !isDigit(source[i + 2] || "")) {
       pushToken("punct", "?.", i, i + 2);
@@ -295,14 +301,8 @@ function tokenizeJavaScript(source) {
       continue;
     }
     if (two === "++" || two === "--" || two === "=>" || two === "==" || two === "!=" || two === "<=" || two === ">=" || two === "&&" || two === "||" || two === "??") {
-      const three = source.slice(i, i + 3);
-      if (three === "===" || three === "!==") {
-        pushToken("punct", three, i, i + 3);
-        i += 3;
-      } else {
-        pushToken("punct", two, i, i + 2);
-        i += 2;
-      }
+      pushToken("punct", two, i, i + 2);
+      i += 2;
       continue;
     }
     pushToken("punct", ch, i, i + 1);

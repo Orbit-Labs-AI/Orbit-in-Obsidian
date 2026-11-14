@@ -429,6 +429,10 @@ class PolicyController {
     if (reason === 'top' || reason?.kind === 'top') return this.topText();
     if (reason === 'protected' || reason?.kind === 'protected') return this.protectedText();
     if (reason?.kind === 'access') return getT().accessOnly(reason.who || this.configuredMaintainers().join(', '));
+    if (typeof reason === 'string' && reason.startsWith('access:')) {
+      const who = reason.slice('access:'.length).split(',').map((s) => s.trim()).filter(Boolean).join(', ');
+      return getT().accessOnly(who || this.configuredMaintainers().join(', '));
+    }
     return String(reason);
   }
 
@@ -441,10 +445,20 @@ class PolicyController {
     const rootName = this.plugin.settings.memberRoot;
     const login = this.actorLogin();
     if (!rootName || !login) return null;
-    const folder = this.plugin.vaultItem?.(rootName);
-    if (!(folder instanceof TFolder)) return null;
-    for (const child of folder.children ?? []) {
-      if (child instanceof TFolder && memberLoginFromFolderName(child.name) === login) return child;
+    const root = this.plugin.vaultItem?.(rootName);
+    if (!(root instanceof TFolder)) return null;
+    for (const path of this.ownFolders ?? []) {
+      const folder = this.plugin.vaultItem?.(path);
+      if (folder instanceof TFolder) return folder;
+    }
+    const queue = [root];
+    while (queue.length) {
+      const folder = queue.shift();
+      for (const child of folder.children ?? []) {
+        if (!(child instanceof TFolder)) continue;
+        if (memberLoginFromFolderName(child.name) === login) return child;
+        queue.push(child);
+      }
     }
     return null;
   }
@@ -469,17 +483,29 @@ class PolicyController {
       const rootItem = fileItems[scope.path];
       if (rootItem?.collapsed) rootItem.setCollapsed?.(false);
 
-      const children = [...(scope.children ?? [])].filter((item) => item instanceof TFolder);
-      for (const child of children) {
-        if (generation !== this.memberGeneration || plugin.unloading) return;
-        const owner = (await readMemberMarker(this.app, child)) ?? memberLoginFromFolderName(child.name);
-        if (owner) {
-          const item = fileItems[child.path];
-          item?.setCollapsed?.(owner !== login);
+      const own = new Set();
+      const others = new Set();
+      const queue = [scope];
+      while (queue.length) {
+        const folder = queue.shift();
+        for (const child of folder.children ?? []) {
+          if (!(child instanceof TFolder)) continue;
+          const owner = (await readMemberMarker(this.app, child)) ?? memberLoginFromFolderName(child.name);
+          if (owner) (owner === login ? own : others).add(child);
+          else queue.push(child);
+          if (performance.now() - sliceStart >= YIELD_MS) {
+            await yieldToFrame();
+            sliceStart = performance.now();
+          }
+          if (generation !== this.memberGeneration || plugin.unloading) return;
         }
-        if (performance.now() - sliceStart >= YIELD_MS) {
-          await yieldToFrame();
-          sliceStart = performance.now();
+      }
+      for (const folder of own) others.delete(folder);
+      this.ownFolders = [...own].map((folder) => folder.path).sort((a, b) => a.localeCompare(b));
+      for (const folder of others) fileItems[folder.path]?.setCollapsed?.(true);
+      for (const folder of [...own].sort((a, b) => a.path.localeCompare(b.path))) {
+        for (let level = folder; level && level !== scope && !isRoot(level); level = level.parent) {
+          fileItems[level.path]?.setCollapsed?.(false);
         }
       }
       this.memberShownLogin.set(view, login);
@@ -490,23 +516,86 @@ class PolicyController {
     if (view) this.memberShownLogin.delete(view);
   }
 
+  handles(logins) {
+    const sep = getT().ownersSeparator === '；' ? '、' : ', ';
+    return logins.map((login) => `@${String(login).replace(/^@/, '')}`).join(sep);
+  }
+
+  ownerRules() {
+    if (this.owners !== undefined) return this.owners;
+    this.owners = null;
+    try {
+      const rules = this.identityApi()?.access?.rules?.();
+      if (rules && typeof rules === 'object') {
+        this.owners = new Map();
+        for (const [key, rule] of Object.entries(rules)) {
+          if (!key.endsWith('/') || !rule || typeof rule !== 'object') continue;
+          const owners = Array.isArray(rule.owners) ? rule.owners.filter((login) => typeof login === 'string' && login) : [];
+          const duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '';
+          if (owners.length || duty) this.owners.set(key.slice(0, -1).toLowerCase(), { owners, duty });
+        }
+      }
+    } catch {
+      this.owners = null;
+    }
+    return this.owners;
+  }
+
+  ownerTip(folderPath) {
+    this.ownerTips = this.ownerTips ?? new Map();
+    const key = String(folderPath).replace(/\/$/, '').toLowerCase();
+    if (this.ownerTips.has(key)) return this.ownerTips.get(key);
+    let tip = '';
+    try {
+      const api = this.identityApi()?.access;
+      const rule = typeof api?.effective === 'function' ? api.effective(folderPath) : null;
+      if (rule) {
+        const t = getT();
+        const rules = this.ownerRules();
+        const duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '';
+        if (rules) {
+          const named = new Set();
+          const groups = [];
+          for (const source of [...(rule.sources?.owners ?? [])].reverse()) {
+            const srcPath = String(source).replace(/\/$/, '');
+            const logins = (rules.get(srcPath.toLowerCase())?.owners ?? []).filter((login) => !named.has(login));
+            for (const login of logins) named.add(login);
+            if (logins.length) {
+              const who = this.handles(logins);
+              groups.push(srcPath.toLowerCase() === key ? who : t.ownersFrom(who, srcPath));
+            }
+          }
+          if (groups.length || duty) tip = t.ownersTip(groups.join(t.ownersSeparator), duty);
+        } else {
+          const owners = Array.isArray(rule.owners) ? rule.owners.filter((login) => typeof login === 'string' && login) : [];
+          const ownerSource = String(rule.sources?.owners?.at?.(-1) ?? '').replace(/\/$/, '');
+          const who = owners.length
+            ? (ownerSource && ownerSource.toLowerCase() !== key ? t.ownersFrom(this.handles(owners), ownerSource) : this.handles(owners))
+            : '';
+          if (who || duty) tip = t.ownersTip(who, duty);
+        }
+      }
+    } catch {
+      tip = '';
+    }
+    this.ownerTips.set(key, tip);
+    return tip;
+  }
+
+  forgetOwners() {
+    this.owners = undefined;
+    this.ownerTips = null;
+  }
+
   paintRowMeta(row) {
     const path = row?.dataset?.path;
-    const api = this.identityApi()?.access;
-    if (!path || typeof api?.effective !== 'function') return;
-    const info = api.effective(path);
-    const owners = info?.owners ?? [];
-    if (!owners.length && !info?.duty) return;
-    const t = getT();
-    const ownerSource = info.sources?.owners?.at?.(-1) ?? '';
-    const who = ownerSource && ownerSource.replace(/\/$/, '').toLowerCase() !== path.toLowerCase()
-      ? t.ownersFrom(owners.join(', '), ownerSource.replace(/\/$/, ''))
-      : owners.join(', ');
-    const tip = t.ownersTip(who, info.duty || '');
-    if (row.dataset.orbitOwnersTip !== tip) {
-      row.dataset.orbitOwnersTip = tip;
-      setTooltip?.(row, tip);
-    }
+    if (!path) return;
+    const isFolder = typeof this.plugin.vaultItem === 'function' ? this.plugin.vaultItem(path) instanceof TFolder : true;
+    const tip = isFolder ? this.ownerTip(path) : '';
+    if ((row.dataset.orbitOwnersTip ?? '') === tip) return;
+    row.dataset.orbitOwnersTip = tip;
+    if (tip) setTooltip?.(row, tip, { placement: 'right' });
+    else row.removeAttribute?.('aria-label');
   }
 
   addSingleItemMenus(menu, item, own) {

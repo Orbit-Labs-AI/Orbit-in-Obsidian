@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { checkBundleCatalogCoverage, stripCoreStyleBlock } from "../../orbit-core/build/bundler.mjs";
+import { checkBundleCatalogCoverage, lexicalScanRequires, stripCoreStyleBlock } from "../../orbit-core/build/bundler.mjs";
 
 const execFileAsync = promisify(execFile);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -72,6 +72,11 @@ describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
 
       const mods = extractModuleIds(bundle);
       assert.ok(mods.size > 0, `${plugin}/main.js should expose bundled modules`);
+      assert.deepEqual(
+        lexicalScanRequires(bundle).filter(r => r.isRelative).map(r => r.specifier),
+        [],
+        `${plugin}/main.js must not leave unrewritten relative require() calls`,
+      );
 
       const hasJournal = mods.has("orbit-core/collab/journal.js") || mods.has("orbit-collab-core/journal.js");
       if (plugin === "orbit-identity") {
@@ -128,6 +133,11 @@ describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
 
         const mods = extractModuleIds(bundle);
         assert.ok(mods.size > 0, `Personal ${plugin}/main.js should expose bundled modules`);
+        assert.deepEqual(
+          lexicalScanRequires(bundle).filter(r => r.isRelative).map(r => r.specifier),
+          [],
+          `Personal ${plugin}/main.js must not leave unrewritten relative require() calls`,
+        );
         assert.equal(bundle.includes("orbit-collab-core"), false, `Personal ${plugin}/main.js must not reference orbit-collab-core`);
 
         for (const id of mods) {

@@ -1,29 +1,49 @@
 'use strict';
 
-const { Menu, TFile, setIcon, setTooltip } = require('obsidian');
+const { Keymap, Menu, TFile, TFolder, setIcon, setTooltip } = require('obsidian');
 const { orbitOf } = require('../../../orbit-core/runtime/capabilities');
 const { waitsFor } = require('../../../orbit-core/collab/review-state');
 const { getT } = require('../strings-core');
-const { isNote } = require('../classifier');
+const { isNote, treeOrder } = require('../classifier');
+const { inside } = require('../disk-move');
 const { parentOf } = require('../hidden');
+const { wrapMethod } = require('../obsidian-hooks');
+const { CORE_VIEW, HUMAN, createDetachedDiv } = require('../constants');
 const { REVIEW_ICON, REVIEW_MENU, REVIEW_MS, REVIEW_PAGE, IDENTITY_PLUGIN } = require('./constants');
-const { createDetachedDiv } = require('../constants');
+
+function basenameFrom(path) {
+  const fileName = String(path ?? '').split('/').pop() ?? '';
+  return fileName.replace(/\.md$/i, '');
+}
+
+function rowDataPath(row) {
+  return row?.dataset?.path ?? row?.getAttribute?.('data-path') ?? '';
+}
+
+function setTimer(fn, delay) {
+  const schedule = typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout;
+  return schedule(fn, delay);
+}
+
+function clearTimerId(timer) {
+  if (timer === null || timer === undefined) return;
+  const cancel = typeof window !== 'undefined' && typeof window.clearTimeout === 'function' ? window.clearTimeout : clearTimeout;
+  cancel(timer);
+}
 
 // Pure review predicate: prefers `row.waiting` when Identity already evaluated it,
 // otherwise falls back to `orbit-core/collab/review-state`'s `waitsFor`.
 function waitingFor(row, login) {
   if (!row || !login) return false;
   if (typeof row.waiting === 'boolean') return row.waiting;
-  if (row.state === 'pending' || row.state === 'revised' || row.state === 'changes-requested') {
-    return waitsFor({
-      state: row.state,
-      reviewers: Array.isArray(row.reviewers) ? row.reviewers : [],
-      authors: Array.isArray(row.authors) ? row.authors : [],
-    }, login);
-  }
-  return false;
+  return waitsFor({
+    state: row.state,
+    reviewers: Array.isArray(row.reviewers) ? row.reviewers : [],
+    authors: Array.isArray(row.authors) ? row.authors : [],
+  }, login);
 }
 
+// What Identity's review row of a path says for `login`: { state, round } while waiting, else null.
 function reviewWait(reviews, path, login) {
   let row;
   try {
@@ -35,6 +55,7 @@ function reviewWait(reviews, path, login) {
   return { state: row.state, round: Number.isSafeInteger(row.round) && row.round > 1 ? row.round : 1 };
 }
 
+// Whether a note can be under review: only front matter with `orbit_reviewers`.
 function namesReviewers(frontmatter) {
   return Boolean(frontmatter) && typeof frontmatter === 'object' && Object.hasOwn(frontmatter, 'orbit_reviewers');
 }
@@ -48,12 +69,16 @@ class ReviewController {
   constructor(plugin, policy) {
     this.plugin = plugin;
     this.policy = policy;
-    this.waitingReviews = new Map();
-    this.reviewMetaKeys = new WeakMap();
-    this.reviewPane = null;
-    this.reviewTimer = null;
+    this.reviewNotes = new Map();
     this.reviewDirty = new Set();
+    this.reviewTimer = null;
+    this.reviewVersion = 0;
     this.reviewLists = new Map();
+    this.reviewPagesCache = null;
+    this.reviewScopes = new WeakSet();
+    this.reviewsCollected = false;
+    this.reviewLogin = null;
+    this.reviewSource = null;
   }
 
   get app() {
@@ -66,311 +91,453 @@ class ReviewController {
       ?? null;
   }
 
+  reviewer() {
+    if (!this.reviewsApi()) return null;
+    const login = this.policy.actorLogin();
+    return login ? login.toLowerCase() : null;
+  }
+
+  reviewable(view) {
+    return Boolean(view)
+      && this.plugin.isPanes()
+      && this.plugin.paneOf(view) !== 'agent'
+      && this.plugin.viewSection(view) === HUMAN
+      && Boolean(this.reviewer());
+  }
+
   clearTimer() {
-    if (this.reviewTimer !== null) {
-      const clearT = typeof window !== 'undefined' && typeof window.clearTimeout === 'function' ? window.clearTimeout : clearTimeout;
-      clearT(this.reviewTimer);
-      this.reviewTimer = null;
-    }
+    clearTimerId(this.reviewTimer);
+    this.reviewTimer = null;
+  }
+
+  dispose() {
+    this.clearTimer();
+    for (const view of [...this.reviewLists.keys()]) this.closeReviewList(view);
   }
 
   isOpen(view) {
-    return this.reviewPane === view && Boolean(view) && !this.plugin.unloading;
+    return Boolean(view) && this.reviewLists.has(view) && !this.plugin.unloading;
   }
 
-  openList(view) {
-    if (!view) return;
-    if (this.reviewPane && this.reviewPane !== view) this.closeList(this.reviewPane);
-    this.reviewPane = view;
-    this.syncList(view);
-  }
-
-  closeList(view = this.reviewPane) {
-    if (!view || this.reviewPane !== view) return;
-    this.reviewPane = null;
-    const container = this.plugin.containerOf(view);
-    container?.removeClass?.('split-explorer-reviewing');
-    const state = this.reviewLists.get(view);
-    if (state) {
-      state.observer?.disconnect?.();
-      state.el?.remove?.();
-      this.reviewLists.delete(view);
+  loadReviews({ all = false } = {}) {
+    const login = this.reviewer();
+    const reviews = this.reviewsApi();
+    if (login && !this.reviewsCollected) {
+      this.reviewsCollected = true;
+      for (const file of this.app.vault.getMarkdownFiles()) {
+        const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+        if (namesReviewers(frontmatter)) {
+          this.reviewNotes.set(file, { key: reviewKey(frontmatter), path: file.path, wait: null });
+        }
+      }
     }
-    this.plugin.paintRow?.(view);
+    if (!all && login === this.reviewLogin && reviews === this.reviewSource) return;
+    this.reviewLogin = login;
+    this.reviewSource = reviews;
+    for (const file of this.reviewNotes.keys()) this.reviewDirty.add(file);
+    // Show or hide the switch with Identity even when no individual page changed.
+    this.flushReviews({ always: true });
+  }
+
+  noteReview(file) {
+    if (!this.reviewsCollected || !isNote(file)) return;
+    const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    const entry = this.reviewNotes.get(file);
+    if (!namesReviewers(frontmatter)) {
+      if (entry) this.forgetReview(file);
+      return;
+    }
+    const key = reviewKey(frontmatter);
+    if (entry?.key === key) return;
+    this.reviewNotes.set(file, { key, path: entry?.path ?? file.path, wait: entry?.wait ?? null });
+    this.scheduleReviewMark([file]);
+  }
+
+  scheduleReviewMark(files) {
+    if (typeof this.plugin.markReview === 'function') this.plugin.markReview(files);
+    else this.markReview(files);
+  }
+
+  emitReviewsChanged() {
+    if (typeof this.plugin.reviewsChanged === 'function') this.plugin.reviewsChanged();
+    else this.reviewsChanged();
+  }
+
+  moveReview(item) {
+    if (!this.reviewNotes.size) return;
+    if (item instanceof TFolder) {
+      const files = [...this.reviewNotes.keys()].filter((file) => inside(file.path, item.path));
+      if (files.length) this.scheduleReviewMark(files);
+    } else if (this.reviewNotes.has(item)) {
+      this.scheduleReviewMark([item]);
+    }
+  }
+
+  forgetReview(item) {
+    if (!this.reviewNotes.size) return;
+    const files = item instanceof TFolder
+      ? [...this.reviewNotes.keys()].filter((file) => inside(file.path, item.path))
+      : [item];
+    let changed = false;
+    for (const file of files) {
+      const entry = this.reviewNotes.get(file);
+      if (!entry) continue;
+      this.reviewNotes.delete(file);
+      this.reviewDirty.delete(file);
+      changed = changed || Boolean(entry.wait);
+    }
+    if (changed) this.emitReviewsChanged();
+  }
+
+  markReview(files) {
+    for (const file of files) this.reviewDirty.add(file);
+    if (this.reviewTimer !== null || this.plugin.unloading) return;
+    this.reviewTimer = setTimer(() => this.flushReviews(), REVIEW_MS);
+  }
+
+  flushReviews({ always = false } = {}) {
+    this.clearTimer();
+    const files = [...this.reviewDirty];
+    this.reviewDirty.clear();
+    const reviews = this.reviewsApi();
+    const login = this.reviewLogin;
+    let changed = false;
+    if (files.length) {
+      this.plugin.timed('review.check', () => {
+        for (const file of files) {
+          const entry = this.reviewNotes.get(file);
+          if (!entry) continue;
+          const wait = login && reviews ? reviewWait(reviews, file.path, login) : null;
+          if (entry.path === file.path && entry.wait?.state === wait?.state && entry.wait?.round === wait?.round) continue;
+          entry.path = file.path;
+          entry.wait = wait;
+          changed = true;
+        }
+      }, () => ({ notes: files.length }));
+    }
+    if (changed || always) this.emitReviewsChanged();
+  }
+
+  reviewsChanged() {
+    this.reviewVersion += 1;
+    for (const view of this.plugin.explorerViews()) {
+      if (this.reviewLists.has(view)) this.syncReviewList(view);
+      if (this.plugin.rows.has(view)) this.plugin.paintRow(view);
+    }
+  }
+
+  reviewPages(pane) {
+    const { newestFirst, switcher } = this.plugin.settings;
+    const key = `${this.reviewVersion}:${this.plugin.classifier?.generation ?? 0}:${switcher}:${newestFirst}`;
+    if (this.reviewPagesCache?.key !== key) this.reviewPagesCache = { key };
+    if (!this.reviewPagesCache[pane]) {
+      const tops = this.plugin.paneTops(pane);
+      const pages = [];
+      for (const [file, { wait }] of this.reviewNotes) {
+        if (!wait) continue;
+        const slash = file.path.indexOf('/');
+        if (slash < 0 ? pane === 'upper' : tops.has(file.path.slice(0, slash))) pages.push({ file, ...wait });
+      }
+      this.reviewPagesCache[pane] = pages.sort((a, b) => treeOrder(a.file.path, b.file.path, newestFirst));
+    }
+    return this.reviewPagesCache[pane];
+  }
+
+  reviewCount(view) {
+    return this.reviewable(view) ? this.reviewPages(this.plugin.paneOf(view)).length : 0;
+  }
+
+  setReview(view, on) {
+    if (!view) return;
+    const pane = this.plugin.modePane(view);
+    this.plugin.modes[pane] = { ...this.plugin.modes[pane], review: Boolean(on) && this.reviewable(view) };
+    this.syncReviewList(view);
+    if (this.plugin.rows.has(view)) this.plugin.paintRow(view);
   }
 
   toggleReviews(view) {
-    if (!view || !this.reviewsApi()) return;
-    if (this.isOpen(view)) {
-      this.closeList(view);
-      return;
+    if (!view) return;
+    this.setReview(view, !this.plugin.modeOf(view).review);
+  }
+
+  syncReviewList(view) {
+    if (!view) return;
+    const pane = this.plugin.modePane(view);
+    if (this.plugin.modes[pane]?.review && !this.reviewable(view)) {
+      this.plugin.modes[pane] = { ...this.plugin.modes[pane], review: false };
     }
-    if (this.plugin.filterBars?.get(view)?.open) this.plugin.toggleFilter(view);
-    this.openList(view);
+    if (this.plugin.modes[pane]?.review) this.openReviewList(view);
+    else this.closeReviewList(view);
   }
 
-  loadReviews() {
-    const reviews = this.reviewsApi();
-    const login = this.policy.actorLogin();
-    const next = new Map();
-    if (reviews && login) {
-      let rows = [];
-      try {
-        rows = typeof reviews.list === 'function' ? reviews.list() : [];
-      } catch {
-        rows = [];
-      }
-      for (const row of rows ?? []) {
-        if (!row?.path || !waitingFor(row, login)) continue;
-        next.set(row.path, {
-          state: row.state,
-          round: Number.isSafeInteger(row.round) && row.round > 1 ? row.round : 1,
-        });
-      }
-    }
-    this.waitingReviews = next;
-    for (const view of this.plugin.explorerViews()) {
-      this.plugin.paintRow?.(view);
-      if (this.isOpen(view)) this.drawReviews(view);
-    }
-  }
-
-  onNoteMetadata(file) {
-    if (!isNote(file)) return;
-    const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
-    if (!namesReviewers(fm) && !this.waitingReviews.has(file.path)) return;
-    const key = reviewKey(fm);
-    if (this.reviewMetaKeys.get(file) === key) return;
-    this.reviewMetaKeys.set(file, key);
-    this.queueReviewCheck(file.path);
-  }
-
-  queueReviewCheck(path) {
-    if (!this.reviewsApi()) return;
-    this.reviewDirty.add(path);
-    if (this.reviewTimer !== null) return;
-    const schedule = typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout;
-    this.reviewTimer = schedule(() => {
-      this.reviewTimer = null;
-      this.flushReviewChecks();
-    }, REVIEW_MS);
-  }
-
-  flushReviewChecks() {
-    const paths = [...this.reviewDirty];
-    this.reviewDirty.clear();
-    const reviews = this.reviewsApi();
-    const login = this.policy.actorLogin();
-    if (!reviews || !login) {
-      if (this.waitingReviews.size) {
-        this.waitingReviews.clear();
-        this.redrawReviewUI();
-      }
-      return;
-    }
-    let changed = false;
-    for (const path of paths) {
-      const prev = this.waitingReviews.get(path) ?? null;
-      const next = reviewWait(reviews, path, login);
-      if (Boolean(prev) === Boolean(next) && prev?.state === next?.state && prev?.round === next?.round) continue;
-      changed = true;
-      if (next) this.waitingReviews.set(path, next);
-      else this.waitingReviews.delete(path);
-    }
-    if (changed) this.redrawReviewUI();
-  }
-
-  onFileRenamed(file) {
-    if (isNote(file)) this.queueReviewCheck(file.path);
-  }
-
-  onFileDeleted(file) {
-    if (this.waitingReviews.delete(file.path)) this.redrawReviewUI();
-  }
-
-  redrawReviewUI() {
-    for (const view of this.plugin.explorerViews()) {
-      this.plugin.paintRow?.(view);
-      if (this.isOpen(view)) this.drawReviews(view);
-    }
-  }
-
-  syncList(view) {
+  openReviewList(view) {
     const container = this.plugin.containerOf(view);
-    if (!container) return;
-    const open = this.isOpen(view);
-    container.toggleClass?.('split-explorer-reviewing', open);
-    if (open) this.drawReviews(view);
-  }
-
-  paintRowActions(view, right, action) {
-    if (!this.reviewsApi()) return;
-    const t = getT();
-    const btn = action(REVIEW_ICON, t.reviewButton(this.waitingReviews.size), () => this.toggleReviews(view), 'split-explorer-review-button');
-    btn.dataset.action = 'review';
-  }
-
-  updateRowActions(view, row) {
-    const btn = row?.querySelector?.('.split-explorer-review-button');
-    if (!btn) return;
-    const t = getT();
-    const count = this.waitingReviews.size;
-    const active = this.isOpen(view);
-    const tip = t.reviewButton(count);
-    btn.toggleClass?.('is-active', active);
-    btn.toggleClass?.('is-empty', count === 0);
-    btn.setAttribute?.('aria-pressed', String(active));
-    btn.dataset.count = count > 0 ? String(count) : '';
-    if (btn.dataset.tip !== tip) {
-      btn.dataset.tip = tip;
-      btn.setAttribute?.('aria-label', tip);
-      setTooltip?.(btn, tip, { placement: 'bottom' });
-    }
-  }
-
-  pages() {
-    const entries = [...this.waitingReviews.entries()]
-      .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-    return entries.map(([path, info]) => ({ path, ...info }));
-  }
-
-  drawReviews(view) {
-    const container = this.plugin.containerOf(view);
-    if (!container) return;
+    const tree = view?.navFileContainerEl;
+    if (!container || !tree) return;
     let state = this.reviewLists.get(view);
-    if (!state) {
-      const el = createDetachedDiv({ cls: 'split-explorer-review-list', attr: { tabindex: '0' } }, container);
+    if (state?.el.parentElement !== container) {
+      state?.observer?.disconnect?.();
+      state?.el.remove?.();
+      const el = createDetachedDiv({
+        cls: 'split-explorer-review-list',
+        attr: { role: 'list', 'aria-label': getT().reviewList },
+      }, container);
       if (!el) return;
-      state = { el, pages: [], shown: 0, observer: null, rows: [] };
-      el.addEventListener('keydown', (event) => this.reviewListKey(view, event, state));
+      container.insertBefore(el, tree.nextSibling);
+      state = {
+        el,
+        scroll: state?.scroll ?? tree.scrollTop ?? 0,
+        signature: null,
+        pages: [],
+        shown: 0,
+        observer: null,
+        rows: [],
+      };
       this.reviewLists.set(view, state);
-      const anchor = this.plugin.rows.get(view)?.nextSibling ?? null;
-      container.insertBefore(el, anchor);
+      this.watchReviewList(view, el);
+      this.watchReviewKeys(view);
+      container.addClass?.('split-explorer-reviewing');
     }
-    state.pages = this.pages();
+    this.renderReviewList(view);
+  }
+
+  closeReviewList(view) {
+    const state = view ? this.reviewLists.get(view) : null;
+    if (!state) return;
+    this.reviewLists.delete(view);
+    state.observer?.disconnect?.();
+    state.el.remove?.();
+    this.plugin.containerOf(view)?.removeClass?.('split-explorer-reviewing');
+    const tree = view.navFileContainerEl;
+    if (!tree) return;
+    tree.scrollTop = state.scroll;
+    view.tree?.infinityScroll?.compute?.();
+  }
+
+  renderReviewList(view) {
+    const state = this.reviewLists.get(view);
+    if (!state) return;
+    const t = getT();
+    const pages = this.reviewPages(this.plugin.paneOf(view));
+    const signature = JSON.stringify([t.reviewEmpty, pages.map(({ file, state: step, round }) => [file.path, step, round])]);
+    if (signature === state.signature) return;
+    state.signature = signature;
+    const { el } = state;
+    const top = el.scrollTop ?? 0;
+    const drawn = state.shown;
+    el.setAttribute?.('aria-label', t.reviewList);
+    const focusEl = el.querySelector?.('.split-explorer-review-row.has-focus');
+    const focus = focusEl ? rowDataPath(focusEl) : '';
+    state.observer?.disconnect?.();
+    el.empty?.();
+    state.pages = pages;
     state.shown = 0;
     state.rows = [];
-    state.el.empty();
-    if (!state.pages.length) {
-      state.el.createDiv({ cls: 'split-explorer-empty', text: getT().reviewEmpty });
+    if (pages.length === 0) {
+      const empty = el.createDiv({ cls: 'orbit-ui-empty split-explorer-review-empty' });
+      setIcon?.(empty.createDiv(), REVIEW_ICON);
+      empty.createDiv({ text: t.reviewEmpty });
+      const back = empty.createEl('button', { cls: 'orbit-ui-btn mod-quiet mod-small', text: t.reviewBack });
+      back.addEventListener('click', () => this.setReview(view, false));
       return;
     }
-    this.moreReviewRows(view, state);
+    do {
+      this.moreReviewRows(view, state);
+    } while (state.shown < Math.min(drawn, pages.length));
+    el.scrollTop = top;
+    if (focus) {
+      const targetRow = [...(el.querySelectorAll?.('.split-explorer-review-row') ?? [])]
+        .find((row) => rowDataPath(row) === focus);
+      targetRow?.addClass?.('has-focus');
+    }
   }
 
   moreReviewRows(view, state, count = REVIEW_PAGE) {
-    const t = getT();
-    const activePath = this.app.workspace.getActiveFile()?.path ?? '';
-    const end = Math.min(state.pages.length, state.shown + count);
-    for (let idx = state.shown; idx < end; idx++) {
-      const page = state.pages[idx];
-      const file = this.plugin.vaultItem(page.path);
-      const name = file instanceof TFile ? file.basename : page.path.split('/').pop().replace(/\.md$/i, '');
-      const folder = parentOf(page.path);
-      const row = state.el.createDiv({
-        cls: `tree-item-self is-clickable split-explorer-review-row${activePath === page.path ? ' is-active' : ''}`,
-        attr: { 'data-path': page.path, tabindex: '-1' },
-      });
-      const text = row.createDiv({ cls: 'split-explorer-review-text' });
-      text.createDiv({ text: name });
-      if (folder) text.createDiv({ cls: 'split-explorer-review-folder', text: folder });
-      if (page.state === 'changes-requested' || page.round > 1) {
-        row.createSpan({
-          cls: 'split-explorer-review-chip',
-          text: page.state === 'changes-requested' ? t.reviewChanges : t.reviewRound(page.round),
-        });
-      }
-      row.addEventListener('click', () => {
-        const target = this.plugin.vaultItem(page.path);
-        if (target instanceof TFile) this.app.workspace.getLeaf?.(false)?.openFile?.(target);
-      });
-      row.addEventListener('contextmenu', (event) => this.openReviewMenu(view, page.path, event));
-      state.rows.push(row);
+    state.el.querySelector?.(':scope > .split-explorer-review-more')?.remove?.();
+    const step = Number.isSafeInteger(count) && count > 0 ? count : REVIEW_PAGE;
+    const end = Math.min(state.pages.length, state.shown + step);
+    const active = this.app.workspace.getActiveFile();
+    if (!Array.isArray(state.rows)) state.rows = [];
+    for (let at = state.shown; at < end; at++) {
+      const page = state.pages[at];
+      const row = this.reviewRow(state.el, page, active);
+      state.rows.push({ el: row, path: page.file?.path ?? page.path, focused: false });
     }
     state.shown = end;
-    state.more?.remove?.();
-    state.more = null;
-    if (state.shown < state.pages.length) {
-      const more = state.el.createDiv({ cls: 'split-explorer-review-more' });
-      state.more = more;
-      if (typeof IntersectionObserver !== 'undefined') {
-        state.observer?.disconnect?.();
-        state.observer = new IntersectionObserver((entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) {
-            this.moreReviewRows(view, state);
-          }
-        }, { root: state.el });
-        state.observer.observe(more);
+    state.observer?.disconnect?.();
+    if (end >= state.pages.length) return;
+    if (typeof IntersectionObserver !== 'function') return;
+    const marker = state.el.createDiv({ cls: 'split-explorer-review-more' });
+    state.observer = state.observer ?? new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting) && this.reviewLists.get(view) === state) {
+        this.moreReviewRows(view, state);
       }
-    }
+    }, { root: state.el });
+    state.observer.observe(marker);
   }
 
-  openReviewMenu(view, path, event) {
-    const file = this.plugin.vaultItem(path);
-    if (!(file instanceof TFile)) return;
-    event.preventDefault();
-    const menu = new Menu();
-    this.app.workspace.trigger('file-menu', menu, file, REVIEW_MENU, view);
-    menu.showAtMouseEvent(event);
+  reviewRow(list, item, active) {
+    const t = getT();
+    const file = item.file ?? null;
+    const pagePath = file?.path ?? item.path ?? '';
+    const pageName = file?.basename ?? basenameFrom(pagePath);
+    const row = list.createDiv({
+      cls: 'tree-item-self is-clickable split-explorer-review-row',
+      attr: { role: 'listitem', 'data-path': pagePath },
+    });
+    if (row.dataset) row.dataset.path = pagePath;
+    row.toggleClass('is-active', Boolean(active && (file ? file === active : pagePath === active.path)));
+    const text = row.createDiv({ cls: 'split-explorer-review-text' });
+    text.createDiv({ cls: 'tree-item-inner split-explorer-review-name', text: pageName });
+    const folder = parentOf(pagePath);
+    const parts = folder ? folder.split('/') : [];
+    const where = text.createDiv({ cls: 'split-explorer-review-folder', text: parts.length ? parts.slice(-2).join(' › ') : t.moveRootName });
+    if (parts.length > 2) setTooltip?.(where, folder, { placement: 'bottom' });
+    const chip = item.state === 'changes-requested'
+      ? [t.reviewChanges, 'orange']
+      : item.round > 1
+        ? [t.reviewRound(item.round), 'gray']
+        : null;
+    if (chip) {
+      const badge = row.createSpan({ cls: 'orbit-ui-chip split-explorer-review-chip', text: chip[0], attr: { 'data-tone': chip[1] } });
+      badge.setAttribute?.('data-tone', chip[1]);
+      if (badge.dataset) badge.dataset.tone = chip[1];
+    }
+    if (file) this.app.dragManager?.handleDrag?.(row, (event) => this.app.dragManager.dragFile(event, file));
+    return row;
+  }
+
+  watchReviewList(view, el) {
+    const hit = (event) => {
+      const row = event.target instanceof Element ? event.target.closest('.split-explorer-review-row') : null;
+      const file = row ? this.app.vault.getAbstractFileByPath(rowDataPath(row)) : null;
+      return file instanceof TFile ? { row, file } : null;
+    };
+    el.addEventListener('click', (event) => {
+      const target = hit(event);
+      if (!target) return;
+      el.querySelector('.split-explorer-review-row.has-focus')?.removeClass('has-focus');
+      void this.app.workspace.openLinkText(target.file.path, '', Boolean(Keymap?.isModEvent?.(event)));
+    });
+    el.addEventListener('mousedown', (event) => {
+      if (event.button === 1 && hit(event)) event.preventDefault();
+    });
+    el.addEventListener('auxclick', (event) => {
+      const target = event.button === 1 ? hit(event) : null;
+      if (target) void this.app.workspace.openLinkText(target.file.path, '', 'tab');
+    });
+    el.addEventListener('contextmenu', (event) => {
+      const target = hit(event);
+      if (!target) return;
+      event.preventDefault();
+      const menu = new Menu();
+      this.app.workspace.trigger('file-menu', menu, target.file, REVIEW_MENU, null);
+      menu.showAtMouseEvent(event);
+    });
+    el.addEventListener('mouseover', (event) => {
+      const target = hit(event);
+      if (target) this.app.workspace.trigger('hover-link', { event, source: CORE_VIEW, hoverParent: view, targetEl: target.row, linktext: target.file.path });
+    });
+  }
+
+  watchReviewKeys(view) {
+    const scope = view?.scope;
+    if (typeof scope?.handleKey !== 'function' || this.reviewScopes.has(scope)) return;
+    this.reviewScopes.add(scope);
+    const controller = this;
+    this.plugin.register(wrapMethod(scope, 'handleKey', (original) => function (event, info) {
+      if (!controller.reviewLists.has(view)) return original.call(this, event, info);
+      return controller.reviewListKey(view, event) ? false : this.parent?.handleKey(event, info);
+    }));
+  }
+
+  reviewListKey(view, event, explicitState = null) {
+    const state = explicitState ?? this.reviewLists.get(view);
+    const el = state?.el;
+    if (!state || !el) return false;
+    if (event.key === 'End') {
+      while (state.shown < state.pages.length) this.moreReviewRows(view, state);
+    }
+    const rows = [...(el.querySelectorAll?.('.split-explorer-review-row') ?? [])];
+    const at = rows.findIndex((row) => row.hasClass?.('has-focus'));
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+    if (to !== undefined) {
+      event.preventDefault?.();
+      const targetIndex = at < 0
+        ? (event.key === 'End' ? rows.length - 1 : 0)
+        : Math.max(0, Math.min(rows.length - 1, to));
+      const row = rows[targetIndex];
+      if (row) {
+        if (at >= 0) {
+          rows[at]?.removeClass?.('has-focus');
+          if (state.rows?.[at]) state.rows[at].focused = false;
+        }
+        row.addClass?.('has-focus');
+        if (state.rows?.[targetIndex]) state.rows[targetIndex].focused = true;
+        row.scrollIntoView?.({ block: 'nearest' });
+      }
+      return true;
+    }
+    if ((event.key === 'Enter' || event.key === ' ') && rows[at]) {
+      event.preventDefault?.();
+      const targetPath = rowDataPath(rows[at]);
+      if (targetPath) void this.app.workspace.openLinkText(targetPath, '', Boolean(Keymap?.isModEvent?.(event)));
+      return true;
+    }
+    return false;
+  }
+
+  markReviewActive(file) {
+    for (const { el } of this.reviewLists.values()) {
+      for (const row of el.querySelectorAll?.('.split-explorer-review-row') ?? []) {
+        row.toggleClass('is-active', rowDataPath(row) === file?.path);
+      }
+    }
   }
 
   onFileOpen(file) {
-    const active = file?.path ?? '';
-    for (const state of this.reviewLists.values()) {
-      for (const row of state.rows) {
-        row.toggleClass?.('is-active', row.dataset?.path === active);
-      }
+    this.markReviewActive(file);
+  }
+
+  onNoteMetadata(file) {
+    this.noteReview(file);
+  }
+
+  onFileRenamed(file) {
+    this.moveReview(file);
+  }
+
+  onFileDeleted(file) {
+    this.forgetReview(file);
+  }
+
+  paintRowActions(view, _right, action) {
+    if (this.plugin.paneOf(view) === 'agent') return;
+    const review = action(
+      REVIEW_ICON,
+      getT().reviewButton(0),
+      () => this.setReview(view, !this.plugin.modeOf(view).review),
+      'split-explorer-mode-button split-explorer-review-button',
+    );
+    if (review) {
+      review.dataset.kind = 'review';
+      if (!review.querySelector?.('svg')) setIcon?.(review, 'mail');
     }
   }
 
-  // Ensures End and boundary ArrowDown paginate remaining `state.pages` (`SLICE7-05`).
-  reviewListKey(view, event, state) {
-    if (!state?.pages?.length) return;
-    const rows = () => state.rows;
-    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-    const activeIndex = activeEl ? rows().indexOf(activeEl) : -1;
-    const focusAt = (index) => {
-      const target = rows()[index];
-      target?.focus?.();
-    };
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      this.closeList(view);
-      return;
-    }
-    if (event.key === 'Home') {
-      event.preventDefault();
-      focusAt(0);
-      return;
-    }
-    if (event.key === 'End') {
-      event.preventDefault();
-      if (state.shown < state.pages.length) {
-        this.moreReviewRows(view, state, state.pages.length - state.shown);
-      }
-      focusAt(rows().length - 1);
-      return;
-    }
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      const next = activeIndex < 0 ? 0 : activeIndex + 1;
-      if (next >= state.shown && state.shown < state.pages.length) {
-        this.moreReviewRows(view, state, REVIEW_PAGE);
-      }
-      if (next < rows().length) focusAt(next);
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (activeIndex > 0) focusAt(activeIndex - 1);
-      return;
-    }
-    if (event.key === 'Enter' || event.key === ' ') {
-      if (activeIndex >= 0 && rows()[activeIndex]?.dataset?.path) {
-        event.preventDefault();
-        const file = this.plugin.vaultItem(rows()[activeIndex].dataset.path);
-        if (file instanceof TFile) this.app.workspace.getLeaf?.(false)?.openFile?.(file);
-      }
+  updateRowActions(view, row) {
+    const review = row?.querySelector?.('.split-explorer-review-button');
+    if (!review) return;
+    review.toggleClass?.('split-explorer-hidden', !this.reviewable(view));
+    const count = this.reviewCount(view);
+    const text = count ? String(count > 99 ? '99+' : count) : '';
+    if (review.dataset.count !== text) review.dataset.count = text;
+    review.toggleClass?.('is-empty', !count);
+    const tip = getT().reviewButton(count);
+    if (review.dataset.tip !== tip) {
+      review.dataset.tip = tip;
+      review.setAttribute?.('aria-label', tip);
+      setTooltip?.(review, tip, { placement: 'bottom' });
     }
   }
 }

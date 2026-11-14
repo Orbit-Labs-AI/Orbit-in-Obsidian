@@ -5158,7 +5158,6 @@ const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 // Cross-bundle shared logger and HEAD commit ring cache registry.
 const SHARED_HEAD_KEY = Symbol.for("orbit.gitHistory.headCache");
-const HEAD_CACHE_TTL_MS = 2000;
 const HEAD_RING_LIMIT = 16;
 
 function sharedHeadRegistry() {
@@ -5283,18 +5282,45 @@ class GitHistory {
     } catch (error) { if (this.disposed) throw error; return false; }
   }
 
+  async _readLooseHead() {
+    if (this.run !== GitHistory.prototype.run || this.execFile !== childProcess.execFile || this.spawn !== childProcess.spawn) return null;
+    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) return null;
+    const gitDir = paths.join(this.root, ".git");
+    try {
+      const st = await fs.promises.stat(gitDir);
+      if (!st.isDirectory()) return null;
+      const headRaw = (await fs.promises.readFile(paths.join(gitDir, "HEAD"), "utf8")).trim();
+      if (SHA.test(headRaw)) return headRaw;
+      const refMatch = /^ref:\s*(refs\/[^\0\r\n]+)$/.exec(headRaw);
+      const ref = refMatch ? refMatch[1] : null;
+      if (!ref || ref.includes("..") || ref.includes("\\") || ref.startsWith("/") || ref.endsWith("/") || /\/\.invalid$/.test(ref)) {
+        return null;
+      }
+      const refRaw = (await fs.promises.readFile(paths.join(gitDir, ...ref.split("/")), "utf8")).trim();
+      return SHA.test(refRaw) ? refRaw : null;
+    } catch {
+      return null;
+    }
+  }
+
   async head() {
     const bucket = this._repoBucket();
-    if (bucket && bucket.head && Date.now() - bucket.headAt < HEAD_CACHE_TTL_MS) {
-      return bucket.head;
+    let resolved = await this._readLooseHead();
+    if (!resolved) {
+      const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
+      const sha = code ? "" : stdout.toString("utf8").trim();
+      resolved = SHA.test(sha) ? sha : null;
     }
-    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
-    const sha = code ? "" : stdout.toString("utf8").trim();
-    const resolved = SHA.test(sha) ? sha : null;
-    if (bucket && resolved) {
-      if (bucket.head && bucket.head !== resolved) bucket.ring.clear();
-      bucket.head = resolved;
-      bucket.headAt = Date.now();
+    if (bucket) {
+      if (resolved) {
+        if (bucket.head && bucket.head !== resolved) bucket.ring.clear();
+        bucket.head = resolved;
+        bucket.headAt = Date.now();
+      } else if (bucket.head) {
+        bucket.head = null;
+        bucket.headAt = 0;
+        bucket.ring.clear();
+      }
     }
     return resolved;
   }
@@ -22558,7 +22584,7 @@ class ReviewService {
       await this.settleEditors(file, raw);
       const info = this.describe(file, parsed.frontmatter);
       if (!info) throw new Error(t("This page is not under review."));
-      if (propose && !info.canRequest) throw new Error(t("You cannot edit this page."));
+      if (propose && !info.canRequest) throw new Error(t("Only the page's reviewers can approve, request changes or reopen it."));
       const extension = this.plugin.extension;
       const preview = props.plan(raw, { path: file.path, section: extension?.sectionOf?.(file.path) ?? null, location: extension?.locationOf?.(file.path) ?? null, patch: { orbit_review_decision: info.decisionId || newId() } });
       if (preview.refused) {
@@ -23152,6 +23178,16 @@ async function untracked(base, path, { warmOnly = false } = {}) {
   const set = await refreshTracked(base);
   return set === null ? true : !set.has(key);
 }
+
+function untrackedSingle(base, path) {
+  return new Promise((resolve, reject) => {
+    execFile("git", ["-C", base, "ls-files", "--error-unmatch", "--", String(path ?? "")], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, error => {
+      if (!error) resolve(false);
+      else if (error.code === 1) resolve(true);
+      else reject(new Error(t("Cannot establish local-file provenance; attribution was not written.")));
+    });
+  });
+}
 class IdentityExtension {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.known = new Set(); this.localCreates = new Map(); this.timers = new Map(); this.contributions = new Map(); this.episodes = new Map(); this.disposed = false; this.ready = false; this.memberFolders = new MemberFolders(plugin); }
   ensureMemberFolders(login) { return this.memberFolders.ensure(login); }
@@ -23410,7 +23446,10 @@ class IdentityExtension {
       if (typeof data !== "string" || /^(?:\uFEFF)?---\r?\n/.test(data) || !this.creationTarget(path, intent.actor)) return data;
       if (!data.trim() && this.templaterRuns(path)) return data;
       const adapter = this.app.vault.adapter, base = adapter.getBasePath?.();
-      if (!base || await adapter.exists(".git/index.lock") || await untracked(base, path, { warmOnly: true }) !== true || !this.creationTarget(path, intent.actor)) return data;
+      if (!base || await adapter.exists(".git/index.lock") || !this.creationTarget(path, intent.actor)) return data;
+      const quick = await untracked(base, path, { warmOnly: true });
+      const isUntracked = typeof quick === "boolean" ? quick : await untrackedSingle(base, path);
+      if (!isUntracked || !this.creationTarget(path, intent.actor)) return data;
       const verdict = this.plugin.access?.can?.("create", path, { actor: intent.actor });
       if (verdict && !verdict.ok && (verdict.enforced || verdict.reason === "loading" || verdict.reason === "protected")) return data;
       const date = localDate(), actor = intent.actor;

@@ -52,9 +52,10 @@ describe("orbit-core bundler lexical scanner", () => {
       const re = /[\\/require("./not-a-require")]/g;
       const esc = "foo\\\\";
       const ok = require("./after-escape");
+      const spread = { ...require("./spread-a"), ...require("./spread-b") };
     `;
     const found = lexicalScanRequires(src).map(r => r.specifier);
-    assert.deepEqual(found, ["./after-escape"]);
+    assert.deepEqual(found, ["./after-escape", "./spread-a", "./spread-b"]);
   });
 });
 

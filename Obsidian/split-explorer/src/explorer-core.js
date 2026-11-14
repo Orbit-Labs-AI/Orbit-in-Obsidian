@@ -30,6 +30,7 @@ const {
   HISTORY_PAGE,
   HISTORY_VERSION,
   HOVER_OPEN_MS,
+  HUMAN,
   ICONS,
   KINDS,
   KIND_ICONS,
@@ -1122,7 +1123,7 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   undecorate(view) {
-    this.suite?.closeSpecialList?.(view);
+    this.suite?.teardownSpecialList?.(view) ?? this.suite?.closeSpecialList?.(view);
     this.removeRow(view);
     this.removeModeButtons(view);
     const bar = this.filterBars?.get(view);
@@ -1643,7 +1644,15 @@ class SplitExplorerCorePlugin extends Plugin {
   createRefusal(kind, folder, section = null, options = {}) {
     const parent = folder ?? this.app.vault.getRoot();
     const refusal = this.mayChange('create', null, isRoot(parent) ? '' : parent.path, options);
-    if (refusal) return refusal;
+    if (refusal) {
+      if (typeof refusal === 'string') return refusal;
+      if (refusal.kind === 'top' || refusal.kind === 'protected') return refusal.kind;
+      if (refusal.kind === 'access') {
+        const who = String(refusal.who || '').split(',').map((s) => s.trim()).filter(Boolean).join(',');
+        return `access:${who}`;
+      }
+      return refusal.kind ? String(refusal.kind) : String(refusal);
+    }
     const note = kind === 'file' || kind === 'md';
     return section && !note && !this.mayWriteRules() && this.classifier.sectionOf(parent) !== section ? 'protected' : null;
   }

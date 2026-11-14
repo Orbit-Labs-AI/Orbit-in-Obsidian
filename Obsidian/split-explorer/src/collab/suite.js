@@ -55,8 +55,7 @@ class CollabSuite {
   }
 
   onUnload() {
-    this.reviews.clearTimer();
-    this.reviews.closeList();
+    this.reviews.dispose();
     this.logger = null;
   }
 
@@ -74,11 +73,14 @@ class CollabSuite {
     const { getT } = require('../strings-core');
     const t = getT();
     this.plugin.addCommand({
-      id: 'show-review-pages',
+      id: 'show-review',
       name: t.reviewCommand,
-      callback: () => {
-        const view = this.plugin.paneView('upper') ?? this.plugin.explorerViews()[0] ?? null;
-        if (view) this.reviews.toggleReviews(view);
+      checkCallback: (checking) => {
+        const view = this.plugin.paneView(this.plugin.lastPane === 'agent' ? 'upper' : this.plugin.lastPane)
+          ?? this.plugin.paneView('upper');
+        if (!view || !this.reviews.reviewable(view)) return false;
+        if (!checking) this.reviews.setReview(view, !this.plugin.modeOf(view).review);
+        return true;
       },
     });
   }
@@ -88,21 +90,29 @@ class CollabSuite {
     if (!workspace?.on) return;
 
     this.plugin.registerEvent(workspace.on('orbit-identity:changed', () => {
+      this.policy.forgetOwners();
       void this.policy.refreshLogin().then(() => {
         this.reviews.loadReviews();
         return this.policy.showMemberFolders();
       });
     }));
     this.plugin.registerEvent(workspace.on('orbit-identity:loaded', () => {
+      this.policy.forgetOwners();
       void this.policy.refreshLogin().then(() => {
         this.reviews.loadReviews();
         return this.policy.showMemberFolders();
       });
     }));
-    this.plugin.registerEvent(workspace.on('orbit-reviews:changed', () => this.reviews.loadReviews()));
-    this.plugin.registerEvent(workspace.on('orbit-access:changed', () => this.plugin.refresh()));
+    this.plugin.registerEvent(workspace.on('orbit-reviews:changed', (path) => {
+      if (!path) this.reviews.loadReviews({ all: true });
+    }));
+    this.plugin.registerEvent(workspace.on('orbit-access:changed', () => {
+      this.policy.forgetOwners();
+      this.plugin.refresh();
+    }));
     this.plugin.registerEvent(workspace.on('orbit-language:changed', () => {
-      this.plugin.applyLanguage();
+      this.policy.forgetOwners();
+      if (this.plugin.applyLanguage()) this.plugin.refresh();
       this.plugin.redrawSettings();
     }));
 
@@ -124,6 +134,7 @@ class CollabSuite {
       }
     }));
     this.plugin.registerEvent(workspace.on('orbit-sync:team-settings', () => {
+      this.policy.forgetOwners();
       void this.policy.loadTeamConfig();
       void this.policy.loadProtection();
       this.plugin.redrawSettings();
@@ -159,8 +170,8 @@ class CollabSuite {
   }
 
   pruneViews(views) {
-    if (this.reviews.reviewPane && !views.includes(this.reviews.reviewPane)) {
-      this.reviews.closeList(this.reviews.reviewPane);
+    for (const view of [...this.reviews.reviewLists.keys()]) {
+      if (!views.includes(view)) this.reviews.closeReviewList(view);
     }
   }
 
@@ -312,8 +323,9 @@ class CollabSuite {
   paintRowActions(view, right, action) { this.reviews.paintRowActions(view, right, action); }
   updateRowActions(view, row) { this.reviews.updateRowActions(view, row); }
   isSpecialListOpen(view) { return this.reviews.isOpen(view); }
-  closeSpecialList(view) { this.reviews.closeList(view); }
-  syncSpecialList(view) { this.reviews.syncList(view); }
+  closeSpecialList(view) { this.reviews.setReview(view, false); }
+  teardownSpecialList(view) { this.reviews.closeReviewList(view); }
+  syncSpecialList(view) { this.reviews.syncReviewList(view); }
   onFileOpen(file) { this.reviews.onFileOpen(file); }
   onNoteMetadata(file) { this.reviews.onNoteMetadata(file); }
   onFileRenamed(file) { this.reviews.onFileRenamed(file); }

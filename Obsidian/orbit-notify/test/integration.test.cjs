@@ -149,3 +149,13 @@ test("at a start only a failure that passes by itself (Identity not ready yet) r
     await assert.rejects(plugin.snapshot(), error => error === failure && error.notReady === undefined);
   } finally { clearTimeout(plugin.startTimer); }
 });
+test("mentionEntries produces non-circular entries safe for ReminderView dataKey serialization", () => {
+  const Notify = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {} });
+  const plugin = new Notify(), store = new Map();
+  Object.assign(plugin, { device: { seen: {}, titles: {} }, store: () => store, todoRead: () => false, archivedAt: () => undefined, analyzed: () => false, saveDevice() {} });
+  const reminder = { id: "a".repeat(64), kind: "task", category: "mention-candidate", targetId: "t-1", sourcePath: "notes/demo.md", sender: "maint", title: "Ping" };
+  const entries = plugin.mentionEntries("bob", { get: () => null }, [reminder], [], { record: false });
+  assert.equal(entries.length, 1);
+  assert.doesNotThrow(() => JSON.stringify(entries[0]));
+  assert.notEqual(entries[0].rows[0], entries[0]);
+});

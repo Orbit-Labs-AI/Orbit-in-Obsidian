@@ -177,7 +177,7 @@ class ReviewService {
       await this.settleEditors(file, raw);
       const info = this.describe(file, parsed.frontmatter);
       if (!info) throw new Error(t("This page is not under review."));
-      if (propose && !info.canRequest) throw new Error(t("You cannot edit this page."));
+      if (propose && !info.canRequest) throw new Error(t("Only the page's reviewers can approve, request changes or reopen it."));
       const extension = this.plugin.extension;
       const preview = props.plan(raw, { path: file.path, section: extension?.sectionOf?.(file.path) ?? null, location: extension?.locationOf?.(file.path) ?? null, patch: { orbit_review_decision: info.decisionId || newId() } });
       if (preview.refused) {

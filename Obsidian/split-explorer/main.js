@@ -65,16 +65,100 @@ class SplitExplorerPlugin extends SplitExplorerCorePlugin {
     return this.suite.expandOwnFolders();
   }
 
-  loadReviews() {
-    this.suite.reviews.loadReviews();
+  get reviewLists() {
+    return this.suite.reviews.reviewLists;
+  }
+
+  reviewer() {
+    return this.suite.reviews.reviewer();
+  }
+
+  reviewable(view) {
+    return this.suite.reviews.reviewable(view);
+  }
+
+  loadReviews(options) {
+    return this.suite.reviews.loadReviews(options);
+  }
+
+  noteReview(file) {
+    return this.suite.reviews.noteReview(file);
+  }
+
+  moveReview(item) {
+    return this.suite.reviews.moveReview(item);
+  }
+
+  forgetReview(item) {
+    return this.suite.reviews.forgetReview(item);
+  }
+
+  markReview(files) {
+    return this.suite.reviews.markReview(files);
+  }
+
+  flushReviews(options) {
+    return this.suite.reviews.flushReviews(options);
+  }
+
+  reviewsChanged() {
+    return this.suite.reviews.reviewsChanged();
+  }
+
+  reviewPages(pane) {
+    return this.suite.reviews.reviewPages(pane);
+  }
+
+  reviewCount(view) {
+    return this.suite.reviews.reviewCount(view);
+  }
+
+  setReview(view, on) {
+    return this.suite.reviews.setReview(view, on);
   }
 
   toggleReviews(view) {
-    this.suite.reviews.toggleReviews(view);
+    return this.suite.reviews.toggleReviews(view);
+  }
+
+  syncReviewList(view) {
+    return this.suite.reviews.syncReviewList(view);
+  }
+
+  openReviewList(view) {
+    return this.suite.reviews.openReviewList(view);
+  }
+
+  closeReviewList(view) {
+    return this.suite.reviews.closeReviewList(view);
+  }
+
+  renderReviewList(view) {
+    return this.suite.reviews.renderReviewList(view);
+  }
+
+  moreReviewRows(view, state, count) {
+    return this.suite.reviews.moreReviewRows(view, state, count);
+  }
+
+  reviewRow(list, item, active) {
+    return this.suite.reviews.reviewRow(list, item, active);
+  }
+
+  watchReviewList(view, el) {
+    return this.suite.reviews.watchReviewList(view, el);
+  }
+
+  watchReviewKeys(view) {
+    return this.suite.reviews.watchReviewKeys(view);
   }
 
   reviewListKey(view, event, state) {
-    this.suite.reviews.reviewListKey(view, event, state);
+    return this.suite.reviews.reviewListKey(view, event, state);
+  }
+
+  markReviewActive(file) {
+    return this.suite.reviews.markReviewActive(file);
   }
 
   moveHistory() {
@@ -198,8 +282,7 @@ class CollabSuite {
   }
 
   onUnload() {
-    this.reviews.clearTimer();
-    this.reviews.closeList();
+    this.reviews.dispose();
     this.logger = null;
   }
 
@@ -217,11 +300,14 @@ class CollabSuite {
     const { getT } = __orbitUse("split-explorer/src/strings-core.js");
     const t = getT();
     this.plugin.addCommand({
-      id: 'show-review-pages',
+      id: 'show-review',
       name: t.reviewCommand,
-      callback: () => {
-        const view = this.plugin.paneView('upper') ?? this.plugin.explorerViews()[0] ?? null;
-        if (view) this.reviews.toggleReviews(view);
+      checkCallback: (checking) => {
+        const view = this.plugin.paneView(this.plugin.lastPane === 'agent' ? 'upper' : this.plugin.lastPane)
+          ?? this.plugin.paneView('upper');
+        if (!view || !this.reviews.reviewable(view)) return false;
+        if (!checking) this.reviews.setReview(view, !this.plugin.modeOf(view).review);
+        return true;
       },
     });
   }
@@ -231,21 +317,29 @@ class CollabSuite {
     if (!workspace?.on) return;
 
     this.plugin.registerEvent(workspace.on('orbit-identity:changed', () => {
+      this.policy.forgetOwners();
       void this.policy.refreshLogin().then(() => {
         this.reviews.loadReviews();
         return this.policy.showMemberFolders();
       });
     }));
     this.plugin.registerEvent(workspace.on('orbit-identity:loaded', () => {
+      this.policy.forgetOwners();
       void this.policy.refreshLogin().then(() => {
         this.reviews.loadReviews();
         return this.policy.showMemberFolders();
       });
     }));
-    this.plugin.registerEvent(workspace.on('orbit-reviews:changed', () => this.reviews.loadReviews()));
-    this.plugin.registerEvent(workspace.on('orbit-access:changed', () => this.plugin.refresh()));
+    this.plugin.registerEvent(workspace.on('orbit-reviews:changed', (path) => {
+      if (!path) this.reviews.loadReviews({ all: true });
+    }));
+    this.plugin.registerEvent(workspace.on('orbit-access:changed', () => {
+      this.policy.forgetOwners();
+      this.plugin.refresh();
+    }));
     this.plugin.registerEvent(workspace.on('orbit-language:changed', () => {
-      this.plugin.applyLanguage();
+      this.policy.forgetOwners();
+      if (this.plugin.applyLanguage()) this.plugin.refresh();
       this.plugin.redrawSettings();
     }));
 
@@ -267,6 +361,7 @@ class CollabSuite {
       }
     }));
     this.plugin.registerEvent(workspace.on('orbit-sync:team-settings', () => {
+      this.policy.forgetOwners();
       void this.policy.loadTeamConfig();
       void this.policy.loadProtection();
       this.plugin.redrawSettings();
@@ -302,8 +397,8 @@ class CollabSuite {
   }
 
   pruneViews(views) {
-    if (this.reviews.reviewPane && !views.includes(this.reviews.reviewPane)) {
-      this.reviews.closeList(this.reviews.reviewPane);
+    for (const view of [...this.reviews.reviewLists.keys()]) {
+      if (!views.includes(view)) this.reviews.closeReviewList(view);
     }
   }
 
@@ -455,8 +550,9 @@ class CollabSuite {
   paintRowActions(view, right, action) { this.reviews.paintRowActions(view, right, action); }
   updateRowActions(view, row) { this.reviews.updateRowActions(view, row); }
   isSpecialListOpen(view) { return this.reviews.isOpen(view); }
-  closeSpecialList(view) { this.reviews.closeList(view); }
-  syncSpecialList(view) { this.reviews.syncList(view); }
+  closeSpecialList(view) { this.reviews.setReview(view, false); }
+  teardownSpecialList(view) { this.reviews.closeReviewList(view); }
+  syncSpecialList(view) { this.reviews.syncReviewList(view); }
   onFileOpen(file) { this.reviews.onFileOpen(file); }
   onNoteMetadata(file) { this.reviews.onNoteMetadata(file); }
   onFileRenamed(file) { this.reviews.onFileRenamed(file); }
@@ -1275,30 +1371,50 @@ module.exports = {
 "split-explorer/src/collab/reviews.js": (module, exports) => {
 'use strict';
 
-const { Menu, TFile, setIcon, setTooltip } = require('obsidian');
+const { Keymap, Menu, TFile, TFolder, setIcon, setTooltip } = require('obsidian');
 const { orbitOf } = __orbitUse("orbit-core/runtime/capabilities.js");
 const { waitsFor } = __orbitUse("orbit-core/collab/review-state.js");
 const { getT } = __orbitUse("split-explorer/src/strings-core.js");
-const { isNote } = __orbitUse("split-explorer/src/classifier.js");
+const { isNote, treeOrder } = __orbitUse("split-explorer/src/classifier.js");
+const { inside } = __orbitUse("split-explorer/src/disk-move.js");
 const { parentOf } = __orbitUse("split-explorer/src/hidden.js");
+const { wrapMethod } = __orbitUse("split-explorer/src/obsidian-hooks.js");
+const { CORE_VIEW, HUMAN, createDetachedDiv } = __orbitUse("split-explorer/src/constants.js");
 const { REVIEW_ICON, REVIEW_MENU, REVIEW_MS, REVIEW_PAGE, IDENTITY_PLUGIN } = __orbitUse("split-explorer/src/collab/constants.js");
-const { createDetachedDiv } = __orbitUse("split-explorer/src/constants.js");
+
+function basenameFrom(path) {
+  const fileName = String(path ?? '').split('/').pop() ?? '';
+  return fileName.replace(/\.md$/i, '');
+}
+
+function rowDataPath(row) {
+  return row?.dataset?.path ?? row?.getAttribute?.('data-path') ?? '';
+}
+
+function setTimer(fn, delay) {
+  const schedule = typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout;
+  return schedule(fn, delay);
+}
+
+function clearTimerId(timer) {
+  if (timer === null || timer === undefined) return;
+  const cancel = typeof window !== 'undefined' && typeof window.clearTimeout === 'function' ? window.clearTimeout : clearTimeout;
+  cancel(timer);
+}
 
 // Pure review predicate: prefers `row.waiting` when Identity already evaluated it,
 // otherwise falls back to `orbit-core/collab/review-state`'s `waitsFor`.
 function waitingFor(row, login) {
   if (!row || !login) return false;
   if (typeof row.waiting === 'boolean') return row.waiting;
-  if (row.state === 'pending' || row.state === 'revised' || row.state === 'changes-requested') {
-    return waitsFor({
-      state: row.state,
-      reviewers: Array.isArray(row.reviewers) ? row.reviewers : [],
-      authors: Array.isArray(row.authors) ? row.authors : [],
-    }, login);
-  }
-  return false;
+  return waitsFor({
+    state: row.state,
+    reviewers: Array.isArray(row.reviewers) ? row.reviewers : [],
+    authors: Array.isArray(row.authors) ? row.authors : [],
+  }, login);
 }
 
+// What Identity's review row of a path says for `login`: { state, round } while waiting, else null.
 function reviewWait(reviews, path, login) {
   let row;
   try {
@@ -1310,6 +1426,7 @@ function reviewWait(reviews, path, login) {
   return { state: row.state, round: Number.isSafeInteger(row.round) && row.round > 1 ? row.round : 1 };
 }
 
+// Whether a note can be under review: only front matter with `orbit_reviewers`.
 function namesReviewers(frontmatter) {
   return Boolean(frontmatter) && typeof frontmatter === 'object' && Object.hasOwn(frontmatter, 'orbit_reviewers');
 }
@@ -1323,12 +1440,16 @@ class ReviewController {
   constructor(plugin, policy) {
     this.plugin = plugin;
     this.policy = policy;
-    this.waitingReviews = new Map();
-    this.reviewMetaKeys = new WeakMap();
-    this.reviewPane = null;
-    this.reviewTimer = null;
+    this.reviewNotes = new Map();
     this.reviewDirty = new Set();
+    this.reviewTimer = null;
+    this.reviewVersion = 0;
     this.reviewLists = new Map();
+    this.reviewPagesCache = null;
+    this.reviewScopes = new WeakSet();
+    this.reviewsCollected = false;
+    this.reviewLogin = null;
+    this.reviewSource = null;
   }
 
   get app() {
@@ -1341,311 +1462,453 @@ class ReviewController {
       ?? null;
   }
 
+  reviewer() {
+    if (!this.reviewsApi()) return null;
+    const login = this.policy.actorLogin();
+    return login ? login.toLowerCase() : null;
+  }
+
+  reviewable(view) {
+    return Boolean(view)
+      && this.plugin.isPanes()
+      && this.plugin.paneOf(view) !== 'agent'
+      && this.plugin.viewSection(view) === HUMAN
+      && Boolean(this.reviewer());
+  }
+
   clearTimer() {
-    if (this.reviewTimer !== null) {
-      const clearT = typeof window !== 'undefined' && typeof window.clearTimeout === 'function' ? window.clearTimeout : clearTimeout;
-      clearT(this.reviewTimer);
-      this.reviewTimer = null;
-    }
+    clearTimerId(this.reviewTimer);
+    this.reviewTimer = null;
+  }
+
+  dispose() {
+    this.clearTimer();
+    for (const view of [...this.reviewLists.keys()]) this.closeReviewList(view);
   }
 
   isOpen(view) {
-    return this.reviewPane === view && Boolean(view) && !this.plugin.unloading;
+    return Boolean(view) && this.reviewLists.has(view) && !this.plugin.unloading;
   }
 
-  openList(view) {
-    if (!view) return;
-    if (this.reviewPane && this.reviewPane !== view) this.closeList(this.reviewPane);
-    this.reviewPane = view;
-    this.syncList(view);
-  }
-
-  closeList(view = this.reviewPane) {
-    if (!view || this.reviewPane !== view) return;
-    this.reviewPane = null;
-    const container = this.plugin.containerOf(view);
-    container?.removeClass?.('split-explorer-reviewing');
-    const state = this.reviewLists.get(view);
-    if (state) {
-      state.observer?.disconnect?.();
-      state.el?.remove?.();
-      this.reviewLists.delete(view);
+  loadReviews({ all = false } = {}) {
+    const login = this.reviewer();
+    const reviews = this.reviewsApi();
+    if (login && !this.reviewsCollected) {
+      this.reviewsCollected = true;
+      for (const file of this.app.vault.getMarkdownFiles()) {
+        const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+        if (namesReviewers(frontmatter)) {
+          this.reviewNotes.set(file, { key: reviewKey(frontmatter), path: file.path, wait: null });
+        }
+      }
     }
-    this.plugin.paintRow?.(view);
+    if (!all && login === this.reviewLogin && reviews === this.reviewSource) return;
+    this.reviewLogin = login;
+    this.reviewSource = reviews;
+    for (const file of this.reviewNotes.keys()) this.reviewDirty.add(file);
+    // Show or hide the switch with Identity even when no individual page changed.
+    this.flushReviews({ always: true });
+  }
+
+  noteReview(file) {
+    if (!this.reviewsCollected || !isNote(file)) return;
+    const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    const entry = this.reviewNotes.get(file);
+    if (!namesReviewers(frontmatter)) {
+      if (entry) this.forgetReview(file);
+      return;
+    }
+    const key = reviewKey(frontmatter);
+    if (entry?.key === key) return;
+    this.reviewNotes.set(file, { key, path: entry?.path ?? file.path, wait: entry?.wait ?? null });
+    this.scheduleReviewMark([file]);
+  }
+
+  scheduleReviewMark(files) {
+    if (typeof this.plugin.markReview === 'function') this.plugin.markReview(files);
+    else this.markReview(files);
+  }
+
+  emitReviewsChanged() {
+    if (typeof this.plugin.reviewsChanged === 'function') this.plugin.reviewsChanged();
+    else this.reviewsChanged();
+  }
+
+  moveReview(item) {
+    if (!this.reviewNotes.size) return;
+    if (item instanceof TFolder) {
+      const files = [...this.reviewNotes.keys()].filter((file) => inside(file.path, item.path));
+      if (files.length) this.scheduleReviewMark(files);
+    } else if (this.reviewNotes.has(item)) {
+      this.scheduleReviewMark([item]);
+    }
+  }
+
+  forgetReview(item) {
+    if (!this.reviewNotes.size) return;
+    const files = item instanceof TFolder
+      ? [...this.reviewNotes.keys()].filter((file) => inside(file.path, item.path))
+      : [item];
+    let changed = false;
+    for (const file of files) {
+      const entry = this.reviewNotes.get(file);
+      if (!entry) continue;
+      this.reviewNotes.delete(file);
+      this.reviewDirty.delete(file);
+      changed = changed || Boolean(entry.wait);
+    }
+    if (changed) this.emitReviewsChanged();
+  }
+
+  markReview(files) {
+    for (const file of files) this.reviewDirty.add(file);
+    if (this.reviewTimer !== null || this.plugin.unloading) return;
+    this.reviewTimer = setTimer(() => this.flushReviews(), REVIEW_MS);
+  }
+
+  flushReviews({ always = false } = {}) {
+    this.clearTimer();
+    const files = [...this.reviewDirty];
+    this.reviewDirty.clear();
+    const reviews = this.reviewsApi();
+    const login = this.reviewLogin;
+    let changed = false;
+    if (files.length) {
+      this.plugin.timed('review.check', () => {
+        for (const file of files) {
+          const entry = this.reviewNotes.get(file);
+          if (!entry) continue;
+          const wait = login && reviews ? reviewWait(reviews, file.path, login) : null;
+          if (entry.path === file.path && entry.wait?.state === wait?.state && entry.wait?.round === wait?.round) continue;
+          entry.path = file.path;
+          entry.wait = wait;
+          changed = true;
+        }
+      }, () => ({ notes: files.length }));
+    }
+    if (changed || always) this.emitReviewsChanged();
+  }
+
+  reviewsChanged() {
+    this.reviewVersion += 1;
+    for (const view of this.plugin.explorerViews()) {
+      if (this.reviewLists.has(view)) this.syncReviewList(view);
+      if (this.plugin.rows.has(view)) this.plugin.paintRow(view);
+    }
+  }
+
+  reviewPages(pane) {
+    const { newestFirst, switcher } = this.plugin.settings;
+    const key = `${this.reviewVersion}:${this.plugin.classifier?.generation ?? 0}:${switcher}:${newestFirst}`;
+    if (this.reviewPagesCache?.key !== key) this.reviewPagesCache = { key };
+    if (!this.reviewPagesCache[pane]) {
+      const tops = this.plugin.paneTops(pane);
+      const pages = [];
+      for (const [file, { wait }] of this.reviewNotes) {
+        if (!wait) continue;
+        const slash = file.path.indexOf('/');
+        if (slash < 0 ? pane === 'upper' : tops.has(file.path.slice(0, slash))) pages.push({ file, ...wait });
+      }
+      this.reviewPagesCache[pane] = pages.sort((a, b) => treeOrder(a.file.path, b.file.path, newestFirst));
+    }
+    return this.reviewPagesCache[pane];
+  }
+
+  reviewCount(view) {
+    return this.reviewable(view) ? this.reviewPages(this.plugin.paneOf(view)).length : 0;
+  }
+
+  setReview(view, on) {
+    if (!view) return;
+    const pane = this.plugin.modePane(view);
+    this.plugin.modes[pane] = { ...this.plugin.modes[pane], review: Boolean(on) && this.reviewable(view) };
+    this.syncReviewList(view);
+    if (this.plugin.rows.has(view)) this.plugin.paintRow(view);
   }
 
   toggleReviews(view) {
-    if (!view || !this.reviewsApi()) return;
-    if (this.isOpen(view)) {
-      this.closeList(view);
-      return;
+    if (!view) return;
+    this.setReview(view, !this.plugin.modeOf(view).review);
+  }
+
+  syncReviewList(view) {
+    if (!view) return;
+    const pane = this.plugin.modePane(view);
+    if (this.plugin.modes[pane]?.review && !this.reviewable(view)) {
+      this.plugin.modes[pane] = { ...this.plugin.modes[pane], review: false };
     }
-    if (this.plugin.filterBars?.get(view)?.open) this.plugin.toggleFilter(view);
-    this.openList(view);
+    if (this.plugin.modes[pane]?.review) this.openReviewList(view);
+    else this.closeReviewList(view);
   }
 
-  loadReviews() {
-    const reviews = this.reviewsApi();
-    const login = this.policy.actorLogin();
-    const next = new Map();
-    if (reviews && login) {
-      let rows = [];
-      try {
-        rows = typeof reviews.list === 'function' ? reviews.list() : [];
-      } catch {
-        rows = [];
-      }
-      for (const row of rows ?? []) {
-        if (!row?.path || !waitingFor(row, login)) continue;
-        next.set(row.path, {
-          state: row.state,
-          round: Number.isSafeInteger(row.round) && row.round > 1 ? row.round : 1,
-        });
-      }
-    }
-    this.waitingReviews = next;
-    for (const view of this.plugin.explorerViews()) {
-      this.plugin.paintRow?.(view);
-      if (this.isOpen(view)) this.drawReviews(view);
-    }
-  }
-
-  onNoteMetadata(file) {
-    if (!isNote(file)) return;
-    const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
-    if (!namesReviewers(fm) && !this.waitingReviews.has(file.path)) return;
-    const key = reviewKey(fm);
-    if (this.reviewMetaKeys.get(file) === key) return;
-    this.reviewMetaKeys.set(file, key);
-    this.queueReviewCheck(file.path);
-  }
-
-  queueReviewCheck(path) {
-    if (!this.reviewsApi()) return;
-    this.reviewDirty.add(path);
-    if (this.reviewTimer !== null) return;
-    const schedule = typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout;
-    this.reviewTimer = schedule(() => {
-      this.reviewTimer = null;
-      this.flushReviewChecks();
-    }, REVIEW_MS);
-  }
-
-  flushReviewChecks() {
-    const paths = [...this.reviewDirty];
-    this.reviewDirty.clear();
-    const reviews = this.reviewsApi();
-    const login = this.policy.actorLogin();
-    if (!reviews || !login) {
-      if (this.waitingReviews.size) {
-        this.waitingReviews.clear();
-        this.redrawReviewUI();
-      }
-      return;
-    }
-    let changed = false;
-    for (const path of paths) {
-      const prev = this.waitingReviews.get(path) ?? null;
-      const next = reviewWait(reviews, path, login);
-      if (Boolean(prev) === Boolean(next) && prev?.state === next?.state && prev?.round === next?.round) continue;
-      changed = true;
-      if (next) this.waitingReviews.set(path, next);
-      else this.waitingReviews.delete(path);
-    }
-    if (changed) this.redrawReviewUI();
-  }
-
-  onFileRenamed(file) {
-    if (isNote(file)) this.queueReviewCheck(file.path);
-  }
-
-  onFileDeleted(file) {
-    if (this.waitingReviews.delete(file.path)) this.redrawReviewUI();
-  }
-
-  redrawReviewUI() {
-    for (const view of this.plugin.explorerViews()) {
-      this.plugin.paintRow?.(view);
-      if (this.isOpen(view)) this.drawReviews(view);
-    }
-  }
-
-  syncList(view) {
+  openReviewList(view) {
     const container = this.plugin.containerOf(view);
-    if (!container) return;
-    const open = this.isOpen(view);
-    container.toggleClass?.('split-explorer-reviewing', open);
-    if (open) this.drawReviews(view);
-  }
-
-  paintRowActions(view, right, action) {
-    if (!this.reviewsApi()) return;
-    const t = getT();
-    const btn = action(REVIEW_ICON, t.reviewButton(this.waitingReviews.size), () => this.toggleReviews(view), 'split-explorer-review-button');
-    btn.dataset.action = 'review';
-  }
-
-  updateRowActions(view, row) {
-    const btn = row?.querySelector?.('.split-explorer-review-button');
-    if (!btn) return;
-    const t = getT();
-    const count = this.waitingReviews.size;
-    const active = this.isOpen(view);
-    const tip = t.reviewButton(count);
-    btn.toggleClass?.('is-active', active);
-    btn.toggleClass?.('is-empty', count === 0);
-    btn.setAttribute?.('aria-pressed', String(active));
-    btn.dataset.count = count > 0 ? String(count) : '';
-    if (btn.dataset.tip !== tip) {
-      btn.dataset.tip = tip;
-      btn.setAttribute?.('aria-label', tip);
-      setTooltip?.(btn, tip, { placement: 'bottom' });
-    }
-  }
-
-  pages() {
-    const entries = [...this.waitingReviews.entries()]
-      .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-    return entries.map(([path, info]) => ({ path, ...info }));
-  }
-
-  drawReviews(view) {
-    const container = this.plugin.containerOf(view);
-    if (!container) return;
+    const tree = view?.navFileContainerEl;
+    if (!container || !tree) return;
     let state = this.reviewLists.get(view);
-    if (!state) {
-      const el = createDetachedDiv({ cls: 'split-explorer-review-list', attr: { tabindex: '0' } }, container);
+    if (state?.el.parentElement !== container) {
+      state?.observer?.disconnect?.();
+      state?.el.remove?.();
+      const el = createDetachedDiv({
+        cls: 'split-explorer-review-list',
+        attr: { role: 'list', 'aria-label': getT().reviewList },
+      }, container);
       if (!el) return;
-      state = { el, pages: [], shown: 0, observer: null, rows: [] };
-      el.addEventListener('keydown', (event) => this.reviewListKey(view, event, state));
+      container.insertBefore(el, tree.nextSibling);
+      state = {
+        el,
+        scroll: state?.scroll ?? tree.scrollTop ?? 0,
+        signature: null,
+        pages: [],
+        shown: 0,
+        observer: null,
+        rows: [],
+      };
       this.reviewLists.set(view, state);
-      const anchor = this.plugin.rows.get(view)?.nextSibling ?? null;
-      container.insertBefore(el, anchor);
+      this.watchReviewList(view, el);
+      this.watchReviewKeys(view);
+      container.addClass?.('split-explorer-reviewing');
     }
-    state.pages = this.pages();
+    this.renderReviewList(view);
+  }
+
+  closeReviewList(view) {
+    const state = view ? this.reviewLists.get(view) : null;
+    if (!state) return;
+    this.reviewLists.delete(view);
+    state.observer?.disconnect?.();
+    state.el.remove?.();
+    this.plugin.containerOf(view)?.removeClass?.('split-explorer-reviewing');
+    const tree = view.navFileContainerEl;
+    if (!tree) return;
+    tree.scrollTop = state.scroll;
+    view.tree?.infinityScroll?.compute?.();
+  }
+
+  renderReviewList(view) {
+    const state = this.reviewLists.get(view);
+    if (!state) return;
+    const t = getT();
+    const pages = this.reviewPages(this.plugin.paneOf(view));
+    const signature = JSON.stringify([t.reviewEmpty, pages.map(({ file, state: step, round }) => [file.path, step, round])]);
+    if (signature === state.signature) return;
+    state.signature = signature;
+    const { el } = state;
+    const top = el.scrollTop ?? 0;
+    const drawn = state.shown;
+    el.setAttribute?.('aria-label', t.reviewList);
+    const focusEl = el.querySelector?.('.split-explorer-review-row.has-focus');
+    const focus = focusEl ? rowDataPath(focusEl) : '';
+    state.observer?.disconnect?.();
+    el.empty?.();
+    state.pages = pages;
     state.shown = 0;
     state.rows = [];
-    state.el.empty();
-    if (!state.pages.length) {
-      state.el.createDiv({ cls: 'split-explorer-empty', text: getT().reviewEmpty });
+    if (pages.length === 0) {
+      const empty = el.createDiv({ cls: 'orbit-ui-empty split-explorer-review-empty' });
+      setIcon?.(empty.createDiv(), REVIEW_ICON);
+      empty.createDiv({ text: t.reviewEmpty });
+      const back = empty.createEl('button', { cls: 'orbit-ui-btn mod-quiet mod-small', text: t.reviewBack });
+      back.addEventListener('click', () => this.setReview(view, false));
       return;
     }
-    this.moreReviewRows(view, state);
+    do {
+      this.moreReviewRows(view, state);
+    } while (state.shown < Math.min(drawn, pages.length));
+    el.scrollTop = top;
+    if (focus) {
+      const targetRow = [...(el.querySelectorAll?.('.split-explorer-review-row') ?? [])]
+        .find((row) => rowDataPath(row) === focus);
+      targetRow?.addClass?.('has-focus');
+    }
   }
 
   moreReviewRows(view, state, count = REVIEW_PAGE) {
-    const t = getT();
-    const activePath = this.app.workspace.getActiveFile()?.path ?? '';
-    const end = Math.min(state.pages.length, state.shown + count);
-    for (let idx = state.shown; idx < end; idx++) {
-      const page = state.pages[idx];
-      const file = this.plugin.vaultItem(page.path);
-      const name = file instanceof TFile ? file.basename : page.path.split('/').pop().replace(/\.md$/i, '');
-      const folder = parentOf(page.path);
-      const row = state.el.createDiv({
-        cls: `tree-item-self is-clickable split-explorer-review-row${activePath === page.path ? ' is-active' : ''}`,
-        attr: { 'data-path': page.path, tabindex: '-1' },
-      });
-      const text = row.createDiv({ cls: 'split-explorer-review-text' });
-      text.createDiv({ text: name });
-      if (folder) text.createDiv({ cls: 'split-explorer-review-folder', text: folder });
-      if (page.state === 'changes-requested' || page.round > 1) {
-        row.createSpan({
-          cls: 'split-explorer-review-chip',
-          text: page.state === 'changes-requested' ? t.reviewChanges : t.reviewRound(page.round),
-        });
-      }
-      row.addEventListener('click', () => {
-        const target = this.plugin.vaultItem(page.path);
-        if (target instanceof TFile) this.app.workspace.getLeaf?.(false)?.openFile?.(target);
-      });
-      row.addEventListener('contextmenu', (event) => this.openReviewMenu(view, page.path, event));
-      state.rows.push(row);
+    state.el.querySelector?.(':scope > .split-explorer-review-more')?.remove?.();
+    const step = Number.isSafeInteger(count) && count > 0 ? count : REVIEW_PAGE;
+    const end = Math.min(state.pages.length, state.shown + step);
+    const active = this.app.workspace.getActiveFile();
+    if (!Array.isArray(state.rows)) state.rows = [];
+    for (let at = state.shown; at < end; at++) {
+      const page = state.pages[at];
+      const row = this.reviewRow(state.el, page, active);
+      state.rows.push({ el: row, path: page.file?.path ?? page.path, focused: false });
     }
     state.shown = end;
-    state.more?.remove?.();
-    state.more = null;
-    if (state.shown < state.pages.length) {
-      const more = state.el.createDiv({ cls: 'split-explorer-review-more' });
-      state.more = more;
-      if (typeof IntersectionObserver !== 'undefined') {
-        state.observer?.disconnect?.();
-        state.observer = new IntersectionObserver((entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) {
-            this.moreReviewRows(view, state);
-          }
-        }, { root: state.el });
-        state.observer.observe(more);
+    state.observer?.disconnect?.();
+    if (end >= state.pages.length) return;
+    if (typeof IntersectionObserver !== 'function') return;
+    const marker = state.el.createDiv({ cls: 'split-explorer-review-more' });
+    state.observer = state.observer ?? new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting) && this.reviewLists.get(view) === state) {
+        this.moreReviewRows(view, state);
       }
-    }
+    }, { root: state.el });
+    state.observer.observe(marker);
   }
 
-  openReviewMenu(view, path, event) {
-    const file = this.plugin.vaultItem(path);
-    if (!(file instanceof TFile)) return;
-    event.preventDefault();
-    const menu = new Menu();
-    this.app.workspace.trigger('file-menu', menu, file, REVIEW_MENU, view);
-    menu.showAtMouseEvent(event);
+  reviewRow(list, item, active) {
+    const t = getT();
+    const file = item.file ?? null;
+    const pagePath = file?.path ?? item.path ?? '';
+    const pageName = file?.basename ?? basenameFrom(pagePath);
+    const row = list.createDiv({
+      cls: 'tree-item-self is-clickable split-explorer-review-row',
+      attr: { role: 'listitem', 'data-path': pagePath },
+    });
+    if (row.dataset) row.dataset.path = pagePath;
+    row.toggleClass('is-active', Boolean(active && (file ? file === active : pagePath === active.path)));
+    const text = row.createDiv({ cls: 'split-explorer-review-text' });
+    text.createDiv({ cls: 'tree-item-inner split-explorer-review-name', text: pageName });
+    const folder = parentOf(pagePath);
+    const parts = folder ? folder.split('/') : [];
+    const where = text.createDiv({ cls: 'split-explorer-review-folder', text: parts.length ? parts.slice(-2).join(' › ') : t.moveRootName });
+    if (parts.length > 2) setTooltip?.(where, folder, { placement: 'bottom' });
+    const chip = item.state === 'changes-requested'
+      ? [t.reviewChanges, 'orange']
+      : item.round > 1
+        ? [t.reviewRound(item.round), 'gray']
+        : null;
+    if (chip) {
+      const badge = row.createSpan({ cls: 'orbit-ui-chip split-explorer-review-chip', text: chip[0], attr: { 'data-tone': chip[1] } });
+      badge.setAttribute?.('data-tone', chip[1]);
+      if (badge.dataset) badge.dataset.tone = chip[1];
+    }
+    if (file) this.app.dragManager?.handleDrag?.(row, (event) => this.app.dragManager.dragFile(event, file));
+    return row;
+  }
+
+  watchReviewList(view, el) {
+    const hit = (event) => {
+      const row = event.target instanceof Element ? event.target.closest('.split-explorer-review-row') : null;
+      const file = row ? this.app.vault.getAbstractFileByPath(rowDataPath(row)) : null;
+      return file instanceof TFile ? { row, file } : null;
+    };
+    el.addEventListener('click', (event) => {
+      const target = hit(event);
+      if (!target) return;
+      el.querySelector('.split-explorer-review-row.has-focus')?.removeClass('has-focus');
+      void this.app.workspace.openLinkText(target.file.path, '', Boolean(Keymap?.isModEvent?.(event)));
+    });
+    el.addEventListener('mousedown', (event) => {
+      if (event.button === 1 && hit(event)) event.preventDefault();
+    });
+    el.addEventListener('auxclick', (event) => {
+      const target = event.button === 1 ? hit(event) : null;
+      if (target) void this.app.workspace.openLinkText(target.file.path, '', 'tab');
+    });
+    el.addEventListener('contextmenu', (event) => {
+      const target = hit(event);
+      if (!target) return;
+      event.preventDefault();
+      const menu = new Menu();
+      this.app.workspace.trigger('file-menu', menu, target.file, REVIEW_MENU, null);
+      menu.showAtMouseEvent(event);
+    });
+    el.addEventListener('mouseover', (event) => {
+      const target = hit(event);
+      if (target) this.app.workspace.trigger('hover-link', { event, source: CORE_VIEW, hoverParent: view, targetEl: target.row, linktext: target.file.path });
+    });
+  }
+
+  watchReviewKeys(view) {
+    const scope = view?.scope;
+    if (typeof scope?.handleKey !== 'function' || this.reviewScopes.has(scope)) return;
+    this.reviewScopes.add(scope);
+    const controller = this;
+    this.plugin.register(wrapMethod(scope, 'handleKey', (original) => function (event, info) {
+      if (!controller.reviewLists.has(view)) return original.call(this, event, info);
+      return controller.reviewListKey(view, event) ? false : this.parent?.handleKey(event, info);
+    }));
+  }
+
+  reviewListKey(view, event, explicitState = null) {
+    const state = explicitState ?? this.reviewLists.get(view);
+    const el = state?.el;
+    if (!state || !el) return false;
+    if (event.key === 'End') {
+      while (state.shown < state.pages.length) this.moreReviewRows(view, state);
+    }
+    const rows = [...(el.querySelectorAll?.('.split-explorer-review-row') ?? [])];
+    const at = rows.findIndex((row) => row.hasClass?.('has-focus'));
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+    if (to !== undefined) {
+      event.preventDefault?.();
+      const targetIndex = at < 0
+        ? (event.key === 'End' ? rows.length - 1 : 0)
+        : Math.max(0, Math.min(rows.length - 1, to));
+      const row = rows[targetIndex];
+      if (row) {
+        if (at >= 0) {
+          rows[at]?.removeClass?.('has-focus');
+          if (state.rows?.[at]) state.rows[at].focused = false;
+        }
+        row.addClass?.('has-focus');
+        if (state.rows?.[targetIndex]) state.rows[targetIndex].focused = true;
+        row.scrollIntoView?.({ block: 'nearest' });
+      }
+      return true;
+    }
+    if ((event.key === 'Enter' || event.key === ' ') && rows[at]) {
+      event.preventDefault?.();
+      const targetPath = rowDataPath(rows[at]);
+      if (targetPath) void this.app.workspace.openLinkText(targetPath, '', Boolean(Keymap?.isModEvent?.(event)));
+      return true;
+    }
+    return false;
+  }
+
+  markReviewActive(file) {
+    for (const { el } of this.reviewLists.values()) {
+      for (const row of el.querySelectorAll?.('.split-explorer-review-row') ?? []) {
+        row.toggleClass('is-active', rowDataPath(row) === file?.path);
+      }
+    }
   }
 
   onFileOpen(file) {
-    const active = file?.path ?? '';
-    for (const state of this.reviewLists.values()) {
-      for (const row of state.rows) {
-        row.toggleClass?.('is-active', row.dataset?.path === active);
-      }
+    this.markReviewActive(file);
+  }
+
+  onNoteMetadata(file) {
+    this.noteReview(file);
+  }
+
+  onFileRenamed(file) {
+    this.moveReview(file);
+  }
+
+  onFileDeleted(file) {
+    this.forgetReview(file);
+  }
+
+  paintRowActions(view, _right, action) {
+    if (this.plugin.paneOf(view) === 'agent') return;
+    const review = action(
+      REVIEW_ICON,
+      getT().reviewButton(0),
+      () => this.setReview(view, !this.plugin.modeOf(view).review),
+      'split-explorer-mode-button split-explorer-review-button',
+    );
+    if (review) {
+      review.dataset.kind = 'review';
+      if (!review.querySelector?.('svg')) setIcon?.(review, 'mail');
     }
   }
 
-  // Ensures End and boundary ArrowDown paginate remaining `state.pages` (`SLICE7-05`).
-  reviewListKey(view, event, state) {
-    if (!state?.pages?.length) return;
-    const rows = () => state.rows;
-    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-    const activeIndex = activeEl ? rows().indexOf(activeEl) : -1;
-    const focusAt = (index) => {
-      const target = rows()[index];
-      target?.focus?.();
-    };
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      this.closeList(view);
-      return;
-    }
-    if (event.key === 'Home') {
-      event.preventDefault();
-      focusAt(0);
-      return;
-    }
-    if (event.key === 'End') {
-      event.preventDefault();
-      if (state.shown < state.pages.length) {
-        this.moreReviewRows(view, state, state.pages.length - state.shown);
-      }
-      focusAt(rows().length - 1);
-      return;
-    }
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      const next = activeIndex < 0 ? 0 : activeIndex + 1;
-      if (next >= state.shown && state.shown < state.pages.length) {
-        this.moreReviewRows(view, state, REVIEW_PAGE);
-      }
-      if (next < rows().length) focusAt(next);
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (activeIndex > 0) focusAt(activeIndex - 1);
-      return;
-    }
-    if (event.key === 'Enter' || event.key === ' ') {
-      if (activeIndex >= 0 && rows()[activeIndex]?.dataset?.path) {
-        event.preventDefault();
-        const file = this.plugin.vaultItem(rows()[activeIndex].dataset.path);
-        if (file instanceof TFile) this.app.workspace.getLeaf?.(false)?.openFile?.(file);
-      }
+  updateRowActions(view, row) {
+    const review = row?.querySelector?.('.split-explorer-review-button');
+    if (!review) return;
+    review.toggleClass?.('split-explorer-hidden', !this.reviewable(view));
+    const count = this.reviewCount(view);
+    const text = count ? String(count > 99 ? '99+' : count) : '';
+    if (review.dataset.count !== text) review.dataset.count = text;
+    review.toggleClass?.('is-empty', !count);
+    const tip = getT().reviewButton(count);
+    if (review.dataset.tip !== tip) {
+      review.dataset.tip = tip;
+      review.setAttribute?.('aria-label', tip);
+      setTooltip?.(review, tip, { placement: 'bottom' });
     }
   }
 }
@@ -1715,94 +1978,916 @@ module.exports = {
 };
 
 },
-"split-explorer/src/hidden.js": (module, exports) => {
+"split-explorer/src/obsidian-hooks.js": (module, exports) => {
 'use strict';
 
-const { AGENT, HUMAN, HISTORY_DIR, NEVER_SHOWN, TRASH_DIR } = __orbitUse("split-explorer/src/constants.js");
-const { safeVaultPath, isHiddenPath } = __orbitUse("split-explorer/src/settings-core.js");
-const { parseRules, ruleMatch, ruleSection, isLiteralLineFor } = __orbitUse("split-explorer/src/rules.js");
+const {
+  FileSystemAdapter,
+  FuzzySuggestModal,
+  TFile,
+  TFolder,
+  debounce,
+  normalizePath,
+  setIcon,
+} = require('obsidian');
+const {
+  ADAPTER_METHODS,
+  AGENT,
+  CORE_VIEW,
+  EXPLORER_METHODS,
+  GIT_PLUGIN,
+  YIELD_MS,
+  createDetachedDiv,
+  yieldToFrame,
+} = __orbitUse("split-explorer/src/constants.js");
+const { parentOf, revealHidden } = __orbitUse("split-explorer/src/hidden.js");
+const { isHiddenPath } = __orbitUse("split-explorer/src/settings-core.js");
+const { isRoot } = __orbitUse("split-explorer/src/classifier.js");
+const { getT } = __orbitUse("split-explorer/src/strings-core.js");
 
-// The folder a path is in, or '' at the vault root.
-function parentOf(path) {
-  const slash = String(path).lastIndexOf('/');
-  return slash < 0 ? '' : path.slice(0, slash);
-}
-
-// The show list's patterns: a match shows a hidden item and a `!` line hides it again. A
-// trailing slash makes no difference, since a path's last name may be a file or a folder.
-function parseShowList(lines) {
-  return parseRules(lines.map((line) => String(line).trim().replace(/\/+$/, '')));
-}
-
-// Whether a path is one Orbit Split View never shows, whatever the settings say: .git,
-// .DS_Store and Thumbs.db at any depth, the configuration folder, and the history and
-// Obsidian's trash at the vault root. Case does not matter, so .GIT cannot get past it.
-function protectedPath(path, configDir) {
-  const names = String(path).split('/');
-  if (names.some((name) => NEVER_SHOWN.has(name.toLowerCase()))) return true;
-  const lower = String(path).toLowerCase();
-  const config = configDir?.toLowerCase().replace(/\/+$/, '');
-  if (config && (lower === config || lower.startsWith(`${config}/`))) return true;
-  const root = names[0].toLowerCase();
-  return root === HISTORY_DIR || root === TRASH_DIR;
-}
-
-// Whether a hidden path may enter the vault, and why. Protected and unsafe paths never do.
-function hiddenVisibility(path, rules, configDir, all = false) {
-  if (!safeVaultPath(path)) return { shown: false, by: 'unsafe' };
-  if (protectedPath(path, configDir)) return { shown: false, by: 'protected' };
-  const names = path.split('/');
-  const first = names.findIndex((name) => name.startsWith('.'));
-  if (first < 0) return { shown: true, by: 'shown' };
-  for (let index = first; index < names.length; index++) {
-    const item = { path: names.slice(0, index + 1).join('/'), name: names[index], folder: true };
-    const rule = ruleMatch(rules, item);
-    if (rule?.section === HUMAN) return { shown: false, by: 'line', rule };
-    if (!rule && !all && names[index].startsWith('.')) return { shown: false, by: 'off' };
-  }
-  return { shown: true, by: 'shown' };
-}
-
-function hiddenShown(path, rules, configDir, all = false) {
-  return hiddenVisibility(path, rules, configDir, all).shown;
-}
-
-// The show list after a choice for the item at `path`.
-function linesForShow(lines, path, show) {
-  const kept = lines.filter((line) => !isLiteralLineFor(line, path));
-  if (show === null) return kept;
-  const item = { path, name: path.split('/').pop(), folder: true };
-  const want = show ? AGENT : HUMAN;
-  return ruleSection(parseShowList(kept), item) === want ? kept : [...kept, `${show ? '' : '!'}/${path}`];
-}
-
-// Obsidian's adapter treats a hidden path as deleted, so it never enters the vault. For the
-// paths `shows` accepts, this reconciles them like any other file or folder instead; a
-// path that is gone from disk still goes through the original deletion.
-function revealHidden(original, shows) {
-  return async function (realPath, path, ...rest) {
-    if (typeof path === 'string' && isHiddenPath(path) && shows(path)) {
-      try {
-        const result = await this.reconcileFileInternal(realPath, path);
-        // A hide/unload may happen while indexing is waiting on disk. Remove its result
-        // as well, rather than leaving a newly indexed hidden folder behind.
-        if (shows(path)) return result;
-      } catch (error) {
-        if (error?.code !== 'ENOENT') console.error('Orbit Split View: could not read', path, error);
-      }
-    }
-    return original.call(this, realPath, path, ...rest);
+// Replaces object[name] with factory(original) and returns an uninstaller. If something
+// else wraps the method after us, uninstalling keeps its wrapper and turns ours into a
+// pass-through, so neither change is lost.
+function wrapMethod(object, name, factory) {
+  if (!object || typeof object[name] !== 'function') return () => {};
+  const original = object[name];
+  const hadOwn = Object.prototype.hasOwnProperty.call(object, name);
+  const replacement = factory(original);
+  let active = true;
+  const wrapper = function (...args) {
+    return (active ? replacement : original).apply(this, args);
+  };
+  object[name] = wrapper;
+  return () => {
+    active = false;
+    if (object[name] !== wrapper) return;
+    if (hadOwn) object[name] = original;
+    else delete object[name];
   };
 }
 
+let FolderPicker = null;
+
+// Lazily builds Obsidian's fuzzy folder picker class once needed.
+function folderPicker() {
+  if (FolderPicker || typeof FuzzySuggestModal !== 'function') return FolderPicker;
+  FolderPicker = class extends FuzzySuggestModal {
+    constructor(app, options) {
+      super(app);
+      this.options = options;
+      this.limit = 400;
+      this.setPlaceholder?.(options.placeholder);
+    }
+
+    getItems() { return this.options.folders; }
+
+    getItemText(folder) { return this.options.text(folder); }
+
+    onChooseItem(folder) { this.options.choose(folder); }
+  };
+  return FolderPicker;
+}
+
+function adapterSupported(adapter) {
+  return typeof FileSystemAdapter === 'function'
+    && adapter instanceof FileSystemAdapter
+    && ADAPTER_METHODS.every((name) => typeof adapter[name] === 'function')
+    && typeof adapter.fsPromises?.readdir === 'function';
+}
+
+// Wraps adapter.reconcileDeletion so allowed hidden entries enter Obsidian's vault index.
+function installHiddenAdapter(adapter, showsHidden, onOriginal) {
+  if (!adapterSupported(adapter)) return () => {};
+  return wrapMethod(adapter, 'reconcileDeletion', (original) => {
+    onOriginal?.(original);
+    return revealHidden(original, showsHidden);
+  });
+}
+
+// Syncs hidden items on disk into or out of Obsidian's in-memory vault index.
+async function reconcileHiddenOnAdapter(plugin, originalReconcileDeletion) {
+  if (plugin.hiddenActive === false) return;
+  const { vault } = plugin.app;
+  const adapter = vault?.adapter;
+  if (!adapter || !adapterSupported(adapter) || !originalReconcileDeletion) return;
+
+  const stale = vault.getAllLoadedFiles()
+    .filter((item) => isHiddenPath(item.path) && !plugin.showsHidden(item.path))
+    .sort((a, b) => a.path.length - b.path.length);
+  for (const item of stale) {
+    if (vault.getAbstractFileByPath(item.path) !== item) continue;
+    await adapter.queue(() => originalReconcileDeletion.call(adapter, adapter.getRealPath(item.path), item.path, true));
+  }
+  if (!plugin.settings.showHidden && (plugin.showRules ?? []).length === 0) return;
+
+  const deep = plugin.settings.showHidden
+    || (plugin.showRules ?? []).some((rule) => !rule.anchored || rule.text.replace(/^!?\s*\/*/, '').includes('/'));
+  const folders = vault.getAllLoadedFiles()
+    .filter((item) => item instanceof TFolder && (deep || isRoot(item) || isHiddenPath(item.path)));
+  let slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  for (const folder of folders) {
+    if (plugin.hiddenActive === false) return;
+    const insideHidden = !isRoot(folder) && isHiddenPath(folder.path);
+    let names;
+    try {
+      names = await adapter.fsPromises.readdir(adapter.getFullPath(folder.path));
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!insideHidden && !name.startsWith('.')) continue;
+      const itemPath = normalizePath(isRoot(folder) ? name : `${folder.path}/${name}`);
+      if (!plugin.showsHidden(itemPath) || plugin.vaultItem(itemPath)) continue;
+      await adapter.queue(() => adapter.reconcileInternalFile(itemPath));
+    }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - slice > YIELD_MS) {
+      await yieldToFrame();
+      slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+  }
+}
+
+// Removes injected hidden items from Obsidian's vault index on unload without touching disk.
+function restoreHiddenOnUnload(app, originalReconcileDeletion) {
+  const adapter = app?.vault?.adapter;
+  if (!adapterSupported(adapter) || !originalReconcileDeletion) return;
+  const hidden = app.vault.getAllLoadedFiles()
+    .filter((item) => isHiddenPath(item.path) && !isHiddenPath(parentOf(item.path)));
+  for (const item of hidden) {
+    adapter.queue(() => originalReconcileDeletion.call(adapter, adapter.getRealPath(item.path), item.path, true))
+      .catch((error) => console.error('Orbit Split View: could not hide', item.path, error));
+  }
+}
+
+function hasExplorerHooks(proto) {
+  return Boolean(proto) && EXPLORER_METHODS.every((name) => typeof proto[name] === 'function');
+}
+
+// Feature-guards and patches File Explorer prototype methods.
+function patchExplorerPrototype(plugin, proto) {
+  if (!hasExplorerHooks(proto)) return false;
+
+  const outside = (view, item) => Boolean(plugin.viewSection(view) && item && !plugin.listed(view, item));
+
+  plugin.register(wrapMethod(proto, 'getSortedFolderItems', (original) => function (folder) {
+    const section = plugin.viewSection(this);
+    if (!section) {
+      const items = original.call(this, folder).filter((item) => !plugin.hidesExtension(item.file));
+      return plugin.settings.newestFirst ? plugin.newestFirst(items) : items;
+    }
+    const scope = plugin.scopeFolder(this);
+    if (scope && folder === scope) return [];
+    const root = isRoot(folder);
+    if (!root && !plugin.mayList(this, folder, section, scope)) return [];
+    const items = original.call(this, scope && root ? scope : folder);
+    const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(this, item.file, section, scope));
+    for (const item of shown) plugin.markKind(item, section);
+    if (section === AGENT && root) {
+      plugin.containerOf(this)?.toggleClass?.('split-explorer-is-empty', shown.length === 0 && !this.tree?.filter);
+    }
+    if (root && plugin.rows.has(this)) plugin.paintRow(this);
+    return plugin.settings.newestFirst ? plugin.newestFirst(shown) : shown;
+  }));
+
+  plugin.register(wrapMethod(proto, 'onFileOpen', (original) => function (file) {
+    return original.call(this, outside(this, file) ? null : file);
+  }));
+
+  const revealing = (original) => function (...args) {
+    const before = plugin.revealing;
+    plugin.revealing = true;
+    try {
+      return original.apply(this, args);
+    } finally {
+      plugin.revealing = before;
+    }
+  };
+
+  plugin.register(wrapMethod(proto, 'revealActiveFile', (original) => function () {
+    if (outside(this, this.activeDom?.file) || plugin.isSpecialListOpen?.(this)) return undefined;
+    return revealing(original).call(this);
+  }));
+
+  plugin.register(wrapMethod(proto, 'revealInFolder', (original) => function (file) {
+    if (outside(this, file)) return undefined;
+    if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
+    return revealing(original).call(this, file);
+  }));
+
+  plugin.register(wrapMethod(proto, 'afterCreate', (original) => function (file, newLeaf) {
+    const ownerNode = file ? plugin.created.get(file) : null;
+    if (ownerNode && ownerNode !== this && plugin.explorerViews().includes(ownerNode)) {
+      return ownerNode.afterCreate(file, newLeaf);
+    }
+    if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
+    const section = plugin.viewSection(this);
+    if (section && file) {
+      if (ownerNode !== this) plugin.assignCreated(file, section);
+      if (plugin.isPanes() && plugin.paneOf(this) !== AGENT) plugin.scopeTo(this, file);
+      plugin.uncover(this, file, section);
+    }
+    return original.call(this, file, newLeaf);
+  }));
+
+  if (typeof proto.startRenameFile === 'function') {
+    plugin.register(wrapMethod(proto, 'startRenameFile', (original) => function (file, ...rest) {
+      const refusal = plugin.splitActive && file ? plugin.mayChange('rename', file) : null;
+      if (refusal) {
+        plugin.noticeRefusal(refusal);
+        return Promise.resolve();
+      }
+      if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
+      return original.call(this, file, ...rest);
+    }));
+  }
+
+  if (typeof proto.saveRename === 'function') {
+    plugin.register(wrapMethod(proto, 'saveRename', (original) => async function (...args) {
+      const file = this.fileBeingRenamed;
+      const item = file ? this.fileItems?.[file.path] : null;
+      const name = item?.innerEl?.getText?.()?.trim?.();
+      if (plugin.splitActive && file && name && typeof file.getNewPathAfterRename === 'function') {
+        const to = file.getNewPathAfterRename(name);
+        const refusal = to === file.path ? null : plugin.mayChange('rename', file, to);
+        if (refusal) {
+          if (typeof this.displayError === 'function') this.displayError(plugin.refusalText(refusal), item);
+          else plugin.noticeRefusal(refusal);
+          return false;
+        }
+      }
+      return original.apply(this, args);
+    }));
+  }
+
+  if (typeof proto.createAbstractFile === 'function') {
+    plugin.register(wrapMethod(proto, 'createAbstractFile', (original) => function (kind, parent, ...rest) {
+      if (kind !== 'folder' && kind !== 'file') return original.call(this, kind, parent, ...rest);
+      const section = plugin.splitActive ? plugin.viewSection(this) : null;
+      const create = (folder) => {
+        const refusal = plugin.createRefusal(kind, folder, section);
+        if (refusal) {
+          plugin.noticeRefusal(refusal);
+          return Promise.resolve();
+        }
+        return original.call(this, kind, folder, ...rest);
+      };
+      if (!section) return create(parent);
+      if (plugin.headerClick === this || !parent || isRoot(parent)) parent = plugin.targetFolder(plugin.paneOf(this), { picked: true });
+      else plugin.setTarget(this, parent);
+      if (parent) return create(parent);
+      plugin.choosePaneFolder(this, kind, create);
+      return Promise.resolve();
+    }));
+  }
+
+  return true;
+}
+
+// Routes Obsidian's "Reveal file in navigation" command to whichever pane lists the file.
+function patchCoreRevealCommand(plugin) {
+  const instance = plugin.app?.internalPlugins?.plugins?.[CORE_VIEW]?.instance;
+  if (typeof instance?.revealInFolder !== 'function') return () => {};
+  return wrapMethod(instance, 'revealInFolder', (original) => async function (file) {
+    if (plugin.splitActive && !plugin.isUnified() && file) {
+      const section = plugin.classifier.revealSection(file);
+      const pane = section === AGENT ? AGENT : plugin.isPanes() ? plugin.paneOfPath(file.path) : 'upper';
+      const view = plugin.paneView(pane);
+      if (view) {
+        if (plugin.isPanes() && pane !== AGENT) plugin.scopeTo(view, file);
+        plugin.uncover(view, file, section);
+        if (pane !== 'upper') {
+          await plugin.app.workspace.revealLeaf(view.leaf);
+          plugin.app.workspace.setActiveLeaf(view.leaf, { focus: true });
+          view.sort?.();
+          view.revealInFolder?.(file);
+          return;
+        }
+        view.sort?.();
+      }
+    }
+    return original.call(this, file);
+  });
+}
+
+// Wraps fileManager creation hooks so notes/folders created from a focused pane land in its target.
+function watchFileManagerCreation(plugin) {
+  const manager = plugin.app?.fileManager;
+  if (!manager) return;
+  if (typeof manager.getNewFileParent === 'function') {
+    plugin.register(wrapMethod(manager, 'getNewFileParent', (original) => function (...args) {
+      const pane = plugin.activePane();
+      return plugin.allowedParent((pane && plugin.targetFolder(pane, { picked: true })) || original.apply(this, args));
+    }));
+  }
+  const watch = (name, kindOf) => {
+    if (typeof manager[name] !== 'function') return;
+    plugin.register(wrapMethod(manager, name, (original) => async function (parent, ...rest) {
+      const pane = plugin.activePane();
+      const view = pane ? plugin.paneView(pane) : null;
+      const section = view ? plugin.viewSection(view) : null;
+      const folder = plugin.allowedParent(parent ?? (pane && plugin.targetFolder(pane, { picked: true })) ?? null);
+      const refusal = plugin.createRefusal(kindOf(rest), folder, section);
+      if (refusal) {
+        plugin.noticeRefusal(refusal);
+        throw new Error(plugin.refusalText(refusal));
+      }
+      const item = await original.call(this, folder, ...rest);
+      if (item instanceof TFile || item instanceof TFolder) plugin.claimCreated(item, view, section);
+      return item;
+    }));
+  };
+  watch('createNewFile', ([name, extension]) => String(extension || (String(name ?? '').includes('.') ? String(name).split('.').pop() : '') || 'md').toLowerCase());
+  watch('createNewFolder', () => 'folder');
+}
+
+// Moves a vault file or folder on disk. When preserveLinks is false (archiving), uses vault.rename
+// so active vault notes never have their links rewritten into Archive/.
+async function moveVaultItem(app, item, to, { preserveLinks = true } = {}) {
+  if (!preserveLinks && typeof app?.vault?.rename === 'function') {
+    return app.vault.rename(item, to);
+  }
+  if (typeof app?.fileManager?.renameFile === 'function') {
+    return app.fileManager.renameFile(item, to);
+  }
+  if (typeof app?.vault?.rename === 'function') {
+    return app.vault.rename(item, to);
+  }
+  throw new Error('No vault rename method is available.');
+}
+
+// Deletes a folder only when empty on both vault and disk caches.
+async function removeEmptyFolderOnDisk(app, folder, path) {
+  const { adapter } = app.vault;
+  try {
+    const listed = await adapter.list(path);
+    if (listed.files.length || listed.folders.length) return false;
+    if (typeof adapter.fsPromises?.rmdir === 'function' && typeof adapter.getFullPath === 'function'
+      && typeof adapter.queue === 'function' && typeof adapter.reconcileInternalFile === 'function') {
+      await adapter.queue(async () => {
+        await adapter.fsPromises.rmdir(adapter.getFullPath(path));
+        await adapter.reconcileInternalFile(path);
+      });
+    } else {
+      await app.vault.delete(folder, true);
+    }
+    return true;
+  } catch (error) {
+    if (error?.code !== 'ENOTEMPTY' && error?.code !== 'EEXIST') console.error('Orbit Split View: could not remove', path, error);
+    return false;
+  }
+}
+
+// Wraps view.tree.setSearchFilter cleanly so records/audits become searchable while active.
+function watchTreeSearch(view, wrappedTrees, onToggle) {
+  const tree = view?.tree;
+  if (!tree || typeof tree.setSearchFilter !== 'function' || wrappedTrees.has(tree)) return () => {};
+  wrappedTrees.add(tree);
+  return wrapMethod(tree, 'setSearchFilter', (original) => function (filter, ...rest) {
+    const before = Boolean(this.filter);
+    const result = original.call(this, filter, ...rest);
+    if (before !== Boolean(filter)) onToggle?.(view, Boolean(filter));
+    return result;
+  });
+}
+
+// Expands or collapses all folders in `view` without stalling the UI thread on large vaults.
+async function expandAllNonBlocking(view, collapsed, isCanceled = () => false) {
+  const tree = view?.tree;
+  if (!tree) return;
+  if (collapsed) {
+    tree.setCollapseAll?.(true);
+    return;
+  }
+  const fileItems = view.fileItems && typeof view.fileItems === 'object' ? Object.values(view.fileItems) : [];
+  const expandable = fileItems.filter((fi) => fi && typeof fi.setCollapsed === 'function' && fi.collapsed);
+  if (expandable.length === 0) {
+    tree.setCollapseAll?.(false);
+    return;
+  }
+  let slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  for (const fi of expandable) {
+    if (isCanceled()) return;
+    await fi.setCollapsed(false);
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - slice > YIELD_MS) {
+      await yieldToFrame();
+      slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+  }
+}
+
+function scrollToExplorerItem(app, view, item, offset = 4) {
+  if (!item) return;
+  const scroll = () => view?.tree?.infinityScroll?.scrollIntoView?.(item, offset);
+  if (typeof app?.nextFrame === 'function') app.nextFrame(scroll);
+  else if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(scroll);
+  else scroll();
+}
+
+function iconicApi(app) {
+  const plugin = app?.plugins?.getPlugin?.('iconic');
+  const manager = plugin?.fileIconManager;
+  if (typeof manager?.refreshChildIcons !== 'function' || typeof plugin?.getFileItems !== 'function') return null;
+  return { plugin, manager };
+}
+
+function attachIconicPlugin(app, state, onRepaintAll) {
+  const info = iconicApi(app);
+  if (!info) return null;
+  const { plugin, manager } = info;
+  if (state.manager !== manager) {
+    state.unwrap?.();
+    state.unwrap = wrapMethod(manager, 'refreshIcons', (original) => function (...args) {
+      const result = original.apply(this, args);
+      onRepaintAll({ plugin, manager }, args[0] === true);
+      return result;
+    });
+    state.manager = manager;
+  }
+  return info;
+}
+
+function paintIconicView(view, iconic, unloading = false) {
+  const root = view?.navFileContainerEl?.querySelector?.(':scope > div');
+  if (!iconic || !root) return;
+  try {
+    const rows = Array.from(root.children).filter((el) => el.classList.contains('tree-item'));
+    iconic.manager.refreshChildIcons(iconic.plugin.getFileItems(unloading), rows, unloading);
+  } catch (error) {
+    console.error('Orbit Split View: could not draw Iconic icons', error);
+  }
+}
+
+function observeIconicView(app, view, watches, onPaintNeeded) {
+  if (watches.has(view) || !iconicApi(app)) return;
+  const root = view?.navFileContainerEl?.querySelector?.(':scope > div');
+  if (!root || typeof MutationObserver !== 'function') return;
+  const repaint = debounce(() => onPaintNeeded(view), 50, true);
+  const observer = new MutationObserver((mutations) => {
+    const relevant = mutations.some((mutation) => mutation.type === 'attributes'
+      || Array.from(mutation.addedNodes).some((node) => node instanceof HTMLElement && node.classList.contains('tree-item')));
+    if (relevant) repaint();
+  });
+  observer.observe(root, { subtree: true, childList: true, attributeFilter: ['data-path'] });
+  watches.set(view, { observer, repaint });
+  onPaintNeeded(view);
+}
+
+// Restarts obsidian-git's autoCommitDebouncer in the main window after settings modal closes.
+function nudgeGitPlugin(app) {
+  const git = app?.plugins?.getPlugin?.(GIT_PLUGIN);
+  if (!git) return;
+  const debouncer = git.autoCommitDebouncer;
+  if (typeof debouncer === 'function') {
+    const previous = typeof window !== 'undefined' ? window.activeWindow : undefined;
+    try {
+      if (previous) window.activeWindow = window;
+      debouncer.cancel?.();
+      debouncer.call(git);
+    } catch (error) {
+      console.error('Orbit Split View: could not notify the Git plugin', error);
+    } finally {
+      if (previous) window.activeWindow = previous;
+    }
+  }
+  app?.workspace?.trigger?.('obsidian-git:refresh');
+}
+
+function watchPluginEnable(app, callback) {
+  const plugins = app?.plugins;
+  if (typeof plugins?.enablePlugin !== 'function') return () => {};
+  return wrapMethod(plugins, 'enablePlugin', (original) => async function (...args) {
+    const result = await original.apply(this, args);
+    callback();
+    return result;
+  });
+}
+
+// Applies filter text safely to an explorer view and triggers re-sort.
+function applyExplorerFilter(view, text) {
+  const tree = view?.tree;
+  if (!tree || typeof tree.setSearchFilter !== 'function') return false;
+  tree.setSearchFilter(text || '');
+  view.requestSort?.();
+  return true;
+}
+
+// Builds or toggles an inline filter input bar inside the explorer pane below its header row.
+function syncInlineFilterBar(container, view, barState, { onOpen, onClose } = {}) {
+  const t = getT();
+  if (!container || !view?.tree || typeof view.tree.setSearchFilter !== 'function') return null;
+  let bar = barState.get(view);
+  if (!bar) {
+    const wrap = createDetachedDiv({ cls: 'split-explorer-filter is-hidden' }, container);
+    if (!wrap) return null;
+    const input = wrap.createEl('input', {
+      cls: 'split-explorer-filter-input',
+      attr: { type: 'search', placeholder: t.filterPlaceholder, 'aria-label': t.actionFilter },
+    });
+    const clearBtn = wrap.createEl('button', {
+      cls: 'clickable-icon split-explorer-filter-clear is-hidden',
+      attr: { type: 'button', 'aria-label': t.filterClear },
+    });
+    setIcon?.(clearBtn, 'x');
+    input.addEventListener('input', () => {
+      applyExplorerFilter(view, input.value);
+      clearBtn.toggleClass?.('is-hidden', !input.value);
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        input.value = '';
+        applyExplorerFilter(view, '');
+        wrap.addClass('is-hidden');
+        onClose?.(view);
+      }
+    });
+    clearBtn.addEventListener('click', () => {
+      input.value = '';
+      applyExplorerFilter(view, '');
+      clearBtn.addClass?.('is-hidden', true);
+      input.focus();
+    });
+    bar = { wrap, input, clearBtn };
+    barState.set(view, bar);
+  }
+  return bar;
+}
+
 module.exports = {
-  parentOf,
-  parseShowList,
-  protectedPath,
-  hiddenVisibility,
-  hiddenShown,
-  linesForShow,
-  revealHidden,
+  wrapMethod,
+  folderPicker,
+  adapterSupported,
+  installHiddenAdapter,
+  reconcileHiddenOnAdapter,
+  restoreHiddenOnUnload,
+  hasExplorerHooks,
+  patchExplorerPrototype,
+  patchCoreRevealCommand,
+  watchFileManagerCreation,
+  moveVaultItem,
+  removeEmptyFolderOnDisk,
+  watchTreeSearch,
+  expandAllNonBlocking,
+  scrollToExplorerItem,
+  iconicApi,
+  attachIconicPlugin,
+  paintIconicView,
+  observeIconicView,
+  nudgeGitPlugin,
+  watchPluginEnable,
+  applyExplorerFilter,
+  syncInlineFilterBar,
+};
+
+},
+"split-explorer/src/classifier.js": (module, exports) => {
+'use strict';
+
+const { TFile, TFolder } = require('obsidian');
+const { AGENT, HUMAN, SECTIONS, BIT, KINDS, TAG_KINDS } = __orbitUse("split-explorer/src/constants.js");
+const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = __orbitUse("split-explorer/src/rules.js");
+
+// Core (Personal-safe) property placement order used only when a suite canonical order array is not supplied.
+const CORE_PROPERTY_ORDER = Object.freeze([
+  'added',
+  'updated',
+  'created',
+  'origin',
+  'status',
+  'workspace',
+  'aliases',
+  'tags',
+  'cssclasses',
+  'sources',
+  'editor-width',
+]);
+
+function isRoot(item) {
+  return item instanceof TFolder && (typeof item.isRoot === 'function' ? item.isRoot() : item.path === '/');
+}
+
+function isNote(item) {
+  return item instanceof TFile && item.extension === 'md';
+}
+
+function kindOf(item) {
+  if (isNote(item)) return 'note';
+  return item instanceof TFolder ? 'folder' : 'file';
+}
+
+function describe(item) {
+  return { path: item.path, name: item.name, folder: item instanceof TFolder };
+}
+
+function propertyValue(frontmatter, key) {
+  if (!frontmatter) return undefined;
+  const wanted = key.toLowerCase();
+  const actual = Object.keys(frontmatter).find((name) => name.toLowerCase() === wanted);
+  return actual === undefined ? undefined : frontmatter[actual];
+}
+
+function propertyEntry(frontmatter, key) {
+  if (!frontmatter) return null;
+  const wanted = key.toLowerCase();
+  const actual = Object.keys(frontmatter).find((name) => name.toLowerCase() === wanted);
+  return actual === undefined ? null : { key: actual, value: frontmatter[actual] };
+}
+
+// Sets a property in front matter: in place when the key is there, else right after the last key that comes before it
+// in `order` (first when there is none). `order` should be supplied from the host's canonical `ORDER` array.
+function placeProperty(frontmatter, key, value, order = null) {
+  if (Object.hasOwn(frontmatter, key)) { frontmatter[key] = value; return; }
+  const entries = Object.entries(frontmatter);
+  const table = (order && order.length ? order : CORE_PROPERTY_ORDER).map((name) => String(name).toLowerCase());
+  const rank = (name) => {
+    const index = table.indexOf(name.toLowerCase());
+    return index < 0 ? table.length : index;
+  };
+  const keyRank = rank(key);
+  const before = keyRank === table.length ? () => true : (name) => rank(name) < keyRank;
+  let at = 0;
+  entries.forEach(([name], index) => { if (before(name)) at = index + 1; });
+  entries.splice(at, 0, [key, value]);
+  for (const [name] of entries) delete frontmatter[name];
+  for (const [name, item] of entries) frontmatter[name] = item;
+}
+
+function kindOfTag(value) {
+  if (typeof value !== 'string') return null;
+  const tag = value.trim().replace(/^#+/, '').toLowerCase();
+  for (const [name, kind] of TAG_KINDS) if (tag === name || tag.startsWith(`${name}/`)) return kind;
+  return null;
+}
+
+function tagKindOf(frontmatter) {
+  if (!frontmatter || typeof frontmatter !== 'object') return null;
+  const raw = propertyValue(frontmatter, 'tags') ?? propertyValue(frontmatter, 'tag');
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/) : [];
+  for (const value of list) {
+    const kind = kindOfTag(value);
+    if (kind) return kind;
+  }
+  return null;
+}
+
+function setKindTag(frontmatter, kind, set, order = null) {
+  const keys = Object.keys(frontmatter);
+  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag') ?? 'tags';
+  const raw = frontmatter[key];
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/).filter(Boolean) : raw == null ? [] : [raw];
+  const kept = list.filter((value) => {
+    const own = kindOfTag(value);
+    return !own || (set ? own === kind : own !== kind);
+  });
+  if (set && !kept.some((value) => kindOfTag(value) === kind)) kept.push(TAG_KINDS.find(([, each]) => each === kind)[0]);
+  if (kept.length) placeProperty(frontmatter, key, kept, order);
+  else delete frontmatter[key];
+  return frontmatter;
+}
+
+function treeOrder(a, b, newest = true) {
+  const left = String(a).split('/'), right = String(b).split('/');
+  for (let at = 0; at < Math.min(left.length, right.length); at++) {
+    if (left[at] === right[at]) continue;
+    const folder = at < left.length - 1, other = at < right.length - 1;
+    if (folder !== other) return folder ? -1 : 1;
+    const x = folder ? left[at] : left[at].replace(/\.md$/i, ''), y = other ? right[at] : right[at].replace(/\.md$/i, '');
+    const dx = newest ? dateKey(x) : null, dy = newest ? dateKey(y) : null;
+    if (dx !== null && dy !== null && dx !== dy) return dx < dy ? 1 : -1;
+    return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) || (x < y ? -1 : 1);
+  }
+  return left.length - right.length;
+}
+
+function toSection(value) {
+  if (Array.isArray(value) && value.length === 1) value = value[0];
+  if (typeof value !== 'string') return null;
+  const section = value.trim().toLowerCase();
+  return SECTIONS.includes(section) ? section : null;
+}
+
+// Decides which section every file and folder belongs to, and which folders each section
+// shows. Results are cached until the vault, the rules or a section property changes.
+class Classifier {
+  constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, isStoreRoot = () => false }) {
+    this.readProperty = readProperty;
+    this.readTagKind = readTagKind;
+    this.tagKinds = new WeakMap();
+    this.isDisplayable = isDisplayable;
+    this.hiddenDefault = hiddenDefault;
+    this.isStoreRoot = isStoreRoot;
+    this.rules = [];
+    this.kinds = [];
+    this.pending = new Map();
+    this.properties = new WeakMap();
+    this.sections = new Map();
+    this.kindStates = new Map();
+    this.kindMasks = new Map();
+    this.generation = 0;
+  }
+
+  setRules(lines) {
+    this.rules = parseRules(lines);
+    this.kinds = parseKindRules(lines);
+    this.invalidate();
+  }
+
+  invalidate() {
+    this.sections.clear();
+    this.kindStates.clear();
+    this.kindMasks.clear();
+    this.generation += 1;
+  }
+
+  // Incrementally invalidates one item (and descendants if a folder) plus ancestor folder masks (`PERF-09`).
+  forget(item, folders = []) {
+    const drop = (each) => {
+      this.sections.delete(each);
+      this.kindStates.delete(each);
+      this.kindMasks.delete(each);
+      if (each instanceof TFolder) for (const child of each.children) drop(child);
+    };
+    if (item) drop(item);
+    for (const start of folders) for (let folder = start; folder; folder = folder.parent) this.kindMasks.delete(folder);
+    this.generation += 1;
+  }
+
+  // Incrementally invalidates a batch of changed items with one generation bump (`PERF-09`).
+  forgetMany(items) {
+    if (!items || !items.length) return;
+    const dropped = new Set();
+    const drop = (each) => {
+      if (dropped.has(each)) return;
+      dropped.add(each);
+      this.sections.delete(each);
+      this.kindStates.delete(each);
+      this.kindMasks.delete(each);
+      if (each instanceof TFolder) for (const child of each.children) drop(child);
+    };
+    for (const item of items) {
+      if (!item) continue;
+      drop(item);
+      for (let folder = item.parent; folder; folder = folder.parent) {
+        if (dropped.has(folder) && !this.kindMasks.has(folder)) break;
+        this.kindMasks.delete(folder);
+      }
+    }
+    this.generation += 1;
+  }
+
+  propertySection(file) {
+    const section = toSection(this.readProperty(file));
+    this.properties.set(file, section);
+    return section;
+  }
+
+  ownSection(item, { property = true, skipPath = null } = {}) {
+    if (this.isStoreRoot(item.path)) return AGENT;
+    if (property) {
+      const pending = this.pending.get(item);
+      if (pending) return pending.section;
+      if (isNote(item)) {
+        const section = this.propertySection(item);
+        if (section) return section;
+      }
+    }
+    return ruleSection(this.rules, describe(item), skipPath);
+  }
+
+  parentSection(item) {
+    const parent = item.parent;
+    return parent && !isRoot(parent) ? this.sectionOf(parent) : HUMAN;
+  }
+
+  fallbackSection(item) {
+    return this.hiddenDefault(item) ?? this.parentSection(item);
+  }
+
+  sectionOf(item) {
+    if (!item || isRoot(item)) return HUMAN;
+    let section = this.sections.get(item);
+    if (!section) {
+      section = this.ownSection(item) ?? this.fallbackSection(item);
+      this.sections.set(item, section);
+    }
+    return section;
+  }
+
+  inheritedSection(item) {
+    return this.ownSection(item, { property: false }) ?? this.fallbackSection(item);
+  }
+
+  explain(item) {
+    const section = this.sectionOf(item);
+    if (this.pending.has(item)) return { section, by: 'pending' };
+    if (isNote(item)) {
+      const value = this.propertySection(item);
+      if (value) return { section, by: 'property', value };
+    }
+    for (let level = item; level && !isRoot(level); level = level.parent) {
+      const folder = level === item ? null : level.path;
+      if (this.isStoreRoot(level.path)) return { section, by: 'store', folder };
+      const rule = ruleMatch(this.rules, describe(level));
+      if (rule) return { section, by: level === item ? 'rule' : 'folder', rule, folder };
+      if (this.hiddenDefault(level)) return { section, by: 'hidden', folder };
+    }
+    return { section, by: 'default' };
+  }
+
+  maskOf(folder) {
+    const masks = this.masksOf(folder);
+    return masks.none | masks.record | masks.audit;
+  }
+
+  shows(item, section) {
+    return item instanceof TFolder ? (this.maskOf(item) & BIT[section]) !== 0 : this.sectionOf(item) === section;
+  }
+
+  revealSection(item) {
+    if (!(item instanceof TFolder)) return this.sectionOf(item);
+    return this.shows(item, HUMAN) ? HUMAN : AGENT;
+  }
+
+  kindOf(item) {
+    if (!item || isRoot(item)) return null;
+    let kind = this.kindStates.get(item);
+    if (kind === undefined) {
+      const tagged = isNote(item) ? this.tagKindOf(item) : null;
+      if (tagged) kind = tagged;
+      else {
+        const own = ruleKind(this.kinds, describe(item));
+        kind = own === undefined ? this.kindOf(item.parent) : own;
+      }
+      this.kindStates.set(item, kind);
+    }
+    return kind;
+  }
+
+  tagKindOf(file) {
+    let kind = null;
+    try { kind = this.readTagKind(file) ?? null; } catch { kind = null; }
+    if (!KINDS.includes(kind)) kind = null;
+    this.tagKinds.set(file, kind);
+    return kind;
+  }
+
+  isRecord(item) {
+    return this.kindOf(item) === 'record';
+  }
+
+  masksOf(folder) {
+    let masks = this.kindMasks.get(folder);
+    if (masks === undefined) {
+      masks = { none: 0, record: 0, audit: 0 };
+      for (const child of folder.children) {
+        if (child instanceof TFolder) {
+          const inner = this.masksOf(child);
+          for (const key of Object.keys(masks)) masks[key] |= inner[key];
+        } else if (this.isDisplayable(child)) {
+          masks[this.kindOf(child) ?? 'none'] |= BIT[this.sectionOf(child)];
+        }
+      }
+      if (folder.children.length === 0) masks[this.kindOf(folder) ?? 'none'] = BIT[this.sectionOf(folder)];
+      this.kindMasks.set(folder, masks);
+    }
+    return masks;
+  }
+
+  visible(item, section, mode = null) {
+    if (item instanceof TFolder) return (this.masksOf(item)[mode ?? 'none'] & BIT[section]) !== 0;
+    return this.sectionOf(item) === section && (this.kindOf(item) ?? null) === (mode ?? null);
+  }
+
+  explainKind(item) {
+    const kind = this.kindOf(item);
+    if (isNote(item) && kind && this.tagKinds.get(item) === kind) return { kind, tag: TAG_KINDS.find(([, each]) => each === kind)[0] };
+    for (let level = item; level && !isRoot(level); level = level.parent) {
+      const rule = ruleMatch(this.kinds, describe(level));
+      if (rule) return { kind, rule, folder: level === item ? null : level.path };
+    }
+    const section = this.revealSection(item);
+    if (item instanceof TFolder && this.shows(item, section) && !this.visible(item, section)) return { kind, only: true };
+    return { kind };
+  }
+}
+
+module.exports = {
+  CORE_PROPERTY_ORDER,
+  isRoot,
+  isNote,
+  kindOf,
+  describe,
+  propertyValue,
+  propertyEntry,
+  placeProperty,
+  kindOfTag,
+  tagKindOf,
+  setKindTag,
+  treeOrder,
+  toSection,
+  Classifier,
 };
 
 },
@@ -2357,352 +3442,735 @@ module.exports = {
 };
 
 },
-"split-explorer/src/classifier.js": (module, exports) => {
+"split-explorer/src/hidden.js": (module, exports) => {
 'use strict';
 
-const { TFile, TFolder } = require('obsidian');
-const { AGENT, HUMAN, SECTIONS, BIT, KINDS, TAG_KINDS } = __orbitUse("split-explorer/src/constants.js");
-const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = __orbitUse("split-explorer/src/rules.js");
+const { AGENT, HUMAN, HISTORY_DIR, NEVER_SHOWN, TRASH_DIR } = __orbitUse("split-explorer/src/constants.js");
+const { safeVaultPath, isHiddenPath } = __orbitUse("split-explorer/src/settings-core.js");
+const { parseRules, ruleMatch, ruleSection, isLiteralLineFor } = __orbitUse("split-explorer/src/rules.js");
 
-// Core (Personal-safe) property placement order used only when a suite canonical order array is not supplied.
-const CORE_PROPERTY_ORDER = Object.freeze([
-  'added',
-  'updated',
-  'created',
-  'origin',
-  'status',
-  'workspace',
-  'aliases',
-  'tags',
-  'cssclasses',
-  'sources',
-  'editor-width',
-]);
-
-function isRoot(item) {
-  return item instanceof TFolder && (typeof item.isRoot === 'function' ? item.isRoot() : item.path === '/');
+// The folder a path is in, or '' at the vault root.
+function parentOf(path) {
+  const slash = String(path).lastIndexOf('/');
+  return slash < 0 ? '' : path.slice(0, slash);
 }
 
-function isNote(item) {
-  return item instanceof TFile && item.extension === 'md';
+// The show list's patterns: a match shows a hidden item and a `!` line hides it again. A
+// trailing slash makes no difference, since a path's last name may be a file or a folder.
+function parseShowList(lines) {
+  return parseRules(lines.map((line) => String(line).trim().replace(/\/+$/, '')));
 }
 
-function kindOf(item) {
-  if (isNote(item)) return 'note';
-  return item instanceof TFolder ? 'folder' : 'file';
+// Whether a path is one Orbit Split View never shows, whatever the settings say: .git,
+// .DS_Store and Thumbs.db at any depth, the configuration folder, and the history and
+// Obsidian's trash at the vault root. Case does not matter, so .GIT cannot get past it.
+function protectedPath(path, configDir) {
+  const names = String(path).split('/');
+  if (names.some((name) => NEVER_SHOWN.has(name.toLowerCase()))) return true;
+  const lower = String(path).toLowerCase();
+  const config = configDir?.toLowerCase().replace(/\/+$/, '');
+  if (config && (lower === config || lower.startsWith(`${config}/`))) return true;
+  const root = names[0].toLowerCase();
+  return root === HISTORY_DIR || root === TRASH_DIR;
 }
 
-function describe(item) {
-  return { path: item.path, name: item.name, folder: item instanceof TFolder };
+// Whether a hidden path may enter the vault, and why. Protected and unsafe paths never do.
+function hiddenVisibility(path, rules, configDir, all = false) {
+  if (!safeVaultPath(path)) return { shown: false, by: 'unsafe' };
+  if (protectedPath(path, configDir)) return { shown: false, by: 'protected' };
+  const names = path.split('/');
+  const first = names.findIndex((name) => name.startsWith('.'));
+  if (first < 0) return { shown: true, by: 'shown' };
+  for (let index = first; index < names.length; index++) {
+    const item = { path: names.slice(0, index + 1).join('/'), name: names[index], folder: true };
+    const rule = ruleMatch(rules, item);
+    if (rule?.section === HUMAN) return { shown: false, by: 'line', rule };
+    if (!rule && !all && names[index].startsWith('.')) return { shown: false, by: 'off' };
+  }
+  return { shown: true, by: 'shown' };
 }
 
-function propertyValue(frontmatter, key) {
-  if (!frontmatter) return undefined;
-  const wanted = key.toLowerCase();
-  const actual = Object.keys(frontmatter).find((name) => name.toLowerCase() === wanted);
-  return actual === undefined ? undefined : frontmatter[actual];
+function hiddenShown(path, rules, configDir, all = false) {
+  return hiddenVisibility(path, rules, configDir, all).shown;
 }
 
-function propertyEntry(frontmatter, key) {
-  if (!frontmatter) return null;
-  const wanted = key.toLowerCase();
-  const actual = Object.keys(frontmatter).find((name) => name.toLowerCase() === wanted);
-  return actual === undefined ? null : { key: actual, value: frontmatter[actual] };
+// The show list after a choice for the item at `path`.
+function linesForShow(lines, path, show) {
+  const kept = lines.filter((line) => !isLiteralLineFor(line, path));
+  if (show === null) return kept;
+  const item = { path, name: path.split('/').pop(), folder: true };
+  const want = show ? AGENT : HUMAN;
+  return ruleSection(parseShowList(kept), item) === want ? kept : [...kept, `${show ? '' : '!'}/${path}`];
 }
 
-// Sets a property in front matter: in place when the key is there, else right after the last key that comes before it
-// in `order` (first when there is none). `order` should be supplied from the host's canonical `ORDER` array.
-function placeProperty(frontmatter, key, value, order = null) {
-  if (Object.hasOwn(frontmatter, key)) { frontmatter[key] = value; return; }
-  const entries = Object.entries(frontmatter);
-  const table = (order && order.length ? order : CORE_PROPERTY_ORDER).map((name) => String(name).toLowerCase());
-  const rank = (name) => {
-    const index = table.indexOf(name.toLowerCase());
-    return index < 0 ? table.length : index;
+// Obsidian's adapter treats a hidden path as deleted, so it never enters the vault. For the
+// paths `shows` accepts, this reconciles them like any other file or folder instead; a
+// path that is gone from disk still goes through the original deletion.
+function revealHidden(original, shows) {
+  return async function (realPath, path, ...rest) {
+    if (typeof path === 'string' && isHiddenPath(path) && shows(path)) {
+      try {
+        const result = await this.reconcileFileInternal(realPath, path);
+        // A hide/unload may happen while indexing is waiting on disk. Remove its result
+        // as well, rather than leaving a newly indexed hidden folder behind.
+        if (shows(path)) return result;
+      } catch (error) {
+        if (error?.code !== 'ENOENT') console.error('Orbit Split View: could not read', path, error);
+      }
+    }
+    return original.call(this, realPath, path, ...rest);
   };
-  const keyRank = rank(key);
-  const before = keyRank === table.length ? () => true : (name) => rank(name) < keyRank;
-  let at = 0;
-  entries.forEach(([name], index) => { if (before(name)) at = index + 1; });
-  entries.splice(at, 0, [key, value]);
-  for (const [name] of entries) delete frontmatter[name];
-  for (const [name, item] of entries) frontmatter[name] = item;
-}
-
-function kindOfTag(value) {
-  if (typeof value !== 'string') return null;
-  const tag = value.trim().replace(/^#+/, '').toLowerCase();
-  for (const [name, kind] of TAG_KINDS) if (tag === name || tag.startsWith(`${name}/`)) return kind;
-  return null;
-}
-
-function tagKindOf(frontmatter) {
-  if (!frontmatter || typeof frontmatter !== 'object') return null;
-  const raw = propertyValue(frontmatter, 'tags') ?? propertyValue(frontmatter, 'tag');
-  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/) : [];
-  for (const value of list) {
-    const kind = kindOfTag(value);
-    if (kind) return kind;
-  }
-  return null;
-}
-
-function setKindTag(frontmatter, kind, set, order = null) {
-  const keys = Object.keys(frontmatter);
-  const key = keys.find((name) => name.toLowerCase() === 'tags') ?? keys.find((name) => name.toLowerCase() === 'tag') ?? 'tags';
-  const raw = frontmatter[key];
-  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/).filter(Boolean) : raw == null ? [] : [raw];
-  const kept = list.filter((value) => {
-    const own = kindOfTag(value);
-    return !own || (set ? own === kind : own !== kind);
-  });
-  if (set && !kept.some((value) => kindOfTag(value) === kind)) kept.push(TAG_KINDS.find(([, each]) => each === kind)[0]);
-  if (kept.length) placeProperty(frontmatter, key, kept, order);
-  else delete frontmatter[key];
-  return frontmatter;
-}
-
-function treeOrder(a, b, newest = true) {
-  const left = String(a).split('/'), right = String(b).split('/');
-  for (let at = 0; at < Math.min(left.length, right.length); at++) {
-    if (left[at] === right[at]) continue;
-    const folder = at < left.length - 1, other = at < right.length - 1;
-    if (folder !== other) return folder ? -1 : 1;
-    const x = folder ? left[at] : left[at].replace(/\.md$/i, ''), y = other ? right[at] : right[at].replace(/\.md$/i, '');
-    const dx = newest ? dateKey(x) : null, dy = newest ? dateKey(y) : null;
-    if (dx !== null && dy !== null && dx !== dy) return dx < dy ? 1 : -1;
-    return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) || (x < y ? -1 : 1);
-  }
-  return left.length - right.length;
-}
-
-function toSection(value) {
-  if (Array.isArray(value) && value.length === 1) value = value[0];
-  if (typeof value !== 'string') return null;
-  const section = value.trim().toLowerCase();
-  return SECTIONS.includes(section) ? section : null;
-}
-
-// Decides which section every file and folder belongs to, and which folders each section
-// shows. Results are cached until the vault, the rules or a section property changes.
-class Classifier {
-  constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, isStoreRoot = () => false }) {
-    this.readProperty = readProperty;
-    this.readTagKind = readTagKind;
-    this.tagKinds = new WeakMap();
-    this.isDisplayable = isDisplayable;
-    this.hiddenDefault = hiddenDefault;
-    this.isStoreRoot = isStoreRoot;
-    this.rules = [];
-    this.kinds = [];
-    this.pending = new Map();
-    this.properties = new WeakMap();
-    this.sections = new Map();
-    this.kindStates = new Map();
-    this.kindMasks = new Map();
-    this.generation = 0;
-  }
-
-  setRules(lines) {
-    this.rules = parseRules(lines);
-    this.kinds = parseKindRules(lines);
-    this.invalidate();
-  }
-
-  invalidate() {
-    this.sections.clear();
-    this.kindStates.clear();
-    this.kindMasks.clear();
-    this.generation += 1;
-  }
-
-  // Incrementally invalidates one item (and descendants if a folder) plus ancestor folder masks (`PERF-09`).
-  forget(item, folders = []) {
-    const drop = (each) => {
-      this.sections.delete(each);
-      this.kindStates.delete(each);
-      this.kindMasks.delete(each);
-      if (each instanceof TFolder) for (const child of each.children) drop(child);
-    };
-    if (item) drop(item);
-    for (const start of folders) for (let folder = start; folder; folder = folder.parent) this.kindMasks.delete(folder);
-    this.generation += 1;
-  }
-
-  // Incrementally invalidates a batch of changed items with one generation bump (`PERF-09`).
-  forgetMany(items) {
-    if (!items || !items.length) return;
-    const dropped = new Set();
-    const drop = (each) => {
-      if (dropped.has(each)) return;
-      dropped.add(each);
-      this.sections.delete(each);
-      this.kindStates.delete(each);
-      this.kindMasks.delete(each);
-      if (each instanceof TFolder) for (const child of each.children) drop(child);
-    };
-    for (const item of items) {
-      if (!item) continue;
-      drop(item);
-      for (let folder = item.parent; folder; folder = folder.parent) {
-        if (dropped.has(folder) && !this.kindMasks.has(folder)) break;
-        this.kindMasks.delete(folder);
-      }
-    }
-    this.generation += 1;
-  }
-
-  propertySection(file) {
-    const section = toSection(this.readProperty(file));
-    this.properties.set(file, section);
-    return section;
-  }
-
-  ownSection(item, { property = true, skipPath = null } = {}) {
-    if (this.isStoreRoot(item.path)) return AGENT;
-    if (property) {
-      const pending = this.pending.get(item);
-      if (pending) return pending.section;
-      if (isNote(item)) {
-        const section = this.propertySection(item);
-        if (section) return section;
-      }
-    }
-    return ruleSection(this.rules, describe(item), skipPath);
-  }
-
-  parentSection(item) {
-    const parent = item.parent;
-    return parent && !isRoot(parent) ? this.sectionOf(parent) : HUMAN;
-  }
-
-  fallbackSection(item) {
-    return this.hiddenDefault(item) ?? this.parentSection(item);
-  }
-
-  sectionOf(item) {
-    if (!item || isRoot(item)) return HUMAN;
-    let section = this.sections.get(item);
-    if (!section) {
-      section = this.ownSection(item) ?? this.fallbackSection(item);
-      this.sections.set(item, section);
-    }
-    return section;
-  }
-
-  inheritedSection(item) {
-    return this.ownSection(item, { property: false }) ?? this.fallbackSection(item);
-  }
-
-  explain(item) {
-    const section = this.sectionOf(item);
-    if (this.pending.has(item)) return { section, by: 'pending' };
-    if (isNote(item)) {
-      const value = this.propertySection(item);
-      if (value) return { section, by: 'property', value };
-    }
-    for (let level = item; level && !isRoot(level); level = level.parent) {
-      const folder = level === item ? null : level.path;
-      if (this.isStoreRoot(level.path)) return { section, by: 'store', folder };
-      const rule = ruleMatch(this.rules, describe(level));
-      if (rule) return { section, by: level === item ? 'rule' : 'folder', rule, folder };
-      if (this.hiddenDefault(level)) return { section, by: 'hidden', folder };
-    }
-    return { section, by: 'default' };
-  }
-
-  maskOf(folder) {
-    const masks = this.masksOf(folder);
-    return masks.none | masks.record | masks.audit;
-  }
-
-  shows(item, section) {
-    return item instanceof TFolder ? (this.maskOf(item) & BIT[section]) !== 0 : this.sectionOf(item) === section;
-  }
-
-  revealSection(item) {
-    if (!(item instanceof TFolder)) return this.sectionOf(item);
-    return this.shows(item, HUMAN) ? HUMAN : AGENT;
-  }
-
-  kindOf(item) {
-    if (!item || isRoot(item)) return null;
-    let kind = this.kindStates.get(item);
-    if (kind === undefined) {
-      const tagged = isNote(item) ? this.tagKindOf(item) : null;
-      if (tagged) kind = tagged;
-      else {
-        const own = ruleKind(this.kinds, describe(item));
-        kind = own === undefined ? this.kindOf(item.parent) : own;
-      }
-      this.kindStates.set(item, kind);
-    }
-    return kind;
-  }
-
-  tagKindOf(file) {
-    let kind = null;
-    try { kind = this.readTagKind(file) ?? null; } catch { kind = null; }
-    if (!KINDS.includes(kind)) kind = null;
-    this.tagKinds.set(file, kind);
-    return kind;
-  }
-
-  isRecord(item) {
-    return this.kindOf(item) === 'record';
-  }
-
-  masksOf(folder) {
-    let masks = this.kindMasks.get(folder);
-    if (masks === undefined) {
-      masks = { none: 0, record: 0, audit: 0 };
-      for (const child of folder.children) {
-        if (child instanceof TFolder) {
-          const inner = this.masksOf(child);
-          for (const key of Object.keys(masks)) masks[key] |= inner[key];
-        } else if (this.isDisplayable(child)) {
-          masks[this.kindOf(child) ?? 'none'] |= BIT[this.sectionOf(child)];
-        }
-      }
-      if (folder.children.length === 0) masks[this.kindOf(folder) ?? 'none'] = BIT[this.sectionOf(folder)];
-      this.kindMasks.set(folder, masks);
-    }
-    return masks;
-  }
-
-  visible(item, section, mode = null) {
-    if (item instanceof TFolder) return (this.masksOf(item)[mode ?? 'none'] & BIT[section]) !== 0;
-    return this.sectionOf(item) === section && (this.kindOf(item) ?? null) === (mode ?? null);
-  }
-
-  explainKind(item) {
-    const kind = this.kindOf(item);
-    if (isNote(item) && kind && this.tagKinds.get(item) === kind) return { kind, tag: TAG_KINDS.find(([, each]) => each === kind)[0] };
-    for (let level = item; level && !isRoot(level); level = level.parent) {
-      const rule = ruleMatch(this.kinds, describe(level));
-      if (rule) return { kind, rule, folder: level === item ? null : level.path };
-    }
-    const section = this.revealSection(item);
-    if (item instanceof TFolder && this.shows(item, section) && !this.visible(item, section)) return { kind, only: true };
-    return { kind };
-  }
 }
 
 module.exports = {
-  CORE_PROPERTY_ORDER,
-  isRoot,
-  isNote,
-  kindOf,
-  describe,
-  propertyValue,
-  propertyEntry,
-  placeProperty,
-  kindOfTag,
-  tagKindOf,
-  setKindTag,
-  treeOrder,
-  toSection,
-  Classifier,
+  parentOf,
+  parseShowList,
+  protectedPath,
+  hiddenVisibility,
+  hiddenShown,
+  linesForShow,
+  revealHidden,
+};
+
+},
+"split-explorer/src/disk-move.js": (module, exports) => {
+'use strict';
+
+const { TFolder } = require('obsidian');
+const { parseFenceOpen, isFenceClose, isMathFenceLine } = __orbitUse("orbit-core/markdown/fences.js");
+const { safeVaultPath } = __orbitUse("split-explorer/src/settings-core.js");
+const { parentOf } = __orbitUse("split-explorer/src/hidden.js");
+
+// Whether `path` is `folder` or inside it; every path is inside the vault root ('').
+function inside(path, folder) {
+  if (folder === '') return true;
+  const lower = String(path).toLowerCase(), base = String(folder).toLowerCase();
+  return lower === base || lower.startsWith(`${base}/`);
+}
+
+function joinPath(folder, name) {
+  return folder ? `${folder}/${name}` : name;
+}
+
+// Where an item at `path` after the steps comes from before them: { path }, { created } for a folder the
+// steps made, or { gone } when the steps moved or removed what was there and nothing took its place.
+function traceOps(ops, path) {
+  let current = path;
+  for (let index = ops.length - 1; index >= 0; index--) {
+    const op = ops[index];
+    if (op.kind === 'path') {
+      if (inside(current, op.to)) current = op.from + current.slice(op.to.length);
+      else if (inside(current, op.from)) return { gone: true };
+    } else if (op.kind === 'mkdir') {
+      if (current.toLowerCase() === op.path.toLowerCase()) return { created: true };
+      if (inside(current, op.path)) return { gone: true };
+    } else if (op.kind === 'rmdir' && inside(current, op.path)) return { gone: true };
+  }
+  return { path: current };
+}
+
+function kindAfter(ops, path, kind) {
+  if (path === '') return 'folder';
+  const traced = traceOps(ops, path);
+  if (traced.gone) return null;
+  if (traced.created) return 'folder';
+  return kind(traced.path) ?? null;
+}
+
+function checkOp(ops, op, kind) {
+  const at = (path) => kindAfter(ops, path, kind);
+  if (op.kind === 'path') {
+    if (!safeVaultPath(op.from) || !safeVaultPath(op.to)) return 'unsafe';
+    if (at(op.from) !== (op.folder ? 'folder' : 'file')) return 'missing';
+    if (op.folder && inside(op.to, op.from)) return 'inside';
+    if (at(op.to) !== null) return 'exists';
+    return at(parentOf(op.to)) === 'folder' ? null : 'missing';
+  }
+  if (op.kind === 'mkdir') {
+    if (!safeVaultPath(op.path)) return 'unsafe';
+    const there = at(op.path);
+    if (there === 'folder') return 'present';
+    if (there) return 'exists';
+    return at(parentOf(op.path)) === 'folder' ? null : 'missing';
+  }
+  if (op.kind === 'rmdir') return safeVaultPath(op.path) && at(op.path) === 'folder' ? null : 'missing';
+  return 'unsafe';
+}
+
+function invalidOp(ops, kind) {
+  for (let index = 0; index < ops.length; index++) {
+    const op = ops[index];
+    const reason = checkOp(ops.slice(0, index), op, kind);
+    if (reason && reason !== 'present' && !(op.kind === 'rmdir' && reason === 'missing')) return { op, reason };
+  }
+  return null;
+}
+
+function outermost(items) {
+  const seen = new Set();
+  return items.filter((item) => {
+    const key = item.path.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return !items.some((other) => other.folder && other.path.toLowerCase() !== key && inside(item.path, other.path));
+  });
+}
+
+function outermostItems(items) {
+  const unique = [...new Set(items)];
+  return unique.filter((item) => !unique.some((other) => other !== item && other instanceof TFolder && inside(item.path, other.path)));
+}
+
+function planDrop(items, target, { archive = null, kind, children = () => [], date = '', label = 'archived', realPath = () => null } = {}) {
+  const ops = [], skipped = [], placed = [];
+  const at = (path) => kindAfter(ops, path, kind);
+  const spell = (path) => {
+    let out = '';
+    for (const name of path.split('/')) {
+      const candidate = joinPath(out, name), lower = candidate.toLowerCase();
+      const made = ops.find((op) => op.kind === 'mkdir' && op.path.toLowerCase() === lower)?.path;
+      const real = at(candidate) ? realPath(candidate) : null;
+      out = made ?? (real && real.toLowerCase() === lower ? joinPath(out, real.slice(real.length - name.length)) : candidate);
+    }
+    return out;
+  };
+  const push = (op) => {
+    const reason = checkOp(ops, op, kind);
+    if (!reason) ops.push(op);
+    return reason === 'present' ? null : reason;
+  };
+  const ensureFolder = (path) => {
+    if (at(path) === 'folder') return true;
+    if (at(path) || !ensureFolder(parentOf(path))) return false;
+    return push({ kind: 'mkdir', path }) === null;
+  };
+  const available = (path, folder, suffix) => {
+    const parent = parentOf(path), name = parent ? path.slice(parent.length + 1) : path;
+    const dot = folder ? -1 : name.lastIndexOf('.');
+    const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    for (let n = 1; n < 1000; n++) {
+      const candidate = joinPath(parent, `${base}${suffix(n)}${ext}`);
+      if (at(candidate) === null) return candidate;
+    }
+    return null;
+  };
+  const move = (item, to) => {
+    const reason = to === null ? 'exists' : !ensureFolder(parentOf(to)) ? 'missing'
+      : push({ kind: 'path', from: item.path, to, folder: item.folder });
+    if (reason) skipped.push({ path: item.path, reason });
+    else placed.push({ path: item.path, to, folder: item.folder });
+  };
+  const toArchive = (item) => {
+    if (inside(archive, item.path)) { skipped.push({ path: item.path, reason: 'inside' }); return; }
+    const to = spell(`${archive}/${item.path}`);
+    const there = at(to);
+    if (item.folder && there === 'folder') {
+      for (const child of children(item.path)) toArchive(child);
+      ops.push({ kind: 'rmdir', path: item.path, into: to });
+      return;
+    }
+    move(item, there ? available(to, item.folder, (n) => ` (${label} ${date})${n > 1 ? ` ${n}` : ''}`) : to);
+  };
+  const toFolder = (item) => {
+    if (item.folder && target.toLowerCase() === item.path.toLowerCase()) {
+      placed.push({ path: item.path, to: item.path, folder: true });
+      return;
+    }
+    if (item.folder && inside(target, item.path)) { skipped.push({ path: item.path, reason: 'inside' }); return; }
+    if (parentOf(item.path).toLowerCase() === target.toLowerCase()) {
+      placed.push({ path: item.path, to: item.path, folder: item.folder });
+      return;
+    }
+    const to = joinPath(target, item.name);
+    if (at(to) === null) move(item, to);
+    else if (item.folder) skipped.push({ path: item.path, reason: 'exists' });
+    else move(item, available(to, false, (n) => ` ${n}`));
+  };
+  for (const item of outermost(items)) {
+    if (archive && !inside(item.path, archive)) toArchive(item);
+    else toFolder(item);
+  }
+  return { ops, skipped, placed };
+}
+
+function movesOf(entries) {
+  const moves = [];
+  for (const entry of entries) {
+    if (entry.type === 'rename') moves.unshift(entry);
+    else if (Array.isArray(entry.changes)) moves.unshift(...entry.changes.filter((change) => change?.kind === 'path'));
+  }
+  return moves;
+}
+
+function resolveLink(dir, href) {
+  const parts = dir ? dir.split('/') : [];
+  for (const name of href.split('/')) {
+    if (name === '..') { if (!parts.length) return null; parts.pop(); }
+    else if (name && name !== '.') parts.push(name);
+  }
+  return parts.length ? parts.join('/') : null;
+}
+
+function relativeLink(dir, path) {
+  const from = dir ? dir.split('/') : [], to = path.split('/');
+  let same = 0;
+  while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
+  return [...Array(from.length - same).fill('..'), ...to.slice(same)].join('/');
+}
+
+// CommonMark inline code span closer: finds exact run of `tickCount` backticks starting at or after `from`.
+function findClosingBackticks(str, from, tickCount) {
+  let i = from;
+  while (i < str.length) {
+    if (str[i] === '`') {
+      let run = 0;
+      while (i + run < str.length && str[i + run] === '`') run++;
+      if (run === tickCount) return i;
+      i += run;
+      continue;
+    }
+    i++;
+  }
+  return -1;
+}
+
+// Parses balanced `[...]` starting at `openBracket`, skipping escaped chars and inline code spans.
+function findClosingBracket(str, openBracket) {
+  let depth = 0;
+  let i = openBracket;
+  while (i < str.length) {
+    const ch = str[i];
+    if (ch === '\\') { i += 2; continue; }
+    if (ch === '`') {
+      let ticks = 0;
+      while (i + ticks < str.length && str[i + ticks] === '`') ticks++;
+      const close = findClosingBackticks(str, i + ticks, ticks);
+      if (close >= 0) { i = close + ticks; continue; }
+      i += ticks;
+      continue;
+    }
+    if (ch === '[') depth++;
+    else if (ch === ']') {
+      depth--;
+      if (depth === 0) return i;
+    }
+    i++;
+  }
+  return -1;
+}
+
+// Parses an inline destination inside `(` ... `)` at `openParen`, returning `{ destStart, destEnd }` (just the URL
+// slice, excluding optional title / trailing whitespace) or null when not a valid inline link destination.
+function parseInlineDestination(str, openParen) {
+  let i = openParen + 1;
+  while (i < str.length && (str[i] === ' ' || str[i] === '\t')) i++;
+  if (i >= str.length || str[i] === ')') return null;
+  if (str[i] === '<') {
+    const destStart = i;
+    i++;
+    while (i < str.length) {
+      if (str[i] === '\\') { i += 2; continue; }
+      if (str[i] === '<') return null;
+      if (str[i] === '>') {
+        const destEnd = i + 1;
+        let k = destEnd;
+        while (k < str.length && (str[k] === ' ' || str[k] === '\t')) k++;
+        if (k < str.length && (str[k] === ')' || str[k] === '"' || str[k] === "'" || str[k] === '(')) {
+          return { destStart, destEnd };
+        }
+        return null;
+      }
+      i++;
+    }
+    return null;
+  }
+  const destStart = i;
+  let parenDepth = 0;
+  while (i < str.length) {
+    const ch = str[i];
+    if (ch === '\\') { i += 2; continue; }
+    if (ch === ' ' || ch === '\t') break;
+    if (ch === '(') parenDepth++;
+    else if (ch === ')') {
+      if (parenDepth === 0) break;
+      parenDepth--;
+    }
+    i++;
+  }
+  if (parenDepth !== 0 || i === destStart) return null;
+  return { destStart, destEnd: i };
+}
+
+// Rewrites relative Markdown links in one non-code segment, honoring CommonMark multi-backtick code spans and
+// balanced `[bracket]` link titles (SLICE7-04).
+function rewriteProseLinks(part, fix) {
+  let out = '';
+  let i = 0;
+  while (i < part.length) {
+    const ch = part[i];
+    if (ch === '\\') {
+      out += part.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      let ticks = 0;
+      while (i + ticks < part.length && part[i + ticks] === '`') ticks++;
+      const close = findClosingBackticks(part, i + ticks, ticks);
+      if (close >= 0) {
+        out += part.slice(i, close + ticks);
+        i = close + ticks;
+      } else {
+        out += part.slice(i, i + ticks);
+        i += ticks;
+      }
+      continue;
+    }
+    const isImage = ch === '!' && part[i + 1] === '[';
+    if (isImage || ch === '[') {
+      const open = isImage ? i + 1 : i;
+      const close = findClosingBracket(part, open);
+      if (close >= 0 && part[close + 1] === '(') {
+        const dest = parseInlineDestination(part, close + 1);
+        if (dest) {
+          const inner = part.slice(open + 1, close);
+          // Re-scan inside label only when it contains nested image syntax `![...](...)`.
+          const fixedInner = inner.includes('![') ? rewriteProseLinks(inner, fix) : inner;
+          const fixedRaw = fix(part.slice(dest.destStart, dest.destEnd));
+          out += `${isImage ? '!' : ''}[${fixedInner}${part.slice(close, dest.destStart)}${fixedRaw}`;
+          i = dest.destEnd;
+          continue;
+        }
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function stripBlockquotePrefix(line) {
+  const m = /^(?: {0,3}> ?)+/.exec(line);
+  if (!m) return { depth: 0, text: line };
+  const depth = (m[0].match(/>/g) ?? []).length;
+  return { depth, text: line.slice(m[0].length) };
+}
+
+// Rewrites moved note's strictly-relative links when prose changes folder (`SLICE7-04`). Uses orbit-core's
+// CommonMark `parseFenceOpen`, `isFenceClose`, `isMathFenceLine` plus multi-backtick inline code & balanced labels.
+function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
+  const oldDir = parentOf(from), newDir = parentOf(to);
+  if (oldDir === newDir || typeof text !== 'string') return text;
+  const fix = (raw) => {
+    const angle = raw.startsWith('<') && raw.endsWith('>');
+    const href = angle ? raw.slice(1, -1) : raw;
+    if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('/')) return raw;
+    const hash = href.indexOf('#');
+    const part = hash < 0 ? href : href.slice(0, hash), subpath = hash < 0 ? '' : href.slice(hash);
+    let path = part;
+    try { path = decodeURIComponent(part); } catch { /* keep it as written */ }
+    if (!path) return raw;
+    const now = resolveLink(newDir, path);
+    if (now && exists(now)) return raw;
+    const before = resolveLink(oldDir, path);
+    const target = before && moved(before);
+    if (!target || !exists(target)) return raw;
+    const link = relativeLink(newDir, target);
+    if (angle) return `<${link}${subpath}>`;
+    const encoded = /%(?!20)[0-9a-f]{2}/i.test(part) ? encodeURI(link) : link.replace(/ /g, '%20');
+    return /[()<>\s]/.test(encoded) ? `<${link}${subpath}>` : `${encoded}${subpath}`;
+  };
+  const lines = text.split('\n');
+  if (lines[0] === '---') {
+    const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(line));
+    if (end > 0 && lines.slice(1, end).some((line) => /^orbit_kind:\s*["']?personal-(tasks|board)["']?\s*$/.test(line))) return text;
+  }
+  let fence = null, fenceQuoteDepth = 0, front = lines[0] === '---', math = false, inRemark = false, indented = false, blank = true;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (front) { if (index > 0 && /^(---|\.\.\.)\s*$/.test(line)) front = false; continue; }
+    const wasBlank = blank;
+    const { depth: quoteDepth, text: body } = stripBlockquotePrefix(line);
+    blank = !body.trim();
+    if (!inRemark) {
+      if (fence) {
+        if (quoteDepth < fenceQuoteDepth || isFenceClose(body, fence)) {
+          fence = null;
+          fenceQuoteDepth = 0;
+        }
+        continue;
+      }
+      const opened = parseFenceOpen(body);
+      if (opened) {
+        fence = opened;
+        fenceQuoteDepth = quoteDepth;
+        continue;
+      }
+      if (math) {
+        if (body.includes('$$')) math = false;
+        continue;
+      }
+      if (isMathFenceLine(body)) {
+        if ((body.match(/\$\$/g) ?? []).length % 2 === 1) math = true;
+        continue;
+      }
+      indented = /^( {4}|\t)/.test(body) && (indented || wasBlank) ? true : blank ? indented : false;
+      if (indented && !blank) continue;
+    }
+    let out = '', rest = line;
+    while (rest) {
+      if (inRemark) {
+        const close = rest.indexOf('-->');
+        if (close < 0) { out += rest; rest = ''; break; }
+        out += rest.slice(0, close + 3); rest = rest.slice(close + 3); inRemark = false;
+      } else {
+        const open = rest.indexOf('<!--');
+        if (open < 0) { out += rewriteProseLinks(rest, fix); rest = ''; break; }
+        out += rewriteProseLinks(rest.slice(0, open), fix) + '<!--'; rest = rest.slice(open + 4); inRemark = true;
+      }
+    }
+    lines[index] = out;
+  }
+  return lines.join('\n');
+}
+
+module.exports = {
+  inside,
+  joinPath,
+  traceOps,
+  kindAfter,
+  checkOp,
+  invalidOp,
+  outermost,
+  outermostItems,
+  planDrop,
+  movesOf,
+  resolveLink,
+  relativeLink,
+  relinkMoved,
+};
+
+},
+"orbit-core/markdown/fences.js": (module, exports) => {
+"use strict";
+
+/**
+ * Shared fenced code, display math, inline code, and HTML remark scanner (`V2-ARCH-07`, `V3-30`).
+ */
+
+function parseFenceOpen(line) {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
+  if (!m) return null;
+  const char = m[1][0];
+  const info = m[2] || "";
+  if (char === "`" && info.includes("`")) return null;
+  return { char, length: m[1].length, info };
+}
+
+function isFenceClose(line, open) {
+  if (!open) return false;
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
+  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
+}
+
+function isMathFenceLine(line) {
+  return /^ {0,3}\$\$/.test(String(line || ""));
+}
+
+/**
+ * Returns one status object per line (`protected`, `inFence`, `inMath`, `inComment`, `isFenceEdge`).
+ */
+function scanLineProtection(lines) {
+  const flags = Array.from({ length: lines.length }, () => ({
+    protected: false,
+    inFence: false,
+    inMath: false,
+    inComment: false,
+    isFenceEdge: false,
+  }));
+
+  let fence = null;
+  let inMath = false;
+  let inComment = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = String(lines[i] ?? "");
+    const f = flags[i];
+
+    if (fence) {
+      f.protected = true;
+      f.inFence = true;
+      if (isFenceClose(line, fence)) {
+        f.isFenceEdge = true;
+        fence = null;
+      }
+      continue;
+    }
+
+    if (inMath) {
+      f.protected = true;
+      f.inMath = true;
+      if (/^\s*\$\$\s*$/.test(line)) {
+        f.isFenceEdge = true;
+        inMath = false;
+      }
+      continue;
+    }
+
+    if (inComment) {
+      f.protected = true;
+      f.inComment = true;
+      if (line.includes("-->")) inComment = false;
+      continue;
+    }
+
+    const opened = parseFenceOpen(line);
+    if (opened) {
+      f.protected = true;
+      f.inFence = true;
+      f.isFenceEdge = true;
+      fence = opened;
+      continue;
+    }
+
+    if (isMathFenceLine(line)) {
+      f.protected = true;
+      f.inMath = true;
+      f.isFenceEdge = true;
+      if (!/^\s*\$\$.+\$\$\s*$/.test(line)) inMath = true;
+      continue;
+    }
+
+    if (/^\s*<!--/.test(line)) {
+      f.protected = true;
+      f.inComment = true;
+      if (!line.includes("-->")) inComment = true;
+    }
+  }
+
+  return flags;
+}
+
+/**
+ * Scans inline `` `code` ``, `$$...$$`, `$...$`, and `<!-- ... -->` character offsets in a string.
+ */
+function protectedCharRanges(text) {
+  const source = String(text ?? "");
+  const ranges = [];
+  const lineStarts = [0];
+  for (let i = 0; i < source.length; i++) {
+    if (source[i] === "\n") lineStarts.push(i + 1);
+  }
+  const lines = source.split("\n");
+  const lineFlags = scanLineProtection(lines);
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    if (!lineFlags[idx].protected) continue;
+    const start = lineStarts[idx];
+    const end = idx + 1 < lineStarts.length ? lineStarts[idx + 1] - 1 : source.length;
+    ranges.push([start, end]);
+  }
+
+  // Inline code spans and remarks on non-fence lines.
+  const INLINE = /(`+)([^`\n]*?)\1|<!--[\s\S]*?(?:-->|$)|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
+  INLINE.lastIndex = 0;
+  for (let match = INLINE.exec(source); match; match = INLINE.exec(source)) {
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged = [];
+  for (const [s, e] of ranges) {
+    if (!merged.length || s > merged.at(-1)[1]) merged.push([s, e]);
+    else merged.at(-1)[1] = Math.max(merged.at(-1)[1], e);
+  }
+  return merged;
+}
+
+function insideRanges(offset, ranges) {
+  let lo = 0;
+  let hi = ranges.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [s, e] = ranges[mid];
+    if (offset < s) hi = mid - 1;
+    else if (offset >= e) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
+/**
+ * Selects a safe line index within `[startIdx, endIdx]` for placing a `^block-id` anchor (`V3-30`).
+ * Never returns a fenced code delimiter, line inside a code/math block, or multi-line HTML remark.
+ * Returns -1 when no unprotected non-blank line exists inside the slice.
+ */
+function safeAnchorLineIndex(lines, startIdx = 0, endIdx = lines.length - 1, preferIdx = endIdx) {
+  const flags = scanLineProtection(lines);
+  const lo = Math.max(0, startIdx);
+  const hi = Math.min(lines.length - 1, endIdx);
+  const clampedPrefer = Math.max(lo, Math.min(hi, preferIdx));
+  const isSafe = idx => idx >= lo && idx <= hi && !flags[idx]?.protected && String(lines[idx] ?? "").trim().length > 0;
+
+  if (isSafe(clampedPrefer)) return clampedPrefer;
+  for (let i = clampedPrefer - 1; i >= lo; i--) if (isSafe(i)) return i;
+  for (let i = clampedPrefer + 1; i <= hi; i++) if (isSafe(i)) return i;
+  return -1;
+}
+
+const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
+const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+
+function unquoteFenceLine(line) {
+  const prefix = QUOTE_PREFIX.exec(String(line || ""))[0];
+  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || "").slice(prefix.length) };
+}
+
+function fenceOpener(line) {
+  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
+  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
+  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
+}
+
+function fenceCloses(open, line) {
+  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
+  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
+}
+
+const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
+
+function fencedBlocks(text) {
+  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
+  for (let index = 0; index < lines.length; index++) {
+    const open = fenceOpener(lines[index]);
+    if (!open) continue;
+    const body = [];
+    let end = index + 1;
+    for (; end < lines.length; end++) {
+      if (fenceLeft(open, lines[end])) { end--; break; }
+      if (fenceCloses(open, lines[end])) break;
+      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
+      body.push(rest.slice(Math.min(indent, open.indent)));
+    }
+    end = Math.min(end, lines.length - 1);
+    blocks.push({ line: index, end, info: open.info, body: body.join("\n") });
+    index = end;
+  }
+  return blocks;
+}
+
+module.exports = {
+  parseFenceOpen,
+  isFenceClose,
+  isMathFenceLine,
+  scanLineProtection,
+  protectedCharRanges,
+  insideRanges,
+  safeAnchorLineIndex,
+  fenceOpener,
+  fenceCloses,
+  fenceLeft,
+  fencedBlocks,
 };
 
 },
@@ -4133,6 +5601,10 @@ class PolicyController {
     if (reason === 'top' || reason?.kind === 'top') return this.topText();
     if (reason === 'protected' || reason?.kind === 'protected') return this.protectedText();
     if (reason?.kind === 'access') return getT().accessOnly(reason.who || this.configuredMaintainers().join(', '));
+    if (typeof reason === 'string' && reason.startsWith('access:')) {
+      const who = reason.slice('access:'.length).split(',').map((s) => s.trim()).filter(Boolean).join(', ');
+      return getT().accessOnly(who || this.configuredMaintainers().join(', '));
+    }
     return String(reason);
   }
 
@@ -4145,10 +5617,20 @@ class PolicyController {
     const rootName = this.plugin.settings.memberRoot;
     const login = this.actorLogin();
     if (!rootName || !login) return null;
-    const folder = this.plugin.vaultItem?.(rootName);
-    if (!(folder instanceof TFolder)) return null;
-    for (const child of folder.children ?? []) {
-      if (child instanceof TFolder && memberLoginFromFolderName(child.name) === login) return child;
+    const root = this.plugin.vaultItem?.(rootName);
+    if (!(root instanceof TFolder)) return null;
+    for (const path of this.ownFolders ?? []) {
+      const folder = this.plugin.vaultItem?.(path);
+      if (folder instanceof TFolder) return folder;
+    }
+    const queue = [root];
+    while (queue.length) {
+      const folder = queue.shift();
+      for (const child of folder.children ?? []) {
+        if (!(child instanceof TFolder)) continue;
+        if (memberLoginFromFolderName(child.name) === login) return child;
+        queue.push(child);
+      }
     }
     return null;
   }
@@ -4173,17 +5655,29 @@ class PolicyController {
       const rootItem = fileItems[scope.path];
       if (rootItem?.collapsed) rootItem.setCollapsed?.(false);
 
-      const children = [...(scope.children ?? [])].filter((item) => item instanceof TFolder);
-      for (const child of children) {
-        if (generation !== this.memberGeneration || plugin.unloading) return;
-        const owner = (await readMemberMarker(this.app, child)) ?? memberLoginFromFolderName(child.name);
-        if (owner) {
-          const item = fileItems[child.path];
-          item?.setCollapsed?.(owner !== login);
+      const own = new Set();
+      const others = new Set();
+      const queue = [scope];
+      while (queue.length) {
+        const folder = queue.shift();
+        for (const child of folder.children ?? []) {
+          if (!(child instanceof TFolder)) continue;
+          const owner = (await readMemberMarker(this.app, child)) ?? memberLoginFromFolderName(child.name);
+          if (owner) (owner === login ? own : others).add(child);
+          else queue.push(child);
+          if (performance.now() - sliceStart >= YIELD_MS) {
+            await yieldToFrame();
+            sliceStart = performance.now();
+          }
+          if (generation !== this.memberGeneration || plugin.unloading) return;
         }
-        if (performance.now() - sliceStart >= YIELD_MS) {
-          await yieldToFrame();
-          sliceStart = performance.now();
+      }
+      for (const folder of own) others.delete(folder);
+      this.ownFolders = [...own].map((folder) => folder.path).sort((a, b) => a.localeCompare(b));
+      for (const folder of others) fileItems[folder.path]?.setCollapsed?.(true);
+      for (const folder of [...own].sort((a, b) => a.path.localeCompare(b.path))) {
+        for (let level = folder; level && level !== scope && !isRoot(level); level = level.parent) {
+          fileItems[level.path]?.setCollapsed?.(false);
         }
       }
       this.memberShownLogin.set(view, login);
@@ -4194,23 +5688,86 @@ class PolicyController {
     if (view) this.memberShownLogin.delete(view);
   }
 
+  handles(logins) {
+    const sep = getT().ownersSeparator === '；' ? '、' : ', ';
+    return logins.map((login) => `@${String(login).replace(/^@/, '')}`).join(sep);
+  }
+
+  ownerRules() {
+    if (this.owners !== undefined) return this.owners;
+    this.owners = null;
+    try {
+      const rules = this.identityApi()?.access?.rules?.();
+      if (rules && typeof rules === 'object') {
+        this.owners = new Map();
+        for (const [key, rule] of Object.entries(rules)) {
+          if (!key.endsWith('/') || !rule || typeof rule !== 'object') continue;
+          const owners = Array.isArray(rule.owners) ? rule.owners.filter((login) => typeof login === 'string' && login) : [];
+          const duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '';
+          if (owners.length || duty) this.owners.set(key.slice(0, -1).toLowerCase(), { owners, duty });
+        }
+      }
+    } catch {
+      this.owners = null;
+    }
+    return this.owners;
+  }
+
+  ownerTip(folderPath) {
+    this.ownerTips = this.ownerTips ?? new Map();
+    const key = String(folderPath).replace(/\/$/, '').toLowerCase();
+    if (this.ownerTips.has(key)) return this.ownerTips.get(key);
+    let tip = '';
+    try {
+      const api = this.identityApi()?.access;
+      const rule = typeof api?.effective === 'function' ? api.effective(folderPath) : null;
+      if (rule) {
+        const t = getT();
+        const rules = this.ownerRules();
+        const duty = typeof rule.duty === 'string' ? rule.duty.trim().slice(0, 200) : '';
+        if (rules) {
+          const named = new Set();
+          const groups = [];
+          for (const source of [...(rule.sources?.owners ?? [])].reverse()) {
+            const srcPath = String(source).replace(/\/$/, '');
+            const logins = (rules.get(srcPath.toLowerCase())?.owners ?? []).filter((login) => !named.has(login));
+            for (const login of logins) named.add(login);
+            if (logins.length) {
+              const who = this.handles(logins);
+              groups.push(srcPath.toLowerCase() === key ? who : t.ownersFrom(who, srcPath));
+            }
+          }
+          if (groups.length || duty) tip = t.ownersTip(groups.join(t.ownersSeparator), duty);
+        } else {
+          const owners = Array.isArray(rule.owners) ? rule.owners.filter((login) => typeof login === 'string' && login) : [];
+          const ownerSource = String(rule.sources?.owners?.at?.(-1) ?? '').replace(/\/$/, '');
+          const who = owners.length
+            ? (ownerSource && ownerSource.toLowerCase() !== key ? t.ownersFrom(this.handles(owners), ownerSource) : this.handles(owners))
+            : '';
+          if (who || duty) tip = t.ownersTip(who, duty);
+        }
+      }
+    } catch {
+      tip = '';
+    }
+    this.ownerTips.set(key, tip);
+    return tip;
+  }
+
+  forgetOwners() {
+    this.owners = undefined;
+    this.ownerTips = null;
+  }
+
   paintRowMeta(row) {
     const path = row?.dataset?.path;
-    const api = this.identityApi()?.access;
-    if (!path || typeof api?.effective !== 'function') return;
-    const info = api.effective(path);
-    const owners = info?.owners ?? [];
-    if (!owners.length && !info?.duty) return;
-    const t = getT();
-    const ownerSource = info.sources?.owners?.at?.(-1) ?? '';
-    const who = ownerSource && ownerSource.replace(/\/$/, '').toLowerCase() !== path.toLowerCase()
-      ? t.ownersFrom(owners.join(', '), ownerSource.replace(/\/$/, ''))
-      : owners.join(', ');
-    const tip = t.ownersTip(who, info.duty || '');
-    if (row.dataset.orbitOwnersTip !== tip) {
-      row.dataset.orbitOwnersTip = tip;
-      setTooltip?.(row, tip);
-    }
+    if (!path) return;
+    const isFolder = typeof this.plugin.vaultItem === 'function' ? this.plugin.vaultItem(path) instanceof TFolder : true;
+    const tip = isFolder ? this.ownerTip(path) : '';
+    if ((row.dataset.orbitOwnersTip ?? '') === tip) return;
+    row.dataset.orbitOwnersTip = tip;
+    if (tip) setTooltip?.(row, tip, { placement: 'right' });
+    else row.removeAttribute?.('aria-label');
   }
 
   addSingleItemMenus(menu, item, own) {
@@ -4318,647 +5875,6 @@ module.exports = {
   SWITCHER_EXAMPLES,
   sanitizeSettings,
   teamSharing,
-};
-
-},
-"split-explorer/src/disk-move.js": (module, exports) => {
-'use strict';
-
-const { TFolder } = require('obsidian');
-const { parseFenceOpen, isFenceClose, isMathFenceLine } = __orbitUse("orbit-core/markdown/fences.js");
-const { safeVaultPath } = __orbitUse("split-explorer/src/settings-core.js");
-const { parentOf } = __orbitUse("split-explorer/src/hidden.js");
-
-// Whether `path` is `folder` or inside it; every path is inside the vault root ('').
-function inside(path, folder) {
-  if (folder === '') return true;
-  const lower = String(path).toLowerCase(), base = String(folder).toLowerCase();
-  return lower === base || lower.startsWith(`${base}/`);
-}
-
-function joinPath(folder, name) {
-  return folder ? `${folder}/${name}` : name;
-}
-
-// Where an item at `path` after the steps comes from before them: { path }, { created } for a folder the
-// steps made, or { gone } when the steps moved or removed what was there and nothing took its place.
-function traceOps(ops, path) {
-  let current = path;
-  for (let index = ops.length - 1; index >= 0; index--) {
-    const op = ops[index];
-    if (op.kind === 'path') {
-      if (inside(current, op.to)) current = op.from + current.slice(op.to.length);
-      else if (inside(current, op.from)) return { gone: true };
-    } else if (op.kind === 'mkdir') {
-      if (current.toLowerCase() === op.path.toLowerCase()) return { created: true };
-      if (inside(current, op.path)) return { gone: true };
-    } else if (op.kind === 'rmdir' && inside(current, op.path)) return { gone: true };
-  }
-  return { path: current };
-}
-
-function kindAfter(ops, path, kind) {
-  if (path === '') return 'folder';
-  const traced = traceOps(ops, path);
-  if (traced.gone) return null;
-  if (traced.created) return 'folder';
-  return kind(traced.path) ?? null;
-}
-
-function checkOp(ops, op, kind) {
-  const at = (path) => kindAfter(ops, path, kind);
-  if (op.kind === 'path') {
-    if (!safeVaultPath(op.from) || !safeVaultPath(op.to)) return 'unsafe';
-    if (at(op.from) !== (op.folder ? 'folder' : 'file')) return 'missing';
-    if (op.folder && inside(op.to, op.from)) return 'inside';
-    if (at(op.to) !== null) return 'exists';
-    return at(parentOf(op.to)) === 'folder' ? null : 'missing';
-  }
-  if (op.kind === 'mkdir') {
-    if (!safeVaultPath(op.path)) return 'unsafe';
-    const there = at(op.path);
-    if (there === 'folder') return 'present';
-    if (there) return 'exists';
-    return at(parentOf(op.path)) === 'folder' ? null : 'missing';
-  }
-  if (op.kind === 'rmdir') return safeVaultPath(op.path) && at(op.path) === 'folder' ? null : 'missing';
-  return 'unsafe';
-}
-
-function invalidOp(ops, kind) {
-  for (let index = 0; index < ops.length; index++) {
-    const op = ops[index];
-    const reason = checkOp(ops.slice(0, index), op, kind);
-    if (reason && reason !== 'present' && !(op.kind === 'rmdir' && reason === 'missing')) return { op, reason };
-  }
-  return null;
-}
-
-function outermost(items) {
-  const seen = new Set();
-  return items.filter((item) => {
-    const key = item.path.toLowerCase();
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return !items.some((other) => other.folder && other.path.toLowerCase() !== key && inside(item.path, other.path));
-  });
-}
-
-function outermostItems(items) {
-  const unique = [...new Set(items)];
-  return unique.filter((item) => !unique.some((other) => other !== item && other instanceof TFolder && inside(item.path, other.path)));
-}
-
-function planDrop(items, target, { archive = null, kind, children = () => [], date = '', label = 'archived', realPath = () => null } = {}) {
-  const ops = [], skipped = [], placed = [];
-  const at = (path) => kindAfter(ops, path, kind);
-  const spell = (path) => {
-    let out = '';
-    for (const name of path.split('/')) {
-      const candidate = joinPath(out, name), lower = candidate.toLowerCase();
-      const made = ops.find((op) => op.kind === 'mkdir' && op.path.toLowerCase() === lower)?.path;
-      const real = at(candidate) ? realPath(candidate) : null;
-      out = made ?? (real && real.toLowerCase() === lower ? joinPath(out, real.slice(real.length - name.length)) : candidate);
-    }
-    return out;
-  };
-  const push = (op) => {
-    const reason = checkOp(ops, op, kind);
-    if (!reason) ops.push(op);
-    return reason === 'present' ? null : reason;
-  };
-  const ensureFolder = (path) => {
-    if (at(path) === 'folder') return true;
-    if (at(path) || !ensureFolder(parentOf(path))) return false;
-    return push({ kind: 'mkdir', path }) === null;
-  };
-  const available = (path, folder, suffix) => {
-    const parent = parentOf(path), name = parent ? path.slice(parent.length + 1) : path;
-    const dot = folder ? -1 : name.lastIndexOf('.');
-    const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
-    for (let n = 1; n < 1000; n++) {
-      const candidate = joinPath(parent, `${base}${suffix(n)}${ext}`);
-      if (at(candidate) === null) return candidate;
-    }
-    return null;
-  };
-  const move = (item, to) => {
-    const reason = to === null ? 'exists' : !ensureFolder(parentOf(to)) ? 'missing'
-      : push({ kind: 'path', from: item.path, to, folder: item.folder });
-    if (reason) skipped.push({ path: item.path, reason });
-    else placed.push({ path: item.path, to, folder: item.folder });
-  };
-  const toArchive = (item) => {
-    if (inside(archive, item.path)) { skipped.push({ path: item.path, reason: 'inside' }); return; }
-    const to = spell(`${archive}/${item.path}`);
-    const there = at(to);
-    if (item.folder && there === 'folder') {
-      for (const child of children(item.path)) toArchive(child);
-      ops.push({ kind: 'rmdir', path: item.path, into: to });
-      return;
-    }
-    move(item, there ? available(to, item.folder, (n) => ` (${label} ${date})${n > 1 ? ` ${n}` : ''}`) : to);
-  };
-  const toFolder = (item) => {
-    if (item.folder && target.toLowerCase() === item.path.toLowerCase()) {
-      placed.push({ path: item.path, to: item.path, folder: true });
-      return;
-    }
-    if (item.folder && inside(target, item.path)) { skipped.push({ path: item.path, reason: 'inside' }); return; }
-    if (parentOf(item.path).toLowerCase() === target.toLowerCase()) {
-      placed.push({ path: item.path, to: item.path, folder: item.folder });
-      return;
-    }
-    const to = joinPath(target, item.name);
-    if (at(to) === null) move(item, to);
-    else if (item.folder) skipped.push({ path: item.path, reason: 'exists' });
-    else move(item, available(to, false, (n) => ` ${n}`));
-  };
-  for (const item of outermost(items)) {
-    if (archive && !inside(item.path, archive)) toArchive(item);
-    else toFolder(item);
-  }
-  return { ops, skipped, placed };
-}
-
-function movesOf(entries) {
-  const moves = [];
-  for (const entry of entries) {
-    if (entry.type === 'rename') moves.unshift(entry);
-    else if (Array.isArray(entry.changes)) moves.unshift(...entry.changes.filter((change) => change?.kind === 'path'));
-  }
-  return moves;
-}
-
-function resolveLink(dir, href) {
-  const parts = dir ? dir.split('/') : [];
-  for (const name of href.split('/')) {
-    if (name === '..') { if (!parts.length) return null; parts.pop(); }
-    else if (name && name !== '.') parts.push(name);
-  }
-  return parts.length ? parts.join('/') : null;
-}
-
-function relativeLink(dir, path) {
-  const from = dir ? dir.split('/') : [], to = path.split('/');
-  let same = 0;
-  while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
-  return [...Array(from.length - same).fill('..'), ...to.slice(same)].join('/');
-}
-
-// CommonMark inline code span closer: finds exact run of `tickCount` backticks starting at or after `from`.
-function findClosingBackticks(str, from, tickCount) {
-  let i = from;
-  while (i < str.length) {
-    if (str[i] === '`') {
-      let run = 0;
-      while (i + run < str.length && str[i + run] === '`') run++;
-      if (run === tickCount) return i;
-      i += run;
-      continue;
-    }
-    i++;
-  }
-  return -1;
-}
-
-// Parses balanced `[...]` starting at `openBracket`, skipping escaped chars and inline code spans.
-function findClosingBracket(str, openBracket) {
-  let depth = 0;
-  let i = openBracket;
-  while (i < str.length) {
-    const ch = str[i];
-    if (ch === '\\') { i += 2; continue; }
-    if (ch === '`') {
-      let ticks = 0;
-      while (i + ticks < str.length && str[i + ticks] === '`') ticks++;
-      const close = findClosingBackticks(str, i + ticks, ticks);
-      if (close >= 0) { i = close + ticks; continue; }
-      i += ticks;
-      continue;
-    }
-    if (ch === '[') depth++;
-    else if (ch === ']') {
-      depth--;
-      if (depth === 0) return i;
-    }
-    i++;
-  }
-  return -1;
-}
-
-// Parses an inline destination inside `(` ... `)` at `openParen`, returning `{ destStart, destEnd }` (just the URL
-// slice, excluding optional title / trailing whitespace) or null when not a valid inline link destination.
-function parseInlineDestination(str, openParen) {
-  let i = openParen + 1;
-  while (i < str.length && (str[i] === ' ' || str[i] === '\t')) i++;
-  if (i >= str.length || str[i] === ')') return null;
-  if (str[i] === '<') {
-    const destStart = i;
-    i++;
-    while (i < str.length) {
-      if (str[i] === '\\') { i += 2; continue; }
-      if (str[i] === '<') return null;
-      if (str[i] === '>') {
-        const destEnd = i + 1;
-        let k = destEnd;
-        while (k < str.length && (str[k] === ' ' || str[k] === '\t')) k++;
-        if (k < str.length && (str[k] === ')' || str[k] === '"' || str[k] === "'" || str[k] === '(')) {
-          return { destStart, destEnd };
-        }
-        return null;
-      }
-      i++;
-    }
-    return null;
-  }
-  const destStart = i;
-  let parenDepth = 0;
-  while (i < str.length) {
-    const ch = str[i];
-    if (ch === '\\') { i += 2; continue; }
-    if (ch === ' ' || ch === '\t') break;
-    if (ch === '(') parenDepth++;
-    else if (ch === ')') {
-      if (parenDepth === 0) break;
-      parenDepth--;
-    }
-    i++;
-  }
-  if (parenDepth !== 0 || i === destStart) return null;
-  return { destStart, destEnd: i };
-}
-
-// Rewrites relative Markdown links in one non-code segment, honoring CommonMark multi-backtick code spans and
-// balanced `[bracket]` link titles (SLICE7-04).
-function rewriteProseLinks(part, fix) {
-  let out = '';
-  let i = 0;
-  while (i < part.length) {
-    const ch = part[i];
-    if (ch === '\\') {
-      out += part.slice(i, i + 2);
-      i += 2;
-      continue;
-    }
-    if (ch === '`') {
-      let ticks = 0;
-      while (i + ticks < part.length && part[i + ticks] === '`') ticks++;
-      const close = findClosingBackticks(part, i + ticks, ticks);
-      if (close >= 0) {
-        out += part.slice(i, close + ticks);
-        i = close + ticks;
-      } else {
-        out += part.slice(i, i + ticks);
-        i += ticks;
-      }
-      continue;
-    }
-    const isImage = ch === '!' && part[i + 1] === '[';
-    if (isImage || ch === '[') {
-      const open = isImage ? i + 1 : i;
-      const close = findClosingBracket(part, open);
-      if (close >= 0 && part[close + 1] === '(') {
-        const dest = parseInlineDestination(part, close + 1);
-        if (dest) {
-          const inner = part.slice(open + 1, close);
-          // Re-scan inside label only when it contains nested image syntax `![...](...)`.
-          const fixedInner = inner.includes('![') ? rewriteProseLinks(inner, fix) : inner;
-          const fixedRaw = fix(part.slice(dest.destStart, dest.destEnd));
-          out += `${isImage ? '!' : ''}[${fixedInner}${part.slice(close, dest.destStart)}${fixedRaw}`;
-          i = dest.destEnd;
-          continue;
-        }
-      }
-    }
-    out += ch;
-    i++;
-  }
-  return out;
-}
-
-function stripBlockquotePrefix(line) {
-  const m = /^(?: {0,3}> ?)+/.exec(line);
-  if (!m) return { depth: 0, text: line };
-  const depth = (m[0].match(/>/g) ?? []).length;
-  return { depth, text: line.slice(m[0].length) };
-}
-
-// Rewrites moved note's strictly-relative links when prose changes folder (`SLICE7-04`). Uses orbit-core's
-// CommonMark `parseFenceOpen`, `isFenceClose`, `isMathFenceLine` plus multi-backtick inline code & balanced labels.
-function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
-  const oldDir = parentOf(from), newDir = parentOf(to);
-  if (oldDir === newDir || typeof text !== 'string') return text;
-  const fix = (raw) => {
-    const angle = raw.startsWith('<') && raw.endsWith('>');
-    const href = angle ? raw.slice(1, -1) : raw;
-    if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('/')) return raw;
-    const hash = href.indexOf('#');
-    const part = hash < 0 ? href : href.slice(0, hash), subpath = hash < 0 ? '' : href.slice(hash);
-    let path = part;
-    try { path = decodeURIComponent(part); } catch { /* keep it as written */ }
-    if (!path) return raw;
-    const now = resolveLink(newDir, path);
-    if (now && exists(now)) return raw;
-    const before = resolveLink(oldDir, path);
-    const target = before && moved(before);
-    if (!target || !exists(target)) return raw;
-    const link = relativeLink(newDir, target);
-    if (angle) return `<${link}${subpath}>`;
-    const encoded = /%(?!20)[0-9a-f]{2}/i.test(part) ? encodeURI(link) : link.replace(/ /g, '%20');
-    return /[()<>\s]/.test(encoded) ? `<${link}${subpath}>` : `${encoded}${subpath}`;
-  };
-  const lines = text.split('\n');
-  if (lines[0] === '---') {
-    const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(line));
-    if (end > 0 && lines.slice(1, end).some((line) => /^orbit_kind:\s*["']?personal-(tasks|board)["']?\s*$/.test(line))) return text;
-  }
-  let fence = null, fenceQuoteDepth = 0, front = lines[0] === '---', math = false, inRemark = false, indented = false, blank = true;
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
-    if (front) { if (index > 0 && /^(---|\.\.\.)\s*$/.test(line)) front = false; continue; }
-    const wasBlank = blank;
-    const { depth: quoteDepth, text: body } = stripBlockquotePrefix(line);
-    blank = !body.trim();
-    if (!inRemark) {
-      if (fence) {
-        if (quoteDepth < fenceQuoteDepth || isFenceClose(body, fence)) {
-          fence = null;
-          fenceQuoteDepth = 0;
-        }
-        continue;
-      }
-      const opened = parseFenceOpen(body);
-      if (opened) {
-        fence = opened;
-        fenceQuoteDepth = quoteDepth;
-        continue;
-      }
-      if (math) {
-        if (body.includes('$$')) math = false;
-        continue;
-      }
-      if (isMathFenceLine(body)) {
-        if ((body.match(/\$\$/g) ?? []).length % 2 === 1) math = true;
-        continue;
-      }
-      indented = /^( {4}|\t)/.test(body) && (indented || wasBlank) ? true : blank ? indented : false;
-      if (indented && !blank) continue;
-    }
-    let out = '', rest = line;
-    while (rest) {
-      if (inRemark) {
-        const close = rest.indexOf('-->');
-        if (close < 0) { out += rest; rest = ''; break; }
-        out += rest.slice(0, close + 3); rest = rest.slice(close + 3); inRemark = false;
-      } else {
-        const open = rest.indexOf('<!--');
-        if (open < 0) { out += rewriteProseLinks(rest, fix); rest = ''; break; }
-        out += rewriteProseLinks(rest.slice(0, open), fix) + '<!--'; rest = rest.slice(open + 4); inRemark = true;
-      }
-    }
-    lines[index] = out;
-  }
-  return lines.join('\n');
-}
-
-module.exports = {
-  inside,
-  joinPath,
-  traceOps,
-  kindAfter,
-  checkOp,
-  invalidOp,
-  outermost,
-  outermostItems,
-  planDrop,
-  movesOf,
-  resolveLink,
-  relativeLink,
-  relinkMoved,
-};
-
-},
-"orbit-core/markdown/fences.js": (module, exports) => {
-"use strict";
-
-/**
- * Shared fenced code, display math, inline code, and HTML remark scanner (`V2-ARCH-07`, `V3-30`).
- */
-
-function parseFenceOpen(line) {
-  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
-  if (!m) return null;
-  const char = m[1][0];
-  const info = m[2] || "";
-  if (char === "`" && info.includes("`")) return null;
-  return { char, length: m[1].length, info };
-}
-
-function isFenceClose(line, open) {
-  if (!open) return false;
-  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
-  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
-}
-
-function isMathFenceLine(line) {
-  return /^ {0,3}\$\$/.test(String(line || ""));
-}
-
-/**
- * Returns one status object per line (`protected`, `inFence`, `inMath`, `inComment`, `isFenceEdge`).
- */
-function scanLineProtection(lines) {
-  const flags = Array.from({ length: lines.length }, () => ({
-    protected: false,
-    inFence: false,
-    inMath: false,
-    inComment: false,
-    isFenceEdge: false,
-  }));
-
-  let fence = null;
-  let inMath = false;
-  let inComment = false;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = String(lines[i] ?? "");
-    const f = flags[i];
-
-    if (fence) {
-      f.protected = true;
-      f.inFence = true;
-      if (isFenceClose(line, fence)) {
-        f.isFenceEdge = true;
-        fence = null;
-      }
-      continue;
-    }
-
-    if (inMath) {
-      f.protected = true;
-      f.inMath = true;
-      if (/^\s*\$\$\s*$/.test(line)) {
-        f.isFenceEdge = true;
-        inMath = false;
-      }
-      continue;
-    }
-
-    if (inComment) {
-      f.protected = true;
-      f.inComment = true;
-      if (line.includes("-->")) inComment = false;
-      continue;
-    }
-
-    const opened = parseFenceOpen(line);
-    if (opened) {
-      f.protected = true;
-      f.inFence = true;
-      f.isFenceEdge = true;
-      fence = opened;
-      continue;
-    }
-
-    if (isMathFenceLine(line)) {
-      f.protected = true;
-      f.inMath = true;
-      f.isFenceEdge = true;
-      if (!/^\s*\$\$.+\$\$\s*$/.test(line)) inMath = true;
-      continue;
-    }
-
-    if (/^\s*<!--/.test(line)) {
-      f.protected = true;
-      f.inComment = true;
-      if (!line.includes("-->")) inComment = true;
-    }
-  }
-
-  return flags;
-}
-
-/**
- * Scans inline `` `code` ``, `$$...$$`, `$...$`, and `<!-- ... -->` character offsets in a string.
- */
-function protectedCharRanges(text) {
-  const source = String(text ?? "");
-  const ranges = [];
-  const lineStarts = [0];
-  for (let i = 0; i < source.length; i++) {
-    if (source[i] === "\n") lineStarts.push(i + 1);
-  }
-  const lines = source.split("\n");
-  const lineFlags = scanLineProtection(lines);
-
-  for (let idx = 0; idx < lines.length; idx++) {
-    if (!lineFlags[idx].protected) continue;
-    const start = lineStarts[idx];
-    const end = idx + 1 < lineStarts.length ? lineStarts[idx + 1] - 1 : source.length;
-    ranges.push([start, end]);
-  }
-
-  // Inline code spans and remarks on non-fence lines.
-  const INLINE = /(`+)([^`\n]*?)\1|<!--[\s\S]*?(?:-->|$)|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
-  INLINE.lastIndex = 0;
-  for (let match = INLINE.exec(source); match; match = INLINE.exec(source)) {
-    ranges.push([match.index, match.index + match[0].length]);
-  }
-
-  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const merged = [];
-  for (const [s, e] of ranges) {
-    if (!merged.length || s > merged.at(-1)[1]) merged.push([s, e]);
-    else merged.at(-1)[1] = Math.max(merged.at(-1)[1], e);
-  }
-  return merged;
-}
-
-function insideRanges(offset, ranges) {
-  let lo = 0;
-  let hi = ranges.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const [s, e] = ranges[mid];
-    if (offset < s) hi = mid - 1;
-    else if (offset >= e) lo = mid + 1;
-    else return true;
-  }
-  return false;
-}
-
-/**
- * Selects a safe line index within `[startIdx, endIdx]` for placing a `^block-id` anchor (`V3-30`).
- * Never returns a fenced code delimiter, line inside a code/math block, or multi-line HTML remark.
- * Returns -1 when no unprotected non-blank line exists inside the slice.
- */
-function safeAnchorLineIndex(lines, startIdx = 0, endIdx = lines.length - 1, preferIdx = endIdx) {
-  const flags = scanLineProtection(lines);
-  const lo = Math.max(0, startIdx);
-  const hi = Math.min(lines.length - 1, endIdx);
-  const clampedPrefer = Math.max(lo, Math.min(hi, preferIdx));
-  const isSafe = idx => idx >= lo && idx <= hi && !flags[idx]?.protected && String(lines[idx] ?? "").trim().length > 0;
-
-  if (isSafe(clampedPrefer)) return clampedPrefer;
-  for (let i = clampedPrefer - 1; i >= lo; i--) if (isSafe(i)) return i;
-  for (let i = clampedPrefer + 1; i <= hi; i++) if (isSafe(i)) return i;
-  return -1;
-}
-
-const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
-const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
-
-function unquoteFenceLine(line) {
-  const prefix = QUOTE_PREFIX.exec(String(line || ""))[0];
-  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || "").slice(prefix.length) };
-}
-
-function fenceOpener(line) {
-  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
-  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
-  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
-}
-
-function fenceCloses(open, line) {
-  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
-  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
-}
-
-const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
-
-function fencedBlocks(text) {
-  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
-  for (let index = 0; index < lines.length; index++) {
-    const open = fenceOpener(lines[index]);
-    if (!open) continue;
-    const body = [];
-    let end = index + 1;
-    for (; end < lines.length; end++) {
-      if (fenceLeft(open, lines[end])) { end--; break; }
-      if (fenceCloses(open, lines[end])) break;
-      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
-      body.push(rest.slice(Math.min(indent, open.indent)));
-    }
-    end = Math.min(end, lines.length - 1);
-    blocks.push({ line: index, end, info: open.info, body: body.join("\n") });
-    index = end;
-  }
-  return blocks;
-}
-
-module.exports = {
-  parseFenceOpen,
-  isFenceClose,
-  isMathFenceLine,
-  scanLineProtection,
-  protectedCharRanges,
-  insideRanges,
-  safeAnchorLineIndex,
-  fenceOpener,
-  fenceCloses,
-  fenceLeft,
-  fencedBlocks,
 };
 
 },
@@ -6988,6 +7904,7 @@ const {
   HISTORY_PAGE,
   HISTORY_VERSION,
   HOVER_OPEN_MS,
+  HUMAN,
   ICONS,
   KINDS,
   KIND_ICONS,
@@ -8080,7 +8997,7 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   undecorate(view) {
-    this.suite?.closeSpecialList?.(view);
+    this.suite?.teardownSpecialList?.(view) ?? this.suite?.closeSpecialList?.(view);
     this.removeRow(view);
     this.removeModeButtons(view);
     const bar = this.filterBars?.get(view);
@@ -8601,7 +9518,15 @@ class SplitExplorerCorePlugin extends Plugin {
   createRefusal(kind, folder, section = null, options = {}) {
     const parent = folder ?? this.app.vault.getRoot();
     const refusal = this.mayChange('create', null, isRoot(parent) ? '' : parent.path, options);
-    if (refusal) return refusal;
+    if (refusal) {
+      if (typeof refusal === 'string') return refusal;
+      if (refusal.kind === 'top' || refusal.kind === 'protected') return refusal.kind;
+      if (refusal.kind === 'access') {
+        const who = String(refusal.who || '').split(',').map((s) => s.trim()).filter(Boolean).join(',');
+        return `access:${who}`;
+      }
+      return refusal.kind ? String(refusal.kind) : String(refusal);
+    }
     const note = kind === 'file' || kind === 'md';
     return section && !note && !this.mayWriteRules() && this.classifier.sectionOf(parent) !== section ? 'protected' : null;
   }
@@ -11497,570 +12422,6 @@ module.exports = {
   SnapshotModal,
   HistoryModal,
   PathSuggest,
-};
-
-},
-"split-explorer/src/obsidian-hooks.js": (module, exports) => {
-'use strict';
-
-const {
-  FileSystemAdapter,
-  FuzzySuggestModal,
-  TFile,
-  TFolder,
-  debounce,
-  normalizePath,
-  setIcon,
-} = require('obsidian');
-const {
-  ADAPTER_METHODS,
-  AGENT,
-  CORE_VIEW,
-  EXPLORER_METHODS,
-  GIT_PLUGIN,
-  YIELD_MS,
-  createDetachedDiv,
-  yieldToFrame,
-} = __orbitUse("split-explorer/src/constants.js");
-const { parentOf, revealHidden } = __orbitUse("split-explorer/src/hidden.js");
-const { isHiddenPath } = __orbitUse("split-explorer/src/settings-core.js");
-const { isRoot } = __orbitUse("split-explorer/src/classifier.js");
-const { getT } = __orbitUse("split-explorer/src/strings-core.js");
-
-// Replaces object[name] with factory(original) and returns an uninstaller. If something
-// else wraps the method after us, uninstalling keeps its wrapper and turns ours into a
-// pass-through, so neither change is lost.
-function wrapMethod(object, name, factory) {
-  if (!object || typeof object[name] !== 'function') return () => {};
-  const original = object[name];
-  const hadOwn = Object.prototype.hasOwnProperty.call(object, name);
-  const replacement = factory(original);
-  let active = true;
-  const wrapper = function (...args) {
-    return (active ? replacement : original).apply(this, args);
-  };
-  object[name] = wrapper;
-  return () => {
-    active = false;
-    if (object[name] !== wrapper) return;
-    if (hadOwn) object[name] = original;
-    else delete object[name];
-  };
-}
-
-let FolderPicker = null;
-
-// Lazily builds Obsidian's fuzzy folder picker class once needed.
-function folderPicker() {
-  if (FolderPicker || typeof FuzzySuggestModal !== 'function') return FolderPicker;
-  FolderPicker = class extends FuzzySuggestModal {
-    constructor(app, options) {
-      super(app);
-      this.options = options;
-      this.limit = 400;
-      this.setPlaceholder?.(options.placeholder);
-    }
-
-    getItems() { return this.options.folders; }
-
-    getItemText(folder) { return this.options.text(folder); }
-
-    onChooseItem(folder) { this.options.choose(folder); }
-  };
-  return FolderPicker;
-}
-
-function adapterSupported(adapter) {
-  return typeof FileSystemAdapter === 'function'
-    && adapter instanceof FileSystemAdapter
-    && ADAPTER_METHODS.every((name) => typeof adapter[name] === 'function')
-    && typeof adapter.fsPromises?.readdir === 'function';
-}
-
-// Wraps adapter.reconcileDeletion so allowed hidden entries enter Obsidian's vault index.
-function installHiddenAdapter(adapter, showsHidden, onOriginal) {
-  if (!adapterSupported(adapter)) return () => {};
-  return wrapMethod(adapter, 'reconcileDeletion', (original) => {
-    onOriginal?.(original);
-    return revealHidden(original, showsHidden);
-  });
-}
-
-// Syncs hidden items on disk into or out of Obsidian's in-memory vault index.
-async function reconcileHiddenOnAdapter(plugin, originalReconcileDeletion) {
-  if (plugin.hiddenActive === false) return;
-  const { vault } = plugin.app;
-  const adapter = vault?.adapter;
-  if (!adapter || !adapterSupported(adapter) || !originalReconcileDeletion) return;
-
-  const stale = vault.getAllLoadedFiles()
-    .filter((item) => isHiddenPath(item.path) && !plugin.showsHidden(item.path))
-    .sort((a, b) => a.path.length - b.path.length);
-  for (const item of stale) {
-    if (vault.getAbstractFileByPath(item.path) !== item) continue;
-    await adapter.queue(() => originalReconcileDeletion.call(adapter, adapter.getRealPath(item.path), item.path, true));
-  }
-  if (!plugin.settings.showHidden && (plugin.showRules ?? []).length === 0) return;
-
-  const deep = plugin.settings.showHidden
-    || (plugin.showRules ?? []).some((rule) => !rule.anchored || rule.text.replace(/^!?\s*\/*/, '').includes('/'));
-  const folders = vault.getAllLoadedFiles()
-    .filter((item) => item instanceof TFolder && (deep || isRoot(item) || isHiddenPath(item.path)));
-  let slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  for (const folder of folders) {
-    if (plugin.hiddenActive === false) return;
-    const insideHidden = !isRoot(folder) && isHiddenPath(folder.path);
-    let names;
-    try {
-      names = await adapter.fsPromises.readdir(adapter.getFullPath(folder.path));
-    } catch {
-      continue;
-    }
-    for (const name of names) {
-      if (!insideHidden && !name.startsWith('.')) continue;
-      const itemPath = normalizePath(isRoot(folder) ? name : `${folder.path}/${name}`);
-      if (!plugin.showsHidden(itemPath) || plugin.vaultItem(itemPath)) continue;
-      await adapter.queue(() => adapter.reconcileInternalFile(itemPath));
-    }
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (now - slice > YIELD_MS) {
-      await yieldToFrame();
-      slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    }
-  }
-}
-
-// Removes injected hidden items from Obsidian's vault index on unload without touching disk.
-function restoreHiddenOnUnload(app, originalReconcileDeletion) {
-  const adapter = app?.vault?.adapter;
-  if (!adapterSupported(adapter) || !originalReconcileDeletion) return;
-  const hidden = app.vault.getAllLoadedFiles()
-    .filter((item) => isHiddenPath(item.path) && !isHiddenPath(parentOf(item.path)));
-  for (const item of hidden) {
-    adapter.queue(() => originalReconcileDeletion.call(adapter, adapter.getRealPath(item.path), item.path, true))
-      .catch((error) => console.error('Orbit Split View: could not hide', item.path, error));
-  }
-}
-
-function hasExplorerHooks(proto) {
-  return Boolean(proto) && EXPLORER_METHODS.every((name) => typeof proto[name] === 'function');
-}
-
-// Feature-guards and patches File Explorer prototype methods.
-function patchExplorerPrototype(plugin, proto) {
-  if (!hasExplorerHooks(proto)) return false;
-
-  const outside = (view, item) => Boolean(plugin.viewSection(view) && item && !plugin.listed(view, item));
-
-  plugin.register(wrapMethod(proto, 'getSortedFolderItems', (original) => function (folder) {
-    const section = plugin.viewSection(this);
-    if (!section) {
-      const items = original.call(this, folder).filter((item) => !plugin.hidesExtension(item.file));
-      return plugin.settings.newestFirst ? plugin.newestFirst(items) : items;
-    }
-    const scope = plugin.scopeFolder(this);
-    if (scope && folder === scope) return [];
-    const root = isRoot(folder);
-    if (!root && !plugin.mayList(this, folder, section, scope)) return [];
-    const items = original.call(this, scope && root ? scope : folder);
-    const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(this, item.file, section, scope));
-    for (const item of shown) plugin.markKind(item, section);
-    if (section === AGENT && root) {
-      plugin.containerOf(this)?.toggleClass?.('split-explorer-is-empty', shown.length === 0 && !this.tree?.filter);
-    }
-    if (root && plugin.rows.has(this)) plugin.paintRow(this);
-    return plugin.settings.newestFirst ? plugin.newestFirst(shown) : shown;
-  }));
-
-  plugin.register(wrapMethod(proto, 'onFileOpen', (original) => function (file) {
-    return original.call(this, outside(this, file) ? null : file);
-  }));
-
-  const revealing = (original) => function (...args) {
-    const before = plugin.revealing;
-    plugin.revealing = true;
-    try {
-      return original.apply(this, args);
-    } finally {
-      plugin.revealing = before;
-    }
-  };
-
-  plugin.register(wrapMethod(proto, 'revealActiveFile', (original) => function () {
-    if (outside(this, this.activeDom?.file) || plugin.isSpecialListOpen?.(this)) return undefined;
-    return revealing(original).call(this);
-  }));
-
-  plugin.register(wrapMethod(proto, 'revealInFolder', (original) => function (file) {
-    if (outside(this, file)) return undefined;
-    if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
-    return revealing(original).call(this, file);
-  }));
-
-  plugin.register(wrapMethod(proto, 'afterCreate', (original) => function (file, newLeaf) {
-    const ownerNode = file ? plugin.created.get(file) : null;
-    if (ownerNode && ownerNode !== this && plugin.explorerViews().includes(ownerNode)) {
-      return ownerNode.afterCreate(file, newLeaf);
-    }
-    if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
-    const section = plugin.viewSection(this);
-    if (section && file) {
-      if (ownerNode !== this) plugin.assignCreated(file, section);
-      if (plugin.isPanes() && plugin.paneOf(this) !== AGENT) plugin.scopeTo(this, file);
-      plugin.uncover(this, file, section);
-    }
-    return original.call(this, file, newLeaf);
-  }));
-
-  if (typeof proto.startRenameFile === 'function') {
-    plugin.register(wrapMethod(proto, 'startRenameFile', (original) => function (file, ...rest) {
-      const refusal = plugin.splitActive && file ? plugin.mayChange('rename', file) : null;
-      if (refusal) {
-        plugin.noticeRefusal(refusal);
-        return Promise.resolve();
-      }
-      if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
-      return original.call(this, file, ...rest);
-    }));
-  }
-
-  if (typeof proto.saveRename === 'function') {
-    plugin.register(wrapMethod(proto, 'saveRename', (original) => async function (...args) {
-      const file = this.fileBeingRenamed;
-      const item = file ? this.fileItems?.[file.path] : null;
-      const name = item?.innerEl?.getText?.()?.trim?.();
-      if (plugin.splitActive && file && name && typeof file.getNewPathAfterRename === 'function') {
-        const to = file.getNewPathAfterRename(name);
-        const refusal = to === file.path ? null : plugin.mayChange('rename', file, to);
-        if (refusal) {
-          if (typeof this.displayError === 'function') this.displayError(plugin.refusalText(refusal), item);
-          else plugin.noticeRefusal(refusal);
-          return false;
-        }
-      }
-      return original.apply(this, args);
-    }));
-  }
-
-  if (typeof proto.createAbstractFile === 'function') {
-    plugin.register(wrapMethod(proto, 'createAbstractFile', (original) => function (kind, parent, ...rest) {
-      if (kind !== 'folder' && kind !== 'file') return original.call(this, kind, parent, ...rest);
-      const section = plugin.splitActive ? plugin.viewSection(this) : null;
-      const create = (folder) => {
-        const refusal = plugin.createRefusal(kind, folder, section);
-        if (refusal) {
-          plugin.noticeRefusal(refusal);
-          return Promise.resolve();
-        }
-        return original.call(this, kind, folder, ...rest);
-      };
-      if (!section) return create(parent);
-      if (plugin.headerClick === this || !parent || isRoot(parent)) parent = plugin.targetFolder(plugin.paneOf(this), { picked: true });
-      else plugin.setTarget(this, parent);
-      if (parent) return create(parent);
-      plugin.choosePaneFolder(this, kind, create);
-      return Promise.resolve();
-    }));
-  }
-
-  return true;
-}
-
-// Routes Obsidian's "Reveal file in navigation" command to whichever pane lists the file.
-function patchCoreRevealCommand(plugin) {
-  const instance = plugin.app?.internalPlugins?.plugins?.[CORE_VIEW]?.instance;
-  if (typeof instance?.revealInFolder !== 'function') return () => {};
-  return wrapMethod(instance, 'revealInFolder', (original) => async function (file) {
-    if (plugin.splitActive && !plugin.isUnified() && file) {
-      const section = plugin.classifier.revealSection(file);
-      const pane = section === AGENT ? AGENT : plugin.isPanes() ? plugin.paneOfPath(file.path) : 'upper';
-      const view = plugin.paneView(pane);
-      if (view) {
-        if (plugin.isPanes() && pane !== AGENT) plugin.scopeTo(view, file);
-        plugin.uncover(view, file, section);
-        if (pane !== 'upper') {
-          await plugin.app.workspace.revealLeaf(view.leaf);
-          plugin.app.workspace.setActiveLeaf(view.leaf, { focus: true });
-          view.sort?.();
-          view.revealInFolder?.(file);
-          return;
-        }
-        view.sort?.();
-      }
-    }
-    return original.call(this, file);
-  });
-}
-
-// Wraps fileManager creation hooks so notes/folders created from a focused pane land in its target.
-function watchFileManagerCreation(plugin) {
-  const manager = plugin.app?.fileManager;
-  if (!manager) return;
-  if (typeof manager.getNewFileParent === 'function') {
-    plugin.register(wrapMethod(manager, 'getNewFileParent', (original) => function (...args) {
-      const pane = plugin.activePane();
-      return plugin.allowedParent((pane && plugin.targetFolder(pane, { picked: true })) || original.apply(this, args));
-    }));
-  }
-  const watch = (name, kindOf) => {
-    if (typeof manager[name] !== 'function') return;
-    plugin.register(wrapMethod(manager, name, (original) => async function (parent, ...rest) {
-      const pane = plugin.activePane();
-      const view = pane ? plugin.paneView(pane) : null;
-      const section = view ? plugin.viewSection(view) : null;
-      const folder = plugin.allowedParent(parent ?? (pane && plugin.targetFolder(pane, { picked: true })) ?? null);
-      const refusal = plugin.createRefusal(kindOf(rest), folder, section);
-      if (refusal) {
-        plugin.noticeRefusal(refusal);
-        throw new Error(plugin.refusalText(refusal));
-      }
-      const item = await original.call(this, folder, ...rest);
-      if (item instanceof TFile || item instanceof TFolder) plugin.claimCreated(item, view, section);
-      return item;
-    }));
-  };
-  watch('createNewFile', ([name, extension]) => String(extension || (String(name ?? '').includes('.') ? String(name).split('.').pop() : '') || 'md').toLowerCase());
-  watch('createNewFolder', () => 'folder');
-}
-
-// Moves a vault file or folder on disk. When preserveLinks is false (archiving), uses vault.rename
-// so active vault notes never have their links rewritten into Archive/.
-async function moveVaultItem(app, item, to, { preserveLinks = true } = {}) {
-  if (!preserveLinks && typeof app?.vault?.rename === 'function') {
-    return app.vault.rename(item, to);
-  }
-  if (typeof app?.fileManager?.renameFile === 'function') {
-    return app.fileManager.renameFile(item, to);
-  }
-  if (typeof app?.vault?.rename === 'function') {
-    return app.vault.rename(item, to);
-  }
-  throw new Error('No vault rename method is available.');
-}
-
-// Deletes a folder only when empty on both vault and disk caches.
-async function removeEmptyFolderOnDisk(app, folder, path) {
-  const { adapter } = app.vault;
-  try {
-    const listed = await adapter.list(path);
-    if (listed.files.length || listed.folders.length) return false;
-    if (typeof adapter.fsPromises?.rmdir === 'function' && typeof adapter.getFullPath === 'function'
-      && typeof adapter.queue === 'function' && typeof adapter.reconcileInternalFile === 'function') {
-      await adapter.queue(async () => {
-        await adapter.fsPromises.rmdir(adapter.getFullPath(path));
-        await adapter.reconcileInternalFile(path);
-      });
-    } else {
-      await app.vault.delete(folder, true);
-    }
-    return true;
-  } catch (error) {
-    if (error?.code !== 'ENOTEMPTY' && error?.code !== 'EEXIST') console.error('Orbit Split View: could not remove', path, error);
-    return false;
-  }
-}
-
-// Wraps view.tree.setSearchFilter cleanly so records/audits become searchable while active.
-function watchTreeSearch(view, wrappedTrees, onToggle) {
-  const tree = view?.tree;
-  if (!tree || typeof tree.setSearchFilter !== 'function' || wrappedTrees.has(tree)) return () => {};
-  wrappedTrees.add(tree);
-  return wrapMethod(tree, 'setSearchFilter', (original) => function (filter, ...rest) {
-    const before = Boolean(this.filter);
-    const result = original.call(this, filter, ...rest);
-    if (before !== Boolean(filter)) onToggle?.(view, Boolean(filter));
-    return result;
-  });
-}
-
-// Expands or collapses all folders in `view` without stalling the UI thread on large vaults.
-async function expandAllNonBlocking(view, collapsed, isCanceled = () => false) {
-  const tree = view?.tree;
-  if (!tree) return;
-  if (collapsed) {
-    tree.setCollapseAll?.(true);
-    return;
-  }
-  const fileItems = view.fileItems && typeof view.fileItems === 'object' ? Object.values(view.fileItems) : [];
-  const expandable = fileItems.filter((fi) => fi && typeof fi.setCollapsed === 'function' && fi.collapsed);
-  if (expandable.length === 0) {
-    tree.setCollapseAll?.(false);
-    return;
-  }
-  let slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  for (const fi of expandable) {
-    if (isCanceled()) return;
-    await fi.setCollapsed(false);
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (now - slice > YIELD_MS) {
-      await yieldToFrame();
-      slice = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    }
-  }
-}
-
-function scrollToExplorerItem(app, view, item, offset = 4) {
-  if (!item) return;
-  const scroll = () => view?.tree?.infinityScroll?.scrollIntoView?.(item, offset);
-  if (typeof app?.nextFrame === 'function') app.nextFrame(scroll);
-  else if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(scroll);
-  else scroll();
-}
-
-function iconicApi(app) {
-  const plugin = app?.plugins?.getPlugin?.('iconic');
-  const manager = plugin?.fileIconManager;
-  if (typeof manager?.refreshChildIcons !== 'function' || typeof plugin?.getFileItems !== 'function') return null;
-  return { plugin, manager };
-}
-
-function attachIconicPlugin(app, state, onRepaintAll) {
-  const info = iconicApi(app);
-  if (!info) return null;
-  const { plugin, manager } = info;
-  if (state.manager !== manager) {
-    state.unwrap?.();
-    state.unwrap = wrapMethod(manager, 'refreshIcons', (original) => function (...args) {
-      const result = original.apply(this, args);
-      onRepaintAll({ plugin, manager }, args[0] === true);
-      return result;
-    });
-    state.manager = manager;
-  }
-  return info;
-}
-
-function paintIconicView(view, iconic, unloading = false) {
-  const root = view?.navFileContainerEl?.querySelector?.(':scope > div');
-  if (!iconic || !root) return;
-  try {
-    const rows = Array.from(root.children).filter((el) => el.classList.contains('tree-item'));
-    iconic.manager.refreshChildIcons(iconic.plugin.getFileItems(unloading), rows, unloading);
-  } catch (error) {
-    console.error('Orbit Split View: could not draw Iconic icons', error);
-  }
-}
-
-function observeIconicView(app, view, watches, onPaintNeeded) {
-  if (watches.has(view) || !iconicApi(app)) return;
-  const root = view?.navFileContainerEl?.querySelector?.(':scope > div');
-  if (!root || typeof MutationObserver !== 'function') return;
-  const repaint = debounce(() => onPaintNeeded(view), 50, true);
-  const observer = new MutationObserver((mutations) => {
-    const relevant = mutations.some((mutation) => mutation.type === 'attributes'
-      || Array.from(mutation.addedNodes).some((node) => node instanceof HTMLElement && node.classList.contains('tree-item')));
-    if (relevant) repaint();
-  });
-  observer.observe(root, { subtree: true, childList: true, attributeFilter: ['data-path'] });
-  watches.set(view, { observer, repaint });
-  onPaintNeeded(view);
-}
-
-// Restarts obsidian-git's autoCommitDebouncer in the main window after settings modal closes.
-function nudgeGitPlugin(app) {
-  const git = app?.plugins?.getPlugin?.(GIT_PLUGIN);
-  if (!git) return;
-  const debouncer = git.autoCommitDebouncer;
-  if (typeof debouncer === 'function') {
-    const previous = typeof window !== 'undefined' ? window.activeWindow : undefined;
-    try {
-      if (previous) window.activeWindow = window;
-      debouncer.cancel?.();
-      debouncer.call(git);
-    } catch (error) {
-      console.error('Orbit Split View: could not notify the Git plugin', error);
-    } finally {
-      if (previous) window.activeWindow = previous;
-    }
-  }
-  app?.workspace?.trigger?.('obsidian-git:refresh');
-}
-
-function watchPluginEnable(app, callback) {
-  const plugins = app?.plugins;
-  if (typeof plugins?.enablePlugin !== 'function') return () => {};
-  return wrapMethod(plugins, 'enablePlugin', (original) => async function (...args) {
-    const result = await original.apply(this, args);
-    callback();
-    return result;
-  });
-}
-
-// Applies filter text safely to an explorer view and triggers re-sort.
-function applyExplorerFilter(view, text) {
-  const tree = view?.tree;
-  if (!tree || typeof tree.setSearchFilter !== 'function') return false;
-  tree.setSearchFilter(text || '');
-  view.requestSort?.();
-  return true;
-}
-
-// Builds or toggles an inline filter input bar inside the explorer pane below its header row.
-function syncInlineFilterBar(container, view, barState, { onOpen, onClose } = {}) {
-  const t = getT();
-  if (!container || !view?.tree || typeof view.tree.setSearchFilter !== 'function') return null;
-  let bar = barState.get(view);
-  if (!bar) {
-    const wrap = createDetachedDiv({ cls: 'split-explorer-filter is-hidden' }, container);
-    if (!wrap) return null;
-    const input = wrap.createEl('input', {
-      cls: 'split-explorer-filter-input',
-      attr: { type: 'search', placeholder: t.filterPlaceholder, 'aria-label': t.actionFilter },
-    });
-    const clearBtn = wrap.createEl('button', {
-      cls: 'clickable-icon split-explorer-filter-clear is-hidden',
-      attr: { type: 'button', 'aria-label': t.filterClear },
-    });
-    setIcon?.(clearBtn, 'x');
-    input.addEventListener('input', () => {
-      applyExplorerFilter(view, input.value);
-      clearBtn.toggleClass?.('is-hidden', !input.value);
-    });
-    input.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        input.value = '';
-        applyExplorerFilter(view, '');
-        wrap.addClass('is-hidden');
-        onClose?.(view);
-      }
-    });
-    clearBtn.addEventListener('click', () => {
-      input.value = '';
-      applyExplorerFilter(view, '');
-      clearBtn.addClass?.('is-hidden', true);
-      input.focus();
-    });
-    bar = { wrap, input, clearBtn };
-    barState.set(view, bar);
-  }
-  return bar;
-}
-
-module.exports = {
-  wrapMethod,
-  folderPicker,
-  adapterSupported,
-  installHiddenAdapter,
-  reconcileHiddenOnAdapter,
-  restoreHiddenOnUnload,
-  hasExplorerHooks,
-  patchExplorerPrototype,
-  patchCoreRevealCommand,
-  watchFileManagerCreation,
-  moveVaultItem,
-  removeEmptyFolderOnDisk,
-  watchTreeSearch,
-  expandAllNonBlocking,
-  scrollToExplorerItem,
-  iconicApi,
-  attachIconicPlugin,
-  paintIconicView,
-  observeIconicView,
-  nudgeGitPlugin,
-  watchPluginEnable,
-  applyExplorerFilter,
-  syncInlineFilterBar,
 };
 
 }

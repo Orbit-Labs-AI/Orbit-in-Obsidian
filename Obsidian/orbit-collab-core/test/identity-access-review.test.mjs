@@ -1656,6 +1656,91 @@ test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness an
   assert.equal(Object.hasOwn(fmTimeout, "orbit_owner"), false);
 });
 
+test("PERF-14 regression: withCreationProperties injects frontmatter synchronously on cold cache via ls-files --error-unmatch", async (t) => {
+  const prevObserver = globalThis.MutationObserver;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  t.after(() => { globalThis.MutationObserver = prevObserver; });
+  const execCalls = [];
+  const basePath = "/tmp/synthetic-cold-create-repo";
+  const fakeChildProcess = {
+    execFile(cmd, args, opts, cb) {
+      execCalls.push(args);
+      if (args.includes("--error-unmatch")) {
+        const target = args.at(-1);
+        if (target === "Notes/tracked.md") cb(null, Buffer.from("Notes/tracked.md\n", "utf8"));
+        else cb(Object.assign(new Error("untracked"), { code: 1 }), Buffer.alloc(0));
+        return;
+      }
+      setTimeout(() => cb(null, Buffer.from("Notes/tracked.md\0", "utf8")), 30);
+    },
+  };
+  const EditorView = { updateListener: { of: () => ({}) } };
+  const editorInfoField = Symbol("editorInfoField");
+  const Transaction = { addToHistory: { of: v => ({ addToHistory: v }) } };
+  const obsidian = makeObsidian({ editorInfoField });
+  const overrides = {
+    ...makeOverrides(),
+    "@codemirror/view": { EditorView, Decoration: { none: {}, mark: () => ({}), widget: () => ({}) }, ViewPlugin: { fromClass: () => ({}) }, WidgetType: class {} },
+    "@codemirror/state": { Transaction, RangeSetBuilder: class {} },
+    "node:child_process": fakeChildProcess,
+  };
+
+  const { IdentityExtension, untracked } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
+  // Keep warmOnly non-blocking when cache is cold.
+  assert.equal(await untracked(basePath, "Notes/fresh-card.md", { warmOnly: true }), null);
+
+  const app = makeMemoryApp({}, { basePath });
+  app.dirs.add("Notes");
+  app.plugins.enabledPlugins = new Set(["orbit-split-explorer"]);
+  app.plugins.plugins["orbit-split-explorer"] = {
+    _loaded: true,
+    api: { sectionOf: () => "human" },
+  };
+  const plugin = {
+    app,
+    settings: { autoAuthor: true, autoAttributeNewNotes: true },
+    api: { getMembers: () => [{ id: "alice", label: "Alice" }] },
+    getMembers: () => [{ id: "alice", label: "Alice" }],
+    getActor: () => "alice",
+    identityAttempted: true,
+    validateNotePath: p => p,
+    access: { async ready() {}, can: () => ({ ok: true, enforced: true }), assert() {} },
+    workspaceService: {
+      scope: { excludedFolders: [] },
+      personalPaths: new Set(),
+      allowedSource: () => true,
+      assertWrite() {},
+      async loadScope() {},
+      async start() {},
+      async audit() { return { async finish() {} }; },
+      dispose() {},
+    },
+    async refresh() {},
+    registerEvent() {},
+    registerEditorSuggest() {},
+    registerMarkdownPostProcessor() {},
+    registerEditorExtension() {},
+    notifyError() {},
+  };
+  const ext = new IdentityExtension(plugin);
+  ext.join = async () => {};
+  ext.saveBaseline = async () => {};
+  await ext.start();
+  t.after(() => ext.dispose());
+
+  // Cold cache must still attribute untracked creates immediately on Vault.create.
+  const created = await app.vault.create("Notes/fresh-card.md", "# Card\n\n插入点：\n");
+  assert.ok(execCalls.some(args => args.includes("--error-unmatch") && args.at(-1) === "Notes/fresh-card.md"));
+  const fmNew = props.parse(await app.vault.read(created)).frontmatter;
+  assert.deepEqual(fmNew.Author, ["alice"]);
+  assert.equal(fmNew.orbit_owner, "alice");
+  assert.ok(fmNew.added);
+
+  // Tracked paths checked via --error-unmatch must remain unmodified.
+  const untouched = await ext.withCreationProperties("Notes/tracked.md", "正文\n", { actor: "alice" });
+  assert.equal(untouched, "正文\n");
+});
+
 test("PERF-03: orbit-identity owned modules avoid barrel core and orbit-collab-core/i18n while covering all t() keys", () => {
   const ownedFiles = [
     ...fs.readdirSync(identitySrcDir).filter(f => f.endsWith(".js")).map(f => path.join(identitySrcDir, f)),
@@ -1672,4 +1757,49 @@ test("PERF-03: orbit-identity owned modules avoid barrel core and orbit-collab-c
   const pluginSrc = fs.readFileSync(path.join(identitySrcDir, "plugin.js"), "utf8");
   assert.match(pluginSrc, /^const BUILD = "\d{4}\.\d{2}\.\d{2}(?:-dev\.\d+)?";$/m);
   assert.match(pluginSrc, /registerCatalogs\(\[/);
+});
+
+test("ReviewService.request refuses uneditable approved page with reviewers-only message", async () => {
+  const obsidian = makeObsidian();
+  const overrides = makeOverrides();
+  const { ReviewService } = loadLocal(path.join(collabDir, "review.js"), obsidian, { overrides });
+
+  const closedDoc = [
+    "---",
+    "origin: agent",
+    "orbit_owner: maint",
+    "orbit_permission: participants",
+    "orbit_editors: [maint]",
+    "orbit_reviewers: [maint]",
+    "orbit_review: approved",
+    "---",
+    "",
+    "> [!danger] Agent 撰写 · 已通过",
+    "",
+    "Body",
+  ].join("\n");
+
+  const app = makeMemoryApp({ "知识与指南/不可编辑.md": closedDoc });
+  let mutated = false;
+  const plugin = {
+    app,
+    extension: { sectionOf: () => "human", locationOf: () => "human" },
+    validateNotePath: p => p,
+    getActor: () => "bob",
+    isAdmin: () => false,
+    access: { async ready() {}, can: () => ({ ok: true, enforced: true }) },
+    api: {
+      isAdmin: () => false,
+      get: () => null,
+      async mutate() { mutated = true; return {}; },
+    },
+  };
+  const service = new ReviewService(plugin);
+
+  await assert.rejects(
+    () => service.request("知识与指南/不可编辑.md"),
+    /Only the page's reviewers|审阅人/,
+  );
+  assert.equal(mutated, false);
+  assert.equal(await app.vault.read(app.vault.getAbstractFileByPath("知识与指南/不可编辑.md")), closedDoc);
 });

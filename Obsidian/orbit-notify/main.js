@@ -5500,7 +5500,6 @@ const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 // Cross-bundle shared logger and HEAD commit ring cache registry.
 const SHARED_HEAD_KEY = Symbol.for("orbit.gitHistory.headCache");
-const HEAD_CACHE_TTL_MS = 2000;
 const HEAD_RING_LIMIT = 16;
 
 function sharedHeadRegistry() {
@@ -5625,18 +5624,45 @@ class GitHistory {
     } catch (error) { if (this.disposed) throw error; return false; }
   }
 
+  async _readLooseHead() {
+    if (this.run !== GitHistory.prototype.run || this.execFile !== childProcess.execFile || this.spawn !== childProcess.spawn) return null;
+    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) return null;
+    const gitDir = paths.join(this.root, ".git");
+    try {
+      const st = await fs.promises.stat(gitDir);
+      if (!st.isDirectory()) return null;
+      const headRaw = (await fs.promises.readFile(paths.join(gitDir, "HEAD"), "utf8")).trim();
+      if (SHA.test(headRaw)) return headRaw;
+      const refMatch = /^ref:\s*(refs\/[^\0\r\n]+)$/.exec(headRaw);
+      const ref = refMatch ? refMatch[1] : null;
+      if (!ref || ref.includes("..") || ref.includes("\\") || ref.startsWith("/") || ref.endsWith("/") || /\/\.invalid$/.test(ref)) {
+        return null;
+      }
+      const refRaw = (await fs.promises.readFile(paths.join(gitDir, ...ref.split("/")), "utf8")).trim();
+      return SHA.test(refRaw) ? refRaw : null;
+    } catch {
+      return null;
+    }
+  }
+
   async head() {
     const bucket = this._repoBucket();
-    if (bucket && bucket.head && Date.now() - bucket.headAt < HEAD_CACHE_TTL_MS) {
-      return bucket.head;
+    let resolved = await this._readLooseHead();
+    if (!resolved) {
+      const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
+      const sha = code ? "" : stdout.toString("utf8").trim();
+      resolved = SHA.test(sha) ? sha : null;
     }
-    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
-    const sha = code ? "" : stdout.toString("utf8").trim();
-    const resolved = SHA.test(sha) ? sha : null;
-    if (bucket && resolved) {
-      if (bucket.head && bucket.head !== resolved) bucket.ring.clear();
-      bucket.head = resolved;
-      bucket.headAt = Date.now();
+    if (bucket) {
+      if (resolved) {
+        if (bucket.head && bucket.head !== resolved) bucket.ring.clear();
+        bucket.head = resolved;
+        bucket.headAt = Date.now();
+      } else if (bucket.head) {
+        bucket.head = null;
+        bucket.headAt = 0;
+        bucket.ring.clear();
+      }
     }
     return resolved;
   }
@@ -24893,10 +24919,9 @@ class Lists {
       const read = mark === 1 || mark === 0 ? mark === 1
         : this.todoRead(row.id) || this.archivedAt(row, store) !== undefined || this.delivery?.receipt(actor, row.id)?.status === "baseline" || (Number.isSafeInteger(before) && at <= before);
       const comment$ = row.category === "comment-mention" || Boolean(row.commentId), news = !isMention(row);
-      const entry = { id: row.id, group: `reminder:${row.id}`, kind: news ? row.kind : comment$ ? "comment" : "mention", reason: news ? row.category : comment$ ? "comment-mention" : row.category === "decision-request-candidate" ? "decision-request" : "mention",
+      const item = { id: row.id, group: `reminder:${row.id}`, kind: news ? row.kind : comment$ ? "comment" : "mention", reason: news ? row.category : comment$ ? "comment-mention" : row.category === "decision-request-candidate" ? "decision-request" : "mention",
         category: row.category || "comment-mention", at, count: 1, read, reminder: row, ...(row.sender ? { sender: row.sender, senders: [row.sender] } : { senders: [] }) };
-      entry.rows = [entry];
-      return entry;
+      return { ...item, rows: [item] };
     });
   }
   // api.mentionTimes(ids): for each mention or request record (Identity task records), the newest `at` of the reader's
@@ -26685,7 +26710,7 @@ class ActivityFeed {
   // feed's row announces the finished change.
   held(actor, path) { return this.memory.actor === actor && this.memory.held.has(path); }
   hasHeld(actor) { return this.memory.actor === actor && this.memory.held.size > 0; }
-  modules() { return { ...require("../../orbit-collab-core/git-history"), ...require("../../orbit-collab-core/activity") }; }
+  modules() { return { ...__orbitUse("orbit-collab-core/git-history.js"), ...__orbitUse("orbit-collab-core/activity.js") }; }
   root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
   // Healthy means Git answered, a cursor exists and the last run succeeded; only then do mention reminders stay quiet.
   // A run that only (re)set the cursor analyzed nothing, so for a short grace period it cannot vouch for reminders
@@ -27002,16 +27027,16 @@ class ActivityFeed {
 module.exports = { ActivityFeed };
 
 },
-"orbit-collab-core/properties.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/properties.js");
-
-},
 "orbit-collab-core/git-history.js": (module, exports) => {
 "use strict";
 
 module.exports = __orbitUse("orbit-core/node/git-history.js");
+
+},
+"orbit-collab-core/properties.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/properties.js");
 
 },
 "orbit-collab-core/diagnostics.js": (module, exports) => {

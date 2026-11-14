@@ -16299,7 +16299,6 @@ const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 // Cross-bundle shared logger and HEAD commit ring cache registry.
 const SHARED_HEAD_KEY = Symbol.for("orbit.gitHistory.headCache");
-const HEAD_CACHE_TTL_MS = 2000;
 const HEAD_RING_LIMIT = 16;
 
 function sharedHeadRegistry() {
@@ -16424,18 +16423,45 @@ class GitHistory {
     } catch (error) { if (this.disposed) throw error; return false; }
   }
 
+  async _readLooseHead() {
+    if (this.run !== GitHistory.prototype.run || this.execFile !== childProcess.execFile || this.spawn !== childProcess.spawn) return null;
+    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) return null;
+    const gitDir = paths.join(this.root, ".git");
+    try {
+      const st = await fs.promises.stat(gitDir);
+      if (!st.isDirectory()) return null;
+      const headRaw = (await fs.promises.readFile(paths.join(gitDir, "HEAD"), "utf8")).trim();
+      if (SHA.test(headRaw)) return headRaw;
+      const refMatch = /^ref:\s*(refs\/[^\0\r\n]+)$/.exec(headRaw);
+      const ref = refMatch ? refMatch[1] : null;
+      if (!ref || ref.includes("..") || ref.includes("\\") || ref.startsWith("/") || ref.endsWith("/") || /\/\.invalid$/.test(ref)) {
+        return null;
+      }
+      const refRaw = (await fs.promises.readFile(paths.join(gitDir, ...ref.split("/")), "utf8")).trim();
+      return SHA.test(refRaw) ? refRaw : null;
+    } catch {
+      return null;
+    }
+  }
+
   async head() {
     const bucket = this._repoBucket();
-    if (bucket && bucket.head && Date.now() - bucket.headAt < HEAD_CACHE_TTL_MS) {
-      return bucket.head;
+    let resolved = await this._readLooseHead();
+    if (!resolved) {
+      const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
+      const sha = code ? "" : stdout.toString("utf8").trim();
+      resolved = SHA.test(sha) ? sha : null;
     }
-    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
-    const sha = code ? "" : stdout.toString("utf8").trim();
-    const resolved = SHA.test(sha) ? sha : null;
-    if (bucket && resolved) {
-      if (bucket.head && bucket.head !== resolved) bucket.ring.clear();
-      bucket.head = resolved;
-      bucket.headAt = Date.now();
+    if (bucket) {
+      if (resolved) {
+        if (bucket.head && bucket.head !== resolved) bucket.ring.clear();
+        bucket.head = resolved;
+        bucket.headAt = Date.now();
+      } else if (bucket.head) {
+        bucket.head = null;
+        bucket.headAt = 0;
+        bucket.ring.clear();
+      }
     }
     return resolved;
   }

@@ -102,4 +102,42 @@ describe("git-history hardening & performance", () => {
     assert.equal(parsed[0].changes[0].oldPath, "old/note.md");
     assert.equal(parsed[0].changes[0].path, "new/note.md");
   });
+
+  it("reads updated HEAD immediately across rapid commits and supports packed-refs and detached HEAD", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-git-fast-head-"));
+    const git = (...args) => execFileSync("git", ["-C", tmp, "-c", "user.name=Alice", "-c", "user.email=1+alice@users.noreply.github.com", ...args], { encoding: "utf8" }).trim();
+    try {
+      git("init", "-b", "main");
+      await writeFile(path.join(tmp, "a.md"), "# One\n");
+      git("add", "a.md");
+      git("commit", "-m", "one");
+      const firstSha = git("rev-parse", "HEAD");
+
+      const h1 = new GitHistory({ root: tmp });
+      const h2 = new GitHistory({ root: tmp });
+      assert.equal(await h1.head(), firstSha);
+      assert.equal((await h1.markdownLog({ count: 5 })).commits.length, 1);
+
+      await writeFile(path.join(tmp, "b.md"), "# Two\n");
+      git("add", "b.md");
+      git("commit", "-m", "two");
+      const secondSha = git("rev-parse", "HEAD");
+
+      // Must reflect the new commit immediately (<2000ms) across shared-cache instances and evict the old ring entry.
+      assert.equal(await h1.head(), secondSha);
+      assert.equal(await h2.head(), secondSha);
+      assert.equal((await h2.markdownLog({ count: 5 })).commits.length, 2);
+
+      // Loose ref deleted by pack-refs must fall back cleanly to git rev-parse.
+      git("pack-refs", "--all", "--prune");
+      assert.equal(await h1.head(), secondSha);
+
+      // Detached HEAD SHA directly in .git/HEAD also resolves accurately.
+      git("checkout", "--detach", firstSha);
+      assert.equal(await h1.head(), firstSha);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
 });
