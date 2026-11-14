@@ -2,12 +2,13 @@
 
 // Orbit Board's shared helpers: constants, DOM builders, how values read, the filters, the order and ranks of tasks,
 // menus, the list rows of the dialogs, and the relations between tasks (parent, subtasks, related tasks, prerequisites).
-const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
-const kit = require("../../../core/ui-kit");
+const { Menu, setIcon } = require("obsidian");
+const kit = require("../../../../orbit-core/ui/ui-kit");
+const { renderSafePersonalMarkdown } = require("../../../core/safe-markdown");
 const { normalize, blocks, displayLines } = require("../../../core/excerpt");
-const { t, language } = require("../../../core/i18n");
-const { formatFrequency } = require("./pickers");
-const { PRIORITIES } = require("../../../core/core");
+const { t, language } = require("../../../../orbit-core/runtime/i18n");
+const { formatFrequency } = require("../../../../orbit-core/ui/pickers");
+const { PRIORITIES } = require("../../../core/constants");
 const graph = require("../../../core/task-graph");
 
 const VIEW_TYPE = "orbit-board";
@@ -120,7 +121,7 @@ function sourceMarkdown(record) {
 }
 function renderMarkdown(app, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
-  void Promise.resolve(MarkdownRenderer.render(app, text || "", target, sourcePath || "", owner)).catch(() => {
+  void Promise.resolve(renderSafePersonalMarkdown(app, text || "", target, sourcePath || "", owner)).catch(() => {
     target.textContent = t("Preview unavailable. Open the source to read this content.");
   });
   return target;

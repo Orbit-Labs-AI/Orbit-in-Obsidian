@@ -17,11 +17,11 @@
 //   entry(id), dayIndex(), date(day, form), range(),
 //   against(), text(name, values), chart(item), setScope(id), setDay(day), choose(patch), explain(anchor), openFolder(path),
 //   height() }.
-const kit = require("../../../core/ui-kit");
-const w = require("../../../core/ui-widgets");
-const charts = require("../../../core/ui-charts");
-const { levelsOf, levelOf, addDays } = require("../../../core/stats");
-const { t, language } = require("../../../core/i18n");
+const kit = require("../../../../orbit-core/ui/ui-kit");
+const w = require("../../../../orbit-core/ui/ui-widgets");
+const charts = require("../../../../orbit-core/ui/ui-charts");
+const { levelsOf, levelOf, addDays } = require("../../../../orbit-core/stats/stats");
+const { t, language } = require("../../../../orbit-core/runtime/i18n");
 
 const EMPTY = Object.freeze({});
 const SIZE = /^(?:[1-9]|1[0-2])x[1-6]$/;

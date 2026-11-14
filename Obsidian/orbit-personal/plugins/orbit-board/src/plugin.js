@@ -4,11 +4,12 @@
 // in one view with two tabs. The record service (Orbit Personal) holds the data; the Board reads it through
 // app.plugins.plugins["orbit-personal"].api on every use and writes tasks through its workspace.
 const { Plugin, ItemView, Notice, TFile, Component } = require("obsidian");
-const kit = require("../../../core/ui-kit");
-const { t, configureI18n, language } = require("../../../core/i18n");
-const { createLogger } = require("../../../core/diagnostics");
-const { frameBatched } = require("../../../core/schedule");
-const { PAGE, nextCount, sentinel } = require("../../../core/windowed-list");
+const kit = require("../../../../orbit-core/ui/ui-kit");
+const { t, configureI18n, registerCatalogs, language } = require("../../../../orbit-core/runtime/i18n");
+const { createLogger } = require("../../../../orbit-core/runtime/diagnostics");
+const { frameBatched } = require("../../../../orbit-core/runtime/schedule");
+const { getCapability } = require("../../../../orbit-core/runtime/capabilities");
+const { PAGE, nextCount, sentinel } = require("../../../../orbit-core/ui/windowed-list");
 const { reviewState } = require("../../../core/review-state");
 const { VIEW_TYPE, element, friendly, matches, compareTasks, isTodo } = require("./ui");
 const { TaskEditorModal, TaskDetailModal } = require("./task-modals");
@@ -17,15 +18,28 @@ const { reviewsPanel } = require("./reviews-panel");
 const { whiteboardPanel } = require("./whiteboard-panel");
 const { viewOptions, TABS, defaultsFrom } = require("./view-options");
 
+registerCatalogs([
+  require("../../../../orbit-core/locales/personal/common"),
+  require("../../../../orbit-core/locales/personal/board"),
+  require("../../../../orbit-core/locales/personal/tasks"),
+  require("../../../../orbit-core/locales/personal/reviews"),
+  require("../../../../orbit-core/locales/personal/ui-dialogs"),
+]);
+
 // The data each tab draws (the Board's redraw key): a change elsewhere updates the tab counts but not the list.
+// `boardLayout` only belongs to the whiteboard layout (`PERF-10`).
 const TAB_DATA = {
-  tasks: ["provider", "service", "workspace", "boardLayout"],
+  tasks: ["provider", "service", "workspace"],
   reviews: ["provider", "service", "reviews"],
 };
 let viewSerial = 0;
 // The interface language of the record service's settings.
 function languageOf(app) {
-  try { return app?.plugins?.plugins?.["orbit-personal"]?.api?.preferences?.().language || "zh-CN"; } catch { return "zh-CN"; }
+  try {
+    return getCapability(app, "store")?.preferences?.()?.language
+      || app?.plugins?.plugins?.["orbit-personal"]?.api?.preferences?.().language
+      || "zh-CN";
+  } catch { return "zh-CN"; }
 }
 
 class OrbitBoardView extends ItemView {
@@ -204,8 +218,11 @@ class OrbitBoardView extends ItemView {
     clearTimeout(this.statusTimer);
     // Whiteboard moves not saved yet are written when the view closes.
     if (this.wb?.pending.size) void this.wbSave();
+    this.wbCleanup?.();
     this.dropSentinels();
     this.taskList?.dispose(); this.taskList = null;
+    this.laneList?.dispose(); this.laneList = null;
+    this.reviewDom?.dispose(); this.reviewDom = null;
     this.unsubscribe?.();
     if (this.cardsOwner) this.removeChild(this.cardsOwner);
     this.contentEl.replaceChildren();
@@ -265,9 +282,9 @@ class OrbitBoardView extends ItemView {
       snapshot.canWrite, snapshot.available, language()];
   }
 
-  // What a full redraw depends on; within one frame a Tasks list or table updates its rows in place.
+  // What a full redraw depends on; within one frame every layout keeps its container DOM and updates incrementally (`PERF-10`).
   frameKey(snapshot) {
-    return JSON.stringify([this.mode, this.layout, this.state.groupBy, this.opt("fields", "tasks"), this.opt("density"), snapshot.canWrite, snapshot.available, language()]);
+    return JSON.stringify([this.mode, this.layout, this.state.groupBy, this.opt("fields", "tasks"), this.opt("density", this.mode), snapshot.canWrite, snapshot.available, language()]);
   }
 
   // Draws the view. `force` (every explicit change of the view) draws everything that changed; a background refresh
@@ -276,18 +293,19 @@ class OrbitBoardView extends ItemView {
   renderData(force = true) {
     const snapshot = this.plugin.snapshot(), revisions = this.plugin.revisions(), view = this.viewKey(snapshot);
     const headerKey = JSON.stringify([view, revisions]);
-    const bodyKey = JSON.stringify([view, (TAB_DATA[this.mode] || []).map(name => revisions?.[name])]);
+    const bodyRevs = (TAB_DATA[this.mode] || []).map(name => revisions?.[name]);
+    if (this.mode === "tasks" && this.layout === "whiteboard") bodyRevs.push(revisions?.boardLayout);
+    const bodyKey = JSON.stringify([view, bodyRevs]);
     const header = force || headerKey !== this.headerKey, body = force || bodyKey !== this.bodyKey;
     if (!header && !body) return;
     const tasks = this.mode === "tasks" ? this.visibleTasks(snapshot) : [];
     if (header) { this.renderHeader(snapshot, tasks, revisions); this.headerKey = headerKey; }
-    if (body && this.renderBody(snapshot, tasks)) this.bodyKey = bodyKey;
+    if (body && this.renderBody(snapshot, tasks, revisions)) this.bodyKey = bodyKey;
   }
 
   // The list of the active tab. Returns false when the draw waits for a drag in progress, so the next refresh draws it.
-  // A Tasks list or table within the same frame keeps its rows and updates only the rows whose data changed
-  // (tasks-panel.js); everything else is drawn again.
-  renderBody(snapshot, tasks) {
+  // Within the same frame, Tasks (list, table, board, whiteboard) and Reviews reuse existing containers and rows (`PERF-10`).
+  renderBody(snapshot, tasks, revisions = null) {
     const mode = this.mode;
     // Keep the native drag source mounted until drop or dragend; actions read the record service again anyway.
     if (this.plugin.dragged) return false;
@@ -298,15 +316,23 @@ class OrbitBoardView extends ItemView {
     // Lists draw far enough to include the focused control and the item an opener asked for.
     this.focusTargets = [focusedKey, this.focusReview && `review:${this.focusReview}`].filter(Boolean);
     const frame = this.frameKey(snapshot);
-    const keep = mode === "tasks" && ["list", "table"].includes(this.layout) && frame === this.frame && Boolean(this.taskList?.root?.isConnected);
+    const keep = frame === this.frame && snapshot.available && (
+      (mode === "tasks" && ["list", "table"].includes(this.layout) && Boolean(this.taskList?.root?.isConnected)) ||
+      (mode === "tasks" && this.layout === "board" && Boolean(this.laneList?.root === this.board && this.board.classList.contains("is-lanes"))) ||
+      (mode === "tasks" && this.layout === "whiteboard" && Boolean(this.wb?.viewport?.isConnected)) ||
+      (mode === "reviews" && Boolean(this.reviewDom?.root === this.board))
+    );
     // Lanes scroll on their own; remember each lane body's offset by its group (or position) so a refresh does not jump.
     const scrollLeft = this.board.scrollLeft, scrollTop = this.board.scrollTop;
     const laneBodies = () => [...this.board.querySelectorAll(".orbit-board-lane")].map((lane, index) => [lane.dataset.group ?? String(index),
       [...lane.children].find(node => node.classList?.contains("orbit-board-lane-body"))]);
     const laneScroll = keep ? new Map() : new Map(laneBodies().map(([key, body]) => [key, body?.scrollTop || 0]));
     if (!keep) {
+      this.wbCleanup?.();
       this.dropSentinels();
       this.taskList?.dispose(); this.taskList = null;
+      this.laneList?.dispose(); this.laneList = null;
+      this.reviewDom?.dispose(); this.reviewDom = null;
       if (this.cardsOwner) this.removeChild(this.cardsOwner);
       this.cardsOwner = new Component(); this.addChild(this.cardsOwner);
       this.board.replaceChildren();
@@ -314,10 +340,10 @@ class OrbitBoardView extends ItemView {
     }
     this.frame = frame;
     this.board.dataset.mode = mode;
-    this.board.classList.toggle("is-compact", this.opt("density") === "compact");
+    this.board.classList.toggle("is-compact", this.opt("density", mode) === "compact");
     if (!snapshot.available) kit.empty(this.board, { icon: "plug-zap", text: t(snapshot.reason) });
     else if (mode === "reviews") this.renderReviews();
-    else this.renderTasks(tasks, snapshot);
+    else this.renderTasks(tasks, snapshot, revisions);
     if (!keep) {
       this.board.scrollLeft = scrollLeft; this.board.scrollTop = scrollTop;
       for (const [key, body] of laneBodies()) if (body && laneScroll.get(key)) body.scrollTop = laneScroll.get(key);

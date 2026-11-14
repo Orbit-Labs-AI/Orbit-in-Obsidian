@@ -17,10 +17,50 @@
 //   <!-- orbit-tasks:end -->
 //
 // This module reads and writes only those blocks; text outside them is never regenerated. Pure: text in, text out.
-const { t } = require("./i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
+const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
+const { safePath: safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const { place } = require("./store-layout");
-// markdown.js loads this module; its path check is looked up at call time so the cycle never sees a half-loaded module.
-const safeNotePath = path => require("./markdown").safePath(path);
+
+function lineEndOffset(raw, pos) {
+  if (raw.startsWith("\r\n", pos)) return pos + 2;
+  if (raw[pos] === "\n" || raw[pos] === "\r") return pos + 1;
+  return pos;
+}
+
+// Replaces fenced code lines (including opening/closing fence lines) with equal-length spaces, preserving all line
+// endings and character offsets so task delimiter scanning skips fenced examples cleanly.
+function maskFences(raw) {
+  const source = String(raw ?? "");
+  let out = "", pos = 0, fence = null;
+  while (pos < source.length) {
+    const lf = source.indexOf("\n", pos), cr = source.indexOf("\r", pos);
+    let end, eolLen = 0;
+    if (cr !== -1 && (lf === -1 || cr < lf)) { end = cr; eolLen = source[cr + 1] === "\n" ? 2 : 1; }
+    else if (lf !== -1) { end = lf; eolLen = 1; }
+    else end = source.length;
+    const line = source.slice(pos, end), eol = source.slice(end, end + eolLen);
+    if (fence) {
+      out += " ".repeat(line.length) + eol;
+      if (isFenceClose(line, fence)) fence = null;
+    } else {
+      const opened = parseFenceOpen(line);
+      if (opened) { fence = opened; out += " ".repeat(line.length) + eol; }
+      else out += line + eol;
+    }
+    pos = end + eolLen;
+  }
+  return out;
+}
+
+function hasUnclosedFence(text) {
+  let fence = null;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (fence) { if (isFenceClose(line, fence)) fence = null; }
+    else fence = parseFenceOpen(line);
+  }
+  return fence !== null;
+}
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
 const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
@@ -68,13 +108,13 @@ function parentContext(parsed, data, context = {}) {
 }
 // The meta line lives between the checkbox and the content region. It is inserted only there, a handwritten line is
 // never touched, and ambiguous copies are left alone.
-function metaEdit(block, task, meta, eol) {
-  const from = task.primaryEnd - task.start, region = /^<!-- orbit-content:begin\b/m.exec(block.slice(from));
+function metaEdit(block, task, meta, eol, blockMasked = maskFences(block)) {
+  const from = task.primaryEnd - task.start, region = /^<!-- orbit-content:begin\b/m.exec(blockMasked.slice(from));
   const to = region ? from + region.index : task.closeStart - task.start;
-  const hits = [...block.slice(from, to).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
+  const hits = [...blockMasked.slice(from, to).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
   if (hits.length > 1) return null;
   if (hits.length) {
-    const start = from + hits[0].index; let end = start + hits[0][0].length; if (block[end] === "\n") end++;
+    const start = from + hits[0].index, end = lineEndOffset(block, start + hits[0][0].length);
     const text = meta ? `${meta}${eol}` : "";
     return block.slice(start, end) === text ? null : { start, end, text };
   }
@@ -145,21 +185,23 @@ function taskData(values) {
   for (const key of ["rank", "createdAt", "updatedAt"]) if (data[key] === undefined) delete data[key];
   return data;
 }
-function uniqueLine(raw, text, required = true) {
-  let fence = null;
-  const hits = [...raw.matchAll(/^.*$/gm)].filter(match => {
-    const line = match[0].replace(/\r$/, ""), marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; return false; }
-    if (marker) { fence = marker[1]; return false; }
-    return line === text;
-  });
+function uniqueLine(raw, text, required = true, masked = maskFences(raw)) {
+  const hits = [];
+  let pos = 0;
+  while (pos < masked.length) {
+    const lf = masked.indexOf("\n", pos), cr = masked.indexOf("\r", pos);
+    let end, nextPos;
+    if (cr !== -1 && (lf === -1 || cr < lf)) { end = cr; nextPos = masked[cr + 1] === "\n" ? cr + 2 : cr + 1; }
+    else if (lf !== -1) { end = lf; nextPos = lf + 1; }
+    else { end = masked.length; nextPos = masked.length; }
+    if (raw.slice(pos, end) === text && masked.slice(pos, end) === text) hits.push({ start: pos, end: nextPos });
+    pos = nextPos;
+  }
   if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  return hits[0] || null;
 }
-function contentRange(block) {
-  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false), end = uniqueLine(block, "<!-- orbit-content:end -->", false);
+function contentRange(block, masked = maskFences(block)) {
+  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false, masked), end = uniqueLine(block, "<!-- orbit-content:end -->", false, masked);
   if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
   return begin ? { start: begin.end, end: end.start } : null;
 }
@@ -167,36 +209,40 @@ function contentRange(block) {
 // `data` (taskData of its JSON), its block's offsets and text, its section, its checkbox and its description. A block
 // whose JSON holds fields of an older format reads the same: those fields are left out of `data`.
 function parsePersonalTasks(raw) {
-  const begin = uniqueLine(raw, BEGIN, false), end = uniqueLine(raw, END, false);
+  const masked = maskFences(raw);
+  const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
   if (!begin && !end) return null;
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
-  const headings = [...raw.slice(begin.end, end.start).matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
+  const regionMasked = masked.slice(begin.end, end.start);
+  const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)]
+    .map(match => ({ status: match[1], start: begin.end + match.index, end: lineEndOffset(raw, begin.end + match.index + match[0].length) }));
   if (headings.length !== STATUSES.length || headings.some((heading, index) => heading.status !== STATUSES[index])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
   const tasks = [], ids = new Set();
-  const markers = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
-  if ([...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
+  if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
   for (const match of markers) {
     const stored = JSON.parse(match[1]); validateMetadata(stored);
     const data = taskData(stored);
     if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
-    const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`);
+    const start = begin.end + match.index, metadataEnd = lineEndOffset(raw, start + match[0].length);
+    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
     if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
     const section = headings.findLast(heading => heading.start < start);
     if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
-    const block = raw.slice(start, close.end), inner = raw.slice(metadataEnd, close.start);
-    const anchors = [...inner.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
+    const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
+    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}[ \\t]*\\r?$`, "gm"))];
     if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    const anchorLine = raw.slice(metadataEnd + anchors[0].index, metadataEnd + anchors[0].index + anchors[0][0].length);
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}[ \t]*\r?$/.exec(anchorLine);
     if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(inner, anchors[0][0].split(/\r?\n/)[0]); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block), primaryOffset = metadataEnd + anchors[0].index - start;
+    uniqueLine(raw.slice(metadataEnd, close.start), anchorLine.replace(/\r$/, ""), true, innerMasked); // A code example cannot substitute for the primary checkbox.
+    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
     if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
-    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block, blockMasked,
+      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchorLine.trimEnd().length,
       checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
   }
-  const endings = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
+  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
   return { begin, end, headings, tasks };
 }
@@ -214,8 +260,12 @@ function quarterPageText(period, eol = "\n") {
   return `---${eol}orbit_kind: tasks${eol}orbit_period: ${period}${eol}---${eol}${MANAGED_NOTICE}${eol}${eol}# ${QUARTER_NAME} ${match[1]} Q${match[2]}${eol}${eol}${emptyRegion(eol)}`;
 }
 function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
+function assertSafeTaskContent(content) {
+  if (hasUnclosedFence(content)) throw new Error("Task content has an unclosed code fence.");
+  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content):/.test(maskFences(content))) throw new Error("Task content contains reserved managed delimiters.");
+}
 function taskBlock(data, content = "", eol = "\n", context = {}) {
-  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content):/.test(content)) throw new Error("Task content contains reserved managed delimiters.");
+  assertSafeTaskContent(content);
   const meta = metaLine(data, context);
   return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
 }
@@ -244,8 +294,8 @@ function updatePersonalTask(raw, id, patch, context = {}) {
   const eol = eolOf(raw), data = taskData({ ...task.data, ...patch });
   let block = task.text; const edits = [];
   if (patch.description !== undefined) {
-    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content):/.test(patch.description)) throw new Error("Task content contains reserved managed delimiters.");
-    const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
+    assertSafeTaskContent(patch.description);
+    const range = contentRange(block, task.blockMasked); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
     edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
   }
   // Only the primary checkbox line is replaced, never a checklist or prose below it.
@@ -253,13 +303,13 @@ function updatePersonalTask(raw, id, patch, context = {}) {
     const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
     edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
   }
-  const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, context)), eol);
+  const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, context)), eol, task.blockMasked);
   if (meta) edits.push(meta);
   for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
   block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
   if (data.status !== task.section) {
     // The separator line that insertion added leaves with the block, so repeated moves do not pile up blank lines.
-    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    const end = lineEndOffset(raw, task.end);
     return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
   }
   return raw.slice(0, task.start) + block + raw.slice(task.end);
@@ -271,21 +321,21 @@ function removeBlocks(raw, ids) {
   if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
   let next = raw;
   for (const task of [...tasks].reverse()) {
-    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    const end = lineEndOffset(raw, task.end);
     next = next.slice(0, task.start) + next.slice(end);
   }
   return { raw: next, blocks: tasks.map(task => ({ data: task.data, text: task.text })) };
 }
 // Puts whole blocks ({ data, text }) into a task document, each at the top of the section of its status, in their order.
-// The text of a block is kept byte for byte.
+// Line endings in moved blocks normalize to the destination task document's line ending.
 function insertBlocks(raw, blocks) {
   const parsed = parsePersonalTasks(raw);
   if (!parsed) throw new Error("Missing task region or invalid status.");
   const known = new Set(parsed.tasks.map(task => task.data.id));
   if (blocks.some(block => known.has(block.data.id))) throw new Error("Task already exists; nothing was overwritten.");
-  if (blocks.some(block => block.text.includes("\r\n") !== (eolOf(raw) === "\r\n") && block.text.includes("\n"))) throw new Error("The two task notes use different line endings; nothing was moved.");
+  const eol = eolOf(raw);
   let next = raw;
-  for (const block of [...blocks].reverse()) next = insertBlock(next, block.text, block.data.status);
+  for (const block of [...blocks].reverse()) next = insertBlock(next, block.text.replace(/\r\n|\r|\n/g, eol), block.data.status);
   return next;
 }
 module.exports = { STATUSES, PRIORITIES, FIELDS, BEGIN, END, MANAGED_NOTICE, taskDocumentKind, isPersonalTaskPath, isRolledTaskPath, quarterOf, quarterPagePath, periodOfPath,

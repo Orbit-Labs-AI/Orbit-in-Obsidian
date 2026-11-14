@@ -11,10 +11,13 @@ const { createNotifier } = require("./native-notification");
 const { NotificationDelivery, readData, stateFrom, validRows, noticeId, noticeGroup, KINDS, SUMMARY_CHARS, LIST_MAX, PATH_CHARS, ID_CHARS } = require("./notifications");
 const { DeliveryFile, deliveryFile } = require("./delivery-file");
 const { TABS, todoSection, noticeSection } = require("./notify-sections");
-const { RoamingState, deviceIdOf } = require("../../../core/roaming-state");
-const { t, configureI18n } = require("../../../core/i18n");
-const { createLogger } = require("../../../core/diagnostics");
-const { frameBatched } = require("../../../core/schedule");
+const { ReplicatedState } = require("../../../../orbit-core/storage/account-state");
+const { validDeviceId } = require("../../../../orbit-core/storage/store-layout");
+const { place } = require("../../../core/store-layout");
+const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
+const { createLogger } = require("../../../../orbit-core/runtime/diagnostics");
+const { frameBatched } = require("../../../../orbit-core/runtime/schedule");
+const { getCapability } = require("../../../../orbit-core/runtime/capabilities");
 const { VIEW, DEVICE, SHARE_MIN, SHARE_MAX, PANE_ID, HASH, SETTINGS_URL, OPEN_IN, node, basename, platform, record, dueText, priorityChip, bannerNeeds, bannerSteps, notifierText } = require("./common");
 const { NotifyView } = require("./view");
 const { Lists } = require("./todos");
@@ -23,6 +26,31 @@ const { ActivityView, Activity, ACTIVITY, activityState } = require("./activity-
 const { open: openChangeLog } = require("./change-log");
 const { open: openChangeStats } = require("./change-stats");
 const { Stats } = require("./stats-data");
+
+registerCatalogs([
+  require("../../../../orbit-core/locales/personal/common"),
+  require("../../../../orbit-core/locales/personal/notify"),
+  require("../../../../orbit-core/locales/personal/stats"),
+  require("../../../../orbit-core/locales/personal/tasks"),
+  require("../../../../orbit-core/locales/personal/reviews"),
+  require("../../../../orbit-core/locales/personal/ui-dialogs"),
+  require("../../../../orbit-core/locales/personal/ui-widgets"),
+]);
+
+function deviceIdOf(app) {
+  let id = "";
+  try { id = getCapability(app, "store")?.deviceId?.() || ""; } catch { id = ""; }
+  if (validDeviceId(id)) return id;
+  try { id = app?.plugins?.plugins?.["orbit-personal"]?.api?.deviceId?.() || ""; } catch { id = ""; }
+  if (validDeviceId(id)) return id;
+  try {
+    const raw = typeof app?.loadLocalStorage === "function"
+      ? app.loadLocalStorage("orbit-personal-device")
+      : globalThis.localStorage?.getItem(`${app?.appId || ""}-orbit-personal-device`);
+    id = typeof raw === "string" ? raw : "";
+  } catch { id = ""; }
+  return validDeviceId(id) ? id : "";
+}
 
 // A to-do snapshot serves its epoch for at most this long.
 const SNAPSHOT_MS = 30000;
@@ -108,7 +136,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.logStart = new Promise(resolve => { this.logStarted = resolve; });
     // Several marks in one action (a row's read and archive) announce one change, in the next frame.
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
-    configureI18n(() => this.app.plugins?.plugins?.["orbit-personal"]?.settings?.language || "zh-CN");
+    configureI18n(() => getCapability(this.app, "store")?.preferences?.()?.language
+      || this.app.plugins?.plugins?.["orbit-personal"]?.settings?.language
+      || "zh-CN");
     this.notifier = createNotifier({ Notification: globalThis.Notification, onError: result => { if (this.active) { this.lastError = notifierText(result); this.changed(); } } });
     // Two files: the settings in data.json, which a sync tool may carry to the person's other devices, and this device's
     // delivery state in delivery/<device>.json (delivery-file.js), which no other device writes. Neither can stop the
@@ -300,7 +330,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try {
       // Busy marks (read notices, delivered banners, snoozes) live 30 days, read to-dos 60; the rest 180, refreshed while
       // their to-do is listed. The last visit never expires.
-      store = new RoamingState(this.app, { namespace: "notify", device, retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } }, forever: ["visit:"],
+      store = new ReplicatedState(this.app, { namespace: "notify", device, folder: () => place("state"),
+        retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31, "t:": 60 } }, forever: ["visit:"],
         onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed() });
     } catch (error) { this.logger?.warn("notify.state-failed", { error: error?.message || "Error" }); return Promise.resolve(this.store()); }
     // Once loaded, the views and the count show the marks.

@@ -14,7 +14,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "check": "for f in core/*.js core/locales/*.js plugins/*/src/*.js plugins/orbit-split-explorer/main.js; do node --check \"$f\" || exit 1; done && node --check install.mjs && node --check agent.mjs && node build.mjs --check",
-    "test": "npm run check"
+    "check": "for f in core/*.js plugins/*/src/*.js; do node --check \"$f\" || exit 1; done && node --check install.mjs && node --check agent.mjs && node --check build.mjs && node build.mjs --check",
+    "test": "npm run check && node --test test/*.test.mjs"
   }
 }
