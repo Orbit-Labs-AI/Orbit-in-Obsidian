@@ -1,0 +1,496 @@
+'use strict';
+
+const { Notice, TFolder, setTooltip } = require('obsidian');
+const { orbitOf } = require('../../../orbit-core/runtime/capabilities');
+const { rootNames, teamConfigPath } = require('../../../orbit-core/collab/vault-paths');
+const { YIELD_MS, yieldToFrame } = require('../constants');
+const { inside } = require('../disk-move');
+const { parentOf } = require('../hidden');
+const { isRoot } = require('../classifier');
+const { getT } = require('../strings-core');
+const {
+  ACCESS_NOTICE_MS,
+  DEFAULT_MAINTAINERS,
+  IDENTITY_PLUGIN,
+  MEMBER_MARKER,
+  PROJECTS_PLUGIN,
+  PROTECTION_FILE,
+  SYNC_PLUGIN,
+  TEAM_CONFIG,
+} = require('./constants');
+const { SWITCHER_EXAMPLES, teamSharing } = require('./settings');
+
+// Whether `path` is protected by a team's protection.json ({ paths, allow }).
+function inProtection(path, protection, login = null) {
+  if (!protection || typeof path !== 'string') return false;
+  const lower = path.replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (!lower) return false;
+  const hit = (entry) => {
+    const rule = entry.replace(/^\/+/, '').toLowerCase();
+    if (!rule || rule === '/') return false;
+    if (rule.endsWith('/')) return lower === rule.slice(0, -1) || lower.startsWith(rule);
+    return lower === rule;
+  };
+  if (!protection.paths.some(hit)) return false;
+  const allow = protection.allow
+    .filter((entry) => login || !entry.includes('{login}'))
+    .map((entry) => (login ? entry.split('{login}').join(login) : entry));
+  return !allow.some(hit);
+}
+
+// Parses protection.json into { paths, allow }, or null when missing / not schema 1.
+function parseProtection(data) {
+  if (!data || typeof data !== 'object' || data.schema !== 1 || !Array.isArray(data.paths)) return null;
+  const strings = (list) => (Array.isArray(list) ? list.filter((entry) => typeof entry === 'string' && entry.trim()).map((entry) => entry.trim()) : []);
+  return { paths: strings(data.paths), allow: strings(data.allow) };
+}
+
+function memberLoginFromFolderName(name) {
+  const match = /\(\s*@([^)\s/]+)\s*\)/.exec(String(name ?? ''));
+  return match ? match[1].toLowerCase() : null;
+}
+
+async function readMemberMarker(app, folder) {
+  const path = `${folder.path}/${MEMBER_MARKER}`;
+  try {
+    const { adapter } = app.vault;
+    if (!(await adapter.exists(path))) return null;
+    const data = JSON.parse(await adapter.read(path));
+    if (typeof data?.login !== 'string' || !data.login.trim()) return null;
+    return data.login.trim().replace(/^@/, '').toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
+class PolicyController {
+  constructor(plugin, { onLoginResolved = null } = {}) {
+    this.plugin = plugin;
+    this.onLoginResolved = onLoginResolved;
+    this.maintainers = [...DEFAULT_MAINTAINERS];
+    this.protection = null;
+    this.login = null;
+    this.loginPromise = null;
+    this.memberShownLogin = new WeakMap();
+    this.memberGeneration = 0;
+    this.accessNotices = new Map();
+  }
+
+  get app() {
+    return this.plugin.app;
+  }
+
+  identityApi() {
+    return orbitOf(this.app).capability('identity')
+      ?? this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN)?.api
+      ?? null;
+  }
+
+  identityPlugin() {
+    return this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? null;
+  }
+
+  syncPlugin() {
+    return this.app?.plugins?.getPlugin?.(SYNC_PLUGIN) ?? null;
+  }
+
+  syncApi() {
+    return orbitOf(this.app).capability('sync')
+      ?? this.syncPlugin()?.api
+      ?? null;
+  }
+
+  projectsApi() {
+    return orbitOf(this.app).capability('projects')
+      ?? this.app?.plugins?.getPlugin?.(PROJECTS_PLUGIN)?.api
+      ?? null;
+  }
+
+  actorLogin() {
+    const actorApi = this.identityApi()?.actor;
+    const actorVal = typeof actorApi === 'function' ? actorApi.call(this.identityApi()) : actorApi;
+    const raw = (typeof actorVal === 'string' && actorVal.trim() ? actorVal : null)
+      ?? this.identityApi()?.account?.login
+      ?? this.identityPlugin()?.account?.login
+      ?? this.login
+      ?? this.plugin.login
+      ?? null;
+    return typeof raw === 'string' && raw.trim() ? raw.trim().replace(/^@/, '').toLowerCase() : null;
+  }
+
+  async refreshLogin() {
+    if (this.loginPromise) return this.loginPromise;
+    this.loginPromise = (async () => {
+      let next = null;
+      const api = this.identityApi();
+      const mod = this.identityPlugin();
+      try {
+        if (typeof api?.actor === 'function') next = await api.actor();
+        else if (typeof mod?.getActor === 'function') next = await mod.getActor();
+        else if (typeof api?.refresh === 'function') next = (await api.refresh())?.login ?? api?.actor?.();
+      } catch {
+        next = null;
+      }
+      if (!next) next = this.actorLogin();
+      const normalized = typeof next === 'string' && next.trim() ? next.trim().replace(/^@/, '').toLowerCase() : null;
+      const changed = normalized !== this.login;
+      this.login = normalized;
+      this.plugin.login = normalized;
+      if (normalized) await this.onLoginResolved?.(normalized, changed);
+      return normalized;
+    })().finally(() => {
+      this.loginPromise = null;
+    });
+    return this.loginPromise;
+  }
+
+  configPath(fileName) {
+    const names = rootNames(this.app);
+    return teamConfigPath(names, fileName);
+  }
+
+  async loadTeamConfig() {
+    try {
+      const { adapter } = this.app.vault;
+      const path = this.configPath(TEAM_CONFIG[1]);
+      if (await adapter.exists(path)) {
+        const parsed = JSON.parse(await adapter.read(path));
+        if (Array.isArray(parsed?.maintainers) && parsed.maintainers.length) {
+          this.maintainers = parsed.maintainers.filter((m) => typeof m === 'string' && m.trim()).map((m) => m.trim().toLowerCase());
+          return;
+        }
+      }
+    } catch { /* fall back */ }
+    this.maintainers = [...DEFAULT_MAINTAINERS];
+  }
+
+  async loadProtection() {
+    try {
+      const { adapter } = this.app.vault;
+      const path = this.configPath(PROTECTION_FILE);
+      if (await adapter.exists(path)) {
+        this.protection = parseProtection(JSON.parse(await adapter.read(path)));
+        return;
+      }
+    } catch { /* ignore */ }
+    this.protection = null;
+  }
+
+  isMaintainer() {
+    const login = this.actorLogin();
+    if (!login) return !this.identityApi() && !this.identityPlugin() && !this.syncPlugin();
+    return this.maintainers.includes(login);
+  }
+
+  teamSettings() {
+    return teamSharing(this.syncApi()?.teamSettings?.('orbit-split-explorer'));
+  }
+
+  policyState() {
+    const team = this.teamSettings();
+    const shared = new Set(team?.shared ?? []);
+    const locked = Boolean(team && !team.editable);
+    const maintainers = team?.maintainers?.length ? team.maintainers : this.maintainers;
+    return { team, shared, locked, maintainers };
+  }
+
+  markSetting(setting, policy, ...keys) {
+    if (!policy?.team || !keys.some((key) => policy.shared.has(key))) return setting;
+    const t = getT();
+    const badge = setting.nameEl?.createSpan?.({ cls: 'split-explorer-team-badge', text: t.team });
+    if (badge) setTooltip?.(badge, t.teamTip);
+    if (policy.locked) setting.setDisabled?.(true);
+    return setting;
+  }
+
+  renderStatusNote(card, policy) {
+    if (!policy?.team) return;
+    const t = getT();
+    const note = card.createEl?.('p', { cls: 'split-explorer-team-note' });
+    if (!note) return;
+    const who = policy.maintainers.length ? policy.maintainers.join(', ') : DEFAULT_MAINTAINERS.join(', ');
+    note.setText(policy.locked ? t.teamIntro(who) : t.teamMaintainer);
+  }
+
+  renderLanguageSetting(footer, Setting, markShared, redraw) {
+    const api = this.identityApi();
+    if (typeof api?.language !== 'function' && typeof api?.languageName !== 'function') return false;
+    const t = getT();
+    const code = api.language?.() ?? 'zh';
+    const label = api.languageName?.() ?? (t.languageChoice?.[code] || code);
+    const setting = new Setting(footer)
+      .setName(t.language)
+      .setDesc(t.languageSuite(label));
+    markShared(setting, 'language');
+    void redraw;
+    return true;
+  }
+
+  renderHistoryActor(add, deferSave) {
+    const t = getT();
+    const { plugin } = this;
+    const login = this.actorLogin();
+    if (login) {
+      add((s) => s.setName(t.author).setDesc(t.authorIdentity(login)));
+      return;
+    }
+    add((s) => s
+      .setName(t.author)
+      .setDesc(t.authorDesc(plugin.deviceId))
+      .addText((text) => text
+        .setValue(plugin.settings.author)
+        .onChange((value) => {
+          plugin.settings.author = value.trim().slice(0, 100);
+          deferSave();
+        })));
+  }
+
+  switcherExamples() {
+    return SWITCHER_EXAMPLES;
+  }
+
+  renderSwitchExtras(add, markShared, deferSave) {
+    const t = getT();
+    const { plugin } = this;
+    add((s) => {
+      markShared(s, 'memberRoot');
+      return s
+        .setName(t.memberRoot)
+        .setDesc(t.memberRootDesc)
+        .addText((text) => text
+          .setValue(plugin.settings.memberRoot)
+          .onChange((value) => {
+            const root = value.trim().replace(/^\/+|\/+$/g, '');
+            plugin.settings.memberRoot = !root || !root.includes('/') ? root : plugin.settings.memberRoot;
+            deferSave();
+          }));
+    });
+  }
+
+  protects(path) {
+    if (!path || this.isMaintainer()) return false;
+    return inProtection(path, this.protection, this.actorLogin());
+  }
+
+  mayWriteRules() {
+    if (this.protects('.split-explorer')) return false;
+    return !this.policyState().locked;
+  }
+
+  allowRootTarget() {
+    return this.isMaintainer();
+  }
+
+  topText() {
+    const who = (this.maintainers.length ? this.maintainers : DEFAULT_MAINTAINERS).join(', ');
+    return getT().topOnly(who);
+  }
+
+  protectedText() {
+    const who = (this.maintainers.length ? this.maintainers : DEFAULT_MAINTAINERS).join(', ');
+    return getT().protectedOnly(who);
+  }
+
+  accessRefusal(action, from, to = null, { quiet = false } = {}) {
+    const api = this.identityApi()?.access;
+    if (typeof api?.can !== 'function') return null;
+    const path = typeof from === 'string' ? from : from?.path ?? '';
+    const target = typeof to === 'string' ? to : to?.path ?? null;
+    if (!path && !target) return null;
+    const res = api.can(action, path || target, { actor: this.actorLogin(), ...(target && path ? { to: target } : {}) });
+    if (!res || res.ok) return null;
+    const owners = res.owners?.length ? res.owners : this.maintainers;
+    const who = owners.join(', ');
+    if (res.enforced) return { kind: 'access', who, enforced: true };
+    if (!quiet) this.remindAccess(path || target, who);
+    return null;
+  }
+
+  remindAccess(path, who) {
+    const now = Date.now();
+    const prev = this.accessNotices.get(path) ?? 0;
+    if (now - prev < ACCESS_NOTICE_MS) return;
+    this.accessNotices.set(path, now);
+    new Notice(getT().accessNotice(who));
+  }
+
+  mayChange(op, from = null, to = null, options = {}) {
+    const fromPath = typeof from === 'string' ? from : from?.path ?? '';
+    const toPath = typeof to === 'string' ? to : to?.path ?? '';
+    if (fromPath && !fromPath.includes('/') && from instanceof TFolder && !this.isMaintainer()) {
+      return { kind: 'top' };
+    }
+    if ((fromPath && this.protects(fromPath)) || (toPath && this.protects(toPath))) {
+      return { kind: 'protected' };
+    }
+    if (op === 'create' && toPath === '' && !this.isMaintainer()) {
+      return { kind: 'top' };
+    }
+    const action = op === 'drop' || op === 'archive' ? 'move' : op;
+    return this.accessRefusal(action, fromPath, toPath || null, options);
+  }
+
+  refusalOf(op, items, toOf = () => null, options = {}) {
+    for (const item of items) {
+      const refusal = this.mayChange(op, item, toOf(item), options);
+      if (refusal) return refusal;
+    }
+    return null;
+  }
+
+  moveRefusal(items, target, archive = false, options = {}) {
+    if (!target || isRoot(target)) {
+      if (!this.isMaintainer() && !archive) return { kind: 'top' };
+    }
+    return this.refusalOf(archive ? 'archive' : 'drop', items, (item) => {
+      if (archive && !inside(item.path, archive)) return `${archive}/${item.path}`;
+      const base = !target || isRoot(target) ? '' : target.path;
+      return base ? `${base}/${item.name}` : item.name;
+    }, options);
+  }
+
+  refusalText(reason) {
+    if (!reason) return '';
+    if (reason === 'top' || reason?.kind === 'top') return this.topText();
+    if (reason === 'protected' || reason?.kind === 'protected') return this.protectedText();
+    if (reason?.kind === 'access') return getT().accessOnly(reason.who || this.maintainers.join(', '));
+    return String(reason);
+  }
+
+  noticeRefusal(reason) {
+    const text = this.refusalText(reason);
+    if (text) new Notice(text);
+  }
+
+  fallbackFolder() {
+    const rootName = this.plugin.settings.memberRoot;
+    const login = this.actorLogin();
+    if (!rootName || !login) return null;
+    const folder = this.plugin.vaultItem?.(rootName);
+    if (!(folder instanceof TFolder)) return null;
+    for (const child of folder.children ?? []) {
+      if (child instanceof TFolder && memberLoginFromFolderName(child.name) === login) return child;
+    }
+    return null;
+  }
+
+  // Expands the signed-in member's own folders inside `memberRoot` cleanly across frames (`PERF-09` & `SLICE7-05`).
+  async showMemberFolders() {
+    const { plugin } = this;
+    const rootName = plugin.settings.memberRoot;
+    const login = this.actorLogin();
+    if (!rootName || !login || !plugin.splitActive || !plugin.isPanes() || plugin.unloading) return;
+    const generation = ++this.memberGeneration;
+    let sliceStart = performance.now();
+
+    for (const view of plugin.explorerViews()) {
+      if (generation !== this.memberGeneration || plugin.unloading) return;
+      if (plugin.paneOf(view) === 'agent') continue;
+      const scope = plugin.scopeFolder(view);
+      if (!scope || scope.path.toLowerCase() !== rootName.toLowerCase()) continue;
+      if (this.memberShownLogin.get(view) === login) continue;
+
+      const fileItems = view.fileItems && typeof view.fileItems === 'object' ? view.fileItems : {};
+      const rootItem = fileItems[scope.path];
+      if (rootItem?.collapsed) rootItem.setCollapsed?.(false);
+
+      const children = [...(scope.children ?? [])].filter((item) => item instanceof TFolder);
+      for (const child of children) {
+        if (generation !== this.memberGeneration || plugin.unloading) return;
+        const owner = (await readMemberMarker(this.app, child)) ?? memberLoginFromFolderName(child.name);
+        if (owner) {
+          const item = fileItems[child.path];
+          item?.setCollapsed?.(owner !== login);
+        }
+        if (performance.now() - sliceStart >= YIELD_MS) {
+          await yieldToFrame();
+          sliceStart = performance.now();
+        }
+      }
+      this.memberShownLogin.set(view, login);
+    }
+  }
+
+  onScopeChanged(view) {
+    if (view) this.memberShownLogin.delete(view);
+  }
+
+  paintRowMeta(row) {
+    const path = row?.dataset?.path;
+    const api = this.identityApi()?.access;
+    if (!path || typeof api?.effective !== 'function') return;
+    const info = api.effective(path);
+    const owners = info?.owners ?? [];
+    if (!owners.length && !info?.duty) return;
+    const t = getT();
+    const ownerSource = info.sources?.owners?.at?.(-1) ?? '';
+    const who = ownerSource && ownerSource.replace(/\/$/, '').toLowerCase() !== path.toLowerCase()
+      ? t.ownersFrom(owners.join(', '), ownerSource.replace(/\/$/, ''))
+      : owners.join(', ');
+    const tip = t.ownersTip(who, info.duty || '');
+    if (row.dataset.orbitOwnersTip !== tip) {
+      row.dataset.orbitOwnersTip = tip;
+      setTooltip?.(row, tip);
+    }
+  }
+
+  addSingleItemMenus(menu, item, own) {
+    const t = getT();
+    const access = this.identityApi()?.access;
+    if (typeof access?.openDialog === 'function') {
+      menu.addItem((menuItem) => own(menuItem)
+        .setSection('action')
+        .setTitle(t.accessMenu)
+        .setIcon('shield')
+        .onClick(() => access.openDialog(item.path)));
+    }
+    const projects = this.projectsApi();
+    if (item instanceof TFolder && typeof projects?.projectAt === 'function') {
+      const project = projects.projectAt(item.path);
+      if (project && typeof projects.openWorkspace === 'function') {
+        menu.addItem((menuItem) => own(menuItem)
+          .setSection('action')
+          .setTitle(t.projectMenu)
+          .setIcon('folder-kanban')
+          .onClick(() => projects.openWorkspace(project)));
+      }
+    }
+  }
+
+  guardMenu(menu, items) {
+    const refusal = this.refusalOf('delete', items, undefined, { quiet: true });
+    if (!refusal) return;
+    menu.onHideCallback?.();
+    const list = menu.items;
+    if (!Array.isArray(list)) return;
+    for (const menuItem of list) {
+      if (menuItem.splitExplorerOwn) continue;
+      if (menuItem.section === 'danger' || /delete|trash|删除/i.test(String(menuItem.titleEl?.textContent ?? ''))) {
+        menuItem.setDisabled?.(true);
+      }
+    }
+  }
+
+  actorField() {
+    const login = this.actorLogin();
+    const configured = this.plugin.settings.author;
+    const value = login || configured;
+    return value ? { key: 'author', value } : null;
+  }
+
+  entryActorName(entry) {
+    return entry?.author || null;
+  }
+
+  suiteLanguage() {
+    const lang = this.identityApi()?.language?.();
+    return typeof lang === 'string' && lang ? lang : null;
+  }
+}
+
+module.exports = {
+  inProtection,
+  parseProtection,
+  memberLoginFromFolderName,
+  PolicyController,
+};
