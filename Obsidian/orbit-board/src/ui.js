@@ -265,14 +265,46 @@ function neutralizeMediaNode(node) {
   }
 }
 
+const BOARD_UNSAFE_MEDIA_TAGS = ["VIDEO", "AUDIO", "SOURCE", "TRACK", "IMAGE", "FEIMAGE"];
+
 function sanitizeBoardMarkdown(root) {
   if (!root || typeof root.querySelectorAll !== "function") return root;
-  sanitizeRenderedDom(root);
+  const savedLocalImgs = new WeakMap();
+  for (const node of Array.from(root.querySelectorAll("*"))) {
+    if (!node || !node.parentNode) continue;
+    const tag = String(node.tagName || "").toUpperCase();
+    if (!BOARD_MEDIA_TAGS.has(tag)) continue;
+    if (tag !== "IMG") {
+      node.remove();
+      continue;
+    }
+    const src = node.getAttribute?.("src") || "";
+    const { cleaned } = normalizedScheme(src);
+    if (cleaned && BOARD_LOCAL_OBSIDIAN_ASSET.test(cleaned)) savedLocalImgs.set(node, cleaned);
+    for (const attr of Array.from(node.attributes || [])) {
+      const name = String(attr.name || "").toLowerCase(), val = String(attr.value || "");
+      if (BOARD_URL_ATTRS.has(name) || BOARD_MEDIA_ATTRS.has(name)) {
+        if (!isSafeMediaUrl(val)) { neutralizeMediaNode(node); break; }
+      } else if (name === "srcset") {
+        const urls = val.split(",").map(part => part.trim().split(/\s+/)[0]).filter(Boolean);
+        if (urls.some(url => !isSafeMediaUrl(url))) { neutralizeMediaNode(node); break; }
+      }
+    }
+  }
+  sanitizeRenderedDom(root, { extraBlockedTags: BOARD_UNSAFE_MEDIA_TAGS });
   const nodes = Array.from(root.querySelectorAll("*"));
   for (const node of nodes) {
     if (!node || !node.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
-    let removedMedia = false;
+    if (tag === "IMG") {
+      const restored = savedLocalImgs.get(node);
+      if (restored && !node.getAttribute?.("src")) node.setAttribute?.("src", restored);
+      const currentSrc = node.getAttribute?.("src") || "";
+      if (!currentSrc || !isSafeMediaUrl(currentSrc)) {
+        neutralizeMediaNode(node);
+        continue;
+      }
+    }
     for (const attr of Array.from(node.attributes || [])) {
       const name = String(attr.name || "").toLowerCase();
       const val = String(attr.value || "");
@@ -281,31 +313,17 @@ function sanitizeBoardMarkdown(root) {
         continue;
       }
       if (BOARD_URL_ATTRS.has(name)) {
-        const valid = BOARD_MEDIA_TAGS.has(tag) ? isSafeMediaUrl(val) : isSafeLinkUrl(val);
-        if (!valid) {
-          node.removeAttribute(attr.name);
-          if (BOARD_MEDIA_TAGS.has(tag)) removedMedia = true;
-        }
+        if (!isSafeLinkUrl(val)) node.removeAttribute(attr.name);
         continue;
       }
-      if (BOARD_MEDIA_ATTRS.has(name)) {
-        if (!isSafeMediaUrl(val)) {
-          node.removeAttribute(attr.name);
-          if (BOARD_MEDIA_TAGS.has(tag) && (name === "src" || name === "poster" || name === "data")) removedMedia = true;
-        }
+      if (BOARD_MEDIA_ATTRS.has(name) && !isSafeMediaUrl(val)) {
+        node.removeAttribute(attr.name);
         continue;
       }
       if (name === "srcset") {
         const urls = val.split(",").map(part => part.trim().split(/\s+/)[0]).filter(Boolean);
-        if (urls.some(url => !isSafeMediaUrl(url))) {
-          node.removeAttribute(attr.name);
-          if (BOARD_MEDIA_TAGS.has(tag)) removedMedia = true;
-        }
+        if (urls.some(url => !isSafeMediaUrl(url))) node.removeAttribute(attr.name);
       }
-    }
-    if (removedMedia) {
-      neutralizeMediaNode(node);
-      continue;
     }
     if (tag === "A") {
       const href = node.getAttribute?.("href") || "";
