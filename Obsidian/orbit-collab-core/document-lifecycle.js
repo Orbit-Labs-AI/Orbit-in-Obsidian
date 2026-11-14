@@ -397,6 +397,46 @@ class DocumentLifecycle {
     this.signature = signature;
     try { this.onChange(); } catch { /* A listener never breaks the lifecycle. */ }
   }
+  // Legacy `"deleted"` log files in log/documents/ (pre-0.1.0 builds wrote one JSON per deleted note); since 0.1.0
+  // deletions are derived from Git history, so maintainer cleanup can prune those redundant record files cleanly.
+  listDeletedRecordPaths() {
+    const paths = [];
+    for (const [path, id] of this.files) {
+      const record = this.records.get(id);
+      if (record && record.event === "deleted") paths.push(path);
+    }
+    return paths.sort();
+  }
+  async compactDeletedRecords() {
+    if (this.disposed || !this.adapter?.remove) return [];
+    const targets = this.listDeletedRecordPaths();
+    if (!targets.length) return [];
+    const removed = [], dirs = new Set();
+    for (const path of targets) {
+      const id = this.files.get(path);
+      try {
+        await this.adapter.remove(path);
+        removed.push(path);
+        this.files.delete(path);
+        if (id) {
+          // Only drop from records/written if no other file entry points to that same record id.
+          let referenced = false;
+          for (const otherId of this.files.values()) { if (otherId === id) { referenced = true; break; } }
+          if (!referenced) { this.records.delete(id); this.written?.delete?.(id); }
+        }
+        const slash = path.lastIndexOf("/");
+        if (slash > 0) dirs.add(path.slice(0, slash));
+      } catch { /* Leave unreadable/locked files intact. */ }
+    }
+    for (const dir of [...dirs].sort((a, b) => b.length - a.length)) {
+      try {
+        const listing = await this.adapter.list?.(dir);
+        if (listing && !listing.files?.length && !listing.folders?.length) await this.adapter.rmdir?.(dir, false);
+      } catch { /* Ignore non-empty or unsupported rmdir. */ }
+    }
+    if (removed.length) this.changed();
+    return removed;
+  }
   dispose() {
     this.disposed = true; clearTimeout(this.recordTimer); clearTimeout(this.changeTimer); this.unwatch?.();
     for (const ref of this.refs || []) this.app?.vault?.offref?.(ref);

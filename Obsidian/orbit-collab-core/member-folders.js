@@ -36,8 +36,12 @@ const MAP_ROOT_OF = () => place("memberFolders");
 const MARKER = "orbit-member-folder.json";
 const TASK_NAME = "任务与待办.md";
 const BOARD_NAME = "个人看板.md";
-const keyOf = value => value.normalize("NFKC").toLowerCase();
-const under = (path, folder) => keyOf(path) === keyOf(folder) || keyOf(path).startsWith(`${keyOf(folder)}/`);
+const keyOf = value => String(value).normalize("NFKC").toLowerCase();
+const trimSlash = value => String(value).replace(/\/+$/, "");
+const under = (path, folder) => {
+  const f = keyOf(trimSlash(folder)), p = keyOf(trimSlash(path));
+  return Boolean(f) && (p === f || p.startsWith(`${f}/`));
+};
 const normalizeText = text => text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
 // Contributor (Author) edits follow the document policy like other edits: anyone who may edit the note (team by default)
 // may add and remove contributors. Ownership and permission stay owner-only (DocumentPolicyModal).

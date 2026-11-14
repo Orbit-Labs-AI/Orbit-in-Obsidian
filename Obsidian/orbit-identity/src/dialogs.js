@@ -408,6 +408,10 @@ class NewNoteModal extends IdentityModal {
     const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     if (parent && !(this.app.vault.getAbstractFileByPath(parent) instanceof TFolder)) return t("The folder “{folder}” does not exist.", { folder: parent });
     if (this.app.vault.getAbstractFileByPath(path)) return t("This folder already has a note with this title.");
+    const verdict = this.plugin.access?.can?.("create", path);
+    if (verdict && !verdict.ok && (verdict.enforced || verdict.reason === "loading" || verdict.reason === "protected")) {
+      return this.plugin.access.refusalText(verdict, "create", path);
+    }
     return "";
   }
 
@@ -437,9 +441,11 @@ class NewNoteModal extends IdentityModal {
 
   async submit() {
     if (this.busy) return;
+    await this.plugin.access?.ready?.();
     const actor = this.plugin.getActor(), path = this.path, authors = [...this.authors];
     const problem = actor ? this.pathProblem() : "";
     if (problem) { this.errorEl.setText(problem); return; }
+    try { this.plugin.access?.assert?.("create", path, { actor }); } catch (error) { this.showError(error); return; }
     this.busy = true;
     this.errorEl.empty();
     this.render();
@@ -576,6 +582,7 @@ class DocumentPolicyModal extends IdentityModal {
 
   async load() {
     try {
+      await this.plugin.access?.ready?.();
       const { policy } = await this.read();
       if (this.closed) return;
       this.base = policy;
@@ -588,9 +595,13 @@ class DocumentPolicyModal extends IdentityModal {
   render() {
     if (!this.base || this.closed) return;
     const actor = this.plugin.getActor(), members = this.plugin.getMembers(), owner = this.base.values.owner;
-    const editable = canEdit(this.base, actor), policy = canChangePolicy(this.base, actor);
+    const accessDoc = { owner: owner || "", permission: this.base.values.permission || "team", editors: this.base.values.editors || [], assignees: [] };
+    const accessVerdict = this.plugin.access?.can?.("edit", this.file.path, { actor, doc: accessDoc });
+    const accessBlocked = accessVerdict && !accessVerdict.ok && (accessVerdict.enforced || accessVerdict.reason === "loading" || accessVerdict.reason === "protected");
+    const editable = !accessBlocked && canEdit(this.base, actor), policy = !accessBlocked && canChangePolicy(this.base, actor);
     this.notices.empty();
-    if (!owner) banner(this.notices, "info", t("This document has no recorded owner, so who may edit it cannot be restricted."));
+    if (accessBlocked) banner(this.notices, "warning", this.plugin.access.refusalText(accessVerdict, "edit", this.file.path));
+    else if (!owner) banner(this.notices, "info", t("This document has no recorded owner, so who may edit it cannot be restricted."));
     else if (!editable) banner(this.notices, "warning", t("You do not have permission to edit this document."));
     this.form.empty();
     const row = (label) => { this.form.createEl("dt", { text: label }); return this.form.createEl("dd"); };
@@ -665,6 +676,9 @@ class DocumentPolicyModal extends IdentityModal {
     if (this.busy || !Object.keys(patch).length) return;
     this.busy = true; this.errorEl.empty(); this.update();
     try {
+      await this.plugin.access?.ready?.();
+      const accessDoc = this.base ? { owner: this.base.values.owner || "", permission: this.base.values.permission || "team", editors: this.base.values.editors || [], assignees: [] } : null;
+      this.plugin.access?.assert?.("edit", this.file.path, { actor: this.plugin.getActor(), doc: accessDoc });
       // Flush this note's pending editor text so the guarded write does not refuse an autosave gap.
       for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) if (leaf.view?.file === this.file && typeof leaf.view.save === "function") await leaf.view.save();
       // Unrelated edits (for example a Git sync) need no review; changed policy values do.
