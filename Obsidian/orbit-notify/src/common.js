@@ -1,5 +1,7 @@
 "use strict";
 // Orbit Notify: helpers and constants that the view and the plugin's parts share.
+const fs = require("fs");
+const paths = require("path");
 const { Platform, setIcon } = require("obsidian");
 const { ACCEPTANCE } = require("../../orbit-collab-core/notifications");
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES } = require("../../orbit-collab-core/notify-sections");
@@ -63,4 +65,28 @@ function dueText(value) {
   try { return new Intl.DateTimeFormat(language(), value.length > 10 ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" }).format(date); }
   catch { return value; }
 }
-module.exports = { VIEW, DEVICE, RELEASES, HOUR, DAY, NAME, ITEM, SHARE_MIN, SHARE_MAX, PANE_ID, SEEN_MAX, PANE_MIN, PANE_STEP, PANES, isMention, isNews, isAcceptance, ARCHIVE_KEEP, SNAPSHOT_MAX, SNAPSHOT_TOUCH, HASH, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, node, glyph, memberList, basename, platform, record, reviewUi, snapshotOf, shareable, dueText };
+async function readGitHeadSignature(root, extraPath = "") {
+  if (typeof root !== "string" || !root) return "";
+  const io = fs.promises;
+  const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return ""; } };
+  const stat = async file => { try { const s = await io.stat(file); return `${s.mtimeMs}:${s.size}`; } catch { return "-"; } };
+  let dir = paths.join(root, ".git");
+  try {
+    const info = await io.stat(dir);
+    if (!info.isDirectory()) {
+      const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dir))?.[1];
+      dir = pointer ? paths.resolve(root, pointer) : "";
+    }
+  } catch { dir = ""; }
+  const extraStamp = extraPath ? await stat(paths.join(root, extraPath)) : "";
+  if (!dir) return "";
+  const common = await read(paths.join(dir, "commondir")), shared = common.trim() ? paths.resolve(dir, common.trim()) : dir;
+  const head = await read(paths.join(dir, "HEAD")), ref = /^ref:\s*(\S+)\s*$/.exec(head)?.[1];
+  const parts = [dir, head.trim(), ...(extraPath ? [extraStamp] : [])];
+  if (ref && /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(p => p && p !== "." && p !== "..")) {
+    for (const base of new Set([dir, shared])) parts.push((await read(paths.join(base, ...ref.split("/")))).trim());
+  }
+  parts.push(await stat(paths.join(shared, "packed-refs")));
+  return parts.join("|");
+}
+module.exports = { VIEW, DEVICE, RELEASES, HOUR, DAY, NAME, ITEM, SHARE_MIN, SHARE_MAX, PANE_ID, SEEN_MAX, PANE_MIN, PANE_STEP, PANES, isMention, isNews, isAcceptance, ARCHIVE_KEEP, SNAPSHOT_MAX, SNAPSHOT_TOUCH, HASH, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, node, glyph, memberList, basename, platform, record, reviewUi, snapshotOf, shareable, dueText, readGitHeadSignature };

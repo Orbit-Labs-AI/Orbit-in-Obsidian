@@ -10,7 +10,7 @@ const { place } = require("../../orbit-collab-core/store-layout");
 const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { openPlace } = require("../../orbit-collab-core/reveal");
 const { t } = require("../../orbit-collab-core/i18n");
-const { RELEASES, DAY, HASH } = require("./common");
+const { RELEASES, DAY, HASH, readGitHeadSignature } = require("./common");
 // Release records: `<tool>-v<version>.json` with exactly the fields below (CONTRACT, release records).
 const RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;
 const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version", PROMPT_MAX = 8000;
@@ -20,7 +20,31 @@ function releasePage(app, path) {
   const file = app.vault.getAbstractFileByPath(path);
   return file && file.extension === "md" && file.path === path ? file : null;
 }
-const compareVersions = (a, b) => { const x = String(a || "0").split(/[.+-]/).map(Number), y = String(b || "0").split(/[.+-]/).map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return Math.sign(d); } return 0; };
+function parseSemver(value) {
+  const clean = String(value || "0").trim().replace(/\+.*$/, "");
+  const dash = clean.indexOf("-");
+  const core = (dash >= 0 ? clean.slice(0, dash) : clean).split(".").map(n => (/^\d+$/.test(n) ? Number(n) : 0));
+  const pre = dash >= 0 && clean.slice(dash + 1) ? clean.slice(dash + 1).split(".") : [];
+  return { core: [core[0] || 0, core[1] || 0, core[2] || 0], pre };
+}
+function compareVersions(a, b) {
+  const x = parseSemver(a), y = parseSemver(b);
+  for (let i = 0; i < 3; i++) { const d = x.core[i] - y.core[i]; if (d) return d > 0 ? 1 : -1; }
+  if (!x.pre.length && !y.pre.length) return 0;
+  if (!x.pre.length) return 1;
+  if (!y.pre.length) return -1;
+  const len = Math.max(x.pre.length, y.pre.length);
+  for (let i = 0; i < len; i++) {
+    if (i >= x.pre.length) return -1;
+    if (i >= y.pre.length) return 1;
+    const px = x.pre[i], py = y.pre[i];
+    const nx = /^\d+$/.test(px), ny = /^\d+$/.test(py);
+    if (nx && ny) { const d = Number(px) - Number(py); if (d) return d > 0 ? 1 : -1; }
+    else if (nx !== ny) return nx ? -1 : 1;
+    else if (px !== py) return px < py ? -1 : 1;
+  }
+  return 0;
+}
 // Suite builds "<x.y.z>+<YYYY.MM.DD>[-dev[.N]]": by version, then date, then a release over its development builds
 // (no -dev counts as newer), then the development number.
 function compareBuilds(a, b) {
@@ -55,15 +79,31 @@ class Releases {
   // installed. A record counts only when its `by` is a maintainer in tools/obsidian/sync.json and the Git author of the
   // commit that added the file is that maintainer. Parsed records are cached by file stamp; Git is only read. Callers at
   // the same time share one reading (0.1.0).
-  releases() { return (this.releasesRun ||= this.readReleases().finally(() => { this.releasesRun = null; })); }
-  async readReleases() {
+  invalidateReleases() { this.releasesMemo = null; this.releasesRun = null; this.statsVersion = (this.statsVersion || 0) + 1; }
+  releases({ force = false } = {}) {
+    if (force) this.releasesMemo = null;
+    return (this.releasesRun ||= this.readReleases({ force }).finally(() => { this.releasesRun = null; }));
+  }
+  async readReleases({ force = false } = {}) {
     const adapter = this.app?.vault?.adapter, folder = place("releases"), cache = (this.releaseCache ||= new Map());
-    try { if (!adapter?.getBasePath?.() || !await adapter.exists(folder)) return []; } catch { return []; }
+    const root = adapter?.getBasePath?.() || "";
+    try { if (!root || !await adapter.exists(folder)) { this.releasesMemo = null; return []; } } catch { return []; }
+    const now = Date.now();
+    const headSig = await readGitHeadSignature(root, folder);
+    if (!force && headSig && this.releasesMemo && this.releasesMemo.head === headSig && now - this.releasesMemo.at < 600000 && !(this.nextReleaseRetry && now >= this.nextReleaseRetry)) {
+      return this.releasesMemo.rows;
+    }
     let maintainers = [];
     try { const config = JSON.parse(await adapter.read(teamConfigPath(rootNames(this.app), "sync.json"))); maintainers = Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; } catch { maintainers = []; }
     if (!maintainers.length) return [];
     let files = [];
-    try { files = ((await adapter.list(folder)).files || []).filter(path => RELEASE_FILE.test(path.slice(folder.length + 1))).sort().slice(-50); } catch { files = []; }
+    try {
+      const parsed = ((await adapter.list(folder)).files || [])
+        .map(path => ({ path, match: RELEASE_FILE.exec(path.slice(folder.length + 1)) }))
+        .filter(item => item.match);
+      parsed.sort((a, b) => a.match[1].localeCompare(b.match[1]) || compareVersions(a.match[2], b.match[2]) || a.path.localeCompare(b.path));
+      files = parsed.slice(-50).map(item => item.path);
+    } catch { files = []; }
     const listed = [];
     for (const path of files) {
       try {
@@ -79,10 +119,11 @@ class Releases {
         if (entry.record) listed.push({ path, entry, key: digest(JSON.stringify([path, entry.text, maintainers])) });
       } catch { cache.set(path, { stamp: "", text: "", record: null }); }
     }
-    const trusted = this.trustedReleases(), now = Date.now(), retry = (this.releaseRetry ||= new Map()), refused = (this.releaseRefused ||= new Set());
+    const trusted = this.trustedReleases(), retry = (this.releaseRetry ||= new Map()), refused = (this.releaseRefused ||= new Set());
     // Unverified records are checked together, in one pair of Git walks over the folder. A record without history (not
     // committed yet, Git unavailable for a moment) is asked again after a minute, not on every call.
     const pending = listed.filter(item => !trusted.has(item.key) && !refused.has(item.key) && !(retry.get(item.path) > now));
+    let retryAt = 0;
     if (pending.length) {
       let history = null;
       const span = this.logger?.span?.("notify.releases");
@@ -90,12 +131,15 @@ class Releases {
       span?.end?.({ records: pending.length });
       for (const item of pending) {
         const list = history?.get(item.path);
-        if (!list?.length) { retry.set(item.path, now + 60000); continue; }
+        if (!list?.length) { const until = now + 60000; retry.set(item.path, until); retryAt = retryAt ? Math.min(retryAt, until) : until; continue; }
         if (trustedRelease(item.entry.record, list, maintainers)) trusted.add(item.key); else refused.add(item.key);
       }
       this.saveTrustedReleases(trusted);
     }
-    return listed.filter(item => trusted.has(item.key)).map(item => ({ ...item.entry.record, path: item.path }));
+    this.nextReleaseRetry = retryAt;
+    const rows = listed.filter(item => trusted.has(item.key)).map(item => ({ ...item.entry.record, path: item.path }));
+    if (headSig) this.releasesMemo = { head: headSig, at: now, rows };
+    return rows;
   }
   // Verified release records (digests of path, text and maintainers), device-local: `orbit-notify-releases`.
   trustedReleases() {
@@ -119,6 +163,8 @@ class Releases {
       let running = "";
       try { running = plugins.plugins?.["orbit-identity"]?.api?.build || ""; } catch { running = ""; }
       if (running) return compareBuilds(running, record.build) >= 0;
+      const hasIdentity = Boolean(plugins.plugins?.["orbit-identity"] || plugins.manifests?.["orbit-identity"] || plugins.enabledPlugins?.has?.("orbit-identity"));
+      if (hasIdentity) return true;
     }
     return Object.entries(record.plugins).every(([id, version]) => {
       const installed = plugins.manifests?.[id];
@@ -136,9 +182,9 @@ class Releases {
   }
   // One activity row per member and release; the maintainer who published it gets none. Releases older than a week (a new
   // device's first look) arrive quietly.
-  async ingestReleases(actor, api) {
+  async ingestReleases(actor, api, { force = false } = {}) {
     if (!this.delivery) return;
-    const rows = (await this.releases()).filter(record => record.by !== actor).map(record => ({ id: rowId(actor, "release", record.tool, record.version), group: `release:${record.tool}:${record.version}`,
+    const rows = (await this.releases({ force })).filter(record => record.by !== actor).map(record => ({ id: rowId(actor, "release", record.tool, record.version), group: `release:${record.tool}:${record.version}`,
       kind: "release", reason: "release-published", sender: record.by, senders: [record.by], path: record.path, line: 0, at: Date.parse(record.at), count: 1 }));
     const known = id => Boolean(this.delivery.receipt(actor, id));
     rows.splice(0, rows.length, ...rows.filter(row => !known(row.id) && Number.isFinite(row.at)));
@@ -188,4 +234,4 @@ class Releases {
     });
   }
 }
-module.exports = { Releases };
+module.exports = { Releases, compareVersions, compareBuilds };

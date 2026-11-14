@@ -140,15 +140,24 @@ class Navigation {
     if (!file || file.extension !== "md" || file.path !== path || !this.allowed(path, api)) throw new Error("This page is no longer available.");
     return openPlace(this.app, { path, ...(line > 0 ? { line: line - 1 } : {}) }, { mode: this.openMode(event) });
   }
-  async openDecision(id, options) {
-    const decisions = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
-    if (decisions?.version !== 1 || typeof decisions.openDecision !== "function") throw new Error("Enable Orbit Decisions to open this decision.");
-    return decisions.openDecision(id, options);
+  async openDecision(id, options = {}) {
+    const api = this.provider(), decisions = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
+    if (decisions?.version === 1 && typeof decisions.openDecision === "function") return decisions.openDecision(id, options);
+    const source = options?.sourcePath || record(api, "decision", id)?.values?.document || "";
+    if (source && this.app.vault.getAbstractFileByPath(source) && this.allowed(source, api)) {
+      return openPlace(this.app, { path: source }, { mode: this.openMode(options?.event || null) });
+    }
+    throw new Error("Enable Orbit Decisions to open this decision.");
   }
-  async openTask(id, options) {
-    const board = this.boardApi();
-    if (typeof board?.openTask !== "function") throw new Error("Enable Orbit Board to open this task.");
-    return board.openTask(id, options);
+  async openTask(id, options = {}) {
+    const api = this.provider(), board = this.boardApi();
+    if (typeof board?.openTask === "function") return board.openTask(id, options);
+    const task = record(api, "task", id), source = options?.sourcePath || task?.source?.path || "";
+    const line = Number.isSafeInteger(task?.source?.line) ? task.source.line : undefined;
+    if (source && this.app.vault.getAbstractFileByPath(source) && this.allowed(source, api)) {
+      return openPlace(this.app, { path: source, ...(line !== undefined ? { line } : {}) }, { mode: this.openMode(options?.event || null) });
+    }
+    throw new Error("Enable Orbit Board to open this task.");
   }
   async openHistory(path) { await reviewUi().openTrajectory(this.app, path); }
   // A to-do opens by the navigation matrix: a listed reminder as it is now, a finished one (shown) from its snapshot, so a
@@ -164,12 +173,14 @@ class Navigation {
     const mode = this.openMode(event);
     if (row.kind === "sync") return this.openConflict(row.targetId, { reveal: true, event });
     if (row.kind === "release") return this.openRelease(row.targetId, "notes", event);
-    const path = row.kind === "page" ? row.targetId : CANDIDATES.has(row.category) || row.category === "document-review" ? record(api, "task", row.targetId)?.source?.path : "";
+    const resolved = row.kind === "page" ? this.livePath(row.targetId, api) : "";
+    const path = row.kind === "page" ? resolved : CANDIDATES.has(row.category) || row.category === "document-review" ? record(api, "task", row.targetId)?.source?.path : "";
     if (path !== undefined && path !== "" && !this.allowed(path, api)) throw new Error("This page is no longer available.");
     if (CANDIDATES.has(row.category) && !path) throw new Error("This mention is no longer available.");
     if (row.kind === "document") await this.thawed(api, "comment", row.commentId || row.targetId);
     // The leaf option reaches the page and thread helpers once reminders.js forwards it; earlier copies ignore it.
-    const result = await navigation().openReminderTarget(this.app, row, { get: (kind, key) => api.get(kind, key), comments: api.comments }, { newLeaf: mode });
+    const targetRow = row.kind === "page" && resolved && resolved !== row.targetId ? { ...row, targetId: resolved, sourcePath: resolved } : row;
+    const result = await navigation().openReminderTarget(this.app, targetRow, { get: (kind, key) => api.get(kind, key), comments: api.comments, moves: api?.moves }, { newLeaf: mode });
     return row.kind === "document" ? this.landed(result, row.sourcePath || path) : result;
   }
 }

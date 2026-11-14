@@ -4,7 +4,7 @@
 const { documentLifecycle, deletedDocument, deletedThread, boundDecision } = require("../../orbit-collab-core/notifications");
 const { rowId, cluster } = require("../../orbit-collab-core/notifications");
 const { notifyRound, mentionText } = require("../../orbit-collab-core/activity");
-const { digest } = require("../../orbit-collab-core/markdown");
+const { digest, archivedPath, protectedPath } = require("../../orbit-collab-core/markdown");
 const { SEEN_MAX, isMention, isNews, isAcceptance, ARCHIVE_KEEP, SNAPSHOT_MAX, HASH, CANDIDATES, record, snapshotOf, shareable } = require("./common");
 // Flat JSON with sorted keys, so two devices that list fields in another order agree.
 const sortedJson = value => (value && typeof value === "object" && !Array.isArray(value) ? JSON.stringify(Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))) : JSON.stringify(value ?? null));
@@ -248,12 +248,45 @@ class Lists {
     const store = this.store(), row = this.snapshotRow(id), subject = row && subjectKey(row), values = {};
     if (store.get(`a:${id}`) !== undefined) values[`a:${id}`] = null;
     if (subject && store.get(`as:${subject}`) !== undefined) values[`as:${subject}`] = null;
+    if (row?.kind === "page") {
+      const api = this.provider?.(), actor = this.account?.login || api?.getActor?.() || "";
+      for (const oldId of this.priorPageIds(row, actor, api)) if (store.get(`a:${oldId}`) !== undefined) values[`a:${oldId}`] = null;
+    }
     if (Object.keys(values).length) store.setMany(values);
     this.changed();
   }
-  archivedAt(row, store = this.store()) {
+  pageTarget(path, api) {
+    const live = this.livePath(path, api);
+    if (typeof live !== "string" || !live) return "";
+    return archivedPath(live, this.app) || protectedPath(live) ? "" : live;
+  }
+  priorPageIds(row, actor, api) {
+    if (!row || row.kind !== "page" || !actor || typeof row.targetId !== "string" || !row.targetId) return [];
+    const tag = row.category === "page-revise" ? "page-changes" : row.category === "page-rereview" ? "page-revised" : "page";
+    let history = [];
+    try { history = api?.moves?.history?.(row.targetId) || []; } catch { history = []; }
+    const round = row.round > 1 || tag !== "page" ? [row.round || 1] : [], seen = new Set(), out = [];
+    for (const move of Array.isArray(history) ? history : []) {
+      const from = move?.from;
+      if (typeof from !== "string" || !from || from === row.targetId || seen.has(from)) continue;
+      seen.add(from);
+      out.push(digest(JSON.stringify([actor, tag, from, ...round])));
+      if (tag === "page" && round.length) out.push(digest(JSON.stringify([actor, tag, from])));
+    }
+    return out;
+  }
+  archivedAt(row, store = this.store(), { api = null, actor = "" } = {}) {
     const own = store.get(`a:${row.id}`), subject = subjectKey(row), shared = subject ? store.get(`as:${subject}`) : undefined;
-    return Number.isSafeInteger(own) ? own : Number.isSafeInteger(shared) ? shared : undefined;
+    if (Number.isSafeInteger(own)) return own;
+    if (Number.isSafeInteger(shared)) return shared;
+    if (row?.kind === "page") {
+      const resolvedApi = api || this.provider?.(), who = actor || this.account?.login || resolvedApi?.getActor?.() || "";
+      for (const oldId of this.priorPageIds(row, who, resolvedApi)) {
+        const prev = store.get(`a:${oldId}`);
+        if (Number.isSafeInteger(prev)) return prev;
+      }
+    }
+    return undefined;
   }
   // A shown to-do as the account remembers it (content-free) with this device's title for it, or null.
   snapshotRow(id, store = this.store()) {
@@ -270,7 +303,9 @@ class Lists {
   // count reads it, so counting never adds account-state writes or Git commits. Only the tab's own render records.
   todoList(rows, api, actor, now = Date.now(), { record: keep = true } = {}) {
     const store = this.store(actor), listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isNews(row));
-    const subject = row => `${row.kind}:${row.targetId}`, subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
+    const pageOf = path => this.pageTarget(path, api) || path;
+    const subject = row => `${row.kind}:${row.kind === "page" ? pageOf(row.targetId) : row.targetId}`;
+    const subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
     const titles = { ...this.device.titles }, writes = {};
     let titlesDirty = false;
     const remember = row => {
@@ -287,16 +322,25 @@ class Lists {
     const open = [], done = [];
     for (const row of listed) {
       remember(row);
-      const archivedAt = this.archivedAt(row, store);
+      const archivedAt = this.archivedAt(row, store, { api, actor });
       if (archivedAt !== undefined) {
-        // Still listed: the archive mark stays (touch refreshes it at most daily, so retention never drops it).
-        if (keep) { store.touch(`a:${row.id}`); const key = subjectKey(row); if (key) store.touch(`as:${key}`); }
+        // Still listed (or renamed from an archived page review): preserve the archive mark under the current row ID.
+        if (keep) {
+          if (store.get(`a:${row.id}`) === undefined) writes[`a:${row.id}`] = archivedAt;
+          else store.touch(`a:${row.id}`);
+          const key = subjectKey(row); if (key) store.touch(`as:${key}`);
+        }
         done.push({ ...row, archivedAt });
-      } else open.push(row);
+      } else {
+        if (keep && row.kind === "page" && store.get(`t:${row.id}`) === undefined && this.priorPageIds(row, actor, api).some(oldId => store.get(`t:${oldId}`) === 1)) {
+          writes[`t:${row.id}`] = 1;
+        }
+        open.push(row);
+      }
     }
     for (const row of acknowledged) {
       remember({ ...row, acknowledged: true });
-      const archivedAt = this.archivedAt(row, store) ?? store.stamp(`s:${row.id}`);
+      const archivedAt = this.archivedAt(row, store, { api, actor }) ?? store.stamp(`s:${row.id}`);
       if (archivedAt && now - archivedAt < ARCHIVE_KEEP) done.push({ ...row, archivedAt });
     }
     const kept = [];
@@ -305,12 +349,16 @@ class Lists {
       if (ids.has(id) || !HASH.test(id)) continue;
       const item = this.snapshotRow(id, store);
       if (!item) continue;
-      const archivedAt = this.archivedAt(item, store), seen = store.stamp(key), stale = now - (archivedAt ?? seen) >= ARCHIVE_KEEP;
-      const drop = () => {
-        writes[key] = null; if (store.get(`a:${id}`) !== undefined) writes[`a:${id}`] = null;
-        if (titles[id]) { delete titles[id]; titlesDirty = true; }
-      };
+      const archivedAt = this.archivedAt(item, store, { api, actor }), seen = store.stamp(key), stale = now - (archivedAt ?? seen) >= ARCHIVE_KEEP;
+      const dropSnapshot = () => { writes[key] = null; if (titles[id]) { delete titles[id]; titlesDirty = true; } };
+      const drop = () => { dropSnapshot(); if (store.get(`a:${id}`) !== undefined) writes[`a:${id}`] = null; };
       if (stale || subjects.has(subject(item)) || item.kind === "release") { drop(); continue; }
+      // A page moved into Archive/ or hidden folders leaves the open/ended list without wiping its archive mark, so a
+      // later restore out of Archive/ does not revive a previously archived review reminder.
+      if (item.kind === "page") {
+        const rawLive = this.livePath(item.targetId, api);
+        if (rawLive && (archivedPath(rawLive, this.app) || protectedPath(rawLive))) { dropSnapshot(); continue; }
+      }
       // A mention (or news) shown as a to-do by an earlier build is not a to-do any more. Its snapshot stays until it
       // expires (a device on an earlier build would only write it again), and its archive mark keeps it read in Activity.
       if (isNews(item)) continue;
@@ -319,11 +367,13 @@ class Lists {
       // a moment (a rescan) keeps them, and its to-do comes back with it.
       const ended = this.endState(item, api, actor);
       if (ended === "removed") { if (this.deleteConfirmed(item, api)) drop(); continue; }
+      const livePage = item.kind === "page" ? this.pageTarget(item.targetId, api) : "";
+      const resolvedItem = livePage && livePage !== item.targetId ? { ...item, origin: item.origin || item.targetId, targetId: livePage, sourcePath: livePage, title: livePage.split("/").at(-1).replace(/\.md$/i, "") } : item;
       kept.push(item);
       // A reminder acknowledged through Identity is archived there (no Restore here) and keeps its snapshot's time.
-      if (item.acknowledged) done.push({ ...item, archivedAt: archivedAt ?? seen, ended });
-      else if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended });
-      else open.push({ ...item, ended });
+      if (resolvedItem.acknowledged) done.push({ ...resolvedItem, archivedAt: archivedAt ?? seen, ended });
+      else if (archivedAt !== undefined) done.push({ ...resolvedItem, archivedAt, ended });
+      else open.push({ ...resolvedItem, ended });
     }
     if (kept.length > SNAPSHOT_MAX) for (const item of kept.sort((a, b) => b.at - a.at).slice(SNAPSHOT_MAX)) writes[`s:${item.id}`] = null;
     if (keep && Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }
@@ -335,7 +385,10 @@ class Lists {
   deleteConfirmed(item, api) {
     // A page that Identity's document lifecycle records as deleted may be restored: its marks stay until they expire.
     const missing = path => typeof path === "string" && Boolean(path) && !this.app.vault.getAbstractFileByPath(path) && !deletedDocument(this.app, path);
-    if (item.kind === "page") return missing(item.targetId);
+    if (item.kind === "page") {
+      const resolved = this.livePath(item.targetId, api);
+      return !archivedPath(resolved, this.app) && !protectedPath(resolved) && missing(resolved);
+    }
     if (item.kind === "task") return missing(item.sourcePath) || this.gone(api, "task", item.targetId, false, "");
     if (item.kind === "decision") return this.gone(api, "decision", item.targetId, false, "");
     if (item.kind === "document") return this.gone(api, "comment", item.targetId, false, "") || Boolean(item.commentId && (this.gone(api, "comment", item.commentId, false, "") || record(api, "comment", item.commentId)?.values?.deleted === true));
@@ -346,10 +399,11 @@ class Lists {
     const id = item.targetId;
     if (item.kind === "sync") return "completed";
     if (item.kind === "page") {
-      if (!this.app.vault.getAbstractFileByPath(id)) return "removed";
+      const resolved = this.pageTarget(id, api);
+      if (!resolved || !this.app.vault.getAbstractFileByPath(resolved)) return "removed";
       // The review moved on (a verdict, a revision, a new round): not "completed", the card shows where it is now. A page
       // that is no longer under review has ended.
-      const review = this.review(api, id);
+      const review = this.review(api, resolved);
       if (!review) return "ended";
       // A reader who is no longer one of its reviewers, authors or its requester is not part of the review any more.
       const owner = review.decisionId ? record(api, "decision", review.decisionId)?.values?.owner : "";

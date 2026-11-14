@@ -314,38 +314,60 @@ function nameTermsOf(name, { locale = "zh" } = {}) {
 
 const byPages = (a, b) => b[1].pages - a[1].pages || b[1].named - a[1].named || b[1].times - a[1].times || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 
-function dayTerms(pages, { locale = "zh", max = 40, nameOf = null } = {}) {
+function dayTerms(pages, { locale = "zh", max = 40, nameOf = null, keyOf = null } = {}) {
   const terms = new Map();
   for (const [path, counts] of pages instanceof Map ? pages : new Map(pages || [])) {
     const named = typeof nameOf === "function" ? nameTermsOf(nameOf(path), { locale }) : new Map();
-    const key = pathKey(String(path));
+    const key = typeof keyOf === "function" ? String(keyOf(path)) : pathKey(String(path));
     for (const term of new Set([...(counts instanceof Map ? counts.keys() : []), ...named.keys()])) {
       let entry = terms.get(term);
-      if (!entry) terms.set(term, entry = { pages: 0, times: 0, named: 0, keys: [] });
-      entry.pages++;
+      if (!entry) terms.set(term, entry = { pages: 0, times: 0, named: 0, keys: new Set() });
+      if (key && !entry.keys.has(key)) {
+        entry.keys.add(key);
+        entry.pages = entry.keys.size;
+      } else if (!key) {
+        entry.pages++;
+      }
       entry.times += (counts instanceof Map && counts.get(term)) || 0;
-      if (entry.pages < MIN_PAGES) entry.keys.push(key);
-      else entry.keys.length = 0;
       if (named.has(term)) entry.named = 1;
     }
   }
-  return [...terms].sort(byPages).slice(0, Math.max(0, max)).map(([term, entry]) => [term, entry.pages, entry.named, entry.keys.join(" ")]);
+  const limit = max == null ? Infinity : Math.max(0, max);
+  return [...terms]
+    .sort(byPages)
+    .slice(0, limit)
+    .map(([term, entry]) => [term, entry.pages, entry.named, [...entry.keys].join(" ")]);
 }
 
-function rankTerms(lists, { max = 60, exclude = null } = {}) {
+function rankTerms(lists, { max = 60, exclude = null, keyMap = null } = {}) {
   const terms = new Map();
+  const resolveKey = keyMap instanceof Map
+    ? key => keyMap.get(key) || key
+    : keyMap && typeof keyMap === "object"
+      ? key => keyMap[key] || key
+      : key => key;
   for (const list of lists || []) {
     for (const entry of list || []) {
       if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "number" || !(entry[1] > 0) || exclude?.has(entry[0])) continue;
       let item = terms.get(entry[0]);
-      if (!item) terms.set(entry[0], item = { value: 0, named: false, many: false, pages: new Set() });
-      item.value += entry[1];
-      if (entry[2]) item.named = true;
-      if (entry[1] >= MIN_PAGES) item.many = true;
-      else if (typeof entry[3] === "string") for (const key of entry[3].split(" ")) if (key) item.pages.add(key);
+      if (!item) terms.set(entry[0], item = { pages: new Set(), unkeyed: 0 });
+      const rawKeys = typeof entry[3] === "string" ? entry[3].trim() : "";
+      if (rawKeys) {
+        for (const key of rawKeys.split(" ")) {
+          if (key) item.pages.add(resolveKey(key));
+        }
+      } else {
+        // Fallback only for unkeyed callers or legacy inputs without page hashes.
+        item.unkeyed += entry[1];
+      }
     }
   }
-  return topTerms([...terms].filter(([, item]) => item.named || item.many || item.pages.size >= MIN_PAGES).map(([term, item]) => [term, item.value]), max);
+  const ranked = [];
+  for (const [term, item] of terms) {
+    const pages = item.pages.size + item.unkeyed;
+    if (pages >= MIN_PAGES) ranked.push([term, pages]);
+  }
+  return topTerms(ranked, max);
 }
 
 const pad = value => String(value).padStart(2, "0");

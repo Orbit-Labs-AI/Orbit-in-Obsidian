@@ -110,7 +110,7 @@ function mayResend(login, properties = {}, maintainers = []) {
   return team.includes(login) || documentOwner(properties) === login || documentAuthors(properties).includes(login) || senders.includes("all") || senders.includes(login);
 }
 // The file line (1-based) of `orbit_notify_round` in a page's front matter, or 0.
-const roundLine = prefix => { const index = String(prefix || "").split("\n").findIndex(text => /^orbit_notify_round\s*:/.test(text)); return index < 0 ? 0 : index + 1; };
+const roundLine = prefix => { const index = String(prefix || "").split("\n").findIndex(text => /^\s*(?:"orbit_notify_round"|'orbit_notify_round'|orbit_notify_round)\s*:/.test(text)); return index < 0 ? 0 : index + 1; };
 async function planBatch({ git, cursor }) {
   const head = await git.head();
   if (!head) return { action: "none", head: null };
@@ -557,23 +557,29 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         const line = roundLine(after.prefix), author = !line ? null : sole || (await git.blame(head, path, [line])).get(line) || null;
         if (author?.login && mayResend(author.login, before.properties, maintainers)) resend = { round, author };
       }
-      if (resend) {
-        wanted = total(newLines);
-        for (const [j, entry] of [...newLines].sort((p, q) => p[0] - q[0])) candidates.push({ j, key: after.keys[j], entry, similar: false });
-      } else if (newLines.size) {
+      if (newLines.size) {
         const added = new Set(all.flatMap(h => range(h.b0, h.b1))), removed = new Set(all.flatMap(h => range(h.a0, h.a1))), moved = new Map();
         for (const i of removed) { const key = before.keys[i]; if (key) moved.set(key, (moved.get(key) || 0) + 1); }
         for (const [j, entry] of [...newLines].sort((p, q) => p[0] - q[0])) {
           const key = after.keys[j];
-          // Kept lines and lines moved within the page are old occurrences; they also fix the occurrence index base.
-          if (!added.has(j) || moved.get(key) > 0) { if (added.has(j)) moved.set(key, moved.get(key) - 1); counted.set(key, (counted.get(key) || 0) + entry.count); continue; }
-          candidates.push({ j, key, entry, similar: false });
+          // Lines not newly written here (kept or merely shifted) are old occurrences; during a resend they take the
+          // resender's identity, while newly written/edited lines are still blamed to whoever wrote them.
+          const isNew = added.has(j) && !(moved.get(key) > 0);
+          if (!isNew) {
+            if (added.has(j)) moved.set(key, moved.get(key) - 1);
+            if (!resend) { counted.set(key, (counted.get(key) || 0) + entry.count); continue; }
+          }
+          candidates.push({ j, key, entry, similar: false, isNew });
         }
-        const previous = before ? [...oldLines.keys()].filter(i => removed.has(i)).map(i => before.keys[i]) : [];
-        const comparable = previous.length * candidates.length <= 250000;
-        if (comparable) for (const item of candidates) item.similar = previous.some(key => dice(key, item.key) >= SIMILAR);
-        const rewritten = comparable && after.properties.orbit_notify_rewrites !== false ? candidates.filter(item => !item.similar).reduce((sum, item) => sum + item.entry.count, 0) : 0;
-        wanted = Math.max(wanted, rewritten);
+        if (resend) {
+          wanted = total(newLines);
+        } else {
+          const previous = before ? [...oldLines.keys()].filter(i => removed.has(i)).map(i => before.keys[i]) : [];
+          const comparable = previous.length * candidates.length <= 250000;
+          if (comparable) for (const item of candidates) item.similar = previous.some(key => dice(key, item.key) >= SIMILAR);
+          const rewritten = comparable && after.properties.orbit_notify_rewrites !== false ? candidates.filter(item => !item.similar).reduce((sum, item) => sum + item.entry.count, 0) : 0;
+          wanted = Math.max(wanted, rewritten);
+        }
       }
       if (wanted <= 0) candidates = [];
     }
@@ -600,13 +606,13 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const inBlock = ({ line }) => start >= 0 && line - 1 >= start && line - 1 <= end;
       assignment = [...changed.filter(inBlock), ...changed.filter(({ text }) => names.some(name => text.toLowerCase().includes(name))), ...changed];
     }
-    const headLines = [...new Set([...(resend ? [] : candidates.map(item => fileLine(after, item.j))), ...addedLines.map(j => fileLine(after, j)), ...assignment.map(item => item.line)])];
+    const headLines = [...new Set([...candidates.filter(item => !resend || item.isNew).map(item => fileLine(after, item.j)), ...addedLines.map(j => fileLine(after, j)), ...assignment.map(item => item.line)])];
     const headAuthors = sole || !headLines.length ? new Map() : await git.blame(head, path, headLines);
     const authorAt = line => sole || headAuthors.get(line) || { login: null, email: "" };
 
     // Lines unlike any removed mention line come first, then other members' lines. The reader's own new occurrences use up
     // the count without a row, so an old mention that someone else retyped never stands in for the reader's new one.
-    const picks = candidates.map(item => ({ ...item, line: fileLine(after, item.j), author: resend ? resend.author : authorAt(fileLine(after, item.j)) }))
+    const picks = candidates.map(item => ({ ...item, line: fileLine(after, item.j), author: !item.isNew && resend ? resend.author : authorAt(fileLine(after, item.j)) }))
       .sort((p, q) => Number(p.similar) - Number(q.similar) || Number(p.author.login === actor) - Number(q.author.login === actor) || p.j - q.j);
     // One mention row per sender and page per change, however many new occurrences (several on one line, or on several
     // lines): it keeps the ID of its first line's first new occurrence, and names a decision request or a direct mention
@@ -625,7 +631,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       }
     }
     for (const { item, occurrence, request, direct } of mentioned.values()) {
-      docRow("mention", request ? "decision-request" : direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence, ...(resend ? [resend.round] : [])), line: item.line, request, keys: keysAt(item.line) });
+      docRow("mention", request ? "decision-request" : direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence, ...(!item.isNew && resend ? [resend.round] : [])), line: item.line, request, keys: keysAt(item.line) });
     }
     if (edits.length) {
       const marks = new Map(), sizes = new Map();
@@ -836,8 +842,7 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
 // newest version say the same (the editor restored the text), never merely because a re-analysis found no row.
 function sameText(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
-  const body = text => { const raw = String(text).replace(/\r\n?/g, "\n").replace(/^\uFEFF/, ""), match = FRONTMATTER.exec(raw); return match ? raw.slice(match[0].length) : raw; };
-  const plainText = text => squash(body(text).split("\n").map(mentionText).map(linkless));
+  const plainText = text => squash(splitFrontmatter(text).body.split("\n").map(mentionText).map(linkless));
   return plainText(a) === plainText(b);
 }
 module.exports = { planBatch, analyzeBatch, groupChanges, rowId, mentionText, diffKeys, sameText, mayResend, notifyRound };
