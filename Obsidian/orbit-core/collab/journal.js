@@ -27,17 +27,27 @@ const {
   plain, ensure, validLogin, text, array, iso, stampAfter, stable, validId,
   validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
   TEAM_DEFAULTS, validateTeam, teamOf, validateDevice, project,
-  isReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+  isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
 } = coreConst;
 
 const {
-  validateBallot, definitionChangedAt, tallyDecision, voteDeadline, latestWith,
+  validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince, extensionOf, latestWith,
   decisionState, tiebreakSince, tiebreakOf, parseDecisionBlock,
 } = tallyMod;
 
 const {
   textBytes, packIndex, packBody, references, refKeys, touchKeys, settleTimes,
 } = packMod;
+
+function extensionFlagEnvelope(flag) {
+  const keys = "actor,at,deadline,entities,extensions,flag,id,reason,schema,since";
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && flag.flag === "extension", "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && flag.entities[0][0] === "decision" && validId("decision", flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+  ensure(iso(flag.deadline) && Number.isInteger(flag.extensions) && flag.extensions >= 1 && flag.extensions <= MAX_EXTENSIONS, "Invalid extension flag.");
+  ensure(["empty", "quorum"].includes(flag.reason) && typeof flag.since === "string" && (flag.since === "" || iso(flag.since)), "Invalid extension flag.");
+}
 
 function loginFromEmail(email) {
   if (typeof email !== "string") return null;
@@ -265,6 +275,11 @@ class Journal {
         ({ purged, receipts, hiddenBy, flagged, packs, adminReceipts } = this.listed);
         notes.push(...this.listed.notes);
         if (written.receipt) adminReceipts = new Map(adminReceipts).set(written.receipt.event, written.receipt);
+        if (written.flag) {
+          const list = [...(flagged.get(written.flagKey) || []), written.flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+          flagged = new Map(flagged).set(written.flagKey, list);
+          this.listed = { ...this.listed, flagged };
+        }
         loose = this.insertLoose(written, load);
       } else {
         this.links = new Set();
@@ -614,7 +629,8 @@ class Journal {
       const file = path.slice(FLAGS_OF().length + 1);
       ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
       return this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (value) => {
-        flagEnvelope(value);
+        if (value && value.flag === "extension") extensionFlagEnvelope(value);
+        else flagEnvelope(value);
         ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
         return value;
       });
@@ -892,9 +908,12 @@ class Journal {
     for (const [key, flags] of flagged) {
       const record = records.get(key);
       if (!record) continue;
-      const archived = flags.find((flag) => flag.flag === "archived"), tiebreak = flags.some((flag) => flag.flag === "tiebreak") ? tiebreakOf(record, flags, team, notes, ballotsOf(record.id)) : null;
+      const archived = flags.find((flag) => flag.flag === "archived");
+      const extension = flags.some((flag) => flag.flag === "extension") ? extensionOf(record, flags) : null;
+      const base = extension ? { ...record, extension } : record;
+      const tiebreak = flags.some((flag) => flag.flag === "tiebreak") ? tiebreakOf(base, flags, team, notes, ballotsOf(record.id)) : null;
       // Cached projections are shared across loads: per-load fields go on a shallow copy.
-      if (archived || tiebreak) records.set(key, { ...record, ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}) });
+      if (archived || tiebreak || extension) records.set(key, { ...record, ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}), ...(extension ? { extension } : {}) });
     }
     let active = 0, hiddenEvents = 0;
     for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
@@ -1146,8 +1165,9 @@ class Journal {
       // check here runs with the admin as actor; an admin receipt (below) names the admin for builds that read it.
       // Others' tasks stay open to everyone the task allows, in the writer's own name.
       const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
+      const reviewTransition = kind === "decision" && foreign && !admin && canTransitionReviewDecision(previous.values, actor, patch, previous.conflicts);
       const onBehalf = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
-      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind))) ensure(previous.values.owner === actor, "You can edit only your own record.");
+      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind)) && !reviewTransition) ensure(previous.values.owner === actor, "You can edit only your own record.");
       if (onBehalf && kind === "comment") ensure(!has(patch, "text"), ADMIN_WORDS);
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
@@ -1178,16 +1198,37 @@ class Journal {
       // stop counting, and a ballot after the vote's latest change of what it asks, so it is not pre-edit, though never
       // as late as the end of voting (a change stamped that late by a clock ahead leaves the ballot pre-edit, not void).
       const decision = kind === "ballot" ? this.get("decision", values.decisionId) : null, format = this.teamSettings().decisionFormat;
-      const ends = (time) => decision && !Object.keys(decision.conflicts).length ? voteDeadline(decision, this.decisionBallots(decision.id), format, time).deadline : undefined;
+      const voteInfo = decision && !Object.keys(decision.conflicts).length ? (time) => voteDeadline(decision, this.decisionBallots(decision.id), format, time) : null;
+      const ends = (time) => voteInfo?.(time).deadline;
       let ballotFloor = decision ? definitionChangedAt(decision) : "";
       const deadline = ballotFloor ? ends(Date.now()) : "";
       if (ballotFloor && deadline && Date.parse(ballotFloor) >= Date.parse(deadline) - 1) ballotFloor = Date.parse(deadline) - 2;
       const at = stampAfter(notBefore, kind === "decision" && previous && (patch.status === "open" || DEFINITION.some((field) => has(patch, field))) ? this.latestTiebreakAt(id) : "", ballotFloor);
+      let extensionInfo = null, extFlag = null;
       if (kind === "ballot") {
         ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
         ensure(decision && decision.values.status === "open", "Decision missing or closed.");
         // Under decision format 2 voting can run past the stored deadline (voteDeadline), as of the ballot's time.
-        validateBallot(decision, values, actor, at, ends(Date.parse(at)));
+        extensionInfo = voteInfo ? voteInfo(Date.parse(at)) : null;
+        validateBallot(decision, values, actor, at, extensionInfo?.deadline);
+        if (format >= DECISION_FORMAT && extensionInfo && extensionInfo.extensions > 0) {
+          const persisted = extensionOf(decision, this.flagged.get(`decision/${decision.id}`) || []);
+          if (!persisted || persisted.extensions < extensionInfo.extensions) {
+            extFlag = {
+              schema: VERSION,
+              id: newId(),
+              actor,
+              at,
+              flag: "extension",
+              entities: [["decision", decision.id]],
+              deadline: extensionInfo.deadline,
+              extensions: extensionInfo.extensions,
+              reason: extensionInfo.unanswered || "quorum",
+              since: extensionSince(decision),
+            };
+            extensionFlagEnvelope(extFlag);
+          }
+        }
       }
       const requireRecord = (type, target) => {
         const record = this.get(type, target);
@@ -1279,9 +1320,22 @@ class Journal {
         ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
         await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
       }
+      let extPath = "";
+      if (extFlag) {
+        extPath = `${FLAGS_OF()}/${extFlag.id}.json`;
+        await this.ensureFolder(FLAGS_OF());
+        assertPhysicalPath(this.adapter.getBasePath?.(), extPath);
+        ensure(!await this.adapter.exists(extPath), "UUID collision: no file was overwritten. Retry the action.");
+        try { await this.adapter.write(extPath, `${JSON.stringify(extFlag, null, 2)}\n`); }
+        catch (error) {
+          if (receiptPath) { try { await this.adapter.remove?.(receiptPath); } catch { /* Best effort cleanup. */ } }
+          throw error;
+        }
+      }
       try { await this.adapter.write(path, body); }
       catch (error) {
-        if (receiptPath) { try { await this.adapter.remove(receiptPath); } catch { /* An orphan receipt names no loaded event and counts for nothing. */ } }
+        if (receiptPath) { try { await this.adapter.remove?.(receiptPath); } catch { /* An orphan receipt names no loaded event and counts for nothing. */ } }
+        if (extPath) { try { await this.adapter.remove?.(extPath); } catch { /* Best effort cleanup. */ } }
         throw error;
       }
       // The load that validated this write is seconds old at most: the new event joins it without a second listing,
@@ -1289,7 +1343,7 @@ class Journal {
       let info;
       try { info = this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined; } catch { info = undefined; }
       const joins = !unpacked && this.listed && this.lastLoose?.generation === this.generations.loose && !this.looseFiles.has(path);
-      await this.load(joins ? { path, event: JSON.parse(body), info, receipt } : null);
+      await this.load(joins ? { path, event: JSON.parse(body), info, receipt, ...(extFlag ? { flag: extFlag, flagKey: `decision/${decision.id}` } : {}) } : null);
       return this.get(kind, id);
     })();
   }
@@ -1478,6 +1532,51 @@ class Journal {
       return this.get("decision", id);
     });
   }
+  // Persists any active Format 2 quorum auto-extension on `id` as an idempotent flag record so late-syncing offline
+  // votes never retroactively shrink the extended deadline (`S4-05`).
+  persistExtension(id, { now = Date.now(), beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys("decision", id, this.records.get(`decision/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(isUuid(id), "Invalid decision ID.");
+      const team = this.teamSettings();
+      const record = this.get("decision", id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      if (team.decisionFormat < DECISION_FORMAT || record.values.status !== "open" || !record.values.closesAt
+        || record.archived || Object.keys(record.conflicts || {}).length) {
+        return { extended: false, extensions: record.extension?.extensions || 0, deadline: record.values.closesAt || "", record };
+      }
+      const info = voteDeadline(record, this.decisionBallots(id), team.decisionFormat, now);
+      const persisted = extensionOf(record, this.flagged.get(`decision/${id}`) || []);
+      if (info.extensions <= 0 || (persisted && persisted.extensions >= info.extensions)) {
+        return { extended: false, extensions: persisted?.extensions || info.extensions, deadline: info.deadline, record };
+      }
+      const at = new Date(now instanceof Date ? now.getTime() : Number(now)).toISOString();
+      const flag = {
+        schema: VERSION,
+        id: newId(),
+        actor,
+        at,
+        flag: "extension",
+        entities: [["decision", id]],
+        deadline: info.deadline,
+        extensions: info.extensions,
+        reason: info.unanswered || "quorum",
+        since: extensionSince(record),
+      };
+      extensionFlagEnvelope(flag);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before recording the deadline extension.");
+      await this.ensureFolder(FLAGS_OF());
+      const path = `${FLAGS_OF()}/${flag.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
+      await this.load();
+      return { extended: true, extensions: info.extensions, deadline: info.deadline, record: this.get("decision", id) };
+    });
+  }
   // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
   // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
   purge(kind, id, { expectedHeads, beforeWrite } = {}) {
@@ -1591,6 +1690,7 @@ class Journal {
         if (topic.kind === "decision" ? ended === null : head.resolved !== true && head.deleted !== true) continue;
         if (ended > since) since = ended;
         owner = head.owner;
+        if (topic.kind === "decision" && head.status === "draft") threshold = Math.max(settle.topics, 30 * DAY);
         entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
           : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
       }
@@ -1599,20 +1699,18 @@ class Journal {
     }
     return result;
   }
-  // The retirement plan, or null when it is not worth writing yet: the owner retires a topic, or anyone once the owner
-  // has written nothing for the settle time; a pass writes once eligible topics hold 100 loose events or one of them is
-  // 30 days past its threshold. An event that a pack already holds under this same topic only leaves the loose files;
-  // one held only under another topic (a restored deletion) goes into a new pack, so its topic can be found again.
-  retirement(now, settle, actor) {
-    const latest = new Map();
-    for (const event of this.loaded.values()) if ((latest.get(event.actor) || "") < event.at) latest.set(event.actor, event.at);
+  // The retirement plan, or null when it is not worth writing yet: any settled topic past its settle threshold leaves
+  // once eligible topics hold at least 20 loose events, any eligible topic falls in a finished prior calendar month, or
+  // one is 7 days past its threshold (or when `force` is true). An event that a pack already holds under this same topic
+  // only leaves the loose files; one held only under another topic goes into a new pack so its topic can be found again.
+  retirement(now, settle, _actor, { force = false } = {}) {
+    const monthNow = new Date(now).toISOString().slice(0, 7);
     const topics = this.settledTopics(now, settle)
-      .filter((topic) => topic.owner === actor || !latest.has(topic.owner) || Date.parse(latest.get(topic.owner)) <= now - settle.topics)
       .map((topic) => ({ ...topic, loose: topic.events.filter((event) => this.rootPaths.has(event.id)).sort(byId) }))
       .filter((topic) => topic.loose.length)
       .sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
     const count = topics.reduce((sum, topic) => sum + topic.loose.length, 0);
-    if (!topics.length || (count < 100 && !topics.some((topic) => Date.parse(topic.since) <= now - topic.threshold - 30 * DAY))) return null;
+    if (!topics.length || (!force && count < 20 && !topics.some((topic) => topic.since.slice(0, 7) < monthNow || Date.parse(topic.since) <= now - topic.threshold - 7 * DAY))) return null;
     const packed = [], fresh = [];
     for (const topic of topics) {
       const own = new Map();
@@ -1767,7 +1865,7 @@ class Journal {
   }
   // Moves settled topics from loose files into history packs (serialized). Runs only after a load without diagnostics
   // and with a valid actor; returns {packs, topics, events, removed, repaired, healed, temporary, reason?}.
-  compact({ now = Date.now() } = {}) {
+  compact({ now = Date.now(), force = false } = {}) {
     return this.serialize(async () => {
       const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
       try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
@@ -1779,7 +1877,7 @@ class Journal {
         summary.temporary = await this.removeTemporary(now);
         summary.healed = await this.heal();
         summary.repaired = await this.repair();
-        const plan = this.retirement(now, settle, actor);
+        const plan = this.retirement(now, settle, actor, { force });
         if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
         // Every pack of the pass is written and verified before anything is removed; on any failure the pass stops:
         // duplicates are fine, gaps are not.

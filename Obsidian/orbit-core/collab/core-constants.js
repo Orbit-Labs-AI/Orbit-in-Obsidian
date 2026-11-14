@@ -3,7 +3,7 @@
 const { validLogin } = require("../runtime/login");
 const { safePath, safeNotePath } = require("../storage/vault-paths");
 const { place, recordAt, monthFolder } = require("./store-layout");
-const { PERMISSIONS, assertCanEdit } = require("./permissions");
+const { PERMISSIONS, assertCanEdit, canEdit } = require("./permissions");
 const { validateAnchor } = require("./comment-anchor");
 const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
 
@@ -286,7 +286,17 @@ function project(kind, id, events) {
   for (const event of events) {
     const admin = event.admin === true;
     if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
-    if (kind !== "task") ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
+    if (kind !== "task") {
+      if (kind === "decision" && event.actor !== owner && !admin) {
+        const ancestors = causalAncestors(event, byId);
+        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
+          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
+          : { values: {}, conflicts: {} };
+        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
+      } else {
+        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
+      }
+    }
     if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
     if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
     if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
@@ -298,30 +308,68 @@ function project(kind, id, events) {
   }
   const allParents = new Set(events.flatMap((event) => event.parents));
   const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
-  const below = new Map();
-  for (let index = order.length - 1; index >= 0; index--) {
-    const fields = new Set();
-    for (const child of children.get(order[index].id) || []) {
-      for (const field of Object.keys(child.patch)) fields.add(field);
-      for (const field of below.get(child.id)) fields.add(field);
-    }
-    below.set(order[index].id, fields);
-  }
-  const values = {};
-  const conflicts = {};
-  for (const field of ["owner", ...FIELDS[kind]]) {
-    const latest = events.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
-    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
-    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
-    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
-  }
-  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
+  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
   if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
   return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
 }
 
 const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
+const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
+const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
+const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
 const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+
+/**
+ * Checks whether a non-owner, non-admin member may apply a review decision
+ * status/outcome transition against an unconflicted metadata snapshot.
+ */
+function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
+  if (!values || !validLogin(actor) || !plain(patch)) return false;
+  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
+  if (!isReviewDecision(values) || values.allowOther !== false) return false;
+  const keys = Object.keys(patch);
+  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
+  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
+  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
+  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
+  return false;
+}
+
+function causalAncestors(event, byId) {
+  const seen = new Set();
+  const queue = [...event.parents];
+  while (queue.length) {
+    const parent = byId.get(queue.pop());
+    if (!parent || seen.has(parent)) continue;
+    seen.add(parent);
+    for (const parentId of parent.parents) queue.push(parentId);
+  }
+  return seen;
+}
+
+function reduceSnapshot(kind, ordered, children, include) {
+  const below = new Map();
+  for (let index = ordered.length - 1; index >= 0; index--) {
+    const current = ordered[index];
+    const fields = new Set();
+    for (const child of children.get(current.id) || []) {
+      if (include && !include.has(child)) continue;
+      for (const field of Object.keys(child.patch)) fields.add(field);
+      for (const field of below.get(child.id)) fields.add(field);
+    }
+    below.set(current.id, fields);
+  }
+  const values = {};
+  const conflicts = {};
+  for (const field of ["owner", ...FIELDS[kind]]) {
+    const latest = ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
+    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
+    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
+    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
+  }
+  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
+  return { values, conflicts };
+}
 const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 const keyOf = (event) => `${event.entity}/${event.entityId}`;
 const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
@@ -359,5 +407,5 @@ module.exports = {
   plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
   validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
   TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
-  REVIEW_OPTION_IDS, isReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
 };

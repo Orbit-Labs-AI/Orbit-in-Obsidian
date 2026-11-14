@@ -1,15 +1,14 @@
 "use strict";
 // The pages the collaboration store writes about itself where they are missing: README pages for its root, for layout
-// 2's groups and for the places people browse, a README for the history packs, and the task Bases file. Identity's
-// workspace writes them (ensureStore, ensurePackFolder); the store move tells them apart from pages that someone wrote or
-// changed, which survive the move (store-move.js). Pure text helpers with no Obsidian imports; store-layout.js has the
-// places.
+// 2's groups and for the places people browse, and a README for the history packs. Identity's workspace writes them
+// (ensureStore, ensurePackFolder); the store move tells them apart from pages that someone wrote or changed, which
+// survive the move (store-move.js). Pure text helpers with no Obsidian imports; store-layout.js has the places.
 const { GROUPS, rootOf, storePath } = require("./store-layout");
 
 // README pages of the store's folders. Layout 1 keeps the pages it always wrote; layout 2 describes its groups.
 const GROUP_TEXT = {
   team: "Team settings and people: team.json, the scan scope (scope.json), members.json and the member folder maps (folders/).",
-  records: "What people open: task notes (tasks/) and their Bases view (tasks.base), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
+  records: "What people open: task notes (tasks/), decision drafts (decisions/), Canvas snapshots (canvases/) and suite release records (releases/).",
   log: "The append-only log: journal events (events/) and history observations (history/) in one folder per month, their packs (packs/), deletion receipts (purged/) and flags (flags/).",
   state: "What devices and accounts know: account state (accounts/), device records (devices/), comment anchor hints (anchors/) and sync conflict records (conflicts/).",
   reports: "Agent run reports.",
@@ -25,8 +24,8 @@ function storeReadme(layout, root, folder) {
 // The README of the history packs links the history folder's README: its parent in layout 1, a sibling of packs/ in
 // layout 2.
 const packsReadme = layout => `# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](${layout === 2 ? "../../history/README.md" : "../README.md"})\n`;
-// The task Bases file; its filter names the layout's task folder.
-const tasksBase = layout => `filters:\n  and:\n    - 'file.inFolder("${storePath(layout, "tasks")}")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
+// Legacy template from builds before 0.1.0-dev.8 so store-move still recognizes untouched pre-retirement tasks.base files.
+const legacyTasksBase = layout => `filters:\n  and:\n    - 'file.inFolder("${storePath(layout, "tasks")}")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
 // The folders whose README the store writes, root first; layout 2 adds its group folders before the places in them. The
 // index place is dead since 0.1.0 (index snapshots stay on each device): its README is no longer written, and a
 // maintainer's shared clean-up removes the folder once nothing else is in it.
@@ -37,7 +36,6 @@ function readmeFolders(layout) {
 // What the store writes at a path in a layout (a README page without its front matter), or "" where it writes nothing.
 function pageText(layout, path) {
   if (typeof path !== "string") return "";
-  if (path === storePath(layout, "tasksBase")) return tasksBase(layout);
   if (path === `${storePath(layout, "historyPacks")}/README.md`) return packsReadme(layout);
   const folder = path.endsWith("/README.md") ? path.slice(0, -"/README.md".length) : "";
   // Earlier builds wrote the index place's README: it still counts as the store's own page.
@@ -47,10 +45,10 @@ function pageText(layout, path) {
 // its Markdown links (Obsidian rewrites them when pages move), line endings and outer white space aside.
 const prose = text => String(text).replace(/\r\n?/g, "\n").replace(/^﻿?---\n[\s\S]*?\n---(?:\n|$)/, "")
   .replace(/\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"\n]*")?\)/g, "]()").trim();
-// Whether a page says what the store writes at its path in a layout.
+// Whether a page says what the store writes at its path in a layout (including legacy tasks.base files from < 0.1.0-dev.8).
 function generatedPage(layout, path, text) {
-  const page = pageText(layout, path);
+  const page = pageText(layout, path) || (path === storePath(layout, "tasksBase") ? legacyTasksBase(layout) : "");
   return Boolean(page) && typeof text === "string" && prose(text) === prose(page);
 }
 
-module.exports = { GROUP_TEXT, storeReadme, packsReadme, tasksBase, readmeFolders, pageText, prose, generatedPage };
+module.exports = { GROUP_TEXT, storeReadme, packsReadme, readmeFolders, pageText, prose, generatedPage };

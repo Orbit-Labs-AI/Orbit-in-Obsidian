@@ -14,7 +14,7 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/;
 // A board is a drawing surface, not a number line: positions beyond this are a slip, and a file holds at most this
 // many entries (the index holds at most 10,000 items).
-const MAX_COORDINATE = 1e7, MAX_NODES = 10000;
+const MAX_COORDINATE = 1e7, MAX_NODES = 10000, MAX_SKEW_MS = 24 * 60 * 60 * 1000;
 const DEVICE_FILE = /^([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)--([0-9a-f-]{36})\.jsonl$/;
 
 // One entry in its stored form, or null when `value` is none.
@@ -26,11 +26,15 @@ function node(value) {
   return { id, x, y, at };
 }
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-// Whether `next` replaces `current` for the same task: the later move wins. Two moves of one instant are told apart by
-// their coordinates, so every device folds to the same entry.
-function newer(next, current) {
+// Whether `next` replaces `current` for the same task: the later move wins. When `now` is given, timestamps beyond
+// `now + maxFutureMs` (rogue future device clocks) yield to plausible timestamps instead of freezing the card.
+function newer(next, current, { now, maxFutureMs = MAX_SKEW_MS } = {}) {
   if (!current) return true;
   const a = Date.parse(next.at), b = Date.parse(current.at);
+  if (Number.isFinite(now)) {
+    const aFuture = a > now + maxFutureMs, bFuture = b > now + maxFutureMs;
+    if (aFuture !== bFuture) return !aFuture;
+  }
   return a !== b ? a > b : compare(JSON.stringify([next.x, next.y]), JSON.stringify([current.x, current.y])) > 0;
 }
 // The entries of one file's text; invalid lines are skipped, and of two lines for one task the newer stays.
@@ -50,18 +54,33 @@ function serialize(nodes) {
   return fold([nodes]).map(entry => `${JSON.stringify({ id: entry.id, x: entry.x, y: entry.y, at: entry.at })}\n`).join("");
 }
 // The layout of several lists of entries (one per device file): for each task the newest entry, sorted by task ID.
-function fold(lists) {
+function fold(lists, options = {}) {
   const found = new Map();
   for (const list of lists || []) for (const value of Array.isArray(list) ? list : []) {
     const entry = node(value);
-    if (entry && newer(entry, found.get(entry.id))) found.set(entry.id, entry);
+    if (entry && newer(entry, found.get(entry.id), options)) found.set(entry.id, entry);
   }
   return [...found.values()].sort((a, b) => compare(a.id, b.id));
 }
+// Ensures intentional moves in `nodes` stay strictly newer than `own` and any plausible `peers` timestamps (within
+// `maxSkewMs` ahead of each moved node's timestamp), so a slow local clock does not snap back after dragging.
+function advanceClockSkew(own, nodes, peers = [], { maxSkewMs = MAX_SKEW_MS } = {}) {
+  const baseline = new Map(fold([own, peers]).map(entry => [entry.id, entry]));
+  return (Array.isArray(nodes) ? nodes : []).map(item => {
+    const entry = node(item);
+    if (!entry) return item;
+    const ref = baseline.get(entry.id);
+    if (!ref) return entry;
+    const entryMs = Date.parse(entry.at), refMs = Date.parse(ref.at);
+    if (!Number.isFinite(entryMs) || !Number.isFinite(refMs) || refMs < entryMs || refMs - entryMs > maxSkewMs) return entry;
+    return { ...entry, at: new Date(refMs + 1).toISOString() };
+  });
+}
 // This device's entries after it moved `nodes`: per task the newer of what it had and what it is given, without the
 // tasks that `exists(id)` says are gone, at most MAX_NODES (the oldest moves leave first).
-function merge(own, nodes, exists = () => true) {
-  let kept = fold([own, nodes]).filter(entry => exists(entry.id));
+function merge(own, nodes, exists = () => true, { peers = [], maxSkewMs = MAX_SKEW_MS } = {}) {
+  const adjusted = peers && peers.length ? advanceClockSkew(own, nodes, peers, { maxSkewMs }) : advanceClockSkew(own, nodes, [], { maxSkewMs });
+  let kept = fold([own, adjusted]).filter(entry => exists(entry.id));
   if (kept.length > MAX_NODES) kept = kept.sort((a, b) => compare(b.at, a.at)).slice(0, MAX_NODES).sort((a, b) => compare(a.id, b.id));
   return kept;
 }
@@ -69,4 +88,4 @@ function merge(own, nodes, exists = () => true) {
 function fileName(login, device) { return `${login}--${device}.jsonl`; }
 function fileOwner(name) { const match = DEVICE_FILE.exec(String(name || "")); return match ? { login: match[1], device: match[2] } : null; }
 
-module.exports = { MAX_NODES, node, parse, serialize, fold, merge, fileName, fileOwner };
+module.exports = { MAX_NODES, MAX_SKEW_MS, node, parse, serialize, fold, advanceClockSkew, merge, fileName, fileOwner };

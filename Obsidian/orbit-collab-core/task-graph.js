@@ -161,9 +161,13 @@ function cycleKeys(records) {
 // Automatic positions for tasks that have none: columns by depth (roots on the left; a subtask or a waiting task one
 // column right of its parent and its prerequisites), rows in the given order within a column. A cycle is cut at the
 // edge that would revisit a task. `ids` is the order of the visible tasks; returns Map id → { x, y }.
-function layered(records, ids, { width = 240, height = 96, gapX = 80, gapY = 24, grid = 8 } = {}) {
+function layered(records, ids, { width = 240, height = 96, gapX = 80, gapY = 24, grid = 8, heights = null } = {}) {
   const map = byId(records), shown = new Set(ids), depth = new Map(), visiting = new Set();
   const before = id => dependsOn(map, id).filter(other => shown.has(other));
+  const hasDirected = new Set();
+  for (const id of ids) {
+    for (const other of before(id)) { hasDirected.add(id); hasDirected.add(other); }
+  }
   for (const start of ids) {
     if (depth.has(start)) continue;
     const work = [[start, 0]];
@@ -179,11 +183,33 @@ function layered(records, ids, { width = 240, height = 96, gapX = 80, gapY = 24,
       depth.set(id, Math.max(0, ...preds.filter(other => depth.has(other)).map(other => depth.get(other) + 1)));
     }
   }
-  const rows = new Map(), positions = new Map(), snap = value => Math.round(value / grid) * grid;
+  // Spread pure `related`-only components (no parent/blocks edges among `ids`) across columns by BFS depth so they do
+  // not all pile up at x = 0.
+  const relatedVisited = new Set();
+  for (const start of ids) {
+    if (hasDirected.has(start) || relatedVisited.has(start)) continue;
+    const neighbors = relatedOf(map.get(start)).filter(other => shown.has(other) && !hasDirected.has(other));
+    if (!neighbors.length) continue;
+    relatedVisited.add(start);
+    const queue = [start];
+    while (queue.length) {
+      const id = queue.shift(), nextDepth = (depth.get(id) || 0) + 1;
+      for (const other of relatedOf(map.get(id)).filter(peer => shown.has(peer) && !hasDirected.has(peer) && !relatedVisited.has(peer))) {
+        relatedVisited.add(other);
+        depth.set(other, nextDepth);
+        queue.push(other);
+      }
+    }
+  }
+  const heightOf = id => {
+    const h = typeof heights === "function" ? heights(id) : heights instanceof Map ? heights.get(id) : heights?.[id];
+    return Number.isFinite(h) && h > 0 ? h : height;
+  };
+  const colY = new Map(), positions = new Map(), snap = value => Math.round(value / grid) * grid;
   for (const id of ids) {
-    const column = depth.get(id) || 0, row = rows.get(column) || 0;
-    rows.set(column, row + 1);
-    positions.set(id, { x: snap(column * (width + gapX)), y: snap(row * (height + gapY)) });
+    const column = depth.get(id) || 0, y = snap(colY.get(column) || 0);
+    positions.set(id, { x: snap(column * (width + gapX)), y });
+    colY.set(column, y + heightOf(id) + gapY);
   }
   return positions;
 }
