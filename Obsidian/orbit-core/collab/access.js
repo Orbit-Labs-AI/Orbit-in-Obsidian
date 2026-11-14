@@ -17,19 +17,23 @@ const SCHEMA = 1, MAX_RULES = 200, MAX_BYTES = 65536, MAX_DUTY = 200, MAX_PATH =
 const ACTIONS = Object.freeze(["edit", "create", "rename", "move", "delete", "manage"]);
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const STORE_ROOTS = ["collaboration", "agent/collaboration", ".orbit-collab"];
-// ASCII letters without regard to case; other characters (Chinese folder names) compare as they are.
-const fold = text => String(text).replace(/[A-Z]/g, char => char.toLowerCase());
+// ASCII letters and NFC Unicode equivalence without regard to case; other characters compare canonically.
+const fold = text => String(text).normalize("NFC").replace(/[A-Z]/g, char => char.toLowerCase());
 const loginOf = value => typeof value === "string" ? fold(value.trim().replace(/^@/, "")) : "";
 
-// A valid rule key, or "" (`privateFolder`: the vault's private top-level folder, never a rule's place).
-function ruleKey(value, privateFolder = "") {
+// A valid rule key, or "" (`privateFolder`: the vault's private top-level folder, never a rule's place; `folder`:
+// optional boolean to require/strip trailing "/" cleanly).
+function ruleKey(value, privateFolder = "", { folder } = {}) {
   if (typeof value !== "string" || !value || value.length > MAX_PATH || value !== value.trim() || value.startsWith("/") || /[\\\u0000-\u001f]/.test(value)) return "";
-  const parts = value.replace(/\/$/, "").split("/");
+  let normalized = value.normalize("NFC");
+  if (folder === true) normalized = `${normalized.replace(/\/+$/, "")}/`;
+  else if (folder === false) normalized = normalized.replace(/\/+$/, "");
+  const parts = normalized.replace(/\/$/, "").split("/");
   if (parts.some(part => !part || part === "." || part === ".." || part.startsWith(".") || part !== part.trim())) return "";
-  const folded = fold(value.replace(/\/$/, ""));
+  const folded = fold(normalized.replace(/\/$/, ""));
   if (STORE_ROOTS.some(root => folded === root || folded.startsWith(`${root}/`))) return "";
   if (privateFolder && fold(parts[0]) === fold(privateFolder)) return "";
-  return value;
+  return normalized;
 }
 function loginList(value, { star = false } = {}) {
   if (!Array.isArray(value) || value.length > 100) return null;
@@ -111,48 +115,51 @@ function restricts(rules, path) {
 }
 
 // protection.json's paths and allow entries (Orbit Sync's format): a folder entry ends in "/", `{login}` in an allow
-// entry is the actor. Letter case is ignored, as Orbit Sync does.
+// entry is the actor. ASCII case and NFC Unicode differences are folded consistently.
 function protectedFor(protection, actor, path) {
   const list = key => Array.isArray(protection?.[key]) ? protection[key].filter(entry => typeof entry === "string" && entry) : [];
-  const hit = entry => { const text = entry.toLowerCase(), value = String(path).toLowerCase(); return text.endsWith("/") ? value.startsWith(text) || value === text.slice(0, -1) : value === text; };
+  const hit = entry => { const text = fold(entry), value = fold(path); return text.endsWith("/") ? value.startsWith(text) || value === text.slice(0, -1) : value === text; };
   return list("paths").some(hit) && !list("allow").filter(entry => actor || !entry.includes("{login}")).map(entry => entry.replace(/\{login\}/g, actor)).some(hit);
 }
 
-// May `actor` do `action` at `path`? `context` = { rules, enforce, protection, admins }; `options` = { doc, to }: `doc`
-// the note's own policy ({ owner, permission, editors, assignees } from orbit_owner, orbit_permission, orbit_editors,
-// orbit_assignees), `to` the other end of a move or rename (both ends are checked, the first refusal is returned).
-// → { ok, reason, owners, enforced }: reason "unknown" (no actor), "protected", "document", "folder" or "manage";
-// `enforced` is context.enforce, except that protected paths are always enforced.
+// May `actor` do `action` at `path`? `context` = { rules, enforce, protection, admins, loading, managed };
+// `options` = { doc, to }: `doc` is the source note's own policy, `to` is checked only against target folder/protection
+// rules (never inheriting `doc` privileges from the source note).
+// → { ok, reason, owners, enforced }: reason "loading", "unknown", "protected", "document", "folder" or "manage".
 function can(context, actor, action, path, { doc = null, to = null } = {}) {
   const admins = Array.isArray(context?.admins) ? context.admins : [], enforce = context?.enforce === true;
+  if (context?.loading === true) return { ok: false, reason: "loading", owners: [...admins], enforced: true };
   const yes = { ok: true, reason: "", owners: [], enforced: enforce };
-  if (!actor || !LOGIN.test(actor)) return { ok: false, reason: "unknown", owners: [], enforced: enforce };
+  const protectedTarget = [path, to].some(target => typeof target === "string" && target && protectedFor(context?.protection, "", target));
+  const enforcedUnknown = enforce || context?.managed === true || action === "manage" || protectedTarget;
+  if (!actor || !LOGIN.test(actor)) return { ok: false, reason: "unknown", owners: [...admins], enforced: enforcedUnknown };
   if (admins.includes(actor)) return yes;
   if (action === "manage") return { ok: false, reason: "manage", owners: [...admins], enforced: true };
   if (!ACTIONS.includes(action)) throw new TypeError(`Unknown access action: ${action}`);
-  const one = target => {
+  const one = (target, docForTarget) => {
     if (typeof target !== "string" || !target) return yes;
     if (protectedFor(context?.protection, actor, target)) return { ok: false, reason: "protected", owners: [...admins], enforced: true };
     const found = effective(context?.rules, target);
     if (found.owners.includes(actor)) return yes;
-    if (doc && (doc.permission === "owner" || doc.permission === "participants")) {
-      const allowed = doc.permission === "owner" ? [doc.owner] : [doc.owner, ...(doc.editors || []), ...(doc.assignees || [])];
-      if (!allowed.includes(actor)) return { ok: false, reason: "document", owners: doc.owner ? [doc.owner] : [...admins], enforced: enforce };
+    if (docForTarget && (docForTarget.permission === "owner" || docForTarget.permission === "participants")) {
+      const allowed = docForTarget.permission === "owner" ? [docForTarget.owner] : [docForTarget.owner, ...(docForTarget.editors || []), ...(docForTarget.assignees || [])];
+      if (!allowed.includes(actor)) return { ok: false, reason: "document", owners: docForTarget.owner ? [docForTarget.owner] : [...admins], enforced: enforce };
     }
-    // A document can add people.
-    if (doc && (doc.owner === actor || (doc.editors || []).includes(actor))) return yes;
+    // A document can add people (on its own path, never transferred to a move/rename destination).
+    if (docForTarget && (docForTarget.owner === actor || (docForTarget.editors || []).includes(actor))) return yes;
     if (found.editors === null || found.editors.includes("*") || found.editors.includes(actor)) return yes;
     return { ok: false, reason: "folder", owners: found.owners.length ? found.owners : [...admins], enforced: enforce };
   };
-  const first = one(path);
-  return first.ok && to ? one(to) : first;
+  const first = one(path, doc);
+  return first.ok && to ? one(to, null) : first;
 }
 
 // A rule key after a rename of `from` to `to` (folder paths end in "/"), or null when the rename does not touch it.
 function renamedKey(key, from, to) {
-  const k = fold(key), f = fold(from);
-  if (k === f) return to;
-  if (f.endsWith("/") && k.startsWith(f)) return to + key.slice(from.length);
+  const nk = String(key).normalize("NFC"), nf = String(from).normalize("NFC"), nt = String(to).normalize("NFC");
+  const k = fold(nk), f = fold(nf);
+  if (k === f) return nt;
+  if (f.endsWith("/") && k.startsWith(f)) return nt + nk.slice(nf.length);
   return null;
 }
 

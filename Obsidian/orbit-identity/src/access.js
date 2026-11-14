@@ -14,7 +14,16 @@ const { GitHistory, gitBinary } = require("../../orbit-collab-core/git-history")
 const { parseTrailers } = require("../../orbit-collab-core/editing");
 const { openChanges } = require("../../orbit-collab-core/changes");
 const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t, registerCatalogs } = require("../../orbit-collab-core/i18n");
+registerCatalogs([{
+  "zh-CN": {
+    "Access rules are still loading. Wait a moment and try again.": "编辑规则仍在加载，请稍候再试。",
+    "Protected file: {path}{owners}": "受保护的文件：{path}{owners}",
+    "Document permissions restrict this edit{owners}.": "文档权限限制此次编辑{owners}。",
+    "Only team administrators can manage access rules{owners}.": "只有团队管理员可以管理编辑规则{owners}。",
+    "Access rules restrict {action} on {path}{owners}.": "编辑规则限制对 {path} 执行 {action}{owners}。",
+  },
+}]);
 const kit = require("../../orbit-collab-core/ui-kit");
 const { button } = require("./ui");
 
@@ -23,13 +32,20 @@ const MARK = "ORBIT-COMMIT";
 // A request's prefix written into shared tasks is fixed Chinese, like the review banner.
 const REQUEST_TITLE = "申请编辑：";
 const dayOf = ms => { const date = new Date(ms); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
-const lower = text => String(text).toLowerCase();
-const within = (path, folder) => !folder || lower(path) === lower(folder) || lower(path).startsWith(`${lower(folder)}/`);
+const fold = text => String(text ?? "").normalize("NFC").toLowerCase();
+const lower = fold;
+const stripSlash = text => String(text ?? "").replace(/\/+$/, "");
+const within = (path, folder) => {
+  const f = fold(stripSlash(folder)), p = fold(stripSlash(path));
+  return !f || p === f || p.startsWith(`${f}/`);
+};
 
 class AccessHost {
   constructor(plugin) {
     this.plugin = plugin; this.app = plugin.app;
     this.state = { enforce: false, rules: {}, errors: [], protection: null, text: "" };
+    this.loaded = false; this.managed = false; this.readyPromise = null;
+    this.syncPullingUntil = 0;
     this.blocks = new Set(); this.queue = Promise.resolve(); this.reported = "";
   }
   get file() { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), "access.json"); }
@@ -42,6 +58,12 @@ class AccessHost {
       if (watched(file?.path) || watched(old)) { clearTimeout(this.reloadTimer); this.reloadTimer = setTimeout(() => void this.load(), RELOAD_MS); }
     }));
     plugin.registerEvent(this.app.vault.on("rename", (file, old) => this.followRename(file, old)));
+    plugin.registerEvent(this.app.workspace.on("orbit-sync:changed", info => {
+      const state = info?.state ?? this.app.plugins?.plugins?.["orbit-sync"]?.api?.status?.()?.state;
+      if (state === "syncing") this.syncPullingUntil = Date.now() + 5000;
+      else if (this.lastSyncState === "syncing") this.syncPullingUntil = Date.now() + 2500;
+      this.lastSyncState = state || "";
+    }));
     // The admins and the actor decide answers too.
     plugin.registerEvent(this.app.workspace.on("orbit-identity:changed", () => {
       const key = JSON.stringify([plugin.getActor(), plugin.admins()]);
@@ -52,7 +74,7 @@ class AccessHost {
     const guard = this.editorGuard();
     if (guard && typeof plugin.registerEditorExtension === "function") plugin.registerEditorExtension(guard);
     plugin.registerMarkdownCodeBlockProcessor?.("orbit-access", (source, element) => this.renderBlock(source, element));
-    void this.load();
+    this.readyPromise = this.load();
   }
   dispose() {
     clearTimeout(this.reloadTimer); clearTimeout(this.viewTimer); this.disposed = true;
@@ -65,22 +87,36 @@ class AccessHost {
     try { return await adapter.exists(path) ? await adapter.read(path) : ""; } catch { return ""; }
   }
   async load() {
-    if (this.disposed) return;
-    const [text, protectionText] = await Promise.all([this.readText(this.file), this.readText(this.protectionFile)]);
-    let protection = null;
-    try { const raw = protectionText ? JSON.parse(protectionText) : null; protection = raw && typeof raw === "object" ? { paths: raw.paths, allow: raw.allow, privateFolder: typeof raw.privateFolder === "string" ? raw.privateFolder : "" } : null; }
-    catch { protection = null; }
-    const parsed = access.parseAccess(text, { privateFolder: protection?.privateFolder || "" });
-    const key = JSON.stringify([parsed.enforce, parsed.rules, protection]);
-    // An invalid file or rule is said once per content, never with the rules' text.
-    const report = JSON.stringify(parsed.errors);
-    if (parsed.errors.length && report !== this.reported) this.plugin.logger?.warn?.("access.invalid", { file: this.file, errors: parsed.errors.length, paths: parsed.errors.slice(0, 5).map(item => item.path), reasons: [...new Set(parsed.errors.map(item => item.reason))] });
-    this.reported = parsed.errors.length ? report : "";
-    this.plugin.setIssue?.("access", parsed.errors.length ? new Error(t("{count} rule(s) in {path} are invalid and restrict nothing.", { count: parsed.errors.length, path: this.file })) : null);
-    const before = this.loadedKey;
-    this.state = { enforce: parsed.enforce, rules: parsed.rules, errors: parsed.errors, protection, text };
-    this.loadedKey = key;
-    if (key !== before) this.changed();
+    const run = (async () => {
+      if (this.disposed) return;
+      const rootNames = vaultPaths.rootNames(this.app);
+      const teamFile = vaultPaths.teamConfigPath(rootNames, "team.json");
+      const syncFile = vaultPaths.teamConfigPath(rootNames, "sync.json");
+      const [text, protectionText, teamText, syncText] = await Promise.all([
+        this.readText(this.file),
+        this.readText(this.protectionFile),
+        this.readText(teamFile),
+        this.readText(syncFile),
+      ]);
+      let protection = null;
+      try { const raw = protectionText ? JSON.parse(protectionText) : null; protection = raw && typeof raw === "object" ? { paths: raw.paths, allow: raw.allow, privateFolder: typeof raw.privateFolder === "string" ? raw.privateFolder : "" } : null; }
+      catch { protection = null; }
+      const parsed = access.parseAccess(text, { privateFolder: protection?.privateFolder || "" });
+      const key = JSON.stringify([parsed.enforce, parsed.rules, protection]);
+      // An invalid file or rule is said once per content, never with the rules' text.
+      const report = JSON.stringify(parsed.errors);
+      if (parsed.errors.length && report !== this.reported) this.plugin.logger?.warn?.("access.invalid", { file: this.file, errors: parsed.errors.length, paths: parsed.errors.slice(0, 5).map(item => item.path), reasons: [...new Set(parsed.errors.map(item => item.reason))] });
+      this.reported = parsed.errors.length ? report : "";
+      this.plugin.setIssue?.("access", parsed.errors.length ? new Error(t("{count} rule(s) in {path} are invalid and restrict nothing.", { count: parsed.errors.length, path: this.file })) : null);
+      const before = this.loadedKey;
+      this.state = { enforce: parsed.enforce, rules: parsed.rules, errors: parsed.errors, protection, text };
+      this.managed = Boolean(text.trim() || protectionText.trim() || teamText.trim() || syncText.trim() || parsed.enforce || Object.keys(parsed.rules).length);
+      this.loaded = true;
+      this.loadedKey = key;
+      if (key !== before) this.changed();
+    })();
+    this.readyPromise = run;
+    return run;
   }
   changed() {
     if (this.disposed) return;
@@ -88,7 +124,6 @@ class AccessHost {
     this.queueViews();
     for (const block of [...this.blocks]) { if (!block.element.isConnected) this.blocks.delete(block); else this.drawBlock(block); }
   }
-  context() { return { rules: this.state.rules, enforce: this.state.enforce, protection: this.state.protection, admins: this.plugin.admins() }; }
   // The note's own policy from its front matter (metadata cache), or null for a folder or a note without one.
   docOf(path) {
     const file = this.app.vault.getAbstractFileByPath?.(path);
@@ -96,9 +131,44 @@ class AccessHost {
     if (!fm) return null;
     return { owner: documentOwner(fm) || "", permission: fm.orbit_permission || "team", editors: documentLogins(fm.orbit_editors), assignees: documentLogins(fm.orbit_assignees) };
   }
-  can(action, path, { actor, to } = {}) {
-    try { return access.can(this.context(), actor === undefined ? this.plugin.getActor() : actor, action, path, { doc: action === "manage" ? null : this.docOf(path), to: to || null }); }
-    catch (error) { return { ok: false, reason: "unknown", owners: [], enforced: false, error: error.message }; }
+  context() {
+    return {
+      rules: this.state.rules,
+      enforce: this.state.enforce,
+      protection: this.state.protection,
+      admins: this.plugin.admins?.() || this.plugin.adminLogins?.() || [],
+      loading: !this.loaded,
+      managed: Boolean(this.managed || this.state.enforce || Object.keys(this.state.rules || {}).length),
+    };
+  }
+  can(action, path, { actor, to, doc } = {}) {
+    try {
+      const targetDoc = doc !== undefined ? doc : (action === "manage" ? null : this.docOf(path));
+      return access.can(this.context(), actor === undefined ? this.plugin.getActor() : actor, action, path, { doc: targetDoc, to: to || null });
+    } catch (error) {
+      return { ok: false, reason: "unknown", owners: this.plugin.admins?.() || this.plugin.adminLogins?.() || [], enforced: true, error: error.message };
+    }
+  }
+  assert(action, path, options = {}) {
+    const verdict = this.can(action, path, options);
+    if (!verdict.ok && (verdict.enforced || verdict.reason === "loading" || verdict.reason === "protected" || verdict.reason === "manage")) {
+      throw new Error(this.refusalText(verdict, action, path));
+    }
+    return verdict;
+  }
+  async ready() {
+    if (!this.loaded && !this.readyPromise) this.readyPromise = this.load();
+    if (this.readyPromise) await this.readyPromise;
+    return this.state;
+  }
+  refusalText(verdict, action, path) {
+    const owners = verdict.owners?.length ? ` (${verdict.owners.map(id => `@${id}`).join(", ")})` : "";
+    if (verdict.reason === "loading") return t("Access rules are still loading. Wait a moment and try again.");
+    if (verdict.reason === "protected") return t("Protected file: {path}{owners}", { path, owners });
+    if (verdict.reason === "document") return t("Document permissions restrict this edit{owners}.", { owners });
+    if (verdict.reason === "manage") return t("Only team administrators can manage access rules{owners}.", { owners });
+    if (verdict.reason === "unknown") return t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.");
+    return t("Access rules restrict {action} on {path}{owners}.", { action, path, owners });
   }
   effective(path) { return access.effective(this.state.rules, path); }
   rules() { return JSON.parse(JSON.stringify(this.state.rules)); }
@@ -107,12 +177,15 @@ class AccessHost {
   // Maintainers write the canonical text; every write starts from the file on disk.
   write(change) {
     const run = this.queue.then(async () => {
+      await this.ready();
       const actor = this.plugin.getActor();
       if (!access.can(this.context(), actor, "manage", "").ok) throw new Error(t("Only a maintainer can change owners and permissions."));
-      const current = access.parseAccess(await this.readText(this.file), { privateFolder: this.state.protection?.privateFolder || "" });
-      const next = change({ enforce: current.enforce, rules: { ...current.rules } });
+      const currentText = await this.readText(this.file);
+      const current = access.parseAccess(currentText, { privateFolder: this.state.protection?.privateFolder || "" });
+      const next = await change({ enforce: current.enforce, rules: { ...current.rules } });
+      if (!next) return this.rules();
       const text = access.serializeAccess(next);
-      if (text === await this.readText(this.file)) return this.rules();
+      if (text === currentText) return this.rules();
       const folder = this.file.slice(0, this.file.lastIndexOf("/")), adapter = this.app.vault.adapter;
       if (!await adapter.exists(folder)) await adapter.mkdir(folder);
       await adapter.write(this.file, text);
@@ -123,16 +196,26 @@ class AccessHost {
     return run;
   }
   set(path, rule) {
-    const key = access.ruleKey(path, this.state.protection?.privateFolder || ""), value = access.ruleOf(rule);
+    const clean = stripSlash(String(path || "").trim().replace(/^\/+/, ""));
+    const existing = clean ? this.app.vault.getAbstractFileByPath?.(clean) : null;
+    const folder = existing ? (Array.isArray(existing.children) || (typeof TFolder === "function" && existing instanceof TFolder) || existing.constructor?.name === "TFolder") : undefined;
+    const normalizedInput = folder === true && clean && !String(path || "").trim().endsWith("/") ? `${clean}/` : path;
+    const key = access.ruleKey(normalizedInput, this.state.protection?.privateFolder || "", { folder }), value = access.ruleOf(rule);
     if (!key) return Promise.reject(new Error(t("Choose a vault folder (ending in /) or a note outside hidden, private and store folders.")));
     if (!value) return Promise.reject(new Error(t("A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters.")));
     return this.write(state => {
-      for (const existing of Object.keys(state.rules)) if (lower(existing) === lower(key)) delete state.rules[existing];
+      for (const existingKey of Object.keys(state.rules)) if (lower(stripSlash(existingKey)) === lower(stripSlash(key))) delete state.rules[existingKey];
       state.rules[key] = value; return state;
     });
   }
   remove(path) {
-    return this.write(state => { for (const existing of Object.keys(state.rules)) if (lower(existing) === lower(path)) delete state.rules[existing]; return state; });
+    const target = lower(stripSlash(String(path || "").trim().replace(/^\/+/, "")));
+    return this.write(state => {
+      for (const existingKey of Object.keys(state.rules)) {
+        if (lower(existingKey) === lower(path) || (target && lower(stripSlash(existingKey)) === target)) delete state.rules[existingKey];
+      }
+      return state;
+    });
   }
   setEnforce(value) {
     if (typeof value !== "boolean") return Promise.reject(new Error(t("enforce takes true or false.")));
@@ -140,10 +223,21 @@ class AccessHost {
   }
   // A rename of a ruled path on a maintainer's device rewrites the rule's key (folders as "<path>/").
   followRename(file, old) {
-    if (this.disposed || !old || !this.plugin.isAdmin(this.plugin.getActor())) return;
-    const folder = Array.isArray(file?.children) || (typeof TFolder === "function" && file instanceof TFolder), from = folder ? `${old}/` : old, to = folder ? `${file.path}/` : file.path;
+    if (this.disposed || !old || !file?.path || !this.plugin.isAdmin(this.plugin.getActor())) return;
+    const syncState = this.app.plugins?.plugins?.["orbit-sync"]?.api?.status?.();
+    if (syncState?.state === "syncing" || Date.now() < this.syncPullingUntil) return;
+    const folder = Array.isArray(file?.children) || (typeof TFolder === "function" && file instanceof TFolder) || file?.constructor?.name === "TFolder";
+    const from = folder ? `${stripSlash(old)}/` : stripSlash(old), to = folder ? `${stripSlash(file.path)}/` : stripSlash(file.path);
     if (!Object.keys(this.state.rules).some(key => access.renamedKey(key, from, to) !== null)) return;
-    void this.write(state => {
+    void this.write(async state => {
+      const liveSyncState = this.app.plugins?.plugins?.["orbit-sync"]?.api?.status?.();
+      if (liveSyncState?.state === "syncing" || Date.now() < this.syncPullingUntil) return null;
+      const adapter = this.app.vault.adapter;
+      if (typeof adapter?.exists === "function") {
+        const [newExists, oldExists] = await Promise.all([adapter.exists(stripSlash(file.path)), adapter.exists(stripSlash(old))]);
+        if (!newExists || oldExists) return null;
+      }
+      if (!Object.keys(state.rules).some(key => access.renamedKey(key, from, to) !== null)) return null;
       const rules = {};
       for (const [key, rule] of Object.entries(state.rules)) rules[access.renamedKey(key, from, to) ?? key] = rule;
       return { ...state, rules };
@@ -152,6 +246,7 @@ class AccessHost {
 
   // ---- Requests ----
   async request(operation, args) {
+    await this.ready();
     if (operation === "access.get") return { file: this.file, enforce: this.state.enforce, rules: this.rules(), errors: this.state.errors.map(item => ({ ...item })) };
     if (operation === "access.check") {
       if (!access.ACTIONS.includes(args.action) || typeof args.path !== "string" || !args.path) throw new Error(t("access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to."));
@@ -185,7 +280,7 @@ class AccessHost {
     let editorInfoField;
     try { ({ editorInfoField } = require("obsidian")); } catch { return; }
     const path = view.state.field(editorInfoField, false)?.file?.path, verdict = path ? this.can("edit", path) : { ok: true };
-    const locked = !verdict.ok && verdict.enforced && verdict.reason !== "unknown";
+    const locked = !verdict.ok && (verdict.enforced || verdict.reason === "loading");
     if (locked === view.state.readOnly) return;
     try { view.dispatch({ effects: this.compartment.reconfigure(this.readOnly.of(locked)) }); } catch { /* A closed editor. */ }
   }
@@ -264,10 +359,10 @@ class AccessHost {
       const specs = folder ? [folder, file] : [];
       const commits = first && first !== head ? await git.log(first, "HEAD", { details: true, paths: specs }) : [];
       const counts = await this.numstat(git, folder);
-      const sessions = [], open = new Map();
+      const sessions = [], open = new Map(), budget = { checks: 0 };
       for (const commit of commits) {
         const notes = commit.paths.filter(entry => /\.md$/i.test(entry.path) && within(entry.path, folder));
-        const changedRules = commit.paths.some(entry => lower(entry.path) === lower(file)) ? await this.ruleChanged(git, commit, folder) : false;
+        const changedRules = commit.paths.some(entry => lower(entry.path) === lower(file)) ? await this.ruleChanged(git, commit, folder, budget) : false;
         if (!notes.length && !changedRules) continue;
         const trailers = new Map(parseTrailers(commit.message).map(item => [item.path, item.session]));
         const login = commit.login || commit.email || "", day = dayOf(commit.at);
@@ -310,9 +405,9 @@ class AccessHost {
     return counts;
   }
   // Whether a commit of access.json changed what applies at the folder.
-  async ruleChanged(git, commit, folder) {
-    this.ruleChecks = (this.ruleChecks || 0) + 1;
-    if (this.ruleChecks > MAX_HISTORY_ACCESS) return true;
+  async ruleChanged(git, commit, folder, budget = { checks: 0 }) {
+    budget.checks += 1;
+    if (budget.checks > MAX_HISTORY_ACCESS) return true;
     const parent = commit.parents?.[0], file = this.file;
     const specs = [`${commit.sha}:${file}`, ...(parent ? [`${parent}:${file}`] : [])];
     let blobs;
@@ -335,7 +430,7 @@ class AccessHost {
   drawBlock(block) {
     const { element, under } = block, members = this.plugin.getMembers();
     element.replaceChildren(); element.classList.add("orbit-access-block");
-    const rows = Object.entries(this.state.rules).filter(([key]) => !under || lower(key).startsWith(lower(under))).sort((a, b) => a[0].localeCompare(b[0]));
+    const rows = Object.entries(this.state.rules).filter(([key]) => !under || within(key, under)).sort((a, b) => a[0].localeCompare(b[0]));
     if (!rows.length) { element.createDiv({ cls: "orbit-ui-empty", text: t("No owners are set here yet.") }); return; }
     const list = element.createDiv({ cls: "orbit-ui-list" });
     for (const [key, rule] of rows) {

@@ -2,9 +2,7 @@
 
 const { Plugin, Notice, TFolder, setIcon } = require("obsidian");
 const { Journal, readIdentity, validLogin, safeNotePath, newId, validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("./core");
-const { LEGACY_ROOT, rootOf, markerPath, inStore, place, currentLayout, setLayout, layoutOf, watchLayout, inLayout } = require("../../orbit-collab-core/store-layout");
-const { moveStore, tidyLegacy, walk } = require("../../orbit-collab-core/store-move");
-const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
+const { inStore, place, currentLayout, setLayout, layoutOf, watchLayout, inLayout } = require("../../orbit-collab-core/store-layout");
 const { WorkspaceService, localDate } = require("../../orbit-collab-core/workspace");
 const { IdentityExtension } = require("../../orbit-collab-core/identity-extension");
 const { ReminderService, LATE_CATEGORIES } = require("../../orbit-collab-core/reminders");
@@ -20,15 +18,19 @@ const { DocumentLifecycle } = require("../../orbit-collab-core/document-lifecycl
 const properties = require("../../orbit-collab-core/properties");
 const textWidth = require("../../orbit-collab-core/text-width");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
-const { createLogger, sinkOf, diagnosticsFile, fileWriter } = require("../../orbit-collab-core/diagnostics");
+const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { watchHead, useGitLogger } = require("../../orbit-collab-core/git-history");
-const { catalogOf, catalogText } = require("../../orbit-collab-core/store-catalog");
+const { registerCapabilities } = require("../../orbit-core/runtime/capabilities");
 const maintenance = require("./maintenance");
-const { PRIORITY_LABELS, PERMISSION_LABELS, teamSettings, messageOf, hasConflicts, button } = require("./ui");
+const { PRIORITY_LABELS, PERMISSION_LABELS, messageOf, hasConflicts, button } = require("./ui");
 const { IdentityOverviewModal, MemberCardModal, NewNoteModal, MemberProfileModal, DocumentPolicyModal } = require("./dialogs");
 const { IdentitySettingsTab } = require("./settings-tab");
 const { AccessHost } = require("./access");
 const { GuideService } = require("./guide");
+const { restoreObsidianGit } = require("./sync-takeover");
+const { readsLayout2, isSyncFile, readTeamState, keptTieBreaker, readDevicesState, buildReadinessSummary, saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins } = require("./team-admin");
+const { getStoreStatus, migrateStoreLayout, onLayoutSwitched, tidyLegacyStore, configureDiagnosticsSink, writeMissingPropertyTypes, writeStoreCatalog } = require("./store-ops");
+const { dispatchRequest } = require("./request-router");
 
 // Store changes (a pull, another plugin's write) refresh at once through vault events (0.1.0); the poll is a fallback for
 // what Obsidian does not index (the legacy .orbit-collab folder) and stops while the window is hidden. Before 0.1.0 the
@@ -49,35 +51,14 @@ const BUILD = "2026.11.14-dev.7";
 // The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
 // settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";
-// The last valid tie-breaker this device read from team.json, kept (device-local) while the file is invalid or mid-merge.
-const TEAM_KEY = "orbit-identity-team";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const TEAM_BYTES = 16384, DEVICE_BYTES = 4096;
 // Only the selector fields of journal.cold and journal.thaw reach the journal, which validates them.
 function topicSpec(args) {
   const spec = {};
   for (const key of ["keys", "kind", "path", "review", "hidden"]) if (args[key] !== undefined) spec[key] = args[key];
   return spec;
 }
-// The folders above a store path, outermost first ("Agent", "Agent/collaboration" for a layout 1 file).
 function parentFolders(path) { const parts = path.split("/").slice(0, -1); return parts.map((_, index) => parts.slice(0, index + 1).join("/")); }
-// A device record's `build` is "<suite version>+<date>". Suite builds from 0.0.6 read store layout 2.
-const STORE_BUILD = [0, 0, 6];
-function buildAtLeast(build, minimum) {
-  const parts = String(build || "").split("+")[0].split(".").map(Number);
-  for (let index = 0; index < 3; index++) { if (!Number.isInteger(parts[index])) return false; if (parts[index] !== minimum[index]) return parts[index] > minimum[index]; }
-  return true;
-}
-const readsLayout2 = build => buildAtLeast(build, STORE_BUILD);
-// The team's admins are its maintainers: Orbit Sync's verified list where it manages Identity's settings, else the
-// `maintainers` of Orbit Sync's team file.
-// Orbit Sync's team file, <tools>/obsidian/sync.json as this vault spells the tools folder (Tools/ from TeamHub's
-// 2026-11-09 restructure, tools/ before).
-const SYNC_BYTES = 262144;
-const syncFileOf = app => vaultPaths.teamConfigPath(vaultPaths.rootNames(app), "sync.json");
-// Whether a vault path is the team file, in either spelling of the tools folder.
-const isSyncFile = path => typeof path === "string" && vaultPaths.agentFolderOf(path) === "tools" && path.slice(path.indexOf("/") + 1) === `${vaultPaths.TEAM_CONFIG}/sync.json`;
-const adminLogins = list => Array.isArray(list) ? [...new Set(list.filter(item => typeof item === "string").map(item => item.trim().toLowerCase()).filter(validLogin))].sort() : [];
 const DEFAULT_SETTINGS = Object.freeze({
   enableFolderAttribution: false,
   autoAttributeNewNotes: true,
@@ -338,6 +319,18 @@ class OrbitIdentityPlugin extends Plugin {
       openDialog: path => this.access.openDialog(path), history: (path, options) => this.access.history(path, options) });
     Object.defineProperty(api, "access", { enumerable: true, get: () => this.disposed ? null : accessApi });
     this.api = Object.freeze(api);
+    this.unregisterCapabilities = registerCapabilities(this.app, {
+      mode: "collab",
+      providerId: this.manifest?.id || "orbit-identity",
+      capabilities: {
+        identity: this.api,
+        access: this.api.access,
+        reviews: this.api.reviews,
+        properties: this.api.properties,
+        documentLifecycle: this.api.documentLifecycle,
+        moves: this.api.moves,
+      },
+    });
 
     this.statusEl = this.addStatusBarItem();
     this.statusEl.addClass("orbit-identity-status");
@@ -402,18 +395,21 @@ class OrbitIdentityPlugin extends Plugin {
       const layoutChecked = watchLayout(this, layout => this.layoutSwitched(layout))();
       this.watchLegacyStore();
       void this.bootstrapSync();
-      void layoutChecked.then(() => this.announceDevice());
-      void this.moves.start().catch(() => { /* Relations keep their recorded paths until Git can be read. */ });
-      void layoutChecked.then(() => this.lifecycle?.start()).catch(() => { /* Lifecycles stay unknown until the store can be read. */ });
-      // Startup failures stay in the status bar and overview; background work never pops up.
-      void layoutChecked.then(() => this.extension.start()).then(async () => {
-        if (this.disposed) return;
-        this.setIssue("startup", null);
-        await this.reminderService.start();
-        if (this.disposed) { this.reminderService.dispose(); return; }
-        this.access.start();
-        this.guide.start();
-      }).catch(error => this.setIssue("startup", error));
+      // Run independent startup services concurrently so AccessHost, PathMoves, Device announcement, Lifecycle,
+      // and IdentityExtension do not serialize in a waterfall (PERF-02).
+      void layoutChecked.then(() => Promise.allSettled([
+        this.announceDevice(),
+        this.moves.start().catch(() => { /* Relations keep their recorded paths until Git can be read. */ }),
+        Promise.resolve().then(() => this.lifecycle?.start()).catch(() => { /* Lifecycles stay unknown until the store can be read. */ }),
+        Promise.resolve().then(() => { if (!this.disposed) this.access.start(); }).catch(error => this.logger?.warn("access.start-failed", { error: messageOf(error) })),
+        this.extension.start().then(async () => {
+          if (this.disposed) return;
+          this.setIssue("startup", null);
+          await this.reminderService.start();
+          if (this.disposed) { this.reminderService.dispose(); return; }
+          this.guide.start();
+        }).catch(error => this.setIssue("startup", error)),
+      ]));
       this.app.workspace.trigger("orbit-identity:loaded");
     });
     // The Git identity now; the first journal load waits for layout-ready (Identity's start), when Obsidian's index
@@ -743,215 +739,20 @@ class OrbitIdentityPlugin extends Plugin {
     this.app.workspace.trigger("orbit-collab:changed");
   }
 
-  // Reads team.json when its stat in Obsidian's index changed. An invalid file (also one that resolves outside the vault,
-  // or a Git conflict mid-merge) is a status issue and never blocks the journal: decision format 1 applies, and the last
-  // valid tie-breaker this device read stays, so nobody else ends a tie meanwhile. A missing file means the defaults; on a
-  // device that read a valid file with a tie-breaker before, it means format 1 with that tie-breaker and a status issue
-  // until the file is back. A failed read keeps the last settings and is tried again on the next refresh.
-  async readTeam() {
-    if (this.disposed) return;
-    let file = this.app.vault.getAbstractFileByPath?.(place("team")) || null;
-    // Before layout-ready Obsidian's index may not list the file yet: the disk decides whether it is missing.
-    if (!file && !this.layoutStarted && typeof this.app.vault.adapter?.stat === "function") {
-      const disk = await this.app.vault.adapter.stat(place("team")).catch(() => null);
-      if (disk?.type === "file") file = { stat: { size: disk.size, mtime: disk.mtime } };
-    }
-    const stat = file ? file.stat ? `${file.stat.size}:${file.stat.mtime}` : null : "";
-    if (stat !== null && stat === this.teamState.stat) return;
-    let settings = { ...TEAM_DEFAULTS }, problem = "";
-    if (file) {
-      try {
-        if (Array.isArray(file.children) || file.stat?.size > TEAM_BYTES) throw new Error(t("Team settings must be one small JSON file."));
-        assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), place("team"));
-        let text;
-        try { text = await this.app.vault.adapter.read(place("team")); } catch { return; }
-        settings = validateTeam(JSON.parse(text));
-      } catch (error) { problem = messageOf(error); }
-    }
-    if (this.disposed) return;
-    const kept = this.keptTieBreaker();
-    // `problem` names an invalid file only; a missing one is not invalid, so the tie-breaker can still restore it.
-    if (problem || !file) settings = { ...TEAM_DEFAULTS, tieBreaker: kept };
-    else if (this.localValue(TEAM_KEY)?.tieBreaker !== settings.tieBreaker) this.saveLocalValue(TEAM_KEY, { tieBreaker: settings.tieBreaker });
-    const before = JSON.stringify([this.teamState.settings, this.teamState.problem]);
-    this.teamState = { settings, stat, problem };
-    this.setIssue("team", problem ? new Error(settings.tieBreaker
-      ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: place("team"), login: settings.tieBreaker, error: problem })
-      : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: place("team"), error: problem }))
-      : !file && kept ? new Error(t("The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.", { path: place("team"), login: kept }))
-        : null);
-    if (JSON.stringify([settings, problem]) !== before) this.teamChanged();
-  }
-  // The last valid tie-breaker this device read from team.json ("" for none), kept in Obsidian's local storage.
-  keptTieBreaker() {
-    const kept = this.localValue(TEAM_KEY)?.tieBreaker;
-    return typeof kept === "string" && validLogin(kept) ? kept : "";
-  }
+  readTeam() { return readTeamState(this); }
+  keptTieBreaker() { return keptTieBreaker(this); }
+  readDevices() { return readDevicesState(this); }
+  readiness() { return buildReadinessSummary(this); }
+  setTeam(patch) { return saveTeamPatch(this, patch); }
 
-  // Reads the devices' readiness records whose stat changed; an invalid one is ignored and becomes a status issue.
-  async readDevices() {
-    if (this.disposed) return;
-    const folder = this.app.vault.getAbstractFileByPath?.(place("devices")), seen = new Set(), problems = [];
-    let changed = false;
-    for (const child of Array.isArray(folder?.children) ? folder.children : []) {
-      const path = child.path, name = path.slice(place("devices").length + 1);
-      if (name === "README.md" || name === ".DS_Store") continue;
-      seen.add(path);
-      const stat = child.stat ? `${child.stat.size}:${child.stat.mtime}` : null, cached = this.devices.get(path);
-      if (cached && stat !== null && cached.stat === stat) { if (cached.problem) problems.push(cached.problem); continue; }
-      let record = null, problem = "";
-      try {
-        if (Array.isArray(child.children) || child.stat?.size > DEVICE_BYTES) throw new Error(t("A device readiness record must be one small JSON file."));
-        assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
-        let text;
-        try { text = await this.app.vault.adapter.read(path); } catch { continue; }
-        record = validateDevice(JSON.parse(text), name);
-      } catch (error) { problem = `${messageOf(error)} (${path})`; }
-      this.devices.set(path, { stat, record, problem });
-      changed = true;
-      if (problem) problems.push(problem);
-    }
-    for (const path of [...this.devices.keys()]) if (!seen.has(path)) { this.devices.delete(path); changed = true; }
-    if (this.disposed) return;
-    this.setIssue("devices", problems.length ? new Error(t("{count} device readiness record(s) could not be read and are ignored: {files}", { count: problems.length, files: problems.slice(0, 3).join(" ") })) : null);
-    if (changed) this.app.workspace.trigger("orbit-team:changed");
-  }
-
-  // The members (roster and member cards) with a device whose build reads decision format 2, those still waiting, every
-  // valid readiness record (by member, newest first), and per member their recorded devices with `recordedAt`, when the
-  // device first recorded itself with that build. Devices on builds before decision format 2 never record themselves, so
-  // a ready member may still have another device that would reject format-2 data.
-  readiness() {
-    const devices = [...this.devices.values()].map(entry => entry.record).filter(Boolean)
-      .map(({ login, device, build, decisionFormat, at }) => ({ login, device, build, decisionFormat, at }))
-      .sort((a, b) => a.login.localeCompare(b.login) || b.at.localeCompare(a.at));
-    const members = this.getMembers().map(member => member.id), ready = new Set(devices.filter(item => item.decisionFormat >= DECISION_FORMAT).map(item => item.login));
-    return { ready: members.filter(login => ready.has(login)), waiting: members.filter(login => !ready.has(login)), devices,
-      members: members.map(login => ({ login, ready: ready.has(login), devices: devices.filter(item => item.login === login)
-        .map(({ device, build, decisionFormat, at }) => ({ device, build, decisionFormat, recordedAt: at })) })) };
-  }
-
-  // Writes team.json whole: the tie-breaker, or switching the team to decision format 2 (recorded with the current actor
-  // and time), and who changed the file last (changedBy, changedAt). When the file names a tie-breaker, only that member
-  // changes it; without one anyone may, and the first tie-breaker named then guards it. A missing file is guarded by the
-  // last valid tie-breaker this device read (keptTieBreaker), who stays the tie-breaker when restoring it. The format
-  // never goes back, and switching waits until every member has a device whose build reads format 2, unless `force:
-  // true`; it never happens while Orbit knows no members or the journal has diagnostics. A collaboration guard, not access
-  // control: anyone who can write to the vault can still edit the file.
-  async setTeam(patch) {
-    this.assertActive();
-    if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(key => !["tieBreaker", "decisionFormat", "force"].includes(key))
-      || (Object.hasOwn(patch, "tieBreaker") && patch.tieBreaker !== "" && !validLogin(patch.tieBreaker))
-      || (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== 1 && patch.decisionFormat !== 2) || (Object.hasOwn(patch, "force") && typeof patch.force !== "boolean")) {
-      throw new Error(t("Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false)."));
-    }
-    if (this.teamSaving) throw new Error(t("Team settings are already being saved. Please wait."));
-    this.teamSaving = true;
-    try {
-      const actor = this.getActor(), adapter = this.app.vault.adapter, at = new Date().toISOString();
-      if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-      assertPhysicalPath(adapter.getBasePath?.(), place("team"));
-      const exists = await adapter.exists(place("team"));
-      let current = { ...TEAM_DEFAULTS, tieBreaker: exists ? "" : this.keptTieBreaker() };
-      if (exists) {
-        try { current = validateTeam(JSON.parse(await adapter.read(place("team")))); }
-        catch (error) { throw new Error(t("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: place("team"), error: messageOf(error) })); }
-      }
-      if (current.tieBreaker && actor !== current.tieBreaker) throw new Error(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }));
-      const next = { ...current };
-      if (Object.hasOwn(patch, "tieBreaker")) next.tieBreaker = patch.tieBreaker;
-      if (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== current.decisionFormat) {
-        if (patch.decisionFormat < current.decisionFormat) throw new Error(t("Decision editing stays on once the team uses decision format 2."));
-        // Not even `force` switches blind: without members nobody is known to be ready, and diagnostics hide records.
-        if (!this.getMembers().length) throw new Error(t("Orbit knows no team members yet, so it cannot check that everyone is ready. Decision format 2 stays off."));
-        if (this.journal.errors().length) throw new Error(t("Fix the collaboration journal's diagnostics before switching the decision format."));
-        await this.readDevices();
-        const { waiting } = this.readiness();
-        if (waiting.length && patch.force !== true) throw new Error(t("Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(login => `@${login}`).join(", ") }));
-        Object.assign(next, { decisionFormat: patch.decisionFormat, decisionFormatBy: actor, decisionFormatAt: at });
-      }
-      if (exists && JSON.stringify(next) === JSON.stringify(current)) return this.team();
-      const value = { schema: 1, tieBreaker: next.tieBreaker, decisionFormat: next.decisionFormat,
-        ...(next.decisionFormatBy ? { decisionFormatBy: next.decisionFormatBy, decisionFormatAt: next.decisionFormatAt } : {}), changedBy: actor, changedAt: at };
-      const settings = validateTeam(value);
-      await this.ensureFolders(parentFolders(place("team")));
-      assertPhysicalPath(adapter.getBasePath?.(), place("team"));
-      if (this.disposed || this.getActor() !== actor) throw new Error(t("Your Git identity changed. Review it and try again."));
-      await adapter.write(place("team"), `${JSON.stringify(value, null, 2)}\n`);
-      const before = JSON.stringify([this.teamState.settings, this.teamState.problem]);
-      this.teamState = { settings, stat: null, problem: "" };
-      this.saveLocalValue(TEAM_KEY, { tieBreaker: settings.tieBreaker });
-      this.setIssue("team", null);
-      if (JSON.stringify([settings, ""]) !== before) this.teamChanged();
-      // The journal applies the new settings at once: the format gate and which tie-break flags count.
-      try { await this.withJournal(() => this.journal.refresh()); } catch { /* Diagnostics stay visible as before. */ }
-      return this.team();
-    } finally {
-      this.teamSaving = false;
-      if (!this.disposed) this.changed();
-    }
-  }
-
-  // ---- Store layout (store-layout.js, store-move.js) ----
-
-  // Readiness for layout 2, per device: a member is ready when every device of theirs recorded in the last 30 days (the
-  // device records' `at`) runs a suite build that reads layout 2 (0.0.6 or later), and they have at least one such
-  // device. `waiting` lists the members who are not ready (Notify's Task updates hold reads it too); `devices` lists the
-  // devices that hold them back ({ login, device: the first 8 characters of its ID, build, at }).
   storeReadiness(now = Date.now()) { return this.buildReadiness(readsLayout2, now); }
-  // The same rule for any build test (readsLayout2). A record's `at` is when its device first recorded
-  // that build, not when it was last used, so a lasting rule (`lasting: true`) counts a member's newer build at any age:
-  // otherwise an up-to-date member would wait again 30 days after their last update.
-  buildReadiness(reads, now = Date.now(), { lasting = false } = {}) {
-    const all = [...this.devices.values()].map(entry => entry.record).filter(Boolean);
-    const recent = all.filter(item => now - Date.parse(item.at) <= 30 * 86400000);
-    const blocking = recent.filter(item => !reads(item.build));
-    const members = this.getMembers().map(member => member.id);
-    const ready = new Set(members.filter(login => (lasting ? all : recent).some(item => item.login === login && reads(item.build)) && !blocking.some(item => item.login === login)));
-    const devices = blocking.map(item => ({ login: item.login, device: item.device.slice(0, 8), build: item.build, at: item.at })).sort((a, b) => a.login.localeCompare(b.login) || a.device.localeCompare(b.device));
-    return { ready: members.filter(login => ready.has(login)), waiting: members.filter(login => !ready.has(login)), devices,
-      members: members.map(login => ({ login, ready: ready.has(login), builds: [...new Set(recent.filter(item => item.login === login).map(item => item.build))],
-        waiting: devices.filter(item => item.login === login) })) };
-  }
-
-  // ---- Admins (the team's maintainers) ----
+  buildReadiness(reads, now = Date.now(), options = {}) { return buildReadiness(this, reads, now, options); }
 
   admins() { return this.disposed ? [] : [...(this.adminList || [])]; }
   isAdmin(login) { return !this.disposed && validLogin(login) && (this.adminList || []).includes(login); }
-  // Kept for callers of 0.0.9, which waited for every member's 0.0.9 build before an admin change: the journal now writes
-  // admin changes in the owner's name with an admin receipt, which every build since 0.0.3 reads, so nothing waits.
   adminReadiness() { return { ready: true, waiting: [], devices: [] }; }
-  // Orbit Sync's verified maintainers where it manages Identity's settings, else the team file's list (read here), else
-  // none. A change re-renders and fires "orbit-identity:changed" (changed() compares the list).
-  async refreshAdmins() {
-    if (this.disposed) return;
-    const team = teamSettings(this.app, "orbit-identity");
-    let next;
-    if (team?.managed === true) next = adminLogins(team.maintainers);
-    else {
-      if (this.syncFileAdmins === null) this.syncFileAdmins = await this.readSyncFileAdmins();
-      next = this.syncFileAdmins;
-    }
-    if (this.disposed || JSON.stringify(next) === JSON.stringify(this.adminList)) return;
-    this.adminList = next;
-    this.changed();
-    this.settingTab?.settingsChanged?.();
-    // A maintainer known only now keeps the store catalog current (configureDiagnostics ran before the list was read).
-    if (this.diagnosticsKey) {
-      void this.writeCatalog().catch(error => this.logger?.warn("catalog.write-failed", { error: messageOf(error) }));
-      void this.writePropertyTypes().catch(error => this.logger?.warn("properties.types-failed", { error: messageOf(error) }));
-    }
-  }
-  async readSyncFileAdmins() {
-    try {
-      const adapter = this.app.vault.adapter;
-      const file = syncFileOf(this.app);
-      if (!await adapter.exists(file)) return [];
-      const text = await adapter.read(file);
-      if (text.length > SYNC_BYTES) return [];
-      return adminLogins(JSON.parse(text)?.maintainers);
-    } catch { return []; }
-  }
+  refreshAdmins() { return refreshAdminList(this); }
+  readSyncFileAdmins() { return readSyncFileAdmins(this); }
   watchAdmins() {
     const changed = (file, oldPath) => {
       if (!isSyncFile(file?.path) && !isSyncFile(oldPath)) return;
@@ -963,25 +764,7 @@ class OrbitIdentityPlugin extends Plugin {
     void this.refreshAdmins();
   }
 
-  // { layout, ready, waiting, legacy, tieBreaker, moving, progress, movedBy, movedAt, last }: `legacy` counts the files
-  // left under Agent/collaboration/ (all of the store in layout 1; late files of older builds in layout 2).
-  async storeStatus() {
-    this.assertActive();
-    if (!this.storeMoving) { await this.readTeam(); await this.readDevices(); }
-    const adapter = this.app.vault.adapter, layout = currentLayout(), { ready, waiting, members, devices } = this.storeReadiness();
-    let legacy = 0, marker = null;
-    // While moving, the progress counts instead of listing the folder again.
-    if (this.storeMoving) legacy = Math.max(0, this.storeState.total - this.storeState.done);
-    else { try { legacy = (await walk(adapter, LEGACY_ROOT)).files.filter(path => !/(?:^|\/)(?:\.DS_Store|Thumbs\.db)$/.test(path)).length; } catch { legacy = 0; } }
-    if (layout === 2) { try { marker = JSON.parse(await adapter.read(markerPath())); } catch { marker = null; } }
-    const state = this.storeState;
-    // Layout 1 with store files already in collaboration/: a move that stopped half way (Orbit Sync stays paused).
-    let unfinished = false;
-    if (layout === 1 && !this.storeMoving) { try { unfinished = (await walk(adapter, rootOf(2))).files.length > 0; } catch { unfinished = false; } }
-    return { layout, ready, waiting, waitingDevices: devices, legacy, members, unfinished, tieBreaker: this.team().tieBreaker, moving: this.storeMoving,
-      progress: this.storeMoving ? { done: state.done, total: state.total } : null, movedBy: marker?.movedBy || "", movedAt: marker?.movedAt || "",
-      last: state.result ? { ...state.result, kept: state.result.kept.slice(0, 50), failed: (state.result.failed || []).slice(0, 50), unresolved: (state.result.unresolved || []).slice(0, 50) } : null, error: state.error };
-  }
+  storeStatus() { return getStoreStatus(this); }
 
   storeChanged() {
     if (this.disposed) return;
@@ -989,110 +772,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.changed();
   }
 
-  // Moves the store to layout 2 on the tie-breaker's device, once. Orbit Sync pauses first and resumes after the marker
-  // is written, so the team receives the move as one commit; journal writes wait in the journal queue meanwhile, and
-  // scans and workspace writes wait for the switch. A move that stopped half way keeps Sync paused and continues on the
-  // next run.
-  async migrateStore(args = {}) {
-    this.assertActive();
-    if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some(key => key !== "force") || (Object.hasOwn(args, "force") && typeof args.force !== "boolean")) {
-      throw new Error(t("store.migrate takes only force (true or false)."));
-    }
-    if (this.storeMoving) throw new Error(t("The store is already moving. Please wait."));
-    if (currentLayout() === 2) throw new Error(t("The shared records are already in {path}.", { path: `${rootOf(2)}/` }));
-    // A move that stopped half way leaves records whose first events already moved, so the journal reports them: finishing
-    // skips the diagnostics and readiness checks (the journal is read again after the switch).
-    let unfinished = false;
-    try { unfinished = (await walk(this.app.vault.adapter, rootOf(2))).files.length > 0; } catch { unfinished = false; }
-    if (unfinished) { try { await this.refresh(); } catch { /* Diagnostics are expected half way through a move. */ } }
-    else await this.refresh();
-    this.assertActive();
-    const actor = this.getActor(), team = this.team();
-    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
-    if (!team.tieBreaker) throw new Error(t("Choose the team's tie-breaker first: only the tie-breaker moves the store."));
-    if (actor !== team.tieBreaker) throw new Error(t("Only the tie-breaker @{login} can move the store.", { login: team.tieBreaker }));
-    if (!unfinished && this.journal.errors().length) throw new Error(t("Fix the collaboration journal's diagnostics before moving the store."));
-    if (!unfinished && !this.getMembers().length) throw new Error(t("Orbit knows no team members yet, so it cannot check that everyone is ready. The store stays where it is."));
-    const { waiting } = this.storeReadiness();
-    if (!unfinished && waiting.length && args.force !== true) throw new Error(t("Not every member runs Orbit Collab 0.0.6 or later yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(login => `@${login}`).join(", ") }));
-    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api;
-    if (typeof sync?.pause !== "function" || typeof sync?.resume !== "function") throw new Error(t("Orbit Sync must sync this device to move the store, so the team receives the move as one commit."));
-    this.storeMoving = true;
-    this.storeState = { phase: "pausing", done: 0, total: 0, result: null, error: "" };
-    this.storeChanged();
-    let resume = false, started = false;
-    try {
-      // Paused until resumed by hand or below; pause() returns once a running cycle has finished.
-      await sync.pause(0);
-      for (let tries = 0; !sync.status()?.paused; tries++) {
-        if (tries >= 60) throw new Error(t("Orbit Sync did not pause, so the store did not move."));
-        await new Promise(resolve => window.setTimeout(resolve, 500));
-      }
-      this.storeState.phase = "moving"; this.storeChanged();
-      const notice = new Notice(t("Moving Orbit's shared records to {path}…", { path: `${rootOf(2)}/` }), 0);
-      let last = 0;
-      started = true;
-      // The layout switches inside the same journal operation, right after the marker: a journal write queued during the
-      // move then runs against layout 2's paths.
-      const result = await this.withJournal(async () => {
-        const moved = await moveStore(this.app, { actor, progress: ({ done, total }) => {
-          Object.assign(this.storeState, { done, total });
-          if (Date.now() - last > 500 || done === total) { last = Date.now(); notice.setMessage?.(t("Moving Orbit's shared records: {done} of {total} files…", { done, total })); this.storeChanged(); }
-        } });
-        if (moved.marker) setLayout(2);
-        return moved;
-      });
-      notice.hide();
-      this.storeState.result = result;
-      if (!result.marker) {
-        const failed = result.failed.slice(0, 3).map(item => item.path).join(", ");
-        throw new Error(t("{count} file(s) could not be moved, so the store keeps its old layout and Orbit Sync stays paused: {files}. Fix them, then move the store again.", { count: result.failed.length, files: failed }));
-      }
-      resume = true;
-      // This device's layout already switched with the marker; refresh what the services cached.
-      await this.layoutSwitched(2);
-      new Notice(result.kept.length
-        ? t("Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.", { path: `${rootOf(2)}/`, count: result.kept.length })
-        : result.unresolved?.length ? t("Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.", { path: `${rootOf(2)}/`, count: result.unresolved.length })
-          : t("Orbit moved its shared records to {path}.", { path: `${rootOf(2)}/` }), 10000);
-      return this.storeStatus();
-    } catch (error) {
-      this.storeState.error = messageOf(error);
-      // Nothing moved yet (Sync did not pause, or a file could not be filed and nothing moved): the sync may continue. A
-      // move that stopped half way keeps the pause, so the team never receives half of it.
-      if (!started || (this.storeState.result && !this.storeState.result.moved && !this.storeState.result.removed)) resume = true;
-      new Notice(this.storeState.error, 15000);
-      throw error;
-    } finally {
-      this.storeMoving = false; this.storeState.phase = "";
-      // The switch ran while writes still waited: write layout 2's README pages and tasks.base now, before the sync resumes.
-      if (this.storeState.result?.marker) { try { await this.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
-      if (resume) { try { await sync.resume(); } catch (error) { this.setIssue("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: messageOf(error) }))); } }
-      this.storeChanged();
-    }
-  }
-
-  // The vault switched layouts (collaboration/store.json appeared or went): every cached store read starts again from the
-  // new places, the workspace scans them, and legacy files left by older builds are tidied.
-  async layoutSwitched(layout) {
-    if (this.disposed || !this.workspaceService) return;
-    this.teamState = { ...this.teamState, stat: undefined };
-    this.devices.clear();
-    this.workspaceService.persisted = null;
-    // Account state (the reminder store and every other one in this bundle) reads the new folder again.
-    await reloadAccountStates();
-    try { await this.workspaceService.loadScope(); } catch { /* The scope problem shows as a diagnostic. */ }
-    // The new layout's README pages and task Bases file, so the store explains itself right after the move or pull.
-    if (this.getActor() && !this.storeMoving) { try { await this.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
-    this.workspaceService.schedule();
-    // History packing that the move interrupted runs in the new layout.
-    this.workspaceService.schedulePacking?.();
-    try { await this.refresh(); } catch { /* Problems stay in the status bar. */ }
-    this.app.workspace.trigger("orbit-workspace:changed");
-    this.storeChanged();
-    if (layout === 2) this.scheduleTidy(2000);
-    this.lifecycle?.layoutSwitched();
-  }
+  migrateStore(args = {}) { return migrateStoreLayout(this, args); }
+  layoutSwitched(layout) { return onLayoutSwitched(this, layout); }
 
   // In layout 2, legacy files that a build before 0.0.6 wrote late move into place (or go, when layout 2 has them).
   watchLegacyStore() {
@@ -1107,18 +788,7 @@ class OrbitIdentityPlugin extends Plugin {
     window.clearTimeout(this.tidyTimer);
     this.tidyTimer = window.setTimeout(() => { void this.tidyStore(); }, delay);
   }
-  async tidyStore() {
-    if (this.disposed || this.storeMoving || currentLayout() !== 2 || !this.getActor()) return;
-    try {
-      const result = await this.withJournal(() => tidyLegacy(this.app));
-      const kept = result.kept.filter(item => item.reason === "clash" || item.reason === "time");
-      this.setIssue("store", kept.length ? new Error(t("{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}", {
-        count: kept.length, legacy: `${LEGACY_ROOT}/`, path: `${rootOf(2)}/`, files: kept.slice(0, 3).map(item => item.path).join(", ") })) : null);
-      if (result.moved || result.removed) { try { await this.refresh(); } catch { /* Shown in the status bar. */ } this.storeChanged(); }
-    } catch (error) {
-      this.setIssue("store", new Error(t("Orbit could not tidy the old store folder: {error}", { error: messageOf(error) })));
-    }
-  }
+  tidyStore() { return tidyLegacyStore(this); }
 
   async ensureFolders(folders) {
     const adapter = this.app.vault.adapter;
@@ -1142,15 +812,15 @@ class OrbitIdentityPlugin extends Plugin {
     } catch { /* Local storage is a convenience; nothing shared depends on it. */ }
   }
 
-  // This device's random ID, created once; null when local storage cannot keep it, so no record is written that the next
-  // session would repeat under another ID.
+  // This device's random ID, persisted locally when available and retained on the session otherwise (V2-COMP-03).
   deviceId() {
     if (typeof this.device === "string" && UUID.test(this.device)) return this.device;
     const stored = this.localValue(DEVICE_KEY);
     if (typeof stored === "string" && UUID.test(stored)) return (this.device = stored);
     const id = newId();
     this.saveLocalValue(DEVICE_KEY, id);
-    return this.localValue(DEVICE_KEY) === id ? (this.device = id) : null;
+    this.device = id;
+    return id;
   }
 
   // Records this device's build in devices/<login>--<device>.json when that file is missing or names another build: at
@@ -1186,63 +856,9 @@ class OrbitIdentityPlugin extends Plugin {
     return run;
   }
 
-  // Once the store and this device are known: diagnostics go to <store>/log/diagnostics/<YYYY-MM>/<login>--<device>.jsonl
-  // (appended; one writer per file), and the maintainers' devices keep the store catalog current.
-  configureDiagnostics() {
-    const actor = this.getActor(), device = this.deviceId();
-    if (this.disposed || !actor || !device || !this.layoutStarted) return;
-    const key = `${actor}:${device}:${currentLayout()}:${rootOf(2)}`;
-    if (this.diagnosticsKey === key) return;
-    this.diagnosticsKey = key;
-    const sink = sinkOf(this.app), adapter = this.app.vault.adapter;
-    // The bounded writer of diagnostics.js: it thins timings, keeps room for errors and removes this device's old months.
-    const write = fileWriter({ adapter, folder: () => place("diagnostics"), login: actor, device,
-      check: path => {
-        if (this.storeMoving) throw new Error("The store is moving; diagnostics wait for the next flush.");
-        assertPhysicalPath(adapter.getBasePath?.(), path);
-      },
-      mkdir: path => this.ensureFolders(parentFolders(path)) });
-    sink.configure({ login: actor, device, write, base: adapter.getBasePath?.() || "" });
-    sink.orbitOwner = this;
-    void this.writeCatalog().catch(error => this.logger?.warn("catalog.write-failed", { error: messageOf(error) }));
-    void this.writePropertyTypes().catch(error => this.logger?.warn("properties.types-failed", { error: messageOf(error) }));
-  }
-
-  // On a maintainer's device, once per session: the property types of the model (properties.TYPES) that Obsidian's
-  // types.json lacks, through Obsidian's own type manager when it has one. An existing entry is never changed.
-  async writePropertyTypes() {
-    const actor = this.getActor();
-    if (this.typesChecked || this.disposed || !actor || !this.isAdmin(actor)) return 0;
-    this.typesChecked = true;
-    const manager = this.app.metadataTypeManager;
-    if (typeof manager?.setType === "function" && manager.types && typeof manager.types === "object") {
-      const known = new Set(Object.keys(manager.types).map(key => key.toLowerCase()));
-      const added = Object.entries(properties.TYPES).filter(([key]) => !known.has(key.toLowerCase()));
-      for (const [key, type] of added) manager.setType(key, type);
-      return added.length;
-    }
-    const adapter = this.app.vault.adapter, path = `${this.app.vault.configDir}/types.json`;
-    const value = await adapter.exists(path) ? JSON.parse(await adapter.read(path)) : { types: {} };
-    if (!value || typeof value.types !== "object" || Array.isArray(value.types)) return 0;
-    const known = new Set(Object.keys(value.types).map(key => key.toLowerCase()));
-    const added = Object.entries(properties.TYPES).filter(([key]) => !known.has(key.toLowerCase()));
-    if (!added.length) return 0;
-    for (const [key, type] of added) value.types[key] = type;
-    await adapter.write(path, `${JSON.stringify(value, null, 2)}\n`);
-    return added.length;
-  }
-
-  // The store catalog (store-catalog.js) on the maintainers' devices, written only when its text differs.
-  async writeCatalog() {
-    const actor = this.getActor();
-    if (!actor || !this.isAdmin(actor) || this.storeMoving || this.disposed) return false;
-    const adapter = this.app.vault.adapter, path = place("catalog"), text = catalogText(currentLayout());
-    assertPhysicalPath(adapter.getBasePath?.(), path);
-    if (await adapter.exists(path) && await adapter.read(path) === text) return false;
-    await this.ensureFolders(parentFolders(path));
-    await adapter.write(path, text);
-    return true;
-  }
+  configureDiagnostics() { return configureDiagnosticsSink(this); }
+  writePropertyTypes() { return writeMissingPropertyTypes(this); }
+  writeCatalog() { return writeStoreCatalog(this); }
 
   // Team settings and readiness records that Git or another device changed are read at once, not only at the next poll.
   watchTeamFiles() {
@@ -1301,7 +917,7 @@ class OrbitIdentityPlugin extends Plugin {
     const action = button(fragment, t("Let Obsidian Git sync"), async () => {
       busy(true);
       try {
-        await require("../../orbit-sync/src/takeover").restoreObsidianGit(this.app);
+        await restoreObsidianGit(this.app);
         this.setIssue("sync-bootstrap", new Error(t("Orbit Sync did not load; Obsidian Git syncs this device.")));
         notice.hide();
       } catch (error) {
@@ -1431,9 +1047,11 @@ class OrbitIdentityPlugin extends Plugin {
         catch (error) { this.setIssue("projection", new Error(t("The comment was restored, but its Markdown projection could not be updated: {error}", { error: messageOf(error) }))); }
       }
       for (const record of records.filter(record => record.kind === "decision")) {
-        // The same generated reference note that Orbit Decisions writes for a new decision.
+        // Inline document decisions and review decisions belong to live/source notes; only orphaned standalone decisions recreate a stub (S4-08).
+        if (record.values?.documentId || String(record.values?.rationale || "").startsWith("审阅 [[")) continue;
         const path = `${place("decisions")}/${record.id}.md`;
         if (this.app.vault.getAbstractFileByPath(path) || !await this.app.vault.adapter.exists(place("decisions"))) continue;
+        if (await this.decisionEmbeddedInLiveNote(record.id, path)) continue;
         try { await this.workspaceService.createDocument(path, `---\nworkspace: agent\n---\n\n# Decision proposal\n\n\`\`\`orbit-decision\n${JSON.stringify({ id: record.id })}\n\`\`\`\n`); }
         catch (error) { new Notice(t("The decision was restored, but its note could not be recreated: {error}", { error: messageOf(error) })); }
       }
@@ -1441,6 +1059,30 @@ class OrbitIdentityPlugin extends Plugin {
     } finally {
       if (!this.disposed) this.changed();
     }
+  }
+
+  async decisionEmbeddedInLiveNote(id, stubPath) {
+    const files = this.app.vault.getMarkdownFiles?.() || [];
+    const targetId = String(id || "").toLowerCase();
+    const idRe = new RegExp(`"id"\\s*:\\s*"${targetId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "i");
+    const containsDecision = text => {
+      const re = /(?:^|\r?\n)[ \t]{0,3}(`{3,}|~{3,})[ \t]*orbit-decision[^\n]*\r?\n([\s\S]*?)\r?\n[ \t]{0,3}\1[ \t]*(?=\r?\n|$)/gi;
+      for (let m; (m = re.exec(text)); ) {
+        try { if (String(JSON.parse(m[2])?.id || "").toLowerCase() === targetId) return true; }
+        catch { if (idRe.test(m[2])) return true; }
+      }
+      return false;
+    };
+    for (const file of files) {
+      if (!file || file.path === stubPath) continue;
+      const cache = this.app.metadataCache?.getFileCache?.(file);
+      if (Array.isArray(cache?.sections) && !cache.sections.some(section => section.type === "code")) continue;
+      try {
+        const text = typeof this.app.vault.cachedRead === "function" ? await this.app.vault.cachedRead(file) : await this.app.vault.read(file);
+        if (typeof text === "string" && containsDecision(text)) return true;
+      } catch { /* Unreadable live note does not block restoration check. */ }
+    }
+    return false;
   }
 
   async flagRecord(action, kind, id, options = {}) {
@@ -1487,129 +1129,8 @@ class OrbitIdentityPlugin extends Plugin {
     return list.map(member => ({ ...member, aliases: Array.isArray(member.aliases) ? [...member.aliases] : member.aliases }));
   }
 
-  async request(request) {
-    this.assertActive();
-    if (!request || typeof request !== "object") throw new Error(t("Provide a JSON request object."));
-    const { operation, ...args } = request;
-    switch (operation) {
-      case "identity.get": return { actor: this.getActor(), members: this.getMembers() };
-      case "comment.query": return commentsProvider(this).query(args);
-      case "comment.capture": return commentsProvider(this).capture(args);
-      case "comment.add": return commentsProvider(this).add(args);
-      case "comment.edit": return commentsProvider(this).edit(args.id, args.patch, args);
-      case "comment.resolve": return commentsProvider(this).resolve(args.id, args.resolved, args);
-      case "comment.reattach": return commentsProvider(this).reattach(args.id, args.anchor, args);
-      case "comment.open": return commentsProvider(this).open(args.id, args);
-      case "comment.react": return commentsProvider(this).react(args.id, args.value, args);
-      case "comment.reactions": return commentsProvider(this).reactions(args.id);
-      // Categories newer than 0.0.8 go only to callers that name them in `accept`: older inboxes reject unknown ones.
-      case "reminders.list": { const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);
-        // Orbit Notify lists through here while it runs, so the receipts of listed reminders stay alive from here.
-        const rows = this.reminderService.list(); this.reminderService.keepAlive?.(rows);
-        return rows.filter(row => !LATE_CATEGORIES.includes(row.category) || accept.has(row.category)); }
-      // Agents read review signals and report a finished revision; only a person approves or requests changes.
-      case "review.list": return this.reviewService.list();
-      case "review.timeline": return this.reviewService.timeline(args.path);
-      case "review.revised": return this.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
-      case "review.request": return this.reviewService.request(args.path);
-      // Deletions only hide records; an agent lists them and restores its operator's own deletion (an admin's: anyone's)
-      // on request. Packed
-      // deletions are thawed first so their labels show; an unreadable pack leaves them unlabelled.
-      case "journal.receipts":
-        try { await this.thaw({ hidden: true }); } catch { /* Restoring reports the unreadable pack. */ }
-        return this.journal.receiptList();
-      case "journal.restore": return this.restore(args.receipt);
-      // Storage tiers: capacity, packed topics (index facts, no content), thawing for this session and the packing pass.
-      case "journal.capacity": return this.journal.capacity();
-      case "journal.cold": return this.journal.coldTopics(topicSpec(args));
-      case "journal.thaw": return this.thaw(topicSpec(args));
-      case "journal.compact": return this.compact();
-      // Team settings with readiness (which members run a build that reads decision format 2) and the admins
-      // (adminReadiness stays for 0.0.9 callers and is always ready); team.set writes them, and switching to format 2 waits
-      // for every member unless force: true.
-      case "team.get":
-        await this.readTeam(); await this.readDevices();
-        return { ...this.team(), problem: this.teamState.problem, readiness: this.readiness(), admins: this.admins(), adminReadiness: this.adminReadiness() };
-      case "team.set": return this.setTeam(args);
-      // The store layout ({ layout, ready, waiting, legacy, … }); store.migrate moves the store to layout 2 (the
-      // tie-breaker only; waits for every member's 0.0.6 build unless force: true).
-      case "store.status": return this.storeStatus();
-      // Diagnostics (diagnostics.js) of every suite plugin on this device: the newest records in memory, newest last,
-      // filtered by level, plugin, event prefix and ISO time; counts; and an immediate write of what waits.
-      case "diagnostics.recent": {
-        const filter = {};
-        for (const key of ["level", "plugin", "event", "since"]) if (args[key] !== undefined) {
-          if (typeof args[key] !== "string" || args[key].length > 200) throw new Error(t("diagnostics.recent takes limit, level, plugin, event and since."));
-          filter[key] = args[key];
-        }
-        if (args.limit !== undefined && !(Number.isInteger(args.limit) && args.limit >= 1 && args.limit <= 500)) throw new Error(t("diagnostics.recent takes limit, level, plugin, event and since."));
-        return sinkOf(this.app).recent(args.limit ?? 100, filter);
-      }
-      case "diagnostics.stats": {
-        const stats = sinkOf(this.app).stats(), month = new Date().toISOString().slice(0, 7);
-        // `file`: this device's diagnostics file of the current month (null until the writer is configured).
-        return { ...stats, file: stats.configured && this.diagnosticsKey ? `${place("diagnostics")}/${diagnosticsFile(month, this.getActor(), this.deviceId()).slice("diagnostics/".length)}` : null };
-      }
-      case "diagnostics.flush": return { written: await sinkOf(this.app).flush() };
-      // The store catalog: every place of the store with its path, format, schema, writer, retention and contents.
-      case "store.catalog": return catalogOf(currentLayout());
-      case "store.migrate": return this.migrateStore(args);
-      case "reminders.ack": return this.reminderService.acknowledge(args.id);
-      case "reminders.open": {
-        const row = this.reminderService.list().find(item => item.id === args.id);
-        if (!row) throw new Error("Reminder changed or disappeared; refresh before opening it.");
-        // Without Orbit Comments the reminder opens its topic instead of the inline thread.
-        const comments = liveComments(this);
-        if (row.commentId && comments) return comments.open(row.commentId);
-        return this.reminderService.open(row);
-      }
-      case "workspace.query": return this.workspaceService.query(args);
-      case "workspace.scan": await this.workspaceService.scan(); this.quarantineIssue();
-        return { items: this.workspaceService.list().length, diagnostics: this.workspaceService.diagnostics, quarantined: this.workspaceService.quarantined?.() || [] };
-      case "workspace.canvas": return this.workspaceService.exportCanvas(args.ids, { title: args.title });
-      case "document.create": return this.workspaceService.createDocument(args.path, args.content || "");
-      case "document.author": return this.extension.setAuthor(args.path, args.member);
-      // Contributors: add/remove lists, or set: the whole list. Anyone who may edit the note; returns {path,authors}.
-      case "document.authors": return this.extension.setAuthors(args.path, { add: args.add, remove: args.remove, set: args.set });
-      // Legacy keys folded, known required keys filled, canonical order; returns {path,kind,changed,changes,kept,missing}.
-      case "document.normalize": return this.extension.normalizeDocument(args.path);
-      // Every document in scope (or below `folder`, at most `limit`): a dry run returns the report; applying is for
-      // maintainers and pauses Orbit Sync so the team receives one commit.
-      case "document.normalizeAll": return this.extension.normalizeAll({ dryRun: args.dryRun ?? true, folder: args.folder ?? "", limit: args.limit });
-      // Rebuild caches and clean up: what it would do; clean runs it (dryRun lists only; shared: the maintainers' step).
-      case "maintenance.status": return maintenance.status(this);
-      case "maintenance.clean": return maintenance.clean(this, { dryRun: args.dryRun ?? true, shared: args.shared ?? false });
-      // Maintainers fold old task history (Workspace's compactHistory, when this build's workspace has it).
-      // Folder owners and edit permissions (access.js): read, check, and for maintainers set and remove a rule.
-      case "access.get": case "access.check": case "access.set": case "access.remove": return this.access.request(operation, args);
-      // The Board's whiteboard positions (workspace.js), one file per device.
-      case "board.layout.get":
-        if (typeof this.workspaceService.boardLayout !== "function") throw new Error(t("Update Orbit Identity to save the whiteboard layout."));
-        return this.workspaceService.boardLayout();
-      case "board.layout.set":
-        if (typeof this.workspaceService.setBoardLayout !== "function") throw new Error(t("Update Orbit Identity to save the whiteboard layout."));
-        return this.workspaceService.setBoardLayout({ nodes: args.nodes });
-      case "history.compact":
-        if (!this.isAdmin(this.getActor())) throw new Error(t("Only a maintainer can compact the task history."));
-        if (typeof this.workspaceService.compactHistory !== "function") throw new Error(t("History compaction is unavailable. Update the collaboration plugins together."));
-        return this.workspaceService.compactHistory({ dryRun: args.dryRun ?? true });
-      case "document.update":
-        if (typeof this.workspaceService.updateDocument !== "function") throw new Error(t("Document updates are unavailable. Update the collaboration plugins together."));
-        return this.workspaceService.updateDocument(args.path, args.patch, args.expectedHash);
-      case "task.create": return this.workspaceService.createTask(args.values);
-      case "task.update":
-        if (!this.api.get("task", args.id)) throw new Error(t("Task no longer exists; update cannot create it."));
-        if (!Array.isArray(args.expectedHeads)) throw new Error(t("Query the task, then provide expectedHeads for a guarded update."));
-        return this.api.mutate("task", args.id, args.patch, { expectedHeads: args.expectedHeads });
-      case "task.toggle": return this.workspaceService.toggleTask(args.id, args.expectedHeads);
-      // Converts without a dialog; optional values (title, assignees, priority, due, …) override the defaults.
-      case "task.accept": return this.workspaceService.promote(args.id, args.values);
-      // Links a mention (id) to an existing member task (taskId, guarded by the task's expectedHeads), or unlinks it.
-      case "task.link": case "task.unlink":
-        return this.workspaceService.linkMention(args.id, args.taskId, args.expectedHeads, operation === "task.link");
-      case "history.query": return this.workspaceService.history(args.id, args.limit || 50);
-      default: throw new Error(t("Unknown Identity request operation."));
-    }
+  request(request) {
+    return dispatchRequest(this, request, { commentsProvider, liveComments, topicSpec });
   }
 
   subscribe(listener) {
@@ -1694,8 +1215,9 @@ class OrbitIdentityPlugin extends Plugin {
     }
     if (!safeNotePath(path)) throw new Error(t("The collaboration protocol does not allow this note path."));
     assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
-    const lower = path.toLowerCase();
-    if (settings.excludedFolders.some((folder) => lower === folder.toLowerCase() || lower.startsWith(`${folder.toLowerCase()}/`))) {
+    const fold = text => String(text ?? "").normalize("NFC").replace(/\/+$/, "").toLowerCase();
+    const lower = fold(path);
+    if (settings.excludedFolders.some((folder) => { const f = fold(folder); return Boolean(f) && (lower === f || lower.startsWith(`${f}/`)); })) {
       throw new Error(t("This path is excluded in Orbit Identity settings."));
     }
     if (typeof this.app.metadataCache?.isUserIgnored === "function" && this.app.metadataCache.isUserIgnored(path)) {
@@ -1717,6 +1239,10 @@ class OrbitIdentityPlugin extends Plugin {
       if (!actor) throw new Error(t("A GitHub noreply identity is required. Refresh your identity before creating a note."));
       if (actor !== expectedActor) throw new Error(t("Your Git identity changed. Review the author shown in the dialog and create again."));
       this.validateNotePath(path);
+      if (this.access) {
+        await this.access.ready?.();
+        this.access.assert("create", path, { actor });
+      }
       const vault = this.app.vault;
       if (vault.getAbstractFileByPath(path) || await vault.adapter.exists(path)) {
         throw new Error(t("A file or folder already exists at this path. Nothing was overwritten; choose a new path."));
@@ -1729,10 +1255,13 @@ class OrbitIdentityPlugin extends Plugin {
       if (!stillRequested()) return null;
       this.validateNotePath(path);
       if (this.getActor() !== actor) throw new Error(t("Your Git identity changed. Review it and try again."));
-      // One create, never read/modify/processFrontMatter: attribution is part of a
-      // brand-new note, not an edit of an existing, pulled, or imported document.
       const added = localDate();
-      const contents = `${properties.serialize({ added, updated: added, Author: [actor], orbit_owner: actor })}\n`;
+      // Never inject Author/orbit_owner into Agent folders (V2-COMP-03 / V3-29).
+      const isAgentSection = vaultPaths.agentFolderOf(path) !== null || this.extension?.sectionOf?.(path) === "agent";
+      const payload = isAgentSection
+        ? { added, updated: added }
+        : { added, updated: added, Author: [actor], orbit_owner: actor };
+      const contents = `${properties.serialize(payload)}\n`;
       return await vault.create(path, contents);
     } finally {
       this.noteCreationPending = false;
@@ -1831,6 +1360,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.moves?.dispose();
     this.actor = null;
     this.api = undefined;
+    try { this.unregisterCapabilities?.(); } catch { /* Capability handle already torn down. */ }
+    this.unregisterCapabilities = null;
     this.identityRequested = false;
     if (this.pollInterval !== undefined) window.clearInterval(this.pollInterval);
     if (this.storeTimer !== undefined) window.clearTimeout(this.storeTimer);

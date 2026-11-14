@@ -144,13 +144,21 @@ function fixture(options = {}) {
   // One translation catalog for the plugin and the modules it loads, as in the bundle (the dialogs moved into their own
   // modules in 0.1.0-dev.5 and translate with the plugin's language).
   const i18n = loadLocal(path.resolve(__dirname, "../../orbit-collab-core/i18n.js"), obsidian);
-  const overrides = { "../../orbit-collab-core/i18n": i18n, "./i18n": i18n };
+  const overrides = {
+    "../../orbit-collab-core/i18n": i18n,
+    "../orbit-collab-core/i18n": i18n,
+    "./i18n": i18n,
+    "../../orbit-core/runtime/i18n": i18n,
+    "../runtime/i18n": i18n,
+  };
   factory((name) => {
     if (name === "obsidian") return obsidian;
     if (name === "./core") return core;
     if (name === "../../orbit-collab-core/i18n") return i18n;
-    // Identity's own modules (src/*.js, 0.1.0-dev.5) load like the shared core's.
-    if (name.startsWith("../../orbit-collab-core/") || /^\.\/[a-z-]+$/.test(name)) return loadLocal(path.resolve(__dirname, "../src", `${name}.js`), obsidian, { core, overrides });
+    // Identity's own modules (src/*.js, 0.1.0-dev.5) and orbit-core helpers load like the shared core's.
+    if (name.startsWith("../../orbit-collab-core/") || name.startsWith("../../orbit-core/") || /^\.\/[a-z-]+$/.test(name)) {
+      return loadLocal(path.resolve(__dirname, "../src", `${name}.js`), obsidian, { core, overrides });
+    }
     throw new Error(`Unexpected runtime import: ${name}`);
   }, module, module.exports);
   const plugin = new module.exports();

@@ -33,9 +33,12 @@ async function listOf(adapter, folder) { try { return await adapter.exists(folde
 // sorts after its development builds).
 function compareBuild(a, b) {
   const [va = "", da = ""] = String(a || "").split("+"), [vb = "", db = ""] = String(b || "").split("+");
-  const pa = va.split(".").map(Number), pb = vb.split(".").map(Number);
+  const [ca = "", preA = ""] = va.split("-", 2), [cb = "", preB = ""] = vb.split("-", 2);
+  const pa = ca.split(".").map(Number), pb = cb.split(".").map(Number);
   for (let index = 0; index < 3; index++) if ((pa[index] || 0) !== (pb[index] || 0)) return (pa[index] || 0) - (pb[index] || 0);
-  const date = text => text.replace(/-dev\.(\d+)$/, (_, n) => `-dev.${n.padStart(4, "0")}`).replace(/^([\d.]+)$/, "$1-~");
+  const tag = text => !text ? "~" : text.replace(/\.(\d+)/g, (_, n) => `.${n.padStart(6, "0")}`);
+  if (tag(preA) !== tag(preB)) return tag(preA) < tag(preB) ? -1 : 1;
+  const date = text => text.replace(/-dev\.(\d+)$/, (_, n) => `-dev.${n.padStart(6, "0")}`).replace(/^([\d.]+)$/, "$1-~");
   return date(da) < date(db) ? -1 : date(da) > date(db) ? 1 : 0;
 }
 
@@ -80,10 +83,24 @@ async function deviceItems(plugin) {
 
 // What the maintainer's shared step would remove: index snapshots in the store once every recently seen device runs this
 // build or a newer one (no reader is left), and the per-device files of devices that are silent for 180 days.
+const INDEX_MIN_BUILD = "0.0.9+2026.11.06-dev.1";
+const SYNC_PAUSE_TIMEOUT_MS = 30000;
+const CLEAN_OP_TIMEOUT_MS = 15000;
+
+function withTimeout(promise, ms, label) {
+  let timer = null;
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms.`)), ms);
+    }),
+  ]).finally(() => { if (timer !== null) clearTimeout(timer); });
+}
+
 async function sharedItems(plugin) {
-  const adapter = plugin.app.vault.adapter, now = Date.now(), items = [], build = plugin.suiteBuild();
+  const adapter = plugin.app.vault.adapter, now = Date.now(), items = [];
   const records = [...plugin.devices.values()].map(entry => entry.record).filter(Boolean);
-  const old = records.filter(record => now - Date.parse(record.at) <= 30 * DAY && compareBuild(record.build, build) < 0);
+  const old = records.filter(record => now - Date.parse(record.at) <= 30 * DAY && compareBuild(record.build, INDEX_MIN_BUILD) < 0);
   const index = await listOf(adapter, place("index")), snapshots = index.files.filter(path => /\.json$/.test(path));
   if (snapshots.length && old.length) items.push({ action: "wait", what: "dead-index", count: snapshots.length, devices: old.map(record => `${record.login} (${record.device.slice(0, 8)}, ${record.build})`) });
   else {
@@ -93,9 +110,10 @@ async function sharedItems(plugin) {
     if (!rest.length && !index.folders.length && await adapter.exists(place("index"))) items.push({ action: "delete", what: "dead-index-folder", path: place("index"), folder: true, shared: true });
   }
   const files = new Map(), own = plugin.deviceId();
-  let accounts = { files: [] };
+  let accounts = { files: [] }, diagnostics = { files: [] };
   try { accounts = await walk(adapter, place("accounts")); } catch { accounts = { files: [] }; }
-  for (const path of [...(await listOf(adapter, place("devices"))).files, ...accounts.files, ...(await listOf(adapter, place("anchors"))).files]) {
+  try { diagnostics = await walk(adapter, place("diagnostics")); } catch { diagnostics = { files: [] }; }
+  for (const path of [...(await listOf(adapter, place("devices"))).files, ...accounts.files, ...(await listOf(adapter, place("anchors"))).files, ...diagnostics.files]) {
     const device = DEVICE_FILE.exec(path)?.[1];
     if (device && device !== own) files.set(device, [...(files.get(device) || []), path]);
   }
@@ -104,6 +122,10 @@ async function sharedItems(plugin) {
     let silent = true;
     for (const path of paths) { const stat = await statOf(adapter, path); if (!stat || now - stat.mtime <= SILENT_DAYS * DAY) { silent = false; break; } }
     if (silent) for (const path of paths) items.push({ action: "delete", what: "silent-device", path, device: device.slice(0, 8), shared: true });
+  }
+  const lifecycle = plugin.lifecycle || plugin.workspaceService?.documentLifecycle;
+  for (const path of lifecycle?.listDeletedRecordPaths?.() || []) {
+    items.push({ action: "delete", what: "dead-deleted-record", path, shared: true, kind: "deleted-record" });
   }
   return items;
 }
@@ -116,9 +138,9 @@ async function status(plugin) {
 
 async function remove(plugin, item) {
   const vault = plugin.app.vault, file = vault.getAbstractFileByPath?.(item.path);
-  if (file) await vault.delete(file, true);
-  else if (item.folder) await vault.adapter.rmdir(item.path, true);
-  else await vault.adapter.remove(item.path);
+  if (file) await withTimeout(vault.delete(file, true), CLEAN_OP_TIMEOUT_MS, `Delete ${item.path}`);
+  else if (item.folder) await withTimeout(vault.adapter.rmdir(item.path, true), CLEAN_OP_TIMEOUT_MS, `Remove folder ${item.path}`);
+  else await withTimeout(vault.adapter.remove(item.path), CLEAN_OP_TIMEOUT_MS, `Remove ${item.path}`);
 }
 
 // Rebuilds this device's caches: the journal's (resetCache, when the journal has one), the task history entries, the
@@ -157,9 +179,10 @@ async function clean(plugin, { dryRun = true, shared = false } = {}) {
       plugin.workspaceService.assertWrite();
       if (typeof sync?.pause !== "function" || typeof sync?.resume !== "function") throw new Error(t("Orbit Sync must sync this device to clean up shared files, so the team receives them as one commit."));
       if (!sync.status?.()?.paused) {
-        await sync.pause(0);
-        for (let tries = 0; !sync.status?.()?.paused; tries++) {
-          if (tries >= 60) throw new Error(t("Orbit Sync did not pause, so nothing was removed."));
+        await withTimeout(sync.pause(0), SYNC_PAUSE_TIMEOUT_MS, "Orbit Sync pause");
+        const deadline = Date.now() + SYNC_PAUSE_TIMEOUT_MS;
+        while (!sync.status?.()?.paused) {
+          if (Date.now() >= deadline) throw new Error(t("Orbit Sync did not pause, so nothing was removed."));
           await new Promise(resolve => setTimeout(resolve, 500));
         }
         paused = true;
@@ -169,13 +192,28 @@ async function clean(plugin, { dryRun = true, shared = false } = {}) {
       try { await remove(plugin, item); done.push(item); }
       catch (error) { failed.push({ ...item, error: error.message }); }
     }
-    if (!shared) await rebuild(plugin);
+    if (shared && done.some(item => item.kind === "deleted-record")) {
+      const adapter = plugin.app.vault.adapter, dirs = new Set();
+      for (const item of done) {
+        if (item.kind !== "deleted-record") continue;
+        const slash = item.path.lastIndexOf("/");
+        if (slash > 0) dirs.add(item.path.slice(0, slash));
+      }
+      for (const dir of [...dirs].sort((a, b) => b.length - a.length)) {
+        try {
+          const listing = await listOf(adapter, dir);
+          if (!listing.files.length && !listing.folders.length && await adapter.exists(dir)) await withTimeout(adapter.rmdir(dir, false), CLEAN_OP_TIMEOUT_MS, `Prune ${dir}`);
+        } catch { /* Ignore non-empty folders. */ }
+      }
+      (plugin.lifecycle || plugin.workspaceService?.documentLifecycle)?.reindex?.();
+    }
+    if (!shared) await withTimeout(rebuild(plugin), SYNC_PAUSE_TIMEOUT_MS, "Maintenance rebuild");
     span?.end?.({ removed: done.length, failed: failed.length });
     if (failed.length) plugin.logger?.warn?.("maintenance.clean-failed", { shared, failed: failed.length, paths: failed.slice(0, 5).map(item => item.path) });
     return { dryRun, shared, removed: done, failed, rebuilt: shared ? [] : items.filter(item => item.action === "rebuild").map(item => item.what) };
   } finally {
     plugin.cleaning = false;
-    if (paused) { try { await sync.resume(); } catch (error) { plugin.setIssue("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: error.message }))); } }
+    if (paused) { try { await withTimeout(sync.resume(), SYNC_PAUSE_TIMEOUT_MS, "Orbit Sync resume"); } catch (error) { plugin.setIssue("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: error.message }))); } }
   }
 }
 
@@ -187,6 +225,7 @@ const WHAT = Object.freeze({
   "journal-cache": "Journal cache", "history-cache": "Task history cache", "path-checks": "Path checks", lifecycle: "Document lifecycle index",
   catalog: "Store catalog", trash: "Obsidian's trash ({count} items)", "dead-index": "Index snapshot that no build reads any more",
   "silent-device": "File of a device silent for 180 days ({device})", "dead-index-folder": "The index folder, which no build uses any more",
+  "dead-deleted-record": "Retired deleted-document log record",
 });
 const CHANGE = Object.freeze({ legacy: "legacy key", value: "changed value", removed: "empty, removed", format: "property format", patch: "changed value", fill: "filled",
   order: "property order", bom: "byte order mark", blank: "blank lines" });
@@ -313,4 +352,4 @@ class MaintenanceModal extends ReportModal {
   }
 }
 
-module.exports = { status, clean, compareBuild, NormalizeReportModal, MaintenanceModal };
+module.exports = { status, clean, compareBuild, withTimeout, NormalizeReportModal, MaintenanceModal };

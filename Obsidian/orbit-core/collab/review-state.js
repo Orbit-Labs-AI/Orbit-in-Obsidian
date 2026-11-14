@@ -2,6 +2,7 @@
 // Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
 const { loginList } = require("./mentions");
 const { documentAuthors } = require("./document-metadata");
+const { span } = require("./properties");
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -42,6 +43,10 @@ function reviewRequester(info, decision, ballot) {
   if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
   const owner = decision.values.owner;
   if (typeof owner !== "string" || !owner) return "";
+  // Explicit proposer marker ("... · @login") written by review.request removes the 60s heuristic blind spot
+  // when a reviewer also asks for review or votes right after creating the request decision.
+  const tagged = /\s·\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
+  if (tagged && tagged === owner) return owner;
   if (!info.reviewers.includes(owner)) return owner;
   const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
   return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
@@ -55,18 +60,28 @@ function waitsFor(info, actor, requester = "") {
   if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
   return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
 }
+// Unified review-step permission check shared by ReviewService, waitsFor, and Orbit Sync access-guard.
+function canStepReview(info, to, actor, { requester = "" } = {}) {
+  if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
+  if (VERDICTS.includes(to)) return info.reviewers.includes(actor);
+  return waitsFor(info, actor, requester);
+}
 function bannerLine(state, reviewers, actor = "") {
   const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
   return `${MARKER} · ${BANNERS[state](who)}`;
 }
-// Replaces the first body line when it is the agent banner, else inserts the banner there. Everything else is kept.
+// Replaces the first body line when it is the agent banner, else inserts the banner there. Uses span() so empty
+// front matter (`---\n---`) never breaks YAML boundaries.
 function withBanner(raw, line) {
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  const front = /^(?:﻿)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw), start = front ? front[0].length : 0;
+  const front = span(raw);
+  const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
+  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
+  const start = front ? front.to + afterClose : 0;
   const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
   const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
   if (first.startsWith(MARKER)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
-  return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
+  const gap = front && afterClose === 0 ? eol + eol : (lead || eol);
+  return `${raw.slice(0, start)}${gap}${line}${eol}${eol}${rest}`;
 }
 
-module.exports = { reviewState, reviewRequester, waitsFor, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+module.exports = { reviewState, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
