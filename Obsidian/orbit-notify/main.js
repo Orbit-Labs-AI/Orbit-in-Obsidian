@@ -2332,6 +2332,7 @@ module.exports = {
   "Decisions closed": "结束决策",
   "Tasks created": "新建任务",
   "Tasks completed": "任务完成",
+  "Tasks done": "任务完成",
   "Mentioned": "被提及",
   "Edited together": "共同编辑",
   // The kinds of writing and the score's dimensions.
@@ -2344,8 +2345,8 @@ module.exports = {
   // Tiles: titles, captions and the gallery's line on each.
   "Net {count}": "净增 {count}",
   "{count} created": "新建 {count}",
-  "{count} documents": "{count} 篇",
-  "{count} document": "{count} 篇",
+  "{count} docs": "{count} 篇",
+  "{count} doc": "{count} 篇",
   "{count} resolved": "已解决 {count}",
   "{count} vote": "{count} 票",
   "{count} started": "发起 {count}",
@@ -15785,44 +15786,78 @@ const PLAIN_LINKS = /\[\[[^\]|\n]*\]\]/g;
 const visibleKey = line => visibleText(String(line ?? "").replace(PLAIN_LINKS, "\u0001")).replace(/\s+/g, "");
 
 // ---- Line deltas ----------------------------------------------------------------------------------------------------
-// One hunk of a `-U0` patch (or two versions of a note's lines): removed[i] pairs with added[i] in order; for a pair the
-// common prefix and suffix are found by code point, then each cut moves to a word boundary: the prefix cut back to the
-// start of the run (as countWords reads runs) it falls inside, the suffix cut forward to the end of its run. Only the
-// middles count, so an edited line counts the words that changed, not the whole line, and an autosave inside a word
-// ("the space betw", then "the space between words") removes the part and adds the whole word, so the word counts once
-// in all. CJK characters are runs of their own, so a cut between two of them stays. Unpaired lines count whole. Lines
-// are compared as visible text without their list marker (hidden blocks across lines blanked first: hiddenLines), so
-// renumbering a list or ticking a task box changes no words, and a pair whose lines differ only in the targets of wiki
-// links without an alias (a renamed page's links) counts nothing. `text` is the added middles (whole words), joined by
-// "\n": the input of keywords and of `@` handle detection. With `handles: true` a middle reaches back to a "@" right
-// before it, or to an `@{` that the prefix leaves open, so a handle typed across two saves is whole in `text`; without
-// it (the default), "@" is ordinary text.
-const isHigh = code => code >= 0xd800 && code <= 0xdbff;
+// One hunk of a `-U0` patch (or two versions of a note's lines): removed[i] pairs with added[i] in order. A pair is
+// compared as two sequences of the units countWords counts (a CJK character, a run of letters and digits with its inner
+// apostrophes, hyphens and underscores, a URL), read from the visible text without the list marker (hidden blocks
+// across lines blanked first: hiddenLines). The common leading and trailing units are cut, and the rest is matched by a
+// longest common subsequence (Myers' difference algorithm, quick when few units differ); `added` counts the new line's
+// units outside it and `removed` the old line's. So two edits in one line count only their own words; bold, italics, a
+// new link around a word, punctuation and white space count nothing (the units are equal); a word moved within a line
+// counts once removed and once added (a common subsequence keeps the order); and a save inside a word ("the space
+// betw", then "the space between words") removes the part and adds the whole word, so the word counts once in all. The
+// matching stops after about LCS_WORK steps (two long remainders with many differences): then both remainders count
+// whole. A pair whose lines differ only in the targets of wiki links without an alias (a renamed page's links) counts
+// nothing; unpaired lines count whole. `text` is the added units in order, units that stood next to each other joined as
+// in the line ("between words", CJK characters together), separate groups joined by a space and lines by "\n": the
+// input of keywords and of `@` handle detection. With `handles: true` a group right after a "@" starts at it, and a
+// group inside an `@{` that is open before it starts at that "@" and ends at the closing "}", so a handle typed across
+// two saves is whole in `text`; without it (the default), "@" is ordinary text.
+const LCS_WORK = 250000;
+const UNIT = new RegExp(`${URLS.source}|[${CJK}]|${LETTER}+(?:['’_\\-]${LETTER}+)*`, "giu");
 const wordsOf = line => visibleText(line).replace(LIST, "");
-// The run of `line` that `index` falls inside (start < index < end), or null.
-function runAround(line, index) {
-  if (index <= 0 || index >= line.length) return null;
-  WORD.lastIndex = 0;
-  for (let match = WORD.exec(line); match; match = WORD.exec(line)) {
-    const start = match.index, end = start + match[0].length;
-    if (start >= index) return null;
-    if (end > index) return [start, end];
-  }
-  return null;
+function unitsOf(line) {
+  const out = [];
+  UNIT.lastIndex = 0;
+  for (let match = UNIT.exec(line); match; match = UNIT.exec(line)) out.push({ text: match[0], start: match.index, end: match.index + match[0].length });
+  return out;
 }
-function middles(before, after) {
-  const limit = Math.min(before.length, after.length);
-  let start = 0;
-  while (start < limit && before.charCodeAt(start) === after.charCodeAt(start)) start++;
-  while (start > 0 && isHigh(before.charCodeAt(start - 1))) start--;
-  let end = 0;
-  while (end < limit - start && before.charCodeAt(before.length - 1 - end) === after.charCodeAt(after.length - 1 - end)) end++;
-  while (end > 0 && (isHigh(before.charCodeAt(before.length - 1 - end)) || isHigh(after.charCodeAt(after.length - 1 - end)))) end--;
-  // Snap both cuts to word boundaries (the prefix and the suffix are the same text in both lines, so a run's start
-  // before the prefix cut, and its end after the suffix cut, lie at the same place in both).
-  for (const line of [before, after]) { const run = runAround(line, start); if (run) start = Math.min(start, run[0]); }
-  for (const line of [before, after]) { const run = runAround(line, line.length - end); if (run) end = Math.min(end, line.length - run[1]); }
-  return { start, old: before.slice(start, before.length - end), now: after.slice(start, after.length - end) };
+// Which units of `a` and `b` (lists of strings) form a longest common subsequence: { a: Uint8Array, b: Uint8Array } with
+// 1 for a kept unit, or null when that takes more than `limit` steps. Myers' greedy algorithm keeps, for each step d,
+// the furthest point on every diagonal; the steps' diagonals are kept to walk back along the matches.
+function commonUnits(a, b, limit = LCS_WORK) {
+  const n = a.length, m = b.length, keep = { a: new Uint8Array(n), b: new Uint8Array(m) };
+  if (!n || !m) return keep;
+  const max = n + m, offset = max + 1, furthest = new Int32Array(2 * max + 3), trace = [];
+  let work = 0;
+  for (let d = 0; d <= max; d++) {
+    trace.push(furthest.slice(offset - d - 1, offset + d + 2));
+    work += 2 * d + 3;
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && furthest[offset + k - 1] < furthest[offset + k + 1]) ? furthest[offset + k + 1] : furthest[offset + k - 1] + 1, y = x - k;
+      while (x < n && y < m && a[x] === b[y]) { x++; y++; work++; }
+      furthest[offset + k] = x; work++;
+      if (x < n || y < m) continue;
+      // Walk back: each step's edit, then the matches before it.
+      for (let step = d; step >= 0; step--) {
+        const window = trace[step], at = diagonal => window[diagonal + step + 1], here = x - y;
+        const previous = here === -step || (here !== step && at(here - 1) < at(here + 1)) ? here + 1 : here - 1;
+        const fromX = at(previous), fromY = fromX - previous;
+        while (x > fromX && y > fromY) { x--; y--; keep.a[x] = 1; keep.b[y] = 1; }
+        x = fromX; y = fromY;
+      }
+      return keep;
+    }
+    if (work > limit) return null;
+  }
+  return keep;
+}
+// The added units as text: runs of neighbouring units as they stand in the line, joined by a space.
+function addedText(line, units, kept, handles) {
+  const groups = [];
+  for (let index = 0; index < units.length; index++) {
+    if (kept?.[index]) continue;
+    let last = index;
+    while (last + 1 < units.length && !kept?.[last + 1]) last++;
+    let from = units[index].start, to = units[last].end;
+    if (handles) {
+      const head = line.slice(0, from), brace = head.lastIndexOf("@{");
+      if (brace >= 0 && !head.slice(brace).includes("}")) { from = brace; const close = line.indexOf("}", to); if (close >= 0) to = close + 1; }
+      else if (from > 0 && line[from - 1] === "@") from--;
+    }
+    groups.push(line.slice(from, to));
+    index = last;
+  }
+  return groups.join(" ");
 }
 function lineDelta(removed = [], added = [], { handles = false } = {}) {
   const shown = { before: hiddenLines(removed), after: hiddenLines(added) };
@@ -15830,14 +15865,16 @@ function lineDelta(removed = [], added = [], { handles = false } = {}) {
   let plus = 0, minus = 0;
   for (let i = 0; i < pairs; i++) {
     if (visibleKey(shown.before[i]) === visibleKey(shown.after[i])) continue;
-    const { start, old, now } = middles(before[i], after[i]);
-    minus += countWords(old);
-    plus += countWords(now);
-    if (!now.trim()) continue;
-    // With handles: a `@{Some Name}` or `@name` typed across two saves starts the text at its "@".
-    const head = handles ? after[i].slice(0, start) : "", brace = handles ? head.lastIndexOf("@{") : -1;
-    const from = brace >= 0 && !head.slice(brace).includes("}") ? brace : handles && start > 0 && after[i][start - 1] === "@" ? start - 1 : start;
-    text.push(after[i].slice(from, start + now.length));
+    const old = unitsOf(before[i]), now = unitsOf(after[i]);
+    let head = 0, tail = 0;
+    while (head < old.length && head < now.length && old[head].text === now[head].text) head++;
+    while (tail < old.length - head && tail < now.length - head && old[old.length - 1 - tail].text === now[now.length - 1 - tail].text) tail++;
+    const gone = old.slice(head, old.length - tail), come = now.slice(head, now.length - tail);
+    const keep = commonUnits(gone.map(unit => unit.text), come.map(unit => unit.text));
+    minus += keep ? gone.length - keep.a.reduce((sum, flag) => sum + flag, 0) : gone.length;
+    plus += keep ? come.length - keep.b.reduce((sum, flag) => sum + flag, 0) : come.length;
+    const fresh = addedText(after[i], come, keep?.b, handles);
+    if (fresh) text.push(fresh);
   }
   for (let i = pairs; i < before.length; i++) minus += countWords(before[i]);
   for (let i = pairs; i < after.length; i++) { plus += countWords(after[i]); if (after[i].trim()) text.push(after[i]); }
@@ -17977,14 +18014,15 @@ function teamModel({ provider = () => null } = {}) {
       { id: "pages", kind: "figure", metric: "pages", title: t("Documents"), icon: "file-text", describe: t("Documents with a change of their text"),
         detail: m => t("{count} created", { count: fmt(num(m.created)) }) },
       { id: "agent", kind: "figure", metric: "agentWords", title: t("Agent-written"), icon: "bot", describe: t("Words agents wrote, and in how many documents"),
-        detail: m => plural(num(m.agentPages), "{count} document", "{count} documents", { count: fmt(num(m.agentPages)) }) },
+        detail: m => plural(num(m.agentPages), "{count} doc", "{count} docs", { count: fmt(num(m.agentPages)) }) },
       { id: "bulk", kind: "figure", metric: "bulkWords", title: t("Bulk-written"), icon: "package", describe: t("Imports, scripts and large pastes"),
-        detail: m => plural(num(m.bulkPages), "{count} document", "{count} documents", { count: fmt(num(m.bulkPages)) }) },
+        detail: m => plural(num(m.bulkPages), "{count} doc", "{count} docs", { count: fmt(num(m.bulkPages)) }) },
       { id: "comments", kind: "figure", metric: "comments", title: t("Comments"), icon: "message-square", describe: t("Comment threads started and replies"),
         detail: m => t("{count} resolved", { count: fmt(num(m.resolved)) }) },
+      // One cell wide, only the votes: the decisions started do not fit beside the change.
       { id: "decisions", kind: "figure", metric: "decisions", title: t("Decisions"), icon: "vote", describe: t("Decisions started, votes cast and decisions closed"),
-        detail: m => `${plural(num(m.votes), "{count} vote", "{count} votes", { count: fmt(num(m.votes)) })} · ${t("{count} started", { count: fmt(num(m.decisionsStarted)) })}` },
-      { id: "tasks", kind: "figure", metric: "tasksDone", title: t("Tasks completed"), icon: "list-checks", describe: t("Tasks completed and created"),
+        detail: (m, ctx) => [plural(num(m.votes), "{count} vote", "{count} votes", { count: fmt(num(m.votes)) }), ...(ctx?.wide >= 2 ? [t("{count} started", { count: fmt(num(m.decisionsStarted)) })] : [])].join(" · ") },
+      { id: "tasks", kind: "figure", metric: "tasksDone", title: t("Tasks done"), icon: "list-checks", describe: t("Tasks completed and created"),
         detail: m => t("{count} created", { count: fmt(num(m.tasksCreated)) }) },
       { id: "notices", kind: "figure", metric: "notices", title: t("Notifications"), icon: "bell", good: "none", describe: t("Mentions, assignments, review requests, vote invitations, replies and verdicts received"),
         detail: m => plural(num(m.mentioned), "{count} mention", "{count} mentions", { count: fmt(num(m.mentioned)) }) },
@@ -18979,7 +19017,8 @@ module.exports = {
 //     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
 //     words, with {placeholders}. A text the model leaves out leaves out what it names: `all` the scope list's first row
 //     (back to the whole), `rank` a scope's place in the score's caption ({rank}, {count}), `release` the overview's
-//     optional line
+//     optional line, `counted` the line on the days the score reads ({day} and {count} of `coverage.counted`; {words}, the
+//     first day with word counts when it comes later, else ""; `whole`, whether the score reads the whole range)
 const { Notice } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const w = __orbitUse("orbit-collab-core/ui-widgets.js");
@@ -19266,16 +19305,22 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       try { entry.tile.setCaption(entry.def.caption?.(context(entry)) || ""); } catch { /* The caption stays. */ }
     }
   }
-  // One quiet line under the grid: days of the range that are not counted, estimated or outside the score's span, and
-  // what the engine could not read.
+  // One quiet line under the grid: days of the range that are not counted, the days the score reads (and from which day
+  // word counts exist, when that comes later), estimated days, and what the engine could not read. A list of days cut
+  // short ends with "…" and takes no full stop after it.
   function coverage() {
     const info = stats?.coverage || {}, inRange = new Set((stats?.days || []).map(item => item.day)), parts = [];
     const missing = (info.missing || []).filter(key => inRange.has(key)), estimated = (info.estimated || []).filter(key => inRange.has(key));
     if (missing.length) parts.push(t(missing.length === 1 ? "{count} day of this range is not counted: {days}." : "{count} days of this range are not counted: {days}.", { count: missing.length, days: dayList(missing) }));
-    if (info.counted && Number.isFinite(info.counted.days) && info.counted.days < num(stats?.range?.days)) parts.push(text("counted", { day: dateText(info.counted.from), count: info.counted.days }));
+    const counted = info.counted;
+    if (counted && Number.isFinite(counted.days) && typeof counted.from === "string") {
+      const whole = counted.days >= num(stats?.range?.days), later = typeof info.wordsFrom === "string" && info.wordsFrom > counted.from && info.wordsFrom <= String(stats?.range?.to || "");
+      if (!whole || later) parts.push(text("counted", { day: dateText(counted.from), count: counted.days, words: later ? dateText(info.wordsFrom) : "", whole }));
+    }
     if (estimated.length) parts.push(text("estimatedDays", { count: estimated.length, days: dayList(estimated) }));
     for (const sentence of String(info.note || "").split(/(?<=\.)\s+/)) if (sentence.trim()) parts.push(t(sentence.trim()));
-    note.textContent = parts.filter(Boolean).join(language() === "en" ? " " : "");
+    const en = language() === "en";
+    note.textContent = parts.filter(Boolean).map(part => part.replace(/…[.。]$/u, "…")).map(part => (!en && part.endsWith("…") ? `${part} ` : part)).join(en ? " " : "").trim();
     note.hidden = !note.textContent;
   }
   function context(entry, extra = {}) {
@@ -19660,7 +19705,10 @@ function heatmap(ctx) {
   const options = metricChoices(ctx, ctx.def.metrics || ["score"]), metric = chosen(ctx, options), days = heatValues(ctx, metric);
   const inRange = new Set((ctx.stats.days || []).map(item => item.day)), within = days.filter(item => inRange.has(item.day));
   const label = options.find(option => option.id === metric)?.label || "";
-  const best = within.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
+  // The busiest day is a day whose cell shows the metric itself: for the score, a day with a score (never one that shows
+  // pages changed); without such a day with a value, the fact is left out.
+  const comparable = metric === "score" ? within.filter(item => item.basis === "score") : within;
+  const best = comparable.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
   const daysText = count => plural(count, "{count} day", "{count} days");
   // A tile wider than a year of cells puts the facts in a column beside the grid, else above it.
   const side = ctx.width() >= 1180, holder = kit.el(ctx.body, "div", `orbit-notify-stats-heat${side ? " mod-side" : ""}`);
@@ -19668,7 +19716,7 @@ function heatmap(ctx) {
     { label: t("Active days"), value: `${within.filter(item => item.active).length} / ${inRange.size}`, metric: "active" },
     { label: t("Longest run"), value: daysText(longest), metric: "longest" },
     { label: t("Current run"), value: daysText(current), metric: "current" },
-    { label: t("Busiest day"), value: best ? ctx.date(best.day, "day") : "–", caption: best ? `${label} ${valueOf(ctx, metric, best.value)}` : "", metric: "best" },
+    ...(best ? [{ label: t("Busiest day"), value: ctx.date(best.day, "day"), caption: `${label} ${valueOf(ctx, metric, best.value)}`, metric: "best" }] : []),
   ]);
   const groups = new Map();
   for (const item of days) { if (!groups.has(item.basis)) groups.set(item.basis, []); groups.get(item.basis).push(item.value); }
@@ -19924,21 +19972,38 @@ function cappedText(raw, counted) {
   const short = [small(raw), small(counted)], full = short[0] === short[1] ? [raw, counted].map(value => fmt(Math.round(num(value)), { compact: false })) : short;
   return t("{raw} ({counted} counted)", { raw: full[0], counted: full[1] });
 }
+// The columns a table can show in `width` px, each at least its `min`, with the row's padding (16 px) and gaps (8 px):
+// columns with a `drop` rank give way, the lowest rank first, until the rest fit.
+function fitColumns(columns, width) {
+  const need = list => list.reduce((total, column) => total + column.min, 0) + 8 * (list.length - 1) + 16;
+  let shown = columns;
+  for (const column of columns.filter(item => item.drop).sort((a, b) => a.drop - b.drop)) {
+    if (need(shown) <= width) break;
+    shown = shown.filter(item => item !== column);
+  }
+  return shown;
+}
 function breakdown(ctx) {
   const matrix = !ctx.scope && !ctx.stats.scores?.own && (ctx.series().length > 0);
   kit.el(ctx.body, "p", "orbit-notify-stats-formula", formulaText(ctx));
   if (matrix) { breakdownMatrix(ctx); return; }
   const rows = breakdownRows(ctx), titled = text => { const span = docOf(ctx.body).createElement("span"); span.textContent = text; span.title = text; return span; };
-  w.dataTable(ctx.body, { sticky: false, rows, columns: [
-    { id: "label", label: t("Dimension"), width: "minmax(72px, 0.9fr)", format: (label, row) => keyed(ctx, label, row.color) },
-    { id: "weight", label: t("Weight"), width: "52px" },
-    { id: "counts", label: t("What counts"), width: "minmax(0, 1.9fr)", format: titled },
-    { id: "reference", label: t("Weekly reference"), width: "minmax(56px, 0.8fr)", format: small },
-    { id: "cap", label: t("Daily cap"), width: "minmax(52px, 0.7fr)", align: "end", format: cap => (cap === null ? "–" : small(cap)) },
-    { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", format: (quantity, row) => titled(row.raw > quantity + 0.5 ? cappedText(row.raw, quantity) : small(quantity)) },
-    { id: "rate", label: t("Per week"), width: "minmax(52px, 0.7fr)", format: small },
-    { id: "points", label: t("Points"), width: "minmax(62px, 0.8fr)", format: (points, row) => `${fmt(points, { compact: false })} / ${row.weight}` },
-  ] });
+  const capText = cap => (cap === null ? "–" : small(cap));
+  // In a narrow tile "what counts" gives way first, then the weekly reference and the daily cap, then the weekly rate and
+  // the weight; a row's tooltip holds what its line leaves out. The part, this period's amount and the points always show.
+  const all = [
+    { id: "label", label: t("Dimension"), width: "minmax(72px, 0.9fr)", min: 72, format: (label, row) => keyed(ctx, label, row.color) },
+    { id: "weight", label: t("Weight"), width: "52px", min: 52, drop: 5, tip: row => String(row.weight) },
+    { id: "counts", label: t("What counts"), width: "minmax(0, 1.9fr)", min: 120, drop: 1, format: titled, tip: row => row.counts },
+    { id: "reference", label: t("Weekly reference"), width: "minmax(56px, 0.8fr)", min: 56, drop: 2, format: small, tip: row => small(row.reference) },
+    { id: "cap", label: t("Daily cap"), width: "minmax(52px, 0.7fr)", min: 52, drop: 3, align: "end", format: capText, tip: row => capText(row.cap) },
+    { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", min: 84, format: (quantity, row) => titled(row.raw > quantity + 0.5 ? cappedText(row.raw, quantity) : small(quantity)) },
+    { id: "rate", label: t("Per week"), width: "minmax(52px, 0.7fr)", min: 52, drop: 4, format: small, tip: row => small(row.rate) },
+    { id: "points", label: t("Points"), width: "minmax(62px, 0.8fr)", min: 62, format: (points, row) => `${fmt(points, { compact: false })} / ${row.weight}` },
+  ];
+  const columns = fitColumns(all, ctx.width()), left = all.filter(column => !columns.includes(column));
+  w.dataTable(ctx.body, { sticky: false, rows, columns,
+    decorate: left.length ? (node, row) => { node.title = left.map(column => `${column.label}: ${column.tip(row)}`).join("\n"); } : undefined });
 }
 function keyed(ctx, label, color) {
   const span = docOf(ctx.body).createElement("span");
@@ -19955,9 +20020,11 @@ function breakdownMatrix(ctx) {
     for (const part of parts) row[part.id] = round1(num((score?.dimensions || []).find(entry => entry.id === part.id)?.points));
     return row;
   });
+  // A part's column takes what the name and the total leave, between 36 and 44 px, so a narrow tile still shows the total.
+  const each = Math.max(36, Math.min(44, Math.floor((ctx.width() - 16 - 8 * (parts.length + 1) - 72 - 44) / Math.max(1, parts.length))));
   w.dataTable(ctx.body, { sticky: true, rows, sort: { id: "total", dir: "desc" }, onRow: row => ctx.setScope(row.id || null), decorate: (node, row) => { node.dataset.series = row.id; node.classList.toggle("is-muted", !row.counted); },
     columns: [{ id: "label", label: ctx.text("seriesName") || t("Name"), width: "minmax(72px, 1.6fr)", format: (label, row) => keyed(ctx, label, row.color) },
-      ...parts.map(part => ({ id: part.id, label: `${part.label} ${part.weight}`, width: "minmax(44px, 1fr)", format: points => fmt(points, { compact: false }) })),
+      ...parts.map(part => ({ id: part.id, label: `${part.label} ${part.weight}`, width: `minmax(${each}px, 1fr)`, format: points => fmt(points, { compact: false }) })),
       { id: "total", label: ctx.text("score") || t("Total"), width: "minmax(44px, 0.9fr)" }] });
 }
 
@@ -19989,9 +20056,11 @@ function daily(ctx) {
       return span;
     } }, ...columns.slice(0, room)] });
 }
+// The CSV has every column; when the range holds estimated days, a column after the day marks them with "≈".
 function csvOf(ctx) {
-  const columns = [{ id: "day", label: t("Day") }, ...dailyColumns(ctx)], quote = value => { const text = String(value ?? ""); return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
-  const rows = dailyRows(ctx).sort((a, b) => (a.day < b.day ? 1 : -1));
+  const estimated = new Set(ctx.stats.coverage?.estimated || []), quote = value => { const text = String(value ?? ""); return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
+  const columns = [{ id: "day", label: t("Day") }, ...(estimated.size ? [{ id: "estimated", label: ctx.text("estimated") || "≈" }] : []), ...dailyColumns(ctx)];
+  const rows = dailyRows(ctx).map(row => ({ ...row, estimated: estimated.has(row.day) ? "≈" : "" })).sort((a, b) => (a.day < b.day ? 1 : -1));
   return [columns.map(column => quote(column.label)).join(","), ...rows.map(row => columns.map(column => quote(row[column.id])).join(","))].join("\n") + "\n";
 }
 // "Copied" once the clipboard took the text; without a clipboard, or when it refuses the text, the table was not copied.

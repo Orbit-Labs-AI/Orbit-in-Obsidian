@@ -2266,6 +2266,7 @@ module.exports = {
   "Decisions closed": "结束决策",
   "Tasks created": "新建任务",
   "Tasks completed": "任务完成",
+  "Tasks done": "任务完成",
   "Mentioned": "被提及",
   "Edited together": "共同编辑",
   // The kinds of writing and the score's dimensions.
@@ -2278,8 +2279,8 @@ module.exports = {
   // Tiles: titles, captions and the gallery's line on each.
   "Net {count}": "净增 {count}",
   "{count} created": "新建 {count}",
-  "{count} documents": "{count} 篇",
-  "{count} document": "{count} 篇",
+  "{count} docs": "{count} 篇",
+  "{count} doc": "{count} 篇",
   "{count} resolved": "已解决 {count}",
   "{count} vote": "{count} 票",
   "{count} started": "发起 {count}",

@@ -74,44 +74,78 @@ const PLAIN_LINKS = /\[\[[^\]|\n]*\]\]/g;
 const visibleKey = line => visibleText(String(line ?? "").replace(PLAIN_LINKS, "\u0001")).replace(/\s+/g, "");
 
 // ---- Line deltas ----------------------------------------------------------------------------------------------------
-// One hunk of a `-U0` patch (or two versions of a note's lines): removed[i] pairs with added[i] in order; for a pair the
-// common prefix and suffix are found by code point, then each cut moves to a word boundary: the prefix cut back to the
-// start of the run (as countWords reads runs) it falls inside, the suffix cut forward to the end of its run. Only the
-// middles count, so an edited line counts the words that changed, not the whole line, and an autosave inside a word
-// ("the space betw", then "the space between words") removes the part and adds the whole word, so the word counts once
-// in all. CJK characters are runs of their own, so a cut between two of them stays. Unpaired lines count whole. Lines
-// are compared as visible text without their list marker (hidden blocks across lines blanked first: hiddenLines), so
-// renumbering a list or ticking a task box changes no words, and a pair whose lines differ only in the targets of wiki
-// links without an alias (a renamed page's links) counts nothing. `text` is the added middles (whole words), joined by
-// "\n": the input of keywords and of `@` handle detection. With `handles: true` a middle reaches back to a "@" right
-// before it, or to an `@{` that the prefix leaves open, so a handle typed across two saves is whole in `text`; without
-// it (the default), "@" is ordinary text.
-const isHigh = code => code >= 0xd800 && code <= 0xdbff;
+// One hunk of a `-U0` patch (or two versions of a note's lines): removed[i] pairs with added[i] in order. A pair is
+// compared as two sequences of the units countWords counts (a CJK character, a run of letters and digits with its inner
+// apostrophes, hyphens and underscores, a URL), read from the visible text without the list marker (hidden blocks
+// across lines blanked first: hiddenLines). The common leading and trailing units are cut, and the rest is matched by a
+// longest common subsequence (Myers' difference algorithm, quick when few units differ); `added` counts the new line's
+// units outside it and `removed` the old line's. So two edits in one line count only their own words; bold, italics, a
+// new link around a word, punctuation and white space count nothing (the units are equal); a word moved within a line
+// counts once removed and once added (a common subsequence keeps the order); and a save inside a word ("the space
+// betw", then "the space between words") removes the part and adds the whole word, so the word counts once in all. The
+// matching stops after about LCS_WORK steps (two long remainders with many differences): then both remainders count
+// whole. A pair whose lines differ only in the targets of wiki links without an alias (a renamed page's links) counts
+// nothing; unpaired lines count whole. `text` is the added units in order, units that stood next to each other joined as
+// in the line ("between words", CJK characters together), separate groups joined by a space and lines by "\n": the
+// input of keywords and of `@` handle detection. With `handles: true` a group right after a "@" starts at it, and a
+// group inside an `@{` that is open before it starts at that "@" and ends at the closing "}", so a handle typed across
+// two saves is whole in `text`; without it (the default), "@" is ordinary text.
+const LCS_WORK = 250000;
+const UNIT = new RegExp(`${URLS.source}|[${CJK}]|${LETTER}+(?:['’_\\-]${LETTER}+)*`, "giu");
 const wordsOf = line => visibleText(line).replace(LIST, "");
-// The run of `line` that `index` falls inside (start < index < end), or null.
-function runAround(line, index) {
-  if (index <= 0 || index >= line.length) return null;
-  WORD.lastIndex = 0;
-  for (let match = WORD.exec(line); match; match = WORD.exec(line)) {
-    const start = match.index, end = start + match[0].length;
-    if (start >= index) return null;
-    if (end > index) return [start, end];
-  }
-  return null;
+function unitsOf(line) {
+  const out = [];
+  UNIT.lastIndex = 0;
+  for (let match = UNIT.exec(line); match; match = UNIT.exec(line)) out.push({ text: match[0], start: match.index, end: match.index + match[0].length });
+  return out;
 }
-function middles(before, after) {
-  const limit = Math.min(before.length, after.length);
-  let start = 0;
-  while (start < limit && before.charCodeAt(start) === after.charCodeAt(start)) start++;
-  while (start > 0 && isHigh(before.charCodeAt(start - 1))) start--;
-  let end = 0;
-  while (end < limit - start && before.charCodeAt(before.length - 1 - end) === after.charCodeAt(after.length - 1 - end)) end++;
-  while (end > 0 && (isHigh(before.charCodeAt(before.length - 1 - end)) || isHigh(after.charCodeAt(after.length - 1 - end)))) end--;
-  // Snap both cuts to word boundaries (the prefix and the suffix are the same text in both lines, so a run's start
-  // before the prefix cut, and its end after the suffix cut, lie at the same place in both).
-  for (const line of [before, after]) { const run = runAround(line, start); if (run) start = Math.min(start, run[0]); }
-  for (const line of [before, after]) { const run = runAround(line, line.length - end); if (run) end = Math.min(end, line.length - run[1]); }
-  return { start, old: before.slice(start, before.length - end), now: after.slice(start, after.length - end) };
+// Which units of `a` and `b` (lists of strings) form a longest common subsequence: { a: Uint8Array, b: Uint8Array } with
+// 1 for a kept unit, or null when that takes more than `limit` steps. Myers' greedy algorithm keeps, for each step d,
+// the furthest point on every diagonal; the steps' diagonals are kept to walk back along the matches.
+function commonUnits(a, b, limit = LCS_WORK) {
+  const n = a.length, m = b.length, keep = { a: new Uint8Array(n), b: new Uint8Array(m) };
+  if (!n || !m) return keep;
+  const max = n + m, offset = max + 1, furthest = new Int32Array(2 * max + 3), trace = [];
+  let work = 0;
+  for (let d = 0; d <= max; d++) {
+    trace.push(furthest.slice(offset - d - 1, offset + d + 2));
+    work += 2 * d + 3;
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && furthest[offset + k - 1] < furthest[offset + k + 1]) ? furthest[offset + k + 1] : furthest[offset + k - 1] + 1, y = x - k;
+      while (x < n && y < m && a[x] === b[y]) { x++; y++; work++; }
+      furthest[offset + k] = x; work++;
+      if (x < n || y < m) continue;
+      // Walk back: each step's edit, then the matches before it.
+      for (let step = d; step >= 0; step--) {
+        const window = trace[step], at = diagonal => window[diagonal + step + 1], here = x - y;
+        const previous = here === -step || (here !== step && at(here - 1) < at(here + 1)) ? here + 1 : here - 1;
+        const fromX = at(previous), fromY = fromX - previous;
+        while (x > fromX && y > fromY) { x--; y--; keep.a[x] = 1; keep.b[y] = 1; }
+        x = fromX; y = fromY;
+      }
+      return keep;
+    }
+    if (work > limit) return null;
+  }
+  return keep;
+}
+// The added units as text: runs of neighbouring units as they stand in the line, joined by a space.
+function addedText(line, units, kept, handles) {
+  const groups = [];
+  for (let index = 0; index < units.length; index++) {
+    if (kept?.[index]) continue;
+    let last = index;
+    while (last + 1 < units.length && !kept?.[last + 1]) last++;
+    let from = units[index].start, to = units[last].end;
+    if (handles) {
+      const head = line.slice(0, from), brace = head.lastIndexOf("@{");
+      if (brace >= 0 && !head.slice(brace).includes("}")) { from = brace; const close = line.indexOf("}", to); if (close >= 0) to = close + 1; }
+      else if (from > 0 && line[from - 1] === "@") from--;
+    }
+    groups.push(line.slice(from, to));
+    index = last;
+  }
+  return groups.join(" ");
 }
 function lineDelta(removed = [], added = [], { handles = false } = {}) {
   const shown = { before: hiddenLines(removed), after: hiddenLines(added) };
@@ -119,14 +153,16 @@ function lineDelta(removed = [], added = [], { handles = false } = {}) {
   let plus = 0, minus = 0;
   for (let i = 0; i < pairs; i++) {
     if (visibleKey(shown.before[i]) === visibleKey(shown.after[i])) continue;
-    const { start, old, now } = middles(before[i], after[i]);
-    minus += countWords(old);
-    plus += countWords(now);
-    if (!now.trim()) continue;
-    // With handles: a `@{Some Name}` or `@name` typed across two saves starts the text at its "@".
-    const head = handles ? after[i].slice(0, start) : "", brace = handles ? head.lastIndexOf("@{") : -1;
-    const from = brace >= 0 && !head.slice(brace).includes("}") ? brace : handles && start > 0 && after[i][start - 1] === "@" ? start - 1 : start;
-    text.push(after[i].slice(from, start + now.length));
+    const old = unitsOf(before[i]), now = unitsOf(after[i]);
+    let head = 0, tail = 0;
+    while (head < old.length && head < now.length && old[head].text === now[head].text) head++;
+    while (tail < old.length - head && tail < now.length - head && old[old.length - 1 - tail].text === now[now.length - 1 - tail].text) tail++;
+    const gone = old.slice(head, old.length - tail), come = now.slice(head, now.length - tail);
+    const keep = commonUnits(gone.map(unit => unit.text), come.map(unit => unit.text));
+    minus += keep ? gone.length - keep.a.reduce((sum, flag) => sum + flag, 0) : gone.length;
+    plus += keep ? come.length - keep.b.reduce((sum, flag) => sum + flag, 0) : come.length;
+    const fresh = addedText(after[i], come, keep?.b, handles);
+    if (fresh) text.push(fresh);
   }
   for (let i = pairs; i < before.length; i++) minus += countWords(before[i]);
   for (let i = pairs; i < after.length; i++) { plus += countWords(after[i]); if (after[i].trim()) text.push(after[i]); }

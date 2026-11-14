@@ -217,7 +217,10 @@ function heatmap(ctx) {
   const options = metricChoices(ctx, ctx.def.metrics || ["score"]), metric = chosen(ctx, options), days = heatValues(ctx, metric);
   const inRange = new Set((ctx.stats.days || []).map(item => item.day)), within = days.filter(item => inRange.has(item.day));
   const label = options.find(option => option.id === metric)?.label || "";
-  const best = within.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
+  // The busiest day is a day whose cell shows the metric itself: for the score, a day with a score (never one that shows
+  // pages changed); without such a day with a value, the fact is left out.
+  const comparable = metric === "score" ? within.filter(item => item.basis === "score") : within;
+  const best = comparable.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
   const daysText = count => plural(count, "{count} day", "{count} days");
   // A tile wider than a year of cells puts the facts in a column beside the grid, else above it.
   const side = ctx.width() >= 1180, holder = kit.el(ctx.body, "div", `orbit-notify-stats-heat${side ? " mod-side" : ""}`);
@@ -225,7 +228,7 @@ function heatmap(ctx) {
     { label: t("Active days"), value: `${within.filter(item => item.active).length} / ${inRange.size}`, metric: "active" },
     { label: t("Longest run"), value: daysText(longest), metric: "longest" },
     { label: t("Current run"), value: daysText(current), metric: "current" },
-    { label: t("Busiest day"), value: best ? ctx.date(best.day, "day") : "–", caption: best ? `${label} ${valueOf(ctx, metric, best.value)}` : "", metric: "best" },
+    ...(best ? [{ label: t("Busiest day"), value: ctx.date(best.day, "day"), caption: `${label} ${valueOf(ctx, metric, best.value)}`, metric: "best" }] : []),
   ]);
   const groups = new Map();
   for (const item of days) { if (!groups.has(item.basis)) groups.set(item.basis, []); groups.get(item.basis).push(item.value); }
@@ -481,21 +484,38 @@ function cappedText(raw, counted) {
   const short = [small(raw), small(counted)], full = short[0] === short[1] ? [raw, counted].map(value => fmt(Math.round(num(value)), { compact: false })) : short;
   return t("{raw} ({counted} counted)", { raw: full[0], counted: full[1] });
 }
+// The columns a table can show in `width` px, each at least its `min`, with the row's padding (16 px) and gaps (8 px):
+// columns with a `drop` rank give way, the lowest rank first, until the rest fit.
+function fitColumns(columns, width) {
+  const need = list => list.reduce((total, column) => total + column.min, 0) + 8 * (list.length - 1) + 16;
+  let shown = columns;
+  for (const column of columns.filter(item => item.drop).sort((a, b) => a.drop - b.drop)) {
+    if (need(shown) <= width) break;
+    shown = shown.filter(item => item !== column);
+  }
+  return shown;
+}
 function breakdown(ctx) {
   const matrix = !ctx.scope && !ctx.stats.scores?.own && (ctx.series().length > 0);
   kit.el(ctx.body, "p", "orbit-notify-stats-formula", formulaText(ctx));
   if (matrix) { breakdownMatrix(ctx); return; }
   const rows = breakdownRows(ctx), titled = text => { const span = docOf(ctx.body).createElement("span"); span.textContent = text; span.title = text; return span; };
-  w.dataTable(ctx.body, { sticky: false, rows, columns: [
-    { id: "label", label: t("Dimension"), width: "minmax(72px, 0.9fr)", format: (label, row) => keyed(ctx, label, row.color) },
-    { id: "weight", label: t("Weight"), width: "52px" },
-    { id: "counts", label: t("What counts"), width: "minmax(0, 1.9fr)", format: titled },
-    { id: "reference", label: t("Weekly reference"), width: "minmax(56px, 0.8fr)", format: small },
-    { id: "cap", label: t("Daily cap"), width: "minmax(52px, 0.7fr)", align: "end", format: cap => (cap === null ? "–" : small(cap)) },
-    { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", format: (quantity, row) => titled(row.raw > quantity + 0.5 ? cappedText(row.raw, quantity) : small(quantity)) },
-    { id: "rate", label: t("Per week"), width: "minmax(52px, 0.7fr)", format: small },
-    { id: "points", label: t("Points"), width: "minmax(62px, 0.8fr)", format: (points, row) => `${fmt(points, { compact: false })} / ${row.weight}` },
-  ] });
+  const capText = cap => (cap === null ? "–" : small(cap));
+  // In a narrow tile "what counts" gives way first, then the weekly reference and the daily cap, then the weekly rate and
+  // the weight; a row's tooltip holds what its line leaves out. The part, this period's amount and the points always show.
+  const all = [
+    { id: "label", label: t("Dimension"), width: "minmax(72px, 0.9fr)", min: 72, format: (label, row) => keyed(ctx, label, row.color) },
+    { id: "weight", label: t("Weight"), width: "52px", min: 52, drop: 5, tip: row => String(row.weight) },
+    { id: "counts", label: t("What counts"), width: "minmax(0, 1.9fr)", min: 120, drop: 1, format: titled, tip: row => row.counts },
+    { id: "reference", label: t("Weekly reference"), width: "minmax(56px, 0.8fr)", min: 56, drop: 2, format: small, tip: row => small(row.reference) },
+    { id: "cap", label: t("Daily cap"), width: "minmax(52px, 0.7fr)", min: 52, drop: 3, align: "end", format: capText, tip: row => capText(row.cap) },
+    { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", min: 84, format: (quantity, row) => titled(row.raw > quantity + 0.5 ? cappedText(row.raw, quantity) : small(quantity)) },
+    { id: "rate", label: t("Per week"), width: "minmax(52px, 0.7fr)", min: 52, drop: 4, format: small, tip: row => small(row.rate) },
+    { id: "points", label: t("Points"), width: "minmax(62px, 0.8fr)", min: 62, format: (points, row) => `${fmt(points, { compact: false })} / ${row.weight}` },
+  ];
+  const columns = fitColumns(all, ctx.width()), left = all.filter(column => !columns.includes(column));
+  w.dataTable(ctx.body, { sticky: false, rows, columns,
+    decorate: left.length ? (node, row) => { node.title = left.map(column => `${column.label}: ${column.tip(row)}`).join("\n"); } : undefined });
 }
 function keyed(ctx, label, color) {
   const span = docOf(ctx.body).createElement("span");
@@ -512,9 +532,11 @@ function breakdownMatrix(ctx) {
     for (const part of parts) row[part.id] = round1(num((score?.dimensions || []).find(entry => entry.id === part.id)?.points));
     return row;
   });
+  // A part's column takes what the name and the total leave, between 36 and 44 px, so a narrow tile still shows the total.
+  const each = Math.max(36, Math.min(44, Math.floor((ctx.width() - 16 - 8 * (parts.length + 1) - 72 - 44) / Math.max(1, parts.length))));
   w.dataTable(ctx.body, { sticky: true, rows, sort: { id: "total", dir: "desc" }, onRow: row => ctx.setScope(row.id || null), decorate: (node, row) => { node.dataset.series = row.id; node.classList.toggle("is-muted", !row.counted); },
     columns: [{ id: "label", label: ctx.text("seriesName") || t("Name"), width: "minmax(72px, 1.6fr)", format: (label, row) => keyed(ctx, label, row.color) },
-      ...parts.map(part => ({ id: part.id, label: `${part.label} ${part.weight}`, width: "minmax(44px, 1fr)", format: points => fmt(points, { compact: false }) })),
+      ...parts.map(part => ({ id: part.id, label: `${part.label} ${part.weight}`, width: `minmax(${each}px, 1fr)`, format: points => fmt(points, { compact: false }) })),
       { id: "total", label: ctx.text("score") || t("Total"), width: "minmax(44px, 0.9fr)" }] });
 }
 
@@ -546,9 +568,11 @@ function daily(ctx) {
       return span;
     } }, ...columns.slice(0, room)] });
 }
+// The CSV has every column; when the range holds estimated days, a column after the day marks them with "≈".
 function csvOf(ctx) {
-  const columns = [{ id: "day", label: t("Day") }, ...dailyColumns(ctx)], quote = value => { const text = String(value ?? ""); return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
-  const rows = dailyRows(ctx).sort((a, b) => (a.day < b.day ? 1 : -1));
+  const estimated = new Set(ctx.stats.coverage?.estimated || []), quote = value => { const text = String(value ?? ""); return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
+  const columns = [{ id: "day", label: t("Day") }, ...(estimated.size ? [{ id: "estimated", label: ctx.text("estimated") || "≈" }] : []), ...dailyColumns(ctx)];
+  const rows = dailyRows(ctx).map(row => ({ ...row, estimated: estimated.has(row.day) ? "≈" : "" })).sort((a, b) => (a.day < b.day ? 1 : -1));
   return [columns.map(column => quote(column.label)).join(","), ...rows.map(row => columns.map(column => quote(row[column.id])).join(","))].join("\n") + "\n";
 }
 // "Copied" once the clipboard took the text; without a clipboard, or when it refuses the text, the table was not copied.

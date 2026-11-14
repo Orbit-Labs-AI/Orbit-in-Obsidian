@@ -44,7 +44,8 @@
 //     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
 //     words, with {placeholders}. A text the model leaves out leaves out what it names: `all` the scope list's first row
 //     (back to the whole), `rank` a scope's place in the score's caption ({rank}, {count}), `release` the overview's
-//     optional line
+//     optional line, `counted` the line on the days the score reads ({day} and {count} of `coverage.counted`; {words}, the
+//     first day with word counts when it comes later, else ""; `whole`, whether the score reads the whole range)
 const { Notice } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const w = require("../../orbit-collab-core/ui-widgets");
@@ -331,16 +332,22 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       try { entry.tile.setCaption(entry.def.caption?.(context(entry)) || ""); } catch { /* The caption stays. */ }
     }
   }
-  // One quiet line under the grid: days of the range that are not counted, estimated or outside the score's span, and
-  // what the engine could not read.
+  // One quiet line under the grid: days of the range that are not counted, the days the score reads (and from which day
+  // word counts exist, when that comes later), estimated days, and what the engine could not read. A list of days cut
+  // short ends with "…" and takes no full stop after it.
   function coverage() {
     const info = stats?.coverage || {}, inRange = new Set((stats?.days || []).map(item => item.day)), parts = [];
     const missing = (info.missing || []).filter(key => inRange.has(key)), estimated = (info.estimated || []).filter(key => inRange.has(key));
     if (missing.length) parts.push(t(missing.length === 1 ? "{count} day of this range is not counted: {days}." : "{count} days of this range are not counted: {days}.", { count: missing.length, days: dayList(missing) }));
-    if (info.counted && Number.isFinite(info.counted.days) && info.counted.days < num(stats?.range?.days)) parts.push(text("counted", { day: dateText(info.counted.from), count: info.counted.days }));
+    const counted = info.counted;
+    if (counted && Number.isFinite(counted.days) && typeof counted.from === "string") {
+      const whole = counted.days >= num(stats?.range?.days), later = typeof info.wordsFrom === "string" && info.wordsFrom > counted.from && info.wordsFrom <= String(stats?.range?.to || "");
+      if (!whole || later) parts.push(text("counted", { day: dateText(counted.from), count: counted.days, words: later ? dateText(info.wordsFrom) : "", whole }));
+    }
     if (estimated.length) parts.push(text("estimatedDays", { count: estimated.length, days: dayList(estimated) }));
     for (const sentence of String(info.note || "").split(/(?<=\.)\s+/)) if (sentence.trim()) parts.push(t(sentence.trim()));
-    note.textContent = parts.filter(Boolean).join(language() === "en" ? " " : "");
+    const en = language() === "en";
+    note.textContent = parts.filter(Boolean).map(part => part.replace(/…[.。]$/u, "…")).map(part => (!en && part.endsWith("…") ? `${part} ` : part)).join(en ? " " : "").trim();
     note.hidden = !note.textContent;
   }
   function context(entry, extra = {}) {
