@@ -992,6 +992,19 @@ test("NOTIFY-BUG-05: keyword privacy threshold counts canonical docs cleanly acr
   const day3 = dayTerms([["Notes/Three.md", new Map([["rare75", 1]])]], { max: statsRecords.TERMS_DAY });
   const ranked = rankTerms([day1, day2, day3]);
   assert.equal(ranked.find(([term]) => term === "rare75")?.[1], 3);
+
+  const { host } = uiFixture();
+  const { teamModel } = loadLocal(path.join(NOTIFY_SRC, "stats-team.js"), host);
+  const collabStatsLocale = require("../locales/stats");
+  const coreCollabStatsLocale = require("../../orbit-core/locales/collab/stats");
+  const expectedKey = "A word that fewer than three pages hold is left out: it is those pages' own subject matter, not a subject of the team's work.";
+  const expectedZh = collabStatsLocale[expectedKey];
+  assert.equal(typeof expectedZh, "string");
+  assert.equal(coreCollabStatsLocale[expectedKey], expectedZh);
+  assert.ok(!expectedZh.includes("页面名"), "Chinese locale must not claim page-name exemption");
+  const ruleText = teamModel().texts.keywordRule;
+  assert.ok(!/unless a page's name|页面名/i.test(ruleText), "keywordRule must not claim page-name exemption");
+  assert.ok(ruleText.includes(expectedKey) || ruleText.includes(expectedZh), "keywordRule must use shared locale copy");
 });
 
 // ---------------------------------------------------------------------------
@@ -1049,6 +1062,85 @@ test("NOTIFY-BUG-06: CACHE_VERSION=3, manual refresh forces baseline days, and c
   });
   assert.equal((records["2026-11-10"].series.alice?.pages["Inbox/Draft.md"]?.[statsRecords.FLAGS] || 0) & statsRecords.DELETED, 0);
   assert.equal((records["2026-11-11"].series.alice?.pages["Notes/Final.md"]?.[statsRecords.FLAGS] || 0) & statsRecords.CREATED, 0);
+
+  await withTempGitRepo(async ({ dir, git }) => {
+    fs.mkdirSync(path.join(dir, ".obsidian/plugins/orbit-notify"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "Notes"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".gitignore"), ".obsidian/plugins/orbit-notify/stats-cache/\n", "utf8");
+    fs.writeFileSync(path.join(dir, "Notes/Start.md"), "# Start\n\nInitial commit words for stats cache.\n", "utf8");
+    git("add", ".gitignore", "Notes/Start.md");
+    git("commit", "-q", "-m", "Init\n\nOrbit-Editing: Notes/Start.md");
+
+    const makeApi = members => ({
+      getActor: () => "alice",
+      getMembers: () => members,
+      list: () => [],
+      journal: { revision: () => "1" },
+    });
+    const cacheFile = path.join(dir, ".obsidian/plugins/orbit-notify/stats-cache/days-v1.json");
+
+    const h1 = makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }]) });
+    try {
+      await h1.computeStats(7);
+      await h1.saveStatsCache();
+    } finally {
+      h1.dropStats();
+    }
+    const saved1 = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    assert.equal(saved1.version, 3);
+    assert.equal(typeof saved1.rules, "string");
+    assert.equal(saved1.rules.length, 64);
+    assert.ok(Object.keys(saved1.days || {}).length >= 1);
+
+    const h2 = makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }]) });
+    const hitStale = [];
+    const origStatsDays2 = h2.statsDays.bind(h2);
+    h2.statsDays = async (daysToRun, opts) => {
+      hitStale.push(...daysToRun);
+      return origStatsDays2(daysToRun, opts);
+    };
+    try {
+      await h2.computeStats(7);
+    } finally {
+      h2.dropStats();
+    }
+    assert.equal(hitStale.length, 0, "matching roster and exclusion rules digest must hit cached days");
+
+    const h3 = makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }]) });
+    const rosterStale = [];
+    const origStatsDays3 = h3.statsDays.bind(h3);
+    h3.statsDays = async (daysToRun, opts) => {
+      rosterStale.push(...daysToRun);
+      return origStatsDays3(daysToRun, opts);
+    };
+    try {
+      await h3.computeStats(7);
+      await h3.saveStatsCache();
+    } finally {
+      h3.dropStats();
+    }
+    assert.ok(rosterStale.length >= 7, "roster change must invalidate cached days");
+    const saved3 = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    assert.notEqual(saved3.rules, saved1.rules, "cache rules digest must change on roster update");
+
+    const h4 = makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }]) });
+    h4.app.vault.getConfig = key => (key === "userIgnoreFilters" ? ["Drafts/"] : undefined);
+    const exclusionStale = [];
+    const origStatsDays4 = h4.statsDays.bind(h4);
+    h4.statsDays = async (daysToRun, opts) => {
+      exclusionStale.push(...daysToRun);
+      return origStatsDays4(daysToRun, opts);
+    };
+    try {
+      await h4.computeStats(7);
+      await h4.saveStatsCache();
+    } finally {
+      h4.dropStats();
+    }
+    assert.ok(exclusionStale.length >= 7, "exclusion rules change must invalidate cached days");
+    const saved4 = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    assert.notEqual(saved4.rules, saved3.rules, "cache rules digest must change on exclusion filter update");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1095,6 +1187,74 @@ test("NOTIFY-BUG-07: team graph drops agent accounts, Monday weekday is 1 start-
       range: { days: 7, to: "2026-11-14" },
     });
     assert.equal(builtLinks.links.length, 0, "agent folders must not yield collaboration links");
+
+    const mentionMembers = [{ id: "alice", label: "Alice", hue: 10 }, { id: "bob", label: "Bob", hue: 100 }];
+    const assistedOrBulkMentions = statsBuild.buildStats({
+      records: {
+        [day]: {
+          day, key: "1:ab", commits: 1,
+          series: {
+            alice: {
+              commits: 1, files: 0, hours: [1, ...new Array(23).fill(0)],
+              pages: { "Notes/Spec.md": [0, 0, 0, 0, 100, 0, 20, 0, statsRecords.AGENT_KNOWN | statsRecords.BULK | statsRecords.ASSISTED] },
+              terms: [],
+              mentions: [["Notes/Spec.md", "bob", 0, 0, 3]],
+            },
+          },
+        },
+      },
+      facts: [],
+      roster: mentionMembers,
+      range: { days: 7, to: "2026-11-14" },
+    });
+    assert.equal(assistedOrBulkMentions.links.length, 0, "Assisted-by and BULK mentions must not create collaboration edges");
+    assert.equal(assistedOrBulkMentions.totals.series.alice?.mentions, 0);
+    assert.equal(assistedOrBulkMentions.totals.series.bob?.mentioned, 3);
+
+    const originAgentMentions = statsBuild.buildStats({
+      records: {
+        [day]: {
+          day, key: "1:oa", commits: 1,
+          series: {
+            alice: {
+              commits: 1, files: 0, hours: [1, ...new Array(23).fill(0)],
+              pages: { "Notes/BotDraft.md": [0, 0, 20, 0, 0, 0, 0, 0, statsRecords.AGENT_KNOWN | statsRecords.AGENT_PAGE | statsRecords.SMALL] },
+              terms: [],
+              mentions: [["Notes/BotDraft.md", "bob", 0, 2, 0]],
+            },
+          },
+        },
+      },
+      facts: [],
+      roster: mentionMembers,
+      range: { days: 7, to: "2026-11-14" },
+    });
+    assert.equal(originAgentMentions.links.length, 0, "origin: agent small mentions under a human account must not create edges");
+    assert.equal(originAgentMentions.totals.series.alice?.mentions, 0);
+    assert.equal(originAgentMentions.totals.series.bob?.mentioned, 2);
+
+    const mixedMentions = statsBuild.buildStats({
+      records: {
+        [day]: {
+          day, key: "1:hm", commits: 1,
+          series: {
+            alice: {
+              commits: 1, files: 0, hours: [1, ...new Array(23).fill(0)],
+              pages: { "Notes/Real.md": [30, 0, 10, 0, 50, 0, 0, 0, statsRecords.AGENT_KNOWN | statsRecords.TYPED | statsRecords.SMALL] },
+              terms: [],
+              mentions: [["Notes/Real.md", "bob", 2, 1, 4]],
+            },
+          },
+        },
+      },
+      facts: [],
+      roster: mentionMembers,
+      range: { days: 7, to: "2026-11-14" },
+    });
+    assert.equal(mixedMentions.links.length, 1);
+    assert.equal(mixedMentions.links[0].kinds.mention, 3, "only human typed + non-agent small mentions count toward collaboration edges");
+    assert.equal(mixedMentions.totals.series.alice?.mentions, 3);
+    assert.equal(mixedMentions.totals.series.bob?.mentioned, 7);
 
     const hoursDef = widgets.catalog(model).find(d => d.id === "hours");
     const mondayTable = hoursDef.table({

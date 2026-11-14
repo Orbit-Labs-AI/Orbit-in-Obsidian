@@ -177,7 +177,7 @@ module.exports = {
     "成员写入：手动输入的改动，加上非 Agent 页面上的小改动。Agent 写入：Agent 协助的改动，加上 Agent 页面上的其他所有改动。批量写入：其他页面上的批量改动，比如导入的文件、脚本的输出、没有标记的 Agent 产出。",
   "How keywords are counted": "关键词怎么算",
   "A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages.": "一个词按写到它的页面计数：同一页同一天不管出现多少次都只算一次。词的数字就是这个页次。",
-  "A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of the team's work.": "正文里有它的页面不到三页的词不计入，页面名里有它的除外：它是那几页自己的内容，不是团队在做的事。",
+  "A word that fewer than three pages hold is left out: it is those pages' own subject matter, not a subject of the team's work.": "含有的页面不到三页的词不计入：它是那几页自己的内容，不是团队在做的事。",
   "Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory.": "批量写入（比如导入的文件、脚本的输出）不产生关键词；Agent 自己的文件夹（规则和记忆）也不产生。",
   "Members' names and words of any subject, such as 可以 or 问题, are left out.": "成员的名字和泛用词（比如“可以”“问题”）不计入。",
   "An agent page says origin: agent in its properties or lies in an agent folder.": "Agent 页面：属性里写着 origin: agent，或者位于 Agent 文件夹中。",

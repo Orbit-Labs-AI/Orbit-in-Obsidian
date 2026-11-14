@@ -7,7 +7,7 @@
 
 const { addDays, dayKey, dayRange, dayStart } = require("../../orbit-collab-core/stats");
 const { yieldTurn } = require("../../orbit-collab-core/schedule");
-const { hiddenPath, protectedPath, archivedPath } = require("../../orbit-collab-core/markdown");
+const { digest, hiddenPath, protectedPath, archivedPath } = require("../../orbit-collab-core/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { agentFolderOf, spellAs, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { personColor } = require("../../orbit-collab-core/person-style");
@@ -86,8 +86,8 @@ class Stats {
     const entry = { listeners: new Set(typeof onProgress === "function" ? [onProgress] : []), run: null };
     entry.run = (async () => {
       const generation = this.statsGeneration || 0;
-      const { git, head } = await this.statsReady();
-      const cache = await this.loadStatsCache();
+      const { api, git, head } = await this.statsReady();
+      const cache = await this.loadStatsCache(api);
       if (generation !== (this.statsGeneration || 0) || !this.active || signal?.aborted) throw unloading();
       const today = dayKey(Date.now());
       const first = addDays(today, -(BACK_DAYS - 1));
@@ -138,7 +138,7 @@ class Stats {
     const span = this.logger?.span?.("notify.stats");
     const started = Date.now();
     const notes = [];
-    const cache = await this.loadStatsCache();
+    const cache = await this.loadStatsCache(api);
     if (gone()) throw unloading();
 
     const now = Date.now();
@@ -146,7 +146,7 @@ class Stats {
     const journalRev = (() => { try { return api?.journal?.revision?.() ?? ""; } catch { return ""; } })();
     const memoKey = JSON.stringify([
       days, head, today, this.epoch || 0, this.statsVersion || 0,
-      cache.tz, cache.epoch || 0, Boolean(api), journalRev, String(api?.build || ""),
+      cache.tz, cache.epoch || 0, cache.rules || "", Boolean(api), journalRev, String(api?.build || ""),
     ]);
     if (!refresh && this.statsMemo?.key === memoKey) {
       return this.statsMemo.result;
@@ -229,7 +229,7 @@ class Stats {
     if (!notes.length) {
       const updatedMemoKey = JSON.stringify([
         days, head, today, this.epoch || 0, this.statsVersion || 0,
-        cache.tz, cache.epoch || 0, Boolean(api), journalRev, String(api?.build || ""),
+        cache.tz, cache.epoch || 0, cache.rules || "", Boolean(api), journalRev, String(api?.build || ""),
       ]);
       this.statsMemo = { key: updatedMemoKey, result };
     }
@@ -404,16 +404,84 @@ class Stats {
     })());
   }
 
-  loadStatsCache() {
+  statsCacheDigest(api = null) {
+    const provider = api ?? (() => { try { return this.provider?.() || null; } catch { return null; } })();
+    const members = (() => { try { return provider?.getMembers?.() || []; } catch { return []; } })();
+    const byId = new Map();
+    for (const member of members) {
+      const id = String((typeof member === "string" ? member : member?.id) || "").toLowerCase();
+      if (!validLogin(id)) continue;
+      const prev = byId.get(id);
+      const label = typeof member?.label === "string" ? member.label.trim() : "";
+      byId.set(id, {
+        id,
+        label: prev?.label || label,
+        agent: Boolean(prev?.agent || member?.agent === true),
+      });
+    }
+    const roster = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+    const ignoreFilters = (() => {
+      try {
+        const raw = this.app?.vault?.getConfig?.("userIgnoreFilters");
+        return Array.isArray(raw) ? raw.map(String) : [];
+      } catch { return []; }
+    })();
+    const roots = (() => {
+      try { return [...new Set(rootNames(this.app))].sort(); } catch { return []; }
+    })();
+    const ignoreFn = typeof this.app?.metadataCache?.isUserIgnored === "function"
+      ? String(this.app.metadataCache.isUserIgnored)
+      : "";
+    const scopeExcluded = (() => {
+      try {
+        const excluded = provider?.scope?.excludedFolders;
+        return Array.isArray(excluded) ? [...new Set(excluded.map(String))].sort() : [];
+      } catch { return []; }
+    })();
+    return digest(JSON.stringify({
+      version: CACHE_VERSION,
+      roster,
+      exclusions: {
+        ignoreFilters,
+        roots,
+        ignoreFn,
+        scopeExcluded,
+        archivePattern: "archive|archives|archived|归档",
+        protectedPattern: "private|archive|archives|archived|私有|私人|归档",
+        agentFolders: ["Archive", "Attachments", "Collaboration", "Guides", "Memory", "Templates", "Tools"],
+        smallEditWords: SMALL_EDIT_WORDS,
+        termsDay: TERMS_DAY,
+      },
+    }));
+  }
+
+  loadStatsCache(api = null) {
     const zone = deviceZone(), tz = deviceOffset(), key = zone ? `zone:${zone}` : `tz:${tz}`;
-    if (this.statsCache?.key === key && this.statsLoad) return this.statsLoad;
-    const cache = this.statsCache = { key, zone, tz, days: new Map(), dirty: false, writable: false, epoch: 1 };
+    const rules = this.statsCacheDigest(api);
+    if (this.statsCache?.key === key && this.statsLoad) {
+      return this.statsLoad.then(cache => {
+        if (cache.rules !== rules) {
+          cache.days.clear();
+          cache.rules = rules;
+          cache.dirty = true;
+          cache.epoch++;
+        }
+        return cache;
+      });
+    }
+    const cache = this.statsCache = { key, zone, tz, rules, days: new Map(), dirty: false, writable: false, epoch: 1 };
     return (this.statsLoad = (async () => {
       const file = this.statsCacheFile();
       if (!file || !(cache.writable = await this.statsCacheIgnored())) return cache;
       try {
         const value = JSON.parse(await require("node:fs").promises.readFile(file, "utf8"));
-        if (value?.version === CACHE_VERSION && (zone ? value.zone === zone : value.tz === tz) && value.days && typeof value.days === "object") {
+        if (
+          value?.version === CACHE_VERSION
+          && (zone ? value.zone === zone : value.tz === tz)
+          && typeof value.rules === "string"
+          && value.rules === cache.rules
+          && value.days && typeof value.days === "object"
+        ) {
           for (const [day, record] of Object.entries(value.days)) {
             if (validRecord(day, record) && !cache.days.has(day)) cache.days.set(day, record);
           }
@@ -459,6 +527,7 @@ class Stats {
         version: CACHE_VERSION,
         tz: cache.tz,
         zone: cache.zone,
+        rules: cache.rules || this.statsCacheDigest(),
         days: Object.fromEntries([...cache.days].sort((a, b) => (a[0] < b[0] ? -1 : 1))),
       });
       if (sync) { fs.mkdirSync(paths.dirname(file), { recursive: true }); fs.writeFileSync(temporary, text, "utf8"); }

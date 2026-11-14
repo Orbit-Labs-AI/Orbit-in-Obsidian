@@ -12,7 +12,7 @@
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "build": "node ../orbit-collab-core/build.mjs",
-    "check": "node --check src/plugin.js && node --check src/view.js && node --check src/todos.js && node --check src/navigate.js && node --check src/releases.js && node --check src/common.js && node --check src/bulletin.js && node --check src/excerpts.js && node --check src/feed.js && node --check ../orbit-collab-core/notifications.js && node --check ../orbit-collab-core/reminders.js && node --check ../orbit-collab-core/locales/notify.js && bash -n install.sh",
+    "check": "node --check src/plugin.js && node --check src/view.js && node --check src/todos.js && node --check src/navigate.js && node --check src/releases.js && node --check src/common.js && node --check src/bulletin.js && node --check src/excerpts.js && node --check src/feed.js && node --check src/team-feed.js && node --check src/stats-records.js && node --check src/stats-build.js && node --check src/stats-data.js && node --check src/stats-team.js && node --check src/stats-widgets.js && node --check src/stats-view.js && node --check ../orbit-collab-core/notifications.js && node --check ../orbit-collab-core/reminders.js && node --check ../orbit-collab-core/locales/notify.js && node --check ../orbit-collab-core/locales/stats.js && bash -n install.sh",
     "test": "node ../orbit-collab-core/build.mjs --check && node --test test/*.test.cjs"
   }
 }

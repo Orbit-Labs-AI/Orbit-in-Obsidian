@@ -276,13 +276,14 @@ function buildStats({
         if (!every || target === id || kept(path)) continue;
         const info = pageFlags.get(entry[0]);
         const isAgentPage = info ? info.agent : agentPage(path);
-        metrics.mentions += typed + (isAgentPage ? 0 : small);
+        const humanMentions = typed + (isAgentPage ? 0 : small);
+        metrics.mentions += humanMentions;
         const reached = target === "all" ? rosterIds.filter(other => other !== id && !agentAccountIds.has(other)) : [target];
         for (const other of reached) {
           metricsOf(other).mentioned += every;
           notice(other, "mention", every);
         }
-        if (target !== "all") link(id, target, "mention", every);
+        if (target !== "all" && humanMentions > 0) link(id, target, "mention", humanMentions);
       }
     }
 

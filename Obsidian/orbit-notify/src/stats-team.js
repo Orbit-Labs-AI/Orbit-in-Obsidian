@@ -147,7 +147,7 @@ function teamModel({ provider = () => null } = {}) {
       keywordRuleTitle: t("How keywords are counted"),
       keywordRule: [
         t("A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages."),
-        t("A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of the team's work."),
+        t("A word that fewer than three pages hold is left out: it is those pages' own subject matter, not a subject of the team's work."),
         t("Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory."),
         t("Members' names and words of any subject, such as 可以 or 问题, are left out."),
       ].join("\n"),
