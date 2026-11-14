@@ -60,6 +60,16 @@ function sidebarKey(sidebars) {
   };
   return JSON.stringify(walk(sidebars || null));
 }
+// True when any sidebar node holds a placeholder ghost leaf emitted while plugins unload or reload.
+function hasGhostLeaf(sidebars) {
+  const visit = node => {
+    if (!isObject(node)) return false;
+    if (node.state?.icon === "lucide-ghost" || node.state?.icon === "ghost") return true;
+    return Array.isArray(node.children) && node.children.some(visit);
+  };
+  return Boolean(visit(sidebars?.left) || visit(sidebars?.right));
+}
+
 function validLayoutFile(value) {
   if (!isObject(value) || value.schema !== SCHEMA) return null;
   const tree = node => isObject(node) && typeof node.type === "string" && (node.children === undefined || (Array.isArray(node.children) && node.children.every(tree)));
@@ -164,13 +174,14 @@ class LayoutSync {
     let layout;
     try { layout = this.app.workspace.getLayout(); } catch { return; }
     const sidebars = sidebarsOf(layout), key = sidebarKey(sidebars);
+    const paused = () => this.plugin.engine?.state?.state === "paused";
     // A pulled team layout waiting to be applied: this device's sidebars are the old ones, never written back.
-    // Without any team layout yet, the first capture seeds it (there is nothing to revert).
-    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam && !this.config.isReloading?.()) {
+    // Ghost leaves during plugin reload and paused sync cycles must never overwrite Tools/obsidian/layout.json or advance lastSidebarKey.
+    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam && !this.config.isReloading?.() && !paused() && !hasGhostLeaf(sidebars)) {
       let exists = true, raw = null;
       const file = this.layoutPath();
       try { exists = await this.app.vault.adapter.exists(file); raw = exists ? await this.config.trustedJson(file) : null; } catch { raw = undefined; }
-      if (this.stopped || this.config.isReloading?.()) return;
+      if (this.stopped || this.config.isReloading?.() || paused()) return;
       const current = validLayoutFile(raw);
       // A layout file that exists but cannot be read or used is never overwritten by this device's sidebars.
       if (exists && !current) { this.config.problems?.set?.("layout", t("{path} cannot be read or is invalid; the team layout is not captured until it is fixed.", { path: file })); return; }
@@ -184,6 +195,7 @@ class LayoutSync {
       }
       this.lastSidebarKey = key;
     }
+    if (paused()) return;
     // The tabs: marked dirty, saved at most every MAIN_EVERY_MS (also on blur; unthrottled only on unload).
     const state = await this.accountState().catch(() => null);
     if (!state || this.stopped) return;
@@ -321,4 +333,4 @@ class LayoutSync {
   }
 }
 
-module.exports = { LayoutSync, LAYOUT_FILE, sidebarsOf, sidebarKey, stripMain, validLayoutFile, stripNode };
+module.exports = { LayoutSync, LAYOUT_FILE, sidebarsOf, sidebarKey, stripMain, validLayoutFile, stripNode, hasGhostLeaf };

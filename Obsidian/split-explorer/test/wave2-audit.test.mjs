@@ -398,6 +398,78 @@ test("SLICE7-03: moveHistory enforces synchronous mutex before first await preve
   assert.equal(reads, 1);
 });
 
+test("DEV8-FIX-02: CollabSuite.moveHistory removes empty HISTORY_DIR safely across Obsidian 1.15 adapter variants", async () => {
+  const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
+
+  // 1) Fallback adapter.rmdir(path, false): must receive explicit boolean `false` so strict Obsidian 1.15 never throws ERR_INVALID_ARG_TYPE.
+  const rmdirCalls = [];
+  const storage1 = new Map();
+  const plugin1 = new SplitExplorerPlugin();
+  plugin1.historyStore = "Collaboration";
+  plugin1.app = {
+    loadLocalStorage: (k) => storage1.get(k) ?? null,
+    saveLocalStorage: (k, v) => { storage1.set(k, v); },
+    plugins: { getPlugin: () => null },
+    workspace: {},
+    vault: {
+      adapter: {
+        exists: async (p) => p === ".split-explorer-history",
+        list: async () => ({ files: [], folders: [] }),
+        rmdir: async (p, recursive) => {
+          if (typeof recursive !== "boolean") {
+            const err = new TypeError(`The "options.recursive" property must be of type boolean. Received ${typeof recursive}`);
+            err.code = "ERR_INVALID_ARG_TYPE";
+            throw err;
+          }
+          rmdirCalls.push([p, recursive]);
+        },
+      },
+    },
+  };
+  await plugin1.suite.markMoved();
+  assert.deepEqual(rmdirCalls, [[".split-explorer-history", false]]);
+  assert.equal(storage1.get("split-explorer-history-moved"), "0.0.9+2026.11.11-dev.5", "HISTORY_MOVED_KEY set after clean 2-arg rmdir");
+
+  // 2) Obsidian adapter.fsPromises.rmdir + adapter.reconcileInternalFile path, and graceful ENOENT tolerance.
+  for (const throwEnoent of [false, true]) {
+    const fsRmdirs = [];
+    const reconciled = [];
+    const storage2 = new Map();
+    const plugin2 = new SplitExplorerPlugin();
+    plugin2.historyStore = "Collaboration";
+    plugin2.app = {
+      loadLocalStorage: (k) => storage2.get(k) ?? null,
+      saveLocalStorage: (k, v) => { storage2.set(k, v); },
+      plugins: { getPlugin: () => null },
+      workspace: {},
+      vault: {
+        adapter: {
+          exists: async (p) => p === ".split-explorer-history",
+          list: async () => ({ files: [], folders: [] }),
+          getFullPath: (p) => `/vault/${p}`,
+          queue: async (fn) => fn(),
+          fsPromises: {
+            rmdir: async (full) => {
+              fsRmdirs.push(full);
+              if (throwEnoent) {
+                const err = new Error("missing");
+                err.code = "ENOENT";
+                throw err;
+              }
+            },
+          },
+          reconcileInternalFile: async (p) => { reconciled.push(p); },
+          rmdir: async () => { throw new Error("fallback adapter.rmdir should not run when fsPromises.rmdir is available"); },
+        },
+      },
+    };
+    await plugin2.suite.markMoved();
+    assert.deepEqual(fsRmdirs, ["/vault/.split-explorer-history"]);
+    assert.deepEqual(reconciled, throwEnoent ? [] : [".split-explorer-history"]);
+    assert.equal(storage2.get("split-explorer-history-moved"), "0.0.9+2026.11.11-dev.5", `HISTORY_MOVED_KEY set (throwEnoent=${throwEnoent})`);
+  }
+});
+
 // =========================================================================
 // SLICE7-04: relinkMoved fences/brackets & archive preserveLinks:false
 // =========================================================================

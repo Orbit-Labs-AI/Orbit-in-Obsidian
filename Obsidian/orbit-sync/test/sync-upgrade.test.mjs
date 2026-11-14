@@ -42,7 +42,7 @@ const guard = require("../src/access-guard");
 const { mergeFile, mergeFrontMatter } = require("../src/merge");
 const { ConflictStore } = require("../src/conflicts");
 const { renderConflictCard } = require("../src/conflict-card");
-const { LayoutSync } = require("../src/layout-sync");
+const { LayoutSync, hasGhostLeaf } = require("../src/layout-sync");
 const { ConfigSync } = require("../src/config-sync");
 const { restoreLeaves, cancelRestoreLeaves, restoringLeaves } = require("../src/config-apply");
 const { kindOf, isProtectedDir, hasEnvMarker, companionLocked } = require("../src/private-sort");
@@ -1433,4 +1433,202 @@ test("PERF-03: orbit-sync sources use orbit-core/runtime/i18n and cover every li
   assert.deepEqual(missing, [], `Uncovered translation keys in orbit-sync/src: ${missing.join("; ")}`);
   assert.equal(t("the maintainers"), "维护者");
   assert.equal(t("Open full copy to compare"), "打开完整副本进行对比");
+});
+
+test("DEV8-FIX-01: trust.js allows pass-through pull merges, keeps blind --no-ff member merges untrusted, blocks -s ours rollbacks, and handles allowed_signers merges", async () => {
+  const s = makeScratch();
+  try {
+    const opts = { manifestPaths: ["Tools/obsidian/collaboration-plugins.json", "Tools/obsidian/team-plugins.json"], signersPaths: ["Tools/obsidian/allowed_signers"] };
+    const syncV1 = JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: { demo: {} } }) + "\n";
+    const mainJsV1 = "console.log('v1');\n";
+    s.write(s.maint, "Tools/obsidian/sync.json", syncV1);
+    s.write(s.maint, "Tools/obsidian/collaboration-plugins.json", JSON.stringify({
+      schema: 1,
+      plugins: { demo: { assets: { "main.js": trust.sha256(mainJsV1) } } },
+    }));
+    s.write(s.maint, ".obsidian/plugins/demo/main.js", mainJsV1);
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "maint baseline");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+
+    // (a) Member pass-through pull merge + maintainer pass-through pull merge stay trusted.
+    s.write(s.bob, "notes/bob-work.md", "bob note\n");
+    s.git(s.bob, "add", "-A");
+    s.git(s.bob, "commit", "-q", "-m", "bob local commit");
+    s.git(s.bob, "pull", "-q", "--no-rebase", "--no-edit", "origin", "collab");
+    s.git(s.bob, "push", "-q", "origin", "collab");
+
+    s.git(s.maint, "pull", "-q", "--ff-only", "origin", "collab");
+    const syncV2 = JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: { demo: { enabled: true } } }) + "\n";
+    s.write(s.maint, "Tools/obsidian/sync.json", syncV2);
+    s.git(s.maint, "add", "Tools/obsidian/sync.json");
+    s.git(s.maint, "commit", "-q", "-m", "maint updates sync.json");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+
+    s.write(s.bob, "notes/bob-work-2.md", "bob note 2\n");
+    s.git(s.bob, "add", "-A");
+    s.git(s.bob, "commit", "-q", "-m", "bob second local commit");
+    s.git(s.bob, "pull", "-q", "--no-rebase", "--no-edit", "origin", "collab");
+    s.git(s.bob, "push", "-q", "origin", "collab");
+
+    s.write(s.maint, "notes/maint-work.md", "maint note\n");
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "maint unrelated commit");
+    s.git(s.maint, "pull", "-q", "--no-rebase", "--no-edit", "origin", "collab");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    const maintGit = createGit({ execFile, cwd: s.maint, binary: "git", env: s.env });
+    assert.equal((await trust.authorship(maintGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts)).trusted, true, "member & maintainer pass-through pull merges stay trusted");
+    assert.equal((await trust.verifyObsidianArtifact(maintGit, ".obsidian/plugins/demo/main.js", ["maint"], [], opts)).trusted, true, "plugin artifact with pass-through merges stays verified");
+
+    // (c) git merge -s ours rolling newer maintainer commit (syncV2) back to older maintainer commit (syncV1) is rejected,
+    //     while an explicit newer 1-parent maintainer commit back to syncV1 stays trusted.
+    const rollbackClone = path.join(s.root, "rollback");
+    s.git(s.root, "clone", "-q", s.remote, rollbackClone);
+    s.git(rollbackClone, "config", "user.name", "bob");
+    s.git(rollbackClone, "config", "user.email", "bob@users.noreply.github.com");
+    s.git(rollbackClone, "config", "commit.gpgsign", "false");
+    const v1Sha = s.git(rollbackClone, "log", "-n", "1", "--format=%H", "--grep=maint baseline").trim();
+    s.git(rollbackClone, "checkout", "-q", "-B", "rollback-test", v1Sha);
+    s.git(rollbackClone, "merge", "-q", "-s", "ours", "--no-edit", "origin/collab");
+    const rbGit = createGit({ execFile, cwd: rollbackClone, binary: "git", env: s.env });
+    const rbRes = await trust.authorship(rbGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts);
+    assert.equal(rbRes.trusted, false, "git merge -s ours rolling newer maintainer blob back to older maintainer blob is rejected");
+
+    // Maintainer explicit 1-parent revert forward over syncV2 -> trusted.
+    s.write(s.maint, "Tools/obsidian/sync.json", syncV1);
+    s.git(s.maint, "add", "Tools/obsidian/sync.json");
+    s.git(s.maint, "commit", "-q", "-m", "maint explicitly restores syncV1");
+    assert.equal((await trust.authorship(maintGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts)).trusted, true, "explicit maintainer 1-parent commit restoring earlier text supersedes prior commit");
+
+    // (b) Blind --no-ff merge of a member 1-parent edit over existing maintainer file stays untrusted.
+    s.git(s.maint, "checkout", "-q", "-b", "feat/member-sync-edit");
+    s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["bob"], plugins: {} }) + "\n");
+    s.git(s.maint, "add", "Tools/obsidian/sync.json");
+    s.git(s.maint, "commit", "-q", "-m", "bob alters sync.json", "--author", "bob <bob@users.noreply.github.com>");
+    s.git(s.maint, "checkout", "-q", "collab");
+    s.git(s.maint, "merge", "-q", "--no-ff", "--no-edit", "feat/member-sync-edit");
+    const blindMerge = await trust.authorship(maintGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts);
+    assert.equal(blindMerge.trusted, false, "blind --no-ff merge of member 1-parent edit remains untrusted");
+    assert.equal(blindMerge.login, "bob");
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("DEV8-FIX-01: loadSigners keeps pass-through pull merges trusted and rejects -s ours rollback of allowed_signers", async () => {
+  const s = makeScratch();
+  try {
+    const key1 = path.join(s.root, "maint_k1");
+    const key2 = path.join(s.root, "maint_k2");
+    execFileSync("ssh-keygen", ["-t", "ed25519", "-N", "", "-f", key1, "-C", "maint1"], { stdio: "pipe" });
+    execFileSync("ssh-keygen", ["-t", "ed25519", "-N", "", "-f", key2, "-C", "maint2"], { stdio: "pipe" });
+    const pub1 = fs.readFileSync(`${key1}.pub`, "utf8").trim();
+    const pub2 = fs.readFileSync(`${key2}.pub`, "utf8").trim();
+    const signers1 = `maint@users.noreply.github.com namespaces="git" ${pub1}\n`;
+    const signers2 = `${signers1}maint@users.noreply.github.com namespaces="git" ${pub2}\n`;
+    const opts = { signersPaths: ["Tools/obsidian/allowed_signers"], manifestPaths: [] };
+
+    s.write(s.maint, "Tools/obsidian/allowed_signers", signers1);
+    s.git(s.maint, "add", "Tools/obsidian/allowed_signers");
+    s.git(s.maint, "-c", "gpg.format=ssh", "-c", `user.signingkey=${key1}`, "commit", "-q", "-S", "-m", "seed allowed_signers");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const seedSha = s.git(s.maint, "rev-parse", "HEAD").trim();
+
+    // Update allowed_signers cleanly signed by key1.
+    s.write(s.maint, "Tools/obsidian/allowed_signers", signers2);
+    s.git(s.maint, "add", "Tools/obsidian/allowed_signers");
+    s.git(s.maint, "-c", "gpg.format=ssh", "-c", `user.signingkey=${key1}`, "commit", "-q", "-S", "-m", "add second key");
+    s.write(s.maint, "Tools/obsidian/sync.json", "{\"schema\":1}\n");
+    s.git(s.maint, "add", "Tools/obsidian/sync.json");
+    s.git(s.maint, "-c", "gpg.format=ssh", "-c", `user.signingkey=${key2}`, "commit", "-q", "-S", "-m", "signed sync.json");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+
+    // (d) Member pass-through pull merge over allowed_signers stays active: true, compromised: false.
+    s.write(s.bob, "notes/bob-note.md", "hi\n");
+    s.git(s.bob, "add", "-A");
+    s.git(s.bob, "commit", "-q", "-m", "bob note");
+    s.git(s.bob, "pull", "-q", "--no-rebase", "--no-edit", "origin", "collab");
+    const bobGit = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+    const signers = await trust.loadSigners(bobGit, ["maint"], [], opts);
+    assert.equal(signers.active, true);
+    assert.equal(signers.compromised, false, "pass-through pull merge over allowed_signers never triggers compromised");
+    assert.equal((await trust.authorship(bobGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts)).trusted, true);
+
+    // -s ours rollback over allowed_signers from signers2 back to signers1 must compromise.
+    s.git(s.bob, "checkout", "-q", "-b", "rb-signers", seedSha);
+    s.git(s.bob, "merge", "-q", "-s", "ours", "--no-edit", "collab");
+    const rbSigners = await trust.loadSigners(bobGit, ["maint"], [], opts);
+    assert.equal(rbSigners.active, true);
+    assert.equal(rbSigners.compromised, true, "-s ours rollback of allowed_signers marks signers compromised");
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("DEV8-FIX-03: LayoutSync.capture skips Tools/obsidian/layout.json writes and lastSidebarKey updates on ghost leaves or paused sync", async () => {
+  assert.equal(hasGhostLeaf({ left: { id: "l", type: "split", children: [{ id: "1", type: "leaf", state: { icon: "lucide-ghost", type: "split-explorer-middle" } }] }, right: { id: "r", type: "split", children: [] } }), true);
+  assert.equal(hasGhostLeaf({ left: { id: "l", type: "split", children: [] }, right: { id: "r", type: "split", children: [{ id: "2", type: "leaf", state: { icon: "ghost" } }] } }), true);
+  assert.equal(hasGhostLeaf({ left: { id: "l", type: "split", children: [{ id: "3", type: "leaf", state: { icon: "folders" } }] }, right: { id: "r", type: "split", children: [] } }), false);
+
+  const written = [];
+  let touches = 0;
+  let accountStateCalls = 0;
+  let icon = "lucide-ghost";
+  const engine = { state: { state: "synced" }, touch() { touches++; } };
+  const mockApp = {
+    dragManager: {},
+    loadLocalStorage: () => "0",
+    saveLocalStorage: () => {},
+    plugins: { plugins: {} },
+    vault: { adapter: { exists: async () => false }, getAbstractFileByPath: () => null },
+    workspace: {
+      on: () => ({}),
+      offref: () => {},
+      getLayout: () => ({
+        left: { id: "l", type: "split", children: [{ id: "leaf1", type: "leaf", state: { type: "split-explorer-middle", icon } }] },
+        right: { id: "r", type: "split", collapsed: false, children: [] },
+        main: { id: "m", type: "split", children: [] },
+        active: "",
+      }),
+    },
+  };
+  const cfg = {
+    ready: true,
+    sync: { maintainers: ["maint"] },
+    role: "maintainer",
+    login: "maint",
+    isReloading: () => false,
+    trustedJson: async () => null,
+    serial: async fn => fn(),
+    writeJson: async (file, data) => { written.push({ file, data }); },
+    problems: new Map(),
+  };
+  const plugin = { app: mockApp, configSync: cfg, engine, render() {} };
+  const layoutSync = new LayoutSync(plugin);
+  layoutSync.startedAt = 0;
+  layoutSync.ownApply = 0;
+  layoutSync.lastSidebarKey = "initial-sidebar-key";
+  layoutSync.accountState = async () => { accountStateCalls++; return null; };
+
+  await layoutSync.capture();
+  assert.equal(written.length, 0, "lucide-ghost leaf prevents writing layout.json");
+  assert.equal(layoutSync.lastSidebarKey, "initial-sidebar-key", "lucide-ghost leaf leaves lastSidebarKey unchanged");
+  assert.equal(touches, 0);
+
+  accountStateCalls = 0;
+  icon = "folders";
+  engine.state.state = "paused";
+  await layoutSync.capture();
+  assert.equal(written.length, 0, "paused sync prevents writing layout.json");
+  assert.equal(layoutSync.lastSidebarKey, "initial-sidebar-key", "paused sync leaves lastSidebarKey unchanged");
+  assert.equal(accountStateCalls, 0, "paused sync also skips main-area accountState writes");
+  assert.equal(touches, 0);
+
+  engine.state.state = "synced";
+  await layoutSync.capture();
+  assert.equal(written.length, 1, "active synced layout without ghost leaves writes layout.json");
+  assert.equal(touches, 1);
+  assert.notEqual(layoutSync.lastSidebarKey, "initial-sidebar-key");
 });

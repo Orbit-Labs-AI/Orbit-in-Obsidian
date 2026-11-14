@@ -16654,6 +16654,37 @@ async function resolveBlobIds(git, specs) {
   return map;
 }
 
+async function classifyMergesAndBlobs(git, path, commits) {
+  const passThrough = new Set(), mergeAuthored = new Set();
+  const querySet = new Set([`HEAD:${path}`]);
+  const merges = [];
+  for (const item of commits) {
+    querySet.add(`${item.sha}:${path}`);
+    if ((item.parents?.length || 0) > 1) {
+      merges.push(item);
+      for (const parent of item.parents) querySet.add(`${parent}:${path}`);
+    }
+  }
+  let ids;
+  try { ids = await resolveBlobIds(git, [...querySet]); } catch { return { ids: new Map(), passThrough, mergeAuthored }; }
+  for (const item of merges) {
+    const ownId = ids.get(`${item.sha}:${path}`);
+    if (!ownId) continue;
+    if (item.parents.some(parent => ids.get(`${parent}:${path}`) === ownId)) passThrough.add(item.sha);
+    else mergeAuthored.add(item.sha);
+  }
+  return { ids, passThrough, mergeAuthored };
+}
+
+// True when at least one commit in differingShas is not an ancestor of any commit in matchingShas.
+async function hasUnsupersededBlob(git, differingShas, matchingShas) {
+  if (!differingShas.length) return false;
+  if (!matchingShas.length) return true;
+  const spec = `${[...differingShas, ...matchingShas.map(sha => `^${sha}`)].join("\n")}\n`;
+  const out = await git.text(["rev-list", "--max-count=1", "--stdin"], { input: spec, ok: [0] });
+  return Boolean(out.trim());
+}
+
 async function mergeCommitsAuthored(git, path, mergeShas) {
   if (!mergeShas.length) return new Set();
   const queries = [];
@@ -16708,12 +16739,14 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
     try { commits = await history(git, path, members); } catch { commits = []; }
     if (!commits.length) continue;
     // Verify chain oldest -> newest: once non-empty allowed_signers exists, subsequent updates must be maintainer-authored
-    // AND signed by a key already present in the preceding trusted allowed_signers.
-    const oldestFirst = [...commits].reverse();
-    const mergeSet = await mergeCommitsAuthored(git, path, oldestFirst.filter(item => (item.parents?.length || 0) > 1 && maintainers.includes(item.login)));
+    // AND signed by a key already present in the preceding trusted allowed_signers. Pass-through merges inherit a
+    // parent blob verbatim and are skipped; anti-rollback verifies HEAD has not reverted over a newer trusted edit.
+    const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits);
+    const oldestFirst = commits.filter(item => !passThrough.has(item.sha)).reverse();
     let trustedText = "", compromised = false, everActive = false, tailUntrusted = false;
+    const trustedCommits = [];
     for (const commit of oldestFirst) {
-      const trustedAuthor = maintainers.includes(commit.login) && ((commit.parents?.length || 0) <= 1 || mergeSet.has(commit.sha));
+      const trustedAuthor = maintainers.includes(commit.login) && ((commit.parents?.length || 0) <= 1 || mergeAuthored.has(commit.sha));
       if (!trustedAuthor) {
         if (everActive) { compromised = true; break; }
         tailUntrusted = true;
@@ -16728,9 +16761,22 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
         const shown = await git.run(["show", `${commit.sha}:${path}`], { ok: [0, 128] });
         if (shown.code === 0) nextText = activeSignersText(shown.stdout.toString("utf8"));
       } catch { compromised = true; break; }
+      trustedCommits.push({ sha: commit.sha, blobId: ids.get(`${commit.sha}:${path}`), text: nextText });
       trustedText = nextText;
       tailUntrusted = false;
       if (nextText) everActive = true;
+    }
+    if (everActive && !compromised && !tailUntrusted) {
+      const headId = ids.get(`HEAD:${path}`);
+      const matchingTrusted = headId ? trustedCommits.filter(item => item.blobId === headId) : [];
+      const differingTrusted = headId ? trustedCommits.filter(item => item.blobId !== headId) : trustedCommits;
+      let rollback = !matchingTrusted.length;
+      if (!rollback) {
+        try { rollback = await hasUnsupersededBlob(git, differingTrusted.map(item => item.sha), matchingTrusted.map(item => item.sha)); }
+        catch { rollback = true; }
+      }
+      if (rollback) compromised = true;
+      else trustedText = matchingTrusted[matchingTrusted.length - 1]?.text || "";
     }
     if (compromised || tailUntrusted) { result = { active: true, compromised: true, text: "", path }; break; }
     if (trustedText) { result = { active: true, compromised: false, text: trustedText, path }; break; }
@@ -16741,8 +16787,7 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
 
 async function checkCommitsTrust(git, path, maintainers, members, commits, signers, context = null) {
   if (!commits.length) return { trusted: true, login: "", sha: null, untracked: true };
-  const maintainerMerges = commits.filter(item => (item.parents?.length || 0) > 1 && maintainers.includes(item.login));
-  const mergeAuthored = await mergeCommitsAuthored(git, path, maintainerMerges);
+  const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits);
   const candidates = commits.filter(item => maintainers.includes(item.login) && ((item.parents?.length || 0) <= 1 || mergeAuthored.has(item.sha)));
   let own = candidates;
   if (signers?.active && candidates.length) {
@@ -16759,17 +16804,41 @@ async function checkCommitsTrust(git, path, maintainers, members, commits, signe
     }
   }
   const ownSet = new Set(own.map(item => item.sha));
-  const other = commits.find(item => !ownSet.has(item.sha));
-  if (!own.length) return { trusted: false, login: (other || commits[0])?.login || "", sha: null };
-  if (!other) return { trusted: true, login: own[0].login, sha: own[0].sha };
-  const ownShas = own.map(item => item.sha);
-  const looseText = ownShas.length > 200
-    ? await git.text(["log", "--full-history", FORMAT, "--stdin", "--", path], { input: `${["HEAD", ...ownShas.map(sha => `^${sha}`)].join("\n")}\n`, ok: [0] })
-    : await git.text(["log", "--full-history", FORMAT, "HEAD", "--not", ...ownShas, "--", path], { ok: [0] });
-  const looseAll = parse(looseText, members).filter(item => !ownSet.has(item.sha));
-  if (!looseAll.length) return { trusted: true, login: own[0].login, sha: own[0].sha };
-  const nonMaintainer = looseAll.find(item => !maintainers.includes(item.login));
-  return { trusted: false, login: (nonMaintainer || looseAll[0]).login, sha: own[0].sha };
+  if (!own.length) {
+    const other = commits.find(item => !ownSet.has(item.sha));
+    return { trusted: false, login: (other || commits[0])?.login || "", sha: null };
+  }
+  let looseRaw = [];
+  if (commits.some(item => !ownSet.has(item.sha))) {
+    const ownShas = own.map(item => item.sha);
+    const looseText = ownShas.length > 200
+      ? await git.text(["log", "--full-history", FORMAT, "--stdin", "--", path], { input: `${["HEAD", ...ownShas.map(sha => `^${sha}`)].join("\n")}\n`, ok: [0] })
+      : await git.text(["log", "--full-history", FORMAT, "HEAD", "--not", ...ownShas, "--", path], { ok: [0] });
+    looseRaw = parse(looseText, members).filter(item => !ownSet.has(item.sha));
+    const seen = new Set(commits.map(item => item.sha));
+    const extraMerges = looseRaw.filter(item => (item.parents?.length || 0) > 1 && !seen.has(item.sha));
+    if (extraMerges.length) {
+      const extra = await classifyMergesAndBlobs(git, path, extraMerges);
+      for (const sha of extra.passThrough) passThrough.add(sha);
+      for (const [k, v] of extra.ids) if (!ids.has(k)) ids.set(k, v);
+    }
+    const loose = looseRaw.filter(item => !passThrough.has(item.sha));
+    if (loose.length) {
+      const nonMaintainer = loose.find(item => !maintainers.includes(item.login));
+      return { trusted: false, login: (nonMaintainer || loose[0]).login, sha: own[0].sha };
+    }
+  }
+  const headId = ids.get(`HEAD:${path}`);
+  const matchingOwn = headId ? own.filter(item => ids.get(`${item.sha}:${path}`) === headId) : [];
+  const differingOwn = headId ? own.filter(item => ids.get(`${item.sha}:${path}`) !== headId) : own;
+  if (!matchingOwn.length || await hasUnsupersededBlob(git, differingOwn.map(item => item.sha), matchingOwn.map(item => item.sha))) {
+    const blame = looseRaw.find(item => !maintainers.includes(item.login))
+      || looseRaw[0]
+      || commits.find(item => !maintainers.includes(item.login))
+      || commits[0];
+    return { trusted: false, login: blame?.login || "", sha: own[0].sha };
+  }
+  return { trusted: true, login: matchingOwn[0].login, sha: matchingOwn[0].sha };
 }
 
 // { trusted, login, sha, untracked? } for `path`: whether its committed content is the maintainers', the login whose
@@ -19248,6 +19317,16 @@ function sidebarKey(sidebars) {
   };
   return JSON.stringify(walk(sidebars || null));
 }
+// True when any sidebar node holds a placeholder ghost leaf emitted while plugins unload or reload.
+function hasGhostLeaf(sidebars) {
+  const visit = node => {
+    if (!isObject(node)) return false;
+    if (node.state?.icon === "lucide-ghost" || node.state?.icon === "ghost") return true;
+    return Array.isArray(node.children) && node.children.some(visit);
+  };
+  return Boolean(visit(sidebars?.left) || visit(sidebars?.right));
+}
+
 function validLayoutFile(value) {
   if (!isObject(value) || value.schema !== SCHEMA) return null;
   const tree = node => isObject(node) && typeof node.type === "string" && (node.children === undefined || (Array.isArray(node.children) && node.children.every(tree)));
@@ -19352,13 +19431,14 @@ class LayoutSync {
     let layout;
     try { layout = this.app.workspace.getLayout(); } catch { return; }
     const sidebars = sidebarsOf(layout), key = sidebarKey(sidebars);
+    const paused = () => this.plugin.engine?.state?.state === "paused";
     // A pulled team layout waiting to be applied: this device's sidebars are the old ones, never written back.
-    // Without any team layout yet, the first capture seeds it (there is nothing to revert).
-    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam && !this.config.isReloading?.()) {
+    // Ghost leaves during plugin reload and paused sync cycles must never overwrite Tools/obsidian/layout.json or advance lastSidebarKey.
+    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam && !this.config.isReloading?.() && !paused() && !hasGhostLeaf(sidebars)) {
       let exists = true, raw = null;
       const file = this.layoutPath();
       try { exists = await this.app.vault.adapter.exists(file); raw = exists ? await this.config.trustedJson(file) : null; } catch { raw = undefined; }
-      if (this.stopped || this.config.isReloading?.()) return;
+      if (this.stopped || this.config.isReloading?.() || paused()) return;
       const current = validLayoutFile(raw);
       // A layout file that exists but cannot be read or used is never overwritten by this device's sidebars.
       if (exists && !current) { this.config.problems?.set?.("layout", t("{path} cannot be read or is invalid; the team layout is not captured until it is fixed.", { path: file })); return; }
@@ -19372,6 +19452,7 @@ class LayoutSync {
       }
       this.lastSidebarKey = key;
     }
+    if (paused()) return;
     // The tabs: marked dirty, saved at most every MAIN_EVERY_MS (also on blur; unthrottled only on unload).
     const state = await this.accountState().catch(() => null);
     if (!state || this.stopped) return;
@@ -19509,7 +19590,7 @@ class LayoutSync {
   }
 }
 
-module.exports = { LayoutSync, LAYOUT_FILE, sidebarsOf, sidebarKey, stripMain, validLayoutFile, stripNode };
+module.exports = { LayoutSync, LAYOUT_FILE, sidebarsOf, sidebarKey, stripMain, validLayoutFile, stripNode, hasGhostLeaf };
 
 },
 "orbit-sync/src/conflict-card.js": (module, exports) => {

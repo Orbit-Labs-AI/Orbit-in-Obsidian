@@ -271,7 +271,19 @@ class CollabSuite {
       }
       const left = await adapter.list(HISTORY_DIR);
       if (!(left.files?.length || left.folders?.length)) {
-        await adapter.rmdir?.(HISTORY_DIR);
+        try {
+          if (typeof adapter.fsPromises?.rmdir === 'function' && typeof adapter.getFullPath === 'function'
+            && typeof adapter.queue === 'function' && typeof adapter.reconcileInternalFile === 'function') {
+            await adapter.queue(async () => {
+              await adapter.fsPromises.rmdir(adapter.getFullPath(HISTORY_DIR));
+              await adapter.reconcileInternalFile(HISTORY_DIR);
+            });
+          } else {
+            await adapter.rmdir?.(HISTORY_DIR, false);
+          }
+        } catch (error) {
+          if (error?.code !== 'ENOENT' && error?.code !== 'ENOTEMPTY' && error?.code !== 'EEXIST') throw error;
+        }
       }
       if (movedAny) {
         this.plugin.historyCache = null;
