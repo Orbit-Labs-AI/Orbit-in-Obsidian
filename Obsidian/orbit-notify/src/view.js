@@ -145,7 +145,7 @@ class ReminderView extends ItemView {
     // are read first and written after, so one frame forces one layout (0.1.0).
     this.measureFrame = frameBatched(() => this.measureAll(), () => this.contentEl.ownerDocument?.defaultView);
     if (typeof ResizeObserver === "function") this.observer = new ResizeObserver(entries => { for (const entry of entries) this.measure(this.bodies.get(entry.target)); });
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-sync:changed", "orbit-moves:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
+    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-moves:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
     // A panel that is not shown (a collapsed sidebar, another tab in front, a hidden window) redraws once it shows (0.1.0):
     // `redrawWhenShown`. Never `dirty`, `isDirty()` or `semaphores.dirty`: Orbit Sync reads those as unsaved work and then
     // does not reload the plugin after an update (config-apply.js pluginBusy), so a hidden inbox kept Orbit Notify, and
@@ -437,7 +437,7 @@ class ReminderView extends ItemView {
       else this.empty(box, "bell", any ? "No unread activity." : "No new activity: mentions, replies and edits to your text appear here.");
     }
     this.inert(this.box);
-    if (top) list.scrollTop = top;
+    if (top && Math.abs(list.scrollTop - top) > 0.5) list.scrollTop = top;
     this.restore(list, places);
     this.arrive(list, data.tab);
     if (focus) this.refocus(list, focus);
@@ -579,7 +579,8 @@ class ReminderView extends ItemView {
       const place = places.get(pane.dataset.pane), body = pane.querySelector(".orbit-ui-pane-body");
       if (!place || !body) continue;
       const row = place.id && [...body.querySelectorAll(".orbit-notify-row")].find(item => item.dataset.id === place.id);
-      body.scrollTop = row ? row.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset : place.top;
+      const targetTop = Math.max(0, row ? body.scrollTop + (row.getBoundingClientRect().top - body.getBoundingClientRect().top) - place.offset : place.top);
+      if (Math.abs(targetTop - body.scrollTop) > 0.5) body.scrollTop = targetTop;
     }
   }
   // Rows new to their section (just marked unread, or new arrivals) fade in; a tab's first render shows all at once.

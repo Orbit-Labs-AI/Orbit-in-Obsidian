@@ -456,9 +456,10 @@ body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var
   font-size: var(--font-ui-small);
 }
 
-/* Panes: one row above each pane's list, its folder icons on the left and its actions on the right, in place of
-   Obsidian's own buttons (hidden, their functions are in the row). The row never wraps: at 260–300 px the icons
-   shrink. The middle and Agent panes' tab headers are hidden, so each pane has this one row above its list. */
+/* Panes: one row above each pane's list, its folder icons on the left (scrolling horizontally in narrow sidebars
+   without shrinking icons) and its actions on the right, in place of Obsidian's own buttons (hidden, their functions
+   are in the row and pane context menu). The middle and Agent panes' tab headers are hidden, so each pane has this one
+   row above its list. */
 .split-explorer-row {
   display: flex;
   flex: 0 0 auto;
@@ -469,14 +470,44 @@ body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var
   padding: var(--size-2-2) var(--size-4-2);
 }
 
+.split-explorer-row .split-explorer-switcher-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  position: relative;
+}
+
 .split-explorer-row .split-explorer-switcher {
   display: flex;
   flex: 1 1 auto;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {
+  display: none;
+}
+
+.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);
+  mask-image: linear-gradient(to right, transparent, #000 12px);
+}
+
+.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);
+  mask-image: linear-gradient(to left, transparent, #000 12px);
+}
+
+.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
 }
 
 .split-explorer-row .split-explorer-actions {
@@ -491,19 +522,71 @@ body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var
 }
 
 .split-explorer-row .clickable-icon {
-  flex: 0 1 auto;
-  min-width: 18px;
-  padding: var(--size-2-2) var(--size-2-3);
-  --icon-size: var(--icon-s);
-  --icon-stroke: var(--icon-s-stroke-width);
+  flex: 0 0 auto;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 5px;
+  box-sizing: border-box;
+  --icon-size: var(--icon-s, 16px);
+  --icon-stroke: var(--icon-s-stroke-width, 1.75px);
 }
 
-.split-explorer-pane-mark {
+.split-explorer-row .clickable-icon svg {
+  flex: 0 0 auto;
+  width: var(--icon-size, 16px);
+  height: var(--icon-size, 16px);
+}
+
+.split-explorer-row .split-explorer-action[data-count]:not([data-count=""]),
+.split-explorer-row .split-explorer-review-button {
+  width: auto;
+  min-width: 26px;
+}
+
+.split-explorer-row .split-explorer-switcher-nav {
+  position: relative;
+  flex: 0 0 auto;
+  width: 22px;
+  min-width: 22px;
+  height: 26px;
+  padding: 3px;
+  color: var(--text-muted);
+  --icon-size: var(--icon-xs, 14px);
+}
+
+.split-explorer-row .split-explorer-switcher-nav > * {
+  pointer-events: none;
+}
+
+.split-explorer-row .split-explorer-switcher-nav.is-hidden {
+  display: none;
+}
+
+.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=""])::after {
+  content: attr(data-count);
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  min-width: 12px;
+  padding: 0 2px;
+  border-radius: 6px;
+  background-color: var(--background-modifier-border-hover);
+  color: var(--text-normal);
+  font-size: 9px;
+  line-height: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  pointer-events: none;
+}
+
+.split-explorer-row .split-explorer-pane-mark {
   display: flex;
-  padding: var(--size-2-2);
+  align-items: center;
+  justify-content: center;
   color: var(--text-faint);
-  --icon-size: var(--icon-xs);
-  --icon-stroke: var(--icon-xs-stroke-width);
+  --icon-size: var(--icon-xs, 14px);
+  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);
 }
 
 .split-explorer-pane > .nav-header > .nav-buttons-container {

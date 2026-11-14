@@ -52,6 +52,7 @@ const {
   VAULT_EVENTS,
   VAULT_RULES_FILE,
   YIELD_MS,
+  cancelTimeout,
   createDetachedDiv,
   runBounded,
   scheduleTimeout,
@@ -165,6 +166,15 @@ const {
 const { ConfirmModal, HistoryModal, SnapshotModal, UnavailableView } = require('./modals');
 const { SplitExplorerSettingTab } = require('./settings-tab');
 
+function targetElement(target) {
+  if (!target) return null;
+  if (typeof Element !== 'undefined') {
+    if (target instanceof Element) return target;
+    return target.parentElement instanceof Element ? target.parentElement : null;
+  }
+  return typeof target.closest === 'function' ? target : (typeof target.parentElement?.closest === 'function' ? target.parentElement : null);
+}
+
 class SplitExplorerCorePlugin extends Plugin {
   constructor(app, manifest) {
     super(app, manifest);
@@ -204,6 +214,9 @@ class SplitExplorerCorePlugin extends Plugin {
     this.reveals = new Set();
     this.rows = new Map();
     this.modeButtons = new Map();
+    this.rowObservers = new Map();
+    this.contextView = null;
+    this.contextTimer = null;
     this.foldGuards = new Map();
     this.iconicWatches = new Map();
     this.dirtyFolders = new Map();
@@ -353,6 +366,11 @@ class SplitExplorerCorePlugin extends Plugin {
     window.clearTimeout(this.dirtyTimer);
     if (this.dirtyFrame) window.cancelAnimationFrame?.(this.dirtyFrame);
     this.stopHover();
+    cancelTimeout(this.contextTimer);
+    this.contextTimer = null;
+    this.contextView = null;
+    for (const observer of this.rowObservers?.values() ?? []) observer.disconnect();
+    this.rowObservers?.clear();
     this.topSwitch?.remove();
     document?.body?.removeClass?.('split-explorer-unified');
     for (const el of this.unifiedHidden ?? []) el.removeClass?.('split-explorer-unified-hidden');
@@ -498,7 +516,7 @@ class SplitExplorerCorePlugin extends Plugin {
       if (this.menuSources().has(source)) this.addMenuItems(menu, [file], source);
     }));
     this.registerEvent(workspace.on('files-menu', (menu, files, source) => {
-      if (this.menuSources().has(source)) this.addMenuItems(menu, files);
+      if (this.menuSources().has(source)) this.addMenuItems(menu, files, source);
     }));
     if (typeof document !== 'undefined') this.registerDomEvent(document, 'dragend', () => this.endDrag(), true);
     this.suite?.attachEvents?.();
@@ -1228,15 +1246,34 @@ class SplitExplorerCorePlugin extends Plugin {
     });
     const choose = (event) => {
       const list = view.navFileContainerEl;
-      if (!(event.target instanceof Element) || !list?.contains(event.target)) return;
-      const row = event.target.closest('.nav-folder-title[data-path], .nav-file-title[data-path]');
+      const target = targetElement(event.target);
+      if (!target || !list?.contains(target)) return;
+      const row = target.closest('.nav-folder-title[data-path], .nav-file-title[data-path]');
       if (row && list.contains(row)) this.setTarget(view, this.vaultItem(row.dataset.path));
-      else if (event.type === 'contextmenu' && event.target === list && this.viewSection(view)) delete this.targets[this.paneOf(view)];
+      else if (event.type === 'contextmenu' && target === list && this.viewSection(view)) delete this.targets[this.paneOf(view)];
     };
     this.registerDomEvent(container, 'click', choose, true);
-    this.registerDomEvent(container, 'contextmenu', choose, true);
+    this.registerDomEvent(container, 'contextmenu', (event) => {
+      choose(event);
+      if (this.splitActive) {
+        cancelTimeout(this.contextTimer);
+        this.contextView = view;
+        this.contextTimer = scheduleTimeout(() => {
+          if (this.contextView === view) this.contextView = null;
+        }, 0);
+      }
+    }, true);
+    this.registerDomEvent(container, 'contextmenu', (event) => {
+      if (!this.viewSection(view) || event.defaultPrevented) return;
+      const target = targetElement(event.target);
+      if (!target) return;
+      if (target.closest?.('[data-action="new"], .nav-folder-title, .nav-file-title, .tree-item-self, .split-explorer-review-row, input, textarea, [contenteditable]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.moreMenu(view, event);
+    }, false);
     this.registerDomEvent(container, 'pointerover', (event) => {
-      const row = event.target instanceof Element ? event.target.closest('.nav-folder-title[data-path]') : null;
+      const row = targetElement(event.target)?.closest('.nav-folder-title[data-path]') ?? null;
       if (row && view.navFileContainerEl?.contains(row)) this.suite?.paintRowMeta?.(row);
     }, true);
     const over = (event) => {
@@ -1739,6 +1776,7 @@ class SplitExplorerCorePlugin extends Plugin {
     container.addClass('split-explorer-pane');
     let row = this.rows.get(view);
     if (!row || row.parentElement !== container) {
+      this.unwatchRowResize(view);
       row?.remove();
       row = createDetachedDiv({ cls: 'split-explorer-row' }, container);
       if (!row) return;
@@ -1747,11 +1785,47 @@ class SplitExplorerCorePlugin extends Plugin {
       this.rows.set(view, row);
     }
     const folders = this.paneFolders(pane);
-    const key = JSON.stringify([pane, folders.map(({ folder, icon }) => [folder.path, icon]), t.section[AGENT], t.actionNew, t.actionFilter]);
+    const key = JSON.stringify([pane, folders.map(({ folder, icon }) => [folder.path, icon]), t.section[AGENT], t.actionNew, t.actionFilter, t.switcherPrev, t.switcherNext]);
     if (row.dataset.key !== key) {
+      this.unwatchRowResize(view);
       row.dataset.key = key;
       row.empty();
-      const left = row.createDiv({ cls: 'split-explorer-switcher', attr: { role: 'toolbar' } });
+      const wrap = row.createDiv({ cls: 'split-explorer-switcher-wrap' });
+      const showNav = pane !== AGENT && folders.length > 0;
+      let left = null;
+      const stepSwitcher = (delta) => {
+        if (!left) return;
+        if (typeof left.scrollBy === 'function') {
+          left.scrollBy({ left: delta, behavior: 'smooth' });
+        } else {
+          const max = Math.max(0, (Number(left.scrollWidth) || 0) - (Number(left.clientWidth) || 0));
+          left.scrollLeft = Math.max(0, Math.min(max, (Number(left.scrollLeft) || 0) + delta));
+        }
+        this.syncSwitcherOverflow(view);
+      };
+      if (showNav) {
+        const prevBtn = wrap.createDiv({
+          cls: 'clickable-icon split-explorer-switcher-nav is-prev is-hidden',
+          attr: { role: 'button', tabindex: '0', 'aria-label': t.switcherPrev, 'aria-hidden': 'true' },
+        });
+        setIcon(prevBtn, 'chevron-left');
+        prevBtn.addEventListener('click', () => stepSwitcher(-84));
+        prevBtn.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          stepSwitcher(-84);
+        });
+      }
+      left = wrap.createDiv({ cls: 'split-explorer-switcher', attr: { role: 'toolbar' } });
+      left.addEventListener('scroll', () => this.syncSwitcherOverflow(view));
+      left.addEventListener('wheel', (event) => {
+        if (left.scrollWidth <= left.clientWidth + 1) return;
+        if (!event.deltaY || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return;
+        event.preventDefault();
+        const max = Math.max(0, (Number(left.scrollWidth) || 0) - (Number(left.clientWidth) || 0));
+        left.scrollLeft = Math.max(0, Math.min(max, (Number(left.scrollLeft) || 0) + event.deltaY));
+        this.syncSwitcherOverflow(view);
+      }, { passive: false });
       if (pane === AGENT) {
         const mark = left.createDiv({ cls: 'clickable-icon split-explorer-pane-mark', attr: { role: 'button', tabindex: '0' } });
         setIcon(mark, ICONS[AGENT]);
@@ -1766,6 +1840,7 @@ class SplitExplorerCorePlugin extends Plugin {
         const path = folder.path;
         const el = left.createDiv({ cls: 'clickable-icon split-explorer-switch', attr: { role: 'button', tabindex: '0', 'aria-label': folder.name } });
         el.dataset.scope = path;
+        el.dataset.name = folder.name;
         setIcon(el, icon);
         if (!el.querySelector('svg')) setIcon(el, 'folder');
         setTooltip?.(el, folder.name, { placement: 'bottom' });
@@ -1776,6 +1851,26 @@ class SplitExplorerCorePlugin extends Plugin {
           this.setScope(view, path, { toggle: true });
         });
         this.dropTarget(el, (items, over) => this.dropOnFolderIcon(items, path, over));
+      }
+      if (showNav) {
+        const nextBtn = wrap.createDiv({
+          cls: 'clickable-icon split-explorer-switcher-nav is-next is-hidden',
+          attr: { role: 'button', tabindex: '0', 'aria-label': t.switcherNext, 'aria-hidden': 'true' },
+        });
+        setIcon(nextBtn, 'chevron-right');
+        nextBtn.addEventListener('click', () => stepSwitcher(84));
+        nextBtn.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          stepSwitcher(84);
+        });
+      }
+      if (typeof ResizeObserver === 'function') {
+        const observer = new ResizeObserver(() => this.syncSwitcherOverflow(view));
+        observer.observe(row);
+        observer.observe(left);
+        this.rowObservers = this.rowObservers ?? new Map();
+        this.rowObservers.set(view, observer);
       }
       const right = row.createDiv({ cls: 'split-explorer-actions' });
       const action = (icon, label, onClick, cls = '') => {
@@ -1794,6 +1889,7 @@ class SplitExplorerCorePlugin extends Plugin {
       create.dataset.action = 'new';
       create.addEventListener('contextmenu', (event) => {
         event.preventDefault();
+        event.stopPropagation();
         this.newMenu(view, event);
       });
       if (pane !== AGENT) {
@@ -1807,7 +1903,6 @@ class SplitExplorerCorePlugin extends Plugin {
       // Split-mode search/filter trigger (`SLICE7-05`).
       const filterEl = action('search', t.actionFilter, () => this.toggleFilter(view), 'split-explorer-filter-button');
       filterEl.dataset.action = 'filter';
-      action('more-horizontal', t.actionMore, (event) => this.moreMenu(view, event));
     }
     const mark = row.querySelector('.split-explorer-pane-mark');
     if (mark) {
@@ -1821,10 +1916,17 @@ class SplitExplorerCorePlugin extends Plugin {
       }
     }
     const current = this.scopeFolder(view)?.path ?? '';
+    const prevScope = row.dataset.activeScope;
+    row.dataset.activeScope = current;
+    let activeEl = null;
     for (const el of row.querySelectorAll('.split-explorer-switch')) {
       const active = Boolean(current) && el.dataset.scope === current;
+      if (active) activeEl = el;
       el.toggleClass('is-active', active);
       el.setAttribute('aria-pressed', String(active));
+    }
+    if (activeEl && prevScope !== current) {
+      activeEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }
     const special = this.isSpecialListOpen(view);
     for (const el of row.querySelectorAll('.split-explorer-mode-button')) {
@@ -1842,6 +1944,81 @@ class SplitExplorerCorePlugin extends Plugin {
       filterBtn.setAttribute('aria-pressed', String(activeFilter));
     }
     this.suite?.updateRowActions?.(view, row);
+    this.syncSwitcherOverflow(view);
+  }
+
+  unwatchRowResize(view) {
+    const observer = this.rowObservers?.get(view);
+    if (observer) {
+      observer.disconnect();
+      this.rowObservers.delete(view);
+    }
+  }
+
+  syncSwitcherOverflow(view) {
+    const row = this.rows?.get(view);
+    if (!row) return;
+    const wrap = row.querySelector?.('.split-explorer-switcher-wrap');
+    const left = row.querySelector?.('.split-explorer-switcher');
+    if (!left) return;
+    const navs = [...(wrap?.querySelectorAll?.('.split-explorer-switcher-nav') ?? row.querySelectorAll?.('.split-explorer-switcher-nav') ?? [])];
+    const hasCls = (el, name) => Boolean(el?.hasClass?.(name) || el?.classList?.contains?.(name));
+    const prevBtn = navs.find((el) => hasCls(el, 'is-prev')) ?? null;
+    const nextBtn = navs.find((el) => hasCls(el, 'is-next')) ?? null;
+    const scrollWidth = Number(left.scrollWidth) || 0;
+    const clientWidth = Number(left.clientWidth) || 0;
+    const scrollLeft = Number(left.scrollLeft) || 0;
+    const overflow = scrollWidth > clientWidth + 1;
+    const overflowLeft = overflow && scrollLeft > 1;
+    const overflowRight = overflow && scrollLeft + clientWidth < scrollWidth - 1;
+    left.toggleClass?.('has-overflow-left', overflowLeft);
+    left.toggleClass?.('has-overflow-right', overflowRight);
+    wrap?.toggleClass?.('has-overflow-left', overflowLeft);
+    wrap?.toggleClass?.('has-overflow-right', overflowRight);
+    const t = getT();
+    const lRect = left.getBoundingClientRect?.();
+    const useRect = Boolean(lRect && Number.isFinite(lRect.left) && Number.isFinite(lRect.right) && Number(lRect.width) > 0);
+    const hiddenLeft = [];
+    const hiddenRight = [];
+    if (overflow) {
+      for (const el of left.querySelectorAll?.('.split-explorer-switch') ?? []) {
+        const name = el.dataset?.name || el.getAttribute?.('aria-label') || el.dataset?.scope || '';
+        if (!name) continue;
+        const r = useRect ? el.getBoundingClientRect?.() : null;
+        if (useRect && r && Number.isFinite(r.left) && Number.isFinite(r.right) && (Number(r.width) > 0 || r.right !== r.left)) {
+          if (r.left < lRect.left - 2) hiddenLeft.push(name);
+          if (r.right > lRect.right + 2) hiddenRight.push(name);
+        } else if (Number.isFinite(el.offsetLeft) && Number.isFinite(el.offsetWidth)) {
+          if (el.offsetLeft < scrollLeft - 2) hiddenLeft.push(name);
+          if (el.offsetLeft + el.offsetWidth > scrollLeft + clientWidth + 2) hiddenRight.push(name);
+        }
+      }
+    }
+    if (prevBtn) {
+      prevBtn.toggleClass?.('is-hidden', !overflowLeft);
+      prevBtn.setAttribute?.('aria-hidden', String(!overflowLeft));
+      const tip = hiddenLeft.length ? t.switcherPrevFolders(hiddenLeft) : t.switcherPrev;
+      if (prevBtn.dataset?.tip !== tip) {
+        if (prevBtn.dataset) prevBtn.dataset.tip = tip;
+        prevBtn.setAttribute?.('aria-label', tip);
+        setTooltip?.(prevBtn, tip, { placement: 'bottom' });
+      }
+    }
+    if (nextBtn) {
+      nextBtn.toggleClass?.('is-hidden', !overflowRight);
+      nextBtn.setAttribute?.('aria-hidden', String(!overflowRight));
+      const countText = overflowRight && hiddenRight.length ? `+${hiddenRight.length}` : '';
+      if (nextBtn.dataset && nextBtn.dataset.count !== countText) {
+        nextBtn.dataset.count = countText;
+        nextBtn.setAttribute?.('data-count', countText);
+      }
+      const tip = hiddenRight.length ? t.switcherHiddenFolders(hiddenRight) : t.switcherNext;
+      if (nextBtn.dataset?.tip !== tip) {
+        if (nextBtn.dataset) nextBtn.dataset.tip = tip;
+        nextBtn.setAttribute?.('aria-label', tip);
+        setTooltip?.(nextBtn, tip, { placement: 'bottom' });
+      }
+    }
   }
 
   setAgentFolded(folded) {
@@ -1951,6 +2128,7 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   removeRow(view) {
+    this.unwatchRowResize(view);
     this.rows.get(view)?.remove();
     this.rows.delete(view);
     this.containerOf(view)?.removeClass('split-explorer-pane');
@@ -1958,9 +2136,9 @@ class SplitExplorerCorePlugin extends Plugin {
 
   createItem(view, kind, event) {
     this.headerClick = view;
-    window.setTimeout(() => { if (this.headerClick === view) this.headerClick = null; }, 0);
+    scheduleTimeout(() => { if (this.headerClick === view) this.headerClick = null; }, 0);
     const handler = kind === 'folder' ? view.onCreateNewFolderClick : view.onCreateNewNoteClick;
-    if (typeof handler === 'function') handler.call(view, event ?? new MouseEvent('click'));
+    if (typeof handler === 'function') handler.call(view, event ?? (typeof MouseEvent === 'function' ? new MouseEvent('click') : null));
     else view.createAbstractFile?.(kind, null, 'tab');
   }
 
@@ -1973,27 +2151,152 @@ class SplitExplorerCorePlugin extends Plugin {
     menu.showAtMouseEvent(event);
   }
 
-  moreMenu(view, event) {
+  paneMenuEntries(view, { includeCreate = true, includeFolders = true } = {}) {
     const t = getT();
-    if (typeof Menu !== 'function') return;
-    const menu = new Menu();
-    menu.addItem((item) => item.setTitle(t.actionNewFolder).setIcon('folder-plus').onClick(() => this.createItem(view, 'folder')));
-    menu.addSeparator();
+    const entries = [];
+    const pushSep = () => {
+      if (entries.length && !entries[entries.length - 1].separator) entries.push({ separator: true });
+    };
+    if (includeCreate) {
+      entries.push({
+        apply: (item) => {
+          item.setTitle(t.actionNewNote);
+          item.setIcon?.('square-pen');
+          item.onClick(() => this.createItem(view, 'file'));
+          return item;
+        },
+      });
+      entries.push({
+        apply: (item) => {
+          item.setTitle(t.actionNewFolder);
+          item.setIcon?.('folder-plus');
+          item.onClick(() => this.createItem(view, 'folder'));
+          return item;
+        },
+      });
+      pushSep();
+    }
+    if (includeFolders && this.isPanes() && this.paneOf(view) !== AGENT) {
+      const currentScope = this.scopeFolder(view)?.path ?? '';
+      entries.push({
+        apply: (item) => {
+          item.setTitle(t.showAllPane);
+          item.setIcon?.('folders');
+          item.setChecked?.(!currentScope);
+          item.onClick(() => this.setScope(view, ''));
+          return item;
+        },
+      });
+      for (const { folder, icon } of this.paneFolders(this.paneOf(view))) {
+        const path = folder.path;
+        entries.push({
+          apply: (item) => {
+            item.setTitle(folder.name);
+            item.setIcon?.(icon || 'folder');
+            item.setChecked?.(currentScope === path);
+            item.onClick(() => this.setScope(view, path, { toggle: true }));
+            return item;
+          },
+        });
+      }
+      pushSep();
+    }
     if (typeof view.setSortOrder === 'function') {
       for (const order of SORT_ORDERS) {
-        menu.addItem((item) => item.setTitle(t.sortOrder[order]).setChecked(view.sortOrder === order).onClick(() => view.setSortOrder(order)));
+        entries.push({
+          apply: (item) => {
+            item.setTitle(t.sortOrder[order]);
+            item.setChecked?.(view.sortOrder === order);
+            item.onClick(() => view.setSortOrder(order));
+            return item;
+          },
+        });
       }
-      menu.addSeparator();
+      pushSep();
     }
     const tree = view.tree;
     if (typeof tree?.setCollapseAll === 'function' || view.fileItems) {
-      menu.addItem((item) => item.setTitle(t.collapseAll).setIcon('chevrons-down-up').onClick(() => void expandAllNonBlocking(view, true, () => Boolean(this.unloading))));
-      menu.addItem((item) => item.setTitle(t.expandAll).setIcon('chevrons-up-down').onClick(() => void expandAllNonBlocking(view, false, () => Boolean(this.unloading))));
+      entries.push({
+        apply: (item) => {
+          item.setTitle(t.collapseAll);
+          item.setIcon?.('chevrons-down-up');
+          item.onClick(() => void expandAllNonBlocking(view, true, () => Boolean(this.unloading)));
+          return item;
+        },
+      });
+      entries.push({
+        apply: (item) => {
+          item.setTitle(t.expandAll);
+          item.setIcon?.('chevrons-up-down');
+          item.onClick(() => void expandAllNonBlocking(view, false, () => Boolean(this.unloading)));
+          return item;
+        },
+      });
     }
     if (typeof view.onToggleAutoReveal === 'function') {
-      menu.addItem((item) => item.setTitle(t.autoReveal).setIcon('gallery-vertical').setChecked(Boolean(view.autoRevealFile))
-        .onClick(() => view.onToggleAutoReveal()));
+      entries.push({
+        apply: (item) => {
+          item.setTitle(t.autoReveal);
+          item.setIcon?.('gallery-vertical');
+          item.setChecked?.(Boolean(view.autoRevealFile));
+          item.onClick(() => view.onToggleAutoReveal());
+          return item;
+        },
+      });
     }
+    while (entries.length && entries[entries.length - 1].separator) entries.pop();
+    return entries;
+  }
+
+  applyMenuEntries(menu, entries) {
+    for (const entry of entries) {
+      if (entry.separator) menu.addSeparator?.();
+      else menu.addItem((item) => entry.apply(item));
+    }
+  }
+
+  populatePaneMenu(menu, view, { includeCreate = true, includeFolders = true } = {}) {
+    this.applyMenuEntries(menu, this.paneMenuEntries(view, { includeCreate, includeFolders }));
+  }
+
+  addPaneOptionsMenu(menu, view, own = (item) => item) {
+    const t = getT();
+    const entries = this.paneMenuEntries(view, { includeCreate: false, includeFolders: true });
+    const items = entries.filter((entry) => !entry.separator);
+    if (items.length === 0) return;
+    let usedSubmenu = false;
+    menu.addItem((menuItem) => {
+      if (typeof menuItem.setSubmenu === 'function') {
+        own(menuItem);
+        menuItem.setSection?.('pane-view');
+        menuItem.setTitle(t.paneOptions);
+        menuItem.setIcon?.('sliders-horizontal');
+        const sub = menuItem.setSubmenu();
+        if (sub) {
+          usedSubmenu = true;
+          this.applyMenuEntries(sub, entries);
+          return;
+        }
+      }
+      own(menuItem);
+      menuItem.setSection?.('pane-view');
+      items[0].apply(menuItem);
+    });
+    if (!usedSubmenu) {
+      for (const entry of items.slice(1)) {
+        menu.addItem((menuItem) => {
+          own(menuItem);
+          menuItem.setSection?.('pane-view');
+          entry.apply(menuItem);
+        });
+      }
+    }
+  }
+
+  moreMenu(view, event) {
+    if (typeof Menu !== 'function' || !view) return;
+    const menu = new Menu();
+    this.populatePaneMenu(menu, view, { includeCreate: true, includeFolders: true });
     menu.showAtMouseEvent(event);
   }
 
@@ -2400,8 +2703,12 @@ class SplitExplorerCorePlugin extends Plugin {
     const items = files.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
     const own = (menuItem) => { menuItem.splitExplorerOwn = true; return menuItem; };
     if (this.splitActive) this.suite?.guardMenu?.(menu, items);
-    const view = source === 'file-explorer-context-menu' ? this.app.workspace.activeLeaf?.view : null;
-    if (items.length === 1 && items[0] instanceof TFile && items[0].parent && view && this.explorerViews().includes(view)) {
+    const views = source === 'file-explorer-context-menu' ? this.explorerViews() : [];
+    const view = source === 'file-explorer-context-menu'
+      ? ((this.contextView && views.includes(this.contextView) ? this.contextView : null)
+        ?? (views.includes(this.app.workspace.activeLeaf?.view) ? this.app.workspace.activeLeaf.view : null))
+      : null;
+    if (items.length === 1 && items[0] instanceof TFile && items[0].parent && view) {
       const parent = items[0].parent;
       menu.addItem((menuItem) => own(menuItem).setSection('action-primary').setTitle(t.newNoteHere).setIcon('square-pen')
         .onClick(() => view.createAbstractFile?.('file', parent, false)));
@@ -2474,6 +2781,9 @@ class SplitExplorerCorePlugin extends Plugin {
           .setIcon('list-restart')
           .onClick(() => this.markItems(clearable, kind, false)));
       }
+    }
+    if (source === 'file-explorer-context-menu' && this.splitActive && this.isPanes() && view) {
+      this.addPaneOptionsMenu(menu, view, own);
     }
   }
 

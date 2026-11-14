@@ -550,22 +550,26 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async onSyncChanged(info) {
     if (!this.active) return;
-    const alertSig = info ? JSON.stringify([info.state || "", info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length, (info.waitingMerge || []).length]) : "";
-    const alertChanged = alertSig !== (this.lastSyncAlertSig || "");
+    // Collapse routine cycle states so synced <-> syncing ticks with unchanged HEAD and no actionable alerts do not bump epoch or re-render.
+    const actionableState = info && ["auth", "unavailable", "blocked", "error", "unsupported", "paused"].includes(info.state) ? info.state : "normal";
+    const alertSig = info ? JSON.stringify([actionableState, info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length, (info.waitingMerge || []).length]) : "";
+    const baseline = JSON.stringify(["normal", 0, 0, 0, 0]);
+    const isNormalQuiet = Boolean(info && actionableState === "normal" && !(info.conflicts || 0) && !(info.heldDeletes?.count || 0) && !(info.heldAccess || []).length && !(info.waitingMerge || []).length);
+    const prevAlertSig = this.lastSyncAlertSig ?? (isNormalQuiet ? baseline : "");
+    const alertChanged = alertSig !== prevAlertSig;
     this.lastSyncAlertSig = alertSig;
     const syncAt = Number.isFinite(info?.at) ? info.at : 0;
-    const pulledByInfo = syncAt > 0 && syncAt !== (this.lastSyncAt || 0) && (info?.state === "synced" || info?.state === "idle");
     const root = this.app?.vault?.adapter?.getBasePath?.() || "";
     const headSig = root ? await readGitHeadSignature(root) : "";
     const headMoved = Boolean(headSig && headSig !== this.lastKnownHeadSig);
     if (headSig) this.lastKnownHeadSig = headSig;
     if (syncAt > 0) this.lastSyncAt = syncAt;
     const actor = this.provider()?.getActor?.() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
-    if (headMoved || pulledByInfo || hasHeld) {
+    if (headMoved || hasHeld) {
       if (headMoved) this.invalidateReleases?.();
       this.epoch++;
       this.resetPollBackoff();
-      this.schedule({ feed: true, releases: Boolean(headMoved || pulledByInfo) });
+      this.schedule({ feed: true, releases: headMoved });
     } else if (alertChanged || !info) {
       this.epoch++;
       this.schedule({ feed: false, releases: false });

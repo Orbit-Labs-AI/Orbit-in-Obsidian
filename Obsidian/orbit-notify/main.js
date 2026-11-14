@@ -578,22 +578,26 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async onSyncChanged(info) {
     if (!this.active) return;
-    const alertSig = info ? JSON.stringify([info.state || "", info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length, (info.waitingMerge || []).length]) : "";
-    const alertChanged = alertSig !== (this.lastSyncAlertSig || "");
+    // Collapse routine cycle states so synced <-> syncing ticks with unchanged HEAD and no actionable alerts do not bump epoch or re-render.
+    const actionableState = info && ["auth", "unavailable", "blocked", "error", "unsupported", "paused"].includes(info.state) ? info.state : "normal";
+    const alertSig = info ? JSON.stringify([actionableState, info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length, (info.waitingMerge || []).length]) : "";
+    const baseline = JSON.stringify(["normal", 0, 0, 0, 0]);
+    const isNormalQuiet = Boolean(info && actionableState === "normal" && !(info.conflicts || 0) && !(info.heldDeletes?.count || 0) && !(info.heldAccess || []).length && !(info.waitingMerge || []).length);
+    const prevAlertSig = this.lastSyncAlertSig ?? (isNormalQuiet ? baseline : "");
+    const alertChanged = alertSig !== prevAlertSig;
     this.lastSyncAlertSig = alertSig;
     const syncAt = Number.isFinite(info?.at) ? info.at : 0;
-    const pulledByInfo = syncAt > 0 && syncAt !== (this.lastSyncAt || 0) && (info?.state === "synced" || info?.state === "idle");
     const root = this.app?.vault?.adapter?.getBasePath?.() || "";
     const headSig = root ? await readGitHeadSignature(root) : "";
     const headMoved = Boolean(headSig && headSig !== this.lastKnownHeadSig);
     if (headSig) this.lastKnownHeadSig = headSig;
     if (syncAt > 0) this.lastSyncAt = syncAt;
     const actor = this.provider()?.getActor?.() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
-    if (headMoved || pulledByInfo || hasHeld) {
+    if (headMoved || hasHeld) {
       if (headMoved) this.invalidateReleases?.();
       this.epoch++;
       this.resetPollBackoff();
-      this.schedule({ feed: true, releases: Boolean(headMoved || pulledByInfo) });
+      this.schedule({ feed: true, releases: headMoved });
     } else if (alertChanged || !info) {
       this.epoch++;
       this.schedule({ feed: false, releases: false });
@@ -25389,7 +25393,7 @@ class ReminderView extends ItemView {
     // are read first and written after, so one frame forces one layout (0.1.0).
     this.measureFrame = frameBatched(() => this.measureAll(), () => this.contentEl.ownerDocument?.defaultView);
     if (typeof ResizeObserver === "function") this.observer = new ResizeObserver(entries => { for (const entry of entries) this.measure(this.bodies.get(entry.target)); });
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-sync:changed", "orbit-moves:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
+    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-moves:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
     // A panel that is not shown (a collapsed sidebar, another tab in front, a hidden window) redraws once it shows (0.1.0):
     // `redrawWhenShown`. Never `dirty`, `isDirty()` or `semaphores.dirty`: Orbit Sync reads those as unsaved work and then
     // does not reload the plugin after an update (config-apply.js pluginBusy), so a hidden inbox kept Orbit Notify, and
@@ -25681,7 +25685,7 @@ class ReminderView extends ItemView {
       else this.empty(box, "bell", any ? "No unread activity." : "No new activity: mentions, replies and edits to your text appear here.");
     }
     this.inert(this.box);
-    if (top) list.scrollTop = top;
+    if (top && Math.abs(list.scrollTop - top) > 0.5) list.scrollTop = top;
     this.restore(list, places);
     this.arrive(list, data.tab);
     if (focus) this.refocus(list, focus);
@@ -25823,7 +25827,8 @@ class ReminderView extends ItemView {
       const place = places.get(pane.dataset.pane), body = pane.querySelector(".orbit-ui-pane-body");
       if (!place || !body) continue;
       const row = place.id && [...body.querySelectorAll(".orbit-notify-row")].find(item => item.dataset.id === place.id);
-      body.scrollTop = row ? row.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset : place.top;
+      const targetTop = Math.max(0, row ? body.scrollTop + (row.getBoundingClientRect().top - body.getBoundingClientRect().top) - place.offset : place.top);
+      if (Math.abs(targetTop - body.scrollTop) > 0.5) body.scrollTop = targetTop;
     }
   }
   // Rows new to their section (just marked unread, or new arrivals) fade in; a tab's first render shows all at once.

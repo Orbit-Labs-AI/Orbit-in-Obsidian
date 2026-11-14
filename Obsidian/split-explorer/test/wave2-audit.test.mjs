@@ -1206,3 +1206,672 @@ test("split-explorer folder context menu opens exact bound project via orbit-pro
   const nestedItems = collectMenu(nestedFolder);
   assert.equal(nestedItems.some((item) => item.title === "打开项目工作区"), false, "Nested subfolder inside project should not show 打开项目工作区");
 });
+
+// =========================================================================
+// Pane switcher overflow navigation, icon non-shrinkage, & context menus
+// =========================================================================
+
+function makeRichEl(tag = "div", initialClasses = []) {
+  const classList = makeClassList(initialClasses);
+  const listeners = new Map();
+  const children = [];
+  const dataset = {};
+  const attrs = {};
+  const styleProps = new Map();
+  const matchesSimple = (node, sel) => {
+    const s = sel.trim();
+    if (!s) return false;
+    if (s.startsWith(".")) return node.hasClass(s.slice(1));
+    if (s.startsWith("[data-action=")) return node.dataset.action === s.match(/"([^"]+)"/)?.[1];
+    if (s === "[contenteditable]") return node.getAttribute("contenteditable") !== null;
+    return node.tagName.toLowerCase() === s.toLowerCase();
+  };
+  const el = {
+    tagName: tag.toUpperCase(),
+    classList,
+    dataset,
+    children,
+    parentElement: null,
+    nextSibling: null,
+    previousElementSibling: null,
+    value: "",
+    textContent: "",
+    isConnected: true,
+    scrollWidth: 0,
+    clientWidth: 0,
+    scrollLeft: 0,
+    offsetLeft: 0,
+    offsetWidth: 0,
+    rect: null,
+    scrollIntoViewCalls: [],
+    scrollByCalls: [],
+    style: {
+      setProperty: (k, v) => styleProps.set(k, v),
+      getPropertyValue: (k) => styleProps.get(k) ?? "",
+      removeProperty: (k) => styleProps.delete(k),
+    },
+    addClass: (...c) => classList.add(...c),
+    removeClass: (...c) => classList.remove(...c),
+    hasClass: (c) => classList.contains(c),
+    toggleClass: (c, f) => classList.toggle(c, f),
+    setText: (txt) => { el.textContent = txt; },
+    setAttribute: (k, v) => { attrs[k] = String(v); },
+    getAttribute: (k) => attrs[k] ?? null,
+    addEventListener: (ev, fn, opts) => {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      const capture = typeof opts === "boolean" ? opts : Boolean(opts?.capture);
+      listeners.get(ev).push({ fn, capture, passive: Boolean(opts?.passive) });
+    },
+    dispatchEvent: (ev) => el.dispatchDOMEvent(ev),
+    dispatchDOMEvent: (raw) => {
+      const ev = {
+        ...raw,
+        target: raw.target ?? el,
+        defaultPrevented: Boolean(raw.defaultPrevented),
+        propagationStopped: false,
+        preventDefault: raw.preventDefault ?? (() => { ev.defaultPrevented = true; }),
+        stopPropagation: raw.stopPropagation ?? (() => { ev.propagationStopped = true; }),
+      };
+      const chain = [];
+      let cur = el;
+      while (cur) { chain.unshift(cur); cur = cur.parentElement; }
+      for (const node of chain) {
+        if (ev.propagationStopped) break;
+        for (const entry of node._listeners?.get(ev.type) ?? []) {
+          if (entry.capture) entry.fn(ev);
+        }
+      }
+      for (let i = chain.length - 1; i >= 0; i -= 1) {
+        if (ev.propagationStopped) break;
+        for (const entry of chain[i]._listeners?.get(ev.type) ?? []) {
+          if (!entry.capture) entry.fn(ev);
+        }
+      }
+      return !ev.defaultPrevented;
+    },
+    _listeners: listeners,
+    createDiv: (opts = {}) => {
+      const child = makeRichEl("div", opts.cls ? opts.cls.split(/\s+/) : []);
+      if (opts.text) child.textContent = opts.text;
+      if (opts.attr) for (const [k, v] of Object.entries(opts.attr)) child.setAttribute(k, v);
+      el.appendChild(child);
+      return child;
+    },
+    createSpan: (opts = {}) => {
+      const child = makeRichEl("span", opts.cls ? opts.cls.split(/\s+/) : []);
+      if (opts.text) child.textContent = opts.text;
+      el.appendChild(child);
+      return child;
+    },
+    createEl: (t, opts = {}) => {
+      const child = makeRichEl(t, opts.cls ? opts.cls.split(/\s+/) : []);
+      if (opts.text) child.textContent = opts.text;
+      if (opts.attr) for (const [k, v] of Object.entries(opts.attr)) child.setAttribute(k, v);
+      el.appendChild(child);
+      return child;
+    },
+    appendChild: (child) => {
+      if (child.parentElement) child.parentElement.removeChild(child);
+      child.parentElement = el;
+      child.previousElementSibling = children.at(-1) ?? null;
+      if (children.length) children[children.length - 1].nextSibling = child;
+      children.push(child);
+      return child;
+    },
+    insertBefore: (child, ref) => {
+      if (child.parentElement) child.parentElement.removeChild(child);
+      if (!ref) return el.appendChild(child);
+      const idx = children.indexOf(ref);
+      if (idx < 0) return el.appendChild(child);
+      child.parentElement = el;
+      children.splice(idx, 0, child);
+      children.forEach((c, i) => {
+        c.previousElementSibling = i > 0 ? children[i - 1] : null;
+        c.nextSibling = i + 1 < children.length ? children[i + 1] : null;
+      });
+      return child;
+    },
+    removeChild: (child) => {
+      const idx = children.indexOf(child);
+      if (idx >= 0) children.splice(idx, 1);
+      child.parentElement = null;
+    },
+    remove: () => el.parentElement?.removeChild(el),
+    empty: () => { children.length = 0; },
+    contains: (node) => node === el || children.some((c) => c.contains?.(node)),
+    closest: (sel) => {
+      const parts = sel.split(",");
+      let cur = el;
+      while (cur) {
+        if (parts.some((p) => matchesSimple(cur, p))) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    querySelector: (sel) => {
+      const direct = sel.startsWith(":scope");
+      const clean = sel.replace(/^:scope\s*>\s*/, "");
+      for (const c of children) {
+        if (matchesSimple(c, clean)) return c;
+        if (!direct) {
+          const deep = c.querySelector(sel);
+          if (deep) return deep;
+        }
+      }
+      return null;
+    },
+    querySelectorAll: (sel) => {
+      const direct = sel.startsWith(":scope");
+      const clean = sel.replace(/^:scope\s*>\s*/, "");
+      const out = [];
+      for (const c of children) {
+        if (matchesSimple(c, clean)) out.push(c);
+        if (!direct) out.push(...c.querySelectorAll(sel));
+      }
+      return out;
+    },
+    scrollBy: (opts = {}) => {
+      el.scrollByCalls.push(opts);
+      const max = Math.max(0, el.scrollWidth - el.clientWidth);
+      el.scrollLeft = Math.max(0, Math.min(max, el.scrollLeft + (opts.left ?? 0)));
+    },
+    scrollIntoView: (opts = {}) => { el.scrollIntoViewCalls.push(opts); },
+    focus: () => { el.focused = true; },
+    getBoundingClientRect: () => {
+      if (el.rect) return { ...el.rect };
+      const left = el.offsetLeft - (el.parentElement?.scrollLeft ?? 0);
+      const width = el.offsetWidth || el.clientWidth;
+      return { left, right: left + width, width, top: 0, bottom: 32, height: 32 };
+    },
+  };
+  return el;
+}
+
+let liveCoreCache = null;
+function loadLiveCoreModules() {
+  if (liveCoreCache) return liveCoreCache;
+  class TAbstractFile {}
+  class TFile extends TAbstractFile {}
+  class TFolder extends TAbstractFile {
+    isRoot() { return this.path === "/"; }
+  }
+  const menuCfg = { withSubmenu: true, shownMenus: [] };
+  class MockMenu {
+    constructor() { this.entries = []; }
+    addSeparator() { this.entries.push({ separator: true }); }
+    addItem(fn) {
+      const entry = {
+        separator: false,
+        title: null,
+        icon: null,
+        section: null,
+        checked: null,
+        onClickFn: null,
+        splitExplorerOwn: false,
+        submenu: null,
+        setTitle(v) { entry.title = v; return entry; },
+        setIcon(v) { entry.icon = v; return entry; },
+        setSection(v) { entry.section = v; return entry; },
+        setChecked(v) { entry.checked = v; return entry; },
+        onClick(cb) { entry.onClickFn = cb; return entry; },
+      };
+      if (menuCfg.withSubmenu) {
+        entry.setSubmenu = () => {
+          entry.submenu = new MockMenu();
+          return entry.submenu;
+        };
+      }
+      this.entries.push(entry);
+      fn(entry);
+      return this;
+    }
+    showAtMouseEvent(event) {
+      menuCfg.shownMenus.push({ menu: this, event });
+    }
+  }
+  const obsidianStub = {
+    AbstractInputSuggest: class {},
+    FileSystemAdapter: class {},
+    FuzzySuggestModal: class {},
+    ItemView: class {},
+    Menu: MockMenu,
+    Modal: class {},
+    Notice: class {},
+    Plugin: class {
+      constructor(app, manifest) { this.app = app; this.manifest = manifest; }
+      register() {}
+      registerEvent() {}
+      registerDomEvent(el, ev, fn, opts) { el.addEventListener?.(ev, fn, opts); }
+      addCommand() {}
+      addSettingTab() {}
+      async loadData() { return {}; }
+      async saveData() {}
+    },
+    PluginSettingTab: class {},
+    Setting: class {},
+    SettingGroup: class {},
+    TAbstractFile,
+    TFile,
+    TFolder,
+    debounce: (fn) => fn,
+    moment: { locale: () => "en" },
+    normalizePath: (p) => p,
+    setIcon: (el, name) => {
+      if (el?.dataset) el.dataset.icon = name;
+      if (typeof el?.createEl === "function" && !el.querySelector?.(".svg-stub")) {
+        el.createEl("svg", { cls: "svg-stub" });
+      }
+    },
+    setTooltip: (el, tip) => { if (el?.dataset) el.dataset.tooltip = tip; },
+  };
+  const origLoad = Module._load;
+  Module._load = function (request) {
+    if (request === "obsidian") return obsidianStub;
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    const collabPrefix = path.join(srcDir, "collab") + path.sep;
+    const srcPrefix = srcDir + path.sep;
+    for (const id of Object.keys(require.cache)) {
+      if (id.startsWith(srcPrefix) && !id.startsWith(collabPrefix)) delete require.cache[id];
+    }
+    const { SplitExplorerCorePlugin } = require("../src/explorer-core.js");
+    const stringsCore = require("../src/strings-core.js");
+    const constants = require("../src/constants.js");
+    liveCoreCache = {
+      SplitExplorerCorePlugin,
+      ...stringsCore,
+      ...constants,
+      TFile,
+      TFolder,
+      menuCfg,
+      MockMenu,
+      makeVault: (paths) => {
+        const root = Object.assign(new TFolder(), { path: "/", name: "", children: [], parent: null });
+        const items = new Map([["/", root]]);
+        const add = (p, isFolder) => {
+          if (items.has(p)) return items.get(p);
+          const slash = p.lastIndexOf("/");
+          const parent = slash < 0 ? root : add(p.slice(0, slash), true);
+          const name = p.slice(slash + 1);
+          const item = isFolder
+            ? Object.assign(new TFolder(), { path: p, name, children: [], parent })
+            : Object.assign(new TFile(), { path: p, name, parent, extension: name.includes(".") ? name.split(".").pop() : "" });
+          parent.children.push(item);
+          items.set(p, item);
+          return item;
+        };
+        for (const p of paths) add(p.replace(/\/$/, ""), p.endsWith("/"));
+        return { root, get: (p) => items.get(p) };
+      },
+    };
+    return liveCoreCache;
+  } finally {
+    Module._load = origLoad;
+  }
+}
+
+test("Live strings-core keeps EN/ZH parity and Personal purity for switcher nav and pane menus", () => {
+  const { STRINGS } = loadLiveCoreModules();
+  const keys = [
+    "switcherPrev",
+    "switcherNext",
+    "switcherPrevFolders",
+    "switcherHiddenFolders",
+    "showAllPane",
+    "paneOptions",
+    "actionMore",
+  ];
+  for (const key of keys) {
+    assert.ok(STRINGS.en[key], `missing en string: ${key}`);
+    assert.ok(STRINGS.zh[key], `missing zh string: ${key}`);
+    assert.equal(typeof STRINGS.en[key], typeof STRINGS.zh[key], `type mismatch for ${key}`);
+  }
+  assert.match(STRINGS.en.switcherPrevFolders(["Alpha", "Beta"]), /Alpha.*Beta/);
+  assert.match(STRINGS.zh.switcherPrevFolders(["甲", "乙"]), /甲.*乙/);
+  assert.match(STRINGS.en.switcherHiddenFolders(["Gamma", "Delta"]), /Gamma.*Delta/);
+  assert.match(STRINGS.zh.switcherHiddenFolders(["丙", "丁"]), /丙.*丁/);
+});
+
+test("styles.css locks pane icon sizing, horizontal switcher scrolling, edge masks, and nav chrome below core styles", () => {
+  const css = readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
+  const marker = "/* === orbit-core-styles:end === */";
+  const markerIdx = css.indexOf(marker);
+  assert.notEqual(markerIdx, -1, "styles.css must preserve orbit-core-styles boundary");
+  const tailCss = css.slice(markerIdx + marker.length);
+
+  assert.equal(/\.split-explorer-switcher[\s\S]*scroll-behavior\s*:\s*smooth/.test(tailCss), false,
+    "switcher container must not enable smooth scrolling during drag/wheel interactions");
+  assert.ok(tailCss.includes(".split-explorer-row .split-explorer-switcher-wrap"), "must style switcher wrapper");
+  assert.ok(tailCss.includes("overflow-x: auto;"), "switcher must scroll horizontally");
+  assert.ok(tailCss.includes("has-overflow-left") && tailCss.includes("has-overflow-right"), "must render edge overflow masks");
+  assert.ok(/\.split-explorer-row \.clickable-icon\s*\{[^}]*flex:\s*0 0 auto;[^}]*width:\s*26px;[^}]*min-width:\s*26px;/s.test(tailCss),
+    "top-row icons must stay 26px without flex shrinking");
+  assert.ok(/\.split-explorer-row \.clickable-icon svg\s*\{[^}]*width:\s*var\(--icon-size, 16px\);[^}]*height:\s*var\(--icon-size, 16px\);/s.test(tailCss),
+    "SVG inside clickable icons must lock width and height");
+  assert.ok(/\.split-explorer-row \.split-explorer-review-button\s*\{[^}]*width:\s*auto;\s*min-width:\s*26px;/s.test(tailCss),
+    "badged review button must allow auto width above min-width");
+  assert.ok(tailCss.includes(".split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after"),
+    "right overflow button must display +N count badge");
+  assert.ok(tailCss.includes(".split-explorer-switch > * {\n  pointer-events: none;\n}"),
+    "preserve child pointer-events rule on folder switches");
+});
+
+test("paintRow omits more-horizontal button, handles horizontal switcher overflow/wheel/nav, and disconnects observers cleanly", () => {
+  const { SplitExplorerCorePlugin, AGENT, makeVault } = loadLiveCoreModules();
+  const folderList = ["Alpha/", "Beta/", "Gamma/", "Delta/", "Epsilon/"];
+  const v = makeVault(folderList);
+  const observers = [];
+  const origObserver = globalThis.ResizeObserver;
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+  globalThis.window = { clearTimeout };
+  globalThis.document = {};
+  globalThis.ResizeObserver = class {
+    constructor(cb) {
+      this.cb = cb;
+      this.targets = [];
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe(target) { this.targets.push(target); }
+    disconnect() { this.disconnected = true; }
+  };
+
+  try {
+    const upperContainer = makeRichEl("div");
+    const upperList = upperContainer.createDiv({ cls: "nav-files-container" });
+    const upperView = {
+      navFileContainerEl: upperList,
+      containerEl: upperContainer,
+      tree: { filter: "" },
+      getSortedFolderItems: () => [],
+      requestSort: () => {},
+      onFileOpen: () => {},
+    };
+    const agentContainer = makeRichEl("div");
+    const agentList = agentContainer.createDiv({ cls: "nav-files-container" });
+    const agentView = {
+      navFileContainerEl: agentList,
+      containerEl: agentContainer,
+      tree: { filter: "" },
+      getSortedFolderItems: () => [],
+      requestSort: () => {},
+    };
+
+    const plugin = new SplitExplorerCorePlugin(
+      {
+        vault: { getRoot: () => v.root, getAbstractFileByPath: (p) => v.get(p) ?? null },
+        workspace: { getLeavesOfType: () => [{ view: upperView }, { view: agentView }], getActiveFile: () => null },
+        saveLocalStorage: () => {},
+      },
+      { id: "split-explorer" },
+    );
+    plugin.classifier = { generation: 1, shows: () => true, visible: () => true, sectionOf: () => "human" };
+    plugin.settings = plugin.sanitize({
+      layout: "panes",
+      switcher: "Alpha\nBeta\nGamma\nDelta\nEpsilon",
+    });
+    plugin.splitActive = true;
+    plugin.agentViews = new WeakSet([agentView]);
+
+    plugin.paintRow(upperView);
+    plugin.paintRow(agentView);
+
+    const upperRow = upperContainer.querySelector(".split-explorer-row");
+    const agentRow = agentContainer.querySelector(".split-explorer-row");
+    assert.ok(upperRow && agentRow, "both panes must render split-explorer-row");
+
+    // 1. No '...' (more-horizontal) action button remains in actions bar
+    const actions = upperRow.querySelector(".split-explorer-actions");
+    assert.equal(actions.querySelector('[data-action="more"]'), null, "more-horizontal button must be removed");
+    assert.equal(
+      actions.querySelectorAll(".split-explorer-action").some((b) => b.dataset.icon === "more-horizontal"),
+      false,
+      "no action button should render more-horizontal icon",
+    );
+    assert.ok(actions.querySelector('[data-action="new"]'), "new button remains");
+    assert.ok(actions.querySelector('[data-action="filter"]'), "filter button remains");
+
+    // 2. Wrap, nav buttons, agent pane nav omission
+    const wrap = upperRow.querySelector(".split-explorer-switcher-wrap");
+    const switcher = wrap.querySelector(".split-explorer-switcher");
+    assert.equal(switcher.getAttribute("role"), "toolbar");
+    const navs = wrap.querySelectorAll(".split-explorer-switcher-nav");
+    const prevBtn = navs.find((el) => el.hasClass("is-prev"));
+    const nextBtn = navs.find((el) => el.hasClass("is-next"));
+    assert.ok(prevBtn && nextBtn, "human pane switcher must include prev and next nav buttons");
+    assert.ok(prevBtn.hasClass("is-hidden") && nextBtn.hasClass("is-hidden"), "nav buttons hidden when no overflow");
+    assert.equal(agentRow.querySelectorAll(".split-explorer-switcher-nav").length, 0, "agent pane must omit nav buttons");
+    assert.ok(agentRow.querySelector(".split-explorer-pane-mark"), "agent pane retains fold toggle mark");
+
+    // 3. Narrow overflow geometry + wheel + smooth step click/keydown
+    const switches = switcher.querySelectorAll(".split-explorer-switch");
+    assert.equal(switches.length, 5);
+    switches.forEach((sw, i) => {
+      sw.offsetLeft = i * 32;
+      sw.offsetWidth = 28;
+    });
+    switcher.clientWidth = 60;
+    switcher.scrollWidth = 160;
+    switcher.scrollLeft = 0;
+
+    plugin.syncSwitcherOverflow(upperView);
+    assert.equal(switcher.hasClass("has-overflow-left"), false);
+    assert.equal(switcher.hasClass("has-overflow-right"), true);
+    assert.equal(prevBtn.hasClass("is-hidden"), true);
+    assert.equal(nextBtn.hasClass("is-hidden"), false);
+    assert.equal(nextBtn.getAttribute("aria-hidden"), "false");
+    assert.equal(nextBtn.dataset.count, "+3");
+    assert.equal(nextBtn.dataset.tooltip, "More folders: Gamma, Delta, Epsilon");
+
+    const wheelPrevented = !switcher.dispatchEvent({ type: "wheel", deltaY: 33, deltaX: 0 });
+    assert.equal(wheelPrevented, true, "vertical wheel on overflowing switcher must preventDefault");
+    assert.equal(switcher.scrollLeft, 33, "vertical wheel scrolls switcher horizontally");
+    assert.equal(switcher.hasClass("has-overflow-left"), true);
+    assert.equal(switcher.hasClass("has-overflow-right"), true);
+    assert.equal(prevBtn.hasClass("is-hidden"), false);
+    assert.equal(prevBtn.dataset.tooltip, "Previous folders: Alpha");
+    assert.equal(nextBtn.dataset.count, "+2");
+    assert.equal(nextBtn.dataset.tooltip, "More folders: Delta, Epsilon");
+
+    nextBtn.dispatchEvent({ type: "click" });
+    assert.deepEqual(switcher.scrollByCalls.at(-1), { left: 84, behavior: "smooth" });
+    assert.equal(switcher.scrollLeft, 100);
+    assert.equal(nextBtn.hasClass("is-hidden"), true);
+    assert.equal(nextBtn.dataset.count, "");
+
+    prevBtn.dispatchEvent({ type: "keydown", key: "Enter" });
+    assert.deepEqual(switcher.scrollByCalls.at(-1), { left: -84, behavior: "smooth" });
+    assert.equal(switcher.scrollLeft, 16);
+
+    // 4. Active switch scrollIntoView triggers only when scope changes
+    const prevCalls = switches.map((s) => s.scrollIntoViewCalls.length);
+    assert.deepEqual(prevCalls, [1, 0, 0, 0, 0], "initial active scope scrolls into view once");
+    plugin.paintRow(upperView);
+    assert.deepEqual(switches.map((s) => s.scrollIntoViewCalls.length), [1, 0, 0, 0, 0], "unchanged scope must not repeat scrollIntoView");
+    plugin.scopes.upper = "Epsilon";
+    plugin.paintRow(upperView);
+    assert.equal(switches[4].scrollIntoViewCalls.length, 1, "scope change scrolls newly active switch into view");
+    assert.deepEqual(switches[4].scrollIntoViewCalls[0], { block: "nearest", inline: "nearest" });
+
+    // 5. ResizeObserver cleanup via removeRow + onunload
+    assert.equal(observers.length, 2, "each rendered row attaches a ResizeObserver");
+    plugin.removeRow(upperView);
+    assert.equal(observers[0].disconnected, true, "removeRow disconnects upper pane ResizeObserver");
+    assert.equal(observers[1].disconnected, false, "other pane ResizeObserver stays active");
+    plugin.paintRow(upperView);
+    assert.equal(observers.length, 3);
+    plugin.onunload();
+    assert.equal(observers[1].disconnected, true, "onunload disconnects agent ResizeObserver");
+    assert.equal(observers[2].disconnected, true, "onunload disconnects rebuilt upper ResizeObserver");
+  } finally {
+    globalThis.ResizeObserver = origObserver;
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+    if (origDocument === undefined) delete globalThis.document;
+    else globalThis.document = origDocument;
+  }
+});
+
+test("watchDrops routes pane contextmenu to moreMenu while addMenuItems provides Pane options submenu and fallback", () => {
+  const { SplitExplorerCorePlugin, setLanguage, menuCfg, MockMenu, makeVault } = loadLiveCoreModules();
+  const v = makeVault(["Alpha/", "Alpha/note.md", "Beta/"]);
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+  globalThis.window = { clearTimeout };
+  globalThis.document = {};
+
+  try {
+    setLanguage("en");
+    const upperContainer = makeRichEl("div");
+    const upperList = upperContainer.createDiv({ cls: "nav-files-container" });
+    const treeItem = upperList.createDiv({ cls: "tree-item" });
+    const folderTitle = treeItem.createDiv({ cls: "tree-item-self nav-folder-title" });
+    folderTitle.dataset.path = "Alpha";
+    const reviewList = upperContainer.createDiv({ cls: "split-explorer-review-list" });
+    const reviewRow = reviewList.createDiv({ cls: "tree-item-self split-explorer-review-row" });
+
+    let sortChangedTo = null;
+    let autoRevealed = 0;
+    const createdCalls = [];
+    const upperView = {
+      navFileContainerEl: upperList,
+      containerEl: upperContainer,
+      tree: { filter: "", setCollapseAll: () => {} },
+      sortOrder: "alphabetical",
+      autoRevealFile: false,
+      setSortOrder: (order) => { sortChangedTo = order; },
+      onToggleAutoReveal: () => { autoRevealed += 1; },
+      onCreateNewNoteClick: () => createdCalls.push("note"),
+      onCreateNewFolderClick: () => createdCalls.push("folder"),
+      getSortedFolderItems: () => [],
+      requestSort: () => {},
+      onFileOpen: () => {},
+    };
+    const otherView = {
+      navFileContainerEl: makeRichEl("div"),
+      getSortedFolderItems: () => [],
+      requestSort: () => {},
+    };
+
+    const plugin = new SplitExplorerCorePlugin(
+      {
+        vault: { getRoot: () => v.root, getAbstractFileByPath: (p) => v.get(p) ?? null },
+        workspace: {
+          getLeavesOfType: () => [{ view: upperView }, { view: otherView }],
+          activeLeaf: { view: otherView },
+          getActiveFile: () => null,
+        },
+        saveLocalStorage: () => {},
+      },
+      { id: "split-explorer" },
+    );
+    plugin.classifier = {
+      generation: 1,
+      shows: () => true,
+      visible: () => true,
+      sectionOf: () => "human",
+      kindOf: () => null,
+      masksOf: () => ({}),
+    };
+    plugin.settings = plugin.sanitize({
+      layout: "panes",
+      switcher: "Alpha\nBeta",
+    });
+    plugin.splitActive = true;
+
+    plugin.paintRow(upperView);
+    plugin.watchDrops(upperView);
+
+    const upperRow = upperContainer.querySelector(".split-explorer-row");
+    const newBtn = upperRow.querySelector('[data-action="new"]');
+    const filterInput = upperRow.createEl("input");
+
+    // 1. Right-click on row opens pane moreMenu with expected entries
+    menuCfg.shownMenus.length = 0;
+    upperRow.dispatchEvent({ type: "contextmenu" });
+    assert.equal(menuCfg.shownMenus.length, 1, "right-clicking pane row must show moreMenu");
+    const rowMenuTitles = menuCfg.shownMenus[0].menu.entries.filter((e) => !e.separator).map((e) => e.title);
+    assert.ok(rowMenuTitles.includes("New note"));
+    assert.ok(rowMenuTitles.includes("New folder"));
+    assert.ok(rowMenuTitles.includes("Show all in this pane"));
+    assert.ok(rowMenuTitles.includes("Alpha"));
+    assert.ok(rowMenuTitles.includes("Beta"));
+    assert.ok(rowMenuTitles.includes("Collapse all"));
+    assert.ok(rowMenuTitles.includes("Expand all"));
+    assert.ok(rowMenuTitles.includes("Auto-reveal current file"));
+    const sortAlpha = menuCfg.shownMenus[0].menu.entries.find((e) => e.title === "File name (Z to A)");
+    assert.ok(sortAlpha, "moreMenu must include sort orders");
+    sortAlpha.onClickFn();
+    assert.equal(sortChangedTo, "alphabeticalReverse");
+    menuCfg.shownMenus[0].menu.entries.find((e) => e.title === "Auto-reveal current file").onClickFn();
+    assert.equal(autoRevealed, 1);
+
+    // 2. Right-click on [data-action="new"] invokes newMenu (New note/folder only), NOT moreMenu
+    menuCfg.shownMenus.length = 0;
+    newBtn.dispatchEvent({ type: "contextmenu" });
+    assert.equal(menuCfg.shownMenus.length, 1);
+    assert.deepEqual(
+      menuCfg.shownMenus[0].menu.entries.map((e) => e.title),
+      ["New note", "New folder"],
+    );
+
+    // 3. Right-click on empty nav container, nav scroll buttons, or empty review list opens moreMenu; tree/review rows/inputs do NOT
+    menuCfg.shownMenus.length = 0;
+    const navNextBtn = upperRow.querySelectorAll(".split-explorer-switcher-nav").find((el) => el.hasClass("is-next"));
+    upperList.dispatchEvent({ type: "contextmenu" });
+    reviewList.dispatchEvent({ type: "contextmenu" });
+    navNextBtn.dispatchEvent({ type: "contextmenu" });
+    assert.equal(menuCfg.shownMenus.length, 3, "empty pane areas and nav buttons must open moreMenu");
+
+    menuCfg.shownMenus.length = 0;
+    folderTitle.dispatchEvent({ type: "contextmenu" });
+    reviewRow.dispatchEvent({ type: "contextmenu" });
+    filterInput.dispatchEvent({ type: "contextmenu" });
+    upperRow.dispatchEvent({ type: "contextmenu", defaultPrevented: true });
+    assert.equal(menuCfg.shownMenus.length, 0, "tree rows, review rows, inputs, and defaultPrevented events must not open moreMenu");
+
+    // 4. Capture listener sets contextView = upperView for addMenuItems even when activeLeaf is otherView
+    folderTitle.dispatchEvent({ type: "contextmenu" });
+    assert.equal(plugin.contextView, upperView);
+    menuCfg.withSubmenu = true;
+    const fileMenu = new MockMenu();
+    plugin.addMenuItems(fileMenu, [v.get("Alpha/note.md")], "file-explorer-context-menu");
+    const paneOpt = fileMenu.entries.find((e) => e.title === "Pane options");
+    assert.ok(paneOpt && paneOpt.submenu, "file-explorer-context-menu must add Pane options submenu");
+    assert.equal(paneOpt.icon, "sliders-horizontal");
+    assert.equal(paneOpt.section, "pane-view");
+    assert.equal(paneOpt.splitExplorerOwn, true);
+    const subTitles = paneOpt.submenu.entries.filter((e) => !e.separator).map((e) => e.title);
+    assert.equal(subTitles.includes("New note"), false, "Pane options submenu omits New note/folder");
+    assert.ok(subTitles.includes("Show all in this pane"));
+    assert.ok(subTitles.includes("Alpha") && subTitles.includes("Beta"));
+    const showAllItem = paneOpt.submenu.entries.find((e) => e.title === "Show all in this pane");
+    showAllItem.onClickFn();
+    assert.equal(plugin.scopes.upper, "", "Pane options Show all targets contextView (upperView), not activeLeaf");
+
+    // 5. Fallback flat 'pane-view' section items when setSubmenu is unavailable
+    menuCfg.withSubmenu = false;
+    const fallbackMenu = new MockMenu();
+    plugin.addMenuItems(fallbackMenu, [v.get("Alpha/note.md")], "file-explorer-context-menu");
+    const paneViewItems = fallbackMenu.entries.filter((e) => e.section === "pane-view");
+    assert.ok(paneViewItems.some((e) => e.title === "Show all in this pane") && paneViewItems.every((e) => e.splitExplorerOwn),
+      "fallback must inline pane-view entries marked splitExplorerOwn");
+
+    // 6. Non-explorer menu sources must not get Pane options
+    const tabMenu = new MockMenu();
+    plugin.addMenuItems(tabMenu, [v.get("Alpha/note.md")], "tab-header");
+    assert.equal(tabMenu.entries.some((e) => e.title === "Pane options" || e.section === "pane-view"), false);
+
+    plugin.onunload();
+    assert.equal(plugin.contextView, null, "onunload clears pending contextView");
+  } finally {
+    menuCfg.withSubmenu = true;
+    setLanguage("en");
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+    if (origDocument === undefined) delete globalThis.document;
+    else globalThis.document = origDocument;
+  }
+});
