@@ -20,9 +20,15 @@ const { inStore } = require("../../orbit-collab-core/store-layout");
 const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
 const reviewStateMod = require("../../orbit-collab-core/review-state");
 const { reviewState, waitsFor, bannerLine, withBanner, MOVES, VERDICTS } = reviewStateMod;
+const canStepFallback = (info, to, actor, asked) => {
+  if (info.state === "approved" && to === "pending") {
+    return info.reviewers.includes(actor) || info.authors.includes(actor) || (!info.authors.length && Boolean(asked) && asked === actor);
+  }
+  return VERDICTS.includes(to) ? info.reviewers.includes(actor) : waitsFor(info, actor, asked);
+};
 const canStep = (info, to, actor, asked) => (typeof reviewStateMod.canStepReview === "function"
   ? reviewStateMod.canStepReview(info, to, actor, { requester: asked })
-  : (VERDICTS.includes(to) ? info.reviewers.includes(actor) : waitsFor(info, actor, asked)));
+  : canStepFallback(info, to, actor, asked));
 const { mayResend } = require("../../orbit-collab-core/activity");
 // Decisions' own reader of fences, comments and front matter (placement.js layout), so a block is exempt only where
 // Decisions itself would put one.
@@ -173,15 +179,16 @@ function keyExempt(key, before, after, { actor = "", frontmatter = null, maintai
 // Whether `after` is exactly what Orbit's review service (orbit-collab-core/review.js step and ensureDecision) writes
 // into `before` for a move the actor may make. A step patches the front matter through the canonical writer
 // (properties.plan) and puts the banner (review-state.js bannerLine for the new state, the reviewers, the actor) on the
-// first body line (withBanner); the move must be in MOVES for the page's state, a verdict (approved, changes-requested,
-// pending) only by one of the page's reviewers, a reported revision only by an author or, on a page without a member
-// author, by the member who asked for the review (`requester`, review-state.js reviewRequester, which the engine reads
-// from the journal; a string, or a function of the page's review state). Who may move is review-state.js waitsFor for
-// the page's state, and a reviewer may also approve a page waiting for its authors or reopen an approved one (MOVES).
+// first body line (withBanner); the move must be in MOVES for the page's state, a verdict (approved, changes-requested)
+// by one of the page's reviewers, reopening an approved page (approved -> pending) by a reviewer, an author, or (without
+// one) the requester, and a reported revision only by an author or, on a page without a member author, by the member who
+// asked for the review (`requester`, review-state.js reviewRequester, which the engine reads from the journal; a string,
+// or a function of the page's review state). Who may move is review-state.js canStepReview / waitsFor for the page's
+// state, and a reviewer may also approve a page waiting for its authors or reopen an approved one (MOVES).
 // A page's review decision changes only as review.js decisionFor changes it: where the page has none, or its decision
 // is deleted or archived (replaceable), to the page's own review decision (pageDecision), by a verdict or by
-// review.request (ensureDecision), the latter by an author or, without one, by the new decision's owner. `path` is the
-// page's vault path. → the state moved to, "request", or "".
+// review.request (ensureDecision), the latter by an author or (when unauthored or a reviewer) by the new decision's owner.
+// `path` is the page's vault path. → the state moved to, "request", or "".
 function reviewMove(before, after, { actor, requester = "", decisionOf = null, path = "" }) {
   if (!actor) return "";
   const old = parsed(before), next = parsed(after);
@@ -203,7 +210,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
     if (same(withBanner(planned.text, bannerLine(to, info.reviewers, actor)))) return to;
   }
   // review.request: only orbit_review_decision changes, to the page's new review decision.
-  if (nextDecision !== (info.decisionId || undefined) && newDecision(nextDecision) && (info.authors.includes(actor) || (!info.authors.length && ask(nextDecision).owner === actor))) {
+  if (nextDecision !== (info.decisionId || undefined) && newDecision(nextDecision) && (info.authors.includes(actor) || ((!info.authors.length || info.reviewers.includes(actor)) && ask(nextDecision)?.owner === actor))) {
     const planned = props.plan(before, { patch: { orbit_review_decision: nextDecision } });
     if (!planned.refused && same(planned.text)) return "request";
   }

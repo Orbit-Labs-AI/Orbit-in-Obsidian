@@ -45,6 +45,8 @@ const { restoreLeaves, cancelRestoreLeaves, restoringLeaves } = require("../src/
 const { kindOf, isProtectedDir, hasEnvMarker, companionLocked } = require("../src/private-sort");
 const SyncPlugin = require("../src/plugin");
 const access = require("../../orbit-collab-core/access");
+const props = require("../../orbit-collab-core/properties");
+const reviewStateMod = require("../../orbit-collab-core/review-state");
 const { t } = require("../../orbit-collab-core/i18n");
 const decisionBlock = id => `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\``;
 const { placeBlock } = require("../../orbit-decisions/src/placement");
@@ -1004,5 +1006,100 @@ test("PERF-07: incremental trackedFiles avoids repeat full ls-files and markDirt
     assert.equal(eng.dirty, true);
   } finally {
     s.cleanup();
+  }
+});
+
+test("V3-13 (#74): access-guard allows reviewer ensureDecision with non-empty Author and author approved -> pending", () => {
+  const pagePath = "产品/规则/审阅页.md";
+  const pageLink = "审阅 [[产品/规则/审阅页|审阅页]]";
+  const pageAlice = "55555555-6666-4777-8888-aaaaaaaaaaaa";
+  const pageBob = "66666666-7777-4888-9999-bbbbbbbbbbbb";
+  const decisions = {
+    [pageAlice]: { exists: true, deleted: false, archived: false, owner: "alice", rationale: pageLink, options: ["approve", "revise"] },
+    [pageBob]: { exists: true, deleted: false, archived: false, owner: "bob", rationale: pageLink, options: ["approve", "revise"] },
+  };
+  const decisionOf = id => decisions[id] || { exists: false };
+  const members = new Set(["maint", "carol", "alice", "bob"]);
+
+  // 1) Reviewer calling ensureDecision (review.request) on a page with non-empty Author.
+  const pendingWithAuthor = [
+    "---",
+    "added: 2026-11-01",
+    "Author:",
+    "  - maint",
+    "  - carol",
+    "origin: agent",
+    "status: review",
+    "orbit_reviewers:",
+    "  - alice",
+    "---",
+    "",
+    "> [!danger] Agent 撰写 · 待 alice 审阅",
+    "",
+    "Body.",
+    "",
+  ].join("\n");
+  const reqAliceDecision = props.plan(pendingWithAuthor, { patch: { orbit_review_decision: pageAlice } }).text;
+  const reqBobDecision = props.plan(pendingWithAuthor, { patch: { orbit_review_decision: pageBob } }).text;
+
+  assert.equal(guard.reviewMove(pendingWithAuthor, reqAliceDecision, { actor: "alice", decisionOf, path: pagePath }), "request");
+  assert.deepEqual(guard.judgeChange({ path: pagePath, actor: "alice", before: pendingWithAuthor, after: reqAliceDecision, decisionOf, members }), { exempt: true, mixed: false, kinds: ["review"] });
+  assert.equal(guard.reviewMove(pendingWithAuthor, reqBobDecision, { actor: "alice", decisionOf, path: pagePath }), "", "reviewer cannot attach another user's decision");
+  assert.equal(guard.reviewMove(pendingWithAuthor, reqAliceDecision, { actor: "carol", decisionOf, path: pagePath }), "request", "author can attach page review decision");
+  assert.equal(guard.reviewMove(pendingWithAuthor, reqBobDecision, { actor: "bob", decisionOf, path: pagePath }), "", "non-author non-reviewer cannot attach own decision when Author is non-empty");
+  assert.equal(guard.judgeChange({ path: pagePath, actor: "bob", before: pendingWithAuthor, after: reqBobDecision, decisionOf, members }).exempt, false);
+
+  // 2) Author reopening an approved page (approved -> pending) and requester fallback when Author is empty.
+  const approvedWithAuthor = [
+    "---",
+    "added: 2026-11-01",
+    "Author:",
+    "  - maint",
+    "  - carol",
+    "origin: agent",
+    "orbit_review: approved",
+    "orbit_review_round: 1",
+    `orbit_review_decision: ${pageAlice}`,
+    "orbit_reviewers:",
+    "  - alice",
+    "---",
+    "",
+    "> [!danger] Agent 撰写 · alice 已审阅通过",
+    "",
+    "Body.",
+    "",
+  ].join("\n");
+  const reopenedByCarol = reviewStateMod.withBanner(
+    props.plan(approvedWithAuthor, { patch: { orbit_review: "pending", orbit_review_round: 2, status: "review" } }).text,
+    reviewStateMod.bannerLine("pending", ["alice"], "carol"),
+  );
+  assert.equal(guard.reviewMove(approvedWithAuthor, reopenedByCarol, { actor: "carol", decisionOf, path: pagePath }), "pending");
+  assert.deepEqual(guard.judgeChange({ path: pagePath, actor: "carol", before: approvedWithAuthor, after: reopenedByCarol, decisionOf, members }), { exempt: true, mixed: false, kinds: ["review"] });
+  assert.equal(guard.reviewMove(approvedWithAuthor, reopenedByCarol, { actor: "alice", decisionOf, path: pagePath }), "pending");
+  assert.equal(guard.reviewMove(approvedWithAuthor, reopenedByCarol, { actor: "bob", decisionOf, path: pagePath }), "");
+  assert.equal(guard.judgeChange({ path: pagePath, actor: "bob", before: approvedWithAuthor, after: reopenedByCarol, decisionOf, members }).exempt, false);
+
+  const approvedNoAuthor = approvedWithAuthor.replace("Author:\n  - maint\n  - carol", "Author: []");
+  const reopenedNoAuthor = reviewStateMod.withBanner(
+    props.plan(approvedNoAuthor, { patch: { orbit_review: "pending", orbit_review_round: 2, status: "review" } }).text,
+    reviewStateMod.bannerLine("pending", ["alice"], "carol"),
+  );
+  assert.equal(guard.reviewMove(approvedNoAuthor, reopenedNoAuthor, { actor: "carol", requester: "carol", decisionOf, path: pagePath }), "pending");
+  assert.equal(guard.reviewMove(approvedNoAuthor, reopenedNoAuthor, { actor: "bob", requester: "carol", decisionOf, path: pagePath }), "");
+  assert.equal(guard.reviewMove(approvedNoAuthor, reopenedNoAuthor, { actor: "carol", requester: "", decisionOf, path: pagePath }), "");
+
+  // 3) Verify canStep delegates to reviewStateMod.canStepReview when available.
+  const origCanStepReview = reviewStateMod.canStepReview;
+  const calls = [];
+  try {
+    reviewStateMod.canStepReview = (info, to, actor, opts) => {
+      calls.push({ state: info.state, to, actor, opts });
+      return to === "pending" && info.authors.includes(actor);
+    };
+    assert.equal(guard.reviewMove(approvedWithAuthor, reopenedByCarol, { actor: "carol", requester: "asked-user", decisionOf, path: pagePath }), "pending");
+    assert.deepEqual(calls, [{ state: "approved", to: "pending", actor: "carol", opts: { requester: "asked-user" } }]);
+  } finally {
+    if (origCanStepReview === undefined) delete reviewStateMod.canStepReview;
+    else reviewStateMod.canStepReview = origCanStepReview;
   }
 });
