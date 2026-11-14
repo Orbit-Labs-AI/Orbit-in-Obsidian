@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29.48d6ad1";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29";
 const __orbitModules = {
 "split-explorer/src/plugin.js": (module, exports) => {
 'use strict';
@@ -1670,7 +1670,7 @@ const isStoreRoot = (path) => STORE_ROOTS.includes(String(path).toLowerCase());
 const TOOLS_FOLDER = 'tools';
 const TEAM_CONFIG = Object.freeze(['obsidian', 'sync.json']);
 const PROTECTION_FILE = 'protection.json';
-const DEFAULT_MAINTAINERS = Object.freeze(['yhyfhgs']);
+const DEFAULT_MAINTAINERS = Object.freeze([]);
 
 const HISTORY_PLACE = 'log/explorer';
 const HISTORY_MOVED_KEY = 'split-explorer-history-moved';
@@ -3706,6 +3706,7 @@ module.exports = {
 
 const { Notice, TFolder, setTooltip } = require('obsidian');
 const { orbitOf } = __orbitUse("orbit-core/runtime/capabilities.js");
+const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
 const { rootNames, teamConfigPath } = __orbitUse("orbit-core/collab/vault-paths.js");
 const { YIELD_MS, yieldToFrame } = __orbitUse("split-explorer/src/constants.js");
 const { inside } = __orbitUse("split-explorer/src/disk-move.js");
@@ -3767,11 +3768,41 @@ async function readMemberMarker(app, folder) {
   }
 }
 
+function gitConfigUserEmail(configText) {
+  if (typeof configText !== 'string' || !configText) return null;
+  let inUser = false;
+  let email = null;
+  for (const rawLine of configText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+    const sec = /^\[([^\]]+)\]/.exec(line);
+    if (sec) {
+      inUser = sec[1].trim().toLowerCase() === 'user';
+      continue;
+    }
+    if (!inUser) continue;
+    const eq = line.indexOf('=');
+    if (eq < 0) continue;
+    if (line.slice(0, eq).trim().toLowerCase() !== 'email') continue;
+    let value = line.slice(eq + 1).trim();
+    if (value.startsWith('"') && value.includes('"', 1)) {
+      value = value.slice(1, value.indexOf('"', 1));
+    } else if (value.startsWith("'") && value.includes("'", 1)) {
+      value = value.slice(1, value.indexOf("'", 1));
+    } else {
+      value = value.replace(/\s+[#;].*$/, '').trim();
+    }
+    if (value) email = value;
+  }
+  return email;
+}
+
 class PolicyController {
   constructor(plugin, { onLoginResolved = null } = {}) {
     this.plugin = plugin;
     this.onLoginResolved = onLoginResolved;
     this.maintainers = [...DEFAULT_MAINTAINERS];
+    this.maintainersExplicit = false;
     this.protection = null;
     this.login = null;
     this.loginPromise = null;
@@ -3785,12 +3816,16 @@ class PolicyController {
   }
 
   identityApi() {
-    return orbitOf(this.app).capability('identity')
-      ?? this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN)?.api
-      ?? null;
+    const cap = orbitOf(this.app).capability('identity');
+    if (cap) return cap;
+    const enabled = this.app?.plugins?.enabledPlugins;
+    if (enabled && typeof enabled.has === 'function' && !enabled.has(IDENTITY_PLUGIN)) return null;
+    return this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN)?.api ?? null;
   }
 
   identityPlugin() {
+    const enabled = this.app?.plugins?.enabledPlugins;
+    if (enabled && typeof enabled.has === 'function' && !enabled.has(IDENTITY_PLUGIN)) return null;
     return this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? null;
   }
 
@@ -3822,20 +3857,37 @@ class PolicyController {
     return typeof raw === 'string' && raw.trim() ? raw.trim().replace(/^@/, '').toLowerCase() : null;
   }
 
+  async loginFromGitConfig() {
+    try {
+      const adapter = this.app?.vault?.adapter;
+      if (!adapter || typeof adapter.read !== 'function') return null;
+      if (typeof adapter.exists === 'function' && !(await adapter.exists('.git/config'))) return null;
+      const raw = await adapter.read('.git/config');
+      return loginFromEmail(gitConfigUserEmail(raw));
+    } catch {
+      return null;
+    }
+  }
+
   async refreshLogin() {
     if (this.loginPromise) return this.loginPromise;
     this.loginPromise = (async () => {
       let next = null;
       const api = this.identityApi();
       const mod = this.identityPlugin();
-      try {
-        if (typeof api?.actor === 'function') next = await api.actor();
-        else if (typeof mod?.getActor === 'function') next = await mod.getActor();
-        else if (typeof api?.refresh === 'function') next = (await api.refresh())?.login ?? api?.actor?.();
-      } catch {
-        next = null;
+      if (api || mod) {
+        try {
+          if (typeof api?.actor === 'function') next = await api.actor();
+          else if (typeof mod?.getActor === 'function') next = await mod.getActor();
+          else if (typeof api?.refresh === 'function') next = (await api.refresh())?.login ?? api?.actor?.();
+        } catch {
+          next = null;
+        }
+        if (!next) next = this.actorLogin();
+      } else {
+        // Standalone fallback when orbit-identity is absent or disabled (`V2-COMP-03`).
+        next = await this.loginFromGitConfig();
       }
-      if (!next) next = this.actorLogin();
       const normalized = typeof next === 'string' && next.trim() ? next.trim().replace(/^@/, '').toLowerCase() : null;
       const changed = normalized !== this.login;
       this.login = normalized;
@@ -3854,18 +3906,32 @@ class PolicyController {
   }
 
   async loadTeamConfig() {
+    this.maintainersExplicit = false;
     try {
-      const { adapter } = this.app.vault;
-      const path = this.configPath(TEAM_CONFIG[1]);
-      if (await adapter.exists(path)) {
-        const parsed = JSON.parse(await adapter.read(path));
-        if (Array.isArray(parsed?.maintainers) && parsed.maintainers.length) {
-          this.maintainers = parsed.maintainers.filter((m) => typeof m === 'string' && m.trim()).map((m) => m.trim().toLowerCase());
-          return;
+      const adapter = this.app?.vault?.adapter;
+      if (adapter && typeof adapter.read === 'function') {
+        const names = rootNames(this.app);
+        const candidates = [teamConfigPath(names, TEAM_CONFIG[1])];
+        for (const root of ['Tools', 'tools']) {
+          const alt = `${root}/${TEAM_CONFIG[0]}/${TEAM_CONFIG[1]}`;
+          if (!candidates.includes(alt)) candidates.push(alt);
+        }
+        for (const path of candidates) {
+          if (typeof adapter.exists === 'function' && !(await adapter.exists(path))) continue;
+          const parsed = JSON.parse(await adapter.read(path));
+          if (Array.isArray(parsed?.maintainers)) {
+            this.maintainers = parsed.maintainers
+              .filter((m) => typeof m === 'string' && m.trim())
+              .map((m) => m.trim().replace(/^@/, '').toLowerCase());
+            this.maintainersExplicit = true;
+            return;
+          }
+          break;
         }
       }
     } catch { /* fall back */ }
-    this.maintainers = [...DEFAULT_MAINTAINERS];
+    const team = this.teamSettings();
+    this.maintainers = team?.maintainers?.length ? [...team.maintainers] : [...DEFAULT_MAINTAINERS];
   }
 
   async loadProtection() {
@@ -3880,10 +3946,19 @@ class PolicyController {
     this.protection = null;
   }
 
+  configuredMaintainers() {
+    if (this.maintainers.length) return this.maintainers;
+    if (!this.maintainersExplicit) {
+      const team = this.teamSettings();
+      if (team?.maintainers?.length) return team.maintainers;
+    }
+    return DEFAULT_MAINTAINERS;
+  }
+
   isMaintainer() {
     const login = this.actorLogin();
     if (!login) return !this.identityApi() && !this.identityPlugin() && !this.syncPlugin();
-    return this.maintainers.includes(login);
+    return this.configuredMaintainers().includes(login);
   }
 
   teamSettings() {
@@ -3894,7 +3969,7 @@ class PolicyController {
     const team = this.teamSettings();
     const shared = new Set(team?.shared ?? []);
     const locked = Boolean(team && !team.editable);
-    const maintainers = team?.maintainers?.length ? team.maintainers : this.maintainers;
+    const maintainers = !this.maintainersExplicit && team?.maintainers?.length ? team.maintainers : this.configuredMaintainers();
     return { team, shared, locked, maintainers };
   }
 
@@ -3912,7 +3987,7 @@ class PolicyController {
     const t = getT();
     const note = card.createEl?.('p', { cls: 'split-explorer-team-note' });
     if (!note) return;
-    const who = policy.maintainers.length ? policy.maintainers.join(', ') : DEFAULT_MAINTAINERS.join(', ');
+    const who = policy.maintainers.join(', ');
     note.setText(policy.locked ? t.teamIntro(who) : t.teamMaintainer);
   }
 
@@ -3986,12 +4061,12 @@ class PolicyController {
   }
 
   topText() {
-    const who = (this.maintainers.length ? this.maintainers : DEFAULT_MAINTAINERS).join(', ');
+    const who = this.configuredMaintainers().join(', ');
     return getT().topOnly(who);
   }
 
   protectedText() {
-    const who = (this.maintainers.length ? this.maintainers : DEFAULT_MAINTAINERS).join(', ');
+    const who = this.configuredMaintainers().join(', ');
     return getT().protectedOnly(who);
   }
 
@@ -4003,7 +4078,7 @@ class PolicyController {
     if (!path && !target) return null;
     const res = api.can(action, path || target, { actor: this.actorLogin(), ...(target && path ? { to: target } : {}) });
     if (!res || res.ok) return null;
-    const owners = res.owners?.length ? res.owners : this.maintainers;
+    const owners = res.owners?.length ? res.owners : this.configuredMaintainers();
     const who = owners.join(', ');
     if (res.enforced) return { kind: 'access', who, enforced: true };
     if (!quiet) this.remindAccess(path || target, who);
@@ -4057,7 +4132,7 @@ class PolicyController {
     if (!reason) return '';
     if (reason === 'top' || reason?.kind === 'top') return this.topText();
     if (reason === 'protected' || reason?.kind === 'protected') return this.protectedText();
-    if (reason?.kind === 'access') return getT().accessOnly(reason.who || this.maintainers.join(', '));
+    if (reason?.kind === 'access') return getT().accessOnly(reason.who || this.configuredMaintainers().join(', '));
     return String(reason);
   }
 
@@ -4193,6 +4268,7 @@ class PolicyController {
 }
 
 module.exports = {
+  gitConfigUserEmail,
   inProtection,
   parseProtection,
   memberLoginFromFolderName,
@@ -4993,6 +5069,43 @@ module.exports = {
   agentFolderOf,
   within,
   spellAs,
+};
+
+},
+"orbit-core/runtime/login.js": (module, exports) => {
+"use strict";
+
+const LOGIN_RE = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+
+function normalizeLogin(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function validLogin(value) {
+  return typeof value === "string" && LOGIN_RE.test(value);
+}
+
+function loginFromEmail(email) {
+  if (typeof email !== "string") return null;
+  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
+  const login = match?.[1]?.toLowerCase();
+  return login && validLogin(login) ? login : null;
+}
+
+function safeFileSegment(value, fallback = "unknown") {
+  const clean = String(value || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return clean || fallback;
+}
+
+module.exports = {
+  LOGIN_RE,
+  normalizeLogin,
+  validLogin,
+  loginFromEmail,
+  safeFileSegment,
 };
 
 },
@@ -6765,8 +6878,8 @@ const { STRINGS, extendStrings } = __orbitUse("split-explorer/src/strings-core.j
 // keeping the shared Personal-capable strings module free of Collab terminology.
 extendStrings({
   en: {
-    topOnly: (who) => `Top-level folders are managed by the maintainers; please contact ${who}`,
-    protectedOnly: (who) => `This place is managed by the maintainers; please contact ${who}`,
+    topOnly: (who) => (who ? `Top-level folders are managed by the maintainers; please contact ${who}` : 'Top-level folders are managed by the maintainers.'),
+    protectedOnly: (who) => (who ? `This place is managed by the maintainers; please contact ${who}` : 'This place is managed by the maintainers.'),
     memberRoot: 'Member root',
     memberRootDesc: 'Choosing this top-level folder in its pane opens your own folders, as Orbit Identity knows you (folders bound to your GitHub login by Orbit Collab, or named “alias (@login)”), and closes the other members’. Empty: nothing opens.',
     reviewButton: (n) => (n ? `To review: ${n} ${n === 1 ? 'page waits' : 'pages wait'} for you` : 'To review: no page waits for you'),
@@ -6776,15 +6889,17 @@ extendStrings({
     reviewBack: 'Back to the files',
     reviewChanges: 'Changes requested',
     reviewRound: (n) => `Round ${n}`,
-    accessOnly: (who) => `${who} ${who.includes(',') ? 'are' : 'is'} in charge here; please contact ${who}`,
-    accessNotice: (who) => `${who} ${who.includes(',') ? 'are' : 'is'} in charge here. The team’s permissions only remind for now.`,
+    accessOnly: (who) => (who ? `${who} ${who.includes(',') ? 'are' : 'is'} in charge here; please contact ${who}` : 'Only folder owners may change this path.'),
+    accessNotice: (who) => (who ? `${who} ${who.includes(',') ? 'are' : 'is'} in charge here. The team’s permissions only remind for now.` : 'The team’s permissions only remind for now.'),
     ownersTip: (who, duty) => `Owners: ${who}${duty ? ` · ${duty}` : ''}`,
     ownersFrom: (who, folder) => `${who} (inherited from ${folder})`,
     ownersSeparator: '; ',
     accessMenu: 'Owners and permissions…',
     team: 'Team',
     teamTip: 'The team shares this setting: every member gets the same value.',
-    teamIntro: (maintainers) => `Team settings · managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device. Your name in the history and Keep a change history stay on this device.`,
+    teamIntro: (maintainers) => (maintainers
+      ? `Team settings · managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device. Your name in the history and Keep a change history stay on this device.`
+      : 'Team settings · managed by the maintainers. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device. Your name in the history and Keep a change history stay on this device.'),
     teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync. Your name in the history and Keep a change history stay on this device.',
     languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity’s settings.`,
     authorIdentity: (login) => `Changes made here are recorded as ${login}, the GitHub account that Orbit Identity knows on this device. The name below is used only when Orbit Identity is not running.`,
@@ -6795,8 +6910,8 @@ extendStrings({
     historyIntro: 'Changes are recorded one file per device and month: in the Orbit collaboration store (log/explorer) when the vault has one, else in .split-explorer-history at the vault root. Git shares them like any other file, so every device can undo a change or restore an earlier split. Each device removes its own files older than three months; saved splits with a name are kept.',
   },
   zh: {
-    topOnly: (who) => `一级文件夹由维护者管理，请联系 ${who}`,
-    protectedOnly: (who) => `这里由维护者管理，请联系 ${who}`,
+    topOnly: (who) => (who ? `一级文件夹由维护者管理，请联系 ${who}` : '一级文件夹由维护者管理。'),
+    protectedOnly: (who) => (who ? `这里由维护者管理，请联系 ${who}` : '这里由维护者管理。'),
     memberRoot: '成员根目录',
     memberRootDesc: '在所在的栏中选择这个一级文件夹时，展开 Orbit Identity 识别的你自己的文件夹（Orbit Collab 绑定到你的 GitHub 账号的文件夹，或名为“别名 (@账号)”的文件夹），并收起其他成员的文件夹。留空：不展开任何文件夹。',
     reviewButton: (n) => (n ? `待审阅：${n} 个页面等你审阅` : '待审阅：没有等你审阅的页面'),
@@ -6806,15 +6921,17 @@ extendStrings({
     reviewBack: '返回文件列表',
     reviewChanges: '需修改',
     reviewRound: (n) => `第 ${n} 轮`,
-    accessOnly: (who) => `这里由 ${who} 负责，请联系 ${who}`,
-    accessNotice: (who) => `这里由 ${who} 负责（当前仅提示）。`,
+    accessOnly: (who) => (who ? `这里由 ${who} 负责，请联系 ${who}` : '仅文件夹负责人可修改此处。'),
+    accessNotice: (who) => (who ? `这里由 ${who} 负责（当前仅提示）。` : '此处权限仅提示。'),
     ownersTip: (who, duty) => `负责人：${who}${duty ? ` · ${duty}` : ''}`,
     ownersFrom: (who, folder) => `${who}（继承自 ${folder}）`,
     ownersSeparator: '；',
     accessMenu: '负责人与权限…',
     team: '团队',
     teamTip: '这是团队共享的设置：每位成员的值都相同。',
-    teamIntro: (maintainers) => `团队设置 · 由 ${maintainers} 统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。“你在历史中的名字”和“记录更改历史”只属于本设备。`,
+    teamIntro: (maintainers) => (maintainers
+      ? `团队设置 · 由 ${maintainers} 统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。“你在历史中的名字”和“记录更改历史”只属于本设备。`
+      : '团队设置 · 由维护者统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。“你在历史中的名字”和“记录更改历史”只属于本设备。'),
     teamMaintainer: '团队设置：标有“团队”的设置对每位成员都相同。你是维护者，你的修改会通过 Orbit Sync 同步给所有人。“你在历史中的名字”和“记录更改历史”只属于本设备。',
     languageSuite: (name) => `跟随 Orbit Identity：${name}。请在 Orbit Identity 的设置中修改。`,
     authorIdentity: (login) => `本设备的更改记为 ${login}，即 Orbit Identity 在本设备上识别的 GitHub 账号。只有 Orbit Identity 未运行时才使用下面的名字。`,

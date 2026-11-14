@@ -46,7 +46,7 @@ const { reviewState } = require("../../orbit-collab-core/review-state");
 const { pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
 const { followLayout } = require("../../orbit-collab-core/store-layout");
 // Deleted pages (0.1.0): content tied to a deleted page leaves the active tabs while the page stays deleted.
-const { boundDecision, documentArchived, documentLifecycle } = require("../../orbit-collab-core/notifications");
+const { boundDecision, documentArchived, documentLifecycle } = require("../../orbit-core/collab/notification-links");
 
 // Every tab starts on "Related to me": the symbolic @me, resolved to Identity's actor at each render, so an actor that
 // arrives late or changes applies at once (orbit-identity:changed re-renders) and no tab is left on All.

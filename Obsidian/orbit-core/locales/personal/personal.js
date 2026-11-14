@@ -52,5 +52,6 @@ module.exports = {
   "Rebuilding reads the tasks and their history again on this device. Your notes stay as they are.": "重建会在这台设备上重新读取任务及其改动记录。你的笔记保持不变。",
   "Caches rebuilt.": "缓存已重建。",
   "Nothing to report.": "没有需要报告的内容。",
-  "diagnostics.recent takes limit, level, plugin, event and since.": "diagnostics.recent 只接受 limit、level、plugin、event 和 since。"
+  "diagnostics.recent takes limit, level, plugin, event and since.": "diagnostics.recent 只接受 limit、level、plugin、event 和 since。",
+  "The note {path} is unavailable. It may have been moved or deleted.": "笔记 {path} 不可用，可能已被移动或删除。"
 };

@@ -5,7 +5,7 @@
 const { setIcon } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { observedItem, stable, changedPair } = require("../../orbit-collab-core/history-store");
-const { documentEvents, documentLifecycle } = require("../../orbit-collab-core/notifications");
+const { documentEvents, documentLifecycle } = require("../../orbit-core/collab/notification-links");
 const { relativeTime } = require("../../orbit-collab-core/ui-kit");
 const { TASK_FIELDS, element, errorText, dateTime, fieldLabel, followTasks, documentLinks, noteName } = require("./ui");
 

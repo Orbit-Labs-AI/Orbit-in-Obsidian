@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29.48d6ad1";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29";
 const __orbitModules = {
 "orbit-decisions/src/plugin.js": (module, exports) => {
 "use strict";
@@ -36,7 +36,7 @@ const permissions = __orbitUse("orbit-core/collab/permissions.js");
 const { manages } = __orbitUse("orbit-decisions/src/admin.js");
 const { safePath, archivedPath } = __orbitUse("orbit-core/collab/markdown.js");
 const { place, followLayout } = __orbitUse("orbit-core/collab/store-layout.js");
-const { newId } = __orbitUse("orbit-decisions/src/core.js");
+const { newId } = __orbitUse("orbit-core/runtime/ids.js");
 // Review decisions: the page each one reviews.
 const { reviewsByDecision } = __orbitUse("orbit-core/collab/trajectory.js");
 
@@ -56,6 +56,7 @@ const DECISION_LOCALES = [
   __orbitUse("orbit-core/locales/collab/reviews.js"),
   __orbitUse("orbit-core/locales/collab/ui-dialogs.js"),
   __orbitUse("orbit-core/locales/collab/ui-widgets.js"),
+  { "Document deleted": "文档已删除" },
 ];
 registerCatalogs(DECISION_LOCALES);
 // Ending a vote (results.js), lists as options (lists.js), where a block may go (placement.js) and the quick vote (quick.js).
@@ -656,7 +657,9 @@ const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { manages } = __orbitUse("orbit-decisions/src/admin.js");
 const { safePath, archivedPath } = __orbitUse("orbit-core/collab/markdown.js");
 const { inStore } = __orbitUse("orbit-core/collab/store-layout.js");
-const { newId, validLogin, safeNotePath } = __orbitUse("orbit-decisions/src/core.js");
+const { newId } = __orbitUse("orbit-core/runtime/ids.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const { reviewsByDecision, journalListing, decisionRecords } = __orbitUse("orbit-core/collab/trajectory.js");
 const { voteResult, tieBreakerOf, tiebreakReady, reviewShape, GRACE_MS } = __orbitUse("orbit-decisions/src/results.js");
 const { checkVote } = __orbitUse("orbit-decisions/src/lists.js");
@@ -1205,7 +1208,7 @@ module.exports = { DecisionRequests };
 const { TFile } = require("obsidian");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { safePath, archivedPath } = __orbitUse("orbit-core/collab/markdown.js");
-const { parseDecisionBlock } = __orbitUse("orbit-decisions/src/core.js");
+const { parseDecisionBlock } = __orbitUse("orbit-core/collab/decisions-tally.js");
 const { blockedAtLine } = __orbitUse("orbit-decisions/src/placement.js");
 const { fenceOpener, fencedBlocks, isDecisionFence, splitLinePrefix, quoteBlankLine, unquote } = __orbitUse("orbit-decisions/src/fences.js");
 const { listItem } = __orbitUse("orbit-decisions/src/lists.js");
@@ -3737,18 +3740,216 @@ module.exports = { parseListSelection, optionLines, checkVote, listItem, cleanQu
 },
 "orbit-decisions/src/placement.js": (module, exports) => {
 "use strict";
-// Where an agent's vote goes in a page (decision.create with insert): after line N (1-based; 0 is the top of the body,
-// after the front matter), after the paragraph or list that holds the one line matching `after`, at the end of the one
-// section whose heading matches `heading`, or at the end of the page. A mention line, when given, sits directly above
-// the block, and blank lines keep it apart from the text around it. Matches inside front matter, code fences (also
-// indented ones, as in a list item, quoted ones and ~~~ fences), HTML comments and Obsidian %% comments never count; no match or several matches are
-// refused. blockedAt applies the same rule to a cursor (the slash menu, Turn into a vote and the commands). Pure: text
-// in, text and the fence's line out.
 
-const { MAX_SCAN_LINE, unquote, splitLinePrefix, quoteBlankLine, fenceOpener, fenceCloses, fenceLeft } = __orbitUse("orbit-decisions/src/fences.js");
+const { placeBlock, layout, blockedAt, blockedAtLine, headingOf } = __orbitUse("orbit-core/collab/placement.js");
+
+module.exports = { placeBlock, layout, blockedAt, blockedAtLine, headingOf };
+
+},
+"orbit-core/collab/placement.js": (module, exports) => {
+"use strict";
+
+/**
+ * Pure reference-block placement, insertion, and removal helpers for `orbit-decision` fences (`V2-ARCH-02`, `S4-13`).
+ */
+
+const { fenceOpener, fenceCloses, fenceLeft } = __orbitUse("orbit-core/markdown/fences.js");
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MAX_SCAN_LINE = 4096;
+
+const isDecisionFence = (info) => String(info || "").split(/\s+/)[0] === "orbit-decision";
+
+function splitQuoteIndent(line) {
+  const s = String(line || "");
+  let i = 0, depth = 0, quoteEnd = 0;
+  while (i < s.length) {
+    let ws = i;
+    let count = 0;
+    while (ws < s.length && count < 3 && (s[ws] === " " || s[ws] === "\t")) { ws++; count++; }
+    if (s[ws] !== ">") break;
+    depth++;
+    i = ws + 1;
+    if (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
+    quoteEnd = i;
+  }
+  const indentStart = quoteEnd;
+  let indentEnd = quoteEnd;
+  while (indentEnd < s.length && (s[indentEnd] === " " || s[indentEnd] === "\t")) indentEnd++;
+  const rawQuote = s.slice(0, quoteEnd);
+  const indent = s.slice(indentStart, indentEnd);
+  const body = s.slice(indentEnd);
+  let normalizedQuote = "";
+  if (depth > 0) {
+    const segs = [];
+    for (let k = 0; k < rawQuote.length; k++) {
+      if (rawQuote[k] === ">") segs.push(">");
+    }
+    normalizedQuote = `${segs.join(" ")} `;
+  }
+  return { depth, rawQuote, quote: normalizedQuote, indent, body };
+}
+
+function unquote(line) {
+  const { depth, rawQuote, indent, body } = splitQuoteIndent(line);
+  return { depth, quote: rawQuote, rest: `${indent}${body}` };
+}
+
+function listMarkerWidth(body) {
+  if (typeof body !== "string" || body.length < 2) return 0;
+  const first = body[0];
+  if ((first === "-" || first === "*" || first === "+") && (body[1] === " " || body[1] === "\t")) return 2;
+  let i = 0;
+  while (i < body.length && i < 9 && body[i] >= "0" && body[i] <= "9") i++;
+  if (i > 0 && i < body.length - 1 && (body[i] === "." || body[i] === ")") && (body[i + 1] === " " || body[i + 1] === "\t")) return i + 2;
+  return 0;
+}
+
+function quoteBlankOf(prefix) {
+  if (!prefix || !prefix.includes(">")) return "";
+  let last = prefix.length;
+  while (last > 0 && (prefix[last - 1] === " " || prefix[last - 1] === "\t")) last--;
+  return prefix.slice(0, last);
+}
+
+function isCalloutHeader(line) {
+  const parsed = splitQuoteIndent(line);
+  return parsed.depth > 0 && /^\[![^\]]+\]/.test(parsed.body);
+}
+
+function insideCallout(lines, index) {
+  if (index < 0) return false;
+  for (let i = index; i >= 0; i--) {
+    const parsed = splitQuoteIndent(lines[i]);
+    if (!parsed.depth) return false;
+    if (/^\[![^\]]+\]/.test(parsed.body)) return true;
+  }
+  return false;
+}
+
+function insertionContext(lines, clamped) {
+  const at = clamped - 1;
+  const prev = at >= 0 ? splitQuoteIndent(lines[at]) : null;
+  const next = clamped < lines.length ? splitQuoteIndent(lines[clamped]) : null;
+  if (prev && prev.depth > 0) {
+    const keepQuote = (next && next.depth > 0) || insideCallout(lines, at) || prev.body.trim().length > 0;
+    if (keepQuote) {
+      const targetDepth = next && next.depth > 0 ? Math.min(prev.depth, next.depth) : prev.depth;
+      const quote = targetDepth === prev.depth ? prev.quote : `${Array(targetDepth).fill(">").join(" ")} `;
+      const mw = listMarkerWidth(prev.body);
+      const listIndent = mw > 0 ? `${prev.indent}${" ".repeat(mw)}` : (prev.indent.length > 0 && (!next || next.indent.length > 0 || prev.indent.length < 4) ? prev.indent : "");
+      return `${quote}${listIndent}`;
+    }
+  }
+  if (prev) {
+    const mw = listMarkerWidth(prev.body);
+    if (mw > 0) return `${prev.indent}${" ".repeat(mw)}`;
+    if (prev.indent.length > 0 && ((next && next.indent.length > 0) || prev.indent.length < 4)) return prev.indent;
+  }
+  if (next && next.depth > 0 && clamped === 0) return next.quote;
+  return "";
+}
+
+function blockText(id, eol = "\n", prefix = "") {
+  if (!UUID_RE.test(id)) throw new Error("Invalid decision ID.");
+  return [`${prefix}\`\`\`orbit-decision`, `${prefix}{ "id": "${id}" }`, `${prefix}\`\`\``].join(eol);
+}
+
+function openFenceBefore(lines, clamped) {
+  let open = null;
+  for (let i = 0; i < clamped; i++) {
+    const line = lines[i];
+    if (open) {
+      if (fenceLeft(open, line)) open = null;
+      else if (fenceCloses(open, line)) { open = null; continue; }
+      else continue;
+    }
+    open = fenceOpener(line);
+  }
+  return open;
+}
+
+function insertBlock(raw, id, line) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.split(/\r?\n/);
+  const clamped = Math.max(0, Math.min(lines.length, Number.isInteger(line) ? line : lines.length));
+  const at = clamped - 1;
+  const open = openFenceBefore(lines, clamped);
+  if (open) throw new Error(`Cannot place a decision block inside an open ${open.marker[0] === "`" ? "code" : "tilde"} fence.`);
+  const prefix = insertionContext(lines, clamped);
+  const sep = quoteBlankOf(prefix);
+  const hasBody = text => Boolean(splitQuoteIndent(text).body.trim());
+  let before = clamped > 0 && hasBody(lines[at]);
+  let after = clamped < lines.length && hasBody(lines[clamped]);
+  if (!before && lines[at]?.startsWith("---") && lines.slice(0, at + 1).some((entry, idx) => idx < at && entry.startsWith("---"))) before = true;
+  if (!after && /^#{1,6}\s/.test(splitQuoteIndent(lines[clamped] || "").body)) after = true;
+  const insertion = [
+    ...(before ? [sep] : []),
+    ...blockText(id, eol, prefix).split(eol),
+    ...(after ? [sep] : []),
+  ];
+  const trailing = raw.endsWith(eol);
+  lines.splice(clamped, 0, ...insertion);
+  const next = lines.join(eol);
+  return trailing || next.endsWith(eol) ? next : `${next}${eol}`;
+}
+
+function removeBlock(raw, id) {
+  if (!DECISION_UUID.test(String(id || ""))) return raw;
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.split(/\r?\n/);
+  const wanted = String(id).toLowerCase();
+  let fence = null;
+  let match = null;
+  let body = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!fence) {
+      const open = fenceOpener(line);
+      if (open) {
+        fence = { ...open, start: i };
+        body = [];
+      }
+      continue;
+    }
+    if (fenceLeft(fence, line)) {
+      fence = null;
+      i--;
+      continue;
+    }
+    if (fenceCloses(fence, line)) {
+      if (isDecisionFence(fence.info)) {
+        try {
+          if (String(JSON.parse(body.join("\n").trim())?.id || "").toLowerCase() === wanted) {
+            match = { start: fence.start, end: i };
+            break;
+          }
+        } catch { /* Not a reference block. */ }
+      }
+      fence = null;
+      continue;
+    }
+    body.push(splitQuoteIndent(line).body ? line.replace(/^(?:[ \t]{0,3}>[ \t]?)+/, "").slice(Math.min(splitQuoteIndent(line).indent.length, fence.indent)) : "");
+  }
+  if (!match) return raw;
+  let from = match.start;
+  let count = match.end - match.start + 1;
+  const lastContentIdx = raw.endsWith(eol) ? lines.length - 1 : lines.length;
+  const isBlankOrQuoteBlank = idx => idx >= 0 && idx < lastContentIdx && !splitQuoteIndent(lines[idx]).body.trim();
+  if (isBlankOrQuoteBlank(from + count)) count++;
+  else if (isBlankOrQuoteBlank(from - 1)) {
+    from--;
+    count++;
+  }
+  lines.splice(from, count);
+  return lines.join(eol);
+}
 
 // Front matter opens on the first line, also after a byte order mark.
 const opensFrontMatter = lines => lines.length > 0 && lines[0].replace(/^\uFEFF/, "") === "---";
+
 // Obsidian comments: an odd number of %% on a line opens or closes a comment block (an even number stays inline).
 function marks(line) {
   const raw = String(line ?? "");
@@ -3882,55 +4083,19 @@ function anchorIndex(lines, insert, { blocked, body }) {
   return end;
 }
 
-function isCalloutHeader(line) {
-  const stripped = unquote(line);
-  return stripped.depth > 0 && /^\[![^\]]+\]/.test(stripped.rest.trimStart());
-}
-
-function insideCallout(lines, index) {
-  if (index < 0) return false;
-  for (let i = index; i >= 0; i--) {
-    const stripped = unquote(lines[i]);
-    if (!stripped.depth) return false;
-    if (/^\[![^\]]+\]/.test(stripped.rest.trimStart())) return true;
-  }
-  return false;
-}
-
-function listMarkerWidthOf(body) {
-  if (typeof body !== "string" || body.length < 2) return 0;
-  const first = body[0];
-  if ((first === "-" || first === "*" || first === "+") && (body[1] === " " || body[1] === "\t")) return 2;
-  let i = 0;
-  while (i < body.length && i < 9 && body[i] >= "0" && body[i] <= "9") i++;
-  if (i > 0 && i < body.length - 1 && (body[i] === "." || body[i] === ")") && (body[i + 1] === " " || body[i + 1] === "\t")) return i + 2;
-  return 0;
-}
-
 function placementPrefix(lines, index, insert = {}) {
   if (index < 0 || index >= lines.length) return "";
-  const curr = splitLinePrefix(lines[index]);
+  const curr = splitQuoteIndent(lines[index]);
   const hasNext = index + 1 < lines.length;
-  const next = hasNext ? splitLinePrefix(lines[index + 1]) : null;
+  const next = hasNext ? splitQuoteIndent(lines[index + 1]) : null;
   const explicitTarget = insert.line !== undefined || insert.after !== undefined;
   if (curr.depth > 0) {
     const keepQuote = (next && next.depth > 0) || isCalloutHeader(lines[index]) || insideCallout(lines, index) || explicitTarget;
     if (keepQuote) {
       const targetDepth = next && next.depth > 0 ? Math.min(curr.depth, next.depth) : curr.depth;
-      let quotePrefix = curr.quote;
-      if (targetDepth !== curr.depth) {
-        // Trim to shallower shared quote depth.
-        let depth = 0, i = 0;
-        const raw = curr.rawQuote;
-        while (i < raw.length && depth < targetDepth) {
-          if (raw[i] === ">") depth++;
-          i++;
-        }
-        if (i < raw.length && (raw[i] === " " || raw[i] === "\t")) i++;
-        quotePrefix = splitLinePrefix(raw.slice(0, i)).quote;
-      }
+      const quotePrefix = targetDepth === curr.depth ? curr.quote : `${Array(targetDepth).fill(">").join(" ")} `;
       if (explicitTarget) {
-        const mw = listMarkerWidthOf(curr.body);
+        const mw = listMarkerWidth(curr.body);
         if (mw > 0) return `${quotePrefix}${curr.indent}${" ".repeat(mw)}`;
         if (curr.indent.length > 0 && (!next || next.indent.length > 0 || curr.indent.length < 4)) return `${quotePrefix}${curr.indent}`;
       }
@@ -3939,7 +4104,7 @@ function placementPrefix(lines, index, insert = {}) {
   }
   // Preserve parent list continuation indent when placing inside a list item or indented continuation line.
   if (explicitTarget) {
-    const mw = listMarkerWidthOf(curr.body);
+    const mw = listMarkerWidth(curr.body);
     if (mw > 0) return `${curr.indent}${" ".repeat(mw)}`;
     if (curr.indent.length > 0 && (!next || next.indent.length > 0 || curr.indent.length < 4)) return curr.indent;
   } else if (curr.indent.length > 0 && next && next.indent.length > 0) {
@@ -3956,7 +4121,7 @@ function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
   if (trailing) lines.pop();
   const index = anchorIndex(lines, insert || {}, layout(lines));
   const prefix = placementPrefix(lines, index, insert || {});
-  const quoteBlank = quoteBlankLine(prefix);
+  const quoteBlank = quoteBlankOf(prefix);
   const prefixLine = text => prefix ? `${prefix}${text}` : text;
   const insertion = [...(mention ? [prefixLine(mention)] : []), ...String(block).split("\n").map(prefixLine)];
   const isContent = line => Boolean(unquote(line).rest.trim());
@@ -3966,2137 +4131,284 @@ function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
   return { text: next.join(eol) + (trailing || !source ? eol : ""), line: index + 1 + before.length + (mention ? 1 : 0) + 1 };
 }
 
-module.exports = { placeBlock, layout, blockedAt, blockedAtLine, headingOf };
-
-},
-"orbit-decisions/src/core.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/core.js");
-
-},
-"orbit-core/collab/core.js": (module, exports) => {
-"use strict";
-
-/**
- * Focused barrel entry for Orbit Collab journal core (`V2-ARCH-02`).
- * Re-exports split sub-modules while preserving legacy dynamic path getters.
- */
-
-const constants = __orbitUse("orbit-core/collab/core-constants.js");
-const tally = __orbitUse("orbit-core/collab/decisions-tally.js");
-const pack = __orbitUse("orbit-core/collab/pack.js");
-const { Journal, gitIgnores, loginFromEmail, readIdentity } = __orbitUse("orbit-core/collab/journal.js");
-const { newId } = __orbitUse("orbit-core/runtime/ids.js");
-
 module.exports = {
-  Journal,
-  newId,
-  validLogin: constants.validLogin,
-  loginFromEmail,
-  readIdentity,
-  safeNotePath: constants.safeNotePath,
-  parseDecisionBlock: tally.parseDecisionBlock,
-  tallyDecision: tally.tallyDecision,
-  definitionChangedAt: tally.definitionChangedAt,
-  STATUSES: constants.STATUSES,
-  PRIORITIES: constants.PRIORITIES,
-  project: constants.project,
-  validateFields: constants.validateFields,
-  receiptEnvelope: constants.receiptEnvelope,
-  flagEnvelope: constants.flagEnvelope,
-  adminReceiptEnvelope: constants.adminReceiptEnvelope,
-  LEGACY_ROOT: constants.LEGACY_ROOT,
-  PURGEABLE: constants.PURGEABLE,
-  FLAGGABLE: constants.FLAGGABLE,
-  MAX_ACTIVE_EVENTS: constants.MAX_ACTIVE_EVENTS,
-  gitIgnores,
-  DEFINITION: constants.DEFINITION,
-  RECHECK_FIELDS: constants.RECHECK_FIELDS,
-  LINK_RELATIONS: constants.LINK_RELATIONS,
-  DECISION_FORMAT: constants.DECISION_FORMAT,
-  TEAM_DEFAULTS: constants.TEAM_DEFAULTS,
-  validateTeam: constants.validateTeam,
-  validateDevice: constants.validateDevice,
-  tiebreakSince: tally.tiebreakSince,
-  latestWith: tally.latestWith,
-  stampAfter: constants.stampAfter,
-  decisionState: tally.decisionState,
-  voteDeadline: tally.voteDeadline,
-  TALLY_FIELDS: constants.TALLY_FIELDS,
-  EXTENSION_DAYS: constants.EXTENSION_DAYS,
-  MAX_EXTENSIONS: constants.MAX_EXTENSIONS,
-  VOTE_GRACE_MS: constants.VOTE_GRACE_MS,
-  eventPath: constants.eventPath,
-  // Expose pack/tally helpers for direct consumers
-  packIndex: pack.packIndex,
-  packBody: pack.packBody,
-  settleTimes: pack.settleTimes,
-};
-
-for (const [name, get] of Object.entries({
-  ROOT: constants.ROOT_OF,
-  PURGED_ROOT: constants.PURGED_OF,
-  FLAGS_ROOT: constants.FLAGS_OF,
-  PACKS_ROOT: constants.PACKS_OF,
-  TEAM_PATH: constants.TEAM_OF,
-  DEVICES_ROOT: constants.DEVICES_OF,
-  ADMIN_ROOT: constants.ADMIN_OF,
-})) {
-  Object.defineProperty(module.exports, name, { get, enumerable: true });
-}
-
-},
-"orbit-core/runtime/ids.js": (module, exports) => {
-"use strict";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-/**
- * Generates a RFC 4122 v4 UUID using Web Crypto first and Node crypto as fallback.
- */
-function newId() {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return globalThis.crypto.randomUUID();
-  }
-  const crypto = require("node:crypto");
-  return crypto.randomUUID();
-}
-
-function isUuid(value) {
-  return typeof value === "string" && UUID_RE.test(value);
-}
-
-module.exports = {
-  newId,
-  isUuid,
-  UUID_RE,
+  blockText,
+  insertBlock,
+  removeBlock,
+  fenceLeft,
+  fenceOpener,
+  fenceCloses,
+  isDecisionFence,
+  placeBlock,
+  layout,
+  blockedAt,
+  blockedAtLine,
+  headingOf,
 };
 
 },
-"orbit-core/collab/journal.js": (module, exports) => {
-"use strict";
-
-/**
- * Journal persistence engine for Orbit Collab (`V2-ARCH-02`, `V3-34`).
- */
-
-const { execFile } = require("node:child_process");
-const fs = require("node:fs");
-const paths = require("node:path");
-const { newId, isUuid } = __orbitUse("orbit-core/runtime/ids.js");
-const { safePath, safeNotePath, assertPhysicalPath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
-const { place, currentLayout, within, recordAt, recordName } = __orbitUse("orbit-core/collab/store-layout.js");
-const coreConst = __orbitUse("orbit-core/collab/core-constants.js");
-const { assertCanEdit } = __orbitUse("orbit-core/collab/permissions.js");
-const tallyMod = __orbitUse("orbit-core/collab/decisions-tally.js");
-const packMod = __orbitUse("orbit-core/collab/pack.js");
-
-const {
-  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
-  DECISION_FORMAT, EDITING_OFF, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED, eventPath, parentOf,
-  VERSION, MAX_ACTIVE_EVENTS, MAX_SAFE_EVENTS, MAX_RECORD_EVENTS, MAX_BYTES, MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
-  PACK_MISSING, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
-  UUID, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
-  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS,
-  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, NONE, inBatches,
-  plain, ensure, validLogin, text, array, iso, stampAfter, stable, validId,
-  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
-  TEAM_DEFAULTS, validateTeam, teamOf, validateDevice, project,
-  isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
-} = coreConst;
-
-const {
-  validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince, extensionOf, latestWith,
-  decisionState, tiebreakSince, tiebreakOf, parseDecisionBlock,
-} = tallyMod;
-
-const {
-  textBytes, packIndex, packBody, references, refKeys, touchKeys, settleTimes,
-} = packMod;
-
-function extensionFlagEnvelope(flag) {
-  const keys = "actor,at,deadline,entities,extensions,flag,id,reason,schema,since";
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && flag.flag === "extension", "Invalid record flag.");
-  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
-    && flag.entities[0][0] === "decision" && validId("decision", flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
-  ensure(iso(flag.deadline) && Number.isInteger(flag.extensions) && flag.extensions >= 1 && flag.extensions <= MAX_EXTENSIONS, "Invalid extension flag.");
-  ensure(["empty", "quorum"].includes(flag.reason) && typeof flag.since === "string" && (flag.since === "" || iso(flag.since)), "Invalid extension flag.");
-}
-
-function loginFromEmail(email) {
-  if (typeof email !== "string") return null;
-  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
-  const login = match?.[1]?.toLowerCase();
-  return validLogin(login) ? login : null;
-}
-
-function readIdentity(basePath) {
-  return new Promise((resolve, reject) => {
-    execFile("git", ["-C", basePath, "rev-parse", "--show-toplevel"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (error, stdout) => {
-      if (error) return reject(new Error("Cannot read this vault's Git repository. Git must be installed and the vault must be a repository."));
-      const { resolve: resolvePath } = require("node:path");
-      const { realpathSync } = require("node:fs");
-      try { ensure(realpathSync(resolvePath(stdout.trim())) === realpathSync(resolvePath(basePath)), "The vault must be the Git repository root."); }
-      catch (failure) { return reject(failure); }
-      execFile("git", ["-C", basePath, "config", "--get", "user.email"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (failure, email) => {
-        if (failure && failure.code !== 1) return reject(new Error("Git user.email could not be read. No identity was selected."));
-        resolve(loginFromEmail(email));
-      });
-    });
-  });
-}
-
-// Whether Git ignores any of these vault paths (`git check-ignore --no-index -q`): true or false, or null without a vault
-// path, a repository or Git. Packing removes loose files only when its packs reach the team.
-function gitIgnores(base, paths) {
-  if (!base || !paths.length) return Promise.resolve(null);
-  return new Promise((resolve) => execFile("git", ["-C", base, "check-ignore", "--no-index", "-q", "--", ...paths], { timeout: 5000, maxBuffer: 8192, windowsHide: true },
-    (error) => resolve(!error ? true : error.code === 1 ? false : null)));
-}
-
-class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null, configDir = ".obsidian" }) {
-    // Diagnostics (diagnostics.js): journal loads are timed; a load that fails is recorded once per message.
-    this.logger = logger;
-    this.adapter = adapter;
-    this.actor = actor;
-    // The team's admins (Identity: its maintainers); without them nobody is an admin. `adminReady` (0.0.9) is accepted
-    // and ignored: admin writes no longer wait for members' builds (see mutate).
-    this.adminOf = typeof isAdmin === "function" ? isAdmin : () => false;
-    void adminReady;
-    // Admin receipts by event ID, read on every load (never blocking: an unreadable receipt is a notice).
-    this.adminReceipts = new Map();
-    // Team settings from Identity (`team.json`): the tie-breaker and the decision format. Without them: no tie-breaker,
-    // format 1, so format-2 data is read but never written.
-    this.team = typeof team === "function" ? team : () => null;
-    this.onChange = onChange;
-    this.externalTask = externalTask;
-    this.externalDocument = externalDocument;
-    // A sync stat source (Obsidian's file index) tells whether a cached file changed without disk I/O; without it the
-    // adapter's stat decides, and a file with no stat at all is read again on every load.
-    this.fileStat = typeof fileStat === "function" ? fileStat : null;
-    // Whether Git ignores pack files (tests replace it); by default `git check-ignore` in the vault.
-    this.checkIgnore = typeof checkIgnore === "function" ? checkIgnore : (paths) => gitIgnores(this.adapter.getBasePath?.(), paths);
-    const active = limits?.activeEvents;
-    this.limits = Object.freeze({ activeEvents: Number.isSafeInteger(active) && active > 0 ? active : MAX_ACTIVE_EVENTS });
-    this.records = new Map();
-    this.purged = new Set();
-    // receipt ID → receipt; "kind/id" → the earliest receipt hiding it; hidden records projected from their kept events.
-    this.receipts = new Map();
-    this.hiddenBy = new Map();
-    this.hiddenRecords = new Map();
-    // "kind/id" → flag files naming it, earliest first.
-    this.flagged = new Map();
-    this.diagnostics = [];
-    this.signature = "";
-    this.queue = Promise.resolve();
-    this.loading = Promise.resolve();
-    // Parsed immutable files by path, kept pack events by pack ID and projections by record key, reused across loads.
-    this.looseFiles = new Map(); this.metaFiles = new Map(); this.bodies = new Map(); this.projections = new Map();
-    this.generations = { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 };
-    this.loads = 0; this.lastIds = new Set(); this.snapshot = null; this.verified = new WeakMap(); this.packListing = ""; this.coldCache = null;
-    // What the last complete load listed besides the loose events (receipts, flags, packs, admin receipts and their
-    // notices): the journal's own next event joins it without listing anything again (loadInner).
-    this.listed = null;
-    // The device-local cache of parsed journal files (0.1.0-dev.5), so a start reads no file that it already read in an
-    // earlier session: <vault>/<configDir>/plugins/orbit-identity/journal-cache/, one file per store folder (a month of
-    // events is one file, which is rewritten only when a file of that month changes). `cacheGroups` holds one group per
-    // store folder of this load's layout; `links` the symbolic links among the files listed by the current load; and
-    // `unverified` counts the files taken from the cache that verify() has not read again yet.
-    this.configDir = typeof configDir === "string" && configDir ? configDir : ".obsidian";
-    this.cacheGroups = new Map(); this.cacheLayout = ""; this.cacheListed = false; this.cacheTimer = null; this.cacheFailure = ""; this.disposed = false;
-    this.links = new Set(); this.unverified = 0; this.verifyTimer = null; this.verifying = false; this.counts = { read: 0, cached: 0 };
-    // Copies for callers by record object (attributed), and the records by kind (list); both follow the projections.
-    this.copies = new WeakMap(); this.byKind = null; this.receiptIndex = null;
-    // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
-    this.notes = []; this.passNotes = []; this.packFailures = new Map(); this.skippedReceipts = new Set();
-    // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
-    this.thawed = new Set(); this.thawRequests = new Map();
-    // Storage tiers of the last complete load: loaded events by record and by ID, loose events and their files, pack
-    // events in memory, the pack files, cold records and topics, warm topics and the counts behind capacity().
-    this.groups = new Map(); this.loaded = new Map(); this.loose = new Map(); this.rootPaths = new Map(); this.legacyIds = new Set();
-    this.packedEvents = new Map(); this.packedTopics = new Map(); this.listings = new WeakMap(); this.packFiles = new Map(); this.coldTopicInfo = new Map();
-    this.recordTopics = new Map(); this.warm = new Set();
-    this.stats = { active: 0, hidden: 0, loose: 0, packs: 0 }; this.lastLoose = null;
-  }
-  serialize(action) {
-    const pending = this.queue.then(action);
-    this.queue = pending.catch(() => {});
-    return pending;
-  }
-  errors() { return clone(this.diagnostics); }
-  isAdmin(login) { try { return validLogin(login) && this.adminOf(login) === true; } catch { return false; } }
-  // The admin behind event `eventId`, or "" when the event is its actor's own. A receipt counts only while its event is
-  // loaded, is not a creation, matches the receipt's record and time, and was written in the name of the record's owner
-  // (the event's actor, the receipt's owner and the record's owner agree), and while the login it names is an admin. A
-  // marked 0.0.9 event names its admin itself.
-  authorOf(eventId) {
-    const event = this.loaded.get(eventId);
-    if (!event) return "";
-    if (event.admin === true) return "";
-    const receipt = this.adminReceipts.get(eventId);
-    if (!receipt || !event.parents.length || receipt.entity !== event.entity || receipt.entityId !== event.entityId || receipt.at !== event.at
-      || receipt.owner !== event.actor) return "";
-    const key = `${event.entity}/${event.entityId}`, record = this.records.get(key) || this.hiddenRecords.get(key);
-    return record && record.values.owner === receipt.owner && this.isAdmin(receipt.admin) ? receipt.admin : "";
-  }
-  // A number that changes whenever list() or get() could return something else. A load replaces the projected records
-  // and the admin receipts that annotate copies; neither changes in place, so their identities are the version.
-  revision() {
-    if (this.revisionOf?.records !== this.records || this.revisionOf.admin !== this.adminReceipts) {
-      this.revisionOf = { records: this.records, admin: this.adminReceipts, value: (this.revisionOf?.value || 0) + 1 };
-    }
-    return this.revisionOf.value;
-  }
-  // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
-  // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
-  // with files, never carry `by`. The copy is made once per projected record and frozen, so list() and get() hand the
-  // same object to every caller until the record changes, or until the admins behind its events do (the team's admins
-  // can change without a load). A caller that wants to change a record copies what it changes.
-  attributed(record) {
-    const receipts = this.adminReceipts.size ? this.receiptsOf(`${record.kind}/${record.id}`) : NONE;
-    const authors = receipts.map((receipt) => this.authorOf(receipt.event)), key = authors.join(","), hit = this.copies.get(record);
-    if (hit && hit.key === key) return hit.copy;
-    const copy = clone(record), by = new Map(receipts.map((receipt, index) => [receipt.event, authors[index]]));
-    if (by.size && Array.isArray(copy.history)) for (const event of copy.history) if (by.get(event.id)) event.by = by.get(event.id);
-    if (by.size) for (const list of Object.values(copy.conflicts || {})) for (const item of list) if (by.get(item.event)) item.by = by.get(item.event);
-    this.copies.set(record, { key, copy: freeze(copy) });
-    return copy;
-  }
-  // The admin receipts that name record `key`: authorOf accepts a receipt only for an event of the record it names.
-  receiptsOf(key) {
-    if (this.receiptIndex?.source !== this.adminReceipts) {
-      const map = new Map();
-      for (const receipt of this.adminReceipts.values()) { const name = `${receipt.entity}/${receipt.entityId}`; if (!map.has(name)) map.set(name, []); map.get(name).push(receipt); }
-      this.receiptIndex = { source: this.adminReceipts, map };
-    }
-    return this.receiptIndex.map.get(key) || NONE;
-  }
-  teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
-  // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
-  notices() { return clone([...this.notes, ...this.passNotes]); }
-  // A new array on every call (a caller may sort or filter it in place) of the shared frozen copies.
-  list(kind) {
-    if (this.byKind?.source !== this.records) {
-      const map = new Map();
-      for (const record of this.records.values()) { if (!map.has(record.kind)) map.set(record.kind, []); map.get(record.kind).push(record); }
-      this.byKind = { source: this.records, map };
-    }
-    return (this.byKind.map.get(kind) || NONE).map((record) => this.attributed(record));
-  }
-  // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
-  get(kind, id) {
-    const key = `${kind}/${id}`, record = this.records.get(key);
-    if (record) return this.attributed(record);
-    if (this.isColdKey(key)) this.autoThaw(key);
-    return null;
-  }
-  // One background thaw per record, never while the journal has diagnostics. A missing or invalid pack (or a thaw whose
-  // load failed and was undone) is retried only after the pack files change; other failures once diagnostics clear.
-  autoThaw(key) {
-    const state = this.thawRequests.get(key);
-    if (this.diagnostics.length || state === true || state === this.packListing) return;
-    this.thawRequests.set(key, true);
-    this.thaw({ keys: [key] }).then(() => this.thawRequests.delete(key),
-      (error) => { if (error?.code === "ORBIT_PACK") this.thawRequests.set(key, this.packListing); else this.thawRequests.delete(key); });
-  }
-  // A packed record counts as cold while any topic that lists it is not warm, so a partly loaded record loads the rest.
-  isColdKey(key) { return namesOf(this.recordTopics.get(key)).some((name) => !this.warm.has(name)); }
-  isCold(kind, id) { return this.isColdKey(`${kind}/${id}`); }
-  // The packed copy of an event of record `key`, or null when no pack holds it; read from the bodies of the packs that
-  // list the record. The Git activity feed uses it to tell events written back from a pack apart from new ones. A pack
-  // that arrived with the same sync may not be loaded yet, so an unknown record refreshes first, at most once per
-  // `batch` (any value the caller keeps for one feed batch).
-  async packedEvent(id, key, batch) {
-    if (!this.recordTopics.has(key) && (batch === undefined || batch !== this.packedBatch)) {
-      this.packedBatch = batch;
-      try { await this.refresh(); } catch { /* The last complete snapshot answers. */ }
-    }
-    const packs = new Set();
-    for (const name of namesOf(this.recordTopics.get(key))) for (const pack of this.coldTopicInfo.get(name)?.packs || []) packs.add(pack);
-    if (!packs.size) return null;
-    const { out } = await this.packEvents(new Map([...packs].map((pack) => [pack, new Set([key])])), this.packFiles);
-    for (const entry of out.values()) for (const event of entry.events.get(key) || []) if (event.id === id) return clone(event);
-    return null;
-  }
-  refresh() { return this.serialize(() => this.load()); }
-  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent. `written` is the
-  // journal's own new event file ({path, event, info, receipt}), which joins the last complete load without a listing.
-  load(written = null) {
-    const run = this.loading.then(() => this.loadOnce(written));
-    this.loading = run.catch(() => {});
-    return run;
-  }
-  async loadOnce(written) {
-    const span = this.logger?.span?.("journal.load");
-    this.counts = { read: 0, cached: 0 };
-    try { return await this.loadInner(written); }
-    finally {
-      span?.end({ events: this.loose?.size ?? 0, ...this.counts });
-      this.scheduleCache(); this.scheduleVerify();
-    }
-  }
-  async loadInner(written = null) {
-    const errors = [], load = ++this.loads, notes = [];
-    let purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), adminReceipts = new Map();
-    // The team settings decide which tie-break flags count, so a change of them projects the flags again.
-    const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
-    let loose = null, next = null;
-    try {
-      if (written) {
-        // Nothing is listed again for the journal's own event: the receipts, flags and packs of the load that the write
-        // just validated against stand, and the next load reads whatever else changed meanwhile.
-        ({ purged, receipts, hiddenBy, flagged, packs, adminReceipts } = this.listed);
-        notes.push(...this.listed.notes);
-        if (written.receipt) adminReceipts = new Map(adminReceipts).set(written.receipt.event, written.receipt);
-        if (written.flag) {
-          const list = [...(flagged.get(written.flagKey) || []), written.flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
-          flagged = new Map(flagged).set(written.flagKey, list);
-          this.listed = { ...this.listed, flagged };
-        }
-        loose = this.insertLoose(written, load);
-      } else {
-        this.links = new Set();
-        // A layout switch or a store root spelled another way moves every folder: the cache groups start again.
-        const layout = `${currentLayout()}:${ROOT_OF()}`;
-        if (layout !== this.cacheLayout) { this.cacheLayout = layout; this.cacheGroups.clear(); this.cacheListed = false; }
-        try {
-          await this.readReceipts(errors, load, receipts, purged, hiddenBy, notes);
-          await this.readFlags(errors, load, flagged);
-          await this.readPacks(errors, load, packs, notes);
-          await this.readAdminReceipts(load, adminReceipts, notes);
-          this.sweep(this.metaFiles, load, "meta");
-          loose = await this.readLoose(errors, load);
-          this.cacheListed = true;
-        } finally { this.releaseCache(); }
-        if (!errors.length) this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes] };
-        const snapshot = this.snapshot;
-        if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
-          && snapshot.team === teamKey) {
-          // Nothing changed on disk or in this session: the last complete projection stands, and so does the Map of
-          // admin receipts (the same files hold the same values), so revision() keeps its value.
-          this.diagnostics = [];
-          this.notes = [...notes, ...snapshot.notes];
-          if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
-          return;
-        }
-      }
-      next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
-    } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
-    // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
-    // warm topics, the team settings, and a counter for an event file whose content changed in place.
-    const ids = next?.events || new Map();
-    let same = ids.size === this.lastIds.size;
-    if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
-    if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
-    const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
-      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : [], teamKey, [...adminReceipts.keys()].sort()])}`;
-    this.diagnostics = errors;
-    this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
-    // Retain the last complete snapshot on a partial Git checkout or corruption.
-    // Consumers must show errors; never let a partial snapshot authorize writes.
-    if (!errors.length && next) {
-      this.records = next.records; this.purged = purged; this.receipts = receipts; this.adminReceipts = adminReceipts; this.hiddenBy = hiddenBy; this.hiddenRecords = next.hidden; this.flagged = flagged;
-      this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
-      this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
-      this.warm = next.warm; this.stats = next.stats;
-      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
-      if (written) this.listed = { ...this.listed, adminReceipts };
-    }
-    if (signature !== this.signature) { this.signature = signature; this.onChange(); }
-    const failure = errors.length ? errors[0].message : "";
-    if (failure !== this.loggedFailure) { this.loggedFailure = failure; if (failure) this.logger?.warn?.("journal.load-failed", { count: errors.length, path: errors[0].path, error: failure }); }
-    if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
-  }
-  // Stat of a file without reading it: Obsidian's index when it has the file, else the adapter's stat (a file the index
-  // has not seen yet, or a dot folder it never lists), else undefined. The stat is kept with the parsed file, so the next
-  // load recognizes the file whichever source answers then.
-  syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
-  async statOf(path) { return (this.fileStat && this.syncStat(path)) || (this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined); }
-  // Reads a file that a size limit guards. A stat in hand answers the limit before the read, without one the adapter's
-  // stat does, and the text is measured after the read either way (the index may lag behind the disk).
-  async readFile(path, limit, tooLarge, info) {
-    if (info || this.adapter.stat) ensure((info || await this.adapter.stat(path))?.size <= limit, tooLarge);
-    const body = await this.adapter.read(path);
-    ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
-    this.counts.read++;
-    return body;
-  }
-  // The vault's folder on disk, or "" for an adapter without one (tests, a synthetic base path).
-  diskBase() {
-    if (this.disk === undefined) {
-      try { const base = this.adapter.getBasePath?.(); this.disk = typeof base === "string" && base && fs.existsSync(base) ? base : ""; }
-      catch { this.disk = ""; }
-    }
-    return this.disk;
-  }
-  // The files and folders of a store folder (vault paths), or null when it does not exist. On disk one directory read
-  // answers, without a stat per entry. An entry that is a symbolic link is remembered in `links` and checked on its own
-  // when it is read (readEvent); every other entry lies in the folder that the caller checked, so it needs no check.
-  async entries(root) {
-    const base = this.diskBase();
-    if (!base) {
-      if (!await this.adapter.exists(root)) return null;
-      const listing = await this.adapter.list(root);
-      return { files: listing.files, folders: listing.folders };
-    }
-    let list;
-    try { list = await fs.promises.readdir(paths.join(base, ...root.split("/")), { withFileTypes: true }); }
-    catch (error) { if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null; throw error; }
-    const files = [], folders = [];
-    for (const entry of list) {
-      const path = `${root}/${entry.name}`;
-      let folder = entry.isDirectory();
-      if (entry.isSymbolicLink()) {
-        this.links.add(path);
-        try { folder = (await fs.promises.stat(paths.join(base, ...path.split("/")))).isDirectory(); } catch { folder = false; }
-      }
-      (folder ? folders : files).push(path);
-    }
-    return { files, folders };
-  }
-  // Layout 2 files events by month: the root holds only month folders (and its README), each month folder only files.
-  async monthListing(root, nested) {
-    assertPhysicalPath(this.adapter.getBasePath?.(), root);
-    const listing = await this.entries(root), out = [];
-    if (!listing) return out;
-    ensure(listing.folders.every((folder) => monthFolder(folder.slice(root.length + 1))), nested);
-    out.push(...listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`));
-    for (const folder of [...listing.folders].sort()) out.push(...await this.listing(folder, nested));
-    return out;
-  }
-  async listing(root, nested, options) {
-    assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
-    const listing = await this.entries(root);
-    if (!listing) return [];
-    ensure(!listing.folders.length, nested);
-    return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
-  }
-
-  // ---- The device-local cache -----------------------------------------------------------------------------------------
-  // The cache folder (an absolute path), or "" where there is none: the vault needs a folder on disk in which Identity
-  // is installed. Everything in it is derived from the journal's files and may be deleted at any time (resetCache).
-  cacheDir() {
-    if (this.cacheRoot === undefined) {
-      this.cacheRoot = "";
-      try {
-        const base = this.diskBase(), home = base ? paths.join(base, ...this.configDir.split("/"), "plugins", "orbit-identity") : "";
-        if (home && fs.existsSync(home)) this.cacheRoot = paths.join(home, "journal-cache");
-      } catch { this.cacheRoot = ""; }
-    }
-    return this.cacheRoot;
-  }
-  // The cache group of a store folder, read from <name>.json when the folder is first listed in a session:
-  // {schema: 1, folder, entries: {<file>: [size, mtime, value]}}. `entries` are only candidates: one is used when the
-  // file's stat is the same, and its value then passes every check that the file's text passes (readEvent, cachedMeta).
-  // A cache file that is missing, unreadable, of another schema or of another folder gives no candidates and is written
-  // again after the load.
-  async cacheGroup(folder, name) {
-    let group = this.cacheGroups.get(folder);
-    if (!group) {
-      group = { name, entries: null, adopted: 0, dirty: false };
-      this.cacheGroups.set(folder, group);
-      const dir = this.cacheDir();
-      if (dir) {
-        try {
-          const value = JSON.parse(await fs.promises.readFile(paths.join(dir, `${name}.json`), "utf8"));
-          ensure(plain(value) && value.schema === CACHE_SCHEMA && value.folder === folder && plain(value.entries), "Unexpected cache file.");
-          group.entries = new Map(Object.entries(value.entries).filter(([, entry]) => Array.isArray(entry) && entry.length === 3 && Number.isFinite(entry[0]) && Number.isFinite(entry[1])));
-        } catch (error) {
-          group.dirty = true;
-          if (error?.code !== "ENOENT") this.logger?.warn?.("journal.cache-ignored", { file: `${name}.json`, error: error?.name || "Error" });
-        }
-      }
-    }
-    return group;
-  }
-  // The cached value of a file whose stat is `info`, or null.
-  cachedValue(path, info) {
-    const group = this.cacheGroups.get(parentOf(path)), entry = info && group?.entries?.get(path.slice(path.lastIndexOf("/") + 1));
-    return entry && entry[0] === info.size && entry[1] === info.mtime ? entry : null;
-  }
-  // A parsed file of `path` changed, came or went: its folder's cache file is written again.
-  touch(path) { const group = this.cacheGroups.get(parentOf(path)); if (group) group.dirty = true; }
-  // After a listing the candidates are no longer needed; a cache file that held more than the load took is stale.
-  releaseCache() {
-    for (const group of this.cacheGroups.values()) {
-      if (group.entries && group.adopted !== group.entries.size) group.dirty = true;
-      group.entries = null;
-    }
-  }
-  scheduleCache() {
-    if (this.cacheTimer || this.disposed || !this.cacheDir() || ![...this.cacheGroups.values()].some((group) => group.dirty)) return;
-    this.cacheTimer = setTimeout(() => { this.cacheTimer = null; void this.writeCache(); }, CACHE_WRITE_MS);
-    this.cacheTimer.unref?.();
-  }
-  // Writes the cache files of the folders that changed: the text goes to a temporary name and replaces the file in one
-  // rename, so a reader never sees half a file. A folder without files loses its cache file, and after a complete
-  // listing so does every file in the cache folder that belongs to no folder of this session (a month whose events were
-  // all packed, the other layout's folders, a temporary file of an interrupted write).
-  async writeCache() {
-    const dir = this.cacheDir();
-    if (!dir) return;
-    try {
-      const texts = new Map();
-      for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) {
-        const folder = parentOf(path);
-        if (!this.cacheGroups.get(folder)?.dirty || entry.local || !Number.isFinite(entry.size) || !Number.isFinite(entry.mtime)) continue;
-        if (!texts.has(folder)) texts.set(folder, {});
-        texts.get(folder)[path.slice(folder.length + 1)] = [entry.size, entry.mtime, cache === this.looseFiles ? entry.event : entry.value];
-      }
-      const groups = [...this.cacheGroups].filter(([, group]) => group.dirty), names = new Set([...this.cacheGroups.values()].map((group) => `${group.name}.json`));
-      for (const [folder, group] of groups) { group.dirty = false; texts.set(folder, texts.has(folder) ? JSON.stringify({ schema: CACHE_SCHEMA, folder, entries: texts.get(folder) }) : ""); }
-      await fs.promises.mkdir(dir, { recursive: true });
-      for (const [folder, group] of groups) {
-        const file = paths.join(dir, `${group.name}.json`);
-        if (!texts.get(folder)) { await fs.promises.rm(file, { force: true }); continue; }
-        await fs.promises.writeFile(`${file}.tmp`, texts.get(folder), "utf8");
-        await fs.promises.rename(`${file}.tmp`, file);
-      }
-      if (this.cacheListed) for (const name of await fs.promises.readdir(dir)) if (!names.has(name)) await fs.promises.rm(paths.join(dir, name), { force: true, recursive: true });
-      this.cacheFailure = "";
-    } catch (error) {
-      // The cache only saves time: a failure is reported once and the next load writes again.
-      const message = error?.code || error?.name || "Error";
-      if (message !== this.cacheFailure) { this.cacheFailure = message; this.logger?.warn?.("journal.cache-write-failed", { error: message }); }
-    }
-  }
-  scheduleVerify() {
-    if (this.verifyTimer || this.verifying || this.disposed || !this.unverified) return;
-    this.verifyTimer = setTimeout(() => { this.verifyTimer = null; void this.verify(); }, VERIFY_MS);
-    this.verifyTimer.unref?.();
-  }
-  // Reads every file that a load took from the cache once more, off the critical path, and compares it with the cached
-  // value. A file that differs is read by the next load like a file that changed in place: its record is projected
-  // again and views are told. So each session still reads every journal file once. Resolves with the number of files
-  // that differed.
-  async verify() {
-    if (this.verifying || this.disposed) return 0;
-    this.verifying = true;
-    const span = this.logger?.span?.("journal.verify"), items = [];
-    let differing = 0;
-    try {
-      for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) if (entry.unverified) items.push([path, entry, cache === this.looseFiles ? entry.event : entry.value]);
-      this.unverified = 0;
-      await inBatches(items, READ_BATCH, async ([path, entry, value]) => {
-        delete entry.unverified;
-        let text;
-        // A file that went or cannot be read now is the next load's matter.
-        try { text = await this.adapter.read(path); } catch { return; }
-        let same = false;
-        try { same = stable(JSON.parse(text)) === stable(value); } catch { same = false; }
-        // No stat equals NaN, so the next load reads the file.
-        if (!same) { differing++; entry.size = NaN; this.touch(path); }
-      });
-      if (differing) {
-        this.logger?.warn?.("journal.cache-mismatch", { files: differing, checked: items.length });
-        try { await this.refresh(); } catch { /* Diagnostics stay visible to the next refresh. */ }
-      }
-    } finally { this.verifying = false; span?.end({ files: items.length, differing }); }
-    return differing;
-  }
-  // Stops the background work of this journal and writes its cache now (Identity calls it when it unloads).
-  async dispose() {
-    this.disposed = true;
-    clearTimeout(this.verifyTimer); clearTimeout(this.cacheTimer); this.verifyTimer = this.cacheTimer = null;
-    await this.writeCache();
-  }
-  // Removes the device-local cache and reads every journal file again (Identity's "rebuild caches"). Views are told
-  // once, whether or not anything differs.
-  resetCache() {
-    return this.serialize(async () => {
-      clearTimeout(this.cacheTimer); this.cacheTimer = null;
-      const dir = this.cacheDir();
-      if (dir) await fs.promises.rm(dir, { recursive: true, force: true });
-      this.cacheGroups.clear(); this.looseFiles.clear(); this.metaFiles.clear(); this.bodies.clear(); this.packFailures.clear();
-      this.lastLoose = null; this.snapshot = null; this.listed = null; this.unverified = 0;
-      this.generations.loose++; this.generations.meta++; this.generations.content++;
-      await this.load();
-    });
-  }
-
-  // Receipts, flags, admin receipts and pack indexes are parsed once and reused while their stat is unchanged. A file
-  // without a stat is read again on every load and keeps its cached value while unchanged; a failure is never cached.
-  // `check(value, text)` validates the parsed JSON and returns what is kept; a value from the device-local cache passes
-  // the same check with `text` null (`cacheable` false for a check that needs the text).
-  async cachedMeta(path, load, limit, tooLarge, check, cacheable = true) {
-    const info = await this.statOf(path), hit = this.metaFiles.get(path);
-    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
-    const cached = cacheable && !hit && info?.size <= limit ? this.cachedValue(path, info) : null;
-    let value, unverified = false;
-    if (cached) { try { value = check(cached[2], null); unverified = true; } catch { unverified = false; } }
-    if (!unverified) { const text = await this.readFile(path, limit, tooLarge, info); value = check(JSON.parse(text), text); }
-    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return hit.value; }
-    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load, ...(unverified ? { unverified } : {}), ...(cacheable ? {} : { local: true }) });
-    this.generations.meta++;
-    this.adopt(path, unverified);
-    return value;
-  }
-  // Counts a parsed file that is new to this session: one from the cache waits for verify(), one from its file makes its
-  // folder's cache file stale.
-  adopt(path, unverified) {
-    if (!unverified) { this.touch(path); return; }
-    const group = this.cacheGroups.get(parentOf(path));
-    if (group) group.adopted++;
-    this.unverified++; this.counts.cached++;
-  }
-  // Reads the meta files of one listing in parallel batches: path → {value} or {error}, for the caller to apply in its
-  // own order.
-  async metaBatch(list, read) {
-    const out = new Map();
-    await inBatches(list, READ_BATCH, async (path) => { try { out.set(path, { value: await read(path) }); } catch (error) { out.set(path, { error }); } });
-    return out;
-  }
-  // A path that left its listing leaves the cache.
-  sweep(cache, load, generation) {
-    let gone = false;
-    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); this.touch(path); gone = true; }
-    if (gone) this.generations[generation]++;
-  }
-  async readReceipts(errors, load, receipts, purged, hiddenBy, notes = []) {
-    const root = PURGED_OF();
-    const list = (await this.listing(root, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort();
-    if (list.length) await this.cacheGroup(root, "purged");
-    const skip = (path, message) => {
-      notes.push({ path, message });
-      if (!this.skippedReceipts.has(path)) {
-        this.skippedReceipts.add(path);
-        this.logger?.warn?.("journal.receipt-skipped", { path, message });
-      }
-    };
-    const read = await this.metaBatch(list, (path) => {
-      const file = within(path, root) ? path.slice(root.length + 1) : "";
-      if (!within(path, root) || !/^[0-9a-f-]{36}\.json$/.test(file)) {
-        return { skipped: true, message: "Unexpected deletion-receipt filename; keep it for review." };
-      }
-      return this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (value) => {
-        receiptEnvelope(value);
-        ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
-        return value;
-      });
-    });
-    for (const path of list) {
-      const entry = read.get(path);
-      if (entry?.error) {
-        const message = entry.error.message || "Malformed deletion receipt; skipped.";
-        if (/conflict/i.test(message)) errors.push({ path, message });
-        else skip(path, message);
-        continue;
-      }
-      if (entry?.value?.skipped) {
-        skip(path, entry.value.message);
-        continue;
-      }
-      const receipt = entry.value;
-      receipts.set(receipt.id, receipt);
-      for (const [entity, entityId] of receipt.entities) {
-        const key = `${entity}/${entityId}`;
-        purged.add(key);
-        if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
-      }
-    }
-  }
-  async readFlags(errors, load, flagged) {
-    const list = (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort();
-    if (list.length) await this.cacheGroup(FLAGS_OF(), "flags");
-    const read = await this.metaBatch(list, (path) => {
-      const file = path.slice(FLAGS_OF().length + 1);
-      ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
-      return this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (value) => {
-        if (value && value.flag === "extension") extensionFlagEnvelope(value);
-        else flagEnvelope(value);
-        ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
-        return value;
-      });
-    });
-    for (const path of list) {
-      const { value: flag, error } = read.get(path);
-      if (error) { errors.push({ path, message: error.message }); continue; }
-      // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
-      const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
-      flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
-    }
-  }
-  // Admin receipts by event ID. They only attribute events, so nothing about them blocks the journal: a folder or file
-  // that cannot be read is a notice and is skipped. Layout 2 files them by month, like events.
-  async readAdminReceipts(load, adminReceipts, notes) {
-    const root = ADMIN_OF(), nested = "Unexpected nested admin receipt folder.";
-    let list = [];
-    try {
-      list = (currentLayout() === 2 ? await this.monthListing(root, nested) : await this.listing(root, nested)).filter((path) => !path.slice(path.lastIndexOf("/") + 1).startsWith(".")).sort();
-      for (const folder of new Set(list.map(parentOf))) await this.cacheGroup(folder, folder === root ? "admin" : `admin-${folder.slice(root.length + 1)}`);
-    } catch (error) { notes.push({ path: root, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); return; }
-    const read = await this.metaBatch(list, (path) => {
-      const file = path.slice(path.lastIndexOf("/") + 1);
-      ensure(/^[0-9a-f-]{36}\.json$/.test(file), "Unexpected admin receipt filename.");
-      return this.cachedMeta(path, load, MAX_BYTES, "Admin receipt is too large.", (value) => {
-        adminReceiptEnvelope(value);
-        ensure(file === `${value.event}.json` && path === recordAt("admin", value.event, value.at), "Admin receipt is not filed under its event.");
-        return value;
-      });
-    });
-    for (const path of list) {
-      const { value: receipt, error } = read.get(path);
-      if (error) notes.push({ path, message: ADMIN_RECEIPT_SKIPPED, detail: error.message });
-      else if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
-    }
-  }
-  // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
-  // once to recover its topics in memory. Files still under their temporary `.tmp` names are not packs yet. An index or
-  // an index-less body that cannot be read is a notice, never a diagnostic: the pack is skipped and kept for review
-  // (an unreadable index falls back to its body).
-  async readPacks(errors, load, packs, notes) {
-    const names = [], list = (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort();
-    if (list.length) await this.cacheGroup(PACKS_OF(), "packs");
-    for (const path of list) {
-      const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
-      if (path.startsWith(`${PACKS_OF()}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
-      if (!path.startsWith(`${PACKS_OF()}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
-      names.push(file);
-      if (!packs.has(match[1])) packs.set(match[1], {});
-      const pack = packs.get(match[1]);
-      if (!match[2]) { pack.body = true; continue; }
-      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (value) => packIndex(value, file)); }
-      catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
-    }
-    if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
-    for (const [id, pack] of packs) {
-      if (!pack.body || pack.index) continue;
-      const path = `${PACKS_OF()}/${id}.json`;
-      try {
-        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (value, text) => {
-          const body = packBody(value, text, `${id}.json`);
-          return { schema: VERSION, id, actor: body.actor, at: body.at, topics: body.topics, count: body.events.length, bytes: textBytes(text) };
-        }, false);
-        pack.derived = true;
-      } catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
-    }
-  }
-  // A pack file read like the other meta files; a failure is remembered while the file's stat is unchanged, so a skipped
-  // file is not parsed again on every poll.
-  async cachedPack(path, load, limit, tooLarge, check, cacheable = true) {
-    const failed = this.packFailures.get(path), info = await this.statOf(path);
-    if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
-    try { const value = await this.cachedMeta(path, load, limit, tooLarge, check, cacheable); this.packFailures.delete(path); return value; }
-    catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
-  }
-  async readLoose(errors, load) {
-    const failures = [], listed = [], pending = [];
-    let files = 0, kept = 0;
-    // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
-    // one directory read per folder and one lookup per file.
-    for (const root of [LEGACY_ROOT, ROOT_OF()]) {
-      const nested = "Unexpected nested journal folder. Preserve it and inspect before writing.";
-      const list = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
-      listed.push(list);
-      for (const path of list) {
-        files++;
-        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : undefined;
-        if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
-        pending.push({ root, path, hit, info });
-      }
-    }
-    // What is left is new, changed or has no stat in Obsidian's index: these files are read in parallel batches, or taken
-    // from the cache of their folder (a month of events, the flat events folder of layout 1, or the legacy folder).
-    for (const folder of new Set(pending.map((item) => parentOf(item.path)))) await this.cacheGroup(folder, this.eventsCacheName(folder));
-    await inBatches(pending, READ_BATCH, async (item) => {
-      try { await this.readEvent(item, load); kept++; }
-      catch (error) { failures.push({ path: item.path, message: error.message }); }
-    });
-    if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
-    if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
-    const events = new Map(), rootPaths = new Map(), legacy = new Set();
-    listed.forEach((list, index) => {
-      for (const path of list) {
-        const hit = this.looseFiles.get(path);
-        if (hit?.load !== load) continue;
-        const event = hit.event, copy = events.get(event.id);
-        if (index === 0) legacy.add(event.id); else rootPaths.set(event.id, path);
-        if (!copy) events.set(event.id, event);
-        else if (copy !== event && this.verified.get(copy) !== event) {
-          if (stable(copy) === stable(event)) this.verified.set(copy, event);
-          else failures.push({ path, message: "Legacy and Agent event copies disagree; preserve both and review." });
-        }
-      }
-    });
-    errors.push(...failures.sort((a, b) => a.path.localeCompare(b.path)));
-    const result = { generation: this.generations.loose, events, rootPaths, legacy, files };
-    this.lastLoose = failures.length ? null : result;
-    return result;
-  }
-  // The cache file of an events folder: the month of a month folder, "events" for layout 1's one folder, "legacy".
-  eventsCacheName(folder) { return folder === LEGACY_ROOT ? "legacy" : folder === ROOT_OF() ? "events" : folder.slice(folder.lastIndexOf("/") + 1); }
-  // The checks of an event file's content, the same for a file's text and for a value from the device-local cache.
-  checkEvent(event, file) {
-    ensure(plain(event) && typeof event.id === "string" && Array.isArray(event.parents) && event.parents.every((parent) => typeof parent === "string"), "Invalid event envelope.");
-    envelope(event);
-    ensure(file === `${event.id}.json`, "Event ID does not match filename.");
-  }
-  // One event file that is new, changed or has no stat in Obsidian's index. A file without any stat (an adapter without
-  // one) is read on every load and keeps its cached event while its content is the same.
-  async readEvent({ root, path, hit, info }, load) {
-    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
-    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
-    // The listing checked the folder; only a symbolic link can lead elsewhere.
-    if (this.links.has(path)) assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
-    if (!info && this.adapter.stat) info = await this.adapter.stat(path) || undefined;
-    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return; }
-    if (info || this.adapter.stat) ensure(info?.size <= MAX_BYTES, "Event is too large.");
-    // A cached event passes every check that a file's text passes; only the read is saved. One that fails is read.
-    const cached = hit ? null : this.cachedValue(path, info);
-    let event = null;
-    if (cached) { try { this.checkEvent(cached[2], file); event = cached[2]; } catch { event = null; } }
-    const unverified = Boolean(event);
-    if (!event) { event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info)); this.checkEvent(event, file); }
-    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return; }
-    // Event files are immutable; one changed in place re-projects its record and notifies views.
-    if (hit) this.generations.content++;
-    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load, ...(unverified ? { unverified } : {}) });
-    this.generations.loose++;
-    this.adopt(path, unverified);
-  }
-  // The journal's own new event file joins the loose events as a listing would find it (load `written`).
-  insertLoose({ path, event, info }, load) {
-    const last = this.lastLoose;
-    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
-    this.generations.loose++;
-    // The first event of a new month opens that month's cache file.
-    const folder = parentOf(path);
-    if (!this.cacheGroups.has(folder)) this.cacheGroups.set(folder, { name: this.eventsCacheName(folder), entries: null, adopted: 0, dirty: true });
-    this.touch(path);
-    return (this.lastLoose = { generation: this.generations.loose, events: new Map(last.events).set(event.id, event), rootPaths: new Map(last.rootPaths).set(event.id, path), legacy: last.legacy, files: last.files + 1 });
-  }
-  // Packed topics from the indexes, deduplicated across packs, and the topics of each packed record (one name, or an
-  // array for a record packed under several); rebuilt only when pack files change.
-  coldMaps(packs) {
-    if (this.coldCache?.meta === this.generations.meta) return this.coldCache;
-    const topics = new Map(), byRecord = new Map();
-    for (const id of [...packs.keys()].sort()) {
-      const index = packs.get(id).index;
-      if (!index) continue;
-      for (const entry of index.topics) {
-        const name = `${entry.kind}:${entry.id}`;
-        if (!topics.has(name)) topics.set(name, { kind: entry.kind, id: entry.id, last: "", status: "", review: false, path: "", taskId: "", records: new Set(), packs: new Set() });
-        const info = topics.get(name);
-        // A topic packed more than once is described by its newest entry.
-        if (entry.last >= info.last) {
-          info.last = entry.last;
-          if (entry.kind === "decision") { info.status = entry.status; info.review = entry.review === true; }
-          if (entry.kind === "thread") { info.path = entry.path; info.taskId = entry.taskId; }
-        }
-        info.packs.add(id);
-        for (const [kind, recordId] of entry.records) {
-          const key = `${kind}/${recordId}`, current = byRecord.get(key);
-          info.records.add(key);
-          if (current === undefined) byRecord.set(key, name);
-          else if (current !== name && !(Array.isArray(current) && current.includes(name))) byRecord.set(key, [].concat(current, name));
-        }
-      }
-    }
-    return (this.coldCache = { meta: this.generations.meta, topics, byRecord });
-  }
-  // Warm topics, their pack events merged with the loose events by ID, and projections (reused while a record's events
-  // are the same objects).
-  async assemble({ purged, flagged, packs, loose, team = teamOf(null) }, errors) {
-    const cold = this.coldMaps(packs), warm = new Set();
-    for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
-    if (cold.byRecord.size) {
-      const looseKeys = new Set();
-      for (const event of loose.events.values()) looseKeys.add(keyOf(event));
-      const warmRecord = (key) => { for (const name of namesOf(cold.byRecord.get(key))) warm.add(name); };
-      // Records with a loose event, and records a loose event refers to, need their packed history.
-      for (const key of looseKeys) warmRecord(key);
-      for (const event of loose.events.values()) references(event).forEach(warmRecord);
-      // Records on screen whose loose files another device packed stay warm until restart.
-      for (const map of [this.records, this.hiddenRecords]) for (const key of map.keys()) {
-        if (looseKeys.has(key) || !cold.byRecord.has(key)) continue;
-        for (const name of namesOf(cold.byRecord.get(key))) {
-          warm.add(name);
-          if (!this.thawed.has(name)) { this.thawed.add(name); this.generations.thawed++; }
-        }
-      }
-      // A topic that shares a record with a warm topic warms too (to a fixpoint), so every loaded record has all of its
-      // packed events and never projects from a part of its history.
-      const queue = [...warm];
-      while (queue.length) {
-        for (const key of cold.topics.get(queue.pop()).records) {
-          for (const name of namesOf(cold.byRecord.get(key))) if (!warm.has(name)) { warm.add(name); queue.push(name); }
-        }
-      }
-    }
-    const needs = new Map();
-    for (const name of warm) {
-      const info = cold.topics.get(name);
-      for (const pack of info.packs) {
-        if (!needs.has(pack)) needs.set(pack, new Set());
-        for (const key of info.records) needs.get(pack).add(key);
-      }
-    }
-    const { out, failures } = await this.packEvents(needs, packs);
-    for (const { path, message } of failures) errors.push({ path, message });
-    const events = out.size ? new Map(loose.events) : loose.events, packed = new Map(), packedTopics = new Map();
-    for (const [pack, entry] of out) {
-      const wanted = needs.get(pack), listing = this.listingOf(packs.get(pack)?.index);
-      for (const [key, list] of entry.events) {
-        if (!wanted.has(key)) continue;
-        for (const event of list) {
-          const copy = events.get(event.id);
-          if (!copy) events.set(event.id, event);
-          else if (copy !== event && this.verified.get(copy) !== event) {
-            if (stable(copy) === stable(event)) this.verified.set(copy, event);
-            else errors.push({ path: `${PACKS_OF()}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
-          }
-          if (!packed.has(event.id)) packed.set(event.id, event);
-          // The topics under which packs hold the event: a loose copy only leaves when a pack lists it under its own topic.
-          const name = listing.get(key), current = packedTopics.get(event.id);
-          if (name && current === undefined) packedTopics.set(event.id, name);
-          else if (name && current !== name && !(Array.isArray(current) && current.includes(name))) packedTopics.set(event.id, [].concat(current, name));
-        }
-      }
-    }
-    const groups = new Map();
-    for (const event of events.values()) {
-      const key = keyOf(event);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(event);
-    }
-    const records = new Map(), hidden = new Map(), notes = [];
-    for (const [key, group] of groups) {
-      // An oversized record never blocks the journal: above 1,000 events it is read-only, above the safety limit it is
-      // left out on its own.
-      if (group.length > MAX_SAFE_EVENTS) { if (!purged.has(key)) notes.push({ path: key, message: RECORD_LEFT_OUT }); continue; }
-      if (group.length > MAX_RECORD_EVENTS && !purged.has(key)) notes.push({ path: key, message: RECORD_FULL });
-      if (group.length > 1) group.sort(byId);
-      const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
-      if (result.record) target.set(key, result.record);
-      // Hidden records only label receipts for restoring; a broken one never blocks the journal.
-      else if (target === records) errors.push({ path: ROOT_OF(), message: `${key}: ${result.error}` });
-    }
-    if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
-    // A tie-break counts only while its choice is still tied, so its decision's ballots are tallied (rare: tied votes).
-    let ballots = null;
-    const ballotsOf = (id) => {
-      if (!ballots) { ballots = new Map(); for (const [ballotKey, ballot] of records) if (ballot.kind === "ballot") { const owner = ballotKey.slice(7, 43); if (!ballots.has(owner)) ballots.set(owner, []); ballots.get(owner).push(ballot); } }
-      return ballots.get(id) || [];
-    };
-    for (const [key, flags] of flagged) {
-      const record = records.get(key);
-      if (!record) continue;
-      const archived = flags.find((flag) => flag.flag === "archived");
-      const extension = flags.some((flag) => flag.flag === "extension") ? extensionOf(record, flags) : null;
-      const base = extension ? { ...record, extension } : record;
-      const tiebreak = flags.some((flag) => flag.flag === "tiebreak") ? tiebreakOf(base, flags, team, notes, ballotsOf(record.id)) : null;
-      // Cached projections are shared across loads: per-load fields go on a shallow copy.
-      if (archived || tiebreak || extension) records.set(key, { ...record, ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}), ...(extension ? { extension } : {}) });
-    }
-    let active = 0, hiddenEvents = 0;
-    for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
-    return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
-  }
-  // "kind/id" → topic name in one pack index, kept per index object.
-  listingOf(index) {
-    if (!index) return new Map();
-    let listing = this.listings.get(index);
-    if (!listing) {
-      listing = new Map();
-      for (const topic of index.topics) for (const [kind, id] of topic.records) listing.set(`${kind}/${id}`, `${topic.kind}:${topic.id}`);
-      this.listings.set(index, listing);
-    }
-    return listing;
-  }
-  projection(key, group) {
-    const hit = this.projections.get(key);
-    if (hit && hit.events.length === group.length && hit.events.every((event, index) => event === group[index])) return hit;
-    const [kind, id] = splitKey(key);
-    let result;
-    try { result = { events: group, record: project(kind, id, group) }; }
-    catch (error) { result = { events: group, error: error.message }; }
-    this.projections.set(key, result);
-    return result;
-  }
-  // Events of the records each pack must supply (pack ID → "kind/id" keys), read and validated once per pack and kept
-  // only for those records; a later need for more records of a pack reads it again.
-  async packEvents(needs, packs) {
-    const out = new Map(), failures = [], base = this.adapter.getBasePath?.();
-    for (const [id, keys] of needs) {
-      const path = `${PACKS_OF()}/${id}.json`;
-      try {
-        let info;
-        try { info = await this.statOf(path); } catch { info = undefined; }
-        const hit = this.bodies.get(id), same = Boolean(hit && info) && hit.size === info.size && hit.mtime === info.mtime;
-        if (same && [...keys].every((key) => hit.keys.has(key))) { out.set(id, hit); continue; }
-        let text, body;
-        try {
-          assertPhysicalPath(base, path);
-          text = await this.readFile(path, MAX_PACK_BYTES + 1, PACK_MISSING, info);
-          body = JSON.parse(text);
-        } catch { throw new Error(PACK_MISSING); }
-        const pack = packs.get(id);
-        packBody(body, text, `${id}.json`, pack?.derived ? null : pack?.index || null);
-        const keep = new Set(keys), events = new Map();
-        // The file is immutable: records kept before keep their event objects, so their projections are reused.
-        if (same) for (const [key, list] of hit.events) { keep.add(key); events.set(key, list); }
-        for (const event of body.events) {
-          const key = keyOf(event);
-          if (!keep.has(key) || (same && hit.events.has(key))) continue;
-          if (!events.has(key)) events.set(key, []);
-          events.get(key).push(event);
-        }
-        const entry = { size: info?.size, mtime: info?.mtime, keys: keep, events };
-        this.bodies.set(id, entry);
-        out.set(id, entry);
-      } catch (error) { failures.push({ id, path, message: error.message }); }
-    }
-    for (const id of this.bodies.keys()) if (!packs.has(id)) this.bodies.delete(id);
-    return { out, failures };
-  }
-  // These topics and every topic that shares a record with them, to a fixpoint: a record warms with all of its packs.
-  closure(names) {
-    const all = new Set(names), queue = [...names];
-    while (queue.length) {
-      for (const key of this.coldTopicInfo.get(queue.pop())?.records || []) {
-        for (const name of namesOf(this.recordTopics.get(key))) if (!all.has(name)) { all.add(name); queue.push(name); }
-      }
-    }
-    return [...all];
-  }
-  // Reads the bodies these cold topics (and their closure) need, failing on a missing or invalid one before anything
-  // changes, then keeps the topics warm for this session; returns the topics added.
-  async warmTopics(names) {
-    const all = this.closure(names).filter((name) => !this.thawed.has(name)), needs = new Map();
-    for (const name of all) {
-      const info = this.coldTopicInfo.get(name);
-      for (const pack of info?.packs || []) {
-        if (!needs.has(pack)) needs.set(pack, new Set());
-        for (const key of info.records) needs.get(pack).add(key);
-      }
-    }
-    const { failures } = await this.packEvents(needs, this.packFiles);
-    if (failures.length) throw Object.assign(new Error(failures[0].message), { code: "ORBIT_PACK" });
-    for (const name of all) this.thawed.add(name);
-    this.generations.thawed++;
-    return all;
-  }
-  // Warms topics for this session and reloads. When that load fails (topics whose events do not fit together), the
-  // topics leave the session's set again and the journal reloads, so an optional thaw never blocks writes.
-  async thawNames(names) {
-    const added = await this.warmTopics(names);
-    try { await this.load(); }
-    catch (error) {
-      for (const name of added) this.thawed.delete(name);
-      this.generations.thawed++;
-      try { await this.load(); } catch { /* Diagnostics the thaw did not cause stay visible. */ }
-      throw Object.assign(error, { code: "ORBIT_PACK" });
-    }
-    return added;
-  }
-  // Writes first warm the cold records they touch or reference, so validation sees their complete history.
-  async prepare(keysFor) {
-    await this.load();
-    for (let round = 0; round < 3; round++) {
-      const names = new Set();
-      for (const key of keysFor()) if (this.isColdKey(key)) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
-      if (!names.size) return;
-      await this.thawNames([...names]);
-    }
-  }
-  // The cold, not yet warm topics a request names: {keys: ["kind/id", …]} (topics holding those records),
-  // {kind: "decision", review?}, {kind: "thread", path?}, {hidden: true}, or {} (all, for coldTopics only).
-  selectTopics(spec, required) {
-    ensure(plain(spec) && Object.keys(spec).every((key) => ["keys", "kind", "path", "review", "hidden"].includes(key)), INVALID_REQUEST);
-    const { keys, kind, path, review, hidden } = spec, modes = [keys, kind, hidden].filter((value) => value !== undefined).length;
-    ensure(modes <= 1 && (modes === 1 || !required) && (kind === undefined || ["decision", "thread"].includes(kind)) && (hidden === undefined || hidden === true)
-      && (path === undefined || (kind === "thread" && typeof path === "string")) && (review === undefined || (kind === "decision" && typeof review === "boolean")), INVALID_REQUEST);
-    const names = new Set();
-    if (keys !== undefined) {
-      ensure(Array.isArray(keys) && keys.length > 0 && keys.length <= 1000 && keys.every((key) => typeof key === "string" && key.includes("/")
-        && has(FIELDS, splitKey(key)[0]) && validId(...splitKey(key))), INVALID_REQUEST);
-      for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
-      return [...names];
-    }
-    for (const [name, info] of this.coldTopicInfo) {
-      if (this.warm.has(name)) continue;
-      let deleted = 0;
-      if (hidden || kind) for (const key of info.records) if (this.purged.has(key)) deleted++;
-      // A deletion counts as hidden until restored; a topic whose records are all deleted is no thread or decision.
-      if (hidden ? (info.kind === "hidden" && this.receipts.has(info.id)) || deleted > 0
-        : kind ? info.kind === kind && deleted < info.records.size && (path === undefined || info.path === path) && (review === undefined || info.review === review)
-          : true) names.add(name);
-    }
-    return [...names];
-  }
-  // Index facts (never content) of the cold topics a request names, newest first.
-  coldTopics(spec = {}) {
-    const topics = this.selectTopics(spec, false).map((name) => {
-      const info = this.coldTopicInfo.get(name);
-      return { kind: info.kind, id: info.id, last: info.last, records: [...info.records].map(splitKey),
-        ...(info.kind === "decision" ? { status: info.status, review: info.review } : info.kind === "thread" ? { path: info.path, taskId: info.taskId } : {}) };
-    }).sort((a, b) => b.last.localeCompare(a.last) || a.id.localeCompare(b.id));
-    return { count: topics.length, topics };
-  }
-  // Warms the named cold topics for this session; resolves with how many became warm. A missing or invalid body fails
-  // the thaw and changes nothing.
-  thaw(spec) {
-    return this.serialize(async () => {
-      this.selectTopics(spec, true);
-      await this.load();
-      const names = this.selectTopics(spec, true);
-      if (!names.length) return 0;
-      await this.thawNames(names);
-      return names.filter((name) => this.warm.has(name)).length;
-    });
-  }
-  capacity() {
-    const { active, hidden, loose, packs } = this.stats, limit = this.limits.activeEvents;
-    let coldTopics = 0;
-    for (const name of this.coldTopicInfo.keys()) if (!this.warm.has(name)) coldTopics++;
-    return { active, limit, hidden, loose, packs, coldTopics, settleDays: settleTimes(active, limit).days,
-      warning: active >= limit ? "full" : active >= limit * 0.6 ? "near" : loose > 100000 ? "files" : "" };
-  }
-  // A decision patch as the team's decision format allows it. Under format 1 a definition change or a nonempty link list
-  // is refused, and an empty `links` that changes nothing is left out of the event, so builds that predate format 2
-  // keep loading it. A new option never reuses the ID of an option the decision had before, so a ballot for a removed
-  // option stays void instead of counting for a different answer.
-  decisionPatch(patch, previous) {
-    const format = this.teamSettings().decisionFormat, current = previous?.values || {};
-    let result = patch;
-    if (has(patch, "links") && format < DECISION_FORMAT) {
-      ensure(!patch.links.length && !fieldValue("decision", current, "links").length, EDITING_OFF);
-      result = { ...patch };
-      delete result.links;
-    }
-    if (!previous) return result;
-    // Resolving a conflict with one of its versions (for example two owner devices that ended a vote differently)
-    // writes no new definition, so it needs no format 2.
-    const versions = (field) => has(previous.conflicts, field) ? previous.conflicts[field].map((entry) => stable(entry.value)) : [stable(fieldValue("decision", current, field))];
-    const edits = DEFINITION.filter((field) => has(patch, field) && !versions(field).includes(stable(patch[field])));
-    if (edits.length) ensure(format >= DECISION_FORMAT, EDITING_OFF);
-    if (edits.includes("options")) {
-      const versions = has(previous.conflicts, "options") ? previous.conflicts.options.map((entry) => entry.value) : [current.options || []];
-      const kept = new Set(versions.flat().map((item) => item.id)), used = new Set(previous.history.flatMap((event) => Array.isArray(event.patch.options) ? event.patch.options.map((item) => item.id) : []));
-      ensure(patch.options.every((item) => kept.has(item.id) || !used.has(item.id)), "A new option needs a new ID: the IDs of removed options cannot be used again.");
-    }
-    return result;
-  }
-  // The time of the latest tiebreak flag that could count for a decision ("" when none): one by its tie-breaker, written
-  // after `tiebreakSince`. A flag by anyone else never moves the time of the owner's next event.
-  latestTiebreakAt(id) {
-    const record = this.records.get(`decision/${id}`);
-    if (!record) return "";
-    const breaker = this.teamSettings().tieBreaker || record.values.owner, since = tiebreakSince(record);
-    let latest = "";
-    for (const flag of this.flagged.get(`decision/${id}`) || []) if (flag.flag === "tiebreak" && flag.actor === breaker && flag.at > since && flag.at > latest) latest = flag.at;
-    return latest;
-  }
-  // The loaded ballots of a decision, not copied, for the tallies inside the journal.
-  decisionBallots(id) {
-    const ballots = [];
-    for (const record of this.records.values()) if (record.kind === "ballot" && (record.values.decisionId === id || record.id.startsWith(`${id}--`))) ballots.push(record);
-    return ballots;
-  }
-  mutate(kind, id, patch, options = {}) {
-    return this.serialize(async () => {
-      // An admin's edit of another member's task that changes its permission or editors together with other fields goes
-      // out as two events: the other fields in the admin's own name, then permission and editors in the owner's name
-      // (writeRecord), so builds that never read admin receipts credit the owner with the policy change alone.
-      if (kind === "task" && plain(patch)) {
-        await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...patch }));
-        const previous = this.records.get(`${kind}/${id}`), actor = this.actor();
-        const policy = previous && !Object.keys(previous.conflicts || {}).length && previous.values.owner !== actor && this.isAdmin(actor)
-          ? Object.keys(patch).filter((field) => ["permission", "editors"].includes(field)) : [];
-        if (policy.length && policy.length < Object.keys(patch).length) {
-          await this.writeRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options, true);
-          return this.writeRecord(kind, id, Object.fromEntries(policy.map((field) => [field, patch[field]])), { ...options, expectedHeads: undefined });
-        }
-        // The load above is this write's load: nothing ran in between.
-        return this.writeRecord(kind, id, patch, options, true);
-      }
-      return this.writeRecord(kind, id, patch, options);
-    });
-  }
-  // One event of mutate(), inside its serialized action; an admin's write into another member's record also writes its
-  // admin receipt. `prepared`: the caller loaded the journal and warmed this write's records just before.
-  writeRecord(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}, prepared = false) {
-    return (async () => {
-      if (!prepared) await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
-      validateFields(kind, patch);
-      ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
-      const previous = this.get(kind, id);
-      ensure(!this.purged.has(`${kind}/${id}`), "This item was deleted. Refresh to see the current list.");
-      if (kind === "decision") patch = this.decisionPatch(patch, previous);
-      ensure(Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
-      if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
-      if (expectedHeads !== undefined) {
-        ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
-      }
-      const conflicts = Object.keys(previous?.conflicts || {});
-      ensure(!conflicts.length || (resolve && conflicts.every((field) => has(patch, field))), "Review and explicitly resolve every conflicting field before writing.");
-      // An admin's write into another member's record goes out in the owner's name where builds since 0.0.3 accept only
-      // the owner: any change of a decision, of a comment (never its words), and a task's permission or editors. Every
-      // check here runs with the admin as actor; an admin receipt (below) names the admin for builds that read it.
-      // Others' tasks stay open to everyone the task allows, in the writer's own name.
-      const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
-      const reviewTransition = kind === "decision" && foreign && !admin && canTransitionReviewDecision(previous.values, actor, patch, previous.conflicts);
-      const onBehalf = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
-      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind)) && !reviewTransition) ensure(previous.values.owner === actor, "You can edit only your own record.");
-      if (onBehalf && kind === "comment") ensure(!has(patch, "text"), ADMIN_WORDS);
-      if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
-      const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
-      validateFields(kind, values, true);
-      validateRecord(kind, id, values);
-      // An archived decision is read-only, with its ballots and discussion, until its owner restores it.
-      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
-      if (previous) {
-        for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
-        if (kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
-      }
-      if (kind === "member") {
-        const tokens = [values.label, ...(values.aliases || [])].map(value => value.normalize("NFKC").toLowerCase());
-        for (const member of this.list("member")) if (member.id !== id) {
-          const other = [member.id, member.values.label, ...(member.values.aliases || [])].filter(Boolean).map(value => value.normalize("NFKC").toLowerCase());
-          ensure(!tokens.some(value => other.includes(value)), "This alias already belongs to another member.");
-        }
-      }
-      // A runaway active set stops new events, except the patches that let a topic settle (closing a decision, resolving
-      // or soft-deleting a comment); deleting and packing free room.
-      const settling = Boolean(previous) && (kind === "decision" ? patch.status === "closed" && Object.keys(patch).every((field) => ["status", "outcome", "rationale"].includes(field))
-        : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
-      ensure(this.stats.active < this.limits.activeEvents || settling, ACTIVE_FULL);
-      ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
-      ensure(notBefore === undefined || (typeof notBefore === "number" && Number.isFinite(notBefore)) || iso(notBefore), "Invalid write time.");
-      // The event's time comes after the newest event it answers, also when this device's clock is behind (and after
-      // `notBefore`): a reopening or a definition change after every tie-break of the vote that could count, so those
-      // stop counting, and a ballot after the vote's latest change of what it asks, so it is not pre-edit, though never
-      // as late as the end of voting (a change stamped that late by a clock ahead leaves the ballot pre-edit, not void).
-      const decision = kind === "ballot" ? this.get("decision", values.decisionId) : null, format = this.teamSettings().decisionFormat;
-      const voteInfo = decision && !Object.keys(decision.conflicts).length ? (time) => voteDeadline(decision, this.decisionBallots(decision.id), format, time) : null;
-      const ends = (time) => voteInfo?.(time).deadline;
-      let ballotFloor = decision ? definitionChangedAt(decision) : "";
-      const deadline = ballotFloor ? ends(Date.now()) : "";
-      if (ballotFloor && deadline && Date.parse(ballotFloor) >= Date.parse(deadline) - 1) ballotFloor = Date.parse(deadline) - 2;
-      const at = stampAfter(notBefore, kind === "decision" && previous && (patch.status === "open" || DEFINITION.some((field) => has(patch, field))) ? this.latestTiebreakAt(id) : "", ballotFloor);
-      let extensionInfo = null, extFlag = null;
-      if (kind === "ballot") {
-        ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
-        ensure(decision && decision.values.status === "open", "Decision missing or closed.");
-        // Under decision format 2 voting can run past the stored deadline (voteDeadline), as of the ballot's time.
-        extensionInfo = voteInfo ? voteInfo(Date.parse(at)) : null;
-        validateBallot(decision, values, actor, at, extensionInfo?.deadline);
-        if (format >= DECISION_FORMAT && extensionInfo && extensionInfo.extensions > 0) {
-          const persisted = extensionOf(decision, this.flagged.get(`decision/${decision.id}`) || []);
-          if (!persisted || persisted.extensions < extensionInfo.extensions) {
-            extFlag = {
-              schema: VERSION,
-              id: newId(),
-              actor,
-              at,
-              flag: "extension",
-              entities: [["decision", decision.id]],
-              deadline: extensionInfo.deadline,
-              extensions: extensionInfo.extensions,
-              reason: extensionInfo.unanswered || "quorum",
-              since: extensionSince(decision),
-            };
-            extensionFlagEnvelope(extFlag);
-          }
-        }
-      }
-      const requireRecord = (type, target) => {
-        const record = this.get(type, target);
-        const external = type === "task" && this.externalTask(target);
-        const linked = record || external;
-        ensure(linked && !Object.keys(linked.conflicts || {}).length, `Linked ${type} is missing or conflicted.`);
-        return linked;
-      };
-      if (kind === "task") {
-        ensure(!values.blockedBy.includes(id), "A task cannot block itself.");
-        for (const target of values.blockedBy) requireRecord("task", target);
-        const visited = new Set();
-        const checkCycle = (target) => {
-          ensure(target !== id, "Task dependencies would form a cycle.");
-          if (visited.has(target)) return;
-          visited.add(target);
-          for (const parent of this.get("task", target)?.values.blockedBy || []) checkCycle(parent);
-        };
-        values.blockedBy.forEach(checkCycle);
-        // A link to a deleted decision is inert; it must not lock the task against further edits.
-        if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) requireRecord("decision", values.decisionId);
-        const parents = new Set([id]); let parent = values.parentId;
-        while (parent) {
-          ensure(!parents.has(parent), "Subtasks would form a cycle."); parents.add(parent);
-          const record = requireRecord("task", parent);
-          parent = record.values?.parentId;
-        }
-      }
-      if (kind === "decision" && values.taskId) requireRecord("task", values.taskId);
-      const checkComment = () => {
-        if (kind !== "comment") return;
-        const type = values.decisionId ? "decision" : "task", target = values.decisionId || values.taskId;
-        const topic = values.documentId ? this.externalDocument(values, id) : requireRecord(type, target);
-        // Admins pass the topic's permission (they may edit every item), also without a permission resolver.
-        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
-        if (values.documentId) {
-          ensure(values.parentId ? values.documentId !== id : values.documentId === id, "A document topic ID must be its root comment ID.");
-          if (values.parentId) {
-            const root = requireRecord("comment", values.documentId);
-            ensure(root.values.documentId === values.documentId && !root.values.parentId, "Document thread root is unavailable.");
-          }
-        }
-        const seen = new Set([id]); let parentId = values.parentId;
-        while (parentId) {
-          ensure(!seen.has(parentId), "Comment parents would form a cycle."); seen.add(parentId);
-          const parent = requireRecord("comment", parentId);
-          ensure((parent.values.taskId || "") === (values.taskId || "") && (parent.values.decisionId || "") === (values.decisionId || "") && (parent.values.documentId || "") === (values.documentId || ""), "Reply must belong to the same topic.");
-          if (!previous) ensure(!parent.values.resolved, "Reopen the resolved thread before replying.");
-          parentId = parent.values.parentId;
-        }
-      };
-      const checkReaction = () => {
-        if (kind !== "reaction") return;
-        ensure(id === `${values.commentId}--${actor}`, "You can write only your own reaction.");
-        const comment = requireRecord("comment", values.commentId);
-        ensure(!comment.values.deleted, "Cannot react to a deleted comment.");
-        ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
-        const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
-          : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
-        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
-      };
-      checkComment(); checkReaction();
-      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor: onBehalf ? previous.values.owner : actor, at,
-        parents: previous?.heads || [], patch: previous ? clone(patch) : values };
-      envelope(event);
-      const receipt = onBehalf ? { schema: VERSION, event: event.id, entity: kind, entityId: id, admin: actor, owner: event.actor, at } : null;
-      if (receipt) adminReceiptEnvelope(receipt);
-      const body = `${JSON.stringify(event, null, 2)}\n`;
-      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
-      // Validate the proposed history before creating the immutable event.
-      project(kind, id, [...(previous?.history || []), event]);
-      const path = eventPath(event);
-      await this.ensureFolder(parentOf(path));
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      ensure(this.actor() === actor, "Identity changed before the journal append.");
-      if (previous && kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
-      checkComment(); checkReaction();
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the journal append.");
-      checkComment(); checkReaction();
-      const unpacked = await this.unpack(touchKeys(kind, id, values));
-      // The admin receipt goes first, so no device sees the event without it for long; a failed event write removes it.
-      let receiptPath = "";
-      if (receipt) {
-        receiptPath = recordAt("admin", event.id, at);
-        await this.ensureFolder(parentOf(receiptPath));
-        assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
-        ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
-        await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      }
-      let extPath = "";
-      if (extFlag) {
-        extPath = `${FLAGS_OF()}/${extFlag.id}.json`;
-        await this.ensureFolder(FLAGS_OF());
-        assertPhysicalPath(this.adapter.getBasePath?.(), extPath);
-        ensure(!await this.adapter.exists(extPath), "UUID collision: no file was overwritten. Retry the action.");
-        try { await this.adapter.write(extPath, `${JSON.stringify(extFlag, null, 2)}\n`); }
-        catch (error) {
-          if (receiptPath) { try { await this.adapter.remove?.(receiptPath); } catch { /* Best effort cleanup. */ } }
-          throw error;
-        }
-      }
-      try { await this.adapter.write(path, body); }
-      catch (error) {
-        if (receiptPath) { try { await this.adapter.remove?.(receiptPath); } catch { /* An orphan receipt names no loaded event and counts for nothing. */ } }
-        if (extPath) { try { await this.adapter.remove?.(extPath); } catch { /* Best effort cleanup. */ } }
-        throw error;
-      }
-      // The load that validated this write is seconds old at most: the new event joins it without a second listing,
-      // unless packed events went back to loose files, which only a listing finds.
-      let info;
-      try { info = this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined; } catch { info = undefined; }
-      const joins = !unpacked && this.listed && this.lastLoose?.generation === this.generations.loose && !this.looseFiles.has(path);
-      await this.load(joins ? { path, event: JSON.parse(body), info, receipt, ...(extFlag ? { flag: extFlag, flagKey: `decision/${decision.id}` } : {}) } : null);
-      return this.get(kind, id);
-    })();
-  }
-  // Records removed together with `kind/id`: a comment takes its replies (a document root its whole thread) and
-  // their reactions; a decision takes its ballots and its discussion. Keys are "entity/entityId".
-  purgeTargets(kind, id) {
-    const keys = new Set([`${kind}/${id}`]), comments = this.list("comment");
-    const thread = (rootId) => {
-      const queue = [rootId];
-      while (queue.length) {
-        const current = queue.shift(); keys.add(`comment/${current}`);
-        for (const child of comments) if (child.values.parentId === current && !keys.has(`comment/${child.id}`)) queue.push(child.id);
-      }
-    };
-    if (kind === "comment") {
-      if (this.get("comment", id)?.values.documentId === id) for (const comment of comments) if (comment.values.documentId === id) keys.add(`comment/${comment.id}`);
-      thread(id);
-    }
-    if (kind === "decision") {
-      for (const ballot of this.list("ballot")) if (ballot.values.decisionId === id || ballot.id.startsWith(`${id}--`)) keys.add(`ballot/${ballot.id}`);
-      for (const comment of comments) if (comment.values.decisionId === id) thread(comment.id);
-    }
-    for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
-    return [...keys];
-  }
-  // Creates a store folder and its parents (layout 1: Agent, Agent/collaboration, the folder).
-  async ensureFolder(root) {
-    const parts = root.split("/");
-    for (const folder of parts.map((_, index) => parts.slice(0, index + 1).join("/"))) {
-      if (!await this.adapter.exists(folder)) {
-        try { await this.adapter.mkdir(folder); }
-        catch (error) { if (!await this.adapter.exists(folder)) throw error; }
-      }
-    }
-  }
-  archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
-  // The receipt that hides `kind/id` ({ receipt, actor, at }), or null; for "deleted" placeholders and undo.
-  hidden(kind, id) {
-    const receipt = this.receipts.get(this.hiddenBy.get(`${kind}/${id}`));
-    return receipt ? { receipt: receipt.id, actor: receipt.actor, at: receipt.at } : null;
-  }
-  // Deletion receipts, newest first. Each hidden record carries a short label from its kept events; `available` is true
-  // while those events are loaded or packed (a label needs them loaded), and `restorable` is false when they are gone
-  // (receipts written before hiding replaced removal).
-  receiptList() {
-    return [...this.receipts.values()].sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id)).map((receipt) => {
-      const entities = receipt.entities.map(([kind, id]) => {
-        const values = this.hiddenRecords.get(`${kind}/${id}`)?.values;
-        const label = String(values?.title || values?.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
-        return { kind, id, available: Boolean(values) || this.isColdKey(`${kind}/${id}`), ...(label ? { label } : {}) };
-      });
-      return { id: receipt.id, actor: receipt.actor, at: receipt.at, entities, restorable: entities.some((entity) => entity.available) };
-    });
-  }
-  // Writes packed-only events of these records back as loose files, byte-equal to what mutate wrote; existing files stay.
-  async writeBack(keys) {
-    const base = this.adapter.getBasePath?.();
-    let written = 0;
-    for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
-      if (this.loose.has(event.id)) continue;
-      const path = eventPath(event), body = `${JSON.stringify(event, null, 2)}\n`;
-      assertPhysicalPath(base, path);
-      if (await this.adapter.exists(path)) continue;
-      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
-      await this.ensureFolder(parentOf(path));
-      await this.adapter.write(path, body);
-      written++;
-    }
-    return written;
-  }
-  // Before a write touches a packed record, or one under a packed topic, every packed event of that topic goes back to
-  // a loose file (byte-equal, as restore writes them): an active topic is fully loose for every build, and it settles and
-  // leaves again by the normal rules. The records' topics must be warm (prepare). Returns the files written.
-  async unpack(keys) {
-    const records = new Set();
-    for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) for (const record of this.coldTopicInfo.get(name)?.records || []) records.add(record);
-    return records.size ? this.writeBack([...records]) : 0;
-  }
-  // Removes the actor's own deletion receipt, so its records return from their kept events (a record also named by
-  // another receipt stays hidden). The packed topics of the named records are first written back as loose files, so
-  // every device and build sees them; a crash before the receipt goes leaves hidden duplicates, never a gap. Returns
-  // the keys visible again.
-  restore(receiptId, { beforeWrite } = {}) {
-    return this.serialize(async () => {
-      const named = () => (this.receipts.get(receiptId)?.entities || []).map(([kind, id]) => `${kind}/${id}`);
-      await this.prepare(named);
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      const receipt = this.receipts.get(receiptId);
-      ensure(receipt, "This deletion no longer exists. Refresh to see the current list.");
-      // Admins may undo anyone's deletion: receipts are separate files whose readers never check who wrote them.
-      ensure(receipt.actor === actor || this.isAdmin(actor), "Only the member who deleted these items can restore them.");
-      ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the restore.");
-      const path = `${PURGED_OF()}/${receipt.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
-      await this.unpack(named());
-      await this.adapter.remove(path);
-      await this.load();
-      return receipt.entities.map(([kind, id]) => `${kind}/${id}`).filter((key) => this.records.has(key));
-    });
-  }
-  // Archives the actor's own decision with a content-free flag: it stays readable with its ballots and discussion,
-  // refuses every change, and is listed apart. `unarchive` removes the flag.
-  archive(kind, id, { expectedHeads, beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
-      const record = this.get(kind, id);
-      ensure(record, "This item no longer exists. Refresh to see the current list.");
-      // Admins archive others' decisions too: flags are separate files whose readers never check who wrote them.
-      ensure(record.values.owner === actor || this.isAdmin(actor), "You can archive only your own decisions.");
-      ensure(!record.archived, "This decision is already archived.");
-      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before archiving.");
-      const flag = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
-      flagEnvelope(flag);
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before archiving.");
-      await this.ensureFolder(FLAGS_OF());
-      const path = `${FLAGS_OF()}/${flag.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
-      await this.load();
-      return this.get(kind, id);
-    });
-  }
-  unarchive(kind, id, { beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      const record = this.get(kind, id);
-      ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
-      ensure(record.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before restoring.");
-      for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
-        if (flag.flag !== "archived") continue;
-        const path = `${FLAGS_OF()}/${flag.id}.json`;
-        assertPhysicalPath(this.adapter.getBasePath?.(), path);
-        if (await this.adapter.exists(path)) await this.adapter.remove(path);
-      }
-      await this.load();
-      return this.get(kind, id);
-    });
-  }
-  // The tie-breaker's choice for a single-choice vote tied when voting ended (decision format 2): a content-free flag
-  // naming the decision and one of the tied options, since only the owner writes the decision itself. Every device then
-  // computes the outcome from it (`record.tiebreak`, decisionState); nothing else is written. A recorded one that no
-  // longer counts (its choice is no longer tied, or the vote opened again or changed after it) leaves room for a new one.
-  // Its time follows the end of voting, the vote's last opening and definition change and every earlier tie-break that
-  // could count, also when this device's clock is behind.
-  tiebreak(id, choice, { beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys("decision", id, this.records.get(`decision/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(isUuid(id) && typeof choice === "string" && OPTION_ID.test(choice), "Invalid tie-break.");
-      const team = this.teamSettings();
-      ensure(team.decisionFormat >= DECISION_FORMAT, EDITING_OFF);
-      const record = this.get("decision", id);
-      ensure(record, "This item no longer exists. Refresh to see the current list.");
-      ensure(!record.archived, ARCHIVED);
-      ensure(!Object.keys(record.conflicts).length, "Decision has unresolved conflicts.");
-      ensure(actor === (team.tieBreaker || record.values.owner), "Only the tie-breaker can break this tie.");
-      const state = decisionState(record, this.decisionBallots(id), { team });
-      ensure(state.phase !== "closed", "Its owner has already ended this vote.");
-      ensure(state.phase === "ended", "Voting has not ended yet, so there is no tie to break.");
-      ensure(state.result.kind === "single" && (state.result.tied || []).includes(choice), "Only a tied single-choice vote can be broken, with one of its tied options.");
-      ensure(state.waiting === "tiebreak", "This tie is already broken.");
-      const flag = { schema: VERSION, id: newId(), actor, at: stampAfter(tiebreakSince(record), this.latestTiebreakAt(id), Date.parse(state.deadline) - 1), flag: "tiebreak", entities: [["decision", id]], choice };
-      flagEnvelope(flag);
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the tie-break.");
-      await this.ensureFolder(FLAGS_OF());
-      const path = `${FLAGS_OF()}/${flag.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
-      await this.load();
-      return this.get("decision", id);
-    });
-  }
-  // Persists any active Format 2 quorum auto-extension on `id` as an idempotent flag record so late-syncing offline
-  // votes never retroactively shrink the extended deadline (`S4-05`).
-  persistExtension(id, { now = Date.now(), beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys("decision", id, this.records.get(`decision/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(isUuid(id), "Invalid decision ID.");
-      const team = this.teamSettings();
-      const record = this.get("decision", id);
-      ensure(record, "This item no longer exists. Refresh to see the current list.");
-      if (team.decisionFormat < DECISION_FORMAT || record.values.status !== "open" || !record.values.closesAt
-        || record.archived || Object.keys(record.conflicts || {}).length) {
-        return { extended: false, extensions: record.extension?.extensions || 0, deadline: record.values.closesAt || "", record };
-      }
-      const info = voteDeadline(record, this.decisionBallots(id), team.decisionFormat, now);
-      const persisted = extensionOf(record, this.flagged.get(`decision/${id}`) || []);
-      if (info.extensions <= 0 || (persisted && persisted.extensions >= info.extensions)) {
-        return { extended: false, extensions: persisted?.extensions || info.extensions, deadline: info.deadline, record };
-      }
-      const at = new Date(now instanceof Date ? now.getTime() : Number(now)).toISOString();
-      const flag = {
-        schema: VERSION,
-        id: newId(),
-        actor,
-        at,
-        flag: "extension",
-        entities: [["decision", id]],
-        deadline: info.deadline,
-        extensions: info.extensions,
-        reason: info.unanswered || "quorum",
-        since: extensionSince(record),
-      };
-      extensionFlagEnvelope(flag);
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before recording the deadline extension.");
-      await this.ensureFolder(FLAGS_OF());
-      const path = `${FLAGS_OF()}/${flag.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
-      await this.load();
-      return { extended: true, extensions: info.extensions, deadline: info.deadline, record: this.get("decision", id) };
-    });
-  }
-  // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
-  // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
-  purge(kind, id, { expectedHeads, beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
-      const record = this.get(kind, id);
-      ensure(record, "This item no longer exists. Refresh to see the current list.");
-      // Admins may delete others' comments and decisions: no build checks who wrote a deletion receipt (verified back
-      // to 0.0.3), so the receipt names the admin.
-      ensure(record.values.owner === actor || this.isAdmin(actor), "You can delete only your own comments and decisions.");
-      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before deleting.");
-      const keys = this.purgeTargets(kind, id);
-      const receipt = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map((key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)]) };
-      receiptEnvelope(receipt);
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the deletion.");
-      await this.unpack(keys);
-      await this.ensureFolder(PURGED_OF());
-      const receiptPath = `${PURGED_OF()}/${receipt.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
-      ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
-      await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      await this.load();
-      return keys;
-    });
-  }
-  // Topics of the loaded records: "decision:<id>" (the decision, its ballots, its comments and their reactions),
-  // "thread:<root>" (a root comment outside decisions with its document topic or its replies, and their reactions)
-  // and "hidden:<receipt>" (the records that receipt hides). Members, views, tasks and orphans belong to none.
-  topicMap() {
-    const topics = new Map(), topicOf = new Map(), children = new Map(), comments = [];
-    const add = (name, key) => {
-      if (!topics.has(name)) topics.set(name, { kind: name.slice(0, name.indexOf(":")), id: name.slice(name.indexOf(":") + 1), keys: [] });
-      topics.get(name).keys.push(key);
-      topicOf.set(key, name);
-    };
-    for (const [key, record] of this.records) {
-      if (record.kind === "decision") add(`decision:${record.id}`, key);
-      if (record.kind !== "comment") continue;
-      comments.push(record);
-      const parent = record.values.parentId;
-      if (parent) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
-    }
-    for (const [key, record] of this.records) {
-      if (record.kind !== "ballot") continue;
-      const decision = record.values.decisionId || record.id.slice(0, 36);
-      if (topics.has(`decision:${decision}`)) add(`decision:${decision}`, key);
-    }
-    for (const record of comments) {
-      const { decisionId, documentId, parentId, taskId } = record.values, key = `comment/${record.id}`;
-      if (decisionId) { if (topics.has(`decision:${decisionId}`)) add(`decision:${decisionId}`, key); }
-      else if (documentId) {
-        const root = this.records.get(`comment/${documentId}`);
-        if (root && root.values.documentId === root.id && !root.values.parentId) add(`thread:${documentId}`, key);
-      } else if (!parentId && taskId) {
-        // A task thread: the root and every reply below it.
-        const queue = [record];
-        while (queue.length) {
-          const current = queue.shift();
-          add(`thread:${record.id}`, `comment/${current.id}`);
-          for (const child of children.get(current.id) || []) if (!topicOf.has(`comment/${child.id}`) && !child.values.decisionId && !child.values.documentId) queue.push(child);
-        }
-      }
-    }
-    for (const [key, record] of this.records) {
-      const name = record.kind === "reaction" && topicOf.get(`comment/${record.values.commentId}`);
-      if (name) add(name, key);
-    }
-    // Hidden records belong only to the receipt that hides them.
-    for (const key of this.hiddenRecords.keys()) {
-      const name = `hidden:${this.hiddenBy.get(key)}`;
-      if (!topics.has(name)) topics.set(name, { kind: "hidden", id: this.hiddenBy.get(key), keys: [] });
-      topics.get(name).keys.push(key);
-    }
-    return topics;
-  }
-  // Loaded topics that may leave the loose files now, with their pack entry: a settled decision (a draft, one its owner
-  // ended, or one whose voting ended with a result or with counts, by decisionState), a thread whose root is resolved or
-  // soft-deleted (both without conflicts and untouched for the settle time) and a deletion older than its settle time that
-  // hides no unsettled decision. A decision whose voting ended by its deadline settles then (or when the tie-break that
-  // decided it was written), unless its last event is later. A topic with an event under the legacy root never qualifies.
-  settledTopics(now, settle) {
-    const result = [], team = this.teamSettings();
-    for (const [name, topic] of this.topicMap()) {
-      const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
-      if (events.some((event) => this.legacyIds.has(event.id))) continue;
-      const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");
-      // When a decision of the topic settled: "" for a draft or a closed vote (its last event counts), null while it is
-      // still voting or waits for someone.
-      const settled = (decision) => {
-        const state = decisionState(decision, records.filter((record) => record.kind === "ballot"), { team, now });
-        if (state.phase === "draft" || state.phase === "closed") return "";
-        if (state.phase !== "ended" || state.waiting) return null;
-        return state.decidedBy === "tiebreak" && decision.tiebreak.at > state.deadline ? decision.tiebreak.at : state.deadline;
-      };
-      let owner, since = last, threshold = settle.topics, entry;
-      if (topic.kind === "hidden") {
-        const receipt = this.receipts.get(topic.id);
-        if (!receipt || records.some((record) => record.kind === "decision" && settled(record) === null)) continue;
-        owner = receipt.actor; since = receipt.at; threshold = settle.hidden;
-        entry = { kind: "hidden", id: topic.id, last, records: [] };
-      } else {
-        if (records.some((record) => Object.keys(record.conflicts).length)) continue;
-        const head = this.records.get(`${topic.kind === "decision" ? "decision" : "comment"}/${topic.id}`).values;
-        // A task's threads never leave the loose files: every device projects them into member task documents.
-        if (topic.kind === "thread" && head.taskId) continue;
-        const ended = topic.kind === "decision" ? settled(this.records.get(`decision/${topic.id}`)) : "";
-        if (topic.kind === "decision" ? ended === null : head.resolved !== true && head.deleted !== true) continue;
-        if (ended > since) since = ended;
-        owner = head.owner;
-        if (topic.kind === "decision" && head.status === "draft") threshold = Math.max(settle.topics, 30 * DAY);
-        entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
-          : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
-      }
-      if (!last || Date.parse(since) > now - threshold) continue;
-      result.push({ name, keys: topic.keys, owner, since, threshold, entry, events });
-    }
-    return result;
-  }
-  // The retirement plan, or null when it is not worth writing yet: any settled topic past its settle threshold leaves
-  // once eligible topics hold at least 20 loose events, any eligible topic falls in a finished prior calendar month, or
-  // one is 7 days past its threshold (or when `force` is true). An event that a pack already holds under this same topic
-  // only leaves the loose files; one held only under another topic goes into a new pack so its topic can be found again.
-  retirement(now, settle, _actor, { force = false } = {}) {
-    const monthNow = new Date(now).toISOString().slice(0, 7);
-    const topics = this.settledTopics(now, settle)
-      .map((topic) => ({ ...topic, loose: topic.events.filter((event) => this.rootPaths.has(event.id)).sort(byId) }))
-      .filter((topic) => topic.loose.length)
-      .sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
-    const count = topics.reduce((sum, topic) => sum + topic.loose.length, 0);
-    if (!topics.length || (!force && count < 20 && !topics.some((topic) => topic.since.slice(0, 7) < monthNow || Date.parse(topic.since) <= now - topic.threshold - 7 * DAY))) return null;
-    const packed = [], fresh = [];
-    for (const topic of topics) {
-      const own = new Map();
-      for (const event of topic.loose) {
-        const copy = this.packedEvents.get(event.id);
-        if (copy && namesOf(this.packedTopics.get(event.id)).includes(topic.name)) {
-          ensure(stable(copy) === stable(event), "Event copies disagree; preserve both and review.");
-          packed.push(copy);
-          continue;
-        }
-        if (!own.has(keyOf(event))) own.set(keyOf(event), []);
-        own.get(keyOf(event)).push(event);
-      }
-      if (own.size) fresh.push({ ...topic, own });
-    }
-    // The packs that already hold the removal-only events, for the Git-ignore check.
-    const holders = new Set(topics.filter((topic) => this.coldTopicInfo.has(topic.name)).flatMap((topic) => [...this.coldTopicInfo.get(topic.name).packs]));
-    return { topics: topics.length, packed, holders, packs: this.planPacks(fresh) };
-  }
-  // Groups new events into bodies within the bounds, whole topics in order; a record stays in one body unless it alone
-  // is larger than one.
-  planPacks(topics) {
-    const packs = [], size = (value) => Buffer.byteLength(JSON.stringify(value), "utf8") + 1;
-    const BODY = MAX_PACK_BYTES - 4096, INDEX = MAX_INDEX_BYTES - 4096;
-    let pack = null;
-    const open = () => { pack = { entries: new Map(), listed: new Set(), events: [], topicBytes: 0, eventBytes: 0 }; packs.push(pack); };
-    const room = (count, events, topics) => Boolean(pack) && pack.events.length + count <= MAX_PACK_EVENTS
-      && pack.topicBytes + topics + pack.eventBytes + events <= BODY && pack.topicBytes + topics <= INDEX;
-    for (const topic of topics) {
-      const base = size(topic.entry);
-      for (const [key, events] of topic.own) {
-        const pair = splitKey(key), bytes = events.map(size);
-        const cost = () => (pack?.listed.has(key) ? 0 : size(pair)) + (pack?.entries.has(topic.name) ? 0 : base);
-        if (!room(events.length, bytes.reduce((sum, value) => sum + value, 0), cost())) open();
-        let start = 0;
-        while (start < events.length) {
-          let end = start, used = 0;
-          while (end < events.length && room(end - start + 1, used + bytes[end], cost())) used += bytes[end++];
-          if (end === start) { ensure(pack.events.length, "History pack is too large."); open(); continue; }
-          if (!pack.entries.has(topic.name)) { pack.entries.set(topic.name, { ...topic.entry, records: [] }); pack.topicBytes += base; }
-          if (!pack.listed.has(key)) { pack.entries.get(topic.name).records.push(pair); pack.listed.add(key); pack.topicBytes += size(pair); }
-          pack.events.push(...events.slice(start, end));
-          pack.eventBytes += used;
-          start = end;
-        }
-      }
-    }
-    return packs.map((item) => ({ topics: [...item.entries.values()], events: item.events.sort(byId) }));
-  }
-  // Writes one pack: both texts validated in memory, written under temporary names and renamed body first (a partly
-  // written file is never a pack), then read back and compared. Loose files go only after every pack of the pass.
-  async writePack({ topics, events }, actor) {
-    const id = newId(), at = new Date().toISOString(), base = this.adapter.getBasePath?.();
-    const bodyText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, events })}\n`;
-    const indexText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, count: events.length, bytes: textBytes(bodyText) })}\n`;
-    ensure(textBytes(bodyText) <= MAX_PACK_BYTES && textBytes(indexText) <= MAX_INDEX_BYTES, "History pack is too large.");
-    packBody(JSON.parse(bodyText), bodyText, `${id}.json`, packIndex(JSON.parse(indexText), `${id}.index.json`));
-    await this.ensureFolder(PACKS_OF());
-    const bodyPath = `${PACKS_OF()}/${id}.json`, indexPath = `${PACKS_OF()}/${id}.index.json`;
-    for (const path of [bodyPath, indexPath, `${bodyPath}.tmp`, `${indexPath}.tmp`]) {
-      assertPhysicalPath(base, path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-    }
-    ensure(this.actor() === actor, "Identity changed before the journal append.");
-    if (typeof this.adapter.rename === "function") {
-      await this.adapter.write(`${bodyPath}.tmp`, bodyText);
-      await this.adapter.write(`${indexPath}.tmp`, indexText);
-      await this.adapter.rename(`${bodyPath}.tmp`, bodyPath);
-      await this.adapter.rename(`${indexPath}.tmp`, indexPath);
-    } else {
-      await this.adapter.write(bodyPath, bodyText);
-      await this.adapter.write(indexPath, indexText);
-    }
-    const bodyBack = await this.adapter.read(bodyPath), indexBack = await this.adapter.read(indexPath);
-    const body = packBody(JSON.parse(bodyBack), bodyBack, `${id}.json`, packIndex(JSON.parse(indexBack), `${id}.index.json`));
-    ensure(body.events.length === events.length && body.events.every((event, index) => stable(event) === stable(events[index])), "The written history pack differs from its events; nothing was removed.");
-    return { id, events: body.events, files: [bodyPath, indexPath] };
-  }
-  // Pack files that an interrupted pass left under temporary names, older than a day.
-  async removeTemporary(now) {
-    if (!await this.adapter.exists(PACKS_OF())) return 0;
-    const base = this.adapter.getBasePath?.();
-    let removed = 0;
-    for (const path of (await this.adapter.list(PACKS_OF())).files) {
-      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_OF().length + 1))) continue;
-      const info = await this.statOf(path);
-      if (!info || !(now - info.mtime > DAY)) continue;
-      assertPhysicalPath(base, path);
-      await this.adapter.remove(path);
-      removed++;
-    }
-    return removed;
-  }
-  // A topic with new activity is active again and goes back to loose files whole, as a write to a packed topic would:
-  // when a record's loose events lack their creation or a parent (an edit by a device that had not synced a
-  // retirement), or when the topic has a loose event that no pack holds (a new reply, ballot or reaction from such a
-  // device) while some of its events are packed only. Builds without packs then load it whole: never a reply without
-  // its root. Hidden topics need no heal (every build hides their records), and a record outside the topic never
-  // triggers it, so a pass never writes back what it then packs again.
-  async heal() {
-    const keys = new Set();
-    for (const key of this.records.keys()) {
-      const events = this.groups.get(key) || [], loose = events.filter((event) => this.loose.has(event.id));
-      if (!loose.length || loose.length === events.length) continue;
-      const ids = new Set(loose.map((event) => event.id));
-      if (!loose.some((event) => !event.parents.length) || loose.some((event) => event.parents.some((parent) => !ids.has(parent)))) keys.add(key);
-    }
-    for (const topic of this.topicMap().values()) {
-      if (topic.kind === "hidden") continue;
-      let fresh = false, packedOnly = false;
-      for (const key of topic.keys) for (const event of this.groups.get(key) || []) {
-        if (!this.loose.has(event.id)) packedOnly = true;
-        else if (!this.packedEvents.has(event.id)) fresh = true;
-      }
-      if (fresh && packedOnly) for (const key of topic.keys) keys.add(key);
-    }
-    const written = keys.size ? await this.unpack([...keys]) : 0;
-    if (written) await this.load();
-    return written;
-  }
-  // Removes loose copies of packed events, each read and compared first; descendants go before their parents. A copy
-  // another device already removed is skipped; a differing copy stops the pass.
-  async removeLoose(events, summary) {
-    const base = this.adapter.getBasePath?.();
-    for (const event of retireOrder(events)) {
-      const path = this.rootPaths.get(event.id) || eventPath(event);
-      assertPhysicalPath(base, path);
-      if (!await this.adapter.exists(path)) continue;
-      ensure(stable(JSON.parse(await this.adapter.read(path))) === stable(event), "Event copies disagree; preserve both and review.");
-      await this.adapter.remove(path);
-      summary.removed++;
-    }
-  }
-  // A hidden topic packed before someone removed its receipt (a build without storage tiers restores without writing
-  // events back): its records come back as loose files unless a pack already lists them under a live topic. Settled
-  // ones are packed again under their own topic by the same pass, so the repair never repeats.
-  async repair() {
-    const restored = [...this.coldTopicInfo].filter(([, info]) => info.kind === "hidden" && !this.receipts.has(info.id));
-    if (!restored.length) return 0;
-    // Decided from the indexes first: only records that no live topic lists need writing back, and only their topics
-    // (with the topics sharing their records) are warmed.
-    const gone = new Set(restored.map(([name]) => name)), keys = new Set();
-    for (const [, info] of restored) for (const key of info.records) {
-      if (!this.purged.has(key) && !namesOf(this.recordTopics.get(key)).some((name) => !gone.has(name))) keys.add(key);
-    }
-    if (!keys.size) return 0;
-    const cold = [...new Set([...keys].flatMap((key) => namesOf(this.recordTopics.get(key))))].filter((name) => !this.warm.has(name));
-    if (cold.length) { try { await this.thawNames(cold); } catch { return 0; } }
-    const written = await this.writeBack([...keys]);
-    if (written) await this.load();
-    return written;
-  }
-  // Moves settled topics from loose files into history packs (serialized). Runs only after a load without diagnostics
-  // and with a valid actor; returns {packs, topics, events, removed, repaired, healed, temporary, reason?}.
-  compact({ now = Date.now(), force = false } = {}) {
-    return this.serialize(async () => {
-      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
-      try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
-      const actor = this.actor();
-      if (!validLogin(actor)) return { ...summary, reason: "identity" };
-      if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };
-      try {
-        const settle = settleTimes(this.stats.active, this.limits.activeEvents);
-        summary.temporary = await this.removeTemporary(now);
-        summary.healed = await this.heal();
-        summary.repaired = await this.repair();
-        const plan = this.retirement(now, settle, actor, { force });
-        if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
-        // Every pack of the pass is written and verified before anything is removed; on any failure the pass stops:
-        // duplicates are fine, gaps are not.
-        const written = [];
-        for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
-        for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
-        // Removing loose files only makes sense when Git shares the packs.
-        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_OF()}/${id}.json`, `${PACKS_OF()}/${id}.index.json`])];
-        let ignored = false;
-        try { ignored = (await this.checkIgnore(files)) === true; } catch { ignored = false; }
-        this.passNotes = ignored ? [{ path: `${PACKS_OF()}/`, message: PACKS_IGNORED() }] : [];
-        if (ignored) return { ...summary, reason: "ignored" };
-        await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
-        summary.topics = plan.topics;
-        return summary;
-      } finally {
-        try { await this.load(); } catch { /* Diagnostics stay visible to the next refresh. */ }
-      }
-    });
-  }
-}
-
-module.exports = {
-  Journal,
-  gitIgnores,
-  loginFromEmail,
-  readIdentity,
-};
-
-},
-"orbit-core/collab/pack.js": (module, exports) => {
+"orbit-core/collab/decisions-tally.js": (module, exports) => {
 "use strict";
 
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { fencedBlocks } = __orbitUse("orbit-core/markdown/fences.js");
 const {
-  VERSION, MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_BYTES, DAY, INVALID_PACK, UUID,
-  FIELDS, isUuid, safePath, validId, has, plain, ensure, iso, stable, envelope, keyOf,
+  FLAGS_OF, DECISION_FORMAT, TIEBREAK_IGNORED, UUID,
+  DEFINITION, RECHECK_FIELDS, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, DAY,
+  has, plain, ensure, stable, validateFields, teamOf, causalOrder,
 } = __orbitUse("orbit-core/collab/core-constants.js");
 
-const TOPIC_KINDS = Object.freeze({ decision: ["decision", "ballot", "comment", "reaction"], thread: ["comment", "reaction"], hidden: Object.keys(FIELDS) });
+function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
+  const values = decision.values;
+  ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
+  ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
+  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
+  ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
+  if (ballot.withdrawn) {
+    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
+    return;
+  }
+  ensure(ballot.choices.length > 0 && (values.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
+  const allowed = new Set([...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])]);
+  ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
+  ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
+}
 
-const textBytes = (text) => {
-  const value = text.endsWith("\r\n") ? `${text.slice(0, -2)}\n` : text;
-  if (typeof Buffer !== "undefined") return Buffer.byteLength(value, "utf8");
-  return new TextEncoder().encode(value).length;
-};
+function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
+  const events = decision?.history || [], states = new Map(), CONFLICT = {};
+  let latest = "";
+  if (events.length < 2) return latest;
+  for (const event of causalOrder(events)) {
+    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
+    let changed = false;
+    for (const field of fields) {
+      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
+      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
+      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
+    }
+    states.set(event.id, state);
+    if (changed && event.at > latest) latest = event.at;
+  }
+  return latest;
+}
 
-function packTopics(topics) {
-  ensure(Array.isArray(topics) && topics.length > 0 && topics.length <= MAX_PACK_EVENTS, INVALID_PACK);
-  const records = new Map(), names = new Set();
-  for (const topic of topics) {
-    ensure(plain(topic) && has(TOPIC_KINDS, topic.kind), INVALID_PACK);
-    const extra = topic.kind === "decision" ? ["status", ...(has(topic, "review") ? ["review"] : [])] : topic.kind === "thread" ? ["path", "taskId"] : [];
-    ensure(Object.keys(topic).sort().join(",") === ["id", "kind", "last", "records", ...extra].sort().join(",") && isUuid(topic.id) && iso(topic.last), INVALID_PACK);
-    if (topic.kind === "decision") ensure(["draft", "open", "closed"].includes(topic.status) && (!has(topic, "review") || topic.review === true), INVALID_PACK);
-    if (topic.kind === "thread") ensure((topic.path === "" || safePath(topic.path)) && (topic.taskId === "" || (typeof topic.taskId === "string" && UUID.test(topic.taskId))), INVALID_PACK);
-    ensure(Array.isArray(topic.records) && topic.records.length > 0 && topic.records.length <= MAX_PACK_EVENTS && !names.has(`${topic.kind}:${topic.id}`), INVALID_PACK);
-    names.add(`${topic.kind}:${topic.id}`);
-    for (const item of topic.records) {
-      ensure(Array.isArray(item) && item.length === 2 && TOPIC_KINDS[topic.kind].includes(item[0]) && validId(item[0], item[1]) && !records.has(`${item[0]}/${item[1]}`), INVALID_PACK);
-      records.set(`${item[0]}/${item[1]}`, `${topic.kind}:${topic.id}`);
+function voidReason(values, actor, choices, at, deadline = values.closesAt) {
+  if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
+  if (deadline && Date.parse(at) > Date.parse(deadline)) return "deadline";
+  const options = new Set(values.options.map((item) => item.id));
+  if (choices.some((choice) => choice !== "other" && !options.has(choice))) return "option-removed";
+  if (choices.includes("other") && !values.allowOther) return "other-disabled";
+  if (values.mode !== "multiple" && choices.length > 1) return "mode";
+  return "";
+}
+
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
+  const values = decision.values;
+  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
+    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
+  if (Object.keys(decision.conflicts).length) return tally;
+  const ends = deadline === undefined ? values.closesAt : deadline;
+  for (const item of values.options) tally.counts[item.id] = 0;
+  if (values.allowOther) tally.counts.other = 0;
+  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
+  tally.editedAt = definitionChangedAt(decision);
+  const seen = new Set();
+  for (const ballot of ballots) {
+    if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
+    let actor, at;
+    try {
+      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
+      actor = ballot.values.owner;
+      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
+      validateFields("ballot", ballot.values, true);
+      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
+      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+    } catch { tally.excluded++; continue; }
+    seen.add(actor);
+    const { choices, otherText, withdrawn } = ballot.values;
+    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
+    const reason = voidReason(values, actor, choices, at, ends);
+    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
+    tally.voters++;
+    for (const choice of choices) tally.counts[choice]++;
+    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
+  }
+  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.quorumMet = tally.voters >= values.quorum;
+  const result = tally.result;
+  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
+  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
+    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
+    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
+    if (format >= DECISION_FORMAT && leaders.length === 1 && leaders[0] === "other") {
+      const answers = new Set(tally.ballots.filter((ballot) => ballot.choices.includes("other")).map((ballot) => ballot.otherText.trim().replace(/\s+/g, " ")));
+      if (answers.size === 1) {
+        result.winner = "other";
+        result.otherText = [...answers][0];
+      } else {
+        result.other = true;
+      }
+    } else if (leaders.length === 1) result.winner = leaders[0];
+    else result.tied = leaders;
+  }
+  return tally;
+}
+
+function extensionSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, TALLY_FIELDS);
+  return opened > changed ? opened : changed;
+}
+
+function extensionOf(record, flags = []) {
+  if (!record || record.kind !== "decision" || !record.values?.closesAt) return null;
+  const since = extensionSince(record);
+  let best = null;
+  for (const flag of flags) {
+    if (flag.flag !== "extension" || (flag.since || "") !== since) continue;
+    if (!best || flag.extensions > best.extensions || (flag.extensions === best.extensions && flag.at < best.at)) {
+      best = { extensions: flag.extensions, deadline: flag.deadline, reason: flag.reason, since, at: flag.at, actor: flag.actor, flag: flag.id };
     }
   }
-  return records;
+  return best;
 }
 
-function packHeader(value, file, keys, suffix) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === keys && value.schema === VERSION && isUuid(value.id) && validLogin(value.actor) && iso(value.at), INVALID_PACK);
-  ensure(file === `${value.id}${suffix}`, "History pack ID does not match filename.");
-}
-
-function packIndex(index, file) {
-  packHeader(index, file, "actor,at,bytes,count,id,schema,topics", ".index.json");
-  ensure(Number.isSafeInteger(index.count) && index.count > 0 && index.count <= MAX_PACK_EVENTS && Number.isSafeInteger(index.bytes) && index.bytes > 0 && index.bytes <= MAX_PACK_BYTES, INVALID_PACK);
-  packTopics(index.topics);
-  return index;
-}
-
-function packBody(body, text, file, index = null) {
-  packHeader(body, file, "actor,at,events,id,schema,topics", ".json");
-  ensure(textBytes(text) <= MAX_PACK_BYTES, "History pack is too large.");
-  ensure(Array.isArray(body.events) && body.events.length > 0 && body.events.length <= MAX_PACK_EVENTS, INVALID_PACK);
-  const listed = packTopics(body.topics), held = new Set();
-  let previous = "";
-  for (const event of body.events) {
-    envelope(event);
-    ensure(typeof event.id === "string" && event.parents.every((parent) => typeof parent === "string") && event.id > previous && listed.has(keyOf(event)), INVALID_PACK);
-    ensure(textBytes(`${JSON.stringify(event, null, 2)}\n`) <= MAX_BYTES, "Event is too large.");
-    previous = event.id; held.add(keyOf(event));
+function voteDeadline(record, ballots, format, now) {
+  const values = record.values, closesAt = values.closesAt;
+  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
+  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
+  const startAt = Date.parse(closesAt);
+  let at = startAt, extensions = 0, unanswered = "", counted = 0;
+  const persisted = record.extension && record.extension.since === extensionSince(record) ? record.extension : null;
+  if (persisted && persisted.extensions > 0 && Number.isFinite(Date.parse(persisted.deadline)) && startAt + VOTE_GRACE_MS <= now) {
+    const capped = Math.min(persisted.extensions, MAX_EXTENSIONS);
+    const floorAt = Math.max(startAt + capped * length, Date.parse(persisted.deadline));
+    if (floorAt > at) {
+      at = floorAt;
+      extensions = capped;
+      const priorWindowEnd = startAt + (extensions - 1) * length;
+      while (counted < times.length && times[counted] <= priorWindowEnd) counted++;
+      unanswered = persisted.reason || (counted ? "quorum" : "empty");
+    }
   }
-  ensure(held.size === listed.size, INVALID_PACK);
-  if (index) {
-    ensure(index.id === body.id && index.actor === body.actor && index.at === body.at && index.count === body.events.length
-      && index.bytes === textBytes(text) && stable(index.topics) === stable(body.topics), "History pack index does not match its body.");
+  while (at + VOTE_GRACE_MS <= now) {
+    while (counted < times.length && times[counted] <= at) counted++;
+    if (counted > 0 && counted >= values.quorum) break;
+    unanswered = counted ? "quorum" : "empty";
+    if (extensions >= MAX_EXTENSIONS) break;
+    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
+    at += steps * length; extensions += steps;
   }
-  return body;
+  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
 }
 
-function references(event) {
-  const patch = event.patch, refs = [];
-  if (event.entity === "ballot" || event.entity === "reaction") refs.push(`${event.entity === "ballot" ? "decision" : "comment"}/${event.entityId.slice(0, 36)}`);
-  if (patch.decisionId) refs.push(`decision/${patch.decisionId}`);
-  if (patch.commentId) refs.push(`comment/${patch.commentId}`);
-  if (event.entity === "comment" && patch.documentId) refs.push(`comment/${patch.documentId}`);
-  if (event.entity === "comment" && patch.parentId) refs.push(`comment/${patch.parentId}`);
-  return refs;
-}
-
-function refKeys(kind, id, values = {}) {
-  const keys = [`${kind}/${id}`];
-  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
-  for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"], ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"]]) {
-    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+function latestWith(history, field) {
+  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
+  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
+  let latest = null;
+  for (const event of history || []) {
+    if (!has(event.patch || {}, field)) continue;
+    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
+    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
   }
-  return keys;
+  return latest;
 }
 
-function touchKeys(kind, id, values = {}) {
-  const keys = [`${kind}/${id}`];
-  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
-  if (kind === "comment") for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]]) {
-    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
+  const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
+    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
+  if (state.conflicted || values.status === "draft") {
+    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
+    if (values.status === "draft") state.phase = "draft";
+    else if (values.status === "closed") state.phase = "closed";
+    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
+    if (state.conflicted) state.waiting = "owner";
+    return state;
   }
-  return keys;
+  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
+  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
+  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
+  const result = state.result = state.tally.result;
+  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
+  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
+  else if (state.deadline && time >= Date.parse(state.deadline)) {
+    state.phase = "ended";
+    if (result.empty || result.belowQuorum) state.waiting = "owner";
+    else if (result.kind === "multiple") state.decidedBy = "votes";
+    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
+    else if (result.other) state.waiting = "owner";
+    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
+    else state.waiting = "tiebreak";
+  }
+  return state;
 }
 
-function settleTimes(active, limit) {
-  const [topics, hidden] = active >= limit * 0.6 ? [7, 3] : [14, 7];
-  return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
+function tiedAt(record, ballots, team, time) {
+  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
+  if (!deadline || time < Date.parse(deadline)) return [];
+  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
+}
+
+function openedAt(record) {
+  let latest = "";
+  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
+  return latest;
+}
+
+function tiebreakSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
+  return opened > changed ? opened : changed;
+}
+
+function tiebreakOf(record, flags, team, notes, ballots = []) {
+  if (record.kind !== "decision") return null;
+  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
+  let found = null;
+  for (const flag of flags) {
+    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
+    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
+    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
+  }
+  return found;
+}
+
+function parseDecisionBlock(source) {
+  ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
+  const value = JSON.parse(source);
+  ensure(plain(value) && Object.keys(value).length === 1 && UUID.test(value.id), "Expected JSON containing only a UUID id.");
+  return value;
+}
+
+const isDecisionFence = info => String(info || "").split(/\s+/)[0] === "orbit-decision";
+const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function decisionBlocks(text) {
+  const found = [];
+  for (const block of fencedBlocks(text)) {
+    if (!isDecisionFence(block.info)) continue;
+    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch { /* Not a reference. */ }
+  }
+  return found;
 }
 
 module.exports = {
-  TOPIC_KINDS,
-  textBytes,
-  packTopics,
-  packHeader,
-  packIndex,
-  packBody,
-  references,
-  refKeys,
-  touchKeys,
-  settleTimes,
+  validateBallot,
+  definitionChangedAt,
+  voidReason,
+  tallyDecision,
+  voteDeadline,
+  extensionSince,
+  extensionOf,
+  latestWith,
+  decisionState,
+  tiedAt,
+  openedAt,
+  tiebreakSince,
+  tiebreakOf,
+  parseDecisionBlock,
+  isDecisionFence,
+  decisionBlocks,
 };
 
 },
@@ -9315,271 +7627,6 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/decisions-tally.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { fencedBlocks } = __orbitUse("orbit-core/markdown/fences.js");
-const {
-  FLAGS_OF, DECISION_FORMAT, TIEBREAK_IGNORED, UUID,
-  DEFINITION, RECHECK_FIELDS, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, DAY,
-  has, plain, ensure, stable, validateFields, teamOf, causalOrder,
-} = __orbitUse("orbit-core/collab/core-constants.js");
-
-function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
-  const values = decision.values;
-  ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
-  ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
-  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
-  ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
-  if (ballot.withdrawn) {
-    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
-    return;
-  }
-  ensure(ballot.choices.length > 0 && (values.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
-  const allowed = new Set([...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])]);
-  ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
-  ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
-}
-
-function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
-  const events = decision?.history || [], states = new Map(), CONFLICT = {};
-  let latest = "";
-  if (events.length < 2) return latest;
-  for (const event of causalOrder(events)) {
-    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
-    let changed = false;
-    for (const field of fields) {
-      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
-      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
-      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
-    }
-    states.set(event.id, state);
-    if (changed && event.at > latest) latest = event.at;
-  }
-  return latest;
-}
-
-function voidReason(values, actor, choices, at, deadline = values.closesAt) {
-  if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
-  if (deadline && Date.parse(at) > Date.parse(deadline)) return "deadline";
-  const options = new Set(values.options.map((item) => item.id));
-  if (choices.some((choice) => choice !== "other" && !options.has(choice))) return "option-removed";
-  if (choices.includes("other") && !values.allowOther) return "other-disabled";
-  if (values.mode !== "multiple" && choices.length > 1) return "mode";
-  return "";
-}
-
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
-  const values = decision.values;
-  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
-    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
-  if (Object.keys(decision.conflicts).length) return tally;
-  const ends = deadline === undefined ? values.closesAt : deadline;
-  for (const item of values.options) tally.counts[item.id] = 0;
-  if (values.allowOther) tally.counts.other = 0;
-  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
-  tally.editedAt = definitionChangedAt(decision);
-  const seen = new Set();
-  for (const ballot of ballots) {
-    if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
-    let actor, at;
-    try {
-      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
-      actor = ballot.values.owner;
-      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
-      validateFields("ballot", ballot.values, true);
-      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
-      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
-    } catch { tally.excluded++; continue; }
-    seen.add(actor);
-    const { choices, otherText, withdrawn } = ballot.values;
-    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
-    const reason = voidReason(values, actor, choices, at, ends);
-    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
-    tally.voters++;
-    for (const choice of choices) tally.counts[choice]++;
-    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
-  }
-  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
-  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
-  tally.quorumMet = tally.voters >= values.quorum;
-  const result = tally.result;
-  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
-  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
-    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
-    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
-    if (format >= DECISION_FORMAT && leaders.length === 1 && leaders[0] === "other") {
-      const answers = new Set(tally.ballots.filter((ballot) => ballot.choices.includes("other")).map((ballot) => ballot.otherText.trim().replace(/\s+/g, " ")));
-      if (answers.size === 1) {
-        result.winner = "other";
-        result.otherText = [...answers][0];
-      } else {
-        result.other = true;
-      }
-    } else if (leaders.length === 1) result.winner = leaders[0];
-    else result.tied = leaders;
-  }
-  return tally;
-}
-
-function extensionSince(record) {
-  const opened = openedAt(record), changed = definitionChangedAt(record, TALLY_FIELDS);
-  return opened > changed ? opened : changed;
-}
-
-function extensionOf(record, flags = []) {
-  if (!record || record.kind !== "decision" || !record.values?.closesAt) return null;
-  const since = extensionSince(record);
-  let best = null;
-  for (const flag of flags) {
-    if (flag.flag !== "extension" || (flag.since || "") !== since) continue;
-    if (!best || flag.extensions > best.extensions || (flag.extensions === best.extensions && flag.at < best.at)) {
-      best = { extensions: flag.extensions, deadline: flag.deadline, reason: flag.reason, since, at: flag.at, actor: flag.actor, flag: flag.id };
-    }
-  }
-  return best;
-}
-
-function voteDeadline(record, ballots, format, now) {
-  const values = record.values, closesAt = values.closesAt;
-  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
-  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
-  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
-  const startAt = Date.parse(closesAt);
-  let at = startAt, extensions = 0, unanswered = "", counted = 0;
-  const persisted = record.extension && record.extension.since === extensionSince(record) ? record.extension : null;
-  if (persisted && persisted.extensions > 0 && Number.isFinite(Date.parse(persisted.deadline)) && startAt + VOTE_GRACE_MS <= now) {
-    const capped = Math.min(persisted.extensions, MAX_EXTENSIONS);
-    const floorAt = Math.max(startAt + capped * length, Date.parse(persisted.deadline));
-    if (floorAt > at) {
-      at = floorAt;
-      extensions = capped;
-      const priorWindowEnd = startAt + (extensions - 1) * length;
-      while (counted < times.length && times[counted] <= priorWindowEnd) counted++;
-      unanswered = persisted.reason || (counted ? "quorum" : "empty");
-    }
-  }
-  while (at + VOTE_GRACE_MS <= now) {
-    while (counted < times.length && times[counted] <= at) counted++;
-    if (counted > 0 && counted >= values.quorum) break;
-    unanswered = counted ? "quorum" : "empty";
-    if (extensions >= MAX_EXTENSIONS) break;
-    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
-    at += steps * length; extensions += steps;
-  }
-  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
-}
-
-function latestWith(history, field) {
-  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
-  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
-  let latest = null;
-  for (const event of history || []) {
-    if (!has(event.patch || {}, field)) continue;
-    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
-    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
-  }
-  return latest;
-}
-
-function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
-  const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
-  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
-    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
-  if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
-    if (values.status === "draft") state.phase = "draft";
-    else if (values.status === "closed") state.phase = "closed";
-    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
-    if (state.conflicted) state.waiting = "owner";
-    return state;
-  }
-  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
-  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
-  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
-  const result = state.result = state.tally.result;
-  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
-  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
-  else if (state.deadline && time >= Date.parse(state.deadline)) {
-    state.phase = "ended";
-    if (result.empty || result.belowQuorum) state.waiting = "owner";
-    else if (result.kind === "multiple") state.decidedBy = "votes";
-    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
-    else if (result.other) state.waiting = "owner";
-    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
-    else state.waiting = "tiebreak";
-  }
-  return state;
-}
-
-function tiedAt(record, ballots, team, time) {
-  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
-  if (!deadline || time < Date.parse(deadline)) return [];
-  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
-}
-
-function openedAt(record) {
-  let latest = "";
-  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
-  return latest;
-}
-
-function tiebreakSince(record) {
-  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
-  return opened > changed ? opened : changed;
-}
-
-function tiebreakOf(record, flags, team, notes, ballots = []) {
-  if (record.kind !== "decision") return null;
-  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
-  let found = null;
-  for (const flag of flags) {
-    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
-    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
-    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
-  }
-  return found;
-}
-
-function parseDecisionBlock(source) {
-  ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
-  const value = JSON.parse(source);
-  ensure(plain(value) && Object.keys(value).length === 1 && UUID.test(value.id), "Expected JSON containing only a UUID id.");
-  return value;
-}
-
-const isDecisionFence = info => String(info || "").split(/\s+/)[0] === "orbit-decision";
-const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function decisionBlocks(text) {
-  const found = [];
-  for (const block of fencedBlocks(text)) {
-    if (!isDecisionFence(block.info)) continue;
-    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch { /* Not a reference. */ }
-  }
-  return found;
-}
-
-module.exports = {
-  validateBallot,
-  definitionChangedAt,
-  voidReason,
-  tallyDecision,
-  voteDeadline,
-  extensionSince,
-  extensionOf,
-  latestWith,
-  decisionState,
-  tiedAt,
-  openedAt,
-  tiebreakSince,
-  tiebreakOf,
-  parseDecisionBlock,
-  isDecisionFence,
-  decisionBlocks,
-};
-
-},
 "orbit-core/collab/markdown.js": (module, exports) => {
 "use strict";
 
@@ -9724,6 +7771,21 @@ function pickSafeAnchorIndex(blockLines, preferredIndex, allowedIndices = null) 
   return -1;
 }
 
+const stripCommentProjection = (text) => String(text || "")
+  .replace(/\r\n/g, "\n")
+  .replace(/\n*<!-- orbit-comments:begin [^\n]+\n[\s\S]*?<!-- orbit-comments:end [^\n]+(?:\n|$)/g, "\n")
+  .trimEnd();
+
+function taskBlockHead(fm, blockText) {
+  const header = JSON.stringify({
+    orbit_editors: loginList(fm?.orbit_editors),
+    orbit_kind: fm?.orbit_kind || "",
+    orbit_owner: fm?.orbit_owner ?? null,
+    orbit_permission: fm?.orbit_permission || "team",
+  });
+  return digest(`${header}\0${stripCommentProjection(blockText)}`);
+}
+
 function scanMarkdown(path, raw, parseYaml, members = []) {
   if (!safePath(path)) return [];
   if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) {
@@ -9794,29 +7856,34 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
       if (data.note && !safePath(data.note)) throw new Error("Personal task has an unsafe related-note path.");
       if (Buffer.byteLength(text, "utf8") > 65536) throw new Error("A task block exceeds 64 KiB.");
       const line = raw.slice(0, task.start).split("\n").length - 1;
-      records.push(makeRecord(
-        data.id,
-        "task",
-        data.assignees,
-        { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line },
-        {
-          line,
-          endLine: line + text.split("\n").length - 1,
-          primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1,
-          blockId: `orbit-${data.id}`,
-          text,
-          hash: digest(text),
-          checkbox: task.checkbox,
-          checkStatus: checkState(task.checkbox),
-          managed: true,
-          personal: true,
-          stable: true,
-          structure: "task",
-          section: task.section,
-          headings: [],
-          headingLink: "",
-        }
-      ));
+      const blockHead = taskBlockHead(fm, text);
+      records.push({
+        ...makeRecord(
+          data.id,
+          "task",
+          data.assignees,
+          { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line },
+          {
+            line,
+            endLine: line + text.split("\n").length - 1,
+            primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1,
+            blockId: `orbit-${data.id}`,
+            text,
+            hash: digest(text),
+            blockHead,
+            checkbox: task.checkbox,
+            checkStatus: checkState(task.checkbox),
+            managed: true,
+            personal: true,
+            stable: true,
+            structure: "task",
+            section: task.section,
+            headings: [],
+            headingLink: "",
+          }
+        ),
+        heads: [blockHead],
+      });
     }
     const start = raw.slice(0, personal.begin.start).split("\n").length - 1 - offset;
     const end = raw.slice(0, personal.end.start).split("\n").length - 1 - offset;
@@ -10264,6 +8331,7 @@ module.exports = {
   patchBlock,
   linkChildren,
   emojiPriority,
+  taskBlockHead,
 };
 
 },
@@ -10793,7 +8861,7 @@ module.exports = { taskChooser, tasksFor, checkTask };
 
 // The other plugins Decisions talks to (Orbit Identity, Board and Comments), reacquired for every action, the plugin's
 // write queue, and pages linked from a decision at their current paths.
-const { safeNotePath } = __orbitUse("orbit-decisions/src/core.js");
+const { safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const { teamOf } = __orbitUse("orbit-decisions/src/vote-view.js");
 
 // Owner writes go through the plugin's write queue, so two actions on the same device never race.
@@ -10899,10 +8967,11 @@ module.exports = { queued, provider, followPage, followedLinks, withMovedLinks, 
 // The vote as views read it: labels, priorities and links, the computed state of a vote (core decisionState over one
 // listing of ballots per journal revision), its chips and notes, results, deadlines and archive states.
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
-const { decisionState, VOTE_GRACE_MS } = __orbitUse("orbit-decisions/src/core.js");
+const { VOTE_GRACE_MS } = __orbitUse("orbit-core/collab/core-constants.js");
+const { decisionState } = __orbitUse("orbit-core/collab/decisions-tally.js");
 const { relativeTime, journalListing, decisionRecords } = __orbitUse("orbit-core/collab/trajectory.js");
 const { tieBreakerOf } = __orbitUse("orbit-decisions/src/results.js");
-const { boundDecision, documentArchived } = __orbitUse("orbit-core/collab/notifications.js");
+const { boundDecision, documentArchived } = __orbitUse("orbit-core/collab/notification-links.js");
 const { element, personName } = __orbitUse("orbit-decisions/src/ui.js");
 const { coded } = __orbitUse("orbit-decisions/src/errors.js");
 
@@ -11186,603 +9255,34 @@ function notifyError(error) {
 module.exports = { errorMessage, coded, agentError, END_REASONS, endRefusal, notifyError };
 
 },
-"orbit-core/collab/notifications.js": (module, exports) => {
+"orbit-core/collab/notification-links.js": (module, exports) => {
 "use strict";
 
-// Device-local delivery state for Orbit Notify: receipts, fold times, the Git activity cursor and the activity
-// inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault. What the
-// member's devices must agree on (read marks, delivered banners, snoozes) lives in Notify's account state; the plugin
-// passes it in through the `shared` hooks.
-const { validLogin } = __orbitUse("orbit-core/collab/core.js");
-const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
-const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
-const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
-const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 30 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
-// Receipts per identity stay below CAP: beyond it the oldest that no listed reminder or inbox row needs leave first.
-// RECENT: at most this many finished editing changes are remembered per identity (activity.groupChanges seeds).
-const CAP = 15000, RECENT = 300;
-// Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less. Items
-// (the titles that notifications name) are cut to about 40 characters.
-const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
-// `task` (task updates: a task you created was completed) came with Orbit Collab 0.0.6. Builds before it refuse a
-// `kinds` object that names it, so a saved state leaves `task` out while it is on (the default); see persist().
-const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent", "task"]), LEGACY_KINDS = KINDS.slice(0, 6);
-const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
-const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release", "task"];
-// The activity feed's format: rows of feed 2 are keyed by editing change, so every device of a reader derives the same
-// rows. A bucket of an older feed is rebuilt once (FEED below).
-const FEED = 2;
-// `expired` comes only from Identity builds before the computed vote state; `decision-ended` replaced it.
-const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
-  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update", "decision-close"];
-// Reminder kinds: Identity's (task, decision, document, page) and Notify's own: sync conflicts from Orbit Sync and
-// suite updates from release records.
-const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release"];
-// Decision reminders that say why in their reason: the inbox prefixes the decision, the banner body is the reason itself.
-const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
-// Task reminders that an assigned-task activity row about the same task already announces (or that announce it first).
-const TASK_REMINDERS = new Set(["assignment", "deadline"]);
-// While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
-const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
-const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task" };
-// `decision-ended` tells that a vote one could answer is over, like a result: the Decision results switch covers it.
-const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review", "decision-ended": "decision" };
-// The reason of a task submitted for acceptance (status in-review), Identity's to-do for the task's owner. Its category
-// stays `assignment`, which every Notify build accepts; the reason picks its sentence.
-const ACCEPTANCE = "Waiting for your acceptance";
-// The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
-// item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
-// both the activity module's spelling and the shorter one.
-const REASONS = [
-  ["bulk-change", ["{name} changed {count} pages, including {item}", "{name} changed {count} pages, including yours"]],
-  ["edited-your-page", ["{name} edited your page {item}", "{name} edited your page"]],
-  ["edited-your-text", ["{name} edited your text in {item}", "{name} edited your text"]],
-  ["replied-in-thread", ["{name} replied in a thread you joined on {item}", "{name} replied in a thread you joined"], "thread-reply"],
-  ["commented-your-decision", ["{name} commented on your decision {item}", "{name} commented on your decision"], "comment-your-decision"],
-  ["commented-your-task", ["{name} commented on your task {item}", "{name} commented on your task"], "comment-your-task"],
-  ["commented-your-document", ["{name} commented on your page {item}", "{name} commented on your page"], "comment-your-page"],
-  ["commented-your-text", ["{name} commented on your text in {item}", "{name} commented on your text"], "comment-your-text"],
-  ["replied-to-you", ["{name} replied to your comment on {item}", "{name} replied to your comment"], "reply"],
-  ["assigned-page", ["{name} assigned the page {item} to you", "{name} assigned this page to you"]],
-  ["assigned-task", ["{name} assigned you the task {item}", "{name} assigned you this task"]],
-  ["mention-all", ["{name} mentioned everyone in {item}", "{name} mentioned everyone"]],
-  ["comment-mention-all", ["{name} mentioned everyone in a comment on {item}", "{name} mentioned everyone in a comment"]],
-  ["mention", ["{name} mentioned you in {item}", "{name} mentioned you"]],
-  ["comment-mention", ["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"]],
-  ["decision-request", ["{name} asked for your decision in {item}", "{name} asked for your decision"]],
-  ["decision-edited", ["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"]],
-  ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
-  ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
-  ["release-published", ["{name} released {item}", "{name} released {title}"]],
-  ["completed-your-task", ["{name} completed your task {item}", "{name} completed your task"]],
-];
-const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
-const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
-// Rows that fold into one inbox row show the most specific reason among them (a later entry above ranks higher).
-const RANK = Object.fromEntries(REASONS.flatMap(([code, , alias], order) => [[code, order], ...(alias ? [[alias, order]] : [])]));
-// Reminder sentences by category: [with the person behind the reminder (author, reviewer, owner, commenter), without one].
-const REVIEW = [["{name} asked you to review {item}", "{name} asked you to review this page"], ["{item} waits for your review", "An agent page waits for your review"]];
-const REMINDERS = {
-  "page-review": REVIEW, "document-review": REVIEW,
-  "page-rereview": [["{name} revised {item}: please review it again", "{name} revised this page: please review it again"], ["{item} was revised: please review it again", "Revised page waits for your re-review"]],
-  "page-revise": [["{name} requested changes to {item}", "{name} requested changes to your page"], ["Changes were requested to {item}", "Changes were requested on your page"]],
-  assignment: [["{name} assigned you the task {item}", "{name} assigned you this task"], ["Your task {item}", "Your task"]],
-  deadline: [null, ["Task {item} is due soon", "This task is due soon"]], overdue: [null, ["Task {item} is overdue", "This task is overdue"]],
-  "mention-candidate": [null, ["You were mentioned in {item}", "You were mentioned on a page"]],
-  "decision-request-candidate": [null, ["Your decision is requested in {item}", "Your decision is requested on a page"]],
-  vote: [null, ["Decision {item} awaits your vote", "This decision awaits your vote"]],
-  draft: [null, ["Your draft decision {item} has not started voting", "Your draft decision has not started voting"]],
-  "comment-mention": [["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"], ["You were mentioned in a comment on {item}", "You were mentioned in a comment"]],
-  // The member whose change met yours; Orbit Sync names the other side of the conflict.
-  "sync-conflict": [["Sync conflict in {item} with {name}", "Sync conflict with {name}"], ["Sync conflict in {item}", "Sync conflict on a page"]],
-  // A suite release that this device does not run yet; it completes by itself once every plugin of the release runs.
-  "release-update": [["{name} released an update: {item}", "{name} released an update"], ["Update to {item}", "Update Orbit"]],
-  // The owner who edited the decision; without one, the reason says it (DECISION_REASONS).
-  "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
-  // Voting ended by its deadline (computed, so nobody sent it); it never names a result.
-  "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
-  // Every eligible member voted on the reader's vote without a deadline (0.0.9): only its owner ends it.
-  "decision-close": [null, ["Everyone voted on {item}: end the vote to record the result", "Everyone voted: end the vote to record the result"]],
-  // An assignment row whose reason is ACCEPTANCE: the reader owns a task that was submitted for acceptance.
-  acceptance: [null, ["Task {item} waits for your acceptance", "This task waits for your acceptance"]],
-};
-const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
-const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
-const NOTICES = {
-  "history-rewritten": "Git history changed; activity between {from} and {to} may be incomplete",
-  "feed-unavailable": "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.",
-  "file-too-large": "A changed file is over 1 MiB, so its activity was not analyzed.",
-  "event-unreadable": "A collaboration event file could not be read, so its activity was not analyzed.",
-  "git-failed": "Git could not read a changed file, so its activity was not analyzed.",
-};
-const clone = value => JSON.parse(JSON.stringify(value));
-const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const stamp = value => Number.isSafeInteger(value) && value >= 0;
-const text = max => value => typeof value === "string" && value.length <= max;
-const strings = max => value => Array.isArray(value) && value.length <= 20 && value.every(text(max));
-const minutes = min => value => Number.isSafeInteger(value) && value >= min && value <= FOLD_MAX;
-const receipt = (status, at, until = 0) => ({ status, at, until });
-const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true, feed: FEED, recent: [] });
-// A finished editing change the feed already analyzed: later commits that belong to it (a late push, a window that starts
-// inside it) join it under the same key, so its row is updated in place instead of a second row appearing.
-const SHA_TEXT = value => typeof value === "string" && SHA.test(value);
-function validRecent(entry) {
-  return object(entry) && Object.keys(entry).sort().join(",") === "at,base,firstAt,key,paths,sender,session" && typeof entry.key === "string" && /^[scb]:[0-9a-f]{12,64}$/.test(entry.key)
-    && typeof entry.sender === "string" && entry.sender.length > 0 && entry.sender.length <= 330 && strings(1024)(entry.paths) && entry.paths.length >= 1 && entry.paths.length <= 8
-    && SHA_TEXT(entry.base) && stamp(entry.at) && stamp(entry.firstAt) && typeof entry.session === "string" && /^(?:[0-9a-f]{12})?$/.test(entry.session);
-}
-// The key formula of activity.rowId, kept here so Notify's own rows never depend on the feed modules.
-const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
-const FIELDS = {
-  id: value => typeof value === "string" && HASH.test(value), group: value => typeof value === "string" && value.length > 0 && value.length <= 1600,
-  kind: value => ROW_KINDS.includes(value), reason: value => typeof value === "string" && REASON.test(value),
-  sender: value => value === "" || validLogin(value), senders: value => Array.isArray(value) && value.length <= 50 && value.every(validLogin),
-  path: text(1024), line: value => Number.isSafeInteger(value) && value >= 0, eventId: text(256), commentId: text(256), topicKind: text(32), topicId: text(256), decisionId: text(256),
-  agent: value => typeof value === "boolean", request: value => typeof value === "boolean", at: stamp, count: value => Number.isSafeInteger(value) && value >= 1 && value <= 1e6,
-  head: value => value === "" || (typeof value === "string" && SHA.test(value)), base: value => value === "" || (typeof value === "string" && SHA.test(value)),
-  paths: strings(1024), decisions: strings(256), tasks: strings(256), summary: text(200), read: value => typeof value === "boolean",
-  // Edit sizes: lines another member added and removed on the page (numbers, never text).
-  added: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6, removed: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6,
-  // Where a row's lines are at head and the content keys that find them again after later edits (reveal.js digests,
-  // never text); rows stored before these fields existed load as they are.
-  endLine: value => Number.isSafeInteger(value) && value >= 0, lineKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
-  blockKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
-  // An edit row's change (changes.js): the note, the net diff's base and head commits, the editor and the head's time.
-  change: value => validChange(value),
-};
-function validChange(value) {
-  return object(value) && Object.keys(value).sort().join(",") === "at,base,editor,head,path" && typeof value.path === "string" && value.path.length > 0 && value.path.length <= 1024
-    && (value.base === "" || SHA_TEXT(value.base)) && SHA_TEXT(value.head) && validLogin(value.editor) && typeof value.at === "string" && Number.isFinite(Date.parse(value.at)) && value.at.length <= 40;
-}
-const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
-const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
-  kinds: value => object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean") };
-// The kinds as stored: `task` stays out while it is on, so builds before 0.0.6 still read a file (or the team settings
-// Orbit Sync shares) that this build wrote; a missing `task` reads as on.
-const storedKinds = kinds => { const copy = { ...kinds }; if (copy.task !== false) delete copy.task; return copy; };
-const withKinds = kinds => ({ ...Object.fromEntries(KINDS.map(kind => [kind, true])), ...kinds });
-function initialState() {
-  return { schema: 3, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
-}
-function validRow(row) {
-  return object(row) && REQUIRED.every(key => Object.hasOwn(row, key)) && Object.entries(row).every(([key, value]) => Object.hasOwn(FIELDS, key) && FIELDS[key](value));
-}
-function validCursor(value) {
-  return value === null || (object(value) && Object.keys(value).sort().join(",") === "at,head" && typeof value.head === "string" && SHA.test(value.head) && stamp(value.at));
-}
-function validateState(value) {
-  if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 3
-    || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
-    || !SETTINGS.kinds(value.kinds) || !LEGACY_KINDS.every(kind => Object.hasOwn(value.kinds, kind)) || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
-  for (const [actor, bucket] of Object.entries(value.actors)) {
-    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,feed,folds,inbox,rebaseline,receipts,recent" || typeof bucket.rebaseline !== "boolean"
-      || !Number.isSafeInteger(bucket.feed) || bucket.feed < 1 || !Array.isArray(bucket.recent) || bucket.recent.length > RECENT || !bucket.recent.every(validRecent)
-      || !object(bucket.receipts) || !object(bucket.folds) || !validCursor(bucket.cursor) || !Array.isArray(bucket.inbox) || bucket.inbox.length > INBOX
-      || !bucket.inbox.every(validRow) || new Set(bucket.inbox.map(row => row.id)).size !== bucket.inbox.length) throw new Error("Invalid notification recipient state.");
-    const folds = Object.entries(bucket.folds);
-    if (folds.length > LIMIT || folds.some(([group, time]) => !FIELDS.group(group) || !stamp(time))) throw new Error("Invalid notification fold times.");
-    for (const [id, entry] of Object.entries(bucket.receipts)) {
-      if (!HASH.test(id) || !object(entry) || Object.keys(entry).sort().join(",") !== "at,status,until" || !STATUSES.includes(entry.status) || !stamp(entry.at) || !stamp(entry.until)) throw new Error("Invalid notification receipt.");
-    }
-  }
-  const result = clone(value); result.kinds = withKinds(result.kinds);
-  return result;
-}
-// Schema 1 kept receipts only. Its receipts stay; current reminders are rebaselined quietly at the next refresh,
-// because reminder IDs became stable per subject in schema 2. Schema 2 buckets gain `feed: 1`, so the activity feed
-// rebuilds them once in the deterministic format (feed 2).
-function migrateState(value) {
-  // Schema 3 files of builds before the changes memory lack `recent`.
-  if (object(value) && [2, 3].includes(value.schema) && object(value.actors)) {
-    const next = clone(value); next.schema = 3;
-    for (const bucket of Object.values(next.actors)) {
-      if (!object(bucket)) continue;
-      if (!Object.hasOwn(bucket, "feed")) bucket.feed = 1;
-      if (!Object.hasOwn(bucket, "recent")) bucket.recent = [];
-    }
-    return validateState(next);
-  }
-  if (!object(value) || value.schema !== 1) return validateState(value);
-  if (Object.keys(value).sort().join(",") !== "actors,enabled,previews,schema" || typeof value.enabled !== "boolean" || typeof value.previews !== "boolean" || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
-  const next = { ...initialState(), enabled: value.enabled, previews: value.previews };
-  for (const [actor, receipts] of Object.entries(value.actors)) {
-    if (!validLogin(actor) || !object(receipts)) throw new Error("Invalid notification recipient receipts.");
-    next.actors[actor] = { ...emptyActor(), receipts: clone(receipts) };
-  }
-  return validateState(next);
-}
-function validRows(rows) {
-  if (!Array.isArray(rows) || rows.length > LIMIT || rows.some(row => !object(row) || !HASH.test(row.id) || !REMINDER_KINDS.includes(row.kind) || typeof row.targetId !== "string"
-    || typeof row.title !== "string" || typeof row.reason !== "string" || (row.sender !== undefined && !validLogin(row.sender)) || (row.acknowledged !== undefined && typeof row.acknowledged !== "boolean")
-    || (row.category !== undefined && !CATEGORIES.includes(row.category)) || (row.sourcePath !== undefined && typeof row.sourcePath !== "string"))) throw new Error("Invalid reminder inbox. Update matching Orbit plugins before delivery.");
-  return [...new Map(rows.map(row => [row.id, row])).values()];
-}
-function pendingRows(state, actor, rows, now) {
-  const receipts = state.actors[actor]?.receipts || {};
-  return validRows(rows).filter(row => !row.acknowledged && (!receipts[row.id] || (receipts[row.id].status === "snoozed" && receipts[row.id].until <= now)));
-}
-// Copy only known, well-typed fields: a feed row never carries comment text or quotations into data.json.
-function inboxRow(input, now) {
-  if (!object(input) || !FIELDS.id(input.id)) return null;
-  const row = { id: input.id, group: FIELDS.group(input.group) ? input.group : `row:${input.id}`, kind: FIELDS.kind(input.kind) ? input.kind : "notice",
-    reason: FIELDS.reason(input.reason) ? input.reason : "activity", at: stamp(input.at) ? input.at : now, count: FIELDS.count(input.count) ? input.count : 1, read: false };
-  for (const key of Object.keys(FIELDS)) {
-    if (Object.hasOwn(row, key) || (key === "summary" && row.kind !== "agent")) continue;
-    let value = input[key];
-    if (key === "senders" && Array.isArray(value)) value = [...new Set(value.filter(validLogin))].slice(0, 50);
-    if (value === undefined || value === null || value === "" || value === false || value === 0 || (Array.isArray(value) && !value.length) || !FIELDS[key](value)) continue;
-    row[key] = Array.isArray(value) ? [...value] : object(value) ? clone(value) : value;
-  }
-  return row;
-}
-// The inbox's folding, computed when it shows rows (never stored, so every device folds the same rows alike): rows of
-// one group less than the group's fold window apart (thread groups use threadMinutes) form one entry, newest first. While
-// an entry is unread, older unread rows of its group up to UNREAD_FOLD before its newest row fold into it (one entry per
-// person and page until the reader reads it; a read row starts a new entry). Each entry leads with its newest row and
-// carries `rows` (all of them, newest first), `count`, `senders`, the summed `added` and `removed`, and the most specific
-// reason among them as `reason` (with that row's headline fields). Notices and release rows never fold; agent rows fold
-// per group (one page's repeated review requests). Mention, request and assignment rows (SEPARATE) take no part in the unread
-// fold: they fold only within the window.
-const UNREAD_FOLD = DAY;
-// Mentions, requests and assignments always stay their own entry with their own banner: they fold only within the normal window.
-const SEPARATE = new Set(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all", "assigned-page", "assigned-task"]);
-const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release"].includes(row.kind);
-function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
-  // last: the group's most recent entry (the window fold); open: its most recent entry that can still take unread rows,
-  // which a separate mention entry in between does not end.
-  const sorted = [...rows].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id))), last = new Map(), open = new Map(), out = [];
-  const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
-  for (const row of sorted) {
-    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release"].includes(row.kind);
-    const near = solo ? null : last.get(row.group), entry = solo ? null : open.get(row.group);
-    if (near && near.oldest - row.at < window) { join(near, row); continue; }
-    if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }
-    const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row) };
-    out.push(next);
-    if (!solo) { last.set(row.group, next); if (lasting(row)) open.set(row.group, next); }
-  }
-  return out.map(({ rows: members }) => {
-    const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
-    const entry = { ...lead, rows: members, count: members.reduce((sum, row) => sum + (row.count || 1), 0) };
-    if (best !== lead) for (const key of HEADLINE) { if (Object.hasOwn(best, key)) entry[key] = best[key]; else delete entry[key]; }
-    entry.senders = [...new Set(members.flatMap(row => row.senders || (row.sender ? [row.sender] : [])))].slice(0, 50);
-    for (const key of ["added", "removed"]) { const sum = members.reduce((total, row) => total + (row[key] || 0), 0); if (sum) entry[key] = Math.min(1e6, sum); else delete entry[key]; }
-    return entry;
-  });
-}
-// Receipts keep only {status, at, until}, so an unlisted reminder receipt and an activity receipt look alike: both
-// expire after 30 days (activity row IDs are stable, and a row older than the inbox keeps no banner anyway). Receipts of
-// listed reminders, of inbox rows (every pending activity row) and of running snoozes always stay. Beyond CAP receipts,
-// the oldest of the others leave first, so the file never stops accepting writes.
-function prune(bucket, rows, now) {
-  let changed = false;
-  const keep = new Set([...rows.map(row => row.id), ...bucket.inbox.map(row => row.id)]);
-  const needed = (id, entry) => keep.has(id) || (entry.status === "snoozed" && entry.until > now);
-  for (const [id, entry] of Object.entries(bucket.receipts)) if (!needed(id, entry) && now - entry.at > RETENTION) { delete bucket.receipts[id]; changed = true; }
-  const all = Object.entries(bucket.receipts);
-  if (all.length > CAP) {
-    for (const [id] of all.filter(([id, entry]) => !needed(id, entry)).sort((a, b) => a[1].at - b[1].at).slice(0, all.length - CAP)) delete bucket.receipts[id];
-    changed = true;
-  }
-  for (const [group, time] of Object.entries(bucket.folds)) if (now - time >= FOLD_MAX * MINUTE) { delete bucket.folds[group]; changed = true; }
-  return changed;
-}
-function members(context) { try { const list = context?.getMembers?.(); return Array.isArray(list) ? list : []; } catch { return []; } }
-// Plain text for OS banners: Markdown syntax goes, code and math keep their literal text ($x$ becomes x), whitespace
-// collapses and the result stays within `limit` characters. Banners cannot render Markdown, so they never show syntax.
-function plainText(markdown, limit = 160) {
-  const kept = [], keep = value => `\u0000${kept.push(String(value).trim()) - 1}\u0000`;
-  let text = String(markdown ?? "").replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/%%[\s\S]*?(?:%%|$)/g, " ")
-    .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, lead, fence, code) => lead + keep(code))
-    .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, ticks, code) => keep(code)).replace(/\\\$/g, () => keep("$"))
-    .replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => keep(tex))
-    .replace(/(^|[^\\$])\$(?=\S)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g, (_, lead, tex) => lead + keep(tex))
-    .replace(/\\([\\`*_{}[\]()#+\-.!|~=<>])/g, (_, character) => keep(character));
-  const page = target => target.replace(/\.md(?=#|$)/i, "").split("/").at(-1).replace(/#\^?/g, " > ");
-  text = text.replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, (_, target) => page(target)).replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, (_, target) => page(target))
-    .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^)]*\))*(?:\s+"[^"]*")?\)/g, "$1").replace(/\[\^[^\]]+\]/g, "")
-    .replace(/^[ \t]{0,3}>[ \t]?\[![^\]]*\][+-]?[ \t]*/gm, "").replace(/^[ \t]{0,3}(?:>[ \t]?)+/gm, "").replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
-    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?/gm, "").replace(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|?)+[ \t]*$/gm, " ")
-    .replace(/^[ \t]*\|(.*)$/gm, (_, row) => row.replace(/\|/g, " "))
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2").replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, "$1$2").replace(/(^|[^\w_])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1$2")
-    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1").replace(/==(?=\S)([\s\S]*?\S)==/g, "$1").replace(/<\/?[A-Za-z][^>]*>/g, "")
-    .replace(/(^|\s)\^[A-Za-z0-9-]+(?=\s*$)/gm, "$1")
-    .replace(/\u0000(\d+)\u0000/g, (_, index) => kept[Number(index)]).replace(/\s+/g, " ").trim();
-  const characters = [...text];
-  return characters.length > limit ? `${characters.slice(0, Math.max(1, limit - 1)).join("").trimEnd()}…` : text;
-}
-// A title as one plain line; a separator left at its start (a candidate line "@alice ：…") is dropped.
-const plainTitle = (value, limit = 80) => plainText(value, limit).replace(/^[\s:：,，;；、·.。\-–—]+/u, "");
-// Aliases are user content: they are values of t(), never keys.
-function displayName(login, roster = [], agent = false) {
-  const label = login ? roster.find(member => member?.id === login)?.label : "";
-  const name = typeof label === "string" && label.trim() ? label.trim() : login ? `@${login}` : t("Someone");
-  return agent ? t("{name} (Agent)", { name }) : name;
-}
-// The item a notification names: a title quoted and cut to about 40 characters ("「…」" in Chinese).
-const quote = title => t("“{title}”", { title: plainTitle(title, ITEM_CHARS) });
-// A time in the reader's language, as plain text (when a vote that ran past its deadline now ends).
-function dateText(iso) {
-  try { return new Intl.DateTimeFormat(language() === "en" ? "en" : "zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)); }
-  catch { return String(iso || "").slice(0, 10); }
-}
-// The sentence of an activity row: with item (the quoted title, or a marker the inbox replaces) it is the inbox headline;
-// without it, the banner body under a banner title that names the item. facts.outcome names a decision's result.
-function activityText(row, name, item = "", facts = {}) {
-  const own = (map, key, fallback) => (Object.hasOwn(map, key) ? map[key] : fallback);
-  if (row.kind === "notice") return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), { from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason });
-  const pair = row.reason === "decision-result" && !facts.outcome ? CLOSED : own(TEMPLATES, row.reason, UPDATED);
-  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "", title: plainTitle(facts.title || facts.item || "", ITEM_CHARS) });
-}
-// The sentence of a reminder, named the same way. The person behind it (facts.sender: the page's author, the reviewer who
-// asked for changes, the task's owner) or a comment's sender picks the personal form.
-function reminderText(row, name, item = "", facts = {}) {
-  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category === "assignment" && row.reason === ACCEPTANCE ? "acceptance" : row.category;
-  // Older Identity builds sent comment mentions without a category; only those carry a sender.
-  const pair = Object.hasOwn(REMINDERS, category) ? REMINDERS[category] : row.sender && category === undefined ? REMINDERS["comment-mention"] : null;
-  const personal = (row.sender || facts.sender) && pair?.[0];
-  // A decision reason may name when voting now ends: {date}, the row's due time.
-  const reason = t(row.reason, { date: row.due ? dateText(row.due) : "" });
-  if (DECISION_REASONS.has(category) && !personal) return item ? t("Decision {item}: {reason}", { item, reason }) : reason;
-  if (!pair) return reason;
-  const [inline, body] = personal ? pair[0] : pair[1];
-  return t(item ? inline : body, { name, item });
-}
-// One line of context after the action: due date, priority, review round, section, size or state, as plain text.
-function contextText(parts = []) {
-  return parts.map(part => (typeof part === "string" ? part : Array.isArray(part?.size) ? `+${part.size[0]} −${part.size[1]}` : part?.text || "")).filter(Boolean).join(" · ");
-}
+/**
+ * Synchronous, side-effect-free document lifecycle and link helpers split from notifications (`V2-ARCH-02`).
+ * Readers use these to hide or archive discussions and decisions tied to deleted pages without pulling Journal or Notify state.
+ */
 
-class NotificationDelivery {
-  // facts(row, activity, context) reads what a banner names, live: { item, sender, outcome, context: [parts] }.
-  // shared: the member's account state, as hooks. seen(id, activity) is true when another device of the account delivered
-  // or read the row; snooze(id) is { until, at } when a device of the account snoozed the reminder (at: when);
-  // deliveredAt(id) is when a device of the account last delivered it; delivered(ids) records a banner; read(row) is true
-  // when the member read that activity row.
-  constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""),
-    facts = async () => ({}), preview = async () => "", clock = Date.now, shared = {} }) {
-    this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.facts = facts;
-    this.preview = preview; this.clock = clock;
-    const call = (name, fallback) => (...args) => { try { return typeof shared[name] === "function" ? shared[name](...args) : fallback; } catch { return fallback; } };
-    // read(row): whether the member read that activity row on any device (the account's read marks); the row's own flag otherwise.
-    const read = typeof shared.read === "function" ? call("read", false) : row => row?.read === true;
-    const readReminder = typeof shared.readReminder === "function" ? call("readReminder", false) : id => this.shared.seen(id, false);
-    const archived = typeof shared.archived === "function" ? call("archived", false) : () => false;
-    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined), read, readReminder, archived };
-    this.queue = Promise.resolve(); this.disposed = false;
-  }
-  serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
-  // One validated copy goes to the file (validateState returns it); `next` becomes the state.
-  async persist(next) { const saved = validateState(next); saved.kinds = storedKinds(saved.kinds); await this.save(saved); this.state = next; }
-  cursor(actor) { return this.state.actors[actor]?.cursor || null; }
-  receipt(actor, id) { return this.state.actors[actor]?.receipts[id] || null; }
-  inbox(actor) { const bucket = this.state.actors[actor]; return bucket ? bucket.inbox.map(row => ({ ...clone(row), delivery: bucket.receipts[row.id]?.status || "" })) : []; }
-  recent(state, bucket, group, now) {
-    const time = bucket.folds[group];
-    return time !== undefined && now - time < (group.startsWith("thread:") ? state.threadFoldMinutes : state.foldMinutes) * MINUTE;
-  }
-  // An unread inbox row of the same group, at most UNREAD_FOLD apart, that already had its banner (or was folded under one).
-  unreadEntry(bucket, row) {
-    if (!lasting(row)) return false;
-    return bucket.inbox.some(item => item.group === row.group && item.id !== row.id && Math.abs(item.at - row.at) < UNREAD_FOLD && lasting(item)
-      && ["submitted", "folded"].includes(bucket.receipts[item.id]?.status) && !this.shared.read(item));
-  }
-  async settings(patch) {
-    return this.serial(async () => {
-      if (!object(patch) || !Object.keys(patch).length || Object.entries(patch).some(([key, value]) => !Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value))) throw new Error("Invalid notification preferences.");
-      const next = { ...clone(this.state), ...clone(patch) };
-      if (patch.kinds) next.kinds = withKinds({ ...this.state.kinds, ...patch.kinds });
-      await this.persist(next);
-    });
-  }
-  // Adds activity rows to the inbox and moves the cursor in one save. A crash before that save replays the batch;
-  // stable row IDs and their receipts make the replay silent. Rows are never merged: every device of the reader keeps
-  // the same rows, and the inbox folds a group's rows only when it shows them. A row whose group had a banner within its
-  // fold window waits as `folded` (no banner). quiet: true (a backfill or rebuild) records every row as `baseline`.
-  ingest(actor, batch, context) {
-    return this.serial(async () => {
-      if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", added: 0, folded: 0, duplicates: 0 };
-      const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
-      if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))
-        || (batch.remove !== undefined && !Array.isArray(batch.remove))) throw new Error("Invalid activity batch.");
-      const now = this.clock(), next = clone(this.state), fresh = !Object.hasOwn(next.actors, actor), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
-      const was = { cursor: JSON.stringify(bucket.cursor), feed: bucket.feed, size: bucket.inbox.length };
-      // A rebuild starts from an empty inbox; receipts stay, so rows whose IDs did not change stay silent.
-      if (batch.reset === true) bucket.inbox = [];
-      let added = 0, folded = 0, duplicates = 0, updated = 0;
-      // Rows whose subject went away again (an edit the editor undid: its net diff is empty) leave with their receipts,
-      // so the same change growing again later brings its row back. A replayed batch removes it again.
-      if (Array.isArray(batch.remove) && batch.remove.length) {
-        const gone = new Set(batch.remove.filter(id => FIELDS.id(id)));
-        const kept = bucket.inbox.filter(row => !gone.has(row.id));
-        if (kept.length !== bucket.inbox.length) {
-          for (const row of bucket.inbox) if (gone.has(row.id)) delete bucket.receipts[row.id];
-          bucket.inbox = kept; updated++;
-        }
-      }
-      if (Array.isArray(batch.recent)) {
-        const recent = batch.recent.filter(validRecent).slice(-RECENT);
-        if (JSON.stringify(recent) !== JSON.stringify(bucket.recent)) { bucket.recent = recent; updated++; }
-      }
-      for (const [input, notice] of [...rows.map(row => [row, false]), ...notices.map(row => [row, true])]) {
-        const row = inboxRow(notice && object(input) ? { ...input, kind: "notice", group: input.group || `notice:${input.id}` } : input, now);
-        if (!row) throw new Error("Activity rows need a SHA-256 id.");
-        if (bucket.receipts[row.id] && !bucket.inbox.some(item => item.id === row.id)) { duplicates++; continue; }
-        // A row already in the inbox (a change that grew, a replayed batch) is updated in place: same ID, no banner.
-        const known = bucket.inbox.findIndex(item => item.id === row.id);
-        if (known >= 0) {
-          const before = JSON.stringify(bucket.inbox[known]), next = { ...row, read: bucket.inbox[known].read };
-          if (JSON.stringify(next) !== before) { bucket.inbox[known] = next; updated++; }
-          duplicates++; continue;
-        }
-        if (notice) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
-        if (batch.quiet === true) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
-        // A group that had a banner within its fold window (or earlier in this batch), or whose unread entry already had its
-        // banner (the inbox folds the row into it), adds its row without a banner.
-        const recent = this.recent(next, bucket, row.group, now) || created.has(row.group) || this.unreadEntry(bucket, row);
-        bucket.inbox.push(row); created.set(row.group, row); bucket.receipts[row.id] = receipt(recent ? "folded" : "pending", now);
-        if (recent) folded++; else added++;
-      }
-      bucket.inbox.sort((a, b) => b.at - a.at);
-      // Over the limit, the oldest rows that already had their turn leave first, and their receipts stay. A pending
-      // row leaves (folded, without a banner) only when nothing else can.
-      if (bucket.inbox.length > INBOX) {
-        const waiting = row => bucket.receipts[row.id]?.status === "pending";
-        const drop = new Set([...bucket.inbox].sort((a, b) => waiting(a) - waiting(b) || a.at - b.at).slice(0, bucket.inbox.length - INBOX).map(row => row.id));
-        for (const id of drop) if (bucket.receipts[id]?.status === "pending") bucket.receipts[id] = receipt("folded", now);
-        bucket.inbox = bucket.inbox.filter(row => !drop.has(row.id));
-      }
-      if (batch.cursor !== undefined) bucket.cursor = batch.cursor && { head: batch.cursor.head, at: batch.cursor.at };
-      if (Number.isSafeInteger(batch.feed) && batch.feed >= 1) bucket.feed = batch.feed;
-      // A batch that changed nothing (every row known, the same cursor) is not written again.
-      if (!fresh && !added && !folded && !updated && batch.reset !== true && was.cursor === JSON.stringify(bucket.cursor) && was.feed === bucket.feed && was.size === bucket.inbox.length) return { status: "ingested", added, folded, duplicates };
-      await this.persist(next);
-      return { status: "ingested", added, folded, duplicates };
-    });
-  }
-  refresh(actor, input, context) {
-    return this.serial(async () => {
-      if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", count: 0 };
-      // analyzed(path) tells whether the Git feed reads that page at all; candidates on other pages keep their banners.
-      // held(path): another member is still editing that page; its mention reminders wait for the feed's row instead.
-      const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
-      // Copy on write (0.1.0): only this actor's bucket and its receipts and folds are copied for the cycle, never the whole
-      // state; the inbox and the other buckets are shared with the current state, which nothing here changes.
-      const rows = validRows(reminders), now = this.clock(), dirty0 = !Object.hasOwn(this.state.actors, actor), own = this.state.actors[actor] || emptyActor();
-      const bucket = { ...own, receipts: { ...own.receipts }, folds: { ...own.folds } }, next = { ...this.state, actors: { ...this.state.actors, [actor]: bucket } };
-      let dirty = dirty0, baseline = false;
-      // First activation per identity and the schema migration record current reminders quietly. A returning
-      // device keeps its receipts, so work that arrived while Obsidian was closed is not baselined.
-      if (bucket.rebaseline) {
-        for (const row of rows) if (!bucket.receipts[row.id]) bucket.receipts[row.id] = receipt("baseline", now);
-        bucket.rebaseline = false; dirty = baseline = true;
-      }
-      if (prune(bucket, rows, now)) dirty = true;
-      if (!next.enabled) { if (dirty) await this.persist(next); return { status: baseline ? "baseline" : "disabled", count: 0 }; }
-      const banner = [], quiet = [], previous = new Map(), shared = this.shared;
-      const reserve = group => { if (!previous.has(group)) previous.set(group, bucket.folds[group]); bucket.folds[group] = now; };
-      // Another device of the account that delivered or read a row already told the member: no second banner.
-      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false && !shared.seen(row.id, true) && !shared.read(row) ? banner : quiet).push({ activity: true, row });
-      // Snoozes follow the account: a snooze newer than this device's own receipt applies here too.
-      for (const row of rows) {
-        const snooze = shared.snooze(row.id), entry = bucket.receipts[row.id];
-        if (!snooze || !Number.isSafeInteger(snooze.until) || (entry && entry.at >= snooze.at) || (entry?.status === "snoozed" && entry.until === snooze.until)) continue;
-        bucket.receipts[row.id] = receipt("snoozed", now, snooze.until); dirty = true;
-      }
-      banner.sort((a, b) => (b.row.kind === "agent") - (a.row.kind === "agent") || b.row.at - a.row.at);
-      // Activity groups are reserved first, so reminders about the same page fold into this run's banner.
-      for (const { row } of banner) { reserve(row.group); if (row.kind === "agent") for (const path of row.paths || []) reserve(`review:${path}`); }
-      const docWindow = next.foldMinutes * MINUTE;
-      for (const row of rows) {
-        const entry = bucket.receipts[row.id];
-        // A new agent page waits briefly: the agent's notify.review, sent when it finishes, then carries the one
-        // banner for it. Without such a notice the page reminder banners once the grace period ends.
-        if (row.kind === "page" && !row.acknowledged && !entry && !this.recent(next, bucket, `review:${row.targetId}`, now)) {
-          bucket.receipts[row.id] = receipt("pending", now, now + PAGE_GRACE); dirty = true; continue;
-        }
-        const waiting = row.kind === "page" && entry?.status === "pending";
-        if (waiting && entry.until > now) continue;
-        if (row.acknowledged || shared.archived(row) || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
-        const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
-        // An expired snooze is the member's own request, so it fires once per account: not when another device of the
-        // account already delivered it after the snooze was set.
-        const holding = path => { try { return Boolean(path) && held(path) === true; } catch { return false; } };
-        // Only pages the feed reads for mentions can be announced (or held) by it; member task pages and boards keep banners.
-        const source = row.sourcePath || "";
-        const announced = QUIET.has(row.category) && (row.category === "comment-mention" ? feedHealthy : analyzed(source) && (feedHealthy || holding(source)));
-        const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
-        if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
-        // Release to-dos stay quiet: their activity row carries the banner.
-        const silent = row.kind === "release" || shared.readReminder(row.id) || (kind && next.kinds[kind] === false)
-          || (!snoozed && (announced || shared.seen(row.id, false)
-            || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
-            || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now))
-            || (task && this.recent(next, bucket, `task:${row.targetId}`, now))));
-        (silent ? quiet : banner).push({ activity: false, row });
-        if (!silent && row.kind === "page") reserve(`review:${row.targetId}`);
-        // A task reminder that banners first holds the task's group, so the Git feed's assigned-task row for it folds.
-        if (!silent && task) reserve(`task:${row.targetId}`);
-      }
-      for (const { row } of quiet) bucket.receipts[row.id] = receipt("folded", now);
-      if (!banner.length) { if (dirty || quiet.length) await this.persist(next); return { status: baseline ? "baseline" : "unchanged", count: 0 }; }
-      // Every banner names its item (the banner title) and adds one line of context; previews (off by default) add the
-      // start of the text. Both are read from the live vault before anything is reserved; an identity change meanwhile
-      // leaves every row pending for the next cycle.
-      const lead = banner[0];
-      let facts = {}, excerpt = "", item = "";
-      try { facts = (await this.facts(lead.row, lead.activity, context)) || {}; } catch { facts = {}; }
-      try { item = plainTitle(String(facts.item || (await this.title(lead.row, context)) || ""), ITEM_CHARS); } catch { item = ""; }
-      if (next.previews) { try { excerpt = plainText(await this.preview(lead.row, lead.activity, context), EXCERPT_CHARS); } catch { excerpt = ""; } }
-      if (this.disposed || !this.current(actor, context)) return { status: "changed", count: 0 };
-      // Reserve BEFORE native delivery: reloads/crashes cannot produce a burst of duplicates. A crash in this
-      // small window can lose a banner, not the inbox.
-      for (const { row } of banner) bucket.receipts[row.id] = receipt("submitted", now);
-      await this.persist(next);
-      shared.delivered(banner.map(({ row }) => row.id));
-      const fail = async () => {
-        const failed = clone(next), target = failed.actors[actor];
-        for (const { row } of banner) target.receipts[row.id].status = "failed";
-        for (const [group, time] of previous) if (time === undefined) delete target.folds[group]; else target.folds[group] = time;
-        await this.persist(failed);
-      };
-      if (this.disposed || !this.current(actor, context)) { await fail(); return { status: "changed", count: 0 }; }
-      // One native banner per refresh, regardless of batch size. Every row stays in the inbox or the To do list.
-      const first = this.line(lead, next, context, facts, excerpt), id = banner.length === 1 ? lead.row.id : null;
-      const body = banner.length === 1 ? first : t("{count} new updates · {text}", { count: banner.length, text: first });
-      let result;
-      try { result = this.notify({ title: item || "Orbit", body, tag: `orbit-${actor}`, onClick: () => { if (!this.disposed && this.current(actor, context)) return this.open(actor, id, context); } }); }
-      catch { result = { ok: false, status: "error" }; }
-      if (!result?.ok) {
-        await fail();
-        this.report("Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.");
-      }
-      return { status: result?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id) };
-    });
-  }
-  // Banner body: who did what, then one line of context ("Bob assigned you this task · Due Oct 28 · High") under a title
-  // that names the item; previews add the start of the text. Plain text only: banners cannot render Markdown or math.
-  line({ activity, row }, state, context, facts = {}, excerpt = "") {
-    const name = displayName(row.sender || facts.sender || "", members(context), row.agent === true && row.kind !== "agent");
-    const text = [activity ? activityText(row, name, "", facts) : reminderText(row, name, "", facts), contextText(facts.context)].filter(Boolean).join(" · ");
-    return state.previews && excerpt ? t("{text}: {excerpt}", { text, excerpt }) : text;
-  }
-  snooze(actor, id, milliseconds, rows, context) {
-    return this.serial(async () => {
-      if (!this.current(actor, context) || !validLogin(actor) || !validRows(rows).some(row => row.id === id && !row.acknowledged)) throw new Error("Reminder or identity changed; refresh before snoozing.");
-      if (!Number.isSafeInteger(milliseconds) || milliseconds < 60000 || milliseconds > 30 * DAY) throw new Error("Snooze must be between one minute and 30 days.");
-      const next = clone(this.state), now = this.clock();
-      if (!Object.hasOwn(next.actors, actor)) throw new Error("Wait for the notification baseline before snoozing.");
-      next.actors[actor].receipts[id] = receipt("snoozed", now, now + milliseconds); await this.persist(next);
-    });
-  }
-  retry(actor, rows, context) {
-    return this.serial(async () => {
-      if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Refresh the current identity before retrying.");
-      const next = clone(this.state), bucket = next.actors[actor];
-      if (!bucket) return;
-      for (const row of validRows(rows)) if (!row.acknowledged && bucket.receipts[row.id]?.status === "failed") delete bucket.receipts[row.id];
-      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "failed") bucket.receipts[row.id] = receipt("pending", this.clock());
-      await this.persist(next);
-    });
-  }
-  dispose() { this.disposed = true; }
-}
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 
-// Deleted documents (Orbit Collab 0.1.0). Orbit Identity's `api.documentLifecycle` (version 1) records what happened to
-// each page: live, moved, archived, deleted or unknown. Board, Decisions, Notify and the reminder service read it through
-// these helpers, which are synchronous and never throw. Only `deleted` hides or archives anything, and only while the
-// page stays deleted: a restore brings everything back. `moved` follows the page (up to four hops), and `archived` and
-// `unknown` (a sync may be in progress) change nothing. A page that exists in the vault is never deleted, whatever the
-// record says. Without the API (an older Identity build) nothing counts as deleted, so every view behaves as before.
+// Lifecycle hints: Identity computes them in memory; everything here is a view over what Identity reports.
+// A page that exists in the vault is never deleted, whatever the record says.
 const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
-function identityApi(app) { try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; } }
+
+function identityApi(app) {
+  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
+}
+
 function documentLifecycle(app) {
   let api = null;
   try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
   return api && api.version === 1 && typeof api.status === "function" ? api : null;
 }
-const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
+
+const exists = (app, path) => {
+  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
+};
+
 // `{path, at, by, commit}` of a deleted page (`at` in ms, `by` a login or ""), or null.
 function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof path !== "string" || !path) return null;
@@ -11799,17 +9299,26 @@ function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
     return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
   } catch { return null; }
 }
+
 // The page's lifecycle entries, oldest first: `{event, path, to, at, by, commit}` (`at` in ms); [] without the API.
 function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
   try {
     const list = lifecycle.history(path);
-    return (Array.isArray(list) ? list : []).filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
-      .map(entry => ({ event: entry.event, path: typeof entry.path === "string" ? entry.path : path, to: typeof entry.to === "string" ? entry.to : "", at: Number(entry.at),
-        by: validLogin(entry.by) ? entry.by : "", commit: typeof entry.commit === "string" ? entry.commit : "" }))
+    return (Array.isArray(list) ? list : [])
+      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
+      .map(entry => ({
+        event: entry.event,
+        path: typeof entry.path === "string" ? entry.path : path,
+        to: typeof entry.to === "string" ? entry.to : "",
+        at: Number(entry.at),
+        by: validLogin(entry.by) ? entry.by : "",
+        commit: typeof entry.commit === "string" ? entry.commit : "",
+      }))
       .sort((a, b) => a.at - b.at);
   } catch { return []; }
 }
+
 // The page a review decision reviews: the decision has the review shape (title "审阅：…", options approve and revise in
 // this order) and its rationale links the page (`审阅 [[path|title]]`, written by the review service). "" otherwise.
 const REVIEW_SHAPE = ["approve", "revise"].join(",");
@@ -11820,9 +9329,8 @@ function reviewPagePath(values) {
   const target = match ? match[1].trim() : "";
   return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
 }
-// A document-bound decision of a deleted page: `{path, at, by, commit, reason}` or null. `reason` is "review" for the
-// review decision of a deleted agent page and "block" for a decision whose every block placement was in pages that are
-// now deleted and that has no other home (Orbit Decisions' api.documentBound decides that; without it only reviews count).
+
+// A document-bound decision of a deleted page: `{path, at, by, commit, reason}` or null.
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
   const page = reviewPagePath(record.values);
@@ -11836,30 +9344,36 @@ function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   const at = Number(found.at);
   return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
 }
-// The record as views read it: a document-bound decision of a deleted page counts as archived (read-only, out of open
-// lists, counts and reminders) with `archived.derived` "document-deleted"; nothing is written. A record its owner
-// archived keeps its own archive entry.
+
+// A document-bound decision of a deleted page counts as archived without writing anything.
 function documentArchived(record, bound) {
   if (!record || !bound || record.archived) return record;
   return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
 }
-// A document comment thread whose page is deleted: Orbit Comments reports it (`archived("document", id)` and
-// `location(id).status === "deleted"`), else its location's page is deleted by the lifecycle. `{path, at, by}` or null.
+
+// A document comment thread whose page is deleted.
 function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof id !== "string" || !id) return null;
   let location = null;
   try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
   if (location?.status === "deleted") {
     const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
-    // A page back in the vault is live, whatever a location computed a moment earlier says.
     if (path && exists(app, path)) return null;
     const known = path ? deletedDocument(app, path, lifecycle) : null;
     return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
   }
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
-module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED,
-  documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
+
+module.exports = {
+  documentLifecycle,
+  deletedDocument,
+  documentEvents,
+  reviewPagePath,
+  boundDecision,
+  documentArchived,
+  deletedThread,
+};
 
 },
 "orbit-decisions/src/results.js": (module, exports) => {
@@ -11877,7 +9391,7 @@ const REVIEW_OPTION_IDS = "approve,revise";
 const reviewShape = values => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map(option => option.id).join(",") === REVIEW_OPTION_IDS;
 // The tie-breaker waits this long after voting stopped, so a ballot cast just before on another device can sync first:
 // the grace period of the core's vote computation (VOTE_GRACE_MS), during which decision format 2 counts the votes.
-const GRACE_MS = __orbitUse("orbit-decisions/src/core.js").VOTE_GRACE_MS;
+const { VOTE_GRACE_MS: GRACE_MS } = __orbitUse("orbit-core/collab/core-constants.js");
 
 // The result a tally implies: { kind: "single" | "multiple", winner?, tied?: [ids], empty, belowQuorum }, as core
 // tallyDecision computes it (leaving void ballots out); an empty one for a view's placeholder tally without a result.
@@ -12053,8 +9567,9 @@ module.exports = { voteResult, endPlan, tieBreakerOf, tiebreakReady, outcomeRati
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { button } = __orbitUse("orbit-core/collab/ui-kit.js");
-const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = __orbitUse("orbit-core/collab/core.js");
-const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = __orbitUse("orbit-core/collab/notifications.js");
+const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = __orbitUse("orbit-core/collab/core-constants.js");
+const { decisionState, voteDeadline } = __orbitUse("orbit-core/collab/decisions-tally.js");
+const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = __orbitUse("orbit-core/collab/notification-links.js");
 
 // Review states: chip label and tone, and the lane title on the Board.
 const REVIEW_STATES = Object.freeze({
@@ -13916,14 +11431,13 @@ module.exports = {
 // Decision format 2 in the Decisions plugin (TeamHub decisions D-20261021-2…4): changing a vote's definition in place
 // (option IDs, the changed fields, what a change does to the ballots already cast) and its links to tasks, pages and
 // other decisions. Pure functions shared by the decision dialog and the agent requests decision.edit and decision.link.
-const core = __orbitUse("orbit-decisions/src/core.js");
+const { RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS } = __orbitUse("orbit-core/collab/core-constants.js");
+const { tallyDecision } = __orbitUse("orbit-core/collab/decisions-tally.js");
 
-// The fields its owner edits in place under format 2 (core.js DEFINITION), and the ones whose change asks the voters to
-// check their vote again (core.js RECHECK_FIELDS: what was voted on).
+// The fields its owner edits in place under format 2 (DEFINITION), and the ones whose change asks the voters to
+// check their vote again (RECHECK_FIELDS: what was voted on).
 const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const RECHECK = core.RECHECK_FIELDS;
-// Links: tasks and pages are plain links; another decision is superseded, followed or related (core.js LINK_RELATIONS).
-const RELATIONS = core.LINK_RELATIONS;
+// Links: tasks and pages are plain links; another decision is superseded, followed or related (LINK_RELATIONS).
 const MAX_LINKS = 50;
 const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const NEW_OPTION_ID = "A new option needs a new ID: the IDs of removed options cannot be used again.";
@@ -13981,8 +11495,8 @@ function definitionChanges(values, draft) {
 function editEffects(decision, ballots, patch, now = Date.now(), { format = 1 } = {}) {
   const recheck = RECHECK.some(field => has(patch, field));
   try {
-    const before = core.tallyDecision(decision, ballots, now, { format });
-    const after = core.tallyDecision({ ...decision, values: { ...decision.values, ...patch } }, ballots, now, { format });
+    const before = tallyDecision(decision, ballots, now, { format });
+    const after = tallyDecision({ ...decision, values: { ...decision.values, ...patch } }, ballots, now, { format });
     const wasVoid = new Set((before.void || []).map(entry => entry.actor)), isVoid = new Set((after.void || []).map(entry => entry.actor));
     return { recheck, counted: after.ballots || [], voided: (after.void || []).filter(entry => !wasVoid.has(entry.actor)),
       restored: (before.void || []).filter(entry => !isVoid.has(entry.actor)) };
@@ -14063,6 +11577,33 @@ function linksTo(decisions, id) {
 
 module.exports = { DEFINITION, RECHECK, RELATIONS, MAX_LINKS, OPTION_ID, NEW_OPTION_ID, stable, usedOptionIds, freshOptionId, assignOptionIds, definitionChanges,
   editEffects, historicLabel, outgoingLinks, applyLinkChanges, linkPatch, linksTo };
+
+},
+"orbit-core/runtime/ids.js": (module, exports) => {
+"use strict";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * Generates a RFC 4122 v4 UUID using Web Crypto first and Node crypto as fallback.
+ */
+function newId() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  const crypto = require("node:crypto");
+  return crypto.randomUUID();
+}
+
+function isUuid(value) {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
+module.exports = {
+  newId,
+  isUuid,
+  UUID_RE,
+};
 
 },
 "orbit-decisions/src/admin.js": (module, exports) => {
@@ -15036,7 +12577,7 @@ const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
 const { journalListing, decisionRecords } = __orbitUse("orbit-core/collab/trajectory.js");
 const { voteResult, GRACE_MS } = __orbitUse("orbit-decisions/src/results.js");
 const { linksTo } = __orbitUse("orbit-decisions/src/editing.js");
-const { boundDecision } = __orbitUse("orbit-core/collab/notifications.js");
+const { boundDecision } = __orbitUse("orbit-core/collab/notification-links.js");
 const { element, kitButton, setLabel, chip, uniqueId, clearMarkdown, renderMarkdown } = __orbitUse("orbit-decisions/src/ui.js");
 const { PRIORITY_LABELS, PRIORITY_TONES, priorityOf, hasConflicts, teamOf, dateLabel, voteState, stateLabel, stateNote, shownValues, coldDecision, countsLine, plainLabel, archivedText, effective } = __orbitUse("orbit-decisions/src/vote-view.js");
 const { provider, commentsApi } = __orbitUse("orbit-decisions/src/providers.js");
@@ -16133,6 +13674,25 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
 module.exports = { openDatePicker, dateField, formatDate, parseDate };
 
 },
+"orbit-decisions/src/core.js": (module, exports) => {
+"use strict";
+
+// Leaf re-exports only: keeps Orbit Decisions free of journal.js and pack.js in bundled builds.
+const ids = __orbitUse("orbit-core/runtime/ids.js");
+const login = __orbitUse("orbit-core/runtime/login.js");
+const vaultPaths = __orbitUse("orbit-core/storage/vault-paths.js");
+const constants = __orbitUse("orbit-core/collab/core-constants.js");
+const tally = __orbitUse("orbit-core/collab/decisions-tally.js");
+
+module.exports = {
+  ...ids,
+  ...login,
+  ...vaultPaths,
+  ...constants,
+  ...tally,
+};
+
+},
 "orbit-decisions/src/dialog/owner.js": (module, exports) => {
 "use strict";
 
@@ -17058,7 +14618,8 @@ module.exports = DecisionBallot;
 const { Modal, Component, Notice } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
-const { newId, validLogin } = __orbitUse("orbit-decisions/src/core.js");
+const { newId } = __orbitUse("orbit-core/runtime/ids.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing, decisionRecords } = __orbitUse("orbit-core/collab/trajectory.js");
 const { dateField } = __orbitUse("orbit-core/ui/date-picker.js");
 const { outcomeRationale, GRACE_MS } = __orbitUse("orbit-decisions/src/results.js");
@@ -17187,13 +14748,22 @@ class OpenDecisionModal extends Modal {
     for (const [key, label, list, defaultOpen] of [["active", "Active decisions", active, true], ["closed", "Closed", closed, false], ...(archived.length ? [["archived", "Archived", archived, false]] : [])]) {
       const details = element(this.listEl, "details", undefined, "orbit-ui-section orbit-decisions-group");
       details.open = state.has(key) ? state.get(key) : defaultOpen;
-      details.addEventListener("toggle", () => state.set(key, details.open));
       const summary = element(details, "summary", undefined, "orbit-ui-section-header");
       element(summary, "span", t(label), "orbit-ui-section-title");
       element(summary, "span", String(list.length), "orbit-ui-count");
       const rows = element(details, "div", undefined, "orbit-decisions-rows");
-      for (const record of list.sort(orders[key])) this.renderRow(rows, record, api);
-      if (!list.length) element(rows, "p", t(key === "active" ? "No active decisions." : "No closed decisions yet."), "orbit-decisions-empty");
+      let populated = false;
+      const populate = () => {
+        if (populated || details.parentNode !== this.listEl) return;
+        populated = true;
+        for (const record of list.slice().sort(orders[key])) this.renderRow(rows, record, api);
+        if (!list.length) element(rows, "p", t(key === "active" ? "No active decisions." : "No closed decisions yet."), "orbit-decisions-empty");
+      };
+      if (details.open) populate();
+      details.addEventListener("toggle", () => {
+        state.set(key, details.open);
+        if (details.open) populate();
+      });
     }
   }
 
@@ -18351,7 +15921,7 @@ module.exports = __orbitUse("orbit-core/collab/ui-kit.js");
 // records: every device derives the same answer from the vault, Git and Orbit Identity's document lifecycle.
 const { TFile } = require("obsidian");
 const { safePath } = __orbitUse("orbit-core/collab/markdown.js");
-const { documentLifecycle, deletedDocument } = __orbitUse("orbit-core/collab/notifications.js");
+const { documentLifecycle, deletedDocument } = __orbitUse("orbit-core/collab/notification-links.js");
 const { place } = __orbitUse("orbit-core/collab/store-layout.js");
 const { decisionBlocks } = __orbitUse("orbit-decisions/src/fences.js");
 
@@ -19623,7 +17193,8 @@ module.exports = {
   "Total": "合计",
   "Resize": "调整大小",
   "Drag to rearrange": "拖动以调整位置",
-  "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个"
+  "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个",
+  "{columns} × {rows}": "{columns} 列 × {rows} 行"
 };
 
 },
@@ -20564,6 +18135,8 @@ module.exports = {
   "Text width": "正文宽度",
   "Text width: {px} px ({value})": "正文宽度：{px} px（{value}）",
   "Text width: {px} px ({value}). Click the number to reset it to the team default ({team}).": "正文宽度：{px} px（{value}）。点击数值恢复为团队默认值（{team}）。",
+  "Text width: {px} px ({value}). Click the number to go back to the default width ({fallback}).": "正文宽度：{px} px（{value}）。点击数值恢复为默认宽度（{fallback}）。",
+  "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click the number to go back to the default width ({fallback}).": "此笔记设置了自己的宽度：{px} px（{value}，{property}）。滑块仍会调整本机其他笔记的宽度；点击数值可恢复为默认宽度（{fallback}）。",
   "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click to reset it to the team default ({team}).": "此笔记设置了自己的宽度：{px} px（{value}，{property}）。滑块仍会调整本机其他笔记的宽度；点击可恢复为团队默认值（{team}）。",
   "Make text wider": "加宽正文",
   "Make text narrower": "收窄正文",
@@ -21600,6 +19173,7 @@ module.exports = Object.assign(
     "Choose members": "选择成员",
     "Unassigned": "未分配",
     "Conflict": "冲突",
+    "Members": "成员",
     "Untitled task": "未命名任务",
     "[deleted]": "[已删除]",
     "Tasks and todos": "任务与待办",
@@ -21702,7 +19276,13 @@ module.exports = {
   "Show more": "展开",
   "Show less": "收起",
   "Copied": "已复制",
-  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。"
+  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。",
+  "Clear": "清除",
+  "Conflict": "冲突",
+  "Just now": "刚刚",
+  "More": "更多",
+  "Remove {name}": "移除 {name}",
+  "Yesterday": "昨天"
 };
 
 },

@@ -21,7 +21,7 @@
 // format, and a build before it reads this build's `moved` records as it read its own: nothing about the format changed.
 // A device that has not read Git yet shows what the records say until it has.
 const { stableId, archivedPath, hiddenPath, safePath } = require("./markdown");
-const { validLogin } = require("./core");
+const { validLogin } = require("../orbit-core/runtime/login");
 const { place, recordAt, currentLayout, monthFolder, inStore } = require("./store-layout");
 const { movesOf } = require("./git-history");
 

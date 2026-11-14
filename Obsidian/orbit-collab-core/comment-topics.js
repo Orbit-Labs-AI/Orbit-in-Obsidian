@@ -2,7 +2,7 @@
 
 // Pure helpers about comment topics, shared by the comment service (comments.js), the discussion view (discussion.js)
 // and Board's Posts. Nothing here touches the vault, so the discussion view no longer bundles the comment service.
-const { validLogin } = require("./core");
+const { validLogin } = require("../orbit-core/runtime/login");
 const { mentions } = require("./markdown");
 const { commentTopic } = require("./comment-anchor");
 

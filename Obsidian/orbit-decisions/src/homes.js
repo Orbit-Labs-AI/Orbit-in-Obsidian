@@ -8,7 +8,7 @@
 // records: every device derives the same answer from the vault, Git and Orbit Identity's document lifecycle.
 const { TFile } = require("obsidian");
 const { safePath } = require("../../orbit-core/collab/markdown");
-const { documentLifecycle, deletedDocument } = require("../../orbit-core/collab/notifications");
+const { documentLifecycle, deletedDocument } = require("../../orbit-core/collab/notification-links");
 const { place } = require("../../orbit-core/collab/store-layout");
 const { decisionBlocks } = require("./fences");
 

@@ -50,6 +50,7 @@ module.exports = Object.assign(
     "Choose members": "选择成员",
     "Unassigned": "未分配",
     "Conflict": "冲突",
+    "Members": "成员",
     "Untitled task": "未命名任务",
     "[deleted]": "[已删除]",
     "Tasks and todos": "任务与待办",

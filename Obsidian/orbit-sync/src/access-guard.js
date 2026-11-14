@@ -30,9 +30,9 @@ const canStep = (info, to, actor, asked) => (typeof reviewStateMod.canStepReview
   ? reviewStateMod.canStepReview(info, to, actor, { requester: asked })
   : canStepFallback(info, to, actor, asked));
 const { mayResend } = require("../../orbit-collab-core/activity");
-// Decisions' own reader of fences, comments and front matter (placement.js layout), so a block is exempt only where
+// Shared reader of fences, comments and front matter (`orbit-core/collab/placement` layout), so a block is exempt only where
 // Decisions itself would put one.
-const { layout } = require("../../orbit-decisions/src/placement");
+const { layout } = require("../../orbit-core/collab/placement");
 
 // ---- Files the rules never judge ----
 

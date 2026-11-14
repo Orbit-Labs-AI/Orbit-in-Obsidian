@@ -35,6 +35,7 @@ registerCatalogs([
   require("../../../../orbit-core/locales/personal/reviews"),
   require("../../../../orbit-core/locales/personal/ui-dialogs"),
   require("../../../../orbit-core/locales/personal/ui-widgets"),
+  { "Link": "关联", "Open task": "打开任务" },
 ]);
 
 function deviceIdOf(app) {

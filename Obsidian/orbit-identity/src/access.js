@@ -17,13 +17,11 @@ const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list")
 const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 const { getLiveEditorFacet } = require("../../orbit-core/ui/live-editor");
 registerCatalogs([{
-  "zh-CN": {
-    "Access rules are still loading. Wait a moment and try again.": "编辑规则仍在加载，请稍候再试。",
-    "Protected file: {path}{owners}": "受保护的文件：{path}{owners}",
-    "Document permissions restrict this edit{owners}.": "文档权限限制此次编辑{owners}。",
-    "Only team administrators can manage access rules{owners}.": "只有团队管理员可以管理编辑规则{owners}。",
-    "Access rules restrict {action} on {path}{owners}.": "编辑规则限制对 {path} 执行 {action}{owners}。",
-  },
+  "Access rules are still loading. Wait a moment and try again.": "编辑规则仍在加载，请稍候再试。",
+  "Protected file: {path}{owners}": "受保护的文件：{path}{owners}",
+  "Document permissions restrict this edit{owners}.": "文档权限限制此次编辑{owners}。",
+  "Only team administrators can manage access rules{owners}.": "只有团队管理员可以管理编辑规则{owners}。",
+  "Access rules restrict {action} on {path}{owners}.": "编辑规则限制对 {path} 执行 {action}{owners}。",
 }]);
 const kit = require("../../orbit-collab-core/ui-kit");
 const { button } = require("./ui");

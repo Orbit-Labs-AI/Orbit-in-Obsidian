@@ -354,6 +354,8 @@ module.exports = {
   "Text width": "正文宽度",
   "Text width: {px} px ({value})": "正文宽度：{px} px（{value}）",
   "Text width: {px} px ({value}). Click the number to reset it to the team default ({team}).": "正文宽度：{px} px（{value}）。点击数值恢复为团队默认值（{team}）。",
+  "Text width: {px} px ({value}). Click the number to go back to the default width ({fallback}).": "正文宽度：{px} px（{value}）。点击数值恢复为默认宽度（{fallback}）。",
+  "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click the number to go back to the default width ({fallback}).": "此笔记设置了自己的宽度：{px} px（{value}，{property}）。滑块仍会调整本机其他笔记的宽度；点击数值可恢复为默认宽度（{fallback}）。",
   "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click to reset it to the team default ({team}).": "此笔记设置了自己的宽度：{px} px（{value}，{property}）。滑块仍会调整本机其他笔记的宽度；点击可恢复为团队默认值（{team}）。",
   "Make text wider": "加宽正文",
   "Make text narrower": "收窄正文",

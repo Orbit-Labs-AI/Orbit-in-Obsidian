@@ -37,5 +37,11 @@ module.exports = {
   "Show more": "展开",
   "Show less": "收起",
   "Copied": "已复制",
-  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。"
+  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。",
+  "Clear": "清除",
+  "Conflict": "冲突",
+  "Just now": "刚刚",
+  "More": "更多",
+  "Remove {name}": "移除 {name}",
+  "Yesterday": "昨天"
 };

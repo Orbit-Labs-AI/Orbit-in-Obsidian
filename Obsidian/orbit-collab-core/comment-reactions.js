@@ -1,5 +1,5 @@
 "use strict";
-const { validLogin } = require("./core");
+const { validLogin } = require("../orbit-core/runtime/login");
 // A member has exactly one actor-owned record per comment, not a counter on it.
 function reactionSummary(records, commentId, actor) {
   const result = { like: 0, dislike: 0, own: "neutral", excluded: 0 };

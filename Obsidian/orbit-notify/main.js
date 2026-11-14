@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29.48d6ad1";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29";
 const __orbitModules = {
 "orbit-notify/src/plugin.js": (module, exports) => {
 "use strict";
@@ -35,12 +35,13 @@ const { todoSection, activitySection } = __orbitUse("orbit-collab-core/notify-se
 const { archivedPath, hiddenPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
 const { mayResend, notifyRound, mentionText } = __orbitUse("orbit-collab-core/activity.js");
 const { configurePermissions } = __orbitUse("orbit-collab-core/permissions.js");
-const { validLogin, decisionState } = __orbitUse("orbit-collab-core/core.js");
+const { decisionState } = __orbitUse("orbit-core/collab/decisions-tally.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { inStore, place, recordFile, followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
 const { teamConfigPath, rootNames } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { AccountState, deviceIdOf, reloadAccountStates } = __orbitUse("orbit-collab-core/account-state.js");
 const { isPersonalTaskPath, parsePersonalTasks } = __orbitUse("orbit-collab-core/personal-tasks.js");
-const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
+const { t, language, configureI18n, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
 const { createLogger } = __orbitUse("orbit-collab-core/diagnostics.js");
 const { useGitLogger, GitHistory, gitBinary } = __orbitUse("orbit-collab-core/git-history.js");
 const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
@@ -53,6 +54,146 @@ const { Navigation } = __orbitUse("orbit-notify/src/navigate.js");
 const { Releases } = __orbitUse("orbit-notify/src/releases.js");
 const { BulletinView, Bulletin, BULLETIN, bulletinState } = __orbitUse("orbit-notify/src/bulletin.js");
 const { Stats } = __orbitUse("orbit-notify/src/stats-data.js");
+
+// Register only the core catalogs actually used by Orbit Notify (`PERF-03`), plus local strings
+// shared with reminder/trajectory/activity messages outside those eight base catalogs.
+const LOCAL_CATALOG = Object.freeze({
+  "@All": "@所有人",
+  "Admin": "管理员",
+  "All identified members": "所有成员",
+  "All members": "全部成员",
+  "All votes are in: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
+  "Archive": "归档",
+  "Assigned to you": "指派给你",
+  "Broke the tie: {option}": "拍板：{option}",
+  "Change history": "变更历史",
+  "Cleared": "已清空",
+  "Closed decisions": "已结束的决策",
+  "Counting": "计票中",
+  "Deadline needs confirmation": "截止日期待确认",
+  "Decision": "决策",
+  "Decision requested": "请你做决定",
+  "Dismiss": "关闭提示",
+  "Document deleted": "文档已删除",
+  "Document review pending": "文档待审阅",
+  "Documents": "文档",
+  "Draft decision needs owner action": "决策草稿待你处理",
+  "Due soon": "即将到期",
+  "Due {date}": "截止 {date}",
+  "Edited after your vote: review it and vote again": "你投票后已修改，请重新查看并投票",
+  "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
+  "End voting": "结束投票",
+  "Everyone": "所有人",
+  "Folder": "文件夹",
+  "Group by": "分组",
+  "Just now": "刚刚",
+  "Linked task unavailable": "关联任务不可用",
+  "Loading history…": "正在读取记录…",
+  "Local reminders are not ready.": "本机提醒尚未就绪。",
+  "Member": "成员",
+  "Members": "成员",
+  "Mentioned in a comment": "评论中有人提及你",
+  "Mentioned or assigned": "有人提及你或指派给你",
+  "More": "更多",
+  "More actions": "更多操作",
+  "My reminders": "我的提醒",
+  "Name": "名称",
+  "No minimum": "不限",
+  "No pending reminders.": "暂无待处理的提醒。",
+  "No votes by the deadline: the vote now runs until {date}": "截止时无人投票，投票已延长到 {date}",
+  "No votes by the deadline: the vote waits until decision editing is switched on": "截止时无人投票；团队开启决策编辑后才会自动延长",
+  "No widgets on the board.": "面板上没有组件。",
+  "Not set": "未设置",
+  "Open item": "打开条目",
+  "Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.": "Orbit 无法读取 {path} 中旧的提醒已读记录，因此没有迁移到你的账号；该文件保持原样。",
+  "Orbit: {count} new reminder(s). Open Show my reminders to review them.": "Orbit：有 {count} 条新提醒。请运行“查看我的提醒”命令查看。",
+  "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
+  "Other leads, waiting for the owner": "「其他」领先，等待发起人决定",
+  "Overdue": "已逾期",
+  "Reminder changed or disappeared; refresh before acknowledging it.": "提醒已更改或消失；请刷新后再标为已读。",
+  "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
+  "Reminders unavailable": "提醒暂不可用",
+  "Reminders: {count}": "提醒：{count}",
+  "Remove {name}": "移除 {name}",
+  "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
+  "Resolved": "已解决",
+  "Restore": "恢复",
+  "Set due date": "设置截止日期",
+  "Show {count} more": "再显示 {count} 条",
+  "Showing the first 200 reminders. Acknowledge reviewed items to see more.": "当前显示前 200 条提醒。把已查看的提醒标为已读后可查看更多。",
+  "Start voting": "开始投票",
+  "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
+  "This decision was deleted.": "这项决策已被删除。",
+  "This task is no longer available.": "此任务已不可用。",
+  "Tied": "平票",
+  "Tied at the deadline: break the tie": "截止时平票，请你拍板",
+  "Tied at the deadline: you can break the tie once decision editing is switched on": "截止时平票；团队开启决策编辑后你才能拍板",
+  "Tied, waiting for {name}": "平票，等待 {name} 拍板",
+  "Too few voters by the deadline: the vote now runs until {date}": "截止时投票人数未达到最少人数，投票已延长到 {date}",
+  "Too few voters by the deadline: the vote waits until decision editing is switched on": "截止时投票人数未达到最少人数；团队开启决策编辑后才会自动延长",
+  "Unavailable outcome": "未知选项",
+  "Untitled": "未命名",
+  "Update and enable Orbit Identity first.": "请先更新并启用 Orbit Identity。",
+  "Vault root": "仓库根目录",
+  "View on the board": "在看板中查看",
+  "Vote": "投票",
+  "Voting ended at the deadline": "投票已截止",
+  "Voting has ended: open it to see the result": "投票已截止，点击查看结果",
+  "Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.": "你的提醒。标为已读后，你的所有设备同步后都会归档它；其他成员只看到各自的提醒。",
+  "Your vote is requested": "邀请你投票",
+  "Your vote no longer counts after an edit: vote again": "修改后你的投票已失效，请重新投票",
+  "{columns} × {rows}": "{columns} × {rows}",
+  "{count} replies": "{count} 条回复",
+  "{count} votes": "{count} 票",
+  "{field}: {changes}": "{field}：{changes}",
+  "{field}: {from} → {to}": "{field}：{from} → {to}",
+  "{field}: {value}": "{field}：{value}",
+});
+
+const CORE_CATALOGS = [
+  __orbitUse("orbit-core/locales/collab/notify.js"),
+  __orbitUse("orbit-core/locales/collab/notify-sections.js"),
+  __orbitUse("orbit-core/locales/collab/stats.js"),
+  __orbitUse("orbit-core/locales/collab/changes.js"),
+  __orbitUse("orbit-core/locales/collab/reviews.js"),
+  __orbitUse("orbit-core/locales/collab/common.js"),
+  __orbitUse("orbit-core/locales/collab/ui-dialogs.js"),
+  __orbitUse("orbit-core/locales/collab/ui-widgets.js"),
+  LOCAL_CATALOG,
+];
+
+function ensureCatalogs() {
+  registerCatalogs(CORE_CATALOGS);
+}
+
+function normalizeLanguageTag(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "";
+  if (raw.startsWith("zh")) return "zh-CN";
+  if (raw.startsWith("en")) return "en";
+  return "en";
+}
+
+function resolveLanguage(app) {
+  try {
+    const resolved = normalizeLanguageTag(app?.plugins?.plugins?.["orbit-identity"]?.settings?.language);
+    if (resolved) return resolved;
+  } catch {}
+  try {
+    const obsidian = require("obsidian");
+    if (typeof obsidian?.getLanguage === "function") {
+      const resolved = normalizeLanguageTag(obsidian.getLanguage());
+      if (resolved) return resolved;
+    }
+  } catch {}
+  try {
+    const resolved = normalizeLanguageTag(app?.vault?.getConfig?.("language"));
+    if (resolved) return resolved;
+  } catch {}
+  return "zh-CN";
+}
+
+ensureCatalogs();
 // A reminder snapshot serves its epoch for at most this long (release records and plugin versions fire no event).
 const SNAPSHOT_MS = 30000;
 // A start (0.1.0-dev.6): until the first background cycle succeeds, and for at most START_QUIET_MS after the layout is
@@ -179,7 +320,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
     // Admins (Identity's list) may edit others' items; the shared permission checks of this bundle ask Identity.
     configurePermissions?.({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
-    configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    ensureCatalogs();
+    configureI18n(() => resolveLanguage(this.app));
     // Account state, release records and event files follow the vault's store layout; a switch redraws the views.
     await followLayout(this, async () => { this.releaseCache?.clear(); await reloadAccountStates(); this.changed(); });
     this.notifier = createNotifier({ Notification: globalThis.Notification, onError: result => { if (this.active) { this.lastError = result.message; this.changed(); } } });
@@ -3289,12 +3431,100 @@ function validChange(change) {
   return Boolean(change) && typeof change === "object" && typeof change.path === "string" && change.path.length > 0
     && (change.base === "" || SHA.test(change.base || "")) && SHA.test(change.head || "");
 }
-async function withGit(app, work, given = null) {
-  if (given) return work(given);
+const MAX_GIT_CONCURRENCY = 2, GIT_IDLE_MS = 15000, LIST_CACHE_MS = 3000, LIST_CACHE_MAX = 200;
+const gitPool = new Map(), givenStates = new WeakMap();
+
+function enqueueRun(state, task) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+      state.active++;
+      Promise.resolve().then(task).then(resolve, reject).finally(() => {
+        state.active--;
+        const next = state.queue.shift();
+        if (next) next();
+        else state.onIdle?.();
+      });
+    };
+    if (state.active < MAX_GIT_CONCURRENCY) start();
+    else state.queue.push(start);
+  });
+}
+
+function poolFor(root, gitPath) {
+  const key = `${root}\0${gitPath || ""}`;
+  let entry = gitPool.get(key);
+  if (!entry || entry.git?.closed || entry.git?.disposed) {
+    entry = {
+      key,
+      git: new GitHistory({ root, gitPath }),
+      active: 0,
+      queue: [],
+      cache: new Map(),
+      inFlight: new Map(),
+      timer: null,
+      onIdle() {
+        if (this.active > 0 || this.queue.length > 0) return;
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => {
+          this.timer = null;
+          if (this.active === 0 && this.queue.length === 0 && gitPool.get(key) === this) {
+            gitPool.delete(key);
+            try { this.git?.dispose(); } catch { /* Already closed. */ }
+          }
+        }, GIT_IDLE_MS);
+        this.timer.unref?.();
+      },
+    };
+    gitPool.set(key, entry);
+  }
+  return entry;
+}
+
+function stateForGiven(git) {
+  let state = givenStates.get(git);
+  if (!state) {
+    state = { active: 0, queue: [], cache: new Map(), inFlight: new Map(), timer: null, onIdle: null };
+    givenStates.set(git, state);
+  }
+  return state;
+}
+
+async function resolveGitState(app, given) {
+  if (given) return { state: stateForGiven(given), git: given, pooled: null };
   const root = app?.vault?.adapter?.getBasePath?.();
   if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
-  const git = new GitHistory({ root, gitPath: await gitBinary(app) });
-  try { return await work(git); } finally { try { git.dispose(); } catch { /* Already closed. */ } }
+  const entry = poolFor(root, await gitBinary(app));
+  return { state: entry, git: entry.git, pooled: entry };
+}
+
+function pruneListCache(cache) {
+  const now = Date.now();
+  for (const [k, v] of cache) if (now - v.at >= LIST_CACHE_MS) cache.delete(k);
+  while (cache.size > LIST_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+async function runPooled(state, git, pooled, work) {
+  return enqueueRun(state, async () => {
+    try {
+      return await work(git);
+    } catch (error) {
+      if (pooled && (error?.code === "ORBIT_GIT_DISPOSED" || git?.disposed) && gitPool.get(pooled.key) === pooled) {
+        gitPool.delete(pooled.key);
+      }
+      throw error;
+    }
+  });
+}
+
+async function withGit(app, work, given = null) {
+  if (given) return work(given);
+  const { state, git, pooled } = await resolveGitState(app, null);
+  return runPooled(state, git, pooled, work);
 }
 const blobText = (blobs, spec) => { const blob = spec ? blobs.get(spec) : null; return typeof blob?.text === "string" ? normalize(blob.text) : null; };
 const titleOf = path => String(path || "").split("/").at(-1).replace(/\.md$/i, "");
@@ -3313,29 +3543,48 @@ async function movedPaths(app, from) {
     return { head, paths };
   });
 }
+async function computeChanges(git, path, limit) {
+  const commits = await git.noteLog(path, limit), changes = [];
+  let open = null;
+  for (const commit of commits) {
+    const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
+    const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
+    // A change holds only its editor's work: it ends where another commit (a merge, another member's commit to any
+    // file) came in between, so base..head never carries someone else's merged text.
+    const joins = open && open.editor === editor && editor && commit.parents[0] === open.head && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
+    if (!joins) {
+      open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
+        head: commit.sha, editor, at: commit.at, firstAt: commit.at, last: commit.at, session, commits: 0 };
+      changes.push(open);
+    }
+    open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
+    if (entry.status === "D") open = null;
+  }
+  return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
+}
 // A note's changes, newest first: [{ path, oldPath, base, head, editor, at, firstAt, commits }]. path is the note's name
 // at head, oldPath its name at base ("" when the change created it). Commits by authors without a GitHub noreply address
 // count with editor "". options.git (0.1.0-dev.6): a caller's reader, left open.
 async function listChanges(app, path, { limit = LIMIT, git: given = null } = {}) {
-  return withGit(app, async git => {
-    const commits = await git.noteLog(path, limit), changes = [];
-    let open = null;
-    for (const commit of commits) {
-      const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
-      const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
-      // A change holds only its editor's work: it ends where another commit (a merge, another member's commit to any
-      // file) came in between, so base..head never carries someone else's merged text.
-      const joins = open && open.editor === editor && editor && commit.parents[0] === open.head && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
-      if (!joins) {
-        open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
-          head: commit.sha, editor, at: commit.at, firstAt: commit.at, last: commit.at, session, commits: 0 };
-        changes.push(open);
-      }
-      open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
-      if (entry.status === "D") open = null;
-    }
-    return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
-  }, given);
+  const { state, git, pooled } = await resolveGitState(app, given);
+  const cloneList = list => list.map(item => ({ ...item }));
+  const cacheKey = `${path}\0${limit}`;
+  const cached = state.cache.get(cacheKey);
+  if (cached && Date.now() - cached.at < LIST_CACHE_MS) {
+    if (typeof git.head !== "function") return cloneList(cached.value);
+    const currentHead = await git.head().catch(() => null);
+    if (currentHead && currentHead === cached.head) return cloneList(cached.value);
+  }
+  if (state.inFlight.has(cacheKey)) return cloneList(await state.inFlight.get(cacheKey));
+  const pending = runPooled(state, git, pooled, async reader => {
+    const head = typeof reader.head === "function" ? await reader.head().catch(() => null) : null;
+    const value = await computeChanges(reader, path, limit);
+    pruneListCache(state.cache);
+    state.cache.set(cacheKey, { at: Date.now(), head, value });
+    return value;
+  });
+  state.inFlight.set(cacheKey, pending);
+  try { return cloneList(await pending); } finally { state.inFlight.delete(cacheKey); }
 }
 // Both versions of a change as LF text: { before, after, oldPath } (before is "" for a created note, after null when
 // head no longer has the note). The name at base comes from the change, else from Git's rename detection. options.git: a
@@ -4257,16 +4506,22 @@ function viewClass() {
     rowOf(key) { return [...this.rail.querySelectorAll(".orbit-changes-node-row")].find(row => row.dataset.key === key) || null; }
     // Sizes and one-line summaries of the drawn changes, one Git read per page; only these facts stay, not the texts.
     async loadFacts(changes) {
-      if (!changes.length) return;
+      if (!changes.length || this.closed) return;
+      const serial = this.serial, nodesEl = this.nodesEl;
+      const stale = () => this.closed || this.serial !== serial || this.nodesEl !== nodesEl;
       let texts;
       try { texts = await readTexts(await this.reader(), changes); } catch { return; }
-      if (this.closed) return;
+      if (stale()) return;
+      let count = 0;
       for (const [change, pair] of texts) {
+        if (stale()) return;
         const key = keyOf(change), diff = lineDiff(pair.before, pair.after, { words: false }), facts = { ...sizes(diff), summary: changeSummary(diff, change) };
         this.facts.set(key, facts);
         const row = this.rowOf(change === this.sinceChange ? "since" : key), num = row?.querySelector(".mod-num"), detail = row?.querySelector(".mod-detail");
         if (num) { num.replaceChildren(); stats(num, facts); }
         if (detail && change !== this.sinceChange) { detail.textContent = summaryText(facts.summary); detail.title = detail.textContent; }
+        count++;
+        if (count < texts.size) await yieldTurn();
       }
     }
     // A click selects one node; with Shift the nodes from the last clicked one (the anchor) to this one.
@@ -6461,7 +6716,7 @@ module.exports = __orbitUse("orbit-core/collab/notifications.js");
 // inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault. What the
 // member's devices must agree on (read marks, delivered banners, snoozes) lives in Notify's account state; the plugin
 // passes it in through the `shared` hooks.
-const { validLogin } = __orbitUse("orbit-core/collab/core.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
@@ -7043,14 +7298,47 @@ class NotificationDelivery {
 // page stays deleted: a restore brings everything back. `moved` follows the page (up to four hops), and `archived` and
 // `unknown` (a sync may be in progress) change nothing. A page that exists in the vault is never deleted, whatever the
 // record says. Without the API (an older Identity build) nothing counts as deleted, so every view behaves as before.
+const {
+  documentLifecycle,
+  deletedDocument,
+  documentEvents,
+  reviewPagePath,
+  boundDecision,
+  documentArchived,
+  deletedThread,
+} = __orbitUse("orbit-core/collab/notification-links.js");
+module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED,
+  documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
+
+},
+"orbit-core/collab/notification-links.js": (module, exports) => {
+"use strict";
+
+/**
+ * Synchronous, side-effect-free document lifecycle and link helpers split from notifications (`V2-ARCH-02`).
+ * Readers use these to hide or archive discussions and decisions tied to deleted pages without pulling Journal or Notify state.
+ */
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+
+// Lifecycle hints: Identity computes them in memory; everything here is a view over what Identity reports.
+// A page that exists in the vault is never deleted, whatever the record says.
 const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
-function identityApi(app) { try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; } }
+
+function identityApi(app) {
+  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
+}
+
 function documentLifecycle(app) {
   let api = null;
   try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
   return api && api.version === 1 && typeof api.status === "function" ? api : null;
 }
-const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
+
+const exists = (app, path) => {
+  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
+};
+
 // `{path, at, by, commit}` of a deleted page (`at` in ms, `by` a login or ""), or null.
 function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof path !== "string" || !path) return null;
@@ -7067,17 +7355,26 @@ function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
     return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
   } catch { return null; }
 }
+
 // The page's lifecycle entries, oldest first: `{event, path, to, at, by, commit}` (`at` in ms); [] without the API.
 function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
   try {
     const list = lifecycle.history(path);
-    return (Array.isArray(list) ? list : []).filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
-      .map(entry => ({ event: entry.event, path: typeof entry.path === "string" ? entry.path : path, to: typeof entry.to === "string" ? entry.to : "", at: Number(entry.at),
-        by: validLogin(entry.by) ? entry.by : "", commit: typeof entry.commit === "string" ? entry.commit : "" }))
+    return (Array.isArray(list) ? list : [])
+      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
+      .map(entry => ({
+        event: entry.event,
+        path: typeof entry.path === "string" ? entry.path : path,
+        to: typeof entry.to === "string" ? entry.to : "",
+        at: Number(entry.at),
+        by: validLogin(entry.by) ? entry.by : "",
+        commit: typeof entry.commit === "string" ? entry.commit : "",
+      }))
       .sort((a, b) => a.at - b.at);
   } catch { return []; }
 }
+
 // The page a review decision reviews: the decision has the review shape (title "审阅：…", options approve and revise in
 // this order) and its rationale links the page (`审阅 [[path|title]]`, written by the review service). "" otherwise.
 const REVIEW_SHAPE = ["approve", "revise"].join(",");
@@ -7088,9 +7385,8 @@ function reviewPagePath(values) {
   const target = match ? match[1].trim() : "";
   return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
 }
-// A document-bound decision of a deleted page: `{path, at, by, commit, reason}` or null. `reason` is "review" for the
-// review decision of a deleted agent page and "block" for a decision whose every block placement was in pages that are
-// now deleted and that has no other home (Orbit Decisions' api.documentBound decides that; without it only reviews count).
+
+// A document-bound decision of a deleted page: `{path, at, by, commit, reason}` or null.
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
   const page = reviewPagePath(record.values);
@@ -7104,30 +7400,36 @@ function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   const at = Number(found.at);
   return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
 }
-// The record as views read it: a document-bound decision of a deleted page counts as archived (read-only, out of open
-// lists, counts and reminders) with `archived.derived` "document-deleted"; nothing is written. A record its owner
-// archived keeps its own archive entry.
+
+// A document-bound decision of a deleted page counts as archived without writing anything.
 function documentArchived(record, bound) {
   if (!record || !bound || record.archived) return record;
   return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
 }
-// A document comment thread whose page is deleted: Orbit Comments reports it (`archived("document", id)` and
-// `location(id).status === "deleted"`), else its location's page is deleted by the lifecycle. `{path, at, by}` or null.
+
+// A document comment thread whose page is deleted.
 function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof id !== "string" || !id) return null;
   let location = null;
   try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
   if (location?.status === "deleted") {
     const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
-    // A page back in the vault is live, whatever a location computed a moment earlier says.
     if (path && exists(app, path)) return null;
     const known = path ? deletedDocument(app, path, lifecycle) : null;
     return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
   }
   return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
 }
-module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState, migrateState, validRecent, validChange, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED,
-  documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
+
+module.exports = {
+  documentLifecycle,
+  deletedDocument,
+  documentEvents,
+  reviewPagePath,
+  boundDecision,
+  documentArchived,
+  deletedThread,
+};
 
 },
 "orbit-core/markdown/markdown.js": (module, exports) => {
@@ -8483,2543 +8785,862 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/core.js": (module, exports) => {
+"orbit-collab-core/activity.js": (module, exports) => {
 "use strict";
 
-/**
- * Focused barrel entry for Orbit Collab journal core (`V2-ARCH-02`).
- * Re-exports split sub-modules while preserving legacy dynamic path getters.
- */
-
-const constants = __orbitUse("orbit-core/collab/core-constants.js");
-const tally = __orbitUse("orbit-core/collab/decisions-tally.js");
-const pack = __orbitUse("orbit-core/collab/pack.js");
-const { Journal, gitIgnores, loginFromEmail, readIdentity } = __orbitUse("orbit-core/collab/journal.js");
-const { newId } = __orbitUse("orbit-core/runtime/ids.js");
-
-module.exports = {
-  Journal,
-  newId,
-  validLogin: constants.validLogin,
-  loginFromEmail,
-  readIdentity,
-  safeNotePath: constants.safeNotePath,
-  parseDecisionBlock: tally.parseDecisionBlock,
-  tallyDecision: tally.tallyDecision,
-  definitionChangedAt: tally.definitionChangedAt,
-  STATUSES: constants.STATUSES,
-  PRIORITIES: constants.PRIORITIES,
-  project: constants.project,
-  validateFields: constants.validateFields,
-  receiptEnvelope: constants.receiptEnvelope,
-  flagEnvelope: constants.flagEnvelope,
-  adminReceiptEnvelope: constants.adminReceiptEnvelope,
-  LEGACY_ROOT: constants.LEGACY_ROOT,
-  PURGEABLE: constants.PURGEABLE,
-  FLAGGABLE: constants.FLAGGABLE,
-  MAX_ACTIVE_EVENTS: constants.MAX_ACTIVE_EVENTS,
-  gitIgnores,
-  DEFINITION: constants.DEFINITION,
-  RECHECK_FIELDS: constants.RECHECK_FIELDS,
-  LINK_RELATIONS: constants.LINK_RELATIONS,
-  DECISION_FORMAT: constants.DECISION_FORMAT,
-  TEAM_DEFAULTS: constants.TEAM_DEFAULTS,
-  validateTeam: constants.validateTeam,
-  validateDevice: constants.validateDevice,
-  tiebreakSince: tally.tiebreakSince,
-  latestWith: tally.latestWith,
-  stampAfter: constants.stampAfter,
-  decisionState: tally.decisionState,
-  voteDeadline: tally.voteDeadline,
-  TALLY_FIELDS: constants.TALLY_FIELDS,
-  EXTENSION_DAYS: constants.EXTENSION_DAYS,
-  MAX_EXTENSIONS: constants.MAX_EXTENSIONS,
-  VOTE_GRACE_MS: constants.VOTE_GRACE_MS,
-  eventPath: constants.eventPath,
-  // Expose pack/tally helpers for direct consumers
-  packIndex: pack.packIndex,
-  packBody: pack.packBody,
-  settleTimes: pack.settleTimes,
-};
-
-for (const [name, get] of Object.entries({
-  ROOT: constants.ROOT_OF,
-  PURGED_ROOT: constants.PURGED_OF,
-  FLAGS_ROOT: constants.FLAGS_OF,
-  PACKS_ROOT: constants.PACKS_OF,
-  TEAM_PATH: constants.TEAM_OF,
-  DEVICES_ROOT: constants.DEVICES_OF,
-  ADMIN_ROOT: constants.ADMIN_OF,
-})) {
-  Object.defineProperty(module.exports, name, { get, enumerable: true });
-}
+module.exports = __orbitUse("orbit-core/collab/activity.js");
 
 },
-"orbit-core/runtime/ids.js": (module, exports) => {
+"orbit-core/collab/activity.js": (module, exports) => {
 "use strict";
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-/**
- * Generates a RFC 4122 v4 UUID using Web Crypto first and Node crypto as fallback.
- */
-function newId() {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return globalThis.crypto.randomUUID();
-  }
-  const crypto = require("node:crypto");
-  return crypto.randomUUID();
-}
-
-function isUuid(value) {
-  return typeof value === "string" && UUID_RE.test(value);
-}
-
-module.exports = {
-  newId,
-  isUuid,
-  UUID_RE,
-};
-
-},
-"orbit-core/collab/journal.js": (module, exports) => {
-"use strict";
-
-/**
- * Journal persistence engine for Orbit Collab (`V2-ARCH-02`, `V3-34`).
- */
-
-const { execFile } = require("node:child_process");
-const fs = require("node:fs");
-const paths = require("node:path");
-const { newId, isUuid } = __orbitUse("orbit-core/runtime/ids.js");
-const { safePath, safeNotePath, assertPhysicalPath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
-const { place, currentLayout, within, recordAt, recordName } = __orbitUse("orbit-core/collab/store-layout.js");
-const coreConst = __orbitUse("orbit-core/collab/core-constants.js");
-const { assertCanEdit } = __orbitUse("orbit-core/collab/permissions.js");
-const tallyMod = __orbitUse("orbit-core/collab/decisions-tally.js");
-const packMod = __orbitUse("orbit-core/collab/pack.js");
-
-const {
-  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
-  DECISION_FORMAT, EDITING_OFF, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED, eventPath, parentOf,
-  VERSION, MAX_ACTIVE_EVENTS, MAX_SAFE_EVENTS, MAX_RECORD_EVENTS, MAX_BYTES, MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
-  PACK_MISSING, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
-  UUID, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
-  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS,
-  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, NONE, inBatches,
-  plain, ensure, validLogin, text, array, iso, stampAfter, stable, validId,
-  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
-  TEAM_DEFAULTS, validateTeam, teamOf, validateDevice, project,
-  isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
-} = coreConst;
-
-const {
-  validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince, extensionOf, latestWith,
-  decisionState, tiebreakSince, tiebreakOf, parseDecisionBlock,
-} = tallyMod;
-
-const {
-  textBytes, packIndex, packBody, references, refKeys, touchKeys, settleTimes,
-} = packMod;
-
-function extensionFlagEnvelope(flag) {
-  const keys = "actor,at,deadline,entities,extensions,flag,id,reason,schema,since";
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && flag.flag === "extension", "Invalid record flag.");
-  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
-    && flag.entities[0][0] === "decision" && validId("decision", flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
-  ensure(iso(flag.deadline) && Number.isInteger(flag.extensions) && flag.extensions >= 1 && flag.extensions <= MAX_EXTENSIONS, "Invalid extension flag.");
-  ensure(["empty", "quorum"].includes(flag.reason) && typeof flag.since === "string" && (flag.since === "" || iso(flag.since)), "Invalid extension flag.");
-}
-
-function loginFromEmail(email) {
-  if (typeof email !== "string") return null;
-  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
-  const login = match?.[1]?.toLowerCase();
-  return validLogin(login) ? login : null;
-}
-
-function readIdentity(basePath) {
-  return new Promise((resolve, reject) => {
-    execFile("git", ["-C", basePath, "rev-parse", "--show-toplevel"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (error, stdout) => {
-      if (error) return reject(new Error("Cannot read this vault's Git repository. Git must be installed and the vault must be a repository."));
-      const { resolve: resolvePath } = require("node:path");
-      const { realpathSync } = require("node:fs");
-      try { ensure(realpathSync(resolvePath(stdout.trim())) === realpathSync(resolvePath(basePath)), "The vault must be the Git repository root."); }
-      catch (failure) { return reject(failure); }
-      execFile("git", ["-C", basePath, "config", "--get", "user.email"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (failure, email) => {
-        if (failure && failure.code !== 1) return reject(new Error("Git user.email could not be read. No identity was selected."));
-        resolve(loginFromEmail(email));
-      });
-    });
-  });
-}
-
-// Whether Git ignores any of these vault paths (`git check-ignore --no-index -q`): true or false, or null without a vault
-// path, a repository or Git. Packing removes loose files only when its packs reach the team.
-function gitIgnores(base, paths) {
-  if (!base || !paths.length) return Promise.resolve(null);
-  return new Promise((resolve) => execFile("git", ["-C", base, "check-ignore", "--no-index", "-q", "--", ...paths], { timeout: 5000, maxBuffer: 8192, windowsHide: true },
-    (error) => resolve(!error ? true : error.code === 1 ? false : null)));
-}
-
-class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null, configDir = ".obsidian" }) {
-    // Diagnostics (diagnostics.js): journal loads are timed; a load that fails is recorded once per message.
-    this.logger = logger;
-    this.adapter = adapter;
-    this.actor = actor;
-    // The team's admins (Identity: its maintainers); without them nobody is an admin. `adminReady` (0.0.9) is accepted
-    // and ignored: admin writes no longer wait for members' builds (see mutate).
-    this.adminOf = typeof isAdmin === "function" ? isAdmin : () => false;
-    void adminReady;
-    // Admin receipts by event ID, read on every load (never blocking: an unreadable receipt is a notice).
-    this.adminReceipts = new Map();
-    // Team settings from Identity (`team.json`): the tie-breaker and the decision format. Without them: no tie-breaker,
-    // format 1, so format-2 data is read but never written.
-    this.team = typeof team === "function" ? team : () => null;
-    this.onChange = onChange;
-    this.externalTask = externalTask;
-    this.externalDocument = externalDocument;
-    // A sync stat source (Obsidian's file index) tells whether a cached file changed without disk I/O; without it the
-    // adapter's stat decides, and a file with no stat at all is read again on every load.
-    this.fileStat = typeof fileStat === "function" ? fileStat : null;
-    // Whether Git ignores pack files (tests replace it); by default `git check-ignore` in the vault.
-    this.checkIgnore = typeof checkIgnore === "function" ? checkIgnore : (paths) => gitIgnores(this.adapter.getBasePath?.(), paths);
-    const active = limits?.activeEvents;
-    this.limits = Object.freeze({ activeEvents: Number.isSafeInteger(active) && active > 0 ? active : MAX_ACTIVE_EVENTS });
-    this.records = new Map();
-    this.purged = new Set();
-    // receipt ID → receipt; "kind/id" → the earliest receipt hiding it; hidden records projected from their kept events.
-    this.receipts = new Map();
-    this.hiddenBy = new Map();
-    this.hiddenRecords = new Map();
-    // "kind/id" → flag files naming it, earliest first.
-    this.flagged = new Map();
-    this.diagnostics = [];
-    this.signature = "";
-    this.queue = Promise.resolve();
-    this.loading = Promise.resolve();
-    // Parsed immutable files by path, kept pack events by pack ID and projections by record key, reused across loads.
-    this.looseFiles = new Map(); this.metaFiles = new Map(); this.bodies = new Map(); this.projections = new Map();
-    this.generations = { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 };
-    this.loads = 0; this.lastIds = new Set(); this.snapshot = null; this.verified = new WeakMap(); this.packListing = ""; this.coldCache = null;
-    // What the last complete load listed besides the loose events (receipts, flags, packs, admin receipts and their
-    // notices): the journal's own next event joins it without listing anything again (loadInner).
-    this.listed = null;
-    // The device-local cache of parsed journal files (0.1.0-dev.5), so a start reads no file that it already read in an
-    // earlier session: <vault>/<configDir>/plugins/orbit-identity/journal-cache/, one file per store folder (a month of
-    // events is one file, which is rewritten only when a file of that month changes). `cacheGroups` holds one group per
-    // store folder of this load's layout; `links` the symbolic links among the files listed by the current load; and
-    // `unverified` counts the files taken from the cache that verify() has not read again yet.
-    this.configDir = typeof configDir === "string" && configDir ? configDir : ".obsidian";
-    this.cacheGroups = new Map(); this.cacheLayout = ""; this.cacheListed = false; this.cacheTimer = null; this.cacheFailure = ""; this.disposed = false;
-    this.links = new Set(); this.unverified = 0; this.verifyTimer = null; this.verifying = false; this.counts = { read: 0, cached: 0 };
-    // Copies for callers by record object (attributed), and the records by kind (list); both follow the projections.
-    this.copies = new WeakMap(); this.byKind = null; this.receiptIndex = null;
-    // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
-    this.notes = []; this.passNotes = []; this.packFailures = new Map(); this.skippedReceipts = new Set();
-    // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
-    this.thawed = new Set(); this.thawRequests = new Map();
-    // Storage tiers of the last complete load: loaded events by record and by ID, loose events and their files, pack
-    // events in memory, the pack files, cold records and topics, warm topics and the counts behind capacity().
-    this.groups = new Map(); this.loaded = new Map(); this.loose = new Map(); this.rootPaths = new Map(); this.legacyIds = new Set();
-    this.packedEvents = new Map(); this.packedTopics = new Map(); this.listings = new WeakMap(); this.packFiles = new Map(); this.coldTopicInfo = new Map();
-    this.recordTopics = new Map(); this.warm = new Set();
-    this.stats = { active: 0, hidden: 0, loose: 0, packs: 0 }; this.lastLoose = null;
-  }
-  serialize(action) {
-    const pending = this.queue.then(action);
-    this.queue = pending.catch(() => {});
-    return pending;
-  }
-  errors() { return clone(this.diagnostics); }
-  isAdmin(login) { try { return validLogin(login) && this.adminOf(login) === true; } catch { return false; } }
-  // The admin behind event `eventId`, or "" when the event is its actor's own. A receipt counts only while its event is
-  // loaded, is not a creation, matches the receipt's record and time, and was written in the name of the record's owner
-  // (the event's actor, the receipt's owner and the record's owner agree), and while the login it names is an admin. A
-  // marked 0.0.9 event names its admin itself.
-  authorOf(eventId) {
-    const event = this.loaded.get(eventId);
-    if (!event) return "";
-    if (event.admin === true) return "";
-    const receipt = this.adminReceipts.get(eventId);
-    if (!receipt || !event.parents.length || receipt.entity !== event.entity || receipt.entityId !== event.entityId || receipt.at !== event.at
-      || receipt.owner !== event.actor) return "";
-    const key = `${event.entity}/${event.entityId}`, record = this.records.get(key) || this.hiddenRecords.get(key);
-    return record && record.values.owner === receipt.owner && this.isAdmin(receipt.admin) ? receipt.admin : "";
-  }
-  // A number that changes whenever list() or get() could return something else. A load replaces the projected records
-  // and the admin receipts that annotate copies; neither changes in place, so their identities are the version.
-  revision() {
-    if (this.revisionOf?.records !== this.records || this.revisionOf.admin !== this.adminReceipts) {
-      this.revisionOf = { records: this.records, admin: this.adminReceipts, value: (this.revisionOf?.value || 0) + 1 };
-    }
-    return this.revisionOf.value;
-  }
-  // A copy of a record for callers: history entries that an admin wrote in the owner's name gain `by: <admin>` (the
-  // `actor` stays the owner). Only copies are annotated; the journal's own events, which packing and write-back compare
-  // with files, never carry `by`. The copy is made once per projected record and frozen, so list() and get() hand the
-  // same object to every caller until the record changes, or until the admins behind its events do (the team's admins
-  // can change without a load). A caller that wants to change a record copies what it changes.
-  attributed(record) {
-    const receipts = this.adminReceipts.size ? this.receiptsOf(`${record.kind}/${record.id}`) : NONE;
-    const authors = receipts.map((receipt) => this.authorOf(receipt.event)), key = authors.join(","), hit = this.copies.get(record);
-    if (hit && hit.key === key) return hit.copy;
-    const copy = clone(record), by = new Map(receipts.map((receipt, index) => [receipt.event, authors[index]]));
-    if (by.size && Array.isArray(copy.history)) for (const event of copy.history) if (by.get(event.id)) event.by = by.get(event.id);
-    if (by.size) for (const list of Object.values(copy.conflicts || {})) for (const item of list) if (by.get(item.event)) item.by = by.get(item.event);
-    this.copies.set(record, { key, copy: freeze(copy) });
-    return copy;
-  }
-  // The admin receipts that name record `key`: authorOf accepts a receipt only for an event of the record it names.
-  receiptsOf(key) {
-    if (this.receiptIndex?.source !== this.adminReceipts) {
-      const map = new Map();
-      for (const receipt of this.adminReceipts.values()) { const name = `${receipt.entity}/${receipt.entityId}`; if (!map.has(name)) map.set(name, []); map.get(name).push(receipt); }
-      this.receiptIndex = { source: this.adminReceipts, map };
-    }
-    return this.receiptIndex.map.get(key) || NONE;
-  }
-  teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
-  // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
-  notices() { return clone([...this.notes, ...this.passNotes]); }
-  // A new array on every call (a caller may sort or filter it in place) of the shared frozen copies.
-  list(kind) {
-    if (this.byKind?.source !== this.records) {
-      const map = new Map();
-      for (const record of this.records.values()) { if (!map.has(record.kind)) map.set(record.kind, []); map.get(record.kind).push(record); }
-      this.byKind = { source: this.records, map };
-    }
-    return (this.byKind.map.get(kind) || NONE).map((record) => this.attributed(record));
-  }
-  // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
-  get(kind, id) {
-    const key = `${kind}/${id}`, record = this.records.get(key);
-    if (record) return this.attributed(record);
-    if (this.isColdKey(key)) this.autoThaw(key);
-    return null;
-  }
-  // One background thaw per record, never while the journal has diagnostics. A missing or invalid pack (or a thaw whose
-  // load failed and was undone) is retried only after the pack files change; other failures once diagnostics clear.
-  autoThaw(key) {
-    const state = this.thawRequests.get(key);
-    if (this.diagnostics.length || state === true || state === this.packListing) return;
-    this.thawRequests.set(key, true);
-    this.thaw({ keys: [key] }).then(() => this.thawRequests.delete(key),
-      (error) => { if (error?.code === "ORBIT_PACK") this.thawRequests.set(key, this.packListing); else this.thawRequests.delete(key); });
-  }
-  // A packed record counts as cold while any topic that lists it is not warm, so a partly loaded record loads the rest.
-  isColdKey(key) { return namesOf(this.recordTopics.get(key)).some((name) => !this.warm.has(name)); }
-  isCold(kind, id) { return this.isColdKey(`${kind}/${id}`); }
-  // The packed copy of an event of record `key`, or null when no pack holds it; read from the bodies of the packs that
-  // list the record. The Git activity feed uses it to tell events written back from a pack apart from new ones. A pack
-  // that arrived with the same sync may not be loaded yet, so an unknown record refreshes first, at most once per
-  // `batch` (any value the caller keeps for one feed batch).
-  async packedEvent(id, key, batch) {
-    if (!this.recordTopics.has(key) && (batch === undefined || batch !== this.packedBatch)) {
-      this.packedBatch = batch;
-      try { await this.refresh(); } catch { /* The last complete snapshot answers. */ }
-    }
-    const packs = new Set();
-    for (const name of namesOf(this.recordTopics.get(key))) for (const pack of this.coldTopicInfo.get(name)?.packs || []) packs.add(pack);
-    if (!packs.size) return null;
-    const { out } = await this.packEvents(new Map([...packs].map((pack) => [pack, new Set([key])])), this.packFiles);
-    for (const entry of out.values()) for (const event of entry.events.get(key) || []) if (event.id === id) return clone(event);
-    return null;
-  }
-  refresh() { return this.serialize(() => this.load()); }
-  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent. `written` is the
-  // journal's own new event file ({path, event, info, receipt}), which joins the last complete load without a listing.
-  load(written = null) {
-    const run = this.loading.then(() => this.loadOnce(written));
-    this.loading = run.catch(() => {});
-    return run;
-  }
-  async loadOnce(written) {
-    const span = this.logger?.span?.("journal.load");
-    this.counts = { read: 0, cached: 0 };
-    try { return await this.loadInner(written); }
-    finally {
-      span?.end({ events: this.loose?.size ?? 0, ...this.counts });
-      this.scheduleCache(); this.scheduleVerify();
-    }
-  }
-  async loadInner(written = null) {
-    const errors = [], load = ++this.loads, notes = [];
-    let purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), adminReceipts = new Map();
-    // The team settings decide which tie-break flags count, so a change of them projects the flags again.
-    const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
-    let loose = null, next = null;
-    try {
-      if (written) {
-        // Nothing is listed again for the journal's own event: the receipts, flags and packs of the load that the write
-        // just validated against stand, and the next load reads whatever else changed meanwhile.
-        ({ purged, receipts, hiddenBy, flagged, packs, adminReceipts } = this.listed);
-        notes.push(...this.listed.notes);
-        if (written.receipt) adminReceipts = new Map(adminReceipts).set(written.receipt.event, written.receipt);
-        if (written.flag) {
-          const list = [...(flagged.get(written.flagKey) || []), written.flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
-          flagged = new Map(flagged).set(written.flagKey, list);
-          this.listed = { ...this.listed, flagged };
-        }
-        loose = this.insertLoose(written, load);
-      } else {
-        this.links = new Set();
-        // A layout switch or a store root spelled another way moves every folder: the cache groups start again.
-        const layout = `${currentLayout()}:${ROOT_OF()}`;
-        if (layout !== this.cacheLayout) { this.cacheLayout = layout; this.cacheGroups.clear(); this.cacheListed = false; }
-        try {
-          await this.readReceipts(errors, load, receipts, purged, hiddenBy, notes);
-          await this.readFlags(errors, load, flagged);
-          await this.readPacks(errors, load, packs, notes);
-          await this.readAdminReceipts(load, adminReceipts, notes);
-          this.sweep(this.metaFiles, load, "meta");
-          loose = await this.readLoose(errors, load);
-          this.cacheListed = true;
-        } finally { this.releaseCache(); }
-        if (!errors.length) this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes] };
-        const snapshot = this.snapshot;
-        if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
-          && snapshot.team === teamKey) {
-          // Nothing changed on disk or in this session: the last complete projection stands, and so does the Map of
-          // admin receipts (the same files hold the same values), so revision() keeps its value.
-          this.diagnostics = [];
-          this.notes = [...notes, ...snapshot.notes];
-          if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
-          return;
-        }
-      }
-      next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
-    } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
-    // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
-    // warm topics, the team settings, and a counter for an event file whose content changed in place.
-    const ids = next?.events || new Map();
-    let same = ids.size === this.lastIds.size;
-    if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
-    if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
-    const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
-      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : [], teamKey, [...adminReceipts.keys()].sort()])}`;
-    this.diagnostics = errors;
-    this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
-    // Retain the last complete snapshot on a partial Git checkout or corruption.
-    // Consumers must show errors; never let a partial snapshot authorize writes.
-    if (!errors.length && next) {
-      this.records = next.records; this.purged = purged; this.receipts = receipts; this.adminReceipts = adminReceipts; this.hiddenBy = hiddenBy; this.hiddenRecords = next.hidden; this.flagged = flagged;
-      this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
-      this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
-      this.warm = next.warm; this.stats = next.stats;
-      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
-      if (written) this.listed = { ...this.listed, adminReceipts };
-    }
-    if (signature !== this.signature) { this.signature = signature; this.onChange(); }
-    const failure = errors.length ? errors[0].message : "";
-    if (failure !== this.loggedFailure) { this.loggedFailure = failure; if (failure) this.logger?.warn?.("journal.load-failed", { count: errors.length, path: errors[0].path, error: failure }); }
-    if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
-  }
-  // Stat of a file without reading it: Obsidian's index when it has the file, else the adapter's stat (a file the index
-  // has not seen yet, or a dot folder it never lists), else undefined. The stat is kept with the parsed file, so the next
-  // load recognizes the file whichever source answers then.
-  syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
-  async statOf(path) { return (this.fileStat && this.syncStat(path)) || (this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined); }
-  // Reads a file that a size limit guards. A stat in hand answers the limit before the read, without one the adapter's
-  // stat does, and the text is measured after the read either way (the index may lag behind the disk).
-  async readFile(path, limit, tooLarge, info) {
-    if (info || this.adapter.stat) ensure((info || await this.adapter.stat(path))?.size <= limit, tooLarge);
-    const body = await this.adapter.read(path);
-    ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
-    this.counts.read++;
-    return body;
-  }
-  // The vault's folder on disk, or "" for an adapter without one (tests, a synthetic base path).
-  diskBase() {
-    if (this.disk === undefined) {
-      try { const base = this.adapter.getBasePath?.(); this.disk = typeof base === "string" && base && fs.existsSync(base) ? base : ""; }
-      catch { this.disk = ""; }
-    }
-    return this.disk;
-  }
-  // The files and folders of a store folder (vault paths), or null when it does not exist. On disk one directory read
-  // answers, without a stat per entry. An entry that is a symbolic link is remembered in `links` and checked on its own
-  // when it is read (readEvent); every other entry lies in the folder that the caller checked, so it needs no check.
-  async entries(root) {
-    const base = this.diskBase();
-    if (!base) {
-      if (!await this.adapter.exists(root)) return null;
-      const listing = await this.adapter.list(root);
-      return { files: listing.files, folders: listing.folders };
-    }
-    let list;
-    try { list = await fs.promises.readdir(paths.join(base, ...root.split("/")), { withFileTypes: true }); }
-    catch (error) { if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null; throw error; }
-    const files = [], folders = [];
-    for (const entry of list) {
-      const path = `${root}/${entry.name}`;
-      let folder = entry.isDirectory();
-      if (entry.isSymbolicLink()) {
-        this.links.add(path);
-        try { folder = (await fs.promises.stat(paths.join(base, ...path.split("/")))).isDirectory(); } catch { folder = false; }
-      }
-      (folder ? folders : files).push(path);
-    }
-    return { files, folders };
-  }
-  // Layout 2 files events by month: the root holds only month folders (and its README), each month folder only files.
-  async monthListing(root, nested) {
-    assertPhysicalPath(this.adapter.getBasePath?.(), root);
-    const listing = await this.entries(root), out = [];
-    if (!listing) return out;
-    ensure(listing.folders.every((folder) => monthFolder(folder.slice(root.length + 1))), nested);
-    out.push(...listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`));
-    for (const folder of [...listing.folders].sort()) out.push(...await this.listing(folder, nested));
-    return out;
-  }
-  async listing(root, nested, options) {
-    assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
-    const listing = await this.entries(root);
-    if (!listing) return [];
-    ensure(!listing.folders.length, nested);
-    return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
-  }
-
-  // ---- The device-local cache -----------------------------------------------------------------------------------------
-  // The cache folder (an absolute path), or "" where there is none: the vault needs a folder on disk in which Identity
-  // is installed. Everything in it is derived from the journal's files and may be deleted at any time (resetCache).
-  cacheDir() {
-    if (this.cacheRoot === undefined) {
-      this.cacheRoot = "";
-      try {
-        const base = this.diskBase(), home = base ? paths.join(base, ...this.configDir.split("/"), "plugins", "orbit-identity") : "";
-        if (home && fs.existsSync(home)) this.cacheRoot = paths.join(home, "journal-cache");
-      } catch { this.cacheRoot = ""; }
-    }
-    return this.cacheRoot;
-  }
-  // The cache group of a store folder, read from <name>.json when the folder is first listed in a session:
-  // {schema: 1, folder, entries: {<file>: [size, mtime, value]}}. `entries` are only candidates: one is used when the
-  // file's stat is the same, and its value then passes every check that the file's text passes (readEvent, cachedMeta).
-  // A cache file that is missing, unreadable, of another schema or of another folder gives no candidates and is written
-  // again after the load.
-  async cacheGroup(folder, name) {
-    let group = this.cacheGroups.get(folder);
-    if (!group) {
-      group = { name, entries: null, adopted: 0, dirty: false };
-      this.cacheGroups.set(folder, group);
-      const dir = this.cacheDir();
-      if (dir) {
-        try {
-          const value = JSON.parse(await fs.promises.readFile(paths.join(dir, `${name}.json`), "utf8"));
-          ensure(plain(value) && value.schema === CACHE_SCHEMA && value.folder === folder && plain(value.entries), "Unexpected cache file.");
-          group.entries = new Map(Object.entries(value.entries).filter(([, entry]) => Array.isArray(entry) && entry.length === 3 && Number.isFinite(entry[0]) && Number.isFinite(entry[1])));
-        } catch (error) {
-          group.dirty = true;
-          if (error?.code !== "ENOENT") this.logger?.warn?.("journal.cache-ignored", { file: `${name}.json`, error: error?.name || "Error" });
-        }
-      }
-    }
-    return group;
-  }
-  // The cached value of a file whose stat is `info`, or null.
-  cachedValue(path, info) {
-    const group = this.cacheGroups.get(parentOf(path)), entry = info && group?.entries?.get(path.slice(path.lastIndexOf("/") + 1));
-    return entry && entry[0] === info.size && entry[1] === info.mtime ? entry : null;
-  }
-  // A parsed file of `path` changed, came or went: its folder's cache file is written again.
-  touch(path) { const group = this.cacheGroups.get(parentOf(path)); if (group) group.dirty = true; }
-  // After a listing the candidates are no longer needed; a cache file that held more than the load took is stale.
-  releaseCache() {
-    for (const group of this.cacheGroups.values()) {
-      if (group.entries && group.adopted !== group.entries.size) group.dirty = true;
-      group.entries = null;
-    }
-  }
-  scheduleCache() {
-    if (this.cacheTimer || this.disposed || !this.cacheDir() || ![...this.cacheGroups.values()].some((group) => group.dirty)) return;
-    this.cacheTimer = setTimeout(() => { this.cacheTimer = null; void this.writeCache(); }, CACHE_WRITE_MS);
-    this.cacheTimer.unref?.();
-  }
-  // Writes the cache files of the folders that changed: the text goes to a temporary name and replaces the file in one
-  // rename, so a reader never sees half a file. A folder without files loses its cache file, and after a complete
-  // listing so does every file in the cache folder that belongs to no folder of this session (a month whose events were
-  // all packed, the other layout's folders, a temporary file of an interrupted write).
-  async writeCache() {
-    const dir = this.cacheDir();
-    if (!dir) return;
-    try {
-      const texts = new Map();
-      for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) {
-        const folder = parentOf(path);
-        if (!this.cacheGroups.get(folder)?.dirty || entry.local || !Number.isFinite(entry.size) || !Number.isFinite(entry.mtime)) continue;
-        if (!texts.has(folder)) texts.set(folder, {});
-        texts.get(folder)[path.slice(folder.length + 1)] = [entry.size, entry.mtime, cache === this.looseFiles ? entry.event : entry.value];
-      }
-      const groups = [...this.cacheGroups].filter(([, group]) => group.dirty), names = new Set([...this.cacheGroups.values()].map((group) => `${group.name}.json`));
-      for (const [folder, group] of groups) { group.dirty = false; texts.set(folder, texts.has(folder) ? JSON.stringify({ schema: CACHE_SCHEMA, folder, entries: texts.get(folder) }) : ""); }
-      await fs.promises.mkdir(dir, { recursive: true });
-      for (const [folder, group] of groups) {
-        const file = paths.join(dir, `${group.name}.json`);
-        if (!texts.get(folder)) { await fs.promises.rm(file, { force: true }); continue; }
-        await fs.promises.writeFile(`${file}.tmp`, texts.get(folder), "utf8");
-        await fs.promises.rename(`${file}.tmp`, file);
-      }
-      if (this.cacheListed) for (const name of await fs.promises.readdir(dir)) if (!names.has(name)) await fs.promises.rm(paths.join(dir, name), { force: true, recursive: true });
-      this.cacheFailure = "";
-    } catch (error) {
-      // The cache only saves time: a failure is reported once and the next load writes again.
-      const message = error?.code || error?.name || "Error";
-      if (message !== this.cacheFailure) { this.cacheFailure = message; this.logger?.warn?.("journal.cache-write-failed", { error: message }); }
-    }
-  }
-  scheduleVerify() {
-    if (this.verifyTimer || this.verifying || this.disposed || !this.unverified) return;
-    this.verifyTimer = setTimeout(() => { this.verifyTimer = null; void this.verify(); }, VERIFY_MS);
-    this.verifyTimer.unref?.();
-  }
-  // Reads every file that a load took from the cache once more, off the critical path, and compares it with the cached
-  // value. A file that differs is read by the next load like a file that changed in place: its record is projected
-  // again and views are told. So each session still reads every journal file once. Resolves with the number of files
-  // that differed.
-  async verify() {
-    if (this.verifying || this.disposed) return 0;
-    this.verifying = true;
-    const span = this.logger?.span?.("journal.verify"), items = [];
-    let differing = 0;
-    try {
-      for (const cache of [this.looseFiles, this.metaFiles]) for (const [path, entry] of cache) if (entry.unverified) items.push([path, entry, cache === this.looseFiles ? entry.event : entry.value]);
-      this.unverified = 0;
-      await inBatches(items, READ_BATCH, async ([path, entry, value]) => {
-        delete entry.unverified;
-        let text;
-        // A file that went or cannot be read now is the next load's matter.
-        try { text = await this.adapter.read(path); } catch { return; }
-        let same = false;
-        try { same = stable(JSON.parse(text)) === stable(value); } catch { same = false; }
-        // No stat equals NaN, so the next load reads the file.
-        if (!same) { differing++; entry.size = NaN; this.touch(path); }
-      });
-      if (differing) {
-        this.logger?.warn?.("journal.cache-mismatch", { files: differing, checked: items.length });
-        try { await this.refresh(); } catch { /* Diagnostics stay visible to the next refresh. */ }
-      }
-    } finally { this.verifying = false; span?.end({ files: items.length, differing }); }
-    return differing;
-  }
-  // Stops the background work of this journal and writes its cache now (Identity calls it when it unloads).
-  async dispose() {
-    this.disposed = true;
-    clearTimeout(this.verifyTimer); clearTimeout(this.cacheTimer); this.verifyTimer = this.cacheTimer = null;
-    await this.writeCache();
-  }
-  // Removes the device-local cache and reads every journal file again (Identity's "rebuild caches"). Views are told
-  // once, whether or not anything differs.
-  resetCache() {
-    return this.serialize(async () => {
-      clearTimeout(this.cacheTimer); this.cacheTimer = null;
-      const dir = this.cacheDir();
-      if (dir) await fs.promises.rm(dir, { recursive: true, force: true });
-      this.cacheGroups.clear(); this.looseFiles.clear(); this.metaFiles.clear(); this.bodies.clear(); this.packFailures.clear();
-      this.lastLoose = null; this.snapshot = null; this.listed = null; this.unverified = 0;
-      this.generations.loose++; this.generations.meta++; this.generations.content++;
-      await this.load();
-    });
-  }
-
-  // Receipts, flags, admin receipts and pack indexes are parsed once and reused while their stat is unchanged. A file
-  // without a stat is read again on every load and keeps its cached value while unchanged; a failure is never cached.
-  // `check(value, text)` validates the parsed JSON and returns what is kept; a value from the device-local cache passes
-  // the same check with `text` null (`cacheable` false for a check that needs the text).
-  async cachedMeta(path, load, limit, tooLarge, check, cacheable = true) {
-    const info = await this.statOf(path), hit = this.metaFiles.get(path);
-    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
-    const cached = cacheable && !hit && info?.size <= limit ? this.cachedValue(path, info) : null;
-    let value, unverified = false;
-    if (cached) { try { value = check(cached[2], null); unverified = true; } catch { unverified = false; } }
-    if (!unverified) { const text = await this.readFile(path, limit, tooLarge, info); value = check(JSON.parse(text), text); }
-    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return hit.value; }
-    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load, ...(unverified ? { unverified } : {}), ...(cacheable ? {} : { local: true }) });
-    this.generations.meta++;
-    this.adopt(path, unverified);
-    return value;
-  }
-  // Counts a parsed file that is new to this session: one from the cache waits for verify(), one from its file makes its
-  // folder's cache file stale.
-  adopt(path, unverified) {
-    if (!unverified) { this.touch(path); return; }
-    const group = this.cacheGroups.get(parentOf(path));
-    if (group) group.adopted++;
-    this.unverified++; this.counts.cached++;
-  }
-  // Reads the meta files of one listing in parallel batches: path → {value} or {error}, for the caller to apply in its
-  // own order.
-  async metaBatch(list, read) {
-    const out = new Map();
-    await inBatches(list, READ_BATCH, async (path) => { try { out.set(path, { value: await read(path) }); } catch (error) { out.set(path, { error }); } });
-    return out;
-  }
-  // A path that left its listing leaves the cache.
-  sweep(cache, load, generation) {
-    let gone = false;
-    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); this.touch(path); gone = true; }
-    if (gone) this.generations[generation]++;
-  }
-  async readReceipts(errors, load, receipts, purged, hiddenBy, notes = []) {
-    const root = PURGED_OF();
-    const list = (await this.listing(root, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort();
-    if (list.length) await this.cacheGroup(root, "purged");
-    const skip = (path, message) => {
-      notes.push({ path, message });
-      if (!this.skippedReceipts.has(path)) {
-        this.skippedReceipts.add(path);
-        this.logger?.warn?.("journal.receipt-skipped", { path, message });
-      }
-    };
-    const read = await this.metaBatch(list, (path) => {
-      const file = within(path, root) ? path.slice(root.length + 1) : "";
-      if (!within(path, root) || !/^[0-9a-f-]{36}\.json$/.test(file)) {
-        return { skipped: true, message: "Unexpected deletion-receipt filename; keep it for review." };
-      }
-      return this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (value) => {
-        receiptEnvelope(value);
-        ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
-        return value;
-      });
-    });
-    for (const path of list) {
-      const entry = read.get(path);
-      if (entry?.error) {
-        const message = entry.error.message || "Malformed deletion receipt; skipped.";
-        if (/conflict/i.test(message)) errors.push({ path, message });
-        else skip(path, message);
-        continue;
-      }
-      if (entry?.value?.skipped) {
-        skip(path, entry.value.message);
-        continue;
-      }
-      const receipt = entry.value;
-      receipts.set(receipt.id, receipt);
-      for (const [entity, entityId] of receipt.entities) {
-        const key = `${entity}/${entityId}`;
-        purged.add(key);
-        if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
-      }
-    }
-  }
-  async readFlags(errors, load, flagged) {
-    const list = (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort();
-    if (list.length) await this.cacheGroup(FLAGS_OF(), "flags");
-    const read = await this.metaBatch(list, (path) => {
-      const file = path.slice(FLAGS_OF().length + 1);
-      ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
-      return this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (value) => {
-        if (value && value.flag === "extension") extensionFlagEnvelope(value);
-        else flagEnvelope(value);
-        ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
-        return value;
-      });
-    });
-    for (const path of list) {
-      const { value: flag, error } = read.get(path);
-      if (error) { errors.push({ path, message: error.message }); continue; }
-      // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
-      const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
-      flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
-    }
-  }
-  // Admin receipts by event ID. They only attribute events, so nothing about them blocks the journal: a folder or file
-  // that cannot be read is a notice and is skipped. Layout 2 files them by month, like events.
-  async readAdminReceipts(load, adminReceipts, notes) {
-    const root = ADMIN_OF(), nested = "Unexpected nested admin receipt folder.";
-    let list = [];
-    try {
-      list = (currentLayout() === 2 ? await this.monthListing(root, nested) : await this.listing(root, nested)).filter((path) => !path.slice(path.lastIndexOf("/") + 1).startsWith(".")).sort();
-      for (const folder of new Set(list.map(parentOf))) await this.cacheGroup(folder, folder === root ? "admin" : `admin-${folder.slice(root.length + 1)}`);
-    } catch (error) { notes.push({ path: root, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); return; }
-    const read = await this.metaBatch(list, (path) => {
-      const file = path.slice(path.lastIndexOf("/") + 1);
-      ensure(/^[0-9a-f-]{36}\.json$/.test(file), "Unexpected admin receipt filename.");
-      return this.cachedMeta(path, load, MAX_BYTES, "Admin receipt is too large.", (value) => {
-        adminReceiptEnvelope(value);
-        ensure(file === `${value.event}.json` && path === recordAt("admin", value.event, value.at), "Admin receipt is not filed under its event.");
-        return value;
-      });
-    });
-    for (const path of list) {
-      const { value: receipt, error } = read.get(path);
-      if (error) notes.push({ path, message: ADMIN_RECEIPT_SKIPPED, detail: error.message });
-      else if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
-    }
-  }
-  // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
-  // once to recover its topics in memory. Files still under their temporary `.tmp` names are not packs yet. An index or
-  // an index-less body that cannot be read is a notice, never a diagnostic: the pack is skipped and kept for review
-  // (an unreadable index falls back to its body).
-  async readPacks(errors, load, packs, notes) {
-    const names = [], list = (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort();
-    if (list.length) await this.cacheGroup(PACKS_OF(), "packs");
-    for (const path of list) {
-      const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
-      if (path.startsWith(`${PACKS_OF()}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
-      if (!path.startsWith(`${PACKS_OF()}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
-      names.push(file);
-      if (!packs.has(match[1])) packs.set(match[1], {});
-      const pack = packs.get(match[1]);
-      if (!match[2]) { pack.body = true; continue; }
-      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (value) => packIndex(value, file)); }
-      catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
-    }
-    if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
-    for (const [id, pack] of packs) {
-      if (!pack.body || pack.index) continue;
-      const path = `${PACKS_OF()}/${id}.json`;
-      try {
-        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (value, text) => {
-          const body = packBody(value, text, `${id}.json`);
-          return { schema: VERSION, id, actor: body.actor, at: body.at, topics: body.topics, count: body.events.length, bytes: textBytes(text) };
-        }, false);
-        pack.derived = true;
-      } catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
-    }
-  }
-  // A pack file read like the other meta files; a failure is remembered while the file's stat is unchanged, so a skipped
-  // file is not parsed again on every poll.
-  async cachedPack(path, load, limit, tooLarge, check, cacheable = true) {
-    const failed = this.packFailures.get(path), info = await this.statOf(path);
-    if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
-    try { const value = await this.cachedMeta(path, load, limit, tooLarge, check, cacheable); this.packFailures.delete(path); return value; }
-    catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
-  }
-  async readLoose(errors, load) {
-    const failures = [], listed = [], pending = [];
-    let files = 0, kept = 0;
-    // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
-    // one directory read per folder and one lookup per file.
-    for (const root of [LEGACY_ROOT, ROOT_OF()]) {
-      const nested = "Unexpected nested journal folder. Preserve it and inspect before writing.";
-      const list = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
-      listed.push(list);
-      for (const path of list) {
-        files++;
-        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : undefined;
-        if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
-        pending.push({ root, path, hit, info });
-      }
-    }
-    // What is left is new, changed or has no stat in Obsidian's index: these files are read in parallel batches, or taken
-    // from the cache of their folder (a month of events, the flat events folder of layout 1, or the legacy folder).
-    for (const folder of new Set(pending.map((item) => parentOf(item.path)))) await this.cacheGroup(folder, this.eventsCacheName(folder));
-    await inBatches(pending, READ_BATCH, async (item) => {
-      try { await this.readEvent(item, load); kept++; }
-      catch (error) { failures.push({ path: item.path, message: error.message }); }
-    });
-    if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
-    if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
-    const events = new Map(), rootPaths = new Map(), legacy = new Set();
-    listed.forEach((list, index) => {
-      for (const path of list) {
-        const hit = this.looseFiles.get(path);
-        if (hit?.load !== load) continue;
-        const event = hit.event, copy = events.get(event.id);
-        if (index === 0) legacy.add(event.id); else rootPaths.set(event.id, path);
-        if (!copy) events.set(event.id, event);
-        else if (copy !== event && this.verified.get(copy) !== event) {
-          if (stable(copy) === stable(event)) this.verified.set(copy, event);
-          else failures.push({ path, message: "Legacy and Agent event copies disagree; preserve both and review." });
-        }
-      }
-    });
-    errors.push(...failures.sort((a, b) => a.path.localeCompare(b.path)));
-    const result = { generation: this.generations.loose, events, rootPaths, legacy, files };
-    this.lastLoose = failures.length ? null : result;
-    return result;
-  }
-  // The cache file of an events folder: the month of a month folder, "events" for layout 1's one folder, "legacy".
-  eventsCacheName(folder) { return folder === LEGACY_ROOT ? "legacy" : folder === ROOT_OF() ? "events" : folder.slice(folder.lastIndexOf("/") + 1); }
-  // The checks of an event file's content, the same for a file's text and for a value from the device-local cache.
-  checkEvent(event, file) {
-    ensure(plain(event) && typeof event.id === "string" && Array.isArray(event.parents) && event.parents.every((parent) => typeof parent === "string"), "Invalid event envelope.");
-    envelope(event);
-    ensure(file === `${event.id}.json`, "Event ID does not match filename.");
-  }
-  // One event file that is new, changed or has no stat in Obsidian's index. A file without any stat (an adapter without
-  // one) is read on every load and keeps its cached event while its content is the same.
-  async readEvent({ root, path, hit, info }, load) {
-    const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
-    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
-    // The listing checked the folder; only a symbolic link can lead elsewhere.
-    if (this.links.has(path)) assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
-    if (!info && this.adapter.stat) info = await this.adapter.stat(path) || undefined;
-    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return; }
-    if (info || this.adapter.stat) ensure(info?.size <= MAX_BYTES, "Event is too large.");
-    // A cached event passes every check that a file's text passes; only the read is saved. One that fails is read.
-    const cached = hit ? null : this.cachedValue(path, info);
-    let event = null;
-    if (cached) { try { this.checkEvent(cached[2], file); event = cached[2]; } catch { event = null; } }
-    const unverified = Boolean(event);
-    if (!event) { event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info)); this.checkEvent(event, file); }
-    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return; }
-    // Event files are immutable; one changed in place re-projects its record and notifies views.
-    if (hit) this.generations.content++;
-    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load, ...(unverified ? { unverified } : {}) });
-    this.generations.loose++;
-    this.adopt(path, unverified);
-  }
-  // The journal's own new event file joins the loose events as a listing would find it (load `written`).
-  insertLoose({ path, event, info }, load) {
-    const last = this.lastLoose;
-    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
-    this.generations.loose++;
-    // The first event of a new month opens that month's cache file.
-    const folder = parentOf(path);
-    if (!this.cacheGroups.has(folder)) this.cacheGroups.set(folder, { name: this.eventsCacheName(folder), entries: null, adopted: 0, dirty: true });
-    this.touch(path);
-    return (this.lastLoose = { generation: this.generations.loose, events: new Map(last.events).set(event.id, event), rootPaths: new Map(last.rootPaths).set(event.id, path), legacy: last.legacy, files: last.files + 1 });
-  }
-  // Packed topics from the indexes, deduplicated across packs, and the topics of each packed record (one name, or an
-  // array for a record packed under several); rebuilt only when pack files change.
-  coldMaps(packs) {
-    if (this.coldCache?.meta === this.generations.meta) return this.coldCache;
-    const topics = new Map(), byRecord = new Map();
-    for (const id of [...packs.keys()].sort()) {
-      const index = packs.get(id).index;
-      if (!index) continue;
-      for (const entry of index.topics) {
-        const name = `${entry.kind}:${entry.id}`;
-        if (!topics.has(name)) topics.set(name, { kind: entry.kind, id: entry.id, last: "", status: "", review: false, path: "", taskId: "", records: new Set(), packs: new Set() });
-        const info = topics.get(name);
-        // A topic packed more than once is described by its newest entry.
-        if (entry.last >= info.last) {
-          info.last = entry.last;
-          if (entry.kind === "decision") { info.status = entry.status; info.review = entry.review === true; }
-          if (entry.kind === "thread") { info.path = entry.path; info.taskId = entry.taskId; }
-        }
-        info.packs.add(id);
-        for (const [kind, recordId] of entry.records) {
-          const key = `${kind}/${recordId}`, current = byRecord.get(key);
-          info.records.add(key);
-          if (current === undefined) byRecord.set(key, name);
-          else if (current !== name && !(Array.isArray(current) && current.includes(name))) byRecord.set(key, [].concat(current, name));
-        }
-      }
-    }
-    return (this.coldCache = { meta: this.generations.meta, topics, byRecord });
-  }
-  // Warm topics, their pack events merged with the loose events by ID, and projections (reused while a record's events
-  // are the same objects).
-  async assemble({ purged, flagged, packs, loose, team = teamOf(null) }, errors) {
-    const cold = this.coldMaps(packs), warm = new Set();
-    for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
-    if (cold.byRecord.size) {
-      const looseKeys = new Set();
-      for (const event of loose.events.values()) looseKeys.add(keyOf(event));
-      const warmRecord = (key) => { for (const name of namesOf(cold.byRecord.get(key))) warm.add(name); };
-      // Records with a loose event, and records a loose event refers to, need their packed history.
-      for (const key of looseKeys) warmRecord(key);
-      for (const event of loose.events.values()) references(event).forEach(warmRecord);
-      // Records on screen whose loose files another device packed stay warm until restart.
-      for (const map of [this.records, this.hiddenRecords]) for (const key of map.keys()) {
-        if (looseKeys.has(key) || !cold.byRecord.has(key)) continue;
-        for (const name of namesOf(cold.byRecord.get(key))) {
-          warm.add(name);
-          if (!this.thawed.has(name)) { this.thawed.add(name); this.generations.thawed++; }
-        }
-      }
-      // A topic that shares a record with a warm topic warms too (to a fixpoint), so every loaded record has all of its
-      // packed events and never projects from a part of its history.
-      const queue = [...warm];
-      while (queue.length) {
-        for (const key of cold.topics.get(queue.pop()).records) {
-          for (const name of namesOf(cold.byRecord.get(key))) if (!warm.has(name)) { warm.add(name); queue.push(name); }
-        }
-      }
-    }
-    const needs = new Map();
-    for (const name of warm) {
-      const info = cold.topics.get(name);
-      for (const pack of info.packs) {
-        if (!needs.has(pack)) needs.set(pack, new Set());
-        for (const key of info.records) needs.get(pack).add(key);
-      }
-    }
-    const { out, failures } = await this.packEvents(needs, packs);
-    for (const { path, message } of failures) errors.push({ path, message });
-    const events = out.size ? new Map(loose.events) : loose.events, packed = new Map(), packedTopics = new Map();
-    for (const [pack, entry] of out) {
-      const wanted = needs.get(pack), listing = this.listingOf(packs.get(pack)?.index);
-      for (const [key, list] of entry.events) {
-        if (!wanted.has(key)) continue;
-        for (const event of list) {
-          const copy = events.get(event.id);
-          if (!copy) events.set(event.id, event);
-          else if (copy !== event && this.verified.get(copy) !== event) {
-            if (stable(copy) === stable(event)) this.verified.set(copy, event);
-            else errors.push({ path: `${PACKS_OF()}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
-          }
-          if (!packed.has(event.id)) packed.set(event.id, event);
-          // The topics under which packs hold the event: a loose copy only leaves when a pack lists it under its own topic.
-          const name = listing.get(key), current = packedTopics.get(event.id);
-          if (name && current === undefined) packedTopics.set(event.id, name);
-          else if (name && current !== name && !(Array.isArray(current) && current.includes(name))) packedTopics.set(event.id, [].concat(current, name));
-        }
-      }
-    }
-    const groups = new Map();
-    for (const event of events.values()) {
-      const key = keyOf(event);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(event);
-    }
-    const records = new Map(), hidden = new Map(), notes = [];
-    for (const [key, group] of groups) {
-      // An oversized record never blocks the journal: above 1,000 events it is read-only, above the safety limit it is
-      // left out on its own.
-      if (group.length > MAX_SAFE_EVENTS) { if (!purged.has(key)) notes.push({ path: key, message: RECORD_LEFT_OUT }); continue; }
-      if (group.length > MAX_RECORD_EVENTS && !purged.has(key)) notes.push({ path: key, message: RECORD_FULL });
-      if (group.length > 1) group.sort(byId);
-      const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
-      if (result.record) target.set(key, result.record);
-      // Hidden records only label receipts for restoring; a broken one never blocks the journal.
-      else if (target === records) errors.push({ path: ROOT_OF(), message: `${key}: ${result.error}` });
-    }
-    if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
-    // A tie-break counts only while its choice is still tied, so its decision's ballots are tallied (rare: tied votes).
-    let ballots = null;
-    const ballotsOf = (id) => {
-      if (!ballots) { ballots = new Map(); for (const [ballotKey, ballot] of records) if (ballot.kind === "ballot") { const owner = ballotKey.slice(7, 43); if (!ballots.has(owner)) ballots.set(owner, []); ballots.get(owner).push(ballot); } }
-      return ballots.get(id) || [];
-    };
-    for (const [key, flags] of flagged) {
-      const record = records.get(key);
-      if (!record) continue;
-      const archived = flags.find((flag) => flag.flag === "archived");
-      const extension = flags.some((flag) => flag.flag === "extension") ? extensionOf(record, flags) : null;
-      const base = extension ? { ...record, extension } : record;
-      const tiebreak = flags.some((flag) => flag.flag === "tiebreak") ? tiebreakOf(base, flags, team, notes, ballotsOf(record.id)) : null;
-      // Cached projections are shared across loads: per-load fields go on a shallow copy.
-      if (archived || tiebreak || extension) records.set(key, { ...record, ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}), ...(extension ? { extension } : {}) });
-    }
-    let active = 0, hiddenEvents = 0;
-    for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
-    return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
-  }
-  // "kind/id" → topic name in one pack index, kept per index object.
-  listingOf(index) {
-    if (!index) return new Map();
-    let listing = this.listings.get(index);
-    if (!listing) {
-      listing = new Map();
-      for (const topic of index.topics) for (const [kind, id] of topic.records) listing.set(`${kind}/${id}`, `${topic.kind}:${topic.id}`);
-      this.listings.set(index, listing);
-    }
-    return listing;
-  }
-  projection(key, group) {
-    const hit = this.projections.get(key);
-    if (hit && hit.events.length === group.length && hit.events.every((event, index) => event === group[index])) return hit;
-    const [kind, id] = splitKey(key);
-    let result;
-    try { result = { events: group, record: project(kind, id, group) }; }
-    catch (error) { result = { events: group, error: error.message }; }
-    this.projections.set(key, result);
-    return result;
-  }
-  // Events of the records each pack must supply (pack ID → "kind/id" keys), read and validated once per pack and kept
-  // only for those records; a later need for more records of a pack reads it again.
-  async packEvents(needs, packs) {
-    const out = new Map(), failures = [], base = this.adapter.getBasePath?.();
-    for (const [id, keys] of needs) {
-      const path = `${PACKS_OF()}/${id}.json`;
-      try {
-        let info;
-        try { info = await this.statOf(path); } catch { info = undefined; }
-        const hit = this.bodies.get(id), same = Boolean(hit && info) && hit.size === info.size && hit.mtime === info.mtime;
-        if (same && [...keys].every((key) => hit.keys.has(key))) { out.set(id, hit); continue; }
-        let text, body;
-        try {
-          assertPhysicalPath(base, path);
-          text = await this.readFile(path, MAX_PACK_BYTES + 1, PACK_MISSING, info);
-          body = JSON.parse(text);
-        } catch { throw new Error(PACK_MISSING); }
-        const pack = packs.get(id);
-        packBody(body, text, `${id}.json`, pack?.derived ? null : pack?.index || null);
-        const keep = new Set(keys), events = new Map();
-        // The file is immutable: records kept before keep their event objects, so their projections are reused.
-        if (same) for (const [key, list] of hit.events) { keep.add(key); events.set(key, list); }
-        for (const event of body.events) {
-          const key = keyOf(event);
-          if (!keep.has(key) || (same && hit.events.has(key))) continue;
-          if (!events.has(key)) events.set(key, []);
-          events.get(key).push(event);
-        }
-        const entry = { size: info?.size, mtime: info?.mtime, keys: keep, events };
-        this.bodies.set(id, entry);
-        out.set(id, entry);
-      } catch (error) { failures.push({ id, path, message: error.message }); }
-    }
-    for (const id of this.bodies.keys()) if (!packs.has(id)) this.bodies.delete(id);
-    return { out, failures };
-  }
-  // These topics and every topic that shares a record with them, to a fixpoint: a record warms with all of its packs.
-  closure(names) {
-    const all = new Set(names), queue = [...names];
-    while (queue.length) {
-      for (const key of this.coldTopicInfo.get(queue.pop())?.records || []) {
-        for (const name of namesOf(this.recordTopics.get(key))) if (!all.has(name)) { all.add(name); queue.push(name); }
-      }
-    }
-    return [...all];
-  }
-  // Reads the bodies these cold topics (and their closure) need, failing on a missing or invalid one before anything
-  // changes, then keeps the topics warm for this session; returns the topics added.
-  async warmTopics(names) {
-    const all = this.closure(names).filter((name) => !this.thawed.has(name)), needs = new Map();
-    for (const name of all) {
-      const info = this.coldTopicInfo.get(name);
-      for (const pack of info?.packs || []) {
-        if (!needs.has(pack)) needs.set(pack, new Set());
-        for (const key of info.records) needs.get(pack).add(key);
-      }
-    }
-    const { failures } = await this.packEvents(needs, this.packFiles);
-    if (failures.length) throw Object.assign(new Error(failures[0].message), { code: "ORBIT_PACK" });
-    for (const name of all) this.thawed.add(name);
-    this.generations.thawed++;
-    return all;
-  }
-  // Warms topics for this session and reloads. When that load fails (topics whose events do not fit together), the
-  // topics leave the session's set again and the journal reloads, so an optional thaw never blocks writes.
-  async thawNames(names) {
-    const added = await this.warmTopics(names);
-    try { await this.load(); }
-    catch (error) {
-      for (const name of added) this.thawed.delete(name);
-      this.generations.thawed++;
-      try { await this.load(); } catch { /* Diagnostics the thaw did not cause stay visible. */ }
-      throw Object.assign(error, { code: "ORBIT_PACK" });
-    }
-    return added;
-  }
-  // Writes first warm the cold records they touch or reference, so validation sees their complete history.
-  async prepare(keysFor) {
-    await this.load();
-    for (let round = 0; round < 3; round++) {
-      const names = new Set();
-      for (const key of keysFor()) if (this.isColdKey(key)) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
-      if (!names.size) return;
-      await this.thawNames([...names]);
-    }
-  }
-  // The cold, not yet warm topics a request names: {keys: ["kind/id", …]} (topics holding those records),
-  // {kind: "decision", review?}, {kind: "thread", path?}, {hidden: true}, or {} (all, for coldTopics only).
-  selectTopics(spec, required) {
-    ensure(plain(spec) && Object.keys(spec).every((key) => ["keys", "kind", "path", "review", "hidden"].includes(key)), INVALID_REQUEST);
-    const { keys, kind, path, review, hidden } = spec, modes = [keys, kind, hidden].filter((value) => value !== undefined).length;
-    ensure(modes <= 1 && (modes === 1 || !required) && (kind === undefined || ["decision", "thread"].includes(kind)) && (hidden === undefined || hidden === true)
-      && (path === undefined || (kind === "thread" && typeof path === "string")) && (review === undefined || (kind === "decision" && typeof review === "boolean")), INVALID_REQUEST);
-    const names = new Set();
-    if (keys !== undefined) {
-      ensure(Array.isArray(keys) && keys.length > 0 && keys.length <= 1000 && keys.every((key) => typeof key === "string" && key.includes("/")
-        && has(FIELDS, splitKey(key)[0]) && validId(...splitKey(key))), INVALID_REQUEST);
-      for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
-      return [...names];
-    }
-    for (const [name, info] of this.coldTopicInfo) {
-      if (this.warm.has(name)) continue;
-      let deleted = 0;
-      if (hidden || kind) for (const key of info.records) if (this.purged.has(key)) deleted++;
-      // A deletion counts as hidden until restored; a topic whose records are all deleted is no thread or decision.
-      if (hidden ? (info.kind === "hidden" && this.receipts.has(info.id)) || deleted > 0
-        : kind ? info.kind === kind && deleted < info.records.size && (path === undefined || info.path === path) && (review === undefined || info.review === review)
-          : true) names.add(name);
-    }
-    return [...names];
-  }
-  // Index facts (never content) of the cold topics a request names, newest first.
-  coldTopics(spec = {}) {
-    const topics = this.selectTopics(spec, false).map((name) => {
-      const info = this.coldTopicInfo.get(name);
-      return { kind: info.kind, id: info.id, last: info.last, records: [...info.records].map(splitKey),
-        ...(info.kind === "decision" ? { status: info.status, review: info.review } : info.kind === "thread" ? { path: info.path, taskId: info.taskId } : {}) };
-    }).sort((a, b) => b.last.localeCompare(a.last) || a.id.localeCompare(b.id));
-    return { count: topics.length, topics };
-  }
-  // Warms the named cold topics for this session; resolves with how many became warm. A missing or invalid body fails
-  // the thaw and changes nothing.
-  thaw(spec) {
-    return this.serialize(async () => {
-      this.selectTopics(spec, true);
-      await this.load();
-      const names = this.selectTopics(spec, true);
-      if (!names.length) return 0;
-      await this.thawNames(names);
-      return names.filter((name) => this.warm.has(name)).length;
-    });
-  }
-  capacity() {
-    const { active, hidden, loose, packs } = this.stats, limit = this.limits.activeEvents;
-    let coldTopics = 0;
-    for (const name of this.coldTopicInfo.keys()) if (!this.warm.has(name)) coldTopics++;
-    return { active, limit, hidden, loose, packs, coldTopics, settleDays: settleTimes(active, limit).days,
-      warning: active >= limit ? "full" : active >= limit * 0.6 ? "near" : loose > 100000 ? "files" : "" };
-  }
-  // A decision patch as the team's decision format allows it. Under format 1 a definition change or a nonempty link list
-  // is refused, and an empty `links` that changes nothing is left out of the event, so builds that predate format 2
-  // keep loading it. A new option never reuses the ID of an option the decision had before, so a ballot for a removed
-  // option stays void instead of counting for a different answer.
-  decisionPatch(patch, previous) {
-    const format = this.teamSettings().decisionFormat, current = previous?.values || {};
-    let result = patch;
-    if (has(patch, "links") && format < DECISION_FORMAT) {
-      ensure(!patch.links.length && !fieldValue("decision", current, "links").length, EDITING_OFF);
-      result = { ...patch };
-      delete result.links;
-    }
-    if (!previous) return result;
-    // Resolving a conflict with one of its versions (for example two owner devices that ended a vote differently)
-    // writes no new definition, so it needs no format 2.
-    const versions = (field) => has(previous.conflicts, field) ? previous.conflicts[field].map((entry) => stable(entry.value)) : [stable(fieldValue("decision", current, field))];
-    const edits = DEFINITION.filter((field) => has(patch, field) && !versions(field).includes(stable(patch[field])));
-    if (edits.length) ensure(format >= DECISION_FORMAT, EDITING_OFF);
-    if (edits.includes("options")) {
-      const versions = has(previous.conflicts, "options") ? previous.conflicts.options.map((entry) => entry.value) : [current.options || []];
-      const kept = new Set(versions.flat().map((item) => item.id)), used = new Set(previous.history.flatMap((event) => Array.isArray(event.patch.options) ? event.patch.options.map((item) => item.id) : []));
-      ensure(patch.options.every((item) => kept.has(item.id) || !used.has(item.id)), "A new option needs a new ID: the IDs of removed options cannot be used again.");
-    }
-    return result;
-  }
-  // The time of the latest tiebreak flag that could count for a decision ("" when none): one by its tie-breaker, written
-  // after `tiebreakSince`. A flag by anyone else never moves the time of the owner's next event.
-  latestTiebreakAt(id) {
-    const record = this.records.get(`decision/${id}`);
-    if (!record) return "";
-    const breaker = this.teamSettings().tieBreaker || record.values.owner, since = tiebreakSince(record);
-    let latest = "";
-    for (const flag of this.flagged.get(`decision/${id}`) || []) if (flag.flag === "tiebreak" && flag.actor === breaker && flag.at > since && flag.at > latest) latest = flag.at;
-    return latest;
-  }
-  // The loaded ballots of a decision, not copied, for the tallies inside the journal.
-  decisionBallots(id) {
-    const ballots = [];
-    for (const record of this.records.values()) if (record.kind === "ballot" && (record.values.decisionId === id || record.id.startsWith(`${id}--`))) ballots.push(record);
-    return ballots;
-  }
-  mutate(kind, id, patch, options = {}) {
-    return this.serialize(async () => {
-      // An admin's edit of another member's task that changes its permission or editors together with other fields goes
-      // out as two events: the other fields in the admin's own name, then permission and editors in the owner's name
-      // (writeRecord), so builds that never read admin receipts credit the owner with the policy change alone.
-      if (kind === "task" && plain(patch)) {
-        await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...patch }));
-        const previous = this.records.get(`${kind}/${id}`), actor = this.actor();
-        const policy = previous && !Object.keys(previous.conflicts || {}).length && previous.values.owner !== actor && this.isAdmin(actor)
-          ? Object.keys(patch).filter((field) => ["permission", "editors"].includes(field)) : [];
-        if (policy.length && policy.length < Object.keys(patch).length) {
-          await this.writeRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options, true);
-          return this.writeRecord(kind, id, Object.fromEntries(policy.map((field) => [field, patch[field]])), { ...options, expectedHeads: undefined });
-        }
-        // The load above is this write's load: nothing ran in between.
-        return this.writeRecord(kind, id, patch, options, true);
-      }
-      return this.writeRecord(kind, id, patch, options);
-    });
-  }
-  // One event of mutate(), inside its serialized action; an admin's write into another member's record also writes its
-  // admin receipt. `prepared`: the caller loaded the journal and warmed this write's records just before.
-  writeRecord(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}, prepared = false) {
-    return (async () => {
-      if (!prepared) await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
-      validateFields(kind, patch);
-      ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
-      const previous = this.get(kind, id);
-      ensure(!this.purged.has(`${kind}/${id}`), "This item was deleted. Refresh to see the current list.");
-      if (kind === "decision") patch = this.decisionPatch(patch, previous);
-      ensure(Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
-      if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
-      if (expectedHeads !== undefined) {
-        ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
-      }
-      const conflicts = Object.keys(previous?.conflicts || {});
-      ensure(!conflicts.length || (resolve && conflicts.every((field) => has(patch, field))), "Review and explicitly resolve every conflicting field before writing.");
-      // An admin's write into another member's record goes out in the owner's name where builds since 0.0.3 accept only
-      // the owner: any change of a decision, of a comment (never its words), and a task's permission or editors. Every
-      // check here runs with the admin as actor; an admin receipt (below) names the admin for builds that read it.
-      // Others' tasks stay open to everyone the task allows, in the writer's own name.
-      const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
-      const reviewTransition = kind === "decision" && foreign && !admin && canTransitionReviewDecision(previous.values, actor, patch, previous.conflicts);
-      const onBehalf = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
-      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind)) && !reviewTransition) ensure(previous.values.owner === actor, "You can edit only your own record.");
-      if (onBehalf && kind === "comment") ensure(!has(patch, "text"), ADMIN_WORDS);
-      if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
-      const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
-      validateFields(kind, values, true);
-      validateRecord(kind, id, values);
-      // An archived decision is read-only, with its ballots and discussion, until its owner restores it.
-      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
-      if (previous) {
-        for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
-        if (kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
-      }
-      if (kind === "member") {
-        const tokens = [values.label, ...(values.aliases || [])].map(value => value.normalize("NFKC").toLowerCase());
-        for (const member of this.list("member")) if (member.id !== id) {
-          const other = [member.id, member.values.label, ...(member.values.aliases || [])].filter(Boolean).map(value => value.normalize("NFKC").toLowerCase());
-          ensure(!tokens.some(value => other.includes(value)), "This alias already belongs to another member.");
-        }
-      }
-      // A runaway active set stops new events, except the patches that let a topic settle (closing a decision, resolving
-      // or soft-deleting a comment); deleting and packing free room.
-      const settling = Boolean(previous) && (kind === "decision" ? patch.status === "closed" && Object.keys(patch).every((field) => ["status", "outcome", "rationale"].includes(field))
-        : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
-      ensure(this.stats.active < this.limits.activeEvents || settling, ACTIVE_FULL);
-      ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
-      ensure(notBefore === undefined || (typeof notBefore === "number" && Number.isFinite(notBefore)) || iso(notBefore), "Invalid write time.");
-      // The event's time comes after the newest event it answers, also when this device's clock is behind (and after
-      // `notBefore`): a reopening or a definition change after every tie-break of the vote that could count, so those
-      // stop counting, and a ballot after the vote's latest change of what it asks, so it is not pre-edit, though never
-      // as late as the end of voting (a change stamped that late by a clock ahead leaves the ballot pre-edit, not void).
-      const decision = kind === "ballot" ? this.get("decision", values.decisionId) : null, format = this.teamSettings().decisionFormat;
-      const voteInfo = decision && !Object.keys(decision.conflicts).length ? (time) => voteDeadline(decision, this.decisionBallots(decision.id), format, time) : null;
-      const ends = (time) => voteInfo?.(time).deadline;
-      let ballotFloor = decision ? definitionChangedAt(decision) : "";
-      const deadline = ballotFloor ? ends(Date.now()) : "";
-      if (ballotFloor && deadline && Date.parse(ballotFloor) >= Date.parse(deadline) - 1) ballotFloor = Date.parse(deadline) - 2;
-      const at = stampAfter(notBefore, kind === "decision" && previous && (patch.status === "open" || DEFINITION.some((field) => has(patch, field))) ? this.latestTiebreakAt(id) : "", ballotFloor);
-      let extensionInfo = null, extFlag = null;
-      if (kind === "ballot") {
-        ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
-        ensure(decision && decision.values.status === "open", "Decision missing or closed.");
-        // Under decision format 2 voting can run past the stored deadline (voteDeadline), as of the ballot's time.
-        extensionInfo = voteInfo ? voteInfo(Date.parse(at)) : null;
-        validateBallot(decision, values, actor, at, extensionInfo?.deadline);
-        if (format >= DECISION_FORMAT && extensionInfo && extensionInfo.extensions > 0) {
-          const persisted = extensionOf(decision, this.flagged.get(`decision/${decision.id}`) || []);
-          if (!persisted || persisted.extensions < extensionInfo.extensions) {
-            extFlag = {
-              schema: VERSION,
-              id: newId(),
-              actor,
-              at,
-              flag: "extension",
-              entities: [["decision", decision.id]],
-              deadline: extensionInfo.deadline,
-              extensions: extensionInfo.extensions,
-              reason: extensionInfo.unanswered || "quorum",
-              since: extensionSince(decision),
-            };
-            extensionFlagEnvelope(extFlag);
-          }
-        }
-      }
-      const requireRecord = (type, target) => {
-        const record = this.get(type, target);
-        const external = type === "task" && this.externalTask(target);
-        const linked = record || external;
-        ensure(linked && !Object.keys(linked.conflicts || {}).length, `Linked ${type} is missing or conflicted.`);
-        return linked;
-      };
-      if (kind === "task") {
-        ensure(!values.blockedBy.includes(id), "A task cannot block itself.");
-        for (const target of values.blockedBy) requireRecord("task", target);
-        const visited = new Set();
-        const checkCycle = (target) => {
-          ensure(target !== id, "Task dependencies would form a cycle.");
-          if (visited.has(target)) return;
-          visited.add(target);
-          for (const parent of this.get("task", target)?.values.blockedBy || []) checkCycle(parent);
-        };
-        values.blockedBy.forEach(checkCycle);
-        // A link to a deleted decision is inert; it must not lock the task against further edits.
-        if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) requireRecord("decision", values.decisionId);
-        const parents = new Set([id]); let parent = values.parentId;
-        while (parent) {
-          ensure(!parents.has(parent), "Subtasks would form a cycle."); parents.add(parent);
-          const record = requireRecord("task", parent);
-          parent = record.values?.parentId;
-        }
-      }
-      if (kind === "decision" && values.taskId) requireRecord("task", values.taskId);
-      const checkComment = () => {
-        if (kind !== "comment") return;
-        const type = values.decisionId ? "decision" : "task", target = values.decisionId || values.taskId;
-        const topic = values.documentId ? this.externalDocument(values, id) : requireRecord(type, target);
-        // Admins pass the topic's permission (they may edit every item), also without a permission resolver.
-        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
-        if (values.documentId) {
-          ensure(values.parentId ? values.documentId !== id : values.documentId === id, "A document topic ID must be its root comment ID.");
-          if (values.parentId) {
-            const root = requireRecord("comment", values.documentId);
-            ensure(root.values.documentId === values.documentId && !root.values.parentId, "Document thread root is unavailable.");
-          }
-        }
-        const seen = new Set([id]); let parentId = values.parentId;
-        while (parentId) {
-          ensure(!seen.has(parentId), "Comment parents would form a cycle."); seen.add(parentId);
-          const parent = requireRecord("comment", parentId);
-          ensure((parent.values.taskId || "") === (values.taskId || "") && (parent.values.decisionId || "") === (values.decisionId || "") && (parent.values.documentId || "") === (values.documentId || ""), "Reply must belong to the same topic.");
-          if (!previous) ensure(!parent.values.resolved, "Reopen the resolved thread before replying.");
-          parentId = parent.values.parentId;
-        }
-      };
-      const checkReaction = () => {
-        if (kind !== "reaction") return;
-        ensure(id === `${values.commentId}--${actor}`, "You can write only your own reaction.");
-        const comment = requireRecord("comment", values.commentId);
-        ensure(!comment.values.deleted, "Cannot react to a deleted comment.");
-        ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
-        const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
-          : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
-        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
-      };
-      checkComment(); checkReaction();
-      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor: onBehalf ? previous.values.owner : actor, at,
-        parents: previous?.heads || [], patch: previous ? clone(patch) : values };
-      envelope(event);
-      const receipt = onBehalf ? { schema: VERSION, event: event.id, entity: kind, entityId: id, admin: actor, owner: event.actor, at } : null;
-      if (receipt) adminReceiptEnvelope(receipt);
-      const body = `${JSON.stringify(event, null, 2)}\n`;
-      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
-      // Validate the proposed history before creating the immutable event.
-      project(kind, id, [...(previous?.history || []), event]);
-      const path = eventPath(event);
-      await this.ensureFolder(parentOf(path));
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      ensure(this.actor() === actor, "Identity changed before the journal append.");
-      if (previous && kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
-      checkComment(); checkReaction();
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the journal append.");
-      checkComment(); checkReaction();
-      const unpacked = await this.unpack(touchKeys(kind, id, values));
-      // The admin receipt goes first, so no device sees the event without it for long; a failed event write removes it.
-      let receiptPath = "";
-      if (receipt) {
-        receiptPath = recordAt("admin", event.id, at);
-        await this.ensureFolder(parentOf(receiptPath));
-        assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
-        ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
-        await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      }
-      let extPath = "";
-      if (extFlag) {
-        extPath = `${FLAGS_OF()}/${extFlag.id}.json`;
-        await this.ensureFolder(FLAGS_OF());
-        assertPhysicalPath(this.adapter.getBasePath?.(), extPath);
-        ensure(!await this.adapter.exists(extPath), "UUID collision: no file was overwritten. Retry the action.");
-        try { await this.adapter.write(extPath, `${JSON.stringify(extFlag, null, 2)}\n`); }
-        catch (error) {
-          if (receiptPath) { try { await this.adapter.remove?.(receiptPath); } catch { /* Best effort cleanup. */ } }
-          throw error;
-        }
-      }
-      try { await this.adapter.write(path, body); }
-      catch (error) {
-        if (receiptPath) { try { await this.adapter.remove?.(receiptPath); } catch { /* An orphan receipt names no loaded event and counts for nothing. */ } }
-        if (extPath) { try { await this.adapter.remove?.(extPath); } catch { /* Best effort cleanup. */ } }
-        throw error;
-      }
-      // The load that validated this write is seconds old at most: the new event joins it without a second listing,
-      // unless packed events went back to loose files, which only a listing finds.
-      let info;
-      try { info = this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined; } catch { info = undefined; }
-      const joins = !unpacked && this.listed && this.lastLoose?.generation === this.generations.loose && !this.looseFiles.has(path);
-      await this.load(joins ? { path, event: JSON.parse(body), info, receipt, ...(extFlag ? { flag: extFlag, flagKey: `decision/${decision.id}` } : {}) } : null);
-      return this.get(kind, id);
-    })();
-  }
-  // Records removed together with `kind/id`: a comment takes its replies (a document root its whole thread) and
-  // their reactions; a decision takes its ballots and its discussion. Keys are "entity/entityId".
-  purgeTargets(kind, id) {
-    const keys = new Set([`${kind}/${id}`]), comments = this.list("comment");
-    const thread = (rootId) => {
-      const queue = [rootId];
-      while (queue.length) {
-        const current = queue.shift(); keys.add(`comment/${current}`);
-        for (const child of comments) if (child.values.parentId === current && !keys.has(`comment/${child.id}`)) queue.push(child.id);
-      }
-    };
-    if (kind === "comment") {
-      if (this.get("comment", id)?.values.documentId === id) for (const comment of comments) if (comment.values.documentId === id) keys.add(`comment/${comment.id}`);
-      thread(id);
-    }
-    if (kind === "decision") {
-      for (const ballot of this.list("ballot")) if (ballot.values.decisionId === id || ballot.id.startsWith(`${id}--`)) keys.add(`ballot/${ballot.id}`);
-      for (const comment of comments) if (comment.values.decisionId === id) thread(comment.id);
-    }
-    for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
-    return [...keys];
-  }
-  // Creates a store folder and its parents (layout 1: Agent, Agent/collaboration, the folder).
-  async ensureFolder(root) {
-    const parts = root.split("/");
-    for (const folder of parts.map((_, index) => parts.slice(0, index + 1).join("/"))) {
-      if (!await this.adapter.exists(folder)) {
-        try { await this.adapter.mkdir(folder); }
-        catch (error) { if (!await this.adapter.exists(folder)) throw error; }
-      }
-    }
-  }
-  archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
-  // The receipt that hides `kind/id` ({ receipt, actor, at }), or null; for "deleted" placeholders and undo.
-  hidden(kind, id) {
-    const receipt = this.receipts.get(this.hiddenBy.get(`${kind}/${id}`));
-    return receipt ? { receipt: receipt.id, actor: receipt.actor, at: receipt.at } : null;
-  }
-  // Deletion receipts, newest first. Each hidden record carries a short label from its kept events; `available` is true
-  // while those events are loaded or packed (a label needs them loaded), and `restorable` is false when they are gone
-  // (receipts written before hiding replaced removal).
-  receiptList() {
-    return [...this.receipts.values()].sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id)).map((receipt) => {
-      const entities = receipt.entities.map(([kind, id]) => {
-        const values = this.hiddenRecords.get(`${kind}/${id}`)?.values;
-        const label = String(values?.title || values?.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
-        return { kind, id, available: Boolean(values) || this.isColdKey(`${kind}/${id}`), ...(label ? { label } : {}) };
-      });
-      return { id: receipt.id, actor: receipt.actor, at: receipt.at, entities, restorable: entities.some((entity) => entity.available) };
-    });
-  }
-  // Writes packed-only events of these records back as loose files, byte-equal to what mutate wrote; existing files stay.
-  async writeBack(keys) {
-    const base = this.adapter.getBasePath?.();
-    let written = 0;
-    for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
-      if (this.loose.has(event.id)) continue;
-      const path = eventPath(event), body = `${JSON.stringify(event, null, 2)}\n`;
-      assertPhysicalPath(base, path);
-      if (await this.adapter.exists(path)) continue;
-      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
-      await this.ensureFolder(parentOf(path));
-      await this.adapter.write(path, body);
-      written++;
-    }
-    return written;
-  }
-  // Before a write touches a packed record, or one under a packed topic, every packed event of that topic goes back to
-  // a loose file (byte-equal, as restore writes them): an active topic is fully loose for every build, and it settles and
-  // leaves again by the normal rules. The records' topics must be warm (prepare). Returns the files written.
-  async unpack(keys) {
-    const records = new Set();
-    for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) for (const record of this.coldTopicInfo.get(name)?.records || []) records.add(record);
-    return records.size ? this.writeBack([...records]) : 0;
-  }
-  // Removes the actor's own deletion receipt, so its records return from their kept events (a record also named by
-  // another receipt stays hidden). The packed topics of the named records are first written back as loose files, so
-  // every device and build sees them; a crash before the receipt goes leaves hidden duplicates, never a gap. Returns
-  // the keys visible again.
-  restore(receiptId, { beforeWrite } = {}) {
-    return this.serialize(async () => {
-      const named = () => (this.receipts.get(receiptId)?.entities || []).map(([kind, id]) => `${kind}/${id}`);
-      await this.prepare(named);
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      const receipt = this.receipts.get(receiptId);
-      ensure(receipt, "This deletion no longer exists. Refresh to see the current list.");
-      // Admins may undo anyone's deletion: receipts are separate files whose readers never check who wrote them.
-      ensure(receipt.actor === actor || this.isAdmin(actor), "Only the member who deleted these items can restore them.");
-      ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the restore.");
-      const path = `${PURGED_OF()}/${receipt.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
-      await this.unpack(named());
-      await this.adapter.remove(path);
-      await this.load();
-      return receipt.entities.map(([kind, id]) => `${kind}/${id}`).filter((key) => this.records.has(key));
-    });
-  }
-  // Archives the actor's own decision with a content-free flag: it stays readable with its ballots and discussion,
-  // refuses every change, and is listed apart. `unarchive` removes the flag.
-  archive(kind, id, { expectedHeads, beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
-      const record = this.get(kind, id);
-      ensure(record, "This item no longer exists. Refresh to see the current list.");
-      // Admins archive others' decisions too: flags are separate files whose readers never check who wrote them.
-      ensure(record.values.owner === actor || this.isAdmin(actor), "You can archive only your own decisions.");
-      ensure(!record.archived, "This decision is already archived.");
-      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before archiving.");
-      const flag = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
-      flagEnvelope(flag);
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before archiving.");
-      await this.ensureFolder(FLAGS_OF());
-      const path = `${FLAGS_OF()}/${flag.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
-      await this.load();
-      return this.get(kind, id);
-    });
-  }
-  unarchive(kind, id, { beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      const record = this.get(kind, id);
-      ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
-      ensure(record.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before restoring.");
-      for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
-        if (flag.flag !== "archived") continue;
-        const path = `${FLAGS_OF()}/${flag.id}.json`;
-        assertPhysicalPath(this.adapter.getBasePath?.(), path);
-        if (await this.adapter.exists(path)) await this.adapter.remove(path);
-      }
-      await this.load();
-      return this.get(kind, id);
-    });
-  }
-  // The tie-breaker's choice for a single-choice vote tied when voting ended (decision format 2): a content-free flag
-  // naming the decision and one of the tied options, since only the owner writes the decision itself. Every device then
-  // computes the outcome from it (`record.tiebreak`, decisionState); nothing else is written. A recorded one that no
-  // longer counts (its choice is no longer tied, or the vote opened again or changed after it) leaves room for a new one.
-  // Its time follows the end of voting, the vote's last opening and definition change and every earlier tie-break that
-  // could count, also when this device's clock is behind.
-  tiebreak(id, choice, { beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys("decision", id, this.records.get(`decision/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(isUuid(id) && typeof choice === "string" && OPTION_ID.test(choice), "Invalid tie-break.");
-      const team = this.teamSettings();
-      ensure(team.decisionFormat >= DECISION_FORMAT, EDITING_OFF);
-      const record = this.get("decision", id);
-      ensure(record, "This item no longer exists. Refresh to see the current list.");
-      ensure(!record.archived, ARCHIVED);
-      ensure(!Object.keys(record.conflicts).length, "Decision has unresolved conflicts.");
-      ensure(actor === (team.tieBreaker || record.values.owner), "Only the tie-breaker can break this tie.");
-      const state = decisionState(record, this.decisionBallots(id), { team });
-      ensure(state.phase !== "closed", "Its owner has already ended this vote.");
-      ensure(state.phase === "ended", "Voting has not ended yet, so there is no tie to break.");
-      ensure(state.result.kind === "single" && (state.result.tied || []).includes(choice), "Only a tied single-choice vote can be broken, with one of its tied options.");
-      ensure(state.waiting === "tiebreak", "This tie is already broken.");
-      const flag = { schema: VERSION, id: newId(), actor, at: stampAfter(tiebreakSince(record), this.latestTiebreakAt(id), Date.parse(state.deadline) - 1), flag: "tiebreak", entities: [["decision", id]], choice };
-      flagEnvelope(flag);
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the tie-break.");
-      await this.ensureFolder(FLAGS_OF());
-      const path = `${FLAGS_OF()}/${flag.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
-      await this.load();
-      return this.get("decision", id);
-    });
-  }
-  // Persists any active Format 2 quorum auto-extension on `id` as an idempotent flag record so late-syncing offline
-  // votes never retroactively shrink the extended deadline (`S4-05`).
-  persistExtension(id, { now = Date.now(), beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys("decision", id, this.records.get(`decision/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(isUuid(id), "Invalid decision ID.");
-      const team = this.teamSettings();
-      const record = this.get("decision", id);
-      ensure(record, "This item no longer exists. Refresh to see the current list.");
-      if (team.decisionFormat < DECISION_FORMAT || record.values.status !== "open" || !record.values.closesAt
-        || record.archived || Object.keys(record.conflicts || {}).length) {
-        return { extended: false, extensions: record.extension?.extensions || 0, deadline: record.values.closesAt || "", record };
-      }
-      const info = voteDeadline(record, this.decisionBallots(id), team.decisionFormat, now);
-      const persisted = extensionOf(record, this.flagged.get(`decision/${id}`) || []);
-      if (info.extensions <= 0 || (persisted && persisted.extensions >= info.extensions)) {
-        return { extended: false, extensions: persisted?.extensions || info.extensions, deadline: info.deadline, record };
-      }
-      const at = new Date(now instanceof Date ? now.getTime() : Number(now)).toISOString();
-      const flag = {
-        schema: VERSION,
-        id: newId(),
-        actor,
-        at,
-        flag: "extension",
-        entities: [["decision", id]],
-        deadline: info.deadline,
-        extensions: info.extensions,
-        reason: info.unanswered || "quorum",
-        since: extensionSince(record),
-      };
-      extensionFlagEnvelope(flag);
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before recording the deadline extension.");
-      await this.ensureFolder(FLAGS_OF());
-      const path = `${FLAGS_OF()}/${flag.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
-      await this.load();
-      return { extended: true, extensions: info.extensions, deadline: info.deadline, record: this.get("decision", id) };
-    });
-  }
-  // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
-  // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
-  purge(kind, id, { expectedHeads, beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
-      const record = this.get(kind, id);
-      ensure(record, "This item no longer exists. Refresh to see the current list.");
-      // Admins may delete others' comments and decisions: no build checks who wrote a deletion receipt (verified back
-      // to 0.0.3), so the receipt names the admin.
-      ensure(record.values.owner === actor || this.isAdmin(actor), "You can delete only your own comments and decisions.");
-      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before deleting.");
-      const keys = this.purgeTargets(kind, id);
-      const receipt = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map((key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)]) };
-      receiptEnvelope(receipt);
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the deletion.");
-      await this.unpack(keys);
-      await this.ensureFolder(PURGED_OF());
-      const receiptPath = `${PURGED_OF()}/${receipt.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
-      ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
-      await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      await this.load();
-      return keys;
-    });
-  }
-  // Topics of the loaded records: "decision:<id>" (the decision, its ballots, its comments and their reactions),
-  // "thread:<root>" (a root comment outside decisions with its document topic or its replies, and their reactions)
-  // and "hidden:<receipt>" (the records that receipt hides). Members, views, tasks and orphans belong to none.
-  topicMap() {
-    const topics = new Map(), topicOf = new Map(), children = new Map(), comments = [];
-    const add = (name, key) => {
-      if (!topics.has(name)) topics.set(name, { kind: name.slice(0, name.indexOf(":")), id: name.slice(name.indexOf(":") + 1), keys: [] });
-      topics.get(name).keys.push(key);
-      topicOf.set(key, name);
-    };
-    for (const [key, record] of this.records) {
-      if (record.kind === "decision") add(`decision:${record.id}`, key);
-      if (record.kind !== "comment") continue;
-      comments.push(record);
-      const parent = record.values.parentId;
-      if (parent) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
-    }
-    for (const [key, record] of this.records) {
-      if (record.kind !== "ballot") continue;
-      const decision = record.values.decisionId || record.id.slice(0, 36);
-      if (topics.has(`decision:${decision}`)) add(`decision:${decision}`, key);
-    }
-    for (const record of comments) {
-      const { decisionId, documentId, parentId, taskId } = record.values, key = `comment/${record.id}`;
-      if (decisionId) { if (topics.has(`decision:${decisionId}`)) add(`decision:${decisionId}`, key); }
-      else if (documentId) {
-        const root = this.records.get(`comment/${documentId}`);
-        if (root && root.values.documentId === root.id && !root.values.parentId) add(`thread:${documentId}`, key);
-      } else if (!parentId && taskId) {
-        // A task thread: the root and every reply below it.
-        const queue = [record];
-        while (queue.length) {
-          const current = queue.shift();
-          add(`thread:${record.id}`, `comment/${current.id}`);
-          for (const child of children.get(current.id) || []) if (!topicOf.has(`comment/${child.id}`) && !child.values.decisionId && !child.values.documentId) queue.push(child);
-        }
-      }
-    }
-    for (const [key, record] of this.records) {
-      const name = record.kind === "reaction" && topicOf.get(`comment/${record.values.commentId}`);
-      if (name) add(name, key);
-    }
-    // Hidden records belong only to the receipt that hides them.
-    for (const key of this.hiddenRecords.keys()) {
-      const name = `hidden:${this.hiddenBy.get(key)}`;
-      if (!topics.has(name)) topics.set(name, { kind: "hidden", id: this.hiddenBy.get(key), keys: [] });
-      topics.get(name).keys.push(key);
-    }
-    return topics;
-  }
-  // Loaded topics that may leave the loose files now, with their pack entry: a settled decision (a draft, one its owner
-  // ended, or one whose voting ended with a result or with counts, by decisionState), a thread whose root is resolved or
-  // soft-deleted (both without conflicts and untouched for the settle time) and a deletion older than its settle time that
-  // hides no unsettled decision. A decision whose voting ended by its deadline settles then (or when the tie-break that
-  // decided it was written), unless its last event is later. A topic with an event under the legacy root never qualifies.
-  settledTopics(now, settle) {
-    const result = [], team = this.teamSettings();
-    for (const [name, topic] of this.topicMap()) {
-      const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
-      if (events.some((event) => this.legacyIds.has(event.id))) continue;
-      const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");
-      // When a decision of the topic settled: "" for a draft or a closed vote (its last event counts), null while it is
-      // still voting or waits for someone.
-      const settled = (decision) => {
-        const state = decisionState(decision, records.filter((record) => record.kind === "ballot"), { team, now });
-        if (state.phase === "draft" || state.phase === "closed") return "";
-        if (state.phase !== "ended" || state.waiting) return null;
-        return state.decidedBy === "tiebreak" && decision.tiebreak.at > state.deadline ? decision.tiebreak.at : state.deadline;
-      };
-      let owner, since = last, threshold = settle.topics, entry;
-      if (topic.kind === "hidden") {
-        const receipt = this.receipts.get(topic.id);
-        if (!receipt || records.some((record) => record.kind === "decision" && settled(record) === null)) continue;
-        owner = receipt.actor; since = receipt.at; threshold = settle.hidden;
-        entry = { kind: "hidden", id: topic.id, last, records: [] };
-      } else {
-        if (records.some((record) => Object.keys(record.conflicts).length)) continue;
-        const head = this.records.get(`${topic.kind === "decision" ? "decision" : "comment"}/${topic.id}`).values;
-        // A task's threads never leave the loose files: every device projects them into member task documents.
-        if (topic.kind === "thread" && head.taskId) continue;
-        const ended = topic.kind === "decision" ? settled(this.records.get(`decision/${topic.id}`)) : "";
-        if (topic.kind === "decision" ? ended === null : head.resolved !== true && head.deleted !== true) continue;
-        if (ended > since) since = ended;
-        owner = head.owner;
-        if (topic.kind === "decision" && head.status === "draft") threshold = Math.max(settle.topics, 30 * DAY);
-        entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
-          : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
-      }
-      if (!last || Date.parse(since) > now - threshold) continue;
-      result.push({ name, keys: topic.keys, owner, since, threshold, entry, events });
-    }
-    return result;
-  }
-  // The retirement plan, or null when it is not worth writing yet: any settled topic past its settle threshold leaves
-  // once eligible topics hold at least 20 loose events, any eligible topic falls in a finished prior calendar month, or
-  // one is 7 days past its threshold (or when `force` is true). An event that a pack already holds under this same topic
-  // only leaves the loose files; one held only under another topic goes into a new pack so its topic can be found again.
-  retirement(now, settle, _actor, { force = false } = {}) {
-    const monthNow = new Date(now).toISOString().slice(0, 7);
-    const topics = this.settledTopics(now, settle)
-      .map((topic) => ({ ...topic, loose: topic.events.filter((event) => this.rootPaths.has(event.id)).sort(byId) }))
-      .filter((topic) => topic.loose.length)
-      .sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
-    const count = topics.reduce((sum, topic) => sum + topic.loose.length, 0);
-    if (!topics.length || (!force && count < 20 && !topics.some((topic) => topic.since.slice(0, 7) < monthNow || Date.parse(topic.since) <= now - topic.threshold - 7 * DAY))) return null;
-    const packed = [], fresh = [];
-    for (const topic of topics) {
-      const own = new Map();
-      for (const event of topic.loose) {
-        const copy = this.packedEvents.get(event.id);
-        if (copy && namesOf(this.packedTopics.get(event.id)).includes(topic.name)) {
-          ensure(stable(copy) === stable(event), "Event copies disagree; preserve both and review.");
-          packed.push(copy);
-          continue;
-        }
-        if (!own.has(keyOf(event))) own.set(keyOf(event), []);
-        own.get(keyOf(event)).push(event);
-      }
-      if (own.size) fresh.push({ ...topic, own });
-    }
-    // The packs that already hold the removal-only events, for the Git-ignore check.
-    const holders = new Set(topics.filter((topic) => this.coldTopicInfo.has(topic.name)).flatMap((topic) => [...this.coldTopicInfo.get(topic.name).packs]));
-    return { topics: topics.length, packed, holders, packs: this.planPacks(fresh) };
-  }
-  // Groups new events into bodies within the bounds, whole topics in order; a record stays in one body unless it alone
-  // is larger than one.
-  planPacks(topics) {
-    const packs = [], size = (value) => Buffer.byteLength(JSON.stringify(value), "utf8") + 1;
-    const BODY = MAX_PACK_BYTES - 4096, INDEX = MAX_INDEX_BYTES - 4096;
-    let pack = null;
-    const open = () => { pack = { entries: new Map(), listed: new Set(), events: [], topicBytes: 0, eventBytes: 0 }; packs.push(pack); };
-    const room = (count, events, topics) => Boolean(pack) && pack.events.length + count <= MAX_PACK_EVENTS
-      && pack.topicBytes + topics + pack.eventBytes + events <= BODY && pack.topicBytes + topics <= INDEX;
-    for (const topic of topics) {
-      const base = size(topic.entry);
-      for (const [key, events] of topic.own) {
-        const pair = splitKey(key), bytes = events.map(size);
-        const cost = () => (pack?.listed.has(key) ? 0 : size(pair)) + (pack?.entries.has(topic.name) ? 0 : base);
-        if (!room(events.length, bytes.reduce((sum, value) => sum + value, 0), cost())) open();
-        let start = 0;
-        while (start < events.length) {
-          let end = start, used = 0;
-          while (end < events.length && room(end - start + 1, used + bytes[end], cost())) used += bytes[end++];
-          if (end === start) { ensure(pack.events.length, "History pack is too large."); open(); continue; }
-          if (!pack.entries.has(topic.name)) { pack.entries.set(topic.name, { ...topic.entry, records: [] }); pack.topicBytes += base; }
-          if (!pack.listed.has(key)) { pack.entries.get(topic.name).records.push(pair); pack.listed.add(key); pack.topicBytes += size(pair); }
-          pack.events.push(...events.slice(start, end));
-          pack.eventBytes += used;
-          start = end;
-        }
-      }
-    }
-    return packs.map((item) => ({ topics: [...item.entries.values()], events: item.events.sort(byId) }));
-  }
-  // Writes one pack: both texts validated in memory, written under temporary names and renamed body first (a partly
-  // written file is never a pack), then read back and compared. Loose files go only after every pack of the pass.
-  async writePack({ topics, events }, actor) {
-    const id = newId(), at = new Date().toISOString(), base = this.adapter.getBasePath?.();
-    const bodyText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, events })}\n`;
-    const indexText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, count: events.length, bytes: textBytes(bodyText) })}\n`;
-    ensure(textBytes(bodyText) <= MAX_PACK_BYTES && textBytes(indexText) <= MAX_INDEX_BYTES, "History pack is too large.");
-    packBody(JSON.parse(bodyText), bodyText, `${id}.json`, packIndex(JSON.parse(indexText), `${id}.index.json`));
-    await this.ensureFolder(PACKS_OF());
-    const bodyPath = `${PACKS_OF()}/${id}.json`, indexPath = `${PACKS_OF()}/${id}.index.json`;
-    for (const path of [bodyPath, indexPath, `${bodyPath}.tmp`, `${indexPath}.tmp`]) {
-      assertPhysicalPath(base, path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-    }
-    ensure(this.actor() === actor, "Identity changed before the journal append.");
-    if (typeof this.adapter.rename === "function") {
-      await this.adapter.write(`${bodyPath}.tmp`, bodyText);
-      await this.adapter.write(`${indexPath}.tmp`, indexText);
-      await this.adapter.rename(`${bodyPath}.tmp`, bodyPath);
-      await this.adapter.rename(`${indexPath}.tmp`, indexPath);
-    } else {
-      await this.adapter.write(bodyPath, bodyText);
-      await this.adapter.write(indexPath, indexText);
-    }
-    const bodyBack = await this.adapter.read(bodyPath), indexBack = await this.adapter.read(indexPath);
-    const body = packBody(JSON.parse(bodyBack), bodyBack, `${id}.json`, packIndex(JSON.parse(indexBack), `${id}.index.json`));
-    ensure(body.events.length === events.length && body.events.every((event, index) => stable(event) === stable(events[index])), "The written history pack differs from its events; nothing was removed.");
-    return { id, events: body.events, files: [bodyPath, indexPath] };
-  }
-  // Pack files that an interrupted pass left under temporary names, older than a day.
-  async removeTemporary(now) {
-    if (!await this.adapter.exists(PACKS_OF())) return 0;
-    const base = this.adapter.getBasePath?.();
-    let removed = 0;
-    for (const path of (await this.adapter.list(PACKS_OF())).files) {
-      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_OF().length + 1))) continue;
-      const info = await this.statOf(path);
-      if (!info || !(now - info.mtime > DAY)) continue;
-      assertPhysicalPath(base, path);
-      await this.adapter.remove(path);
-      removed++;
-    }
-    return removed;
-  }
-  // A topic with new activity is active again and goes back to loose files whole, as a write to a packed topic would:
-  // when a record's loose events lack their creation or a parent (an edit by a device that had not synced a
-  // retirement), or when the topic has a loose event that no pack holds (a new reply, ballot or reaction from such a
-  // device) while some of its events are packed only. Builds without packs then load it whole: never a reply without
-  // its root. Hidden topics need no heal (every build hides their records), and a record outside the topic never
-  // triggers it, so a pass never writes back what it then packs again.
-  async heal() {
-    const keys = new Set();
-    for (const key of this.records.keys()) {
-      const events = this.groups.get(key) || [], loose = events.filter((event) => this.loose.has(event.id));
-      if (!loose.length || loose.length === events.length) continue;
-      const ids = new Set(loose.map((event) => event.id));
-      if (!loose.some((event) => !event.parents.length) || loose.some((event) => event.parents.some((parent) => !ids.has(parent)))) keys.add(key);
-    }
-    for (const topic of this.topicMap().values()) {
-      if (topic.kind === "hidden") continue;
-      let fresh = false, packedOnly = false;
-      for (const key of topic.keys) for (const event of this.groups.get(key) || []) {
-        if (!this.loose.has(event.id)) packedOnly = true;
-        else if (!this.packedEvents.has(event.id)) fresh = true;
-      }
-      if (fresh && packedOnly) for (const key of topic.keys) keys.add(key);
-    }
-    const written = keys.size ? await this.unpack([...keys]) : 0;
-    if (written) await this.load();
-    return written;
-  }
-  // Removes loose copies of packed events, each read and compared first; descendants go before their parents. A copy
-  // another device already removed is skipped; a differing copy stops the pass.
-  async removeLoose(events, summary) {
-    const base = this.adapter.getBasePath?.();
-    for (const event of retireOrder(events)) {
-      const path = this.rootPaths.get(event.id) || eventPath(event);
-      assertPhysicalPath(base, path);
-      if (!await this.adapter.exists(path)) continue;
-      ensure(stable(JSON.parse(await this.adapter.read(path))) === stable(event), "Event copies disagree; preserve both and review.");
-      await this.adapter.remove(path);
-      summary.removed++;
-    }
-  }
-  // A hidden topic packed before someone removed its receipt (a build without storage tiers restores without writing
-  // events back): its records come back as loose files unless a pack already lists them under a live topic. Settled
-  // ones are packed again under their own topic by the same pass, so the repair never repeats.
-  async repair() {
-    const restored = [...this.coldTopicInfo].filter(([, info]) => info.kind === "hidden" && !this.receipts.has(info.id));
-    if (!restored.length) return 0;
-    // Decided from the indexes first: only records that no live topic lists need writing back, and only their topics
-    // (with the topics sharing their records) are warmed.
-    const gone = new Set(restored.map(([name]) => name)), keys = new Set();
-    for (const [, info] of restored) for (const key of info.records) {
-      if (!this.purged.has(key) && !namesOf(this.recordTopics.get(key)).some((name) => !gone.has(name))) keys.add(key);
-    }
-    if (!keys.size) return 0;
-    const cold = [...new Set([...keys].flatMap((key) => namesOf(this.recordTopics.get(key))))].filter((name) => !this.warm.has(name));
-    if (cold.length) { try { await this.thawNames(cold); } catch { return 0; } }
-    const written = await this.writeBack([...keys]);
-    if (written) await this.load();
-    return written;
-  }
-  // Moves settled topics from loose files into history packs (serialized). Runs only after a load without diagnostics
-  // and with a valid actor; returns {packs, topics, events, removed, repaired, healed, temporary, reason?}.
-  compact({ now = Date.now(), force = false } = {}) {
-    return this.serialize(async () => {
-      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
-      try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
-      const actor = this.actor();
-      if (!validLogin(actor)) return { ...summary, reason: "identity" };
-      if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };
-      try {
-        const settle = settleTimes(this.stats.active, this.limits.activeEvents);
-        summary.temporary = await this.removeTemporary(now);
-        summary.healed = await this.heal();
-        summary.repaired = await this.repair();
-        const plan = this.retirement(now, settle, actor, { force });
-        if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
-        // Every pack of the pass is written and verified before anything is removed; on any failure the pass stops:
-        // duplicates are fine, gaps are not.
-        const written = [];
-        for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
-        for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
-        // Removing loose files only makes sense when Git shares the packs.
-        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_OF()}/${id}.json`, `${PACKS_OF()}/${id}.index.json`])];
-        let ignored = false;
-        try { ignored = (await this.checkIgnore(files)) === true; } catch { ignored = false; }
-        this.passNotes = ignored ? [{ path: `${PACKS_OF()}/`, message: PACKS_IGNORED() }] : [];
-        if (ignored) return { ...summary, reason: "ignored" };
-        await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
-        summary.topics = plan.topics;
-        return summary;
-      } finally {
-        try { await this.load(); } catch { /* Diagnostics stay visible to the next refresh. */ }
-      }
-    });
-  }
-}
-
-module.exports = {
-  Journal,
-  gitIgnores,
-  loginFromEmail,
-  readIdentity,
-};
-
-},
-"orbit-core/collab/pack.js": (module, exports) => {
-"use strict";
-
+// Activity rows for Orbit Notify (Orbit-Tools/docs/orbit-notifications-design.md, sections 3 and 4): the net change from
+// base to head made by other members, classified for one reader. Rows hold kinds, logins, paths, lines, IDs and times, never text.
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const {
-  VERSION, MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_BYTES, DAY, INVALID_PACK, UUID,
-  FIELDS, isUuid, safePath, validId, has, plain, ensure, iso, stable, envelope, keyOf,
-} = __orbitUse("orbit-core/collab/core-constants.js");
-
-const TOPIC_KINDS = Object.freeze({ decision: ["decision", "ballot", "comment", "reaction"], thread: ["comment", "reaction"], hidden: Object.keys(FIELDS) });
-
-const textBytes = (text) => {
-  const value = text.endsWith("\r\n") ? `${text.slice(0, -2)}\n` : text;
-  if (typeof Buffer !== "undefined") return Buffer.byteLength(value, "utf8");
-  return new TextEncoder().encode(value).length;
-};
-
-function packTopics(topics) {
-  ensure(Array.isArray(topics) && topics.length > 0 && topics.length <= MAX_PACK_EVENTS, INVALID_PACK);
-  const records = new Map(), names = new Set();
-  for (const topic of topics) {
-    ensure(plain(topic) && has(TOPIC_KINDS, topic.kind), INVALID_PACK);
-    const extra = topic.kind === "decision" ? ["status", ...(has(topic, "review") ? ["review"] : [])] : topic.kind === "thread" ? ["path", "taskId"] : [];
-    ensure(Object.keys(topic).sort().join(",") === ["id", "kind", "last", "records", ...extra].sort().join(",") && isUuid(topic.id) && iso(topic.last), INVALID_PACK);
-    if (topic.kind === "decision") ensure(["draft", "open", "closed"].includes(topic.status) && (!has(topic, "review") || topic.review === true), INVALID_PACK);
-    if (topic.kind === "thread") ensure((topic.path === "" || safePath(topic.path)) && (topic.taskId === "" || (typeof topic.taskId === "string" && UUID.test(topic.taskId))), INVALID_PACK);
-    ensure(Array.isArray(topic.records) && topic.records.length > 0 && topic.records.length <= MAX_PACK_EVENTS && !names.has(`${topic.kind}:${topic.id}`), INVALID_PACK);
-    names.add(`${topic.kind}:${topic.id}`);
-    for (const item of topic.records) {
-      ensure(Array.isArray(item) && item.length === 2 && TOPIC_KINDS[topic.kind].includes(item[0]) && validId(item[0], item[1]) && !records.has(`${item[0]}/${item[1]}`), INVALID_PACK);
-      records.set(`${item[0]}/${item[1]}`, `${topic.kind}:${topic.id}`);
-    }
-  }
-  return records;
-}
-
-function packHeader(value, file, keys, suffix) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === keys && value.schema === VERSION && isUuid(value.id) && validLogin(value.actor) && iso(value.at), INVALID_PACK);
-  ensure(file === `${value.id}${suffix}`, "History pack ID does not match filename.");
-}
-
-function packIndex(index, file) {
-  packHeader(index, file, "actor,at,bytes,count,id,schema,topics", ".index.json");
-  ensure(Number.isSafeInteger(index.count) && index.count > 0 && index.count <= MAX_PACK_EVENTS && Number.isSafeInteger(index.bytes) && index.bytes > 0 && index.bytes <= MAX_PACK_BYTES, INVALID_PACK);
-  packTopics(index.topics);
-  return index;
-}
-
-function packBody(body, text, file, index = null) {
-  packHeader(body, file, "actor,at,events,id,schema,topics", ".json");
-  ensure(textBytes(text) <= MAX_PACK_BYTES, "History pack is too large.");
-  ensure(Array.isArray(body.events) && body.events.length > 0 && body.events.length <= MAX_PACK_EVENTS, INVALID_PACK);
-  const listed = packTopics(body.topics), held = new Set();
-  let previous = "";
-  for (const event of body.events) {
-    envelope(event);
-    ensure(typeof event.id === "string" && event.parents.every((parent) => typeof parent === "string") && event.id > previous && listed.has(keyOf(event)), INVALID_PACK);
-    ensure(textBytes(`${JSON.stringify(event, null, 2)}\n`) <= MAX_BYTES, "Event is too large.");
-    previous = event.id; held.add(keyOf(event));
-  }
-  ensure(held.size === listed.size, INVALID_PACK);
-  if (index) {
-    ensure(index.id === body.id && index.actor === body.actor && index.at === body.at && index.count === body.events.length
-      && index.bytes === textBytes(text) && stable(index.topics) === stable(body.topics), "History pack index does not match its body.");
-  }
-  return body;
-}
-
-function references(event) {
-  const patch = event.patch, refs = [];
-  if (event.entity === "ballot" || event.entity === "reaction") refs.push(`${event.entity === "ballot" ? "decision" : "comment"}/${event.entityId.slice(0, 36)}`);
-  if (patch.decisionId) refs.push(`decision/${patch.decisionId}`);
-  if (patch.commentId) refs.push(`comment/${patch.commentId}`);
-  if (event.entity === "comment" && patch.documentId) refs.push(`comment/${patch.documentId}`);
-  if (event.entity === "comment" && patch.parentId) refs.push(`comment/${patch.parentId}`);
-  return refs;
-}
-
-function refKeys(kind, id, values = {}) {
-  const keys = [`${kind}/${id}`];
-  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
-  for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"], ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"]]) {
-    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
-  }
-  return keys;
-}
-
-function touchKeys(kind, id, values = {}) {
-  const keys = [`${kind}/${id}`];
-  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
-  if (kind === "comment") for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]]) {
-    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
-  }
-  return keys;
-}
-
-function settleTimes(active, limit) {
-  const [topics, hidden] = active >= limit * 0.6 ? [7, 3] : [14, 7];
-  return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
-}
-
-module.exports = {
-  TOPIC_KINDS,
-  textBytes,
-  packTopics,
-  packHeader,
-  packIndex,
-  packBody,
-  references,
-  refKeys,
-  touchKeys,
-  settleTimes,
-};
-
-},
-"orbit-core/collab/core-constants.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
-const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
-const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS } = __orbitUse("orbit-core/collab/core-constants.js");
+const { storePath, recordPath, recordAt, inStore, ROOT, PLACES, canonicalPath, spelledLike } = __orbitUse("orbit-core/collab/store-layout.js");
+const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = __orbitUse("orbit-core/collab/markdown.js");
+const { documentAuthors, documentOwner } = __orbitUse("orbit-core/collab/document-metadata.js");
+const { resolveAnchor, commentTopic, normalized } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { isPersonalTaskPath, parsePersonalTasks, MEMBER_FILE } = __orbitUse("orbit-core/collab/personal-tasks.js");
 const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
+// Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
+const { contentKeys } = __orbitUse("orbit-core/collab/reveal.js");
+const { parseTrailers, HOLD_MS, STALE_MS, GROUP_GAP_MS } = __orbitUse("orbit-core/collab/editing.js");
+// The line diff (Myers) lives in diff.js, shared with Notify's excerpts and the diff view of document changes.
+const { diffKeys } = __orbitUse("orbit-core/ui/diff.js");
+const { lineStarts, lineAt } = __orbitUse("orbit-core/collab/excerpt.js");
 
-const ROOT_OF = () => place("events");
-const LEGACY_ROOT = ".orbit-collab/events";
-const PURGED_OF = () => place("purged");
-const PURGEABLE = ["comment", "decision"];
-const FLAGS_OF = () => place("flags");
-const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
-const TEAM_OF = () => place("team");
-const DEVICES_OF = () => place("devices");
-const DECISION_FORMAT = 2;
-const EDITING_OFF = "Decision editing is not switched on for this team yet.";
-const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
-const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
-const ADMIN_WORDS = "Admins can change others' comments but never their words.";
-const ADMIN_OF = () => place("admin");
-const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
-const PACKS_OF = () => place("packs");
-const eventPath = (event) => recordAt("events", event.id, event.at);
-const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
-const VERSION = 1;
-const MAX_ACTIVE_EVENTS = 50000;
-const MAX_RECEIPT_ENTITIES = 10000;
-const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
-const MAX_BYTES = 65536;
-const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
-const SETTLE_DAYS = 180, HIDDEN_DAYS = 30, DAY = 86400000;
-const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
-const INVALID_PACK = "Invalid history pack.";
-const INVALID_REQUEST = "Invalid request for older history.";
-const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
-const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
-const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
-const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const isUuid = (value) => typeof value === "string" && UUID.test(value);
-const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-
-const FIELDS = {
-  member: ["label", "aliases"],
-  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
-  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
-  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
-  reaction: ["commentId", "value"],
-  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved"],
-  view: ["name", "filters", "groupBy", "sortBy"],
-};
-
-const OPTIONAL = {
-  member: { aliases: [] },
-  task: { parentId: "", permission: "team", editors: [] },
-  decision: { priority: "none", permission: "team", editors: [], links: [] },
-  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
-};
-
-const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
-const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const EXTENSION_DAYS = 3;
-const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
-const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
-const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
-const MAX_LINKS = 50;
-
-const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
-const clone = (value) => JSON.parse(JSON.stringify(value));
-
-function freeze(value) {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
-  }
-  return value;
-}
-
-const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
-async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
-const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-function ensure(condition, message) { if (!condition) throw new Error(message); }
-
-function text(value, max, name, nonempty = false) {
-  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
-}
-function array(value, max, check, name) {
-  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
-}
+// Journal event files in either store layout: events/<id>.json (layout 1) or log/events/<YYYY-MM>/<id>.json (layout 2).
+// Paths come from Git as committed, so a layout 2 root may be spelled collaboration/ or Collaboration/ (0.1.0): the root
+// is compared without regard to case, and paths built here take the spelling of the path they belong to.
+const LAYOUT2_EVENTS = () => canonicalPath(`${ROOT}/${PLACES.events[1]}`);
+const EVENT = { test: path => typeof path === "string" && (new RegExp(`^${storePath(1, "events")}/[0-9a-f-]{36}\\.json$`).test(path)
+  || new RegExp(`^${LAYOUT2_EVENTS()}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$`).test(canonicalPath(path))) };
+const layout2Event = path => canonicalPath(path).startsWith(`${LAYOUT2_EVENTS()}/`);
+// Where an event's file belongs in the layout of `path`.
+const eventHome = (path, event) => layout2Event(path) ? spelledLike(path, recordPath(2, "events", event.id, event.at)) : `${storePath(1, "events")}/${event.id}.json`;
+// Where the admin receipt of an event at `path` lives, in the same layout (core.js: the admin behind an event written in
+// the record owner's name).
+const receiptHome = (path, event) => layout2Event(path) ? spelledLike(path, recordPath(2, "admin", event.id, event.at)) : `${storePath(1, "admin")}/${event.id}.json`;
+const BOARD = MEMBER_FILE("个人看板\\.md");
+const MANAGED = new Set(["personal-tasks", "personal-board"]);
+// The scanner's decision tags (markdown.js); a tag inside inline code never marks a request.
+const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
+// Orbit markers: ^orbit-… block anchors and the orbit-id, orbit-container-id and orbit-status comments.
+const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g;
+const FRONTMATTER = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const REGULAR = /^100(?:644|755)$/;
+const MAX_EVENT = 65536, CHUNK = 100, SIMILAR = 0.8;
+// An agent-assisted commit carries an `Assisted-by: <agent>:<model>` trailer (TeamHub requires it on every commit an agent
+// helped write; Orbit Sync's own commits never carry one). Rows whose sender made such a commit say so (`agent: true`).
+const ASSISTED = /^Assisted-by:[ \t]*\S/mi;
+const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
+const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const byTime = (a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id));
+// Key-order-independent JSON, to tell a changed field value from a repeated one.
+const stable = value => Array.isArray(value) ? `[${value.map(stable).join(",")}]` : plain(value) ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}` : JSON.stringify(value);
+// The review decision of an agent page, recognized by its shape (as in reminders.js): its page review is its notice.
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map(option => option.id).join(",");
+const reviewDecision = values => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map(option => option.id).join(",") === REVIEW_OPTION_IDS;
+const limit = (value, fallback) => Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
+// Missing Git, a disposed reader or a refused spawn fail the whole batch, so Notify keeps its cursor.
+const fatal = error => ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"].includes(error?.code);
+// A line's text as mention row IDs key it: Orbit markers out, white space collapsed (not reveal.js's hashed lineKey).
+const mentionText = line => line.replace(MARKERS, " ").replace(/\s+/g, " ").trim();
+const squash = keys => keys.join("").replace(/\s+/g, "");
+// Link destinations: what Obsidian rewrites in other notes (and in a moved note) when a page moves or is renamed. A wikilink
+// keeps only its alias, a Markdown link its text and title, so a changed target, relative depth or %20 encoding is no edit.
+const LINKS = /(!?\[\[)[^\]|\n]*(\|[^\]\n]*)?\]\]|\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(\s+"[^"\n]*")?\)/g;
+const linkless = key => key.replace(LINKS, (match, open, alias, title) => (open ? `${open}${alias || ""}]]` : `](${title || ""})`));
+const stripCode = line => line.replace(/(`+)[\s\S]*?\1/g, " ");
+function rowId(actor, ...parts) { return digest(JSON.stringify([actor, ...parts])); }
 function iso(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
-  catch { return false; }
+  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; } catch { return false; }
 }
-function stampAfter(...times) {
-  const now = Date.now();
-  let floor = now;
-  for (const time of times) {
-    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
-    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
-  }
-  return new Date(floor).toISOString();
-}
-function date(value) {
-  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
-  catch { return false; }
-}
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-function validId(kind, id) {
+function entityId(kind, id) {
   if (kind === "member") return validLogin(id);
-  if (["ballot", "reaction"].includes(kind)) {
-    if (typeof id !== "string") return false;
-    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  }
+  if (kind === "ballot" || kind === "reaction") return typeof id === "string" && UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
   return typeof id === "string" && UUID.test(id);
 }
+// The journal's envelope rules (core.js), applied to an event read from Git before Identity has loaded it. A marked admin
+// event (written by 0.0.9 only) carries `admin: true`, never on a creation and only for comments, decisions and tasks.
+function parseEvent(path, blob) {
+  try {
+    if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_EVENT) return null;
+    const event = JSON.parse(blob.text), marked = plain(event) && has(event, "admin");
+    if (!plain(event) || Object.keys(event).sort().join(",") !== (marked ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema")
+      || (marked && (event.admin !== true || !["comment", "decision", "task"].includes(event.entity))) || event.schema !== 1 || !UUID.test(event.id)
+      || path !== eventHome(path, event) || !validLogin(event.actor) || !iso(event.at) || !entityId(event.entity, event.entityId) || !plain(event.patch)
+      || !Array.isArray(event.parents) || event.parents.length > 1000 || new Set(event.parents).size !== event.parents.length
+      || event.parents.some(id => typeof id !== "string" || !UUID.test(id) || id === event.id)) return null;
+    const creation = !event.parents.length;
+    if (!Object.keys(event.patch).length || (creation ? marked || event.patch.owner !== event.actor : has(event.patch, "owner"))) return null;
+    validateFields(event.entity, event.patch, creation);
+    return event;
+  } catch { return null; }
+}
+function dice(a, b) {
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const grams = new Map(); let hits = 0;
+  for (let i = 0; i < a.length - 1; i++) { const gram = a.slice(i, i + 2); grams.set(gram, (grams.get(gram) || 0) + 1); }
+  for (let i = 0; i < b.length - 1; i++) { const gram = b.slice(i, i + 2), left = grams.get(gram); if (left) { hits++; grams.set(gram, left - 1); } }
+  return (2 * hits) / (a.length + b.length - 2);
+}
+// Sending a page's mentions again: raising its `orbit_notify_round` announces every mention in it once more, once per
+// round. The page's owner and contributors, the team's maintainers and the logins the page lists in
+// `orbit_notify_senders` may do it (`all` lets every member); otherwise each mention is announced once.
+const notifyRound = properties => { const value = Number(properties?.orbit_notify_round); return Number.isSafeInteger(value) && value > 0 ? value : 0; };
+function notifySenders(properties) {
+  const value = properties?.orbit_notify_senders, list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  return list.filter(item => typeof item === "string").map(item => item.trim().replace(/^@/, "").toLowerCase()).filter(Boolean);
+}
+function mayResend(login, properties = {}, maintainers = []) {
+  if (!validLogin(login)) return false;
+  const senders = notifySenders(properties), team = (Array.isArray(maintainers) ? maintainers : []).map(item => String(item).toLowerCase());
+  return team.includes(login) || documentOwner(properties) === login || documentAuthors(properties).includes(login) || senders.includes("all") || senders.includes(login);
+}
+// The file line (1-based) of `orbit_notify_round` in a page's front matter, or 0.
+const roundLine = prefix => { const index = String(prefix || "").split("\n").findIndex(text => /^\s*(?:"orbit_notify_round"|'orbit_notify_round'|orbit_notify_round)\s*:/.test(text)); return index < 0 ? 0 : index + 1; };
+async function planBatch({ git, cursor }) {
+  const head = await git.head();
+  if (!head) return { action: "none", head: null };
+  if (typeof cursor !== "string" || !cursor) return { action: "baseline", head };
+  if (cursor === head) return { action: "none", head };
+  if (!SHA.test(cursor) || !await git.exists(cursor)) return { action: "rewritten", head, cursor };
+  if (await git.isAncestor(head, cursor)) return { action: "none", head };
+  const base = await git.mergeBase(cursor, head);
+  return base ? { action: "analyze", base, head } : { action: "rewritten", head, cursor };
+}
 
-function validateFields(kind, values, full = false) {
-  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
-  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
-  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
-  for (const [key, value] of Object.entries(values)) {
-    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
-    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? 300 : 120, key, true);
-    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
-    else if (["project", "cycle"].includes(key)) text(value, 120, key);
-    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
-    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
-    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
-    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
-    else if (key === "editors") array(value, 100, validLogin, key);
-    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
-    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
-    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
-    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
-    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
-    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
-    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
-    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
-    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
-    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
-    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
-    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
-    else if (key === "options") {
-      array(value, 20, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
-        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= 200, key);
-      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2–20 distinct options.");
-    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
-    else if (key === "eligible") array(value, 500, validLogin, key);
-    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
-    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
-    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
-    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
-    else if (key === "links") {
-      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
-        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
-      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
+// scope (optional) narrows a batch: { events: false } skips journal event files, { pages: false } skips pages and member
+// task documents, and a change scope { paths, sender, key, at } analyzes one editing change of one note (groupChanges):
+// only the diff of those paths, only rows whose sender is the change's author ("<login>" or "email:<address>"), row IDs
+// keyed by the change instead of the batch head, and the change's last commit time as the rows' time. commits (optional)
+// are the batch's commits as git.log returns them, so a caller that already read them saves a Git call.
+async function analyzeBatch({ git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null, limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [] }) {
+  if (!validLogin(actor) || !SHA.test(base || "") || !SHA.test(head || "")) throw new Error("Activity needs a reader login and base and head commits.");
+  if (typeof allowed !== "function" || typeof parseYaml !== "function") throw new Error("Activity needs Identity's scope predicate and parseYaml.");
+  const maxPaths = limit(limits?.maxPaths, 2000), bulkFiles = limit(limits?.bulkFiles, 20), budget = Number.isFinite(limits?.budget) && limits.budget > 0 ? limits.budget : Infinity;
+  const started = Date.now(), roster = Array.isArray(members) ? members : [];
+  const only = scope && typeof scope.key === "string" && scope.key ? scope : null, wantEvents = scope?.events !== false && !only, wantPages = scope?.pages !== false;
+  // With details, so each commit's message tells whether an agent helped write it.
+  // A batch of journal events only (pages: false) diffs only the event folders of both layouts and both root spellings,
+  // never the whole tree (0.1.0).
+  const eventRoots = () => [...new Set([storePath(1, "events"), LAYOUT2_EVENTS(), spelledLike("Collaboration/x", LAYOUT2_EVENTS())])];
+  const commits = Array.isArray(given) ? given : await git.log(base, head, { details: true });
+  const changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head, !wantPages && wantEvents ? eventRoots() : []);
+  // In a change scope only the change's author sends rows: another member's lines in the same span belong to their own change.
+  const authorKey = author => (author?.login ? author.login : `email:${String(author?.email || "").toLowerCase()}`);
+  const fromChange = author => !only || !only.sender || authorKey(author) === only.sender;
+  const rows = new Map(), notices = new Map(), touched = new Map();
+  for (const commit of commits) for (const entry of commit.paths || []) for (const path of new Set([entry.path, entry.oldPath].filter(Boolean))) {
+    if (!touched.has(path)) touched.set(path, []);
+    touched.get(path).push({ login: commit.login || null, email: String(commit.email || "").toLowerCase(), at: commit.at || 0, deleted: entry.status === "D",
+      assisted: ASSISTED.test(String(commit.message || "")) });
+  }
+  // Whether the author's commits among `who` (one path's touchers) include an agent-assisted one.
+  const assistedBy = (who, author) => {
+    const login = author?.login || null, email = String(author?.email || "").toLowerCase();
+    return (who || []).some(entry => entry.assisted && (login ? entry.login === login : Boolean(email) && entry.email === email));
+  };
+  const headAt = commits.reduce((latest, commit) => Math.max(latest, commit.at || 0), 0) || Date.now();
+  // Renames count for both names; the list is ordered by commit time, oldest first.
+  const touchers = change => [...new Set([change.path, change.oldPath].filter(Boolean))].flatMap(path => touched.get(path) || []).sort((a, b) => a.at - b.at);
+  const latestAt = (who, author = null) => {
+    const email = String(author?.email || "").toLowerCase();
+    const own = author ? who.filter(entry => author.login ? entry.login === author.login : entry.email === email) : who;
+    return (own.length ? own : who).reduce((latest, entry) => Math.max(latest, entry.at), 0) || headAt;
+  };
+  const notice = (reason, path, key) => {
+    const id = rowId(actor, "notice", reason, path || "", key || "");
+    if (!notices.has(id)) notices.set(id, { id, kind: "notice", reason, ...(path ? { path } : {}), at: latestAt(touched.get(path) || []) });
+  };
+  // The observing reader is never the sender of a row.
+  const add = row => { if (row.sender !== actor && !rows.has(row.id)) rows.set(row.id, row); };
+  const permitted = path => { try { return allowed(path) === true; } catch { return false; } };
+  const visible = path => typeof path === "string" && safePath(path) && !protectedPath(path) && !inStore(path) && permitted(path);
+  const managed = path => isPersonalTaskPath(path) || BOARD.test(path);
+
+  // Git pairs a rename only above its similarity threshold. An edited move into or out of a place the reader cannot see
+  // (Archive, private, out of scope) shows as a delete and an add; match those by name so the move produces nothing.
+  const leaf = path => path.split("/").at(-1);
+  const unseen = { A: new Map(), D: new Map() };
+  for (const change of changes) if (unseen[change.status] && !visible(change.path)) {
+    const names = unseen[change.status]; if (!names.has(leaf(change.path))) names.set(leaf(change.path), []); names.get(leaf(change.path)).push(change.path);
+  }
+  const movedUnseen = change => change.status in unseen && Boolean(unseen[change.status === "D" ? "A" : "D"].get(leaf(change.path))?.length);
+  // Path checks run before any read; paths only the reader's commits touched (or only merges) are skipped unread.
+  const eventFiles = [], pages = [], taskFiles = [];
+  for (const change of changes) {
+    const who = touchers(change);
+    if (who.every(entry => entry.login === actor)) continue;
+    if (change.status === "A" && EVENT.test(change.path) && REGULAR.test(change.newMode || "100644")) { if (wantEvents) eventFiles.push({ change, who }); continue; }
+    if (!wantPages) continue;
+    // Member task documents are read for their task blocks only (assigned-task rows), never for mentions or edits.
+    if ([change.path, change.oldPath].some(path => path && isPersonalTaskPath(path))) {
+      if (visible(change.path) && !movedUnseen(change) && (change.status !== "R" || visible(change.oldPath))) taskFiles.push({ change, who });
+      continue;
     }
-    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
-    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
-    else if (key === "filters") {
-      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
-      Object.values(value).forEach((item) => text(item, 300, "filter"));
+    if (!visible(change.path) || managed(change.path) || movedUnseen(change)) continue;
+    // A move out of a skipped place is never read; a move into one already failed the check above.
+    if (change.status === "R" && (!visible(change.oldPath) || managed(change.oldPath))) continue;
+    pages.push({ change, who });
+  }
+  let chain;
+  // A batch that spans one commit cannot be split, so it is analyzed whatever its size.
+  const split = async () => {
+    if (chain === undefined) chain = typeof git.ancestry === "function" ? await git.ancestry(base, head) : [...new Set([...commits.map(commit => commit.sha), head])];
+    return chain.length > 1 ? { rows: [], notices: [], tooLarge: { commits: [...chain] } } : null;
+  };
+  const overBudget = () => Date.now() - started > budget;
+  if (eventFiles.length + pages.length + taskFiles.length > maxPaths) { const parts = await split(); if (parts) return parts; }
+
+  // Journal lookups: the event content comes from Git; the journal (one poll behind at most) supplies older records.
+  const batch = new Map();
+  // Event ID → the admin who wrote it in the record owner's name (admin receipts, below).
+  const authors = new Map();
+  // Event ID → the commits that added its file, so a row can say that an agent helped write it.
+  const eventWho = new Map();
+  const recordOf = (kind, id) => { try { return journal?.get?.(kind, id) || null; } catch { return null; } };
+  // Deleting hides a comment thread or decision behind a receipt while its event files stay: hidden records announce nothing.
+  const hiddenOf = (kind, id) => { try { return Boolean(id && journal?.hidden?.(kind, id)); } catch { return false; } };
+  const historyOf = (kind, id) => {
+    const all = new Map();
+    for (const event of recordOf(kind, id)?.history || []) if (event?.id) all.set(event.id, event);
+    for (const event of batch.get(`${kind}/${id}`) || []) all.set(event.id, event);
+    return [...all.values()].sort(byTime);
+  };
+  const valuesOf = (kind, id) => {
+    const record = recordOf(kind, id);
+    if (record?.values) return { ...record.values, ...(Array.isArray(record.assignees) ? { assignees: record.assignees } : {}), ...(record.source?.path ? { sourcePath: record.source.path } : {}) };
+    const root = historyOf(kind, id).find(event => !event.parents?.length);
+    return root ? { ...root.patch, owner: root.patch.owner || root.actor } : null;
+  };
+  // Who sends an event's rows: its actor, or the admin of a valid receipt when the event went out in the owner's name.
+  const senderOf = event => {
+    const by = authors.get(event.id);
+    return by && valuesOf(event.entity, event.entityId)?.owner === event.actor ? by : event.actor;
+  };
+  // An event whose file the sender committed with an Assisted-by trailer was written with an agent's help. Events that an
+  // agent wrote through the agent bridge reach Git in Orbit Sync's commits, which carry no trailer: they cannot be told apart.
+  const agentOf = event => assistedBy(eventWho.get(event.id), { login: senderOf(event) });
+  const latest = (kind, id, field) => { let value; for (const event of historyOf(kind, id)) if (has(event.patch, field)) value = event.patch[field]; return value; };
+  const ancestors = (event, kind, id) => {
+    const known = new Map(historyOf(kind, id).map(item => [item.id, item])), seen = new Set(), stack = [...event.parents], found = [];
+    while (stack.length) {
+      const parent = known.get(stack.pop());
+      if (!parent || seen.has(parent.id)) continue;
+      seen.add(parent.id); found.push(parent); stack.push(...(parent.parents || []));
     }
-  }
-  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
-  if (kind === "comment" && full) {
-    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
-    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
-    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
-  }
-}
-
-function validateRecord(kind, id, values) {
-  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
-}
-
-const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
-
-function adminReceiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
-  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
-    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
-}
-
-function envelope(event) {
-  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
-  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
-  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
-  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
-  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
-  validateFields(event.entity, event.patch);
-  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
-}
-
-function receiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
-  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
-}
-
-function flagEnvelope(flag) {
-  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
-  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
-    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
-  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
-}
-
-const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
-const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
-
-function validateTeam(value) {
-  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
-    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
-  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
-    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
-  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
-  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
-    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
-  const changed = has(value, "changedBy");
-  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
-    "Team settings name who changed them last and when together (changedBy, changedAt).");
-  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
-    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
-}
-
-function teamOf(value) {
-  const team = plain(value) ? value : {};
-  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
-}
-
-const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
-function validateDevice(value, file) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
-    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
-    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
-  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
-  return value;
-}
-
-function project(kind, id, events) {
-  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
-  const byId = new Map(events.map((event) => [event.id, event]));
-  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
-  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
-  const root = roots[0];
-  const owner = root.actor;
-  for (const genesis of roots) {
-    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
-    validateFields(kind, genesis.patch, true);
-    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
-    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
-    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
-  }
-  const children = new Map(), waiting = new Map();
-  for (const event of events) {
-    for (const parentId of event.parents) {
-      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(event);
+    return found.sort(byTime);
+  };
+  // The record as the event's ancestors left it, applied parents first: times can tie, or differ between devices.
+  const priorOf = (event, kind, id) => {
+    const found = ancestors(event, kind, id), inside = new Set(found.map(item => item.id)), waiting = new Map(), children = new Map(), prior = {};
+    for (const item of found) {
+      const parents = (item.parents || []).filter(parent => inside.has(parent));
+      waiting.set(item.id, parents.length);
+      for (const parent of parents) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(item); }
     }
-    waiting.set(event.id, event.parents.length);
-  }
-  const order = [], ready = events.filter((event) => !event.parents.length);
-  while (ready.length) {
-    const event = ready.pop();
-    order.push(event);
-    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
-  }
-  ensure(order.length === events.length, "Cyclic event history.");
-  for (const event of events) {
-    const admin = event.admin === true;
-    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
-    if (kind !== "task") {
-      if (kind === "decision" && event.actor !== owner && !admin) {
-        const ancestors = causalAncestors(event, byId);
-        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
-          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
-          : { values: {}, conflicts: {} };
-        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
-      } else {
-        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
+    const ready = found.filter(item => !waiting.get(item.id));
+    while (ready.length) {
+      ready.sort(byTime);
+      const item = ready.shift();
+      Object.assign(prior, item.patch);
+      for (const child of children.get(item.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+    }
+    return prior;
+  };
+  const hit = text => {
+    let all = false;
+    for (const span of mentionSpans(typeof text === "string" ? text : "", roster)) { if (span.login === actor) return "direct"; if (span.all === true) all = true; }
+    return all ? "all" : null;
+  };
+  const headTexts = new Map();
+  const headText = async path => {
+    if (!headTexts.has(path)) {
+      const blob = (await git.blobs([`${head}:${path}`])).get(`${head}:${path}`);
+      if (blob?.tooLarge) notice("file-too-large", path, String(blob.size));
+      headTexts.set(path, typeof blob?.text === "string" ? blob.text : null);
+    }
+    return headTexts.get(path);
+  };
+  const frontmatter = raw => { try { const value = splitFrontmatter(raw, parseYaml).properties; return plain(value) ? value : {}; } catch { return {}; } };
+  const ownsPage = fm => documentAuthors(fm).includes(actor) || documentOwner(fm) === actor;
+
+  const loaded = [];
+  if (eventFiles.length) {
+    // A mirror of a legacy event that the repository already held at base is not new, nor is an event that the store
+    // move (or a later tidy) carried from Agent/collaboration/events/ into layout 2. Existence only: nothing is read.
+    const name = change => change.path.slice(change.path.lastIndexOf("/") + 1);
+    const specs = change => [`${base}:${LEGACY_ROOT}/${name(change)}`, ...(layout2Event(change.path) ? [`${base}:${storePath(1, "events")}/${name(change)}`] : [])];
+    const mirrors = await git.blobs(eventFiles.flatMap(({ change }) => specs(change)), { check: true });
+    const fresh = eventFiles.filter(({ change }) => specs(change).every(spec => { const found = mirrors.get(spec); return !found || found.missing; }));
+    const bodies = fresh.length ? await git.blobs(fresh.map(({ change }) => `${head}:${change.path}`)) : new Map();
+    // An event equal to its copy in a history pack was written back (a restore, a repair or a write to a packed topic):
+    // it is old, not new. It still serves as an ancestor of the batch's new events; a late event no pack holds is new.
+    // One token per batch: the journal refreshes at most once per batch for records it does not know yet.
+    const token = {};
+    const packedOf = async (event, key) => {
+      try { const copy = await journal?.packedEvent?.(event.id, key, token); return Boolean(copy) && JSON.stringify(copy) === JSON.stringify(event); }
+      catch { return false; }
+    };
+    const paths = new Map();
+    for (const { change } of fresh) {
+      const event = parseEvent(change.path, bodies.get(`${head}:${change.path}`));
+      if (!event) { notice("event-unreadable", change.path); continue; }
+      const key = `${event.entity}/${event.entityId}`;
+      if (!batch.has(key)) batch.set(key, []);
+      batch.get(key).push(event);
+      if (!await packedOf(event, key)) { loaded.push(event); paths.set(event.id, change.path); eventWho.set(event.id, touched.get(change.path) || []); }
+    }
+    // Admin receipts at head of the new events that are not creations: an admin wrote them in the owner's name, so the
+    // admin sends their rows (a receipt is checked against its event here and against the record's owner below).
+    const candidates = loaded.filter(event => event.parents.length && event.admin !== true && ["comment", "decision", "task"].includes(event.entity));
+    if (candidates.length) {
+      let receipts = new Map();
+      try { receipts = await git.blobs(candidates.map(event => `${head}:${receiptHome(paths.get(event.id), event)}`)); } catch (error) { if (fatal(error)) throw error; }
+      for (const event of candidates) {
+        const blob = receipts.get(`${head}:${receiptHome(paths.get(event.id), event)}`);
+        if (typeof blob?.text !== "string") continue;
+        try {
+          const receipt = JSON.parse(blob.text);
+          adminReceiptEnvelope(receipt);
+          if (receipt.event === event.id && receipt.entity === event.entity && receipt.entityId === event.entityId && receipt.at === event.at && receipt.owner === event.actor) authors.set(event.id, receipt.admin);
+        } catch { /* Not a receipt of this event: the owner stays the sender. */ }
       }
     }
-    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
-    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
-    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
-    if (event.parents.length) {
-      ensure(!has(event.patch, "owner"), "Owner is immutable.");
-      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
+    // Packed records that the new events belong to or refer to (parent, document root, decision, comment) are loaded
+    // first, in one thaw, so a late reply under a packed comment still finds its parent and topic.
+    if (loaded.length && typeof journal?.thaw === "function") {
+      const keys = new Set();
+      for (const event of loaded) {
+        const patch = event.patch;
+        keys.add(`${event.entity}/${event.entityId}`);
+        if (patch.decisionId) keys.add(`decision/${patch.decisionId}`);
+        if (patch.documentId) keys.add(`comment/${patch.documentId}`);
+        if (patch.commentId) keys.add(`comment/${patch.commentId}`);
+        if (patch.parentId) keys.add(`${event.entity === "task" ? "task" : "comment"}/${patch.parentId}`);
+      }
+      const list = [...keys];
+      for (let at = 0; at < list.length; at += 1000) {
+        try { await journal.thaw({ keys: list.slice(at, at + 1000) }); } catch { /* An unreadable pack leaves those records unresolved. */ }
+      }
     }
   }
-  const allParents = new Set(events.flatMap((event) => event.parents));
-  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
-  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
-  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
-  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
-}
-
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
-const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
-const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
-const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
-const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
-
-/**
- * Checks whether a non-owner, non-admin member may apply a review decision
- * status/outcome transition against an unconflicted metadata snapshot.
- */
-function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
-  if (!values || !validLogin(actor) || !plain(patch)) return false;
-  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
-  if (!isReviewDecision(values) || values.allowOther !== false) return false;
-  const keys = Object.keys(patch);
-  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
-  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
-  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
-  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
-  return false;
-}
-
-function causalAncestors(event, byId) {
-  const seen = new Set();
-  const queue = [...event.parents];
-  while (queue.length) {
-    const parent = byId.get(queue.pop());
-    if (!parent || seen.has(parent)) continue;
-    seen.add(parent);
-    for (const parentId of parent.parents) queue.push(parentId);
-  }
-  return seen;
-}
-
-function reduceSnapshot(kind, ordered, children, include) {
-  const below = new Map();
-  for (let index = ordered.length - 1; index >= 0; index--) {
-    const current = ordered[index];
-    const fields = new Set();
-    for (const child of children.get(current.id) || []) {
-      if (include && !include.has(child)) continue;
-      for (const field of Object.keys(child.patch)) fields.add(field);
-      for (const field of below.get(child.id)) fields.add(field);
+  const topicContext = async (topic, values, id) => {
+    if (topic.kind === "document") {
+      const root = topic.id === id ? values : valuesOf("comment", topic.id), anchor = root?.anchor;
+      if (!plain(anchor) || typeof anchor.path !== "string") return null;
+      let location = null;
+      try { location = locate ? await locate(topic.id) : null; } catch { location = null; }
+      const path = typeof location?.path === "string" && location.path ? location.path : anchor.path;
+      return visible(path) ? { path, location, readable: !managed(path) } : null;
     }
-    below.set(current.id, fields);
+    const info = valuesOf(topic.kind, topic.id), path = typeof info?.sourcePath === "string" ? info.sourcePath : "";
+    if (path && (!permitted(path) || protectedPath(path))) return null;
+    return { path, info };
+  };
+  // First line of a range thread root when the reader wrote any of its anchored lines (resolved and blamed at head), else 0.
+  const anchoredLine = async (context, anchor) => {
+    const raw = await headText(context.path);
+    if (raw === null) return 0;
+    const text = normalized(raw), located = context.location;
+    let found = located?.status === "attached" && located.path === context.path && Number.isInteger(located.from) && Number.isInteger(located.to)
+      && text.slice(located.from, located.to) === anchor.quote ? { from: located.from, to: located.to } : null;
+    if (!found) { try { const resolved = resolveAnchor(anchor, raw); if (resolved.status === "attached") found = resolved; } catch { found = null; } }
+    if (!found) return 0;
+    const lines = text.split("\n"), first = text.slice(0, found.from).split("\n").length, span = text.slice(found.from, found.to).replace(/\n$/, "").split("\n").length;
+    const wanted = range(first, first + Math.min(span, 500)).filter(line => lines[line - 1]?.trim());
+    const authors = await git.blame(head, context.path, wanted);
+    return [...authors.values()].some(author => author.login === actor) ? first : 0;
+  };
+  const threadOwner = (topic, values, id) => {
+    if (topic.kind === "document") return topic.id === id ? values.owner : valuesOf("comment", topic.id)?.owner;
+    let owner = values.owner, parent = values.parentId || "", guard = 0;
+    while (parent && guard++ < 1000) { const next = valuesOf("comment", parent); if (!next) break; owner = next.owner; parent = next.parentId || ""; }
+    return owner;
+  };
+  let joinedAt = null;
+  // Earliest comment of the reader per topic, from the journal: the reader's own event files are never read from Git.
+  const joined = topic => {
+    if (!joinedAt) {
+      joinedAt = new Map();
+      let list = [];
+      try { list = journal?.list?.("comment") || []; } catch { list = []; }
+      for (const record of list) {
+        if (record?.values?.owner !== actor || record.values.deleted) continue;
+        const own = commentTopic(record.values), key = `${own.kind}:${own.id}`, at = record.history?.[0]?.at || "";
+        if (!joinedAt.has(key) || at < joinedAt.get(key)) joinedAt.set(key, at);
+      }
+    }
+    return joinedAt.get(`${topic.kind}:${topic.id}`);
+  };
+  const commentEvent = async event => {
+    const id = event.entityId, creation = !event.parents.length, values = creation ? { ...event.patch, owner: event.actor } : valuesOf("comment", id);
+    if (!values || event.patch.deleted === true || latest("comment", id, "deleted") === true || hiddenOf("comment", id)) return;
+    // A creation, or a later text edit that adds a mention, is announced; other edits are not.
+    if (!creation && !has(event.patch, "text")) return;
+    const topic = commentTopic(values);
+    // A hidden decision hides its discussion; a hidden document thread root hides its replies.
+    if (!topic.id || (topic.kind === "decision" && hiddenOf("decision", topic.id)) || (topic.kind === "document" && hiddenOf("comment", topic.id))) return;
+    const context = await topicContext(topic, values, id);
+    if (!context) return;
+    // One sender's comments on one document fold together whatever thread they are in; task and decision topics fold per topic.
+    const sender = senderOf(event);
+    const group = topic.kind === "document" ? `thread:document:${context.path}:${sender}` : `thread:${topic.kind}:${topic.id}:${sender}`;
+    const row = (key, reason, line = 0) => add({ id: key, group, kind: "comment", reason, sender, senders: [sender],
+      path: context.path, line, eventId: event.id, commentId: id, topicKind: topic.kind, topicId: topic.id, decisionId: topic.kind === "decision" ? topic.id : "",
+      agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head });
+    const mention = hit(event.patch.text);
+    // One mention row per comment: an edit announces only a mention that none of its earlier versions had.
+    if (mention && (creation || !ancestors(event, "comment", id).some(item => hit(item.patch.text)))) {
+      return row(rowId(actor, "comment-mention", id), mention === "all" ? "comment-mention-all" : "comment-mention");
+    }
+    if (!creation) return;
+    const parentId = values.parentId || "", key = rowId(actor, "comment", event.id);
+    if (parentId && valuesOf("comment", parentId)?.owner === actor) return row(key, "replied-to-you");
+    if (topic.kind === "document" && !parentId && topic.id === id && context.readable) {
+      if (values.anchor?.kind === "range") { const line = await anchoredLine(context, values.anchor); if (line) return row(key, "commented-your-text", line); }
+      // A whole-page thread, or a range on lines that others wrote, tells the page's author or owner.
+      if (["range", "document"].includes(values.anchor?.kind)) { const raw = await headText(context.path); if (raw !== null && ownsPage(frontmatter(raw))) return row(key, "commented-your-document"); }
+    }
+    if (topic.kind === "task" && context.info && (context.info.owner === actor || [...(context.info.assignees || []), context.info.assignee].includes(actor))) return row(key, "commented-your-task");
+    if (topic.kind === "decision" && context.info?.owner === actor) return row(key, "commented-your-decision");
+    const first = joined(topic);
+    if (threadOwner(topic, values, id) === actor || (first !== undefined && first < event.at)) return row(key, "replied-in-thread");
+  };
+  // A result is the owner's step into "closed with a result": closing after the outcome was set, setting it after closing,
+  // or closing a multiple-choice vote, whose counts are its result. Otherwise the owner's change of what an open vote asks
+  // (decision format 2) asks every eligible member, the voters among them, to review it and vote again. The end of voting
+  // at a deadline and the 3-day steps of an unanswered vote are computed, not events: reminders announce them.
+  const decisionEvent = async event => {
+    const id = event.entityId, patch = event.patch;
+    if (hiddenOf("decision", id)) return;
+    const values = valuesOf("decision", id) || {};
+    // The owner's steps, and an admin's (in the owner's name with an admin receipt, or a marked 0.0.9 event), count;
+    // nobody else writes a decision.
+    if (!values.owner || (event.actor !== values.owner && event.admin !== true)) return;
+    const sender = senderOf(event);
+    // The record as the event's ancestors left it; without them (an unknown history) nothing counts as a change.
+    const prior = priorOf(event, "decision", id);
+    const after = field => has(patch, field) ? patch[field] : prior[field];
+    const row = (reason, key, extra = {}) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender, senders: [sender], path: "", line: 0,
+      eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head, ...extra });
+    if (has(patch, "status") || has(patch, "outcome")) {
+      const status = after("status"), outcome = after("outcome");
+      if (status === "closed" && (outcome || after("mode") === "multiple") && !(prior.status === "closed" && prior.outcome === outcome)) {
+        const eligible = Array.isArray(values.eligible) ? values.eligible : [];
+        if (eligible.length && !eligible.includes(actor) && !recordOf("ballot", `${id}--${actor}`)) return;
+        return row("decision-result", rowId(actor, "decision-result", id, event.id));
+      }
+    }
+    if (!event.parents.length) return;
+    if (after("status") !== "open" || reviewDecision({ title: after("title"), options: after("options") })) return;
+    if (!RECHECK_FIELDS.some(field => has(patch, field) && has(prior, field) && stable(patch[field]) !== stable(prior[field]))) return;
+    const eligible = after("eligible");
+    if (Array.isArray(eligible) && eligible.length && !eligible.includes(actor)) return;
+    row("decision-edited", rowId(actor, "decision-edited", id, event.id));
+  };
+  // Another member set a task the reader created to done: one row per completion (a reopened task that is done again
+  // announces again). Task permissions let editors and assignees write a task, so the owner is the record's creator.
+  const taskEvent = async event => {
+    const id = event.entityId, patch = event.patch;
+    if (!has(patch, "status") || patch.status !== "done" || !event.parents.length || hiddenOf("task", id)) return;
+    const values = valuesOf("task", id) || {};
+    if (values.owner !== actor || values.archived === true || priorOf(event, "task", id).status === "done") return;
+    add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: senderOf(event), senders: [senderOf(event)],
+      path: typeof values.sourcePath === "string" ? values.sourcePath : "", line: 0, eventId: event.id, commentId: "", topicKind: "task", topicId: id, decisionId: "",
+      agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head });
+  };
+  for (const event of loaded.sort(byTime)) {
+    // The reader's own changes announce nothing, also those an admin reader wrote in another member's name.
+    if (senderOf(event) === actor) continue;
+    try {
+      if (event.entity === "comment") await commentEvent(event);
+      else if (event.entity === "decision") await decisionEvent(event);
+      else if (event.entity === "task") await taskEvent(event);
+    } catch (error) { if (fatal(error)) throw error; notice("git-failed", recordAt("events", event.id, event.at), head); }
   }
-  const values = {};
-  const conflicts = {};
-  for (const field of ["owner", ...FIELDS[kind]]) {
-    const latest = ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
-    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
-    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
-    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
-  }
-  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
-  return { values, conflicts };
-}
-const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-const keyOf = (event) => `${event.entity}/${event.entityId}`;
-const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
-const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
 
-function causalOrder(events) {
-  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
-  for (const start of events) {
-    if (done.has(start.id)) continue;
-    done.add(start.id);
-    const stack = [{ event: start, next: 0 }];
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      if (top.next < top.event.parents.length) {
-        const parent = index.get(top.event.parents[top.next++]);
-        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
-      } else { order.push(top.event); stack.pop(); }
+  const self = roster.find(member => String(member?.id || member?.login || "").toLowerCase() === actor) || {};
+  const names = [actor, self.label, self.alias, ...(Array.isArray(self.aliases) ? self.aliases : [])]
+    .filter(name => typeof name === "string" && name.trim()).map(name => name.trim().normalize("NFKC").toLowerCase());
+  const parsePage = raw => {
+    let properties = {}, body = raw, offset = 0, prefix = "";
+    try { ({ properties, body, offset, prefix } = splitFrontmatter(raw, parseYaml)); }
+    catch { properties = {}; const match = FRONTMATTER.exec(raw); if (match) { prefix = match[0]; body = raw.slice(prefix.length); offset = prefix.split("\n").length - 1; } }
+    const lines = body.split("\n");
+    return { properties: plain(properties) ? properties : {}, body, offset, prefix, lines, keys: lines.map(mentionText), size: lines.length - (!body || body.endsWith("\n") ? 1 : 0) };
+  };
+  // Reader mentions per body line, one per occurrence: each span naming the reader or everyone (@all) counts.
+  const mentionLines = body => {
+    const result = new Map(), starts = lineStarts(body);
+    for (const span of mentionSpans(body, roster)) {
+      const direct = span.login === actor;
+      if (!direct && span.all !== true) continue;
+      const line = lineAt(starts, span.from), entry = result.get(line) || { direct: 0, all: 0 };
+      entry[direct ? "direct" : "all"]++; result.set(line, entry);
+    }
+    for (const entry of result.values()) entry.count = entry.direct + entry.all;
+    return result;
+  };
+  const total = lines => [...lines.values()].reduce((sum, entry) => sum + entry.count, 0);
+  const specsOf = change => ({
+    old: change.status !== "A" && REGULAR.test(change.oldMode || "100644") ? `${base}:${change.oldPath || change.path}` : null,
+    next: change.status !== "D" && REGULAR.test(change.newMode || "100644") ? `${head}:${change.path}` : null,
+  });
+  // Both versions of a path as text (null where the path is absent), or a notice and null when Git cannot supply them.
+  const versions = (change, blobs) => {
+    const spec = specsOf(change), oldBlob = spec.old ? blobs.get(spec.old) : null, newBlob = spec.next ? blobs.get(spec.next) : null;
+    if (oldBlob?.tooLarge || newBlob?.tooLarge) { notice("file-too-large", change.path, change.newBlob || change.oldBlob || head); return null; }
+    if ((spec.old && typeof oldBlob?.text !== "string") || (spec.next && typeof newBlob?.text !== "string")) { notice("git-failed", change.path, head); return null; }
+    return { old: spec.old ? oldBlob.text : null, next: spec.next ? newBlob.text : null };
+  };
+  // Member task documents, analyzed together once every page is read (a task can move between member files).
+  const taskTexts = [];
+  // Pages with a real body change in this batch (not a pure move, a link rewrite or a front matter change): bulk summaries count only these.
+  const changedPages = new Set();
+  const page = async ({ change, who }, blobs) => {
+    const path = change.path, texts = versions(change, blobs);
+    if (!texts) return;
+    const before = texts.old !== null ? parsePage(texts.old) : null, after = texts.next !== null ? parsePage(texts.next) : null;
+    if ((!before && !after) || [before, after].some(item => item && MANAGED.has(item.properties.orbit_kind))) {
+      if ([before, after].some(item => item?.properties.orbit_kind === "personal-tasks")) taskTexts.push({ change, who, ...texts });
+      return;
+    }
+    const readerTouched = who.some(entry => entry.login === actor), authors = new Set(who.map(entry => entry.login || `email:${entry.email}`));
+    // A path with one author in the batch: every line that is new at head is theirs, so head needs no blame.
+    const sole = authors.size === 1 && !readerTouched ? { login: who[0].login, email: who[0].email } : null;
+    const agent = (after || before).properties.origin === "agent", fileLine = (item, index) => item.offset + index + 1;
+    const all = before && after ? diffKeys(before.keys, after.keys) : [{ a0: 0, a1: before ? before.lines.length : 0, b0: 0, b1: after ? after.lines.length : 0 }];
+    // Whitespace-only and marker-only hunks (markers are already out of the keys) are not edits, nor are hunks that only
+    // change link destinations (a move or rename elsewhere, or of this page, rewrote them).
+    const plainKeys = item => (item?.keys || []).map(linkless);
+    const oldPlain = plainKeys(before), newPlain = plainKeys(after);
+    const significant = all.filter(h => squash(oldPlain.slice(h.a0, h.a1)) !== squash(newPlain.slice(h.b0, h.b1)));
+    if (significant.length) changedPages.add(path);
+    // Rows that point into the page at head also carry the content keys of their lines (R7), and an edit row its
+    // base commit, so the inbox can show what changed even after later commits.
+    const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
+    const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "" }) => {
+      if (!fromChange(author)) return;
+      const sender = author?.login || "", at = only?.at || latestAt(who, author);
+      // An edit row carries its change (changes.js): the net diff base..head that the diff view shows and the note flashes.
+      const change = kind === "edit" && sender && since ? { change: { path, base: since, head, editor: sender, at: new Date(at).toISOString() } } : {};
+      add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
+        agent: agent || assistedBy(who, author), request, at, count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
+        ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}), ...change });
+    };
+
+    // Mentions, each announced once by default: the reader's count must rise, and the new occurrences come from lines whose
+    // text is not in the old line multiset. Content written anew counts too: a mention line unlike every removed mention
+    // line (a section that is erased and written again) announces even when the count did not rise, while a light edit of
+    // a mention line stays quiet; `orbit_notify_rewrites: false` keeps a page to rising counts. A re-send announces every
+    // mention in the page again, sent by the member who raised the round; the page as it was decides whether they may.
+    let wanted = 0, candidates = [], counted = new Map(), resend = null;
+    if (after) {
+      const oldLines = before ? mentionLines(before.body) : new Map(), newLines = mentionLines(after.body);
+      wanted = total(newLines) - total(oldLines);
+      const round = notifyRound(after.properties);
+      if (before && newLines.size && round > notifyRound(before.properties)) {
+        const line = roundLine(after.prefix), author = !line ? null : sole || (await git.blame(head, path, [line])).get(line) || null;
+        if (author?.login && mayResend(author.login, before.properties, maintainers)) resend = { round, author };
+      }
+      if (newLines.size) {
+        const added = new Set(all.flatMap(h => range(h.b0, h.b1))), removed = new Set(all.flatMap(h => range(h.a0, h.a1))), moved = new Map();
+        for (const i of removed) { const key = before.keys[i]; if (key) moved.set(key, (moved.get(key) || 0) + 1); }
+        for (const [j, entry] of [...newLines].sort((p, q) => p[0] - q[0])) {
+          const key = after.keys[j];
+          // Lines not newly written here (kept or merely shifted) are old occurrences; during a resend they take the
+          // resender's identity, while newly written/edited lines are still blamed to whoever wrote them.
+          const isNew = added.has(j) && !(moved.get(key) > 0);
+          if (!isNew) {
+            if (added.has(j)) moved.set(key, moved.get(key) - 1);
+            if (!resend) { counted.set(key, (counted.get(key) || 0) + entry.count); continue; }
+          }
+          candidates.push({ j, key, entry, similar: false, isNew });
+        }
+        if (resend) {
+          wanted = total(newLines);
+        } else {
+          const previous = before ? [...oldLines.keys()].filter(i => removed.has(i)).map(i => before.keys[i]) : [];
+          const comparable = previous.length * candidates.length <= 250000;
+          if (comparable) for (const item of candidates) item.similar = previous.some(key => dice(key, item.key) >= SIMILAR);
+          const rewritten = comparable && after.properties.orbit_notify_rewrites !== false ? candidates.filter(item => !item.similar).reduce((sum, item) => sum + item.entry.count, 0) : 0;
+          wanted = Math.max(wanted, rewritten);
+        }
+      }
+      if (wanted <= 0) candidates = [];
+    }
+    // Edits need the authors of replacement lines when a hunk removes text, or on the reader's own page.
+    // The page's owner and authors before or after the change: an editor who removes them from Author still tells them.
+    const edits = before ? significant : [], pageOwner = Boolean(before) && (ownsPage(before.properties) || Boolean(after && ownsPage(after.properties)));
+    const removing = edits.some(h => range(h.a0, h.a1).some(i => before.keys[i]));
+    const addedLines = after && (removing || pageOwner) ? edits.flatMap(h => range(h.b0, h.b1).filter(j => after.keys[j])) : [];
+    const gained = Boolean(after) && resolveAssignments(after.properties.orbit_assignees, roster).includes(actor)
+      && !(before && resolveAssignments(before.properties.orbit_assignees, roster).includes(actor));
+    let assignment = [];
+    if (gained) {
+      const old = new Map(), lines = after.prefix.split("\n");
+      for (const text of (before?.prefix || "").split("\n")) old.set(text.trim(), (old.get(text.trim()) || 0) + 1);
+      const changed = lines.map((text, index) => ({ text, line: index + 1 })).filter(({ text }) => {
+        const key = text.trim();
+        if (!key || key === "---") return false;
+        if (old.get(key) > 0) { old.set(key, old.get(key) - 1); return false; }
+        return true;
+      });
+      // The sender is whoever wrote the changed orbit_assignees lines (the key and its indented list), else a changed line naming the reader.
+      const start = lines.findIndex(text => /^orbit_assignees\s*:/.test(text));
+      let end = start; while (start >= 0 && end + 1 < lines.length && /^(?:\s|-)/.test(lines[end + 1])) end++;
+      const inBlock = ({ line }) => start >= 0 && line - 1 >= start && line - 1 <= end;
+      assignment = [...changed.filter(inBlock), ...changed.filter(({ text }) => names.some(name => text.toLowerCase().includes(name))), ...changed];
+    }
+    const headLines = [...new Set([...candidates.filter(item => !resend || item.isNew).map(item => fileLine(after, item.j)), ...addedLines.map(j => fileLine(after, j)), ...assignment.map(item => item.line)])];
+    const headAuthors = sole || !headLines.length ? new Map() : await git.blame(head, path, headLines);
+    const authorAt = line => sole || headAuthors.get(line) || { login: null, email: "" };
+
+    // Lines unlike any removed mention line come first, then other members' lines. The reader's own new occurrences use up
+    // the count without a row, so an old mention that someone else retyped never stands in for the reader's new one.
+    const picks = candidates.map(item => ({ ...item, line: fileLine(after, item.j), author: !item.isNew && resend ? resend.author : authorAt(fileLine(after, item.j)) }))
+      .sort((p, q) => Number(p.similar) - Number(q.similar) || Number(p.author.login === actor) - Number(q.author.login === actor) || p.j - q.j);
+    // One mention row per sender and page per change, however many new occurrences (several on one line, or on several
+    // lines): it keeps the ID of its first line's first new occurrence, and names a decision request or a direct mention
+    // when any occurrence is one.
+    let remaining = wanted;
+    const mentioned = new Map();
+    for (const item of picks) {
+      if (remaining <= 0) break;
+      const request = DECISION_TAG.test(stripCode(after.lines[item.j]));
+      for (let k = 0; k < item.entry.count && remaining > 0; k++, remaining--) {
+        const occurrence = counted.get(item.key) || 0; counted.set(item.key, occurrence + 1);
+        if (item.author.login === actor) continue;
+        const sender = item.author.login || "", found = mentioned.get(sender);
+        if (!found || item.j < found.item.j) mentioned.set(sender, { item, occurrence, request: request || Boolean(found?.request), direct: item.entry.direct > 0 || Boolean(found?.direct) });
+        else { found.request ||= request; found.direct ||= item.entry.direct > 0; }
+      }
+    }
+    for (const { item, occurrence, request, direct } of mentioned.values()) {
+      docRow("mention", request ? "decision-request" : direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence, ...(!item.isNew && resend ? [resend.round] : [])), line: item.line, request, keys: keysAt(item.line) });
+    }
+    if (edits.length) {
+      const marks = new Map(), sizes = new Map();
+      const mark = (author, field, line) => {
+        const sender = author?.login || "", entry = marks.get(sender) || { author, text: null, page: null };
+        if (entry[field] === null || line < entry[field]) entry[field] = line;
+        marks.set(sender, entry);
+      };
+      // The size of each sender's edit, for the row's context: the lines they wrote, and the lines their hunks removed.
+      const grow = (sender, lines, removed) => { const entry = sizes.get(sender) || { lines: new Set(), removed: 0 }; for (const line of lines) entry.lines.add(line); entry.removed += removed; sizes.set(sender, entry); };
+      const replaced = [], deletions = [];
+      for (const h of edits) {
+        const gone = range(h.a0, h.a1).filter(i => before.keys[i]), fresh = after ? range(h.b0, h.b1).filter(j => after.keys[j]) : [];
+        const writers = addedLines.length ? fresh.map(j => ({ line: fileLine(after, j), author: authorAt(fileLine(after, j)) })).filter(item => item.author.login !== actor) : [];
+        for (const sender of new Set(writers.map(item => item.author.login || ""))) grow(sender, writers.filter(item => (item.author.login || "") === sender).map(item => item.line), gone.length);
+        if (pageOwner) for (const { line, author } of writers) mark(author, "page", line);
+        if (!gone.length) continue;
+        if (writers.length) replaced.push({ gone, writers });
+        // A pure deletion counts only when the reader did not touch the path in this batch.
+        else if (!fresh.length && !readerTouched) deletions.push({ h, gone });
+      }
+      const baseLines = [...new Set([...replaced, ...deletions].flatMap(item => item.gone.map(i => fileLine(before, i))))];
+      const baseAuthors = baseLines.length ? await git.blame(base, change.oldPath || path, baseLines) : new Map();
+      const readerWrote = gone => gone.some(i => baseAuthors.get(fileLine(before, i))?.login === actor);
+      for (const { gone, writers } of replaced) if (readerWrote(gone)) for (const { line, author } of writers) mark(author, "text", line);
+      const removal = deletions.find(({ gone }) => readerWrote(gone));
+      if (removal) {
+        // Blame cannot name who deleted lines: the commit that deleted the file, else the latest other author of the path.
+        const others = who.filter(entry => entry.login !== actor), remover = [...others].reverse().find(entry => entry.deleted) || others.at(-1);
+        if (remover) { mark({ login: remover.login, email: remover.email }, "text", after ? Math.min(fileLine(after, removal.h.b0), after.offset + after.size) : 0); grow(remover.login || "", [], removal.gone.length); }
+      }
+      for (const [sender, entry] of marks) {
+        // The changed span at head: from the first marked line through the sender's lines that follow it (a blank line
+        // between them still counts), so the excerpt and the flash cover the whole change, not just its first line.
+        const line = entry.text ?? entry.page, written = sizes.get(sender)?.lines || new Set();
+        let endLine = line; while (written.has(endLine + 1) || (written.has(endLine + 2) && !after?.keys[endLine + 1 - after.offset - 1])) endLine += written.has(endLine + 1) ? 1 : 2;
+        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, only ? only.key : head), line, endLine,
+          added: written.size, removed: sizes.get(sender)?.removed || 0, keys: keysAt(line, endLine), since: base });
+      }
+    }
+    if (gained) {
+      const pick = assignment.map(item => ({ line: item.line, author: authorAt(item.line) })).find(item => item.author.login !== actor);
+      if (pick) docRow("assignment", "assigned-page", pick.author, { id: rowId(actor, "assignment", path, only ? only.key : head), line: pick.line });
+    }
+  };
+  for (let index = 0; index < pages.length; index += CHUNK) {
+    if (overBudget()) { const parts = await split(); if (parts) return parts; }
+    const chunk = pages.slice(index, index + CHUNK);
+    const blobs = await git.blobs(chunk.flatMap(({ change }) => Object.values(specsOf(change)).filter(Boolean)));
+    for (const item of chunk) {
+      try { await page(item, blobs); }
+      catch (error) { if (fatal(error)) throw error; notice("git-failed", item.change.path, head); }
     }
   }
-  return order;
+  for (let index = 0; index < taskFiles.length; index += CHUNK) {
+    if (overBudget()) { const parts = await split(); if (parts) return parts; }
+    const chunk = taskFiles.slice(index, index + CHUNK);
+    const blobs = await git.blobs(chunk.flatMap(({ change }) => Object.values(specsOf(change)).filter(Boolean)));
+    for (const item of chunk) { const texts = versions(item.change, blobs); if (texts) taskTexts.push({ ...item, ...texts }); }
+  }
+  // Task blocks whose assignees newly include the reader: one assigned-task row per task, sent by whoever wrote the
+  // task's lines (blamed at head). A task keeps its ID when it moves between member files, so every old block in the
+  // batch counts as the task's earlier state; an unreadable block never guesses.
+  const blocks = text => { if (text === null) return []; try { return parsePersonalTasks(text)?.tasks || []; } catch { return null; } };
+  // A task block of the reader's that another member set to done gives a completed-your-task row the same way.
+  const tasked = taskTexts.map(item => ({ ...item, before: blocks(item.old), after: blocks(item.next) })), earlier = new Map(), earlierStatus = new Map();
+  for (const { before } of tasked) for (const task of before || []) { earlier.set(task.data.id, task.data.assignees); earlierStatus.set(task.data.id, task.data.status); }
+  for (const { change, who, next, before, after } of tasked) {
+    if (!before || !after) continue;
+    const assigned = after.filter(({ data }) => data.assignees.includes(actor) && !data.archived && !["done", "canceled"].includes(data.status) && !(earlier.get(data.id) || []).includes(actor));
+    const completed = after.filter(({ data }) => data.owner === actor && !data.archived && data.status === "done" && earlierStatus.has(data.id) && earlierStatus.get(data.id) !== "done");
+    const fresh = [...assigned.map(task => ({ task, done: false })), ...completed.map(task => ({ task, done: true }))];
+    if (!fresh.length) continue;
+    try {
+      const starts = lineStarts(next), lineOf = offset => lineAt(starts, offset) + 1;
+      const authors = new Set(who.map(entry => entry.login || `email:${entry.email}`));
+      const sole = authors.size === 1 && !who.some(entry => entry.login === actor) ? { login: who[0].login, email: who[0].email } : null;
+      // The metadata line holds the assignees, the readable meta line names them, the checkbox line holds the title.
+      const picks = fresh.map(({ task, done }) => { const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text); return { task, done, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] }; });
+      const blamed = sole ? new Map() : await git.blame(head, change.path, picks.flatMap(pick => pick.lines));
+      for (const { task, done, lines } of picks) {
+        // The checkbox line holds the done state: its author completed the task.
+        const order = done ? [lines.at(-1), ...lines.slice(0, -1)] : lines;
+        const author = sole || order.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
+        if (!author || !fromChange(author)) continue;
+        const sender = author.login || "";
+        if (done) {
+          add({ id: rowId(actor, "task-completed", task.data.id, only ? only.key : head), group: `task-done:${task.data.id}`, kind: "task", reason: "completed-your-task", sender, senders: sender ? [sender] : [],
+            path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: assistedBy(who, author), request: false,
+            at: only?.at || latestAt(who, author), count: 1, head });
+          continue;
+        }
+        add({ id: rowId(actor, "assigned-task", task.data.id), group: `task:${task.data.id}`, kind: "assignment", reason: "assigned-task", sender, senders: sender ? [sender] : [],
+          path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: assistedBy(who, author), request: false,
+          at: only?.at || latestAt(who, author), count: 1, head });
+      }
+    } catch (error) { if (fatal(error)) throw error; notice("git-failed", change.path, head); }
+  }
+
+  // A sender who changed more than bulkFiles relevant pages gets one summary row instead of their edit rows.
+  // Mentions and assignments stay separate rows: a bulk change never hides them.
+  const changedBy = new Map();
+  for (const { change, who } of pages) for (const entry of who) {
+    if (entry.login === actor || !changedPages.has(change.path)) continue;
+    const key = entry.login || "";
+    if (!changedBy.has(key)) changedBy.set(key, new Set());
+    changedBy.get(key).add(change.path);
+  }
+  for (const [sender, files] of changedBy) {
+    if (only || files.size <= bulkFiles) continue;
+    const own = [...rows.values()].filter(row => row.kind === "edit" && row.sender === sender);
+    if (!own.length) continue;
+    for (const row of own) rows.delete(row.id);
+    add({ id: rowId(actor, "summary", sender, head), group: `doc:*:${sender}`, kind: "summary", reason: "bulk-change", sender, senders: sender ? [sender] : [],
+      path: own.map(row => row.path).sort()[0], line: 0, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
+      agent: own.some(row => row.agent), request: own.some(row => row.request), at: Math.max(...own.map(row => row.at)), count: files.size, head });
+  }
+  return { rows: [...rows.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), notices: [...notices.values()], tooLarge: null };
 }
 
-const retireOrder = (events) => causalOrder(events).reverse();
+// Editing changes (editing.js): the commits of a batch (git.log with details, oldest first) grouped per note into the
+// changes that the feed analyzes one by one, so every device of a reader derives the same rows whatever its pull timing.
+// A change is one author's commits to one note: those that name the same editing session in an `Orbit-Editing` trailer,
+// else consecutive commits without a trailer less than GROUP_GAP_MS apart by commit time (from GROUP_GAP_MS before the
+// change's first commit to GROUP_GAP_MS after its newest one; a commit dated earlier starts a change of its own, 0.1.0).
+// A change has ended when the same author's next commit to that note starts another change, when its last commit is
+// older than STALE_MS (commit time), or when that commit arrived HOLD_MS ago (GROUP_GAP_MS for changes without a
+// trailer); arrived(sha) is when this device first saw a commit. Commits that touch more than bulkFiles pages
+// (bulk(commit) says so) are units of their own and end the changes they touch. Returns { units, commits } where units are
+//   { type: "change", key: "s:<session>" | "c:<first sha>", sender, path, paths, first, last, base, at, finished, shas }
+//   { type: "bulk", key: "b:<sha>", commit, base, at, finished: true }
+// in the order of their first commit, and commits maps each SHA to the keys of the units it belongs to. Grouping uses
+// commit data only; arrival times only decide when a change is released. seeds are changes analyzed before (the feed's
+// memory: { key, sender, paths, base, at, firstAt, session }): a commit by that author to that note with the same session,
+// or without a trailer from firstAt until GROUP_GAP_MS after at (commit time), joins the seed and keeps its key and base,
+// so a window that starts inside a change, or a commit pushed late, updates that change's row instead of adding one.
+function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = () => false, relevant = () => true, seeds = [] } = {}) {
+  const units = [], open = new Map(), byCommit = new Map(), seeded = new Map();
+  // Seeds are matched before ordinary grouping and never closed by other commits, so a commit dated earlier (from an
+  // offline device) cannot cut a late commit off its change.
+  for (const seed of Array.isArray(seeds) ? seeds : []) {
+    if (!seed || typeof seed.key !== "string" || !Array.isArray(seed.paths) || !seed.paths.length) continue;
+    const unit = { type: "change", key: seed.key, session: seed.session || "", sender: seed.sender, path: seed.paths[0], paths: [...seed.paths], first: "", last: "", base: seed.base,
+      at: seed.at || 0, firstAt: seed.firstAt || seed.at || 0, index: -1, shas: [], seeded: true, pushed: false };
+    for (const path of unit.paths) { const key = `${unit.sender}\0${path}`; if (!seeded.has(key)) seeded.set(key, []); seeded.get(key).push(unit); }
+  }
+  const seedFor = (sender, path, session, at) => (seeded.get(`${sender}\0${path}`) || []).find(unit => (session ? unit.session === session : !unit.session && at >= unit.firstAt && at - unit.at < GROUP_GAP_MS));
+  const senderOf = commit => (commit.login ? commit.login : `email:${String(commit.email || "").toLowerCase()}`);
+  const join = (sha, unit) => { if (!byCommit.has(sha)) byCommit.set(sha, []); byCommit.get(sha).push(unit); };
+  const close = (sender, path) => { const key = `${sender}\0${path}`, unit = open.get(key); if (unit) { unit.closed = true; open.delete(key); } };
+  commits.forEach((commit, index) => {
+    const parent = (commit.parents || [])[0] || "", sender = senderOf(commit);
+    if (bulk(commit)) {
+      const unit = { type: "bulk", key: `b:${commit.sha}`, sender, commit, base: parent, at: commit.at || 0, index, finished: true, shas: [commit.sha] };
+      units.push(unit); join(commit.sha, unit);
+      for (const entry of commit.paths || []) for (const path of [entry.path, entry.oldPath]) if (path) close(sender, path);
+      return;
+    }
+    // The first trailer for a path wins: the sender lists the session typed most recently first.
+    const sessions = new Map();
+    for (const item of parseTrailers(commit.message)) if (!sessions.has(item.path)) sessions.set(item.path, item.session);
+    for (const entry of commit.paths || []) {
+      const path = entry.path, previous = entry.oldPath && entry.oldPath !== path ? entry.oldPath : "";
+      if (!path || !relevant(path, previous)) continue;
+      const session = sessions.get(path) || (previous ? sessions.get(previous) : "") || "";
+      const key = `${sender}\0${previous || path}`;
+      const seed = seedFor(sender, previous || path, session, commit.at || 0);
+      if (seed) {
+        if (!seed.pushed) { seed.pushed = true; seed.first = commit.sha; seed.index = index; units.push(seed); }
+        if (!seed.paths.includes(path)) seed.paths.push(path);
+        seed.path = path; seed.last = commit.sha; seed.at = Math.max(seed.at, commit.at || 0); seed.shas.push(commit.sha);
+        // A rename carries the change to the new name.
+        if (previous) { const renamed = `${sender}\0${path}`; seeded.set(renamed, [...(seeded.get(renamed) || []), seed]); }
+        join(commit.sha, seed);
+        continue;
+      }
+      let unit = open.get(key);
+      // Without a trailer, "apart" counts in both directions: a commit dated well before the change (a backdated or
+      // rebased commit, a device whose clock was behind, a commit of another branch) is not part of it. Before 0.1.0 any
+      // earlier date continued the change, so such an edit vanished into the change's net diff, for example into the
+      // author's creation of the page, and the merged change waited out a hold that its own date had already passed.
+      const at = commit.at || 0, continues = unit && (session ? unit.session === session : !unit.session && at - unit.at < GROUP_GAP_MS && unit.firstAt - at < GROUP_GAP_MS);
+      if (!continues) {
+        if (unit) close(sender, previous || path);
+        unit = { type: "change", key: session ? `s:${session}` : `c:${commit.sha}`, session, sender, path, paths: [path], first: commit.sha, last: commit.sha, base: parent, at, firstAt: at, index, shas: [] };
+        units.push(unit);
+      }
+      if (previous) { open.delete(key); if (!unit.paths.includes(previous)) unit.paths.push(previous); }
+      if (!unit.paths.includes(path)) unit.paths.push(path);
+      unit.path = path; unit.last = commit.sha; unit.at = Math.max(unit.at, commit.at || 0); unit.shas.push(commit.sha);
+      open.set(`${sender}\0${path}`, unit); join(commit.sha, unit);
+    }
+  });
+  for (const unit of units) {
+    if (unit.type !== "change") continue;
+    const age = now - (Number(arrived(unit.last)) || now), hold = unit.session ? HOLD_MS : Math.max(HOLD_MS, GROUP_GAP_MS);
+    unit.finished = Boolean(unit.closed) || now - unit.at >= STALE_MS || age >= hold;
+    if (!unit.firstAt) { const first = commits[unit.index]; unit.firstAt = first?.at || unit.at; }
+    delete unit.closed; delete unit.pushed;
+  }
+  return { units, commits: byCommit };
+}
 
-module.exports = {
-  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
-  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
-  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
-  VERSION, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
-  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, SETTLE_DAYS, HIDDEN_DAYS, DAY,
-  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
-  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
-  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
-  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, NONE, inBatches,
-  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
-  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
-  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
-  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
-};
+// mentionText lets the inbox find a mention row's line again by its ID after edits above it.
+// diffKeys serves Notify's edit excerpts, which diff a block's old and new lines and words with the same algorithm.
+// Whether two versions of a page say the same, by the rules edits are judged by: the body after front matter, with Orbit
+// markers, white space and link destinations left out. The feed withdraws an edit row only when its episode's base and
+// newest version say the same (the editor restored the text), never merely because a re-analysis found no row.
+function sameText(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const plainText = text => squash(splitFrontmatter(text).body.split("\n").map(mentionText).map(linkless));
+  return plainText(a) === plainText(b);
+}
+module.exports = { planBatch, analyzeBatch, groupChanges, rowId, mentionText, diffKeys, sameText, mayResend, notifyRound };
 
 },
 "orbit-core/collab/review-state.js": (module, exports) => {
@@ -11867,6 +10488,363 @@ module.exports = {
 };
 
 },
+"orbit-core/collab/personal-tasks.js": (module, exports) => {
+"use strict";
+// This module owns only delimited task blocks. Text outside those blocks is never regenerated.
+const { createHash } = require("node:crypto");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
+// half-initialized core.
+const { safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
+const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
+const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
+// Generated lines are a shared data format: every member's device must write identical bytes, so these labels
+// and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
+const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
+const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
+// The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
+const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
+const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
+const hash = text => createHash("sha256").update(text).digest("hex");
+const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
+const commentHash = text => hash(String(text || "").replace(/\r\n?/g, "\n"));
+function maskCodeFences(raw) {
+  let out = "", fence = null, pos = 0;
+  while (pos <= raw.length) {
+    const nl = raw.indexOf("\n", pos);
+    const lineEnd = nl === -1 ? raw.length : nl;
+    const hasCr = lineEnd > pos && raw[lineEnd - 1] === "\r";
+    const bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
+    const line = raw.slice(pos, bodyEnd);
+    const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
+    let masked = false;
+    if (fence) {
+      masked = true;
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+      masked = true;
+      fence = marker[1];
+    }
+    out += masked ? " ".repeat(line.length) : line;
+    if (hasCr) out += "\r";
+    if (nl === -1) break;
+    out += "\n";
+    pos = nl + 1;
+  }
+  return out;
+}
+const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
+const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
+function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
+// One readable line under the checkbox; machine data stays in the metadata comment. Same-note parents use a block link
+// that survives status moves; other notes are linked by vault path so Obsidian can update them on rename.
+function metaLine(data, context = {}) {
+  const parts = [], parent = data.parentId ? context.parent : null;
+  if (parent?.title) parts.push(`${LABEL.parent}：${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
+  if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
+  if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
+  if (data.due) parts.push(`${LABEL.due}：${data.due}`);
+  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
+  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
+  if (data.sourceId && data.note) {
+    const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
+    const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
+    // Obsidian matches heading links after replacing its reserved link characters with spaces.
+    const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
+    parts.push(`${LABEL.source}：${noteLink(shown ? `${name} › ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
+  }
+  return parts.length ? `${parts.join(" · ")} ${META}` : "";
+}
+// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
+function staleParentLabel(text, title) {
+  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
+  if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
+  const shown = line.slice(prefix.length);
+  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
+}
+function parentContext(parsed, data, context = {}) {
+  if (!data.parentId || context.parent !== undefined) return context;
+  const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
+  return { ...context, parent: parent ? { title: parent.data.title, path: context.path || "", blockId: `orbit-${parent.data.id}` } : null };
+}
+// The meta line lives between the checkbox and the first managed region. Insert it only there and never touch a
+// handwritten line; ambiguous copies are left alone.
+function metaEdit(block, task, meta, eol) {
+  const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
+  const to = region ? from + region.index : task.closeStart - task.start;
+  const hits = [...maskCodeFences(block.slice(from, to)).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
+  if (hits.length > 1) return null;
+  if (hits.length) {
+    const start = from + hits[0].index; let end = start + hits[0][0].length; if (block[end] === "\n") end++;
+    const text = meta ? `${meta}${eol}` : "";
+    return block.slice(start, end) === text ? null : { start, end, text };
+  }
+  if (!meta) return null;
+  const previous = block.slice(0, to).replace(/\r?\n$/, ""), blank = !previous.slice(previous.lastIndexOf("\n") + 1).trim();
+  return { start: to, end: to, text: blank ? `${meta}${eol}` : `${eol}${meta}${eol}` };
+}
+function stableJson(value) {
+  const sorted = item => Array.isArray(item) ? item.map(sorted) : item && typeof item === "object"
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
+  return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+}
+// A member's task list: 任务与待办.md directly in a folder named "<alias> (@<login>)", wherever the member root puts it
+// (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
+const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
+const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
+// A period page beside it (0.1.0-dev.5): "已完成任务 <YYYY> Q<n>.md" holds the closed tasks that the owner's device rolled
+// out of the live file, as a whole member task document (`orbit_kind: personal-tasks`, the same region and blocks), so
+// every build indexes them with the same IDs. Vault data, not UI text; the name holds no archive word, because sources
+// under an archive segment are never scanned.
+const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
+function isLiveTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
+function isRolledTaskPath(path) { return typeof path === "string" && ROLLED_FILE.test(path); }
+// A member task document by its path: the live file or one of its period pages.
+function isPersonalTaskPath(path) { return isLiveTaskPath(path) || isRolledTaskPath(path); }
+// The period page of a task last changed at `at` (ms), beside the member task document `path`: by quarter, on the team
+// clock (UTC+08:00), so every device of the member names the same page.
+function rolledTaskPath(path, at) {
+  const time = new Date(at + TEAM_OFFSET_MS), folder = path.slice(0, path.lastIndexOf("/") + 1);
+  return `${folder}${ROLLED_NAME} ${time.getUTCFullYear()} Q${Math.floor(time.getUTCMonth() / 3) + 1}.md`;
+}
+// A period page's own name, for its heading.
+function rolledTitle(path) { return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, ""); }
+function validateMetadata(data) {
+  if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
+  if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
+  if (!LOGIN.test(data.owner || "") || typeof data.title !== "string" || !data.title.trim() || data.title.length > 300 || /[\r\n\0]/.test(data.title)) throw new Error("Invalid personal task owner or title.");
+  for (const field of ["assignees", "editors"]) if (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(login => !LOGIN.test(login))) throw new Error(`Invalid personal task ${field}.`);
+  if (!["team", "participants", "owner"].includes(data.permission) || !["none", "low", "medium", "high", "urgent"].includes(data.priority)) throw new Error("Invalid personal task priority or permission.");
+  if (data.parentId !== undefined && (typeof data.parentId !== "string" || (data.parentId && !ID.test(data.parentId)))) throw new Error("Invalid personal task parentId.");
+  for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
+  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
+  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
+  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
+  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
+  // Optional related tasks (0.1.0-dev.5): task IDs, stored once on the task the member was editing; the index gives both
+  // sides `relatedIds`. The readable meta line never shows them. Builds before 0.1.0-dev.5 do not read the field and
+  // keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.related !== undefined && (!Array.isArray(data.related) || data.related.length > 100 || data.related.some(id => !ID.test(id) || id === data.id) || new Set(data.related).size !== data.related.length)) throw new Error("Invalid personal task related tasks.");
+  if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
+  if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
+  // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
+  // fields and keep them when they rewrite the metadata ({ ...data, ...patch }).
+  for (const field of ["createdAt", "updatedAt"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 40 || !Number.isFinite(Date.parse(data[field])))) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["createdBy", "updatedBy"]) if (data[field] !== undefined && !LOGIN.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
+}
+function uniqueLine(raw, text, required = true, masked = null) {
+  const source = masked ?? maskCodeFences(raw);
+  const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
+  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+  if (!hits[0]) return null;
+  const end = hits[0].index + hits[0][0].length;
+  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+}
+function contentRange(block, masked = null) {
+  const source = masked ?? maskCodeFences(block);
+  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false, source), end = uniqueLine(block, "<!-- orbit-content:end -->", false, source);
+  if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
+  return begin ? { start: begin.end, end: end.start } : null;
+}
+function commentRange(block, id, masked = null) {
+  const source = masked ?? maskCodeFences(block);
+  const openings = [...source.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
+  const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false, source);
+  if (!openings.length && !end) return null;
+  if (openings.length !== 1 || openings[0][1] !== id || !end) throw new Error("Invalid projected comment delimiters.");
+  const match = openings[0], start = match.index, from = start + match[0].length + (block[start + match[0].length] === "\n" ? 1 : 0);
+  const slice = block.slice(from, end.start);
+  if (from > end.start || (commentHash(slice) !== match[2] && hash(slice) !== match[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
+  return { start, end: end.end, from, to: end.start };
+}
+function parsePersonalTasks(raw) {
+  const masked = maskCodeFences(raw);
+  const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
+  if (!begin && !end) return null;
+  if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
+  const regionMasked = masked.slice(begin.end, end.start);
+  const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
+  if (headings.length !== STATUSES.length || headings.some((heading, index) => heading.status !== STATUSES[index])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
+  const tasks = [], ids = new Set();
+  const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
+  if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  for (const match of markers) {
+    const data = JSON.parse(match[1]); validateMetadata(data);
+    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
+    const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
+    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
+    if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
+    const section = headings.findLast(heading => heading.start < start);
+    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
+    const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
+    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
+    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
+    uniqueLine(raw.slice(metadataEnd, close.start), anchors[0][0].split(/\r?\n/)[0], true, innerMasked); // A code example cannot substitute for the primary checkbox.
+    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
+    if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
+    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
+      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
+  }
+  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
+  if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
+  return { begin, end, headings, tasks };
+}
+function emptyRegion(eol = "\n") {
+  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
+}
+function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
+function taskBlock(data, content = "", eol = "\n", context = {}) {
+  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(maskCodeFences(content))) throw new Error("Task content contains reserved managed delimiters.");
+  const meta = metaLine(data, context);
+  return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
+}
+// New blocks and status moves go to the top of their section (0.1.0), below the heading and its blank line, so the
+// newest task reads first. Builds before 0.1.0 append at the end of the section; both orders parse the same.
+function insertBlock(raw, block, status) {
+  const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
+  if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
+  const eol = eolOf(raw), limit = parsed.headings[index + 1]?.start ?? parsed.end.start;
+  let at = Math.min(parsed.headings[index].end, limit);
+  if (raw.startsWith(eol, at) && at + eol.length <= limit) at += eol.length;
+  return raw.slice(0, at) + block + eol + raw.slice(at);
+}
+function appendTask(raw, data, content = "", context = {}) {
+  const eol = eolOf(raw);
+  if (!parsePersonalTasks(raw)) raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
+  const parsed = parsePersonalTasks(raw);
+  if (parsed.tasks.some(task => task.data.id === data.id)) throw new Error("Task already exists; nothing was overwritten.");
+  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status);
+}
+function updatePersonalTask(raw, id, patch, context = {}) {
+  const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(item => item.data.id === id);
+  if (!task) throw new Error("Personal task no longer exists.");
+  const eol = eolOf(raw), data = { ...task.data, ...patch };
+  delete data.description; delete data.assignee;
+  if (patch.assignee !== undefined && patch.assignees === undefined) data.assignees = patch.assignee ? [patch.assignee] : [];
+  let block = task.text; const edits = [];
+  if (patch.description !== undefined) {
+    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(maskCodeFences(patch.description))) throw new Error("Task content contains reserved managed delimiters.");
+    const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
+    edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
+  }
+  // Replace only the primary checkbox line, never any subordinate checklist or prose.
+  if (patch.title !== undefined || patch.status !== undefined) {
+    const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
+    edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
+  }
+  const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, context)), eol);
+  if (meta) edits.push(meta);
+  for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
+  block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
+  if (data.status !== task.section) {
+    // Take the separator line that insertion added with the block, so repeated moves do not pile up blank lines.
+    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
+  }
+  return raw.slice(0, task.start) + block + raw.slice(task.end);
+}
+// Takes whole task blocks out of a member task document: { raw, blocks } with the text that remains and the blocks
+// ({ data, text }) in their order. A block leaves with the separator line that insertion added, like a status move.
+function removeBlocks(raw, ids) {
+  const parsed = parsePersonalTasks(raw), wanted = new Set(ids), tasks = (parsed?.tasks || []).filter(task => wanted.has(task.data.id));
+  if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
+  let next = raw;
+  for (const task of [...tasks].reverse()) {
+    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    next = next.slice(0, task.start) + next.slice(end);
+  }
+  return { raw: next, blocks: tasks.map(task => ({ data: task.data, text: task.text })) };
+}
+// Puts whole blocks (from removeBlocks) into a member task document, each in the section of its status, in their order.
+// The text of a block is kept byte for byte: description, comments and their digest move as they are.
+function insertBlocks(raw, blocks) {
+  const parsed = parsePersonalTasks(raw);
+  if (!parsed) throw new Error("Missing task region or invalid status.");
+  const known = new Set(parsed.tasks.map(task => task.data.id));
+  if (blocks.some(block => known.has(block.data.id))) throw new Error("Task already exists; nothing was overwritten.");
+  if (blocks.some(block => block.text.includes("\r\n") !== (eolOf(raw) === "\r\n") && block.text.includes("\n"))) throw new Error("The two task notes use different line endings; nothing was moved.");
+  let next = raw;
+  for (const block of [...blocks].reverse()) next = insertBlock(next, block.text, block.data.status);
+  return next;
+}
+function projectComments(comments, taskId, eol = "\n") {
+  const items = comments.filter(record => record.values.taskId === taskId);
+  if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
+  const byId = new Map(items.map(record => [record.id, record]));
+  const depth = (record, seen = new Set()) => {
+    if (seen.has(record.id)) throw new Error("Comment parents form a cycle."); seen.add(record.id);
+    const parent = record.values.parentId;
+    if (!parent) return 0;
+    if (!byId.has(parent)) throw new Error("Comment parent is missing or belongs to another task.");
+    return 1 + depth(byId.get(parent), seen);
+  };
+  for (const record of items) depth(record);
+  const children = new Map();
+  for (const record of items) { const parent = record.values.parentId || ""; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
+  for (const list of children.values()) list.sort((a, b) => createdAt(a).localeCompare(createdAt(b)) || a.id.localeCompare(b.id));
+  // Deleted comments are omitted; one keeps a bare placeholder only while live replies still hang below it.
+  const visible = new Map(), shown = record => {
+    if (!visible.has(record.id)) visible.set(record.id, !record.values.deleted || (children.get(record.id) || []).some(shown));
+    return visible.get(record.id);
+  };
+  const lines = [];
+  const emit = (parent = "", level = 0) => {
+    for (const record of children.get(parent) || []) {
+      const value = record.values, indent = "  ".repeat(level);
+      if (!LOGIN.test(value.owner || "") || typeof value.text !== "string") throw new Error("Invalid journal comment projection.");
+      if (!shown(record)) continue;
+      if (value.deleted) lines.push(`${indent}- ${LABEL.deleted}`);
+      else {
+        const time = teamTime(createdAt(record)), head = `${indent}- @${value.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(value.text);
+        if (/^\s*(?:`{3,}|~{3,}|\$\$|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(rows[0])) lines.push(head, `${indent}  `, ...rows.map(line => `${indent}  ${line}`));
+        else lines.push(`${head}${rows[0]}`, ...rows.slice(1).map(line => `${indent}  ${line}`));
+      }
+      emit(record.id, level + 1);
+    }
+  };
+  emit(); return lines.length ? `${LABEL.comments}：${eol}${lines.join(eol)}${eol}` : "";
+}
+function createdAt(record) {
+  const history = Array.isArray(record.history) ? record.history : [];
+  const at = (history.find(event => Array.isArray(event.parents) && !event.parents.length) || history[0])?.at;
+  return typeof at === "string" ? at : "";
+}
+function teamTime(at) { const time = Date.parse(at); return Number.isFinite(time) ? new Date(time + TEAM_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ") : ""; }
+function commentRows(text) {
+  // Escape managed delimiters and this task's anchor; close a dangling fence so it cannot hide the delimiters below.
+  const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
+  let fence = null;
+  for (const row of rows) {
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(row); if (!marker) continue;
+    if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+  }
+  if (fence) rows.push(fence);
+  return rows;
+}
+function syncComments(raw, id, comments) {
+  const task = parsePersonalTasks(raw)?.tasks.find(item => item.data.id === id);
+  if (!task) throw new Error("Personal task no longer exists.");
+  const eol = eolOf(raw), projected = projectComments(comments, id, eol), range = commentRange(task.text, id), content = contentRange(task.text);
+  if (range && content && range.start < content.end && range.end > content.start) throw new Error("Projected comments overlap user-editable content; nothing was overwritten.");
+  if (range && task.primaryStart - task.start >= range.start && task.primaryStart - task.start < range.end) throw new Error("Projected comments overlap the primary checkbox.");
+  const next = `<!-- orbit-comments:begin ${id} ${commentHash(projected)} -->${eol}${projected}<!-- orbit-comments:end ${id} -->${eol}`;
+  if (range && task.text.slice(range.start, range.end) === next) return raw;
+  if (!range && !projected) return raw;
+  const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
+  return raw.slice(0, start) + next + raw.slice(end);
+}
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };
+
+},
 "orbit-core/collab/comment-anchor.js": (module, exports) => {
 "use strict";
 
@@ -12245,1896 +11223,6 @@ function commentTopic(values) {
 module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
 
 },
-"orbit-core/collab/store-layout.js": (module, exports) => {
-"use strict";
-
-/**
- * Collab store layout paths (layout 1 `Agent/collaboration`, layout 2 `Collaboration/`).
- * Incorporates `V3-32` fixes: exact-first root resolution, TFolder filtering in `childNames`,
- * adapter verification in `layoutAt`, and canonical `"Collaboration"` default root spelling.
- */
-
-const { monthOf: baseMonthOf, monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
-
-const LEGACY_ROOT = "Agent/collaboration";
-const CANONICAL_ROOT = "collaboration";
-const ROOT = "Collaboration";
-const LAYOUTS = Object.freeze([1, 2]);
-const lowerRoot = CANONICAL_ROOT;
-
-let rootName = ROOT;
-
-function resolveStoreRoot(names) {
-  const list = Array.isArray(names) ? names.filter(name => typeof name === "string") : [];
-  const exact = list.find(name => name === ROOT) || list.find(name => name === CANONICAL_ROOT);
-  if (exact) return exact;
-  for (const name of list) {
-    if (name.toLowerCase() === lowerRoot) return name;
-  }
-  return ROOT;
-}
-
-function setStoreRoot(name) {
-  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) {
-    throw new Error(`Invalid Orbit store root ${name}.`);
-  }
-  const changed = name !== rootName;
-  rootName = name;
-  return changed;
-}
-
-const storeRootName = () => rootName;
-
-const childNames = (app) => {
-  try {
-    const children = app?.vault?.getRoot?.()?.children;
-    if (!Array.isArray(children)) return [];
-    return children
-      .filter(child => child && (Array.isArray(child.children) || typeof child.name === "string" && !child.extension))
-      .map(child => child.name)
-      .filter(name => typeof name === "string");
-  } catch {
-    return [];
-  }
-};
-
-function followRoot(app) {
-  const names = childNames(app);
-  return names.length ? setStoreRoot(resolveStoreRoot(names)) : false;
-}
-
-const markerPath = () => `${rootName}/store.json`;
-
-const PLACES = Object.freeze({
-  readme: ["README.md", "README.md"],
-  scope: ["settings.json", "team/scope.json"],
-  team: ["team.json", "team/team.json"],
-  members: ["members.json", "team/members.json"],
-  memberFolders: ["member-folders", "team/folders"],
-  tasks: ["tasks", "records/tasks"],
-  tasksBase: ["tasks.base", "records/tasks.base"],
-  decisions: ["decisions", "records/decisions"],
-  canvases: ["canvases", "records/canvases"],
-  releases: ["releases", "records/releases"],
-  events: ["events", "log/events"],
-  history: ["history", "log/history"],
-  packs: ["packs", "log/packs/events"],
-  historyPacks: ["history/packs", "log/packs/history"],
-  purged: ["purged", "log/purged"],
-  flags: ["flags", "log/flags"],
-  admin: ["admin", "log/admin"],
-  documents: ["documents", "log/documents"],
-  accounts: ["accounts", "state/accounts"],
-  devices: ["devices", "state/devices"],
-  anchors: ["anchors", "state/anchors"],
-  index: ["index", "state/index"],
-  conflicts: ["conflicts", "state/conflicts"],
-  reports: ["reports", "reports"],
-  diagnostics: ["diagnostics", "log/diagnostics"],
-  catalog: ["catalog.json", "catalog.json"],
-  explorer: ["explorer-history", "log/explorer"],
-  boards: ["boards", "state/boards"],
-});
-
-const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
-
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string") return false;
-  if (path === folder || path.startsWith(`${folder}/`)) return true;
-  const cut = folder.indexOf("/");
-  const top = cut < 0 ? folder : folder.slice(0, cut);
-  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
-  const rest = path.slice(top.length);
-  const wanted = folder.slice(top.length);
-  return rest === wanted || rest.startsWith(`${wanted}/`);
-}
-
-function canonicalPath(path) {
-  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot
-    || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) {
-    return path;
-  }
-  return `${CANONICAL_ROOT}${path.slice(lowerRoot.length)}`;
-}
-
-function spelledLike(path, built) {
-  if (typeof path !== "string" || typeof built !== "string") return built;
-  const top = path.split("/")[0];
-  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot
-    ? `${top}${built.slice(lowerRoot.length)}`
-    : built;
-}
-
-function rootOf(layout) {
-  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
-  return layout === 2 ? rootName : LEGACY_ROOT;
-}
-
-function storePath(layout, key) {
-  const entry = PLACES[key];
-  if (!entry) throw new Error(`Unknown Orbit store place ${key}.`);
-  return `${rootOf(layout)}/${entry[layout - 1]}`;
-}
-
-function storePaths(layout) {
-  return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)])));
-}
-
-function monthOf(at) {
-  return typeof at === "string" ? baseMonthOf(at) : "";
-}
-
-function recordPath(layout, key, id, at, extension = "json") {
-  const base = storePath(layout, key);
-  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
-  const month = monthOf(at);
-  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
-  return `${base}/${month}/${id}.${extension}`;
-}
-
-function layoutOf(app) {
-  try {
-    followRoot(app);
-    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
-    return file && file.extension === "json" ? 2 : 1;
-  } catch {
-    return 1;
-  }
-}
-
-async function layoutAt(adapter, names = null) {
-  try {
-    const folders = new Set(Array.isArray(names) ? names.filter(n => typeof n === "string") : []);
-    if (typeof adapter?.list === "function") {
-      try {
-        const listing = await adapter.list("");
-        for (const entry of listing?.folders || []) {
-          const seg = String(entry).split("/").filter(Boolean).at(-1);
-          if (seg) folders.add(seg);
-        }
-      } catch { /* Ignore listing errors and probe candidates directly. */ }
-    }
-    const candidates = [];
-    for (const candidate of folders) {
-      if (candidate.toLowerCase() === lowerRoot) candidates.push(candidate);
-    }
-    candidates.sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
-    for (const candidate of candidates) {
-      if (await adapter.exists(`${candidate}/store.json`)) {
-        setStoreRoot(candidate);
-        return 2;
-      }
-    }
-    for (const fallback of [ROOT, CANONICAL_ROOT]) {
-      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) {
-        setStoreRoot(fallback);
-        return 2;
-      }
-    }
-    if (candidates.length) setStoreRoot(resolveStoreRoot(candidates));
-    return (await adapter.exists(markerPath())) ? 2 : 1;
-  } catch {
-    return 1;
-  }
-}
-
-function inStore(path) { return within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT); }
-function inLayout(path, layout) { return within(path, rootOf(layout)); }
-
-function placeOf(path) {
-  if (typeof path !== "string") return null;
-  for (const layout of [2, 1]) {
-    const root = rootOf(layout);
-    if (!within(path, root)) continue;
-    const relative = path === root ? "" : path.slice(root.length + 1);
-    let best = null;
-    for (const [key, entry] of Object.entries(PLACES)) {
-      const folder = entry[layout - 1];
-      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
-      best = { key, folder };
-    }
-    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
-    return { layout, key: "", rest: relative };
-  }
-  return null;
-}
-
-function migratedPath(legacyPath, at = "") {
-  const entry = placeOf(legacyPath);
-  if (!entry || entry.layout !== 1) return "";
-  if (!entry.key) return `${rootOf(2)}/${entry.rest}`;
-  const base = storePath(2, entry.key);
-  if (!entry.rest) return base;
-  if (MONTHLY.includes(entry.key) && /^[^/]+\.json$/.test(entry.rest) && entry.rest !== "README.json") {
-    const month = monthOf(at);
-    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
-    return `${base}/${month}/${entry.rest}`;
-  }
-  return `${base}/${entry.rest}`;
-}
-
-let active = 1;
-const currentLayout = () => active;
-function setLayout(layout) {
-  rootOf(layout);
-  const changed = layout !== active;
-  active = layout;
-  return changed;
-}
-const storeRoot = () => rootOf(active);
-const place = key => storePath(active, key);
-const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
-
-function recordName(key, path) {
-  const base = place(key);
-  if (typeof path !== "string" || path === base || !within(path, base)) return "";
-  const rest = path.slice(base.length + 1);
-  const parts = rest.split("/");
-  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
-  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
-}
-
-function recordFile(app, key, id, extension = "json") {
-  try {
-    const vault = app.vault;
-    const base = place(key);
-    if (active !== 2 || !MONTHLY.includes(key)) {
-      return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
-    }
-    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
-      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
-      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
-      if (file) return file;
-    }
-  } catch { /* An unloading vault has no index. */ }
-  return null;
-}
-
-async function initLayout(app) {
-  setLayout(layoutOf(app));
-  const names = childNames(app);
-  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-  return active;
-}
-
-function watchLayout(plugin, onSwitch = null) {
-  const app = plugin.app;
-  let checking = Promise.resolve();
-  const check = () => (checking = checking.then(async () => {
-    const before = rootName;
-    const names = childNames(app);
-    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-    if (!layoutChanged && before === rootName) return;
-    try {
-      await onSwitch?.(active);
-    } catch (error) {
-      console.error("Orbit: switching the store layout", error);
-    }
-  }));
-  plugin.layoutCheck = check;
-  const relevant = path => typeof path === "string"
-    && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
-  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") {
-    for (const name of ["create", "delete", "rename"]) {
-      plugin.registerEvent(app.vault.on(name, (file, old) => {
-        if (relevant(file?.path) || relevant(old)) void check();
-      }));
-    }
-  }
-  return check;
-}
-
-async function followLayout(plugin, onSwitch = null) {
-  watchLayout(plugin, onSwitch);
-  return initLayout(plugin.app);
-}
-
-module.exports = {
-  LEGACY_ROOT,
-  ROOT,
-  LAYOUTS,
-  resolveStoreRoot,
-  setStoreRoot,
-  storeRootName,
-  followRoot,
-  markerPath,
-  canonicalPath,
-  spelledLike,
-  within,
-  PLACES,
-  GROUPS,
-  MONTHLY,
-  rootOf,
-  storePath,
-  storePaths,
-  monthOf,
-  recordPath,
-  monthFolder,
-  layoutOf,
-  layoutAt,
-  inStore,
-  inLayout,
-  placeOf,
-  migratedPath,
-  currentLayout,
-  setLayout,
-  storeRoot,
-  place,
-  recordAt,
-  recordName,
-  recordFile,
-  initLayout,
-  watchLayout,
-  followLayout,
-};
-Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
-
-},
-"orbit-core/storage/store-layout.js": (module, exports) => {
-"use strict";
-
-/**
- * Shared suite-agnostic store path helpers (month bucketing and state file naming).
- */
-
-const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
-const STATE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const DEVICE_SEG = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
-const EXTENSION = /^[a-z]+$/;
-const STATE_FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.([a-z]+)$/;
-
-function withinFolder(path, folder) {
-  return typeof path === "string" && typeof folder === "string" && folder !== "" && (path === folder || path.startsWith(`${folder}/`));
-}
-
-function monthOf(at) {
-  const time = at instanceof Date ? at.getTime() : typeof at === "number" ? at : typeof at === "string" ? Date.parse(at) : NaN;
-  if (!Number.isFinite(time)) return "";
-  try {
-    const month = new Date(time).toISOString().slice(0, 7);
-    return MONTH.test(month) ? month : "";
-  } catch {
-    return "";
-  }
-}
-
-function monthFolder(name) {
-  return MONTH.test(String(name || ""));
-}
-
-function validStateName(name) {
-  return typeof name === "string" && name.length <= 32 && STATE_NAME.test(name);
-}
-
-function validDeviceId(device) {
-  return typeof device === "string" && device.length <= 64 && DEVICE_SEG.test(device);
-}
-
-function stateFileIn(folder, name, device, extension = "json") {
-  if (!validStateName(name)) throw new Error(`Invalid state file name ${name}.`);
-  if (!validDeviceId(device)) throw new Error(`Invalid device ID ${device}.`);
-  if (typeof extension !== "string" || !EXTENSION.test(extension)) throw new Error(`Invalid state file extension ${extension}.`);
-  return `${folder}/${name}--${device}.${extension}`;
-}
-
-function parseStateFile(fileName) {
-  const match = STATE_FILE.exec(String(fileName || ""));
-  if (!match || match[1].length > 32 || match[2].length > 64) return null;
-  return { name: match[1], device: match[2], extension: match[3] };
-}
-
-module.exports = {
-  MONTH,
-  withinFolder,
-  monthOf,
-  monthFolder,
-  validStateName,
-  validDeviceId,
-  stateFileIn,
-  parseStateFile,
-};
-
-},
-"orbit-core/collab/decisions-tally.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { fencedBlocks } = __orbitUse("orbit-core/markdown/fences.js");
-const {
-  FLAGS_OF, DECISION_FORMAT, TIEBREAK_IGNORED, UUID,
-  DEFINITION, RECHECK_FIELDS, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, DAY,
-  has, plain, ensure, stable, validateFields, teamOf, causalOrder,
-} = __orbitUse("orbit-core/collab/core-constants.js");
-
-function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
-  const values = decision.values;
-  ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
-  ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
-  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
-  ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
-  if (ballot.withdrawn) {
-    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
-    return;
-  }
-  ensure(ballot.choices.length > 0 && (values.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
-  const allowed = new Set([...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])]);
-  ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
-  ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
-}
-
-function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
-  const events = decision?.history || [], states = new Map(), CONFLICT = {};
-  let latest = "";
-  if (events.length < 2) return latest;
-  for (const event of causalOrder(events)) {
-    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
-    let changed = false;
-    for (const field of fields) {
-      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
-      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
-      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
-    }
-    states.set(event.id, state);
-    if (changed && event.at > latest) latest = event.at;
-  }
-  return latest;
-}
-
-function voidReason(values, actor, choices, at, deadline = values.closesAt) {
-  if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
-  if (deadline && Date.parse(at) > Date.parse(deadline)) return "deadline";
-  const options = new Set(values.options.map((item) => item.id));
-  if (choices.some((choice) => choice !== "other" && !options.has(choice))) return "option-removed";
-  if (choices.includes("other") && !values.allowOther) return "other-disabled";
-  if (values.mode !== "multiple" && choices.length > 1) return "mode";
-  return "";
-}
-
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
-  const values = decision.values;
-  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
-    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
-  if (Object.keys(decision.conflicts).length) return tally;
-  const ends = deadline === undefined ? values.closesAt : deadline;
-  for (const item of values.options) tally.counts[item.id] = 0;
-  if (values.allowOther) tally.counts.other = 0;
-  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
-  tally.editedAt = definitionChangedAt(decision);
-  const seen = new Set();
-  for (const ballot of ballots) {
-    if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
-    let actor, at;
-    try {
-      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
-      actor = ballot.values.owner;
-      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
-      validateFields("ballot", ballot.values, true);
-      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
-      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
-    } catch { tally.excluded++; continue; }
-    seen.add(actor);
-    const { choices, otherText, withdrawn } = ballot.values;
-    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
-    const reason = voidReason(values, actor, choices, at, ends);
-    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
-    tally.voters++;
-    for (const choice of choices) tally.counts[choice]++;
-    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
-  }
-  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
-  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
-  tally.quorumMet = tally.voters >= values.quorum;
-  const result = tally.result;
-  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
-  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
-    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
-    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
-    if (format >= DECISION_FORMAT && leaders.length === 1 && leaders[0] === "other") {
-      const answers = new Set(tally.ballots.filter((ballot) => ballot.choices.includes("other")).map((ballot) => ballot.otherText.trim().replace(/\s+/g, " ")));
-      if (answers.size === 1) {
-        result.winner = "other";
-        result.otherText = [...answers][0];
-      } else {
-        result.other = true;
-      }
-    } else if (leaders.length === 1) result.winner = leaders[0];
-    else result.tied = leaders;
-  }
-  return tally;
-}
-
-function extensionSince(record) {
-  const opened = openedAt(record), changed = definitionChangedAt(record, TALLY_FIELDS);
-  return opened > changed ? opened : changed;
-}
-
-function extensionOf(record, flags = []) {
-  if (!record || record.kind !== "decision" || !record.values?.closesAt) return null;
-  const since = extensionSince(record);
-  let best = null;
-  for (const flag of flags) {
-    if (flag.flag !== "extension" || (flag.since || "") !== since) continue;
-    if (!best || flag.extensions > best.extensions || (flag.extensions === best.extensions && flag.at < best.at)) {
-      best = { extensions: flag.extensions, deadline: flag.deadline, reason: flag.reason, since, at: flag.at, actor: flag.actor, flag: flag.id };
-    }
-  }
-  return best;
-}
-
-function voteDeadline(record, ballots, format, now) {
-  const values = record.values, closesAt = values.closesAt;
-  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
-  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
-  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
-  const startAt = Date.parse(closesAt);
-  let at = startAt, extensions = 0, unanswered = "", counted = 0;
-  const persisted = record.extension && record.extension.since === extensionSince(record) ? record.extension : null;
-  if (persisted && persisted.extensions > 0 && Number.isFinite(Date.parse(persisted.deadline)) && startAt + VOTE_GRACE_MS <= now) {
-    const capped = Math.min(persisted.extensions, MAX_EXTENSIONS);
-    const floorAt = Math.max(startAt + capped * length, Date.parse(persisted.deadline));
-    if (floorAt > at) {
-      at = floorAt;
-      extensions = capped;
-      const priorWindowEnd = startAt + (extensions - 1) * length;
-      while (counted < times.length && times[counted] <= priorWindowEnd) counted++;
-      unanswered = persisted.reason || (counted ? "quorum" : "empty");
-    }
-  }
-  while (at + VOTE_GRACE_MS <= now) {
-    while (counted < times.length && times[counted] <= at) counted++;
-    if (counted > 0 && counted >= values.quorum) break;
-    unanswered = counted ? "quorum" : "empty";
-    if (extensions >= MAX_EXTENSIONS) break;
-    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
-    at += steps * length; extensions += steps;
-  }
-  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
-}
-
-function latestWith(history, field) {
-  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
-  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
-  let latest = null;
-  for (const event of history || []) {
-    if (!has(event.patch || {}, field)) continue;
-    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
-    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
-  }
-  return latest;
-}
-
-function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
-  const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
-  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
-    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
-  if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
-    if (values.status === "draft") state.phase = "draft";
-    else if (values.status === "closed") state.phase = "closed";
-    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
-    if (state.conflicted) state.waiting = "owner";
-    return state;
-  }
-  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
-  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
-  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
-  const result = state.result = state.tally.result;
-  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
-  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
-  else if (state.deadline && time >= Date.parse(state.deadline)) {
-    state.phase = "ended";
-    if (result.empty || result.belowQuorum) state.waiting = "owner";
-    else if (result.kind === "multiple") state.decidedBy = "votes";
-    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
-    else if (result.other) state.waiting = "owner";
-    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
-    else state.waiting = "tiebreak";
-  }
-  return state;
-}
-
-function tiedAt(record, ballots, team, time) {
-  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
-  if (!deadline || time < Date.parse(deadline)) return [];
-  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
-}
-
-function openedAt(record) {
-  let latest = "";
-  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
-  return latest;
-}
-
-function tiebreakSince(record) {
-  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
-  return opened > changed ? opened : changed;
-}
-
-function tiebreakOf(record, flags, team, notes, ballots = []) {
-  if (record.kind !== "decision") return null;
-  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
-  let found = null;
-  for (const flag of flags) {
-    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
-    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
-    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
-  }
-  return found;
-}
-
-function parseDecisionBlock(source) {
-  ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
-  const value = JSON.parse(source);
-  ensure(plain(value) && Object.keys(value).length === 1 && UUID.test(value.id), "Expected JSON containing only a UUID id.");
-  return value;
-}
-
-const isDecisionFence = info => String(info || "").split(/\s+/)[0] === "orbit-decision";
-const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function decisionBlocks(text) {
-  const found = [];
-  for (const block of fencedBlocks(text)) {
-    if (!isDecisionFence(block.info)) continue;
-    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch { /* Not a reference. */ }
-  }
-  return found;
-}
-
-module.exports = {
-  validateBallot,
-  definitionChangedAt,
-  voidReason,
-  tallyDecision,
-  voteDeadline,
-  extensionSince,
-  extensionOf,
-  latestWith,
-  decisionState,
-  tiedAt,
-  openedAt,
-  tiebreakSince,
-  tiebreakOf,
-  parseDecisionBlock,
-  isDecisionFence,
-  decisionBlocks,
-};
-
-},
-"orbit-collab-core/activity.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/activity.js");
-
-},
-"orbit-core/collab/activity.js": (module, exports) => {
-"use strict";
-
-// Activity rows for Orbit Notify (Orbit-Tools/docs/orbit-notifications-design.md, sections 3 and 4): the net change from
-// base to head made by other members, classified for one reader. Rows hold kinds, logins, paths, lines, IDs and times, never text.
-const { validLogin, validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS } = __orbitUse("orbit-core/collab/core.js");
-const { storePath, recordPath, recordAt, inStore, ROOT, PLACES, canonicalPath, spelledLike } = __orbitUse("orbit-core/collab/store-layout.js");
-const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = __orbitUse("orbit-core/collab/markdown.js");
-const { documentAuthors, documentOwner } = __orbitUse("orbit-core/collab/document-metadata.js");
-const { resolveAnchor, commentTopic, normalized } = __orbitUse("orbit-core/collab/comment-anchor.js");
-const { isPersonalTaskPath, parsePersonalTasks, MEMBER_FILE } = __orbitUse("orbit-core/collab/personal-tasks.js");
-const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
-// Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
-const { contentKeys } = __orbitUse("orbit-core/collab/reveal.js");
-const { parseTrailers, HOLD_MS, STALE_MS, GROUP_GAP_MS } = __orbitUse("orbit-core/collab/editing.js");
-// The line diff (Myers) lives in diff.js, shared with Notify's excerpts and the diff view of document changes.
-const { diffKeys } = __orbitUse("orbit-core/ui/diff.js");
-const { lineStarts, lineAt } = __orbitUse("orbit-core/collab/excerpt.js");
-
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-// Journal event files in either store layout: events/<id>.json (layout 1) or log/events/<YYYY-MM>/<id>.json (layout 2).
-// Paths come from Git as committed, so a layout 2 root may be spelled collaboration/ or Collaboration/ (0.1.0): the root
-// is compared without regard to case, and paths built here take the spelling of the path they belong to.
-const LAYOUT2_EVENTS = () => canonicalPath(`${ROOT}/${PLACES.events[1]}`);
-const EVENT = { test: path => typeof path === "string" && (new RegExp(`^${storePath(1, "events")}/[0-9a-f-]{36}\\.json$`).test(path)
-  || new RegExp(`^${LAYOUT2_EVENTS()}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$`).test(canonicalPath(path))) };
-const layout2Event = path => canonicalPath(path).startsWith(`${LAYOUT2_EVENTS()}/`);
-// Where an event's file belongs in the layout of `path`.
-const eventHome = (path, event) => layout2Event(path) ? spelledLike(path, recordPath(2, "events", event.id, event.at)) : `${storePath(1, "events")}/${event.id}.json`;
-// Where the admin receipt of an event at `path` lives, in the same layout (core.js: the admin behind an event written in
-// the record owner's name).
-const receiptHome = (path, event) => layout2Event(path) ? spelledLike(path, recordPath(2, "admin", event.id, event.at)) : `${storePath(1, "admin")}/${event.id}.json`;
-const BOARD = MEMBER_FILE("个人看板\\.md");
-const MANAGED = new Set(["personal-tasks", "personal-board"]);
-// The scanner's decision tags (markdown.js); a tag inside inline code never marks a request.
-const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
-// Orbit markers: ^orbit-… block anchors and the orbit-id, orbit-container-id and orbit-status comments.
-const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g;
-const FRONTMATTER = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-const REGULAR = /^100(?:644|755)$/;
-const MAX_EVENT = 65536, CHUNK = 100, SIMILAR = 0.8;
-// An agent-assisted commit carries an `Assisted-by: <agent>:<model>` trailer (TeamHub requires it on every commit an agent
-// helped write; Orbit Sync's own commits never carry one). Rows whose sender made such a commit say so (`agent: true`).
-const ASSISTED = /^Assisted-by:[ \t]*\S/mi;
-const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
-const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const byTime = (a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id));
-// Key-order-independent JSON, to tell a changed field value from a repeated one.
-const stable = value => Array.isArray(value) ? `[${value.map(stable).join(",")}]` : plain(value) ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}` : JSON.stringify(value);
-// The review decision of an agent page, recognized by its shape (as in reminders.js): its page review is its notice.
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map(option => option.id).join(",");
-const reviewDecision = values => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map(option => option.id).join(",") === REVIEW_OPTION_IDS;
-const limit = (value, fallback) => Number.isSafeInteger(value) && value >= 0 ? value : fallback;
-const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
-// Missing Git, a disposed reader or a refused spawn fail the whole batch, so Notify keeps its cursor.
-const fatal = error => ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"].includes(error?.code);
-// A line's text as mention row IDs key it: Orbit markers out, white space collapsed (not reveal.js's hashed lineKey).
-const mentionText = line => line.replace(MARKERS, " ").replace(/\s+/g, " ").trim();
-const squash = keys => keys.join("").replace(/\s+/g, "");
-// Link destinations: what Obsidian rewrites in other notes (and in a moved note) when a page moves or is renamed. A wikilink
-// keeps only its alias, a Markdown link its text and title, so a changed target, relative depth or %20 encoding is no edit.
-const LINKS = /(!?\[\[)[^\]|\n]*(\|[^\]\n]*)?\]\]|\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(\s+"[^"\n]*")?\)/g;
-const linkless = key => key.replace(LINKS, (match, open, alias, title) => (open ? `${open}${alias || ""}]]` : `](${title || ""})`));
-const stripCode = line => line.replace(/(`+)[\s\S]*?\1/g, " ");
-function rowId(actor, ...parts) { return digest(JSON.stringify([actor, ...parts])); }
-function iso(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; } catch { return false; }
-}
-function entityId(kind, id) {
-  if (kind === "member") return validLogin(id);
-  if (kind === "ballot" || kind === "reaction") return typeof id === "string" && UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  return typeof id === "string" && UUID.test(id);
-}
-// The journal's envelope rules (core.js), applied to an event read from Git before Identity has loaded it. A marked admin
-// event (written by 0.0.9 only) carries `admin: true`, never on a creation and only for comments, decisions and tasks.
-function parseEvent(path, blob) {
-  try {
-    if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_EVENT) return null;
-    const event = JSON.parse(blob.text), marked = plain(event) && has(event, "admin");
-    if (!plain(event) || Object.keys(event).sort().join(",") !== (marked ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema")
-      || (marked && (event.admin !== true || !["comment", "decision", "task"].includes(event.entity))) || event.schema !== 1 || !UUID.test(event.id)
-      || path !== eventHome(path, event) || !validLogin(event.actor) || !iso(event.at) || !entityId(event.entity, event.entityId) || !plain(event.patch)
-      || !Array.isArray(event.parents) || event.parents.length > 1000 || new Set(event.parents).size !== event.parents.length
-      || event.parents.some(id => typeof id !== "string" || !UUID.test(id) || id === event.id)) return null;
-    const creation = !event.parents.length;
-    if (!Object.keys(event.patch).length || (creation ? marked || event.patch.owner !== event.actor : has(event.patch, "owner"))) return null;
-    validateFields(event.entity, event.patch, creation);
-    return event;
-  } catch { return null; }
-}
-function dice(a, b) {
-  if (a === b) return 1;
-  if (a.length < 2 || b.length < 2) return 0;
-  const grams = new Map(); let hits = 0;
-  for (let i = 0; i < a.length - 1; i++) { const gram = a.slice(i, i + 2); grams.set(gram, (grams.get(gram) || 0) + 1); }
-  for (let i = 0; i < b.length - 1; i++) { const gram = b.slice(i, i + 2), left = grams.get(gram); if (left) { hits++; grams.set(gram, left - 1); } }
-  return (2 * hits) / (a.length + b.length - 2);
-}
-// Sending a page's mentions again: raising its `orbit_notify_round` announces every mention in it once more, once per
-// round. The page's owner and contributors, the team's maintainers and the logins the page lists in
-// `orbit_notify_senders` may do it (`all` lets every member); otherwise each mention is announced once.
-const notifyRound = properties => { const value = Number(properties?.orbit_notify_round); return Number.isSafeInteger(value) && value > 0 ? value : 0; };
-function notifySenders(properties) {
-  const value = properties?.orbit_notify_senders, list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
-  return list.filter(item => typeof item === "string").map(item => item.trim().replace(/^@/, "").toLowerCase()).filter(Boolean);
-}
-function mayResend(login, properties = {}, maintainers = []) {
-  if (!validLogin(login)) return false;
-  const senders = notifySenders(properties), team = (Array.isArray(maintainers) ? maintainers : []).map(item => String(item).toLowerCase());
-  return team.includes(login) || documentOwner(properties) === login || documentAuthors(properties).includes(login) || senders.includes("all") || senders.includes(login);
-}
-// The file line (1-based) of `orbit_notify_round` in a page's front matter, or 0.
-const roundLine = prefix => { const index = String(prefix || "").split("\n").findIndex(text => /^\s*(?:"orbit_notify_round"|'orbit_notify_round'|orbit_notify_round)\s*:/.test(text)); return index < 0 ? 0 : index + 1; };
-async function planBatch({ git, cursor }) {
-  const head = await git.head();
-  if (!head) return { action: "none", head: null };
-  if (typeof cursor !== "string" || !cursor) return { action: "baseline", head };
-  if (cursor === head) return { action: "none", head };
-  if (!SHA.test(cursor) || !await git.exists(cursor)) return { action: "rewritten", head, cursor };
-  if (await git.isAncestor(head, cursor)) return { action: "none", head };
-  const base = await git.mergeBase(cursor, head);
-  return base ? { action: "analyze", base, head } : { action: "rewritten", head, cursor };
-}
-
-// scope (optional) narrows a batch: { events: false } skips journal event files, { pages: false } skips pages and member
-// task documents, and a change scope { paths, sender, key, at } analyzes one editing change of one note (groupChanges):
-// only the diff of those paths, only rows whose sender is the change's author ("<login>" or "email:<address>"), row IDs
-// keyed by the change instead of the batch head, and the change's last commit time as the rows' time. commits (optional)
-// are the batch's commits as git.log returns them, so a caller that already read them saves a Git call.
-async function analyzeBatch({ git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null, limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null, maintainers = [] }) {
-  if (!validLogin(actor) || !SHA.test(base || "") || !SHA.test(head || "")) throw new Error("Activity needs a reader login and base and head commits.");
-  if (typeof allowed !== "function" || typeof parseYaml !== "function") throw new Error("Activity needs Identity's scope predicate and parseYaml.");
-  const maxPaths = limit(limits?.maxPaths, 2000), bulkFiles = limit(limits?.bulkFiles, 20), budget = Number.isFinite(limits?.budget) && limits.budget > 0 ? limits.budget : Infinity;
-  const started = Date.now(), roster = Array.isArray(members) ? members : [];
-  const only = scope && typeof scope.key === "string" && scope.key ? scope : null, wantEvents = scope?.events !== false && !only, wantPages = scope?.pages !== false;
-  // With details, so each commit's message tells whether an agent helped write it.
-  // A batch of journal events only (pages: false) diffs only the event folders of both layouts and both root spellings,
-  // never the whole tree (0.1.0).
-  const eventRoots = () => [...new Set([storePath(1, "events"), LAYOUT2_EVENTS(), spelledLike("Collaboration/x", LAYOUT2_EVENTS())])];
-  const commits = Array.isArray(given) ? given : await git.log(base, head, { details: true });
-  const changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head, !wantPages && wantEvents ? eventRoots() : []);
-  // In a change scope only the change's author sends rows: another member's lines in the same span belong to their own change.
-  const authorKey = author => (author?.login ? author.login : `email:${String(author?.email || "").toLowerCase()}`);
-  const fromChange = author => !only || !only.sender || authorKey(author) === only.sender;
-  const rows = new Map(), notices = new Map(), touched = new Map();
-  for (const commit of commits) for (const entry of commit.paths || []) for (const path of new Set([entry.path, entry.oldPath].filter(Boolean))) {
-    if (!touched.has(path)) touched.set(path, []);
-    touched.get(path).push({ login: commit.login || null, email: String(commit.email || "").toLowerCase(), at: commit.at || 0, deleted: entry.status === "D",
-      assisted: ASSISTED.test(String(commit.message || "")) });
-  }
-  // Whether the author's commits among `who` (one path's touchers) include an agent-assisted one.
-  const assistedBy = (who, author) => {
-    const login = author?.login || null, email = String(author?.email || "").toLowerCase();
-    return (who || []).some(entry => entry.assisted && (login ? entry.login === login : Boolean(email) && entry.email === email));
-  };
-  const headAt = commits.reduce((latest, commit) => Math.max(latest, commit.at || 0), 0) || Date.now();
-  // Renames count for both names; the list is ordered by commit time, oldest first.
-  const touchers = change => [...new Set([change.path, change.oldPath].filter(Boolean))].flatMap(path => touched.get(path) || []).sort((a, b) => a.at - b.at);
-  const latestAt = (who, author = null) => {
-    const email = String(author?.email || "").toLowerCase();
-    const own = author ? who.filter(entry => author.login ? entry.login === author.login : entry.email === email) : who;
-    return (own.length ? own : who).reduce((latest, entry) => Math.max(latest, entry.at), 0) || headAt;
-  };
-  const notice = (reason, path, key) => {
-    const id = rowId(actor, "notice", reason, path || "", key || "");
-    if (!notices.has(id)) notices.set(id, { id, kind: "notice", reason, ...(path ? { path } : {}), at: latestAt(touched.get(path) || []) });
-  };
-  // The observing reader is never the sender of a row.
-  const add = row => { if (row.sender !== actor && !rows.has(row.id)) rows.set(row.id, row); };
-  const permitted = path => { try { return allowed(path) === true; } catch { return false; } };
-  const visible = path => typeof path === "string" && safePath(path) && !protectedPath(path) && !inStore(path) && permitted(path);
-  const managed = path => isPersonalTaskPath(path) || BOARD.test(path);
-
-  // Git pairs a rename only above its similarity threshold. An edited move into or out of a place the reader cannot see
-  // (Archive, private, out of scope) shows as a delete and an add; match those by name so the move produces nothing.
-  const leaf = path => path.split("/").at(-1);
-  const unseen = { A: new Map(), D: new Map() };
-  for (const change of changes) if (unseen[change.status] && !visible(change.path)) {
-    const names = unseen[change.status]; if (!names.has(leaf(change.path))) names.set(leaf(change.path), []); names.get(leaf(change.path)).push(change.path);
-  }
-  const movedUnseen = change => change.status in unseen && Boolean(unseen[change.status === "D" ? "A" : "D"].get(leaf(change.path))?.length);
-  // Path checks run before any read; paths only the reader's commits touched (or only merges) are skipped unread.
-  const eventFiles = [], pages = [], taskFiles = [];
-  for (const change of changes) {
-    const who = touchers(change);
-    if (who.every(entry => entry.login === actor)) continue;
-    if (change.status === "A" && EVENT.test(change.path) && REGULAR.test(change.newMode || "100644")) { if (wantEvents) eventFiles.push({ change, who }); continue; }
-    if (!wantPages) continue;
-    // Member task documents are read for their task blocks only (assigned-task rows), never for mentions or edits.
-    if ([change.path, change.oldPath].some(path => path && isPersonalTaskPath(path))) {
-      if (visible(change.path) && !movedUnseen(change) && (change.status !== "R" || visible(change.oldPath))) taskFiles.push({ change, who });
-      continue;
-    }
-    if (!visible(change.path) || managed(change.path) || movedUnseen(change)) continue;
-    // A move out of a skipped place is never read; a move into one already failed the check above.
-    if (change.status === "R" && (!visible(change.oldPath) || managed(change.oldPath))) continue;
-    pages.push({ change, who });
-  }
-  let chain;
-  // A batch that spans one commit cannot be split, so it is analyzed whatever its size.
-  const split = async () => {
-    if (chain === undefined) chain = typeof git.ancestry === "function" ? await git.ancestry(base, head) : [...new Set([...commits.map(commit => commit.sha), head])];
-    return chain.length > 1 ? { rows: [], notices: [], tooLarge: { commits: [...chain] } } : null;
-  };
-  const overBudget = () => Date.now() - started > budget;
-  if (eventFiles.length + pages.length + taskFiles.length > maxPaths) { const parts = await split(); if (parts) return parts; }
-
-  // Journal lookups: the event content comes from Git; the journal (one poll behind at most) supplies older records.
-  const batch = new Map();
-  // Event ID → the admin who wrote it in the record owner's name (admin receipts, below).
-  const authors = new Map();
-  // Event ID → the commits that added its file, so a row can say that an agent helped write it.
-  const eventWho = new Map();
-  const recordOf = (kind, id) => { try { return journal?.get?.(kind, id) || null; } catch { return null; } };
-  // Deleting hides a comment thread or decision behind a receipt while its event files stay: hidden records announce nothing.
-  const hiddenOf = (kind, id) => { try { return Boolean(id && journal?.hidden?.(kind, id)); } catch { return false; } };
-  const historyOf = (kind, id) => {
-    const all = new Map();
-    for (const event of recordOf(kind, id)?.history || []) if (event?.id) all.set(event.id, event);
-    for (const event of batch.get(`${kind}/${id}`) || []) all.set(event.id, event);
-    return [...all.values()].sort(byTime);
-  };
-  const valuesOf = (kind, id) => {
-    const record = recordOf(kind, id);
-    if (record?.values) return { ...record.values, ...(Array.isArray(record.assignees) ? { assignees: record.assignees } : {}), ...(record.source?.path ? { sourcePath: record.source.path } : {}) };
-    const root = historyOf(kind, id).find(event => !event.parents?.length);
-    return root ? { ...root.patch, owner: root.patch.owner || root.actor } : null;
-  };
-  // Who sends an event's rows: its actor, or the admin of a valid receipt when the event went out in the owner's name.
-  const senderOf = event => {
-    const by = authors.get(event.id);
-    return by && valuesOf(event.entity, event.entityId)?.owner === event.actor ? by : event.actor;
-  };
-  // An event whose file the sender committed with an Assisted-by trailer was written with an agent's help. Events that an
-  // agent wrote through the agent bridge reach Git in Orbit Sync's commits, which carry no trailer: they cannot be told apart.
-  const agentOf = event => assistedBy(eventWho.get(event.id), { login: senderOf(event) });
-  const latest = (kind, id, field) => { let value; for (const event of historyOf(kind, id)) if (has(event.patch, field)) value = event.patch[field]; return value; };
-  const ancestors = (event, kind, id) => {
-    const known = new Map(historyOf(kind, id).map(item => [item.id, item])), seen = new Set(), stack = [...event.parents], found = [];
-    while (stack.length) {
-      const parent = known.get(stack.pop());
-      if (!parent || seen.has(parent.id)) continue;
-      seen.add(parent.id); found.push(parent); stack.push(...(parent.parents || []));
-    }
-    return found.sort(byTime);
-  };
-  // The record as the event's ancestors left it, applied parents first: times can tie, or differ between devices.
-  const priorOf = (event, kind, id) => {
-    const found = ancestors(event, kind, id), inside = new Set(found.map(item => item.id)), waiting = new Map(), children = new Map(), prior = {};
-    for (const item of found) {
-      const parents = (item.parents || []).filter(parent => inside.has(parent));
-      waiting.set(item.id, parents.length);
-      for (const parent of parents) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(item); }
-    }
-    const ready = found.filter(item => !waiting.get(item.id));
-    while (ready.length) {
-      ready.sort(byTime);
-      const item = ready.shift();
-      Object.assign(prior, item.patch);
-      for (const child of children.get(item.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
-    }
-    return prior;
-  };
-  const hit = text => {
-    let all = false;
-    for (const span of mentionSpans(typeof text === "string" ? text : "", roster)) { if (span.login === actor) return "direct"; if (span.all === true) all = true; }
-    return all ? "all" : null;
-  };
-  const headTexts = new Map();
-  const headText = async path => {
-    if (!headTexts.has(path)) {
-      const blob = (await git.blobs([`${head}:${path}`])).get(`${head}:${path}`);
-      if (blob?.tooLarge) notice("file-too-large", path, String(blob.size));
-      headTexts.set(path, typeof blob?.text === "string" ? blob.text : null);
-    }
-    return headTexts.get(path);
-  };
-  const frontmatter = raw => { try { const value = splitFrontmatter(raw, parseYaml).properties; return plain(value) ? value : {}; } catch { return {}; } };
-  const ownsPage = fm => documentAuthors(fm).includes(actor) || documentOwner(fm) === actor;
-
-  const loaded = [];
-  if (eventFiles.length) {
-    // A mirror of a legacy event that the repository already held at base is not new, nor is an event that the store
-    // move (or a later tidy) carried from Agent/collaboration/events/ into layout 2. Existence only: nothing is read.
-    const name = change => change.path.slice(change.path.lastIndexOf("/") + 1);
-    const specs = change => [`${base}:${LEGACY_ROOT}/${name(change)}`, ...(layout2Event(change.path) ? [`${base}:${storePath(1, "events")}/${name(change)}`] : [])];
-    const mirrors = await git.blobs(eventFiles.flatMap(({ change }) => specs(change)), { check: true });
-    const fresh = eventFiles.filter(({ change }) => specs(change).every(spec => { const found = mirrors.get(spec); return !found || found.missing; }));
-    const bodies = fresh.length ? await git.blobs(fresh.map(({ change }) => `${head}:${change.path}`)) : new Map();
-    // An event equal to its copy in a history pack was written back (a restore, a repair or a write to a packed topic):
-    // it is old, not new. It still serves as an ancestor of the batch's new events; a late event no pack holds is new.
-    // One token per batch: the journal refreshes at most once per batch for records it does not know yet.
-    const token = {};
-    const packedOf = async (event, key) => {
-      try { const copy = await journal?.packedEvent?.(event.id, key, token); return Boolean(copy) && JSON.stringify(copy) === JSON.stringify(event); }
-      catch { return false; }
-    };
-    const paths = new Map();
-    for (const { change } of fresh) {
-      const event = parseEvent(change.path, bodies.get(`${head}:${change.path}`));
-      if (!event) { notice("event-unreadable", change.path); continue; }
-      const key = `${event.entity}/${event.entityId}`;
-      if (!batch.has(key)) batch.set(key, []);
-      batch.get(key).push(event);
-      if (!await packedOf(event, key)) { loaded.push(event); paths.set(event.id, change.path); eventWho.set(event.id, touched.get(change.path) || []); }
-    }
-    // Admin receipts at head of the new events that are not creations: an admin wrote them in the owner's name, so the
-    // admin sends their rows (a receipt is checked against its event here and against the record's owner below).
-    const candidates = loaded.filter(event => event.parents.length && event.admin !== true && ["comment", "decision", "task"].includes(event.entity));
-    if (candidates.length) {
-      let receipts = new Map();
-      try { receipts = await git.blobs(candidates.map(event => `${head}:${receiptHome(paths.get(event.id), event)}`)); } catch (error) { if (fatal(error)) throw error; }
-      for (const event of candidates) {
-        const blob = receipts.get(`${head}:${receiptHome(paths.get(event.id), event)}`);
-        if (typeof blob?.text !== "string") continue;
-        try {
-          const receipt = JSON.parse(blob.text);
-          adminReceiptEnvelope(receipt);
-          if (receipt.event === event.id && receipt.entity === event.entity && receipt.entityId === event.entityId && receipt.at === event.at && receipt.owner === event.actor) authors.set(event.id, receipt.admin);
-        } catch { /* Not a receipt of this event: the owner stays the sender. */ }
-      }
-    }
-    // Packed records that the new events belong to or refer to (parent, document root, decision, comment) are loaded
-    // first, in one thaw, so a late reply under a packed comment still finds its parent and topic.
-    if (loaded.length && typeof journal?.thaw === "function") {
-      const keys = new Set();
-      for (const event of loaded) {
-        const patch = event.patch;
-        keys.add(`${event.entity}/${event.entityId}`);
-        if (patch.decisionId) keys.add(`decision/${patch.decisionId}`);
-        if (patch.documentId) keys.add(`comment/${patch.documentId}`);
-        if (patch.commentId) keys.add(`comment/${patch.commentId}`);
-        if (patch.parentId) keys.add(`${event.entity === "task" ? "task" : "comment"}/${patch.parentId}`);
-      }
-      const list = [...keys];
-      for (let at = 0; at < list.length; at += 1000) {
-        try { await journal.thaw({ keys: list.slice(at, at + 1000) }); } catch { /* An unreadable pack leaves those records unresolved. */ }
-      }
-    }
-  }
-  const topicContext = async (topic, values, id) => {
-    if (topic.kind === "document") {
-      const root = topic.id === id ? values : valuesOf("comment", topic.id), anchor = root?.anchor;
-      if (!plain(anchor) || typeof anchor.path !== "string") return null;
-      let location = null;
-      try { location = locate ? await locate(topic.id) : null; } catch { location = null; }
-      const path = typeof location?.path === "string" && location.path ? location.path : anchor.path;
-      return visible(path) ? { path, location, readable: !managed(path) } : null;
-    }
-    const info = valuesOf(topic.kind, topic.id), path = typeof info?.sourcePath === "string" ? info.sourcePath : "";
-    if (path && (!permitted(path) || protectedPath(path))) return null;
-    return { path, info };
-  };
-  // First line of a range thread root when the reader wrote any of its anchored lines (resolved and blamed at head), else 0.
-  const anchoredLine = async (context, anchor) => {
-    const raw = await headText(context.path);
-    if (raw === null) return 0;
-    const text = normalized(raw), located = context.location;
-    let found = located?.status === "attached" && located.path === context.path && Number.isInteger(located.from) && Number.isInteger(located.to)
-      && text.slice(located.from, located.to) === anchor.quote ? { from: located.from, to: located.to } : null;
-    if (!found) { try { const resolved = resolveAnchor(anchor, raw); if (resolved.status === "attached") found = resolved; } catch { found = null; } }
-    if (!found) return 0;
-    const lines = text.split("\n"), first = text.slice(0, found.from).split("\n").length, span = text.slice(found.from, found.to).replace(/\n$/, "").split("\n").length;
-    const wanted = range(first, first + Math.min(span, 500)).filter(line => lines[line - 1]?.trim());
-    const authors = await git.blame(head, context.path, wanted);
-    return [...authors.values()].some(author => author.login === actor) ? first : 0;
-  };
-  const threadOwner = (topic, values, id) => {
-    if (topic.kind === "document") return topic.id === id ? values.owner : valuesOf("comment", topic.id)?.owner;
-    let owner = values.owner, parent = values.parentId || "", guard = 0;
-    while (parent && guard++ < 1000) { const next = valuesOf("comment", parent); if (!next) break; owner = next.owner; parent = next.parentId || ""; }
-    return owner;
-  };
-  let joinedAt = null;
-  // Earliest comment of the reader per topic, from the journal: the reader's own event files are never read from Git.
-  const joined = topic => {
-    if (!joinedAt) {
-      joinedAt = new Map();
-      let list = [];
-      try { list = journal?.list?.("comment") || []; } catch { list = []; }
-      for (const record of list) {
-        if (record?.values?.owner !== actor || record.values.deleted) continue;
-        const own = commentTopic(record.values), key = `${own.kind}:${own.id}`, at = record.history?.[0]?.at || "";
-        if (!joinedAt.has(key) || at < joinedAt.get(key)) joinedAt.set(key, at);
-      }
-    }
-    return joinedAt.get(`${topic.kind}:${topic.id}`);
-  };
-  const commentEvent = async event => {
-    const id = event.entityId, creation = !event.parents.length, values = creation ? { ...event.patch, owner: event.actor } : valuesOf("comment", id);
-    if (!values || event.patch.deleted === true || latest("comment", id, "deleted") === true || hiddenOf("comment", id)) return;
-    // A creation, or a later text edit that adds a mention, is announced; other edits are not.
-    if (!creation && !has(event.patch, "text")) return;
-    const topic = commentTopic(values);
-    // A hidden decision hides its discussion; a hidden document thread root hides its replies.
-    if (!topic.id || (topic.kind === "decision" && hiddenOf("decision", topic.id)) || (topic.kind === "document" && hiddenOf("comment", topic.id))) return;
-    const context = await topicContext(topic, values, id);
-    if (!context) return;
-    // One sender's comments on one document fold together whatever thread they are in; task and decision topics fold per topic.
-    const sender = senderOf(event);
-    const group = topic.kind === "document" ? `thread:document:${context.path}:${sender}` : `thread:${topic.kind}:${topic.id}:${sender}`;
-    const row = (key, reason, line = 0) => add({ id: key, group, kind: "comment", reason, sender, senders: [sender],
-      path: context.path, line, eventId: event.id, commentId: id, topicKind: topic.kind, topicId: topic.id, decisionId: topic.kind === "decision" ? topic.id : "",
-      agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head });
-    const mention = hit(event.patch.text);
-    // One mention row per comment: an edit announces only a mention that none of its earlier versions had.
-    if (mention && (creation || !ancestors(event, "comment", id).some(item => hit(item.patch.text)))) {
-      return row(rowId(actor, "comment-mention", id), mention === "all" ? "comment-mention-all" : "comment-mention");
-    }
-    if (!creation) return;
-    const parentId = values.parentId || "", key = rowId(actor, "comment", event.id);
-    if (parentId && valuesOf("comment", parentId)?.owner === actor) return row(key, "replied-to-you");
-    if (topic.kind === "document" && !parentId && topic.id === id && context.readable) {
-      if (values.anchor?.kind === "range") { const line = await anchoredLine(context, values.anchor); if (line) return row(key, "commented-your-text", line); }
-      // A whole-page thread, or a range on lines that others wrote, tells the page's author or owner.
-      if (["range", "document"].includes(values.anchor?.kind)) { const raw = await headText(context.path); if (raw !== null && ownsPage(frontmatter(raw))) return row(key, "commented-your-document"); }
-    }
-    if (topic.kind === "task" && context.info && (context.info.owner === actor || [...(context.info.assignees || []), context.info.assignee].includes(actor))) return row(key, "commented-your-task");
-    if (topic.kind === "decision" && context.info?.owner === actor) return row(key, "commented-your-decision");
-    const first = joined(topic);
-    if (threadOwner(topic, values, id) === actor || (first !== undefined && first < event.at)) return row(key, "replied-in-thread");
-  };
-  // A result is the owner's step into "closed with a result": closing after the outcome was set, setting it after closing,
-  // or closing a multiple-choice vote, whose counts are its result. Otherwise the owner's change of what an open vote asks
-  // (decision format 2) asks every eligible member, the voters among them, to review it and vote again. The end of voting
-  // at a deadline and the 3-day steps of an unanswered vote are computed, not events: reminders announce them.
-  const decisionEvent = async event => {
-    const id = event.entityId, patch = event.patch;
-    if (hiddenOf("decision", id)) return;
-    const values = valuesOf("decision", id) || {};
-    // The owner's steps, and an admin's (in the owner's name with an admin receipt, or a marked 0.0.9 event), count;
-    // nobody else writes a decision.
-    if (!values.owner || (event.actor !== values.owner && event.admin !== true)) return;
-    const sender = senderOf(event);
-    // The record as the event's ancestors left it; without them (an unknown history) nothing counts as a change.
-    const prior = priorOf(event, "decision", id);
-    const after = field => has(patch, field) ? patch[field] : prior[field];
-    const row = (reason, key, extra = {}) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender, senders: [sender], path: "", line: 0,
-      eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head, ...extra });
-    if (has(patch, "status") || has(patch, "outcome")) {
-      const status = after("status"), outcome = after("outcome");
-      if (status === "closed" && (outcome || after("mode") === "multiple") && !(prior.status === "closed" && prior.outcome === outcome)) {
-        const eligible = Array.isArray(values.eligible) ? values.eligible : [];
-        if (eligible.length && !eligible.includes(actor) && !recordOf("ballot", `${id}--${actor}`)) return;
-        return row("decision-result", rowId(actor, "decision-result", id, event.id));
-      }
-    }
-    if (!event.parents.length) return;
-    if (after("status") !== "open" || reviewDecision({ title: after("title"), options: after("options") })) return;
-    if (!RECHECK_FIELDS.some(field => has(patch, field) && has(prior, field) && stable(patch[field]) !== stable(prior[field]))) return;
-    const eligible = after("eligible");
-    if (Array.isArray(eligible) && eligible.length && !eligible.includes(actor)) return;
-    row("decision-edited", rowId(actor, "decision-edited", id, event.id));
-  };
-  // Another member set a task the reader created to done: one row per completion (a reopened task that is done again
-  // announces again). Task permissions let editors and assignees write a task, so the owner is the record's creator.
-  const taskEvent = async event => {
-    const id = event.entityId, patch = event.patch;
-    if (!has(patch, "status") || patch.status !== "done" || !event.parents.length || hiddenOf("task", id)) return;
-    const values = valuesOf("task", id) || {};
-    if (values.owner !== actor || values.archived === true || priorOf(event, "task", id).status === "done") return;
-    add({ id: rowId(actor, "task-completed", id, event.id), group: `task-done:${id}`, kind: "task", reason: "completed-your-task", sender: senderOf(event), senders: [senderOf(event)],
-      path: typeof values.sourcePath === "string" ? values.sourcePath : "", line: 0, eventId: event.id, commentId: "", topicKind: "task", topicId: id, decisionId: "",
-      agent: agentOf(event), request: false, at: Date.parse(event.at), count: 1, head });
-  };
-  for (const event of loaded.sort(byTime)) {
-    // The reader's own changes announce nothing, also those an admin reader wrote in another member's name.
-    if (senderOf(event) === actor) continue;
-    try {
-      if (event.entity === "comment") await commentEvent(event);
-      else if (event.entity === "decision") await decisionEvent(event);
-      else if (event.entity === "task") await taskEvent(event);
-    } catch (error) { if (fatal(error)) throw error; notice("git-failed", recordAt("events", event.id, event.at), head); }
-  }
-
-  const self = roster.find(member => String(member?.id || member?.login || "").toLowerCase() === actor) || {};
-  const names = [actor, self.label, self.alias, ...(Array.isArray(self.aliases) ? self.aliases : [])]
-    .filter(name => typeof name === "string" && name.trim()).map(name => name.trim().normalize("NFKC").toLowerCase());
-  const parsePage = raw => {
-    let properties = {}, body = raw, offset = 0, prefix = "";
-    try { ({ properties, body, offset, prefix } = splitFrontmatter(raw, parseYaml)); }
-    catch { properties = {}; const match = FRONTMATTER.exec(raw); if (match) { prefix = match[0]; body = raw.slice(prefix.length); offset = prefix.split("\n").length - 1; } }
-    const lines = body.split("\n");
-    return { properties: plain(properties) ? properties : {}, body, offset, prefix, lines, keys: lines.map(mentionText), size: lines.length - (!body || body.endsWith("\n") ? 1 : 0) };
-  };
-  // Reader mentions per body line, one per occurrence: each span naming the reader or everyone (@all) counts.
-  const mentionLines = body => {
-    const result = new Map(), starts = lineStarts(body);
-    for (const span of mentionSpans(body, roster)) {
-      const direct = span.login === actor;
-      if (!direct && span.all !== true) continue;
-      const line = lineAt(starts, span.from), entry = result.get(line) || { direct: 0, all: 0 };
-      entry[direct ? "direct" : "all"]++; result.set(line, entry);
-    }
-    for (const entry of result.values()) entry.count = entry.direct + entry.all;
-    return result;
-  };
-  const total = lines => [...lines.values()].reduce((sum, entry) => sum + entry.count, 0);
-  const specsOf = change => ({
-    old: change.status !== "A" && REGULAR.test(change.oldMode || "100644") ? `${base}:${change.oldPath || change.path}` : null,
-    next: change.status !== "D" && REGULAR.test(change.newMode || "100644") ? `${head}:${change.path}` : null,
-  });
-  // Both versions of a path as text (null where the path is absent), or a notice and null when Git cannot supply them.
-  const versions = (change, blobs) => {
-    const spec = specsOf(change), oldBlob = spec.old ? blobs.get(spec.old) : null, newBlob = spec.next ? blobs.get(spec.next) : null;
-    if (oldBlob?.tooLarge || newBlob?.tooLarge) { notice("file-too-large", change.path, change.newBlob || change.oldBlob || head); return null; }
-    if ((spec.old && typeof oldBlob?.text !== "string") || (spec.next && typeof newBlob?.text !== "string")) { notice("git-failed", change.path, head); return null; }
-    return { old: spec.old ? oldBlob.text : null, next: spec.next ? newBlob.text : null };
-  };
-  // Member task documents, analyzed together once every page is read (a task can move between member files).
-  const taskTexts = [];
-  // Pages with a real body change in this batch (not a pure move, a link rewrite or a front matter change): bulk summaries count only these.
-  const changedPages = new Set();
-  const page = async ({ change, who }, blobs) => {
-    const path = change.path, texts = versions(change, blobs);
-    if (!texts) return;
-    const before = texts.old !== null ? parsePage(texts.old) : null, after = texts.next !== null ? parsePage(texts.next) : null;
-    if ((!before && !after) || [before, after].some(item => item && MANAGED.has(item.properties.orbit_kind))) {
-      if ([before, after].some(item => item?.properties.orbit_kind === "personal-tasks")) taskTexts.push({ change, who, ...texts });
-      return;
-    }
-    const readerTouched = who.some(entry => entry.login === actor), authors = new Set(who.map(entry => entry.login || `email:${entry.email}`));
-    // A path with one author in the batch: every line that is new at head is theirs, so head needs no blame.
-    const sole = authors.size === 1 && !readerTouched ? { login: who[0].login, email: who[0].email } : null;
-    const agent = (after || before).properties.origin === "agent", fileLine = (item, index) => item.offset + index + 1;
-    const all = before && after ? diffKeys(before.keys, after.keys) : [{ a0: 0, a1: before ? before.lines.length : 0, b0: 0, b1: after ? after.lines.length : 0 }];
-    // Whitespace-only and marker-only hunks (markers are already out of the keys) are not edits, nor are hunks that only
-    // change link destinations (a move or rename elsewhere, or of this page, rewrote them).
-    const plainKeys = item => (item?.keys || []).map(linkless);
-    const oldPlain = plainKeys(before), newPlain = plainKeys(after);
-    const significant = all.filter(h => squash(oldPlain.slice(h.a0, h.a1)) !== squash(newPlain.slice(h.b0, h.b1)));
-    if (significant.length) changedPages.add(path);
-    // Rows that point into the page at head also carry the content keys of their lines (R7), and an edit row its
-    // base commit, so the inbox can show what changed even after later commits.
-    const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
-    const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "" }) => {
-      if (!fromChange(author)) return;
-      const sender = author?.login || "", at = only?.at || latestAt(who, author);
-      // An edit row carries its change (changes.js): the net diff base..head that the diff view shows and the note flashes.
-      const change = kind === "edit" && sender && since ? { change: { path, base: since, head, editor: sender, at: new Date(at).toISOString() } } : {};
-      add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent: agent || assistedBy(who, author), request, at, count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
-        ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}), ...change });
-    };
-
-    // Mentions, each announced once by default: the reader's count must rise, and the new occurrences come from lines whose
-    // text is not in the old line multiset. Content written anew counts too: a mention line unlike every removed mention
-    // line (a section that is erased and written again) announces even when the count did not rise, while a light edit of
-    // a mention line stays quiet; `orbit_notify_rewrites: false` keeps a page to rising counts. A re-send announces every
-    // mention in the page again, sent by the member who raised the round; the page as it was decides whether they may.
-    let wanted = 0, candidates = [], counted = new Map(), resend = null;
-    if (after) {
-      const oldLines = before ? mentionLines(before.body) : new Map(), newLines = mentionLines(after.body);
-      wanted = total(newLines) - total(oldLines);
-      const round = notifyRound(after.properties);
-      if (before && newLines.size && round > notifyRound(before.properties)) {
-        const line = roundLine(after.prefix), author = !line ? null : sole || (await git.blame(head, path, [line])).get(line) || null;
-        if (author?.login && mayResend(author.login, before.properties, maintainers)) resend = { round, author };
-      }
-      if (newLines.size) {
-        const added = new Set(all.flatMap(h => range(h.b0, h.b1))), removed = new Set(all.flatMap(h => range(h.a0, h.a1))), moved = new Map();
-        for (const i of removed) { const key = before.keys[i]; if (key) moved.set(key, (moved.get(key) || 0) + 1); }
-        for (const [j, entry] of [...newLines].sort((p, q) => p[0] - q[0])) {
-          const key = after.keys[j];
-          // Lines not newly written here (kept or merely shifted) are old occurrences; during a resend they take the
-          // resender's identity, while newly written/edited lines are still blamed to whoever wrote them.
-          const isNew = added.has(j) && !(moved.get(key) > 0);
-          if (!isNew) {
-            if (added.has(j)) moved.set(key, moved.get(key) - 1);
-            if (!resend) { counted.set(key, (counted.get(key) || 0) + entry.count); continue; }
-          }
-          candidates.push({ j, key, entry, similar: false, isNew });
-        }
-        if (resend) {
-          wanted = total(newLines);
-        } else {
-          const previous = before ? [...oldLines.keys()].filter(i => removed.has(i)).map(i => before.keys[i]) : [];
-          const comparable = previous.length * candidates.length <= 250000;
-          if (comparable) for (const item of candidates) item.similar = previous.some(key => dice(key, item.key) >= SIMILAR);
-          const rewritten = comparable && after.properties.orbit_notify_rewrites !== false ? candidates.filter(item => !item.similar).reduce((sum, item) => sum + item.entry.count, 0) : 0;
-          wanted = Math.max(wanted, rewritten);
-        }
-      }
-      if (wanted <= 0) candidates = [];
-    }
-    // Edits need the authors of replacement lines when a hunk removes text, or on the reader's own page.
-    // The page's owner and authors before or after the change: an editor who removes them from Author still tells them.
-    const edits = before ? significant : [], pageOwner = Boolean(before) && (ownsPage(before.properties) || Boolean(after && ownsPage(after.properties)));
-    const removing = edits.some(h => range(h.a0, h.a1).some(i => before.keys[i]));
-    const addedLines = after && (removing || pageOwner) ? edits.flatMap(h => range(h.b0, h.b1).filter(j => after.keys[j])) : [];
-    const gained = Boolean(after) && resolveAssignments(after.properties.orbit_assignees, roster).includes(actor)
-      && !(before && resolveAssignments(before.properties.orbit_assignees, roster).includes(actor));
-    let assignment = [];
-    if (gained) {
-      const old = new Map(), lines = after.prefix.split("\n");
-      for (const text of (before?.prefix || "").split("\n")) old.set(text.trim(), (old.get(text.trim()) || 0) + 1);
-      const changed = lines.map((text, index) => ({ text, line: index + 1 })).filter(({ text }) => {
-        const key = text.trim();
-        if (!key || key === "---") return false;
-        if (old.get(key) > 0) { old.set(key, old.get(key) - 1); return false; }
-        return true;
-      });
-      // The sender is whoever wrote the changed orbit_assignees lines (the key and its indented list), else a changed line naming the reader.
-      const start = lines.findIndex(text => /^orbit_assignees\s*:/.test(text));
-      let end = start; while (start >= 0 && end + 1 < lines.length && /^(?:\s|-)/.test(lines[end + 1])) end++;
-      const inBlock = ({ line }) => start >= 0 && line - 1 >= start && line - 1 <= end;
-      assignment = [...changed.filter(inBlock), ...changed.filter(({ text }) => names.some(name => text.toLowerCase().includes(name))), ...changed];
-    }
-    const headLines = [...new Set([...candidates.filter(item => !resend || item.isNew).map(item => fileLine(after, item.j)), ...addedLines.map(j => fileLine(after, j)), ...assignment.map(item => item.line)])];
-    const headAuthors = sole || !headLines.length ? new Map() : await git.blame(head, path, headLines);
-    const authorAt = line => sole || headAuthors.get(line) || { login: null, email: "" };
-
-    // Lines unlike any removed mention line come first, then other members' lines. The reader's own new occurrences use up
-    // the count without a row, so an old mention that someone else retyped never stands in for the reader's new one.
-    const picks = candidates.map(item => ({ ...item, line: fileLine(after, item.j), author: !item.isNew && resend ? resend.author : authorAt(fileLine(after, item.j)) }))
-      .sort((p, q) => Number(p.similar) - Number(q.similar) || Number(p.author.login === actor) - Number(q.author.login === actor) || p.j - q.j);
-    // One mention row per sender and page per change, however many new occurrences (several on one line, or on several
-    // lines): it keeps the ID of its first line's first new occurrence, and names a decision request or a direct mention
-    // when any occurrence is one.
-    let remaining = wanted;
-    const mentioned = new Map();
-    for (const item of picks) {
-      if (remaining <= 0) break;
-      const request = DECISION_TAG.test(stripCode(after.lines[item.j]));
-      for (let k = 0; k < item.entry.count && remaining > 0; k++, remaining--) {
-        const occurrence = counted.get(item.key) || 0; counted.set(item.key, occurrence + 1);
-        if (item.author.login === actor) continue;
-        const sender = item.author.login || "", found = mentioned.get(sender);
-        if (!found || item.j < found.item.j) mentioned.set(sender, { item, occurrence, request: request || Boolean(found?.request), direct: item.entry.direct > 0 || Boolean(found?.direct) });
-        else { found.request ||= request; found.direct ||= item.entry.direct > 0; }
-      }
-    }
-    for (const { item, occurrence, request, direct } of mentioned.values()) {
-      docRow("mention", request ? "decision-request" : direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence, ...(!item.isNew && resend ? [resend.round] : [])), line: item.line, request, keys: keysAt(item.line) });
-    }
-    if (edits.length) {
-      const marks = new Map(), sizes = new Map();
-      const mark = (author, field, line) => {
-        const sender = author?.login || "", entry = marks.get(sender) || { author, text: null, page: null };
-        if (entry[field] === null || line < entry[field]) entry[field] = line;
-        marks.set(sender, entry);
-      };
-      // The size of each sender's edit, for the row's context: the lines they wrote, and the lines their hunks removed.
-      const grow = (sender, lines, removed) => { const entry = sizes.get(sender) || { lines: new Set(), removed: 0 }; for (const line of lines) entry.lines.add(line); entry.removed += removed; sizes.set(sender, entry); };
-      const replaced = [], deletions = [];
-      for (const h of edits) {
-        const gone = range(h.a0, h.a1).filter(i => before.keys[i]), fresh = after ? range(h.b0, h.b1).filter(j => after.keys[j]) : [];
-        const writers = addedLines.length ? fresh.map(j => ({ line: fileLine(after, j), author: authorAt(fileLine(after, j)) })).filter(item => item.author.login !== actor) : [];
-        for (const sender of new Set(writers.map(item => item.author.login || ""))) grow(sender, writers.filter(item => (item.author.login || "") === sender).map(item => item.line), gone.length);
-        if (pageOwner) for (const { line, author } of writers) mark(author, "page", line);
-        if (!gone.length) continue;
-        if (writers.length) replaced.push({ gone, writers });
-        // A pure deletion counts only when the reader did not touch the path in this batch.
-        else if (!fresh.length && !readerTouched) deletions.push({ h, gone });
-      }
-      const baseLines = [...new Set([...replaced, ...deletions].flatMap(item => item.gone.map(i => fileLine(before, i))))];
-      const baseAuthors = baseLines.length ? await git.blame(base, change.oldPath || path, baseLines) : new Map();
-      const readerWrote = gone => gone.some(i => baseAuthors.get(fileLine(before, i))?.login === actor);
-      for (const { gone, writers } of replaced) if (readerWrote(gone)) for (const { line, author } of writers) mark(author, "text", line);
-      const removal = deletions.find(({ gone }) => readerWrote(gone));
-      if (removal) {
-        // Blame cannot name who deleted lines: the commit that deleted the file, else the latest other author of the path.
-        const others = who.filter(entry => entry.login !== actor), remover = [...others].reverse().find(entry => entry.deleted) || others.at(-1);
-        if (remover) { mark({ login: remover.login, email: remover.email }, "text", after ? Math.min(fileLine(after, removal.h.b0), after.offset + after.size) : 0); grow(remover.login || "", [], removal.gone.length); }
-      }
-      for (const [sender, entry] of marks) {
-        // The changed span at head: from the first marked line through the sender's lines that follow it (a blank line
-        // between them still counts), so the excerpt and the flash cover the whole change, not just its first line.
-        const line = entry.text ?? entry.page, written = sizes.get(sender)?.lines || new Set();
-        let endLine = line; while (written.has(endLine + 1) || (written.has(endLine + 2) && !after?.keys[endLine + 1 - after.offset - 1])) endLine += written.has(endLine + 1) ? 1 : 2;
-        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, only ? only.key : head), line, endLine,
-          added: written.size, removed: sizes.get(sender)?.removed || 0, keys: keysAt(line, endLine), since: base });
-      }
-    }
-    if (gained) {
-      const pick = assignment.map(item => ({ line: item.line, author: authorAt(item.line) })).find(item => item.author.login !== actor);
-      if (pick) docRow("assignment", "assigned-page", pick.author, { id: rowId(actor, "assignment", path, only ? only.key : head), line: pick.line });
-    }
-  };
-  for (let index = 0; index < pages.length; index += CHUNK) {
-    if (overBudget()) { const parts = await split(); if (parts) return parts; }
-    const chunk = pages.slice(index, index + CHUNK);
-    const blobs = await git.blobs(chunk.flatMap(({ change }) => Object.values(specsOf(change)).filter(Boolean)));
-    for (const item of chunk) {
-      try { await page(item, blobs); }
-      catch (error) { if (fatal(error)) throw error; notice("git-failed", item.change.path, head); }
-    }
-  }
-  for (let index = 0; index < taskFiles.length; index += CHUNK) {
-    if (overBudget()) { const parts = await split(); if (parts) return parts; }
-    const chunk = taskFiles.slice(index, index + CHUNK);
-    const blobs = await git.blobs(chunk.flatMap(({ change }) => Object.values(specsOf(change)).filter(Boolean)));
-    for (const item of chunk) { const texts = versions(item.change, blobs); if (texts) taskTexts.push({ ...item, ...texts }); }
-  }
-  // Task blocks whose assignees newly include the reader: one assigned-task row per task, sent by whoever wrote the
-  // task's lines (blamed at head). A task keeps its ID when it moves between member files, so every old block in the
-  // batch counts as the task's earlier state; an unreadable block never guesses.
-  const blocks = text => { if (text === null) return []; try { return parsePersonalTasks(text)?.tasks || []; } catch { return null; } };
-  // A task block of the reader's that another member set to done gives a completed-your-task row the same way.
-  const tasked = taskTexts.map(item => ({ ...item, before: blocks(item.old), after: blocks(item.next) })), earlier = new Map(), earlierStatus = new Map();
-  for (const { before } of tasked) for (const task of before || []) { earlier.set(task.data.id, task.data.assignees); earlierStatus.set(task.data.id, task.data.status); }
-  for (const { change, who, next, before, after } of tasked) {
-    if (!before || !after) continue;
-    const assigned = after.filter(({ data }) => data.assignees.includes(actor) && !data.archived && !["done", "canceled"].includes(data.status) && !(earlier.get(data.id) || []).includes(actor));
-    const completed = after.filter(({ data }) => data.owner === actor && !data.archived && data.status === "done" && earlierStatus.has(data.id) && earlierStatus.get(data.id) !== "done");
-    const fresh = [...assigned.map(task => ({ task, done: false })), ...completed.map(task => ({ task, done: true }))];
-    if (!fresh.length) continue;
-    try {
-      const starts = lineStarts(next), lineOf = offset => lineAt(starts, offset) + 1;
-      const authors = new Set(who.map(entry => entry.login || `email:${entry.email}`));
-      const sole = authors.size === 1 && !who.some(entry => entry.login === actor) ? { login: who[0].login, email: who[0].email } : null;
-      // The metadata line holds the assignees, the readable meta line names them, the checkbox line holds the title.
-      const picks = fresh.map(({ task, done }) => { const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text); return { task, done, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] }; });
-      const blamed = sole ? new Map() : await git.blame(head, change.path, picks.flatMap(pick => pick.lines));
-      for (const { task, done, lines } of picks) {
-        // The checkbox line holds the done state: its author completed the task.
-        const order = done ? [lines.at(-1), ...lines.slice(0, -1)] : lines;
-        const author = sole || order.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
-        if (!author || !fromChange(author)) continue;
-        const sender = author.login || "";
-        if (done) {
-          add({ id: rowId(actor, "task-completed", task.data.id, only ? only.key : head), group: `task-done:${task.data.id}`, kind: "task", reason: "completed-your-task", sender, senders: sender ? [sender] : [],
-            path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: assistedBy(who, author), request: false,
-            at: only?.at || latestAt(who, author), count: 1, head });
-          continue;
-        }
-        add({ id: rowId(actor, "assigned-task", task.data.id), group: `task:${task.data.id}`, kind: "assignment", reason: "assigned-task", sender, senders: sender ? [sender] : [],
-          path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: assistedBy(who, author), request: false,
-          at: only?.at || latestAt(who, author), count: 1, head });
-      }
-    } catch (error) { if (fatal(error)) throw error; notice("git-failed", change.path, head); }
-  }
-
-  // A sender who changed more than bulkFiles relevant pages gets one summary row instead of their edit rows.
-  // Mentions and assignments stay separate rows: a bulk change never hides them.
-  const changedBy = new Map();
-  for (const { change, who } of pages) for (const entry of who) {
-    if (entry.login === actor || !changedPages.has(change.path)) continue;
-    const key = entry.login || "";
-    if (!changedBy.has(key)) changedBy.set(key, new Set());
-    changedBy.get(key).add(change.path);
-  }
-  for (const [sender, files] of changedBy) {
-    if (only || files.size <= bulkFiles) continue;
-    const own = [...rows.values()].filter(row => row.kind === "edit" && row.sender === sender);
-    if (!own.length) continue;
-    for (const row of own) rows.delete(row.id);
-    add({ id: rowId(actor, "summary", sender, head), group: `doc:*:${sender}`, kind: "summary", reason: "bulk-change", sender, senders: sender ? [sender] : [],
-      path: own.map(row => row.path).sort()[0], line: 0, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-      agent: own.some(row => row.agent), request: own.some(row => row.request), at: Math.max(...own.map(row => row.at)), count: files.size, head });
-  }
-  return { rows: [...rows.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), notices: [...notices.values()], tooLarge: null };
-}
-
-// Editing changes (editing.js): the commits of a batch (git.log with details, oldest first) grouped per note into the
-// changes that the feed analyzes one by one, so every device of a reader derives the same rows whatever its pull timing.
-// A change is one author's commits to one note: those that name the same editing session in an `Orbit-Editing` trailer,
-// else consecutive commits without a trailer less than GROUP_GAP_MS apart by commit time (from GROUP_GAP_MS before the
-// change's first commit to GROUP_GAP_MS after its newest one; a commit dated earlier starts a change of its own, 0.1.0).
-// A change has ended when the same author's next commit to that note starts another change, when its last commit is
-// older than STALE_MS (commit time), or when that commit arrived HOLD_MS ago (GROUP_GAP_MS for changes without a
-// trailer); arrived(sha) is when this device first saw a commit. Commits that touch more than bulkFiles pages
-// (bulk(commit) says so) are units of their own and end the changes they touch. Returns { units, commits } where units are
-//   { type: "change", key: "s:<session>" | "c:<first sha>", sender, path, paths, first, last, base, at, finished, shas }
-//   { type: "bulk", key: "b:<sha>", commit, base, at, finished: true }
-// in the order of their first commit, and commits maps each SHA to the keys of the units it belongs to. Grouping uses
-// commit data only; arrival times only decide when a change is released. seeds are changes analyzed before (the feed's
-// memory: { key, sender, paths, base, at, firstAt, session }): a commit by that author to that note with the same session,
-// or without a trailer from firstAt until GROUP_GAP_MS after at (commit time), joins the seed and keeps its key and base,
-// so a window that starts inside a change, or a commit pushed late, updates that change's row instead of adding one.
-function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = () => false, relevant = () => true, seeds = [] } = {}) {
-  const units = [], open = new Map(), byCommit = new Map(), seeded = new Map();
-  // Seeds are matched before ordinary grouping and never closed by other commits, so a commit dated earlier (from an
-  // offline device) cannot cut a late commit off its change.
-  for (const seed of Array.isArray(seeds) ? seeds : []) {
-    if (!seed || typeof seed.key !== "string" || !Array.isArray(seed.paths) || !seed.paths.length) continue;
-    const unit = { type: "change", key: seed.key, session: seed.session || "", sender: seed.sender, path: seed.paths[0], paths: [...seed.paths], first: "", last: "", base: seed.base,
-      at: seed.at || 0, firstAt: seed.firstAt || seed.at || 0, index: -1, shas: [], seeded: true, pushed: false };
-    for (const path of unit.paths) { const key = `${unit.sender}\0${path}`; if (!seeded.has(key)) seeded.set(key, []); seeded.get(key).push(unit); }
-  }
-  const seedFor = (sender, path, session, at) => (seeded.get(`${sender}\0${path}`) || []).find(unit => (session ? unit.session === session : !unit.session && at >= unit.firstAt && at - unit.at < GROUP_GAP_MS));
-  const senderOf = commit => (commit.login ? commit.login : `email:${String(commit.email || "").toLowerCase()}`);
-  const join = (sha, unit) => { if (!byCommit.has(sha)) byCommit.set(sha, []); byCommit.get(sha).push(unit); };
-  const close = (sender, path) => { const key = `${sender}\0${path}`, unit = open.get(key); if (unit) { unit.closed = true; open.delete(key); } };
-  commits.forEach((commit, index) => {
-    const parent = (commit.parents || [])[0] || "", sender = senderOf(commit);
-    if (bulk(commit)) {
-      const unit = { type: "bulk", key: `b:${commit.sha}`, sender, commit, base: parent, at: commit.at || 0, index, finished: true, shas: [commit.sha] };
-      units.push(unit); join(commit.sha, unit);
-      for (const entry of commit.paths || []) for (const path of [entry.path, entry.oldPath]) if (path) close(sender, path);
-      return;
-    }
-    // The first trailer for a path wins: the sender lists the session typed most recently first.
-    const sessions = new Map();
-    for (const item of parseTrailers(commit.message)) if (!sessions.has(item.path)) sessions.set(item.path, item.session);
-    for (const entry of commit.paths || []) {
-      const path = entry.path, previous = entry.oldPath && entry.oldPath !== path ? entry.oldPath : "";
-      if (!path || !relevant(path, previous)) continue;
-      const session = sessions.get(path) || (previous ? sessions.get(previous) : "") || "";
-      const key = `${sender}\0${previous || path}`;
-      const seed = seedFor(sender, previous || path, session, commit.at || 0);
-      if (seed) {
-        if (!seed.pushed) { seed.pushed = true; seed.first = commit.sha; seed.index = index; units.push(seed); }
-        if (!seed.paths.includes(path)) seed.paths.push(path);
-        seed.path = path; seed.last = commit.sha; seed.at = Math.max(seed.at, commit.at || 0); seed.shas.push(commit.sha);
-        // A rename carries the change to the new name.
-        if (previous) { const renamed = `${sender}\0${path}`; seeded.set(renamed, [...(seeded.get(renamed) || []), seed]); }
-        join(commit.sha, seed);
-        continue;
-      }
-      let unit = open.get(key);
-      // Without a trailer, "apart" counts in both directions: a commit dated well before the change (a backdated or
-      // rebased commit, a device whose clock was behind, a commit of another branch) is not part of it. Before 0.1.0 any
-      // earlier date continued the change, so such an edit vanished into the change's net diff, for example into the
-      // author's creation of the page, and the merged change waited out a hold that its own date had already passed.
-      const at = commit.at || 0, continues = unit && (session ? unit.session === session : !unit.session && at - unit.at < GROUP_GAP_MS && unit.firstAt - at < GROUP_GAP_MS);
-      if (!continues) {
-        if (unit) close(sender, previous || path);
-        unit = { type: "change", key: session ? `s:${session}` : `c:${commit.sha}`, session, sender, path, paths: [path], first: commit.sha, last: commit.sha, base: parent, at, firstAt: at, index, shas: [] };
-        units.push(unit);
-      }
-      if (previous) { open.delete(key); if (!unit.paths.includes(previous)) unit.paths.push(previous); }
-      if (!unit.paths.includes(path)) unit.paths.push(path);
-      unit.path = path; unit.last = commit.sha; unit.at = Math.max(unit.at, commit.at || 0); unit.shas.push(commit.sha);
-      open.set(`${sender}\0${path}`, unit); join(commit.sha, unit);
-    }
-  });
-  for (const unit of units) {
-    if (unit.type !== "change") continue;
-    const age = now - (Number(arrived(unit.last)) || now), hold = unit.session ? HOLD_MS : Math.max(HOLD_MS, GROUP_GAP_MS);
-    unit.finished = Boolean(unit.closed) || now - unit.at >= STALE_MS || age >= hold;
-    if (!unit.firstAt) { const first = commits[unit.index]; unit.firstAt = first?.at || unit.at; }
-    delete unit.closed; delete unit.pushed;
-  }
-  return { units, commits: byCommit };
-}
-
-// mentionText lets the inbox find a mention row's line again by its ID after edits above it.
-// diffKeys serves Notify's edit excerpts, which diff a block's old and new lines and words with the same algorithm.
-// Whether two versions of a page say the same, by the rules edits are judged by: the body after front matter, with Orbit
-// markers, white space and link destinations left out. The feed withdraws an edit row only when its episode's base and
-// newest version say the same (the editor restored the text), never merely because a re-analysis found no row.
-function sameText(a, b) {
-  if (typeof a !== "string" || typeof b !== "string") return false;
-  const plainText = text => squash(splitFrontmatter(text).body.split("\n").map(mentionText).map(linkless));
-  return plainText(a) === plainText(b);
-}
-module.exports = { planBatch, analyzeBatch, groupChanges, rowId, mentionText, diffKeys, sameText, mayResend, notifyRound };
-
-},
-"orbit-core/collab/personal-tasks.js": (module, exports) => {
-"use strict";
-// This module owns only delimited task blocks. Text outside those blocks is never regenerated.
-const { createHash } = require("node:crypto");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
-// half-initialized core.
-const { safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
-const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
-// Generated lines are a shared data format: every member's device must write identical bytes, so these labels
-// and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
-const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
-const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
-// The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
-const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
-const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
-const hash = text => createHash("sha256").update(text).digest("hex");
-const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
-const commentHash = text => hash(String(text || "").replace(/\r\n?/g, "\n"));
-function maskCodeFences(raw) {
-  let out = "", fence = null, pos = 0;
-  while (pos <= raw.length) {
-    const nl = raw.indexOf("\n", pos);
-    const lineEnd = nl === -1 ? raw.length : nl;
-    const hasCr = lineEnd > pos && raw[lineEnd - 1] === "\r";
-    const bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
-    const line = raw.slice(pos, bodyEnd);
-    const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
-    let masked = false;
-    if (fence) {
-      masked = true;
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
-      masked = true;
-      fence = marker[1];
-    }
-    out += masked ? " ".repeat(line.length) : line;
-    if (hasCr) out += "\r";
-    if (nl === -1) break;
-    out += "\n";
-    pos = nl + 1;
-  }
-  return out;
-}
-const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
-const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
-function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
-// One readable line under the checkbox; machine data stays in the metadata comment. Same-note parents use a block link
-// that survives status moves; other notes are linked by vault path so Obsidian can update them on rename.
-function metaLine(data, context = {}) {
-  const parts = [], parent = data.parentId ? context.parent : null;
-  if (parent?.title) parts.push(`${LABEL.parent}：${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
-  if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
-  if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
-  if (data.due) parts.push(`${LABEL.due}：${data.due}`);
-  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
-  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
-  if (data.sourceId && data.note) {
-    const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
-    const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
-    // Obsidian matches heading links after replacing its reserved link characters with spaces.
-    const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
-    parts.push(`${LABEL.source}：${noteLink(shown ? `${name} › ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
-  }
-  return parts.length ? `${parts.join(" · ")} ${META}` : "";
-}
-// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
-function staleParentLabel(text, title) {
-  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
-  if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
-  const shown = line.slice(prefix.length);
-  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
-}
-function parentContext(parsed, data, context = {}) {
-  if (!data.parentId || context.parent !== undefined) return context;
-  const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
-  return { ...context, parent: parent ? { title: parent.data.title, path: context.path || "", blockId: `orbit-${parent.data.id}` } : null };
-}
-// The meta line lives between the checkbox and the first managed region. Insert it only there and never touch a
-// handwritten line; ambiguous copies are left alone.
-function metaEdit(block, task, meta, eol) {
-  const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
-  const to = region ? from + region.index : task.closeStart - task.start;
-  const hits = [...maskCodeFences(block.slice(from, to)).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
-  if (hits.length > 1) return null;
-  if (hits.length) {
-    const start = from + hits[0].index; let end = start + hits[0][0].length; if (block[end] === "\n") end++;
-    const text = meta ? `${meta}${eol}` : "";
-    return block.slice(start, end) === text ? null : { start, end, text };
-  }
-  if (!meta) return null;
-  const previous = block.slice(0, to).replace(/\r?\n$/, ""), blank = !previous.slice(previous.lastIndexOf("\n") + 1).trim();
-  return { start: to, end: to, text: blank ? `${meta}${eol}` : `${eol}${meta}${eol}` };
-}
-function stableJson(value) {
-  const sorted = item => Array.isArray(item) ? item.map(sorted) : item && typeof item === "object"
-    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
-  return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
-}
-// A member's task list: 任务与待办.md directly in a folder named "<alias> (@<login>)", wherever the member root puts it
-// (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
-const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
-const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
-// A period page beside it (0.1.0-dev.5): "已完成任务 <YYYY> Q<n>.md" holds the closed tasks that the owner's device rolled
-// out of the live file, as a whole member task document (`orbit_kind: personal-tasks`, the same region and blocks), so
-// every build indexes them with the same IDs. Vault data, not UI text; the name holds no archive word, because sources
-// under an archive segment are never scanned.
-const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
-function isLiveTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
-function isRolledTaskPath(path) { return typeof path === "string" && ROLLED_FILE.test(path); }
-// A member task document by its path: the live file or one of its period pages.
-function isPersonalTaskPath(path) { return isLiveTaskPath(path) || isRolledTaskPath(path); }
-// The period page of a task last changed at `at` (ms), beside the member task document `path`: by quarter, on the team
-// clock (UTC+08:00), so every device of the member names the same page.
-function rolledTaskPath(path, at) {
-  const time = new Date(at + TEAM_OFFSET_MS), folder = path.slice(0, path.lastIndexOf("/") + 1);
-  return `${folder}${ROLLED_NAME} ${time.getUTCFullYear()} Q${Math.floor(time.getUTCMonth() / 3) + 1}.md`;
-}
-// A period page's own name, for its heading.
-function rolledTitle(path) { return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, ""); }
-function validateMetadata(data) {
-  if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
-  if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
-  if (!LOGIN.test(data.owner || "") || typeof data.title !== "string" || !data.title.trim() || data.title.length > 300 || /[\r\n\0]/.test(data.title)) throw new Error("Invalid personal task owner or title.");
-  for (const field of ["assignees", "editors"]) if (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(login => !LOGIN.test(login))) throw new Error(`Invalid personal task ${field}.`);
-  if (!["team", "participants", "owner"].includes(data.permission) || !["none", "low", "medium", "high", "urgent"].includes(data.priority)) throw new Error("Invalid personal task priority or permission.");
-  if (data.parentId !== undefined && (typeof data.parentId !== "string" || (data.parentId && !ID.test(data.parentId)))) throw new Error("Invalid personal task parentId.");
-  for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
-  for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
-  for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
-  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
-  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
-  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
-  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
-  if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
-  // Optional related tasks (0.1.0-dev.5): task IDs, stored once on the task the member was editing; the index gives both
-  // sides `relatedIds`. The readable meta line never shows them. Builds before 0.1.0-dev.5 do not read the field and
-  // keep it when they rewrite the metadata ({ ...data, ...patch }).
-  if (data.related !== undefined && (!Array.isArray(data.related) || data.related.length > 100 || data.related.some(id => !ID.test(id) || id === data.id) || new Set(data.related).size !== data.related.length)) throw new Error("Invalid personal task related tasks.");
-  if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
-  if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
-  // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
-  // fields and keep them when they rewrite the metadata ({ ...data, ...patch }).
-  for (const field of ["createdAt", "updatedAt"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 40 || !Number.isFinite(Date.parse(data[field])))) throw new Error(`Invalid personal task ${field}.`);
-  for (const field of ["createdBy", "updatedBy"]) if (data[field] !== undefined && !LOGIN.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
-}
-function uniqueLine(raw, text, required = true, masked = null) {
-  const source = masked ?? maskCodeFences(raw);
-  const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
-}
-function contentRange(block, masked = null) {
-  const source = masked ?? maskCodeFences(block);
-  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false, source), end = uniqueLine(block, "<!-- orbit-content:end -->", false, source);
-  if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
-  return begin ? { start: begin.end, end: end.start } : null;
-}
-function commentRange(block, id, masked = null) {
-  const source = masked ?? maskCodeFences(block);
-  const openings = [...source.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
-  const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false, source);
-  if (!openings.length && !end) return null;
-  if (openings.length !== 1 || openings[0][1] !== id || !end) throw new Error("Invalid projected comment delimiters.");
-  const match = openings[0], start = match.index, from = start + match[0].length + (block[start + match[0].length] === "\n" ? 1 : 0);
-  const slice = block.slice(from, end.start);
-  if (from > end.start || (commentHash(slice) !== match[2] && hash(slice) !== match[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
-  return { start, end: end.end, from, to: end.start };
-}
-function parsePersonalTasks(raw) {
-  const masked = maskCodeFences(raw);
-  const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
-  if (!begin && !end) return null;
-  if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
-  const regionMasked = masked.slice(begin.end, end.start);
-  const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
-  if (headings.length !== STATUSES.length || headings.some((heading, index) => heading.status !== STATUSES[index])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
-  const tasks = [], ids = new Set();
-  const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
-  if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
-  for (const match of markers) {
-    const data = JSON.parse(match[1]); validateMetadata(data);
-    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
-    const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
-    if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
-    const section = headings.findLast(heading => heading.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
-    const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
-    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
-    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
-    if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(raw.slice(metadataEnd, close.start), anchors[0][0].split(/\r?\n/)[0], true, innerMasked); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
-    if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
-    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
-      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
-  }
-  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
-  if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
-  return { begin, end, headings, tasks };
-}
-function emptyRegion(eol = "\n") {
-  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
-}
-function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
-function taskBlock(data, content = "", eol = "\n", context = {}) {
-  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(maskCodeFences(content))) throw new Error("Task content contains reserved managed delimiters.");
-  const meta = metaLine(data, context);
-  return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
-}
-// New blocks and status moves go to the top of their section (0.1.0), below the heading and its blank line, so the
-// newest task reads first. Builds before 0.1.0 append at the end of the section; both orders parse the same.
-function insertBlock(raw, block, status) {
-  const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
-  if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
-  const eol = eolOf(raw), limit = parsed.headings[index + 1]?.start ?? parsed.end.start;
-  let at = Math.min(parsed.headings[index].end, limit);
-  if (raw.startsWith(eol, at) && at + eol.length <= limit) at += eol.length;
-  return raw.slice(0, at) + block + eol + raw.slice(at);
-}
-function appendTask(raw, data, content = "", context = {}) {
-  const eol = eolOf(raw);
-  if (!parsePersonalTasks(raw)) raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
-  const parsed = parsePersonalTasks(raw);
-  if (parsed.tasks.some(task => task.data.id === data.id)) throw new Error("Task already exists; nothing was overwritten.");
-  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status);
-}
-function updatePersonalTask(raw, id, patch, context = {}) {
-  const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(item => item.data.id === id);
-  if (!task) throw new Error("Personal task no longer exists.");
-  const eol = eolOf(raw), data = { ...task.data, ...patch };
-  delete data.description; delete data.assignee;
-  if (patch.assignee !== undefined && patch.assignees === undefined) data.assignees = patch.assignee ? [patch.assignee] : [];
-  let block = task.text; const edits = [];
-  if (patch.description !== undefined) {
-    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(maskCodeFences(patch.description))) throw new Error("Task content contains reserved managed delimiters.");
-    const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
-    edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
-  }
-  // Replace only the primary checkbox line, never any subordinate checklist or prose.
-  if (patch.title !== undefined || patch.status !== undefined) {
-    const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
-    edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
-  }
-  const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, context)), eol);
-  if (meta) edits.push(meta);
-  for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
-  block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
-  if (data.status !== task.section) {
-    // Take the separator line that insertion added with the block, so repeated moves do not pile up blank lines.
-    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
-    return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
-  }
-  return raw.slice(0, task.start) + block + raw.slice(task.end);
-}
-// Takes whole task blocks out of a member task document: { raw, blocks } with the text that remains and the blocks
-// ({ data, text }) in their order. A block leaves with the separator line that insertion added, like a status move.
-function removeBlocks(raw, ids) {
-  const parsed = parsePersonalTasks(raw), wanted = new Set(ids), tasks = (parsed?.tasks || []).filter(task => wanted.has(task.data.id));
-  if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
-  let next = raw;
-  for (const task of [...tasks].reverse()) {
-    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
-    next = next.slice(0, task.start) + next.slice(end);
-  }
-  return { raw: next, blocks: tasks.map(task => ({ data: task.data, text: task.text })) };
-}
-// Puts whole blocks (from removeBlocks) into a member task document, each in the section of its status, in their order.
-// The text of a block is kept byte for byte: description, comments and their digest move as they are.
-function insertBlocks(raw, blocks) {
-  const parsed = parsePersonalTasks(raw);
-  if (!parsed) throw new Error("Missing task region or invalid status.");
-  const known = new Set(parsed.tasks.map(task => task.data.id));
-  if (blocks.some(block => known.has(block.data.id))) throw new Error("Task already exists; nothing was overwritten.");
-  if (blocks.some(block => block.text.includes("\r\n") !== (eolOf(raw) === "\r\n") && block.text.includes("\n"))) throw new Error("The two task notes use different line endings; nothing was moved.");
-  let next = raw;
-  for (const block of [...blocks].reverse()) next = insertBlock(next, block.text, block.data.status);
-  return next;
-}
-function projectComments(comments, taskId, eol = "\n") {
-  const items = comments.filter(record => record.values.taskId === taskId);
-  if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
-  const byId = new Map(items.map(record => [record.id, record]));
-  const depth = (record, seen = new Set()) => {
-    if (seen.has(record.id)) throw new Error("Comment parents form a cycle."); seen.add(record.id);
-    const parent = record.values.parentId;
-    if (!parent) return 0;
-    if (!byId.has(parent)) throw new Error("Comment parent is missing or belongs to another task.");
-    return 1 + depth(byId.get(parent), seen);
-  };
-  for (const record of items) depth(record);
-  const children = new Map();
-  for (const record of items) { const parent = record.values.parentId || ""; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
-  for (const list of children.values()) list.sort((a, b) => createdAt(a).localeCompare(createdAt(b)) || a.id.localeCompare(b.id));
-  // Deleted comments are omitted; one keeps a bare placeholder only while live replies still hang below it.
-  const visible = new Map(), shown = record => {
-    if (!visible.has(record.id)) visible.set(record.id, !record.values.deleted || (children.get(record.id) || []).some(shown));
-    return visible.get(record.id);
-  };
-  const lines = [];
-  const emit = (parent = "", level = 0) => {
-    for (const record of children.get(parent) || []) {
-      const value = record.values, indent = "  ".repeat(level);
-      if (!LOGIN.test(value.owner || "") || typeof value.text !== "string") throw new Error("Invalid journal comment projection.");
-      if (!shown(record)) continue;
-      if (value.deleted) lines.push(`${indent}- ${LABEL.deleted}`);
-      else {
-        const time = teamTime(createdAt(record)), head = `${indent}- @${value.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(value.text);
-        if (/^\s*(?:`{3,}|~{3,}|\$\$|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(rows[0])) lines.push(head, `${indent}  `, ...rows.map(line => `${indent}  ${line}`));
-        else lines.push(`${head}${rows[0]}`, ...rows.slice(1).map(line => `${indent}  ${line}`));
-      }
-      emit(record.id, level + 1);
-    }
-  };
-  emit(); return lines.length ? `${LABEL.comments}：${eol}${lines.join(eol)}${eol}` : "";
-}
-function createdAt(record) {
-  const history = Array.isArray(record.history) ? record.history : [];
-  const at = (history.find(event => Array.isArray(event.parents) && !event.parents.length) || history[0])?.at;
-  return typeof at === "string" ? at : "";
-}
-function teamTime(at) { const time = Date.parse(at); return Number.isFinite(time) ? new Date(time + TEAM_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ") : ""; }
-function commentRows(text) {
-  // Escape managed delimiters and this task's anchor; close a dangling fence so it cannot hide the delimiters below.
-  const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
-  let fence = null;
-  for (const row of rows) {
-    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(row); if (!marker) continue;
-    if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-  }
-  if (fence) rows.push(fence);
-  return rows;
-}
-function syncComments(raw, id, comments) {
-  const task = parsePersonalTasks(raw)?.tasks.find(item => item.data.id === id);
-  if (!task) throw new Error("Personal task no longer exists.");
-  const eol = eolOf(raw), projected = projectComments(comments, id, eol), range = commentRange(task.text, id), content = contentRange(task.text);
-  if (range && content && range.start < content.end && range.end > content.start) throw new Error("Projected comments overlap user-editable content; nothing was overwritten.");
-  if (range && task.primaryStart - task.start >= range.start && task.primaryStart - task.start < range.end) throw new Error("Projected comments overlap the primary checkbox.");
-  const next = `<!-- orbit-comments:begin ${id} ${commentHash(projected)} -->${eol}${projected}<!-- orbit-comments:end ${id} -->${eol}`;
-  if (range && task.text.slice(range.start, range.end) === next) return raw;
-  if (!range && !projected) return raw;
-  const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
-  return raw.slice(0, start) + next + raw.slice(end);
-}
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };
-
-},
 "orbit-core/collab/markdown.js": (module, exports) => {
 "use strict";
 
@@ -14279,6 +11367,21 @@ function pickSafeAnchorIndex(blockLines, preferredIndex, allowedIndices = null) 
   return -1;
 }
 
+const stripCommentProjection = (text) => String(text || "")
+  .replace(/\r\n/g, "\n")
+  .replace(/\n*<!-- orbit-comments:begin [^\n]+\n[\s\S]*?<!-- orbit-comments:end [^\n]+(?:\n|$)/g, "\n")
+  .trimEnd();
+
+function taskBlockHead(fm, blockText) {
+  const header = JSON.stringify({
+    orbit_editors: loginList(fm?.orbit_editors),
+    orbit_kind: fm?.orbit_kind || "",
+    orbit_owner: fm?.orbit_owner ?? null,
+    orbit_permission: fm?.orbit_permission || "team",
+  });
+  return digest(`${header}\0${stripCommentProjection(blockText)}`);
+}
+
 function scanMarkdown(path, raw, parseYaml, members = []) {
   if (!safePath(path)) return [];
   if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) {
@@ -14349,29 +11452,34 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
       if (data.note && !safePath(data.note)) throw new Error("Personal task has an unsafe related-note path.");
       if (Buffer.byteLength(text, "utf8") > 65536) throw new Error("A task block exceeds 64 KiB.");
       const line = raw.slice(0, task.start).split("\n").length - 1;
-      records.push(makeRecord(
-        data.id,
-        "task",
-        data.assignees,
-        { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line },
-        {
-          line,
-          endLine: line + text.split("\n").length - 1,
-          primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1,
-          blockId: `orbit-${data.id}`,
-          text,
-          hash: digest(text),
-          checkbox: task.checkbox,
-          checkStatus: checkState(task.checkbox),
-          managed: true,
-          personal: true,
-          stable: true,
-          structure: "task",
-          section: task.section,
-          headings: [],
-          headingLink: "",
-        }
-      ));
+      const blockHead = taskBlockHead(fm, text);
+      records.push({
+        ...makeRecord(
+          data.id,
+          "task",
+          data.assignees,
+          { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line },
+          {
+            line,
+            endLine: line + text.split("\n").length - 1,
+            primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1,
+            blockId: `orbit-${data.id}`,
+            text,
+            hash: digest(text),
+            blockHead,
+            checkbox: task.checkbox,
+            checkStatus: checkState(task.checkbox),
+            managed: true,
+            personal: true,
+            stable: true,
+            structure: "task",
+            section: task.section,
+            headings: [],
+            headingLink: "",
+          }
+        ),
+        heads: [blockHead],
+      });
     }
     const start = raw.slice(0, personal.begin.start).split("\n").length - 1 - offset;
     const end = raw.slice(0, personal.end.start).split("\n").length - 1 - offset;
@@ -14819,6 +11927,7 @@ module.exports = {
   patchBlock,
   linkChildren,
   emojiPriority,
+  taskBlockHead,
 };
 
 },
@@ -14932,10 +12041,1856 @@ module.exports = {
 };
 
 },
+"orbit-core/collab/store-layout.js": (module, exports) => {
+"use strict";
+
+/**
+ * Collab store layout paths (layout 1 `Agent/collaboration`, layout 2 `Collaboration/`).
+ * Incorporates `V3-32` fixes: exact-first root resolution, TFolder filtering in `childNames`,
+ * adapter verification in `layoutAt`, and canonical `"Collaboration"` default root spelling.
+ */
+
+const { monthOf: baseMonthOf, monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
+
+const LEGACY_ROOT = "Agent/collaboration";
+const CANONICAL_ROOT = "collaboration";
+const ROOT = "Collaboration";
+const LAYOUTS = Object.freeze([1, 2]);
+const lowerRoot = CANONICAL_ROOT;
+
+let rootName = ROOT;
+
+function resolveStoreRoot(names) {
+  const list = Array.isArray(names) ? names.filter(name => typeof name === "string") : [];
+  const exact = list.find(name => name === ROOT) || list.find(name => name === CANONICAL_ROOT);
+  if (exact) return exact;
+  for (const name of list) {
+    if (name.toLowerCase() === lowerRoot) return name;
+  }
+  return ROOT;
+}
+
+function setStoreRoot(name) {
+  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) {
+    throw new Error(`Invalid Orbit store root ${name}.`);
+  }
+  const changed = name !== rootName;
+  rootName = name;
+  return changed;
+}
+
+const storeRootName = () => rootName;
+
+const childNames = (app) => {
+  try {
+    const children = app?.vault?.getRoot?.()?.children;
+    if (!Array.isArray(children)) return [];
+    return children
+      .filter(child => child && (Array.isArray(child.children) || typeof child.name === "string" && !child.extension))
+      .map(child => child.name)
+      .filter(name => typeof name === "string");
+  } catch {
+    return [];
+  }
+};
+
+function followRoot(app) {
+  const names = childNames(app);
+  return names.length ? setStoreRoot(resolveStoreRoot(names)) : false;
+}
+
+const markerPath = () => `${rootName}/store.json`;
+
+const PLACES = Object.freeze({
+  readme: ["README.md", "README.md"],
+  scope: ["settings.json", "team/scope.json"],
+  team: ["team.json", "team/team.json"],
+  members: ["members.json", "team/members.json"],
+  memberFolders: ["member-folders", "team/folders"],
+  tasks: ["tasks", "records/tasks"],
+  tasksBase: ["tasks.base", "records/tasks.base"],
+  decisions: ["decisions", "records/decisions"],
+  canvases: ["canvases", "records/canvases"],
+  releases: ["releases", "records/releases"],
+  events: ["events", "log/events"],
+  history: ["history", "log/history"],
+  packs: ["packs", "log/packs/events"],
+  historyPacks: ["history/packs", "log/packs/history"],
+  purged: ["purged", "log/purged"],
+  flags: ["flags", "log/flags"],
+  admin: ["admin", "log/admin"],
+  documents: ["documents", "log/documents"],
+  accounts: ["accounts", "state/accounts"],
+  devices: ["devices", "state/devices"],
+  anchors: ["anchors", "state/anchors"],
+  index: ["index", "state/index"],
+  conflicts: ["conflicts", "state/conflicts"],
+  reports: ["reports", "reports"],
+  diagnostics: ["diagnostics", "log/diagnostics"],
+  catalog: ["catalog.json", "catalog.json"],
+  explorer: ["explorer-history", "log/explorer"],
+  boards: ["boards", "state/boards"],
+});
+
+const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
+
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string") return false;
+  if (path === folder || path.startsWith(`${folder}/`)) return true;
+  const cut = folder.indexOf("/");
+  const top = cut < 0 ? folder : folder.slice(0, cut);
+  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
+  const rest = path.slice(top.length);
+  const wanted = folder.slice(top.length);
+  return rest === wanted || rest.startsWith(`${wanted}/`);
+}
+
+function canonicalPath(path) {
+  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot
+    || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) {
+    return path;
+  }
+  return `${CANONICAL_ROOT}${path.slice(lowerRoot.length)}`;
+}
+
+function spelledLike(path, built) {
+  if (typeof path !== "string" || typeof built !== "string") return built;
+  const top = path.split("/")[0];
+  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot
+    ? `${top}${built.slice(lowerRoot.length)}`
+    : built;
+}
+
+function rootOf(layout) {
+  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
+  return layout === 2 ? rootName : LEGACY_ROOT;
+}
+
+function storePath(layout, key) {
+  const entry = PLACES[key];
+  if (!entry) throw new Error(`Unknown Orbit store place ${key}.`);
+  return `${rootOf(layout)}/${entry[layout - 1]}`;
+}
+
+function storePaths(layout) {
+  return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)])));
+}
+
+function monthOf(at) {
+  return typeof at === "string" ? baseMonthOf(at) : "";
+}
+
+function recordPath(layout, key, id, at, extension = "json") {
+  const base = storePath(layout, key);
+  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
+  const month = monthOf(at);
+  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
+  return `${base}/${month}/${id}.${extension}`;
+}
+
+function layoutOf(app) {
+  try {
+    followRoot(app);
+    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
+    return file && file.extension === "json" ? 2 : 1;
+  } catch {
+    return 1;
+  }
+}
+
+async function layoutAt(adapter, names = null) {
+  try {
+    const folders = new Set(Array.isArray(names) ? names.filter(n => typeof n === "string") : []);
+    if (typeof adapter?.list === "function") {
+      try {
+        const listing = await adapter.list("");
+        for (const entry of listing?.folders || []) {
+          const seg = String(entry).split("/").filter(Boolean).at(-1);
+          if (seg) folders.add(seg);
+        }
+      } catch { /* Ignore listing errors and probe candidates directly. */ }
+    }
+    const candidates = [];
+    for (const candidate of folders) {
+      if (candidate.toLowerCase() === lowerRoot) candidates.push(candidate);
+    }
+    candidates.sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
+    for (const candidate of candidates) {
+      if (await adapter.exists(`${candidate}/store.json`)) {
+        setStoreRoot(candidate);
+        return 2;
+      }
+    }
+    for (const fallback of [ROOT, CANONICAL_ROOT]) {
+      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) {
+        setStoreRoot(fallback);
+        return 2;
+      }
+    }
+    if (candidates.length) setStoreRoot(resolveStoreRoot(candidates));
+    return (await adapter.exists(markerPath())) ? 2 : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function inStore(path) { return within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT); }
+function inLayout(path, layout) { return within(path, rootOf(layout)); }
+
+function placeOf(path) {
+  if (typeof path !== "string") return null;
+  for (const layout of [2, 1]) {
+    const root = rootOf(layout);
+    if (!within(path, root)) continue;
+    const relative = path === root ? "" : path.slice(root.length + 1);
+    let best = null;
+    for (const [key, entry] of Object.entries(PLACES)) {
+      const folder = entry[layout - 1];
+      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
+      best = { key, folder };
+    }
+    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
+    return { layout, key: "", rest: relative };
+  }
+  return null;
+}
+
+function migratedPath(legacyPath, at = "") {
+  const entry = placeOf(legacyPath);
+  if (!entry || entry.layout !== 1) return "";
+  if (!entry.key) return `${rootOf(2)}/${entry.rest}`;
+  const base = storePath(2, entry.key);
+  if (!entry.rest) return base;
+  if (MONTHLY.includes(entry.key) && /^[^/]+\.json$/.test(entry.rest) && entry.rest !== "README.json") {
+    const month = monthOf(at);
+    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
+    return `${base}/${month}/${entry.rest}`;
+  }
+  return `${base}/${entry.rest}`;
+}
+
+let active = 1;
+const currentLayout = () => active;
+function setLayout(layout) {
+  rootOf(layout);
+  const changed = layout !== active;
+  active = layout;
+  return changed;
+}
+const storeRoot = () => rootOf(active);
+const place = key => storePath(active, key);
+const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
+
+function recordName(key, path) {
+  const base = place(key);
+  if (typeof path !== "string" || path === base || !within(path, base)) return "";
+  const rest = path.slice(base.length + 1);
+  const parts = rest.split("/");
+  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
+  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
+}
+
+function recordFile(app, key, id, extension = "json") {
+  try {
+    const vault = app.vault;
+    const base = place(key);
+    if (active !== 2 || !MONTHLY.includes(key)) {
+      return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
+    }
+    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
+      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
+      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
+      if (file) return file;
+    }
+  } catch { /* An unloading vault has no index. */ }
+  return null;
+}
+
+async function initLayout(app) {
+  setLayout(layoutOf(app));
+  const names = childNames(app);
+  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+  return active;
+}
+
+function watchLayout(plugin, onSwitch = null) {
+  const app = plugin.app;
+  let checking = Promise.resolve();
+  const check = () => (checking = checking.then(async () => {
+    const before = rootName;
+    const names = childNames(app);
+    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+    if (!layoutChanged && before === rootName) return;
+    try {
+      await onSwitch?.(active);
+    } catch (error) {
+      console.error("Orbit: switching the store layout", error);
+    }
+  }));
+  plugin.layoutCheck = check;
+  const relevant = path => typeof path === "string"
+    && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
+  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") {
+    for (const name of ["create", "delete", "rename"]) {
+      plugin.registerEvent(app.vault.on(name, (file, old) => {
+        if (relevant(file?.path) || relevant(old)) void check();
+      }));
+    }
+  }
+  return check;
+}
+
+async function followLayout(plugin, onSwitch = null) {
+  watchLayout(plugin, onSwitch);
+  return initLayout(plugin.app);
+}
+
+module.exports = {
+  LEGACY_ROOT,
+  ROOT,
+  LAYOUTS,
+  resolveStoreRoot,
+  setStoreRoot,
+  storeRootName,
+  followRoot,
+  markerPath,
+  canonicalPath,
+  spelledLike,
+  within,
+  PLACES,
+  GROUPS,
+  MONTHLY,
+  rootOf,
+  storePath,
+  storePaths,
+  monthOf,
+  recordPath,
+  monthFolder,
+  layoutOf,
+  layoutAt,
+  inStore,
+  inLayout,
+  placeOf,
+  migratedPath,
+  currentLayout,
+  setLayout,
+  storeRoot,
+  place,
+  recordAt,
+  recordName,
+  recordFile,
+  initLayout,
+  watchLayout,
+  followLayout,
+};
+Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
+
+},
+"orbit-core/storage/store-layout.js": (module, exports) => {
+"use strict";
+
+/**
+ * Shared suite-agnostic store path helpers (month bucketing and state file naming).
+ */
+
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const STATE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const DEVICE_SEG = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
+const EXTENSION = /^[a-z]+$/;
+const STATE_FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.([a-z]+)$/;
+
+function withinFolder(path, folder) {
+  return typeof path === "string" && typeof folder === "string" && folder !== "" && (path === folder || path.startsWith(`${folder}/`));
+}
+
+function monthOf(at) {
+  const time = at instanceof Date ? at.getTime() : typeof at === "number" ? at : typeof at === "string" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(time)) return "";
+  try {
+    const month = new Date(time).toISOString().slice(0, 7);
+    return MONTH.test(month) ? month : "";
+  } catch {
+    return "";
+  }
+}
+
+function monthFolder(name) {
+  return MONTH.test(String(name || ""));
+}
+
+function validStateName(name) {
+  return typeof name === "string" && name.length <= 32 && STATE_NAME.test(name);
+}
+
+function validDeviceId(device) {
+  return typeof device === "string" && device.length <= 64 && DEVICE_SEG.test(device);
+}
+
+function stateFileIn(folder, name, device, extension = "json") {
+  if (!validStateName(name)) throw new Error(`Invalid state file name ${name}.`);
+  if (!validDeviceId(device)) throw new Error(`Invalid device ID ${device}.`);
+  if (typeof extension !== "string" || !EXTENSION.test(extension)) throw new Error(`Invalid state file extension ${extension}.`);
+  return `${folder}/${name}--${device}.${extension}`;
+}
+
+function parseStateFile(fileName) {
+  const match = STATE_FILE.exec(String(fileName || ""));
+  if (!match || match[1].length > 32 || match[2].length > 64) return null;
+  return { name: match[1], device: match[2], extension: match[3] };
+}
+
+module.exports = {
+  MONTH,
+  withinFolder,
+  monthOf,
+  monthFolder,
+  validStateName,
+  validDeviceId,
+  stateFileIn,
+  parseStateFile,
+};
+
+},
+"orbit-core/collab/core-constants.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
+const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
+const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
+
+const ROOT_OF = () => place("events");
+const LEGACY_ROOT = ".orbit-collab/events";
+const PURGED_OF = () => place("purged");
+const PURGEABLE = ["comment", "decision"];
+const FLAGS_OF = () => place("flags");
+const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
+const TEAM_OF = () => place("team");
+const DEVICES_OF = () => place("devices");
+const DECISION_FORMAT = 2;
+const EDITING_OFF = "Decision editing is not switched on for this team yet.";
+const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
+const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+const ADMIN_WORDS = "Admins can change others' comments but never their words.";
+const ADMIN_OF = () => place("admin");
+const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
+const PACKS_OF = () => place("packs");
+const eventPath = (event) => recordAt("events", event.id, event.at);
+const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
+const VERSION = 1;
+const MAX_ACTIVE_EVENTS = 50000;
+const MAX_RECEIPT_ENTITIES = 10000;
+const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
+const MAX_BYTES = 65536;
+const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
+const SETTLE_DAYS = 180, HIDDEN_DAYS = 30, DAY = 86400000;
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.";
+const INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const isUuid = (value) => typeof value === "string" && UUID.test(value);
+const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+
+const FIELDS = {
+  member: ["label", "aliases"],
+  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
+  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
+  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
+  reaction: ["commentId", "value"],
+  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved"],
+  view: ["name", "filters", "groupBy", "sortBy"],
+};
+
+const OPTIONAL = {
+  member: { aliases: [] },
+  task: { parentId: "", permission: "team", editors: [] },
+  decision: { priority: "none", permission: "team", editors: [], links: [] },
+  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
+};
+
+const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
+const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const EXTENSION_DAYS = 3;
+const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
+const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
+const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const MAX_LINKS = 50;
+
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function freeze(value) {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
+  }
+  return value;
+}
+
+const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
+async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
+const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+function ensure(condition, message) { if (!condition) throw new Error(message); }
+
+function text(value, max, name, nonempty = false) {
+  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
+}
+function array(value, max, check, name) {
+  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
+}
+function iso(value) {
+  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
+  catch { return false; }
+}
+function stampAfter(...times) {
+  const now = Date.now();
+  let floor = now;
+  for (const time of times) {
+    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
+    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
+  }
+  return new Date(floor).toISOString();
+}
+function date(value) {
+  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
+  catch { return false; }
+}
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+function validId(kind, id) {
+  if (kind === "member") return validLogin(id);
+  if (["ballot", "reaction"].includes(kind)) {
+    if (typeof id !== "string") return false;
+    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
+  }
+  return typeof id === "string" && UUID.test(id);
+}
+
+function validateFields(kind, values, full = false) {
+  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
+  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
+  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
+  for (const [key, value] of Object.entries(values)) {
+    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
+    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? 300 : 120, key, true);
+    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
+    else if (["project", "cycle"].includes(key)) text(value, 120, key);
+    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
+    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
+    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
+    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
+    else if (key === "editors") array(value, 100, validLogin, key);
+    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
+    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
+    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
+    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
+    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
+    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
+    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
+    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
+    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
+    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
+    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
+    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
+    else if (key === "options") {
+      array(value, 20, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
+        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= 200, key);
+      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2–20 distinct options.");
+    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
+    else if (key === "eligible") array(value, 500, validLogin, key);
+    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
+    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
+    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
+    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
+    else if (key === "links") {
+      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
+        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
+      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
+    }
+    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
+    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
+    else if (key === "filters") {
+      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
+      Object.values(value).forEach((item) => text(item, 300, "filter"));
+    }
+  }
+  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+  if (kind === "comment" && full) {
+    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
+    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
+    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
+  }
+}
+
+function validateRecord(kind, id, values) {
+  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
+}
+
+const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
+
+function adminReceiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
+  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
+    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
+}
+
+function envelope(event) {
+  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
+  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
+  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
+  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
+  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
+  validateFields(event.entity, event.patch);
+  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
+}
+
+function receiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
+  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
+}
+
+function flagEnvelope(flag) {
+  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
+}
+
+const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
+const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
+
+function validateTeam(value) {
+  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
+    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
+  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
+    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
+  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
+  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
+    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
+  const changed = has(value, "changedBy");
+  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
+    "Team settings name who changed them last and when together (changedBy, changedAt).");
+  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
+    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
+}
+
+function teamOf(value) {
+  const team = plain(value) ? value : {};
+  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
+}
+
+const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+function validateDevice(value, file) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
+    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
+    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
+  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
+  return value;
+}
+
+function project(kind, id, events) {
+  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
+  const byId = new Map(events.map((event) => [event.id, event]));
+  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
+  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
+  const root = roots[0];
+  const owner = root.actor;
+  for (const genesis of roots) {
+    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
+    validateFields(kind, genesis.patch, true);
+    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
+    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
+    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
+  }
+  const children = new Map(), waiting = new Map();
+  for (const event of events) {
+    for (const parentId of event.parents) {
+      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(event);
+    }
+    waiting.set(event.id, event.parents.length);
+  }
+  const order = [], ready = events.filter((event) => !event.parents.length);
+  while (ready.length) {
+    const event = ready.pop();
+    order.push(event);
+    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+  }
+  ensure(order.length === events.length, "Cyclic event history.");
+  for (const event of events) {
+    const admin = event.admin === true;
+    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
+    if (kind !== "task") {
+      if (kind === "decision" && event.actor !== owner && !admin) {
+        const ancestors = causalAncestors(event, byId);
+        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
+          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
+          : { values: {}, conflicts: {} };
+        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
+      } else {
+        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
+      }
+    }
+    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
+    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
+    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
+    if (event.parents.length) {
+      ensure(!has(event.patch, "owner"), "Owner is immutable.");
+      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
+      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
+    }
+  }
+  const allParents = new Set(events.flatMap((event) => event.parents));
+  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
+  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
+  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
+  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
+}
+
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
+const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
+const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
+const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
+const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+
+/**
+ * Checks whether a non-owner, non-admin member may apply a review decision
+ * status/outcome transition against an unconflicted metadata snapshot.
+ */
+function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
+  if (!values || !validLogin(actor) || !plain(patch)) return false;
+  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
+  if (!isReviewDecision(values) || values.allowOther !== false) return false;
+  const keys = Object.keys(patch);
+  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
+  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
+  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
+  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
+  return false;
+}
+
+function causalAncestors(event, byId) {
+  const seen = new Set();
+  const queue = [...event.parents];
+  while (queue.length) {
+    const parent = byId.get(queue.pop());
+    if (!parent || seen.has(parent)) continue;
+    seen.add(parent);
+    for (const parentId of parent.parents) queue.push(parentId);
+  }
+  return seen;
+}
+
+function reduceSnapshot(kind, ordered, children, include) {
+  const below = new Map();
+  for (let index = ordered.length - 1; index >= 0; index--) {
+    const current = ordered[index];
+    const fields = new Set();
+    for (const child of children.get(current.id) || []) {
+      if (include && !include.has(child)) continue;
+      for (const field of Object.keys(child.patch)) fields.add(field);
+      for (const field of below.get(child.id)) fields.add(field);
+    }
+    below.set(current.id, fields);
+  }
+  const values = {};
+  const conflicts = {};
+  for (const field of ["owner", ...FIELDS[kind]]) {
+    const latest = ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
+    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
+    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
+    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
+  }
+  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
+  return { values, conflicts };
+}
+const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const keyOf = (event) => `${event.entity}/${event.entityId}`;
+const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
+
+function causalOrder(events) {
+  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
+  for (const start of events) {
+    if (done.has(start.id)) continue;
+    done.add(start.id);
+    const stack = [{ event: start, next: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.next < top.event.parents.length) {
+        const parent = index.get(top.event.parents[top.next++]);
+        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
+      } else { order.push(top.event); stack.pop(); }
+    }
+  }
+  return order;
+}
+
+const retireOrder = (events) => causalOrder(events).reverse();
+
+module.exports = {
+  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
+  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
+  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
+  VERSION, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
+  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, SETTLE_DAYS, HIDDEN_DAYS, DAY,
+  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
+  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
+  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
+  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, NONE, inBatches,
+  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
+  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
+  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
+  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+};
+
+},
 "orbit-collab-core/excerpt.js": (module, exports) => {
 "use strict";
 
 module.exports = __orbitUse("orbit-core/collab/excerpt.js");
+
+},
+"orbit-core/locales/collab/ui-widgets.js": (module, exports) => {
+"use strict";
+
+module.exports = Object.assign(
+  {},
+  __orbitUse("orbit-core/locales/shared/ui-widgets.js"),
+  {},
+);
+
+},
+"orbit-core/locales/shared/ui-widgets.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Less": "较少",
+  "No data": "暂无数据",
+  "Total": "合计",
+  "Resize": "调整大小",
+  "Drag to rearrange": "拖动以调整位置",
+  "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个",
+  "{columns} × {rows}": "{columns} 列 × {rows} 行"
+};
+
+},
+"orbit-core/locales/collab/ui-dialogs.js": (module, exports) => {
+"use strict";
+
+module.exports = Object.assign(
+  {},
+  __orbitUse("orbit-core/locales/shared/ui-dialogs.js"),
+  {
+    "Applied a decision outcome": "应用了决策结果",
+    "Saves the current filters, grouping and sort for the whole team. Include archived stays on this device; @me means each reader.": "为全队保存当前的筛选、分组和排序。“包含已归档”只在本机生效；@me 指每位查看者自己。",
+    "Active decisions": "未结束的决策",
+    "No active decisions. Type /decision in a note to start one.": "没有未结束的决策。在笔记中输入 /决策 即可发起。",
+    "No closed decisions yet.": "还没有已结束的决策。",
+    "No decisions match the current filters.": "没有符合当前筛选的决策。",
+    "{count}/{total} voted": "{count}/{total} 人已投票"
+  },
+);
+
+},
+"orbit-core/locales/shared/ui-dialogs.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  ", ": "、",
+  "Properties": "属性",
+  "History": "历史记录",
+  "{count} conflicts": "{count} 处冲突",
+  "Add a description": "添加说明",
+  "No subtasks yet.": "还没有子任务。",
+  "Change priority": "更改优先级",
+  "Change due date": "更改截止日期",
+  "The task changed since it was displayed. Review it and try again.": "任务在打开后有了变化，请查看最新内容后重试。",
+  "Clipboard access is unavailable.": "无法访问剪贴板。",
+  "No recorded activity yet.": "还没有活动记录。",
+  "Changed {fields}": "修改了{fields}",
+  "Created the task": "创建了任务",
+  "Accepted it as a task": "转为了任务",
+  "Updated the task": "更新了任务",
+  "Changed completion": "更改了完成状态",
+  "Edited the source text": "修改了原文",
+  "The source document changed": "原文有变化",
+  "Pinned the source block": "固定了原文段落",
+  "{fields} changed": "{fields}有变化",
+  "The source text changed": "原文文字有变化",
+  "First recorded": "首次记录",
+  "Appeared in the source": "出现在原文中",
+  "Removed from the source": "已从原文中移除",
+  "Source moved to {name}": "原文移到了“{name}”",
+  "Recorded by {name}'s device; who made the change is unknown": "由 {name} 的设备记录，改动者未知",
+  "Choose a date": "选择日期",
+  "Type a date": "输入日期",
+  "Type a date: 10-28, tomorrow, next Monday": "输入日期：10-28、明天、下周一",
+  "Quick choices": "快捷选择",
+  "Tomorrow": "明天",
+  "This Friday": "本周五",
+  "Next Friday": "下周五",
+  "Next Monday": "下周一",
+  "In one week": "一周后",
+  "In two weeks": "两周后",
+  "Clear": "清除",
+  "Previous month": "上个月",
+  "Next month": "下个月",
+  "Press Enter to set": "按 Enter 确认",
+  "Unrecognized date": "无法识别该日期",
+  "Choose a date between 2000 and 2100": "请选择 2000 至 2100 年之间的日期",
+  "Subtask of {title}": "父任务：{title}",
+  "Task title": "任务标题",
+  "Add a description… Markdown and LaTeX are supported.": "添加说明…（支持 Markdown 和 LaTeX）",
+  "More fields": "更多字段",
+  "Create task": "创建任务",
+  "For example: Open tasks this week": "例如：本周未完成的任务",
+  "You can't update this view, so a copy will be saved.": "你不能更新这个视图，将另存为副本。",
+  "Scan scope": "扫描范围",
+  "The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。{path} 始终包含；隐藏、私有和归档文件夹始终跳过。",
+  "One folder per line, for example Projects/Launch": "每行一个文件夹，例如 Projects/Launch",
+  "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "每行一个文件夹（相对于仓库根目录），不支持通配符。留空表示扫描整个仓库。",
+  "Whole vault. Or one folder per line, for example Projects/Launch": "整个仓库。也可以每行填一个文件夹，例如 Projects/Launch",
+  "Subfolders to skip inside the included folders.": "在包含的文件夹中要跳过的子文件夹。",
+  "Save and scan": "保存并扫描",
+  "Ended {date}": "{date} 已截止",
+  "Closes {date}": "{date} 截止",
+  "Outcome: {label}": "结果：{label}",
+  "Details": "详情",
+  "Context": "背景",
+  "GitHub state: Open": "未关闭",
+  "GitHub state: Closed": "已关闭"
+};
+
+},
+"orbit-core/locales/collab/common.js": (module, exports) => {
+"use strict";
+
+module.exports = Object.assign(
+  {},
+  __orbitUse("orbit-core/locales/shared/common.js"),
+  {
+    "Mentions & requests": "提及",
+    "Decisions": "决策",
+    "Posts": "讨论",
+    "Mentions": "提及",
+    "Mention": "提及",
+    "Request": "请求",
+    "Discussion": "讨论",
+    "Comments": "评论",
+    "Activity": "动态",
+    "Todo": "待处理",
+    "In Progress": "进行中",
+    "In Review": "待验收",
+    "Draft": "草稿",
+    "Voting": "投票中",
+    "Closed": "已结束",
+    "draft": "草稿",
+    "open": "投票中",
+    "closed": "已结束",
+    "New decision": "新建决策",
+    "Open decision": "打开决策",
+    "Voting mode": "投票方式",
+    "Single choice": "单选",
+    "Multiple choices": "多选",
+    "Quorum": "最低投票人数",
+    "No deadline": "无截止时间",
+    "Other": "其他",
+    "Unavailable option": "未知选项",
+    "Priority": "优先级",
+    "Status": "状态",
+    "Title": "标题",
+    "Description": "说明",
+    "Assigned to": "负责人",
+    "Due date": "截止日期",
+    "Owner": "所有者",
+    "Editors": "编辑者",
+    "Linked task": "关联任务",
+    "Reference": "引用",
+    "Permissions": "编辑权限",
+    "Team": "团队可编辑",
+    "Participants": "仅参与者",
+    "Owner only": "仅所有者",
+    "Choose member": "选择成员",
+    "Find a member…": "查找成员…",
+    "Choose members": "选择成员",
+    "Unassigned": "未分配",
+    "Conflict": "冲突",
+    "Members": "成员",
+    "Untitled task": "未命名任务",
+    "[deleted]": "[已删除]",
+    "Tasks and todos": "任务与待办",
+    "Delete": "删除",
+    "Edit": "编辑",
+    "Reply": "回复",
+    "Comment": "评论",
+    "Post comment": "发表评论",
+    "Apply": "应用",
+    "Advanced": "更多选项",
+    "My tasks": "我的任务",
+    "Filters": "筛选",
+    "New task": "新建任务",
+    "Open details": "打开详情",
+    "Open source": "打开原文",
+    "Open linked task": "打开关联任务",
+    "Click again to delete": "再次点击确认删除",
+    "{count} comments": "{count} 条评论",
+    "Choose": "选择",
+    "Search…": "搜索…",
+    "Showing {count} of {total}. Type to narrow the list.": "显示 {total} 项中的 {count} 项，输入文字可缩小范围。",
+    "Nothing matches “{query}”.": "没有与“{query}”匹配的内容。",
+    "Nothing to choose yet.": "暂时没有可选内容。",
+    "Untitled decision": "未命名决策",
+    "Choose tasks": "选择任务",
+    "Choose a task": "选择任务",
+    "Find a task…": "查找任务…",
+    "No other tasks yet.": "还没有其他任务。",
+    "Choose a decision": "选择决策",
+    "Find a decision…": "查找决策…",
+    "No decisions yet.": "还没有决策。",
+    "Link documents": "关联文档",
+    "Link": "关联",
+    "No notes to link.": "没有可关联的笔记。",
+    "Create “{name}”": "新建“{name}”",
+    "New “{name}”": "新建“{name}”",
+    "Does not repeat": "不重复",
+    "Every day": "每天",
+    "Every weekday": "每个工作日",
+    "Every week": "每周",
+    "Every two weeks": "每两周",
+    "Every month": "每月",
+    "Every {count} days": "每 {count} 天",
+    "Every {count} weeks": "每 {count} 周",
+    "Every {count} months": "每 {count} 个月",
+    "Custom interval…": "自定义间隔…",
+    "{count} chosen": "已选 {count} 项",
+    "Interval": "间隔",
+    "Unit": "单位",
+    "days": "天",
+    "weeks": "周",
+    "months": "个月",
+    "Time": "时间",
+    "Enter a title.": "请输入标题。",
+    "You do not have permission to edit this item.": "你没有此条目的编辑权限。",
+    "Only the owner can change permissions.": "只有所有者可以修改权限。",
+    "Enable Orbit Decisions to open this decision.": "请启用 Orbit Decisions 以打开这项决策。",
+    "This item changed during your action. Review it before deleting.": "操作期间该内容已有改动。请先查看最新内容再删除。"
+  },
+);
+
+},
+"orbit-core/locales/shared/common.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Tasks": "任务",
+  "Task": "任务",
+  "Backlog": "待规划",
+  "To do": "待处理",
+  "In progress": "进行中",
+  "In review": "待验收",
+  "Done": "已完成",
+  "Canceled": "已取消",
+  "backlog": "待规划",
+  "todo": "待处理",
+  "in-progress": "进行中",
+  "in-review": "待验收",
+  "done": "已完成",
+  "canceled": "已取消",
+  "None": "无",
+  "Low": "低",
+  "Medium": "中",
+  "High": "高",
+  "Urgent": "紧急",
+  "none": "无",
+  "low": "低",
+  "medium": "中",
+  "high": "高",
+  "urgent": "紧急",
+  "Archived": "已归档",
+  "Unknown": "未知",
+  "Yes": "是",
+  "No": "否",
+  "Save": "保存",
+  "Cancel": "取消",
+  "Close": "关闭",
+  "Refresh": "刷新",
+  "All": "全部",
+  "Show more": "展开",
+  "Show less": "收起",
+  "Copied": "已复制",
+  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。",
+  "Clear": "清除",
+  "Conflict": "冲突",
+  "Just now": "刚刚",
+  "More": "更多",
+  "Remove {name}": "移除 {name}",
+  "Yesterday": "昨天"
+};
+
+},
+"orbit-core/locales/collab/reviews.js": (module, exports) => {
+"use strict";
+
+module.exports = Object.assign(
+  {},
+  __orbitUse("orbit-core/locales/shared/reviews.js"),
+  {
+    "Revised": "已修改",
+    "Revised · awaiting re-review": "已修改·待复审",
+    "Approved": "已通过",
+    "Approve": "通过",
+    "Mark revised": "已修改",
+    "Reopen review": "重新审阅",
+    "Round {n}": "第 {n} 轮",
+    "Now {state}. The page banner is updated.": "已改为“{state}”，页面横幅已同步。",
+    "Drop here: {step}": "拖到这里：{step}",
+    "Reviewers": "审阅人",
+    "Page review": "审阅",
+    "Review trajectory": "审阅轨迹",
+    "Open review decision": "打开审阅决策",
+    "{count} approved earlier are not shown.": "另有 {count} 篇更早通过的页面未显示。",
+    "No pages are waiting for review.": "没有待审阅的页面。",
+    "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.": "没有待审阅的页面。在属性 orbit_reviewers 中写明审阅人的 Agent 页面会显示在这里。",
+    "No pages need changes.": "没有需要修改的页面。",
+    "No revised pages wait for re-review.": "没有待复审的页面。",
+    "No pages approved in the last 30 days.": "最近 30 天没有通过审阅的页面。",
+    "Only pages with requested changes can be marked as revised.": "只有“需修改”的页面才能标记为已修改。",
+    "Only approved pages can be reopened for review.": "只有已通过的页面才能重新审阅。",
+    "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",
+    "Only the page's reviewers can approve, request changes or reopen it.": "只有页面的审阅人可以通过、要求修改或重新审阅。",
+    "You cannot edit this page.": "你没有这个页面的编辑权限。",
+    "The review decision has conflicts. Resolve them in the decision first.": "审阅决策存在冲突。请先在决策中解决。",
+    "Loading review history…": "正在读取审阅记录…",
+    "No review history yet. Commits, votes and comments on this page appear here.": "还没有审阅记录。这个页面的提交、投票和评论会显示在这里。",
+    "Commit": "提交",
+    "Agent commit": "Agent 提交",
+    "Status change": "状态变化",
+    "Current state": "当前状态",
+    "Not synced yet": "未同步",
+    "Withdrew the vote": "撤回了投票",
+    "Created the review decision": "创建了审阅决策",
+    "Closed the review decision": "结束了审阅决策",
+    "Reopened the review decision": "重新开放了审阅决策",
+    "Copy the commit SHA": "复制提交哈希",
+    "Open the comment": "打开评论",
+    "Reviewed page": "审阅页面",
+    "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
+    "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
+    "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
+    "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
+    "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」",
+    "Document “{name}” was deleted": "文档「{name}」已删除",
+    "Document “{name}” was restored": "文档「{name}」已恢复",
+    "Document “{name}” was archived": "文档「{name}」已归档",
+    "Related document “{name}” was deleted": "关联文档「{name}」已删除",
+    "Related document “{name}” was restored": "关联文档「{name}」已恢复",
+    "Related document “{name}” was archived": "关联文档「{name}」已归档"
+  },
+);
+
+},
+"orbit-core/locales/shared/reviews.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Reviews": "审阅",
+  "Search reviews…": "搜索审阅…",
+  "Latest change": "最近变化",
+  "Open reviews": "打开审阅",
+  "Pending review": "待审阅",
+  "Changes requested": "需修改",
+  "Request changes": "需修改",
+  "Open document": "打开文档",
+  "No reviews match these filters.": "没有匹配的审阅。可选择“全部”或清空搜索。",
+  "This page is not available for review.": "这个页面不在审阅范围内。",
+  "This page is not under review.": "这个页面不在审阅中。",
+  "This review changed. Review the page again before choosing.": "审阅状态刚刚变化。请重新查看页面后再选择。",
+  "This review step is not available now.": "现在不能执行这个审阅步骤。"
+};
+
+},
+"orbit-core/locales/collab/changes.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "{name} completed your task {item}": "{name} 完成了你的任务{item}",
+  "{name} completed your task": "{name} 完成了你的任务",
+  "Show changes by other members": "查看其他成员的修改",
+  "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
+  "Changes to {name}": "「{name}」的改动",
+  "Changes": "改动",
+  "Loading changes…": "正在读取改动…",
+  "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
+  "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
+  "This change is unavailable.": "这次修改已无法读取。",
+  "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
+  "Enable Orbit Identity to see the changes of a note.": "请先启用 Orbit Identity，再查看笔记的改动。",
+  "Range": "范围",
+  "Since last look": "自上次查看",
+  "Last 7 days": "7 天",
+  "Content": "内容",
+  "Body text": "正文",
+  "With properties": "含属性",
+  "Diff layout": "对比方式",
+  "Unified": "单栏",
+  "Side by side": "并排",
+  "Highlight in the note": "在笔记中高亮",
+  "Only changes by {name}": "只看 {name} 的改动",
+  "History of changes": "改动记录",
+  "Since you last looked": "自上次查看以来",
+  "Changes since you last looked": "自上次查看以来的改动",
+  "{count} changes": "{count} 次修改",
+  "Show {count} older changes": "再显示 {count} 次更早的改动",
+  "No changes to this note yet.": "这篇笔记还没有改动记录。",
+  "Nothing changed since you last looked.": "自上次查看以来没有新的改动。",
+  "Nothing changed in the last 7 days.": "最近 7 天没有改动。",
+  "Show all changes": "查看全部改动",
+  "Created the note": "创建了这篇笔记",
+  "Added: {text}": "添加「{text}」",
+  "Changed to: {text}": "改为「{text}」",
+  "Removed: {text}": "删除「{text}」",
+  "Changed properties: {keys}": "修改属性：{keys}",
+  "Renamed to: {name}": "重命名为「{name}」",
+  "No difference": "没有差异",
+  "{count} unchanged lines": "{count} 行未改动",
+  "{count} unchanged lines. Show {more} more.": "{count} 行未改动，点击再显示 {more} 行。",
+  "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
+  "Only properties changed; the text is the same.": "只改了属性，正文没有改动。",
+  "No changes by the chosen members here.": "所选成员在这里没有改动。",
+  "Nothing to highlight: these changes are no longer in the note, or only properties changed.": "没有可高亮的段落：这些改动已不在笔记中，或只改了属性。"
+};
+
+},
+"orbit-core/locales/collab/stats.js": (module, exports) => {
+"use strict";
+
+module.exports = Object.assign(
+  {},
+  __orbitUse("orbit-core/locales/shared/stats.js"),
+  {
+    "Pages changed": "改动的文档",
+    "{count} pages": "{count} 篇",
+    "{count} page": "{count} 篇",
+    "Team statistics": "团队统计",
+    "Unrecognized": "未识别",
+    "Not in the average": "不计入平均",
+    "Member average": "成员平均",
+    "Average of {count} members": "{count} 位成员的平均",
+    "Average of {count} member": "{count} 位成员的平均",
+    "Change from before": "变化",
+    "Rank {rank} of {count}": "排名 {rank}/{count}",
+    "Activity shows how much someone took part, not the quality of the work.": "活跃度反映参与的多少，不代表工作的质量",
+    "pages": "篇",
+    "Words removed": "删除的字数",
+    "Removed words": "删除",
+    "New documents": "新建文档",
+    "New": "新建",
+    "Deleted documents": "删除的文档",
+    "Agent documents": "Agent 文档",
+    "Agent words": "Agent 字数",
+    "Agent words removed": "Agent 删除的字数",
+    "Bulk documents": "批量文档",
+    "Bulk words": "批量字数",
+    "Bulk words removed": "批量删除的字数",
+    "Commits": "提交",
+    "Decisions started": "发起决策",
+    "Decisions closed": "结束决策",
+    "Tasks created": "新建任务",
+    "Tasks completed": "任务完成",
+    "Tasks done": "任务完成",
+    "Mentioned": "被提及",
+    "Edited together": "共同编辑",
+    "Member-written": "成员写入",
+    "Agent-written": "Agent 写入",
+    "Bulk-written": "批量写入",
+    "{count} docs": "{count} 篇",
+    "{count} doc": "{count} 篇",
+    "{count} resolved": "已解决 {count}",
+    "{count} vote": "{count} 票",
+    "{count} started": "发起 {count}",
+    "{count} mentions": "提及 {count}",
+    "{count} mention": "提及 {count}",
+    "Member activity": "成员活跃度",
+    "Collaboration": "协作关系",
+    "Active folders": "活跃位置",
+    "Project overview": "项目概览",
+    "Contributors": "参与人数",
+    "Latest release": "最新发布",
+    "Waiting for review: {reviews} · Decisions in progress: {decisions}": "待审阅 {reviews} · 进行中的决策 {decisions}",
+    "Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100": "每位成员在写作、讨论、决策、任务和节奏上的参与，0–100",
+    "Words members wrote themselves": "成员亲手写下的字数",
+    "Documents with a change of their text": "正文有改动的文档",
+    "Words agents wrote, and in how many documents": "Agent 写下的字数，以及涉及的文档数",
+    "Imports, scripts and large pastes": "导入、脚本和大段粘贴",
+    "Comment threads started and replies": "发起的评论和回复",
+    "Decisions started, votes cast and decisions closed": "发起的决策、投出的票和结束的决策",
+    "Mentions, assignments, review requests, vote invitations, replies and verdicts received": "收到的提及、分配、审阅请求、投票邀请、回复和审阅结论",
+    "Commits that changed documents": "改动文档的提交",
+    "Files other than documents that were added": "新增的附件（文档以外的文件）",
+    "Each day of the past year by its activity score": "过去一年每天的活跃度",
+    "A metric day by day, one line per member": "一项指标的每日变化，每位成员一条线",
+    "Members by their activity score, with its parts and change": "按活跃度排列的成员，含各维度得分和变化",
+    "Who works with whom: mentions, replies, reviews, assignments, votes and shared documents": "谁和谁一起工作：提及、回复、审阅、分配、投票和共同编辑",
+    "Where the words went, by kind of writing": "字写在了哪里，按写作来源区分",
+    "The most frequent words of the range or of the focused day": "本期或所选日期最常出现的词",
+    "Commits by weekday and hour": "按星期和钟点统计的提交",
+    "Member-written, agent-written and bulk-written words per day": "每天的成员写入、Agent 写入和批量写入字数",
+    "Version, documents, tasks by status, reviews and the newest release": "版本、文档、按状态统计的任务、审阅和最新发布",
+    "Who wrote a change": "如何判定写作来源",
+    "Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor.": "手动输入：提交信息的 Orbit-Editing 标记写明了这一页，说明是成员在 Obsidian 编辑器里输入的。",
+    "Assisted: the commit has an Assisted-by trailer, so an agent made it.": "Agent 协助：提交信息带有 Assisted-by 标记，说明这次提交由 Agent 完成。",
+    "Other: neither trailer. A change that adds and removes at most {words} words of a page in one commit is small, a larger one is bulk.": "其他：两种标记都没有。一次提交里对一页增删都不超过 {words} 字的算小改动，超过的算批量改动。",
+    "Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark.": "成员写入：手动输入的改动，加上非 Agent 页面上的小改动。Agent 写入：Agent 协助的改动，加上 Agent 页面上的其他所有改动。批量写入：其他页面上的批量改动，比如导入的文件、脚本的输出、没有标记的 Agent 产出。",
+    "A word that fewer than three pages hold is left out: it is those pages' own subject matter, not a subject of the team's work.": "含有的页面不到三页的词不计入：它是那几页自己的内容，不是团队在做的事。",
+    "Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory.": "批量写入（比如导入的文件、脚本的输出）不产生关键词；Agent 自己的文件夹（规则和记忆）也不产生。",
+    "Members' names and words of any subject, such as 可以 or 问题, are left out.": "成员的名字和泛用词（比如“可以”“问题”）不计入。",
+    "An agent page says origin: agent in its properties or lies in an agent folder.": "Agent 页面：属性里写着 origin: agent，或者位于 Agent 文件夹中。",
+    "Some days could not be read from Git.": "有些日期无法从 Git 读取。",
+    "Comments, decisions and tasks could not be read.": "评论、决策和任务无法读取。",
+    "Project facts could not be read.": "项目概况无法读取。"
+  },
+);
+
+},
+"orbit-core/locales/shared/stats.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Statistics": "统计",
+  "1 year": "1 年",
+  "{count} days": "{count} 天",
+  "{count} day": "{count} 天",
+  "Last {range}": "近 {range}",
+  "vs the {range} before": "与前 {range}相比",
+  "Loading statistics…": "正在加载统计…",
+  "Counting day {done} of {total}…": "正在统计第 {done}/{total} 天…",
+  "Filling in day {done} of {total}…": "正在补全第 {done}/{total} 天…",
+  "Statistics are unavailable.": "统计暂时无法读取。",
+  "No activity in the last {range}.": "近 {range}没有任何活动。",
+  "Show the last {range}": "查看近 {range}",
+  "This widget could not be drawn.": "这个组件无法绘制。",
+  "{count} days of this range are not counted: {days}.": "本期有 {count} 天未计入：{days}。",
+  "{count} day of this range is not counted: {days}.": "本期有 {count} 天未计入：{days}。",
+  "Show": "显示",
+  "Show chart": "显示图表",
+  "Show data": "显示数据",
+  "Remove widget": "移除组件",
+  "Copy as CSV": "复制为 CSV",
+  "The table could not be copied.": "表格无法复制。",
+  "Widgets to add": "可添加的组件",
+  "Every widget is on the board.": "所有组件都已在面板上。",
+  "How it is computed": "计算方法",
+  "{name} per day": "每日{name}",
+  "Day": "日期",
+  "Not scored": "未得分",
+  "Active days": "活跃天数",
+  "Longest run": "最长连续",
+  "Current run": "当前连续",
+  "Busiest day": "最活跃的一天",
+  "Average": "平均",
+  "{name}, 7 days rolling": "{name}（7 日滚动）",
+  "No words on this day.": "这一天没有关键词。",
+  "Word": "词",
+  "Pages written on": "页次",
+  "Weekday": "星期",
+  "Hour": "时段",
+  "Times": "次数",
+  "Most often {weekday} {hour}:00": "最常在{weekday} {hour} 点",
+  "{rate} done": "完成 {rate}",
+  "{count} overdue": "逾期 {count}",
+  "No tasks yet.": "还没有任务。",
+  "Closest: {a} ↔ {b}": "最紧密：{a} ↔ {b}",
+  "Each part scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. A day counts up to its daily cap. The score adds the parts up, from 0 to 100.": "每个维度的得分 = 权重 × √(折合每周 ÷ 每周参考值)，最多为权重：达到参考值的四分之一即得一半。每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
+  "Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.": "每个维度的得分 = 权重 × (折合每周 ÷ 每周参考值)，最多为权重；每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
+  "Dimension": "维度",
+  "Weight": "权重",
+  "What counts": "计入什么",
+  "Weekly reference": "每周参考值",
+  "Daily cap": "每日上限",
+  "This period (counted)": "本期数量（计入）",
+  "{raw} ({counted} counted)": "{raw}（计入 {counted}）",
+  "Per week": "折合每周",
+  "Points": "得分",
+  "View": "视图",
+  "Focused day": "所选日期",
+  "Edit layout": "编辑布局",
+  "Add widget": "添加组件",
+  "Restore default": "恢复默认",
+  "Done editing": "完成",
+  "words": "字",
+  "Words": "字数",
+  "Version": "版本",
+  "Activity score": "活跃度",
+  "Writing": "写作",
+  "Rhythm": "节奏",
+  "Net {count}": "净增 {count}",
+  "{count} created": "新建 {count}",
+  "{count} active days": "{count} 天活跃",
+  "{count} active day": "{count} 天活跃",
+  "Activity heatmap": "活跃热力图",
+  "Trend": "趋势",
+  "Keywords": "关键词",
+  "Active hours": "活跃时段",
+  "Writing sources": "写作来源",
+  "How the score works": "活跃度算法",
+  "Daily details": "每日明细",
+  "Tasks completed and created": "完成和新建的任务",
+  "The open formula with this period's numbers": "公开的计算公式和本期的数字",
+  "Every day of the range in one table": "本期每一天的数字，一张表看完",
+  "How keywords are counted": "关键词怎么算",
+  "A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages.": "一个词按写到它的页面计数：同一页同一天不管出现多少次都只算一次。词的数字就是这个页次。"
+};
+
+},
+"orbit-core/locales/collab/notify-sections.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Sync & updates": "同步与更新",
+  "Updates": "通知",
+  "Drag to resize the sections": "拖动调整分区高度",
+  "Changed": "修改",
+  "Assigned": "分配",
+  "Agent": "Agent",
+  "Notice": "提示",
+  "Open": "打开",
+  "Task updates": "任务动态",
+  "You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).": "所有成员都运行 Orbit Collab 0.0.6 或更高版本后才能关闭（等待：{members}）。",
+  "A task you created or assigned was completed.": "你创建或分配的任务已完成。"
+};
+
+},
+"orbit-core/locales/collab/notify.js": (module, exports) => {
+"use strict";
+
+module.exports = Object.assign(
+  {},
+  __orbitUse("orbit-core/locales/shared/notify.js"),
+  {
+    "“{title}”": "「{title}」",
+    "{name} mentioned you in {item}": "{name} 在{item}提到了你",
+    "{name} mentioned you": "{name} 提到了你",
+    "{name} mentioned everyone in {item}": "{name} 在{item}提到了所有人",
+    "{name} mentioned everyone": "{name} 提到了所有人",
+    "{name} asked for your decision in {item}": "{name} 在{item}请你做决定",
+    "{name} asked for your decision": "{name} 请你做决定",
+    "{name} assigned the page {item} to you": "{name} 把页面{item}分配给了你",
+    "{name} assigned this page to you": "{name} 把这个页面分配给了你",
+    "{name} assigned you the task {item}": "{name} 给你分配了任务{item}",
+    "{name} assigned you this task": "{name} 给你分配了任务",
+    "{name} edited your text in {item}": "{name} 修改了你在{item}写的内容",
+    "{name} edited your text": "{name} 修改了你写的内容",
+    "{name} edited your page {item}": "{name} 修改了你的页面{item}",
+    "{name} edited your page": "{name} 修改了你的页面",
+    "{name} changed {count} pages, including {item}": "{name} 修改了 {count} 个页面，包括{item}",
+    "{name} changed {count} pages, including yours": "{name} 修改了 {count} 个页面，包括你的",
+    "{name} mentioned you in a comment on {item}": "{name} 在{item}的评论中提到了你",
+    "{name} mentioned you in a comment": "{name} 在评论中提到了你",
+    "{name} mentioned everyone in a comment on {item}": "{name} 在{item}的评论中提到了所有人",
+    "{name} mentioned everyone in a comment": "{name} 在评论中提到了所有人",
+    "{name} replied to your comment on {item}": "{name} 回复了你在{item}的评论",
+    "{name} replied to your comment": "{name} 回复了你的评论",
+    "{name} commented on your text in {item}": "{name} 评论了你在{item}写的内容",
+    "{name} commented on your text": "{name} 评论了你写的内容",
+    "{name} commented on your page {item}": "{name} 评论了你的页面{item}",
+    "{name} commented on your page": "{name} 评论了你的页面",
+    "{name} commented on your task {item}": "{name} 评论了你的任务{item}",
+    "{name} commented on your task": "{name} 评论了你的任务",
+    "{name} commented on your decision {item}": "{name} 评论了你的决策{item}",
+    "{name} commented on your decision": "{name} 评论了你的决策",
+    "{name} replied in a thread you joined on {item}": "{name} 在{item}回复了你参与的讨论",
+    "{name} replied in a thread you joined": "{name} 回复了你参与的讨论",
+    "{name} edited the decision {item}: please review it and vote again": "{name} 修改了决策{item}，请重新查看并投票",
+    "{name} edited this decision: please review it and vote again": "{name} 修改了这个决策，请重新查看并投票",
+    "Voting on {item} has ended: open it to see the result": "决策{item}已截止，点击查看结果",
+    "Everyone voted on {item}: end the vote to record the result": "《{item}》所有人都已投票：结束投票以记录结果",
+    "Everyone voted: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
+    "This vote has ended: open it to see the result": "该投票已截止，点击查看结果",
+    "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
+    "Decision closed: {outcome}": "决策已结束：{outcome}",
+    "Decision {item} closed": "决策{item}已结束",
+    "Decision closed": "决策已结束",
+    "Your agent asks you to review {item}": "你的 Agent 请你审阅{item}",
+    "{name} updated {item}": "{name} 更新了{item}",
+    "{name} updated something that concerns you": "{name} 更新了与你相关的内容",
+    "{name} asked you to review {item}": "{name} 请你审阅{item}",
+    "{name} asked you to review this page": "{name} 请你审阅这个页面",
+    "{item} waits for your review": "{item}等你审阅",
+    "An agent page waits for your review": "Agent 页面等你审阅",
+    "Agent page waits for your review": "Agent 页面等你审阅",
+    "{name} revised {item}: please review it again": "{name} 已修改{item}，请你复审",
+    "{name} revised this page: please review it again": "{name} 已修改这个页面，请你复审",
+    "{item} was revised: please review it again": "{item}已修改，请你复审",
+    "Revised page waits for your re-review": "页面已修改，等你复审",
+    "{name} requested changes to {item}": "{name} 要求修改{item}",
+    "{name} requested changes to your page": "{name} 要求修改你的页面",
+    "Changes were requested to {item}": "审阅人要求修改{item}",
+    "Changes were requested on your page": "审阅人要求修改你的页面",
+    "Your task {item}": "你的任务{item}",
+    "Your task": "你的任务",
+    "Task {item} is due soon": "任务{item}即将到期",
+    "Task {item} waits for your acceptance": "任务{item}等待你验收",
+    "This task waits for your acceptance": "任务等待你验收",
+    "Task {item} is overdue": "任务{item}已逾期",
+    "You were mentioned in {item}": "{item}中提到了你",
+    "You were mentioned on a page": "页面中提到了你",
+    "Your decision is requested in {item}": "{item}中请你做决定",
+    "Your decision is requested on a page": "页面中请你做决定",
+    "Decision {item} awaits your vote": "决策{item}等你投票",
+    "This decision awaits your vote": "决策等你投票",
+    "Your draft decision {item} has not started voting": "你的决策草稿{item}还未开始投票",
+    "Your draft decision has not started voting": "你的决策草稿还未开始投票",
+    "Decision {item}: {reason}": "决策{item}：{reason}",
+    "You were mentioned in a comment on {item}": "{item}的评论中提到了你",
+    "You were mentioned in a comment": "评论中提到了你",
+    "Section {title}": "段落{title}",
+    "{added} lines added, {removed} removed": "新增 {added} 行，删除 {removed} 行",
+    "Someone": "有人",
+    "{name} (Agent)": "{name}（Agent）",
+    "{count} new updates · {text}": "{count} 条新动态 · {text}",
+    "Git history changed; activity between {from} and {to} may be incomplete": "Git 历史已改写；{from} 与 {to} 之间的动态可能不完整",
+    "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.": "Git 动态已连续三次读取失败。提醒仍会送达；原因见上方状态。",
+    "Some Git activity could not be analyzed ({reason}).": "部分 Git 动态无法分析（{reason}）。",
+    "A changed file is over 1 MiB, so its activity was not analyzed.": "有变更的文件超过 1 MiB，未分析其动态。",
+    "A collaboration event file could not be read, so its activity was not analyzed.": "有协作事件文件无法读取，未分析其动态。",
+    "Git could not read a changed file, so its activity was not analyzed.": "Git 无法读取有变更的文件，未分析其动态。",
+    "Open notification inbox": "打开通知收件箱",
+    "Mark all activity read": "将全部动态标为已读",
+    "Banners confirmed": "横幅正常",
+    "Banners off": "横幅已关闭",
+    "No system notifications on this device": "本机不支持系统通知",
+    "Checking Git activity…": "正在检查 Git 动态…",
+    "Git activity up to date": "Git 动态已是最新",
+    "Waiting for Orbit Identity. The list updates when it is ready.": "正在等待 Orbit Identity，就绪后列表会更新。",
+    "Git activity unavailable": "Git 动态不可用",
+    "System notifications are not on yet. Turn them on to get a banner when someone mentions or replies to you.": "系统通知尚未开启。开启后，有人提到你或回复你时会弹出横幅。",
+    "{count} banners could not be sent. The notifications are still here.": "有 {count} 条横幅未能发送，通知仍保留在这里。",
+    "Git activity is unavailable. Reminders still arrive.": "Git 动态不可用，提醒仍会照常送达。",
+    "Not run yet.": "尚未运行。",
+    "Unavailable since {time}: {reason} · cursor {sha}": "自 {time} 起不可用：{reason} · 读取位置 {sha}",
+    "Last run {time} · cursor {sha}": "上次运行 {time} · 读取位置 {sha}",
+    "Today": "今天",
+    "Yesterday": "昨天",
+    "Earlier": "更早",
+    "No new activity: mentions, replies and edits to your text appear here.": "没有新动态。有人提到你、回复你或修改你写的内容时，会显示在这里。",
+    "Nothing to do: tasks assigned to you, votes and pages to review appear here.": "没有待办。指派给你的任务、邀请你投票的决策和待审阅的页面会显示在这里。",
+    "Notifications appear here once Orbit Identity is ready.": "Orbit Identity 就绪后，通知会显示在这里。",
+    "No unread activity.": "没有未读动态。",
+    "Content deleted": "内容已删除",
+    "Decision no longer available": "决策已不可用",
+    "Outcome: {option}": "结果：{option}",
+    "Cast your vote": "去投票",
+    "Submit for acceptance": "提交验收",
+    "Waiting for review in round {n}": "第 {n} 轮等待审阅",
+    "Changes were requested in round {n}": "第 {n} 轮已要求修改",
+    "Revised in round {n}, waiting for re-review": "第 {n} 轮已修改，等待复审",
+    "Approved in round {n}": "第 {n} 轮已通过",
+    "Update and enable Orbit Decisions to vote here.": "请更新并启用 Orbit Decisions 后再在这里投票。",
+    "Remind me later": "稍后提醒",
+    "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.": "默认开启。横幅显示在系统通知中心。关闭后，通知仍会进入收件箱；重新开启时，期间的新通知会合并为一条横幅。",
+    "System notification permission": "系统通知权限",
+    "System notifications: allowed": "已允许",
+    "System notifications: blocked. Allow Obsidian in your system notification settings.": "已被阻止。请在系统通知设置中允许 Obsidian。",
+    "System notifications: not enabled yet": "尚未开启",
+    "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.": "默认关闭。横幅总会写明对象和操作人；开启后还会以纯文本附上正文开头（评论，或提到你的那一行）。预览可能出现在锁屏上。",
+    "Mentions and assignments": "提及与分配",
+    "Someone mentions you or @all, asks for your decision, or assigns a page or task to you.": "有人提到你或 @所有人、请你做决定，或把页面或任务分配给你。",
+    "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论串中的回复。",
+    "Edits": "修改",
+    "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容，或编辑了你作为作者或所有者的页面。",
+    "Decision results": "决策结果",
+    "A decision you could vote on has an outcome.": "你可以参与投票的决策公布了结果。",
+    "Agent page reviews": "Agent 页面审阅",
+    "An agent page waits for your review or re-review, or a reviewer asks for changes to your page.": "Agent 页面等你审阅或复审，或审阅人要求修改你的页面。",
+    "Your own agent session finished a task and asks you to review it.": "你自己的 Agent 会话完成了任务并请你审阅。",
+    "Grouping": "合并",
+    "Fold window (minutes)": "合并时间窗（分钟）",
+    "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论串的合并时间为五分钟。",
+    "Git activity": "Git 动态",
+    "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
+    "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
+    "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
+    "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
+    "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
+    "Identity changed before snoozing.": "推迟前身份已改变。",
+    "Reminder changed or was acknowledged; refresh the inbox.": "提醒已改变或已确认；请刷新收件箱。",
+    "Reminder or identity changed; refresh before snoozing.": "提醒或身份已改变；请刷新后再推迟。",
+    "Wait for the notification baseline before snoozing.": "请等通知初始化完成后再推迟。",
+    "Refresh the current identity before retrying.": "请刷新当前身份后再重试。",
+    "This notification is no longer in the inbox.": "此通知已不在收件箱中。",
+    "This mention is no longer available.": "这条提及已不可用。",
+    "Enable Orbit Board to change this task.": "请启用 Orbit Board 以修改这项任务。",
+    "Enable Orbit Board to convert this mention.": "请启用 Orbit Board 以把这条提及转为任务。",
+    "Enable Orbit Comments to open this comment.": "请启用 Orbit Comments 以打开这条评论。",
+    "Notification receipts are unavailable.": "通知回执不可用。",
+    "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.": "无法加载通知状态。请保留 data.json；未重置任何回执，也不会发送横幅。",
+    "Notification state is unavailable. Preserve local data and review it before restarting.": "通知状态不可用。请保留本机数据并检查后再重启。",
+    "Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.": "系统通知不可用。通知仍保留在收件箱中；请授予通知权限，然后运行“重试发送失败的横幅”。",
+    "Invalid notification state. Preserve data.json and repair it before enabling delivery.": "通知状态无效。请保留 data.json 并修复后再启用推送。",
+    "Invalid notification recipient state.": "通知接收者状态无效。",
+    "Invalid notification recipient receipts.": "通知接收者回执无效。",
+    "Invalid notification fold times.": "通知合并时间无效。",
+    "Invalid notification receipt.": "通知回执无效。",
+    "Notification receipt capacity reached. Review a local migration; no receipts were removed.": "通知回执已达上限。请检查本机迁移方案；未删除任何回执。",
+    "Invalid reminder inbox. Update matching Orbit plugins before delivery.": "提醒收件箱无效。请把各 Orbit 插件更新到相互匹配的版本。",
+    "Invalid notification IDs.": "通知标识无效。",
+    "Invalid activity batch.": "动态批次无效。",
+    "Activity rows need a SHA-256 id.": "动态条目需要 SHA-256 标识。",
+    "Notifications are disabled.": "通知已停用。",
+    "Git activity needs a desktop vault folder.": "Git 动态需要桌面端的本地仓库文件夹。",
+    "The vault is not a Git repository with commits.": "此仓库不是已有提交的 Git 仓库。",
+    "A commit is too large to analyze.": "有提交过大，无法分析。",
+    "Identity changed during Git analysis; the cursor was kept.": "分析 Git 期间身份已改变；已保留读取位置。",
+    "Git activity is unavailable.": "Git 动态不可用。",
+    "Git activity failed.": "Git 动态读取失败。",
+    "The host does not provide the public Web Notification API.": "当前环境不提供公开的 Web Notification API。",
+    "Notifications are denied; check the host app and OS notification settings.": "通知已被拒绝；请检查应用和操作系统的通知设置。",
+    "Notification permission has not been granted; request it from a user gesture.": "尚未授予通知权限；请通过点击操作请求权限。",
+    "The notifier has been disposed.": "通知器已停用。",
+    "Could not request notification permission.": "无法请求通知权限。",
+    "The notification click callback failed.": "通知点击处理失败。",
+    "The notification host reported an error; check app and OS notification settings.": "系统通知报告了错误；请检查应用和操作系统的通知设置。",
+    "Could not create the host notification; check app and OS notification settings.": "无法创建系统通知；请检查应用和操作系统的通知设置。",
+    "Could not close the host notification.": "无法关闭系统通知。",
+    "Notification text must be strings and onClick must be a function.": "通知文本必须是字符串，点击处理必须是函数。",
+    "Nothing to do. Archived to-dos stay below for 30 days.": "没有待办。已归档的待办会在下方保留 30 天。",
+    "Completed": "已完成",
+    "Submitted for acceptance": "已提交验收",
+    "Ended": "已结束",
+    "No longer assigned": "已不再分配给你",
+    "Removed": "已删除",
+    "Sync conflict": "同步冲突",
+    "Resolve": "解决",
+    "Sync conflict in {item} with {name}": "{item}中与 {name} 的同步冲突",
+    "Sync conflict with {name}": "与 {name} 的同步冲突",
+    "Sync conflict in {item}": "{item}中有同步冲突",
+    "Sync conflict on a page": "页面上有同步冲突",
+    "This sync conflict was resolved.": "这个同步冲突已解决。",
+    "Update Orbit Sync to resolve this conflict.": "请更新 Orbit Sync 以解决这个冲突。",
+    "That comment was deleted; the task opened instead.": "那条评论已删除，已改为打开任务。",
+    "That comment was deleted; the decision opened instead.": "那条评论已删除，已改为打开决策。",
+    "That comment was deleted; the page opened where it was.": "那条评论已删除，已在它原来的位置打开页面。",
+    "{page} opened near where it was: that text has changed since.": "已在「{page}」中原位置附近打开：那段内容之后已被修改。",
+    "The page": "该页面",
+    "{name} released {item}": "{name} 发布了{item}",
+    "{name} released {title}": "{name} 发布了 {title}",
+    "{name} released an update: {item}": "{name} 发布了更新：{item}",
+    "{name} released an update": "{name} 发布了更新",
+    "Update to {item}": "更新到 {item}",
+    "Could not copy": "无法复制",
+    "Update available": "有可用更新",
+    "Update": "更新",
+    "Copy update prompt": "复制更新提示词",
+    "View release notes": "查看更新说明",
+    "Open the update guide": "打开更新指南",
+    "Restart Obsidian": "重启 Obsidian",
+    "Restart Obsidian?": "重启 Obsidian？",
+    "Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.": "Obsidian 将立即重新加载，所有插件以已安装的版本启动。Obsidian 会保留未保存的修改。",
+    "Restart": "重启",
+    "This release record is no longer available.": "这条发布记录已不可用。",
+    "The clipboard is unavailable.": "剪贴板不可用。",
+    "“{note}”": "《{note}》",
+    "Loading the last 30 days of activity…": "正在载入最近 30 天的动态…",
+    "the maintainers": "维护者",
+    "Team settings: your changes here apply to every member.": "团队设置：你在这里的修改会应用到每位成员。",
+    "Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written.": "已读、已归档的待办和稍后提醒会跟随你的账号同步到每台设备。新设备会安静地载入最近 30 天的动态。别人仍在编辑的修改会在编辑结束后只通知一次。Git 只读取，从不写入。",
+    "This action is not available for that to-do.": "这条待办没有这个操作。",
+    "read must be true or false.": "read 必须是 true 或 false。",
+    "This release has no update prompt.": "这个版本没有更新提示词。",
+    "Send this page's mentions again": "重新发送本页提及",
+    "Send mentions again": "重新发送提及",
+    "Choose a Markdown page that Orbit may read.": "请选择 Orbit 可以读取的 Markdown 页面。",
+    "Fix this page's properties first.": "请先修复这个页面的属性。",
+    "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "只有页面的所有者和贡献者、团队维护者，以及页面 orbit_notify_senders 列出的成员可以重新发送提及。",
+    "This page mentions nobody.": "这个页面没有提及任何人。",
+    "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
+    "Document deleted by {name}": "{name} 删除了此文档",
+    "Team activity": "团队动态",
+    "Open team activity": "打开团队动态",
+    "Loading team activity…": "正在读取团队动态…",
+    "Team activity is unavailable.": "团队动态暂时无法读取。",
+    "Team activity needs a vault that is a Git repository with commits.": "团队动态需要一个已有提交的 Git 仓库。",
+    "By member": "按成员",
+    "Include my own": "包括我自己的",
+    "And older changes: only the newest {count} commits were read.": "还有更早的改动：只读取了最新的 {count} 个提交。",
+    "Releases": "版本发布",
+    "Tasks and decisions": "任务与决策",
+    "View changes": "查看改动",
+    "Show team activity on start": "启动时显示团队动态",
+    "{names}, with yours": "{names}，含我自己的",
+    "Clear filters": "清除筛选",
+    "After the first sync of a session, team activity opens as a tab when it has something to show you since your last visit (with the filters you chose there).": "每次启动后第一次同步完成时，如果自上次查看以来有要给你看的动态（按你在团队动态中设置的筛选），团队动态会在新标签页中打开。",
+    "New comments": "新评论",
+    "Replies": "回复",
+    "Resolved comments": "解决评论",
+    "New decisions": "新决策",
+    "Votes": "投票",
+    "Assignments": "分配任务",
+    "created {item}": "新建了{item}",
+    "edited {item}": "修改了{item}",
+    "moved {item}": "移动了{item}",
+    "renamed {item}": "重命名了{item}",
+    "deleted {item}": "删除了{item}",
+    "deleted {count} pages": "删除了 {count} 个页面",
+    "created {count} files in {item}": "在{item}新建了 {count} 个文件",
+    "edited {count} files in {item}": "在{item}修改了 {count} 个文件",
+    "added the attachment {item}": "添加了附件{item}",
+    "added {count} attachments to {item}": "在{item}添加了 {count} 个附件",
+    "commented on {item}": "评论了{item}",
+    "replied in {item}": "在{item}回复了评论",
+    "resolved a comment on {item}": "解决了{item}的评论",
+    "started the decision {item}": "发起了决策{item}",
+    "voted “{option}” on {item}": "投票「{option}」{item}",
+    "closed the decision {item}": "结束了决策{item}",
+    "created the task {item}": "新建了任务{item}",
+    "assigned {item} to {name}": "把{item}分配给 {name}",
+    "completed {item}": "完成了任务{item}",
+    "asked for a review of {item}": "请求审阅{item}",
+    "approved {item}": "通过了审阅{item}",
+    "requested changes to {item}": "要求修改{item}",
+    "released {item}": "发布了{item}",
+    "Added “{text}”": "添加「{text}」",
+    "Removed “{text}”": "删除「{text}」",
+    "Assignee: {name}": "负责人：{name}",
+    "{owners} in charge of this page: only they can send its mentions again.": "此页面由 {owners} 负责，只有他们可以重新发送提及。",
+    "You may not edit this page, so you cannot send its mentions again.": "你没有这个页面的编辑权限，不能重新发送提及。"
+  },
+);
+
+},
+"orbit-core/locales/shared/notify.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Orbit notifications": "Orbit 通知",
+  "Notifications": "通知",
+  "To-do": "待办",
+  "Unread": "未读",
+  "Read": "已读",
+  "Mark all as read": "全部标为已读",
+  "Notification settings": "通知设置",
+  "To-do {count}": "待办 {count}",
+  "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
+  "{count} new": "新增 {count} 条",
+  "Show {count} older": "显示更早的 {count} 条",
+  "This task is due soon": "任务即将到期",
+  "This task is overdue": "任务已逾期",
+  "Complete": "完成",
+  "Mark as read": "标为已读",
+  "Mark as unread": "标为未读",
+  "Remind in 1 hour": "1 小时后提醒",
+  "Remind tomorrow": "明天提醒",
+  "Snoozed until {time}": "已推迟到 {time}",
+  "Archived {time}": "{time}归档",
+  "+{count} more": "另有 {count} 条",
+  "Banner not delivered": "横幅未送达",
+  "Page no longer available": "页面已不可用",
+  "Task no longer available": "任务已不可用",
+  "This page is no longer available.": "此页面已不可用。",
+  "The right sidebar is unavailable.": "右侧边栏不可用。",
+  "Snooze must be between one minute and 30 days.": "推迟时长须在 1 分钟到 30 天之间。",
+  "Orbit notifications are unavailable.": "Orbit 通知不可用。",
+  "Your agent finished a task: please review": "你的 Agent 已完成任务，请审阅",
+  "{text}: {excerpt}": "{text}：{excerpt}",
+  "This is a test banner from Orbit. If you can read it, banners work on this device.": "这是一条 Orbit 测试通知。能看到它，说明本机可以弹出横幅。",
+  "Banners not tested yet": "横幅尚未测试",
+  "Banner test sent": "测试通知已发送",
+  "Banners not appearing": "横幅没有弹出",
+  "Banners unavailable": "横幅不可用",
+  "System notifications off": "系统通知未开启",
+  "System notifications blocked": "系统通知已被阻止",
+  "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
+  "Obsidian is not allowed to send notifications.": "系统未允许 Obsidian 发送通知。",
+  "System notifications are unavailable on this device.": "本机不支持系统通知。",
+  "System banners need macOS to allow Obsidian to send notifications.": "系统横幅需要 macOS 允许 Obsidian 发送通知。",
+  "System banners need Windows to allow Obsidian to send notifications.": "系统横幅需要 Windows 允许 Obsidian 发送通知。",
+  "System banners need your system to allow Obsidian to send notifications.": "系统横幅需要系统允许 Obsidian 发送通知。",
+  "Open System Settings → Notifications → Obsidian, turn on Allow notifications and choose the Banners style.": "请打开“系统设置 → 通知 → Obsidian”，开启“允许通知”，并将提醒样式设为“横幅”。",
+  "Open Settings → System → Notifications and turn on notifications for Obsidian.": "请打开“设置 → 系统 → 通知”，开启 Obsidian 的通知。",
+  "Allow Obsidian in your system notification settings.": "请在系统的通知设置中允许 Obsidian 发送通知。",
+  "Focus modes hide banners while they are on.": "专注模式开启时，横幅不会弹出。",
+  "Do not disturb hides banners while it is on.": "勿扰模式开启时，横幅不会弹出。",
+  "Send a test banner once to check this device.": "发送一条测试通知，确认本机能看到横幅。",
+  "Send test banner": "发送测试通知",
+  "Test banner sent. Did you see it?": "测试通知已发送。看到横幅了吗？",
+  "I saw it": "看到了",
+  "I did not": "没看到",
+  "Test again": "再测试一次",
+  "Open System Settings": "打开系统设置",
+  "Enable system notifications": "开启系统通知",
+  "Retry": "重试",
+  "Retry failed banners": "重试发送失败的横幅",
+  "System banners": "系统横幅",
+  "Show system banners": "弹出系统横幅",
+  "Banner test": "横幅测试",
+  "You confirmed that banners appear on this device.": "已确认本机能看到横幅。",
+  "When you click a notification": "点击通知时",
+  "Go to the tab that shows it, else use the current tab": "跳到已打开的标签页，否则用当前标签页",
+  "Open in the current tab": "在当前标签页打开",
+  "Open in a new tab": "在新标签页打开",
+  "Cmd/Ctrl-click or a middle click always opens a new tab.": "按住 Cmd/Ctrl 点击或用鼠标中键点击时，总在新标签页打开。",
+  "Show previews in banners": "横幅显示内容预览",
+  "Notify me about": "通知我以下内容",
+  "Agent notices": "Agent 通知",
+  "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
+  "Invalid notification preferences.": "通知偏好设置无效。",
+  "Orbit Notify is unloading.": "Orbit Notify 正在停用。",
+  "Since your last visit": "自上次查看",
+  "7 days": "7 天",
+  "30 days": "30 天",
+  "Search titles…": "搜索标题…",
+  "Search": "搜索",
+  "Type": "类型",
+  "Default types": "默认类型",
+  "By day": "按日期",
+  "By folder": "按文件夹",
+  "Fold all": "全部折叠",
+  "Unfold all": "全部展开",
+  "Mark all as seen": "全部标为已看",
+  "Pages": "页面",
+  "New pages": "新建页面",
+  "Page edits": "修改页面",
+  "Moves and renames": "移动与重命名",
+  "Deleted pages": "删除页面",
+  "Attachments": "附件",
+  "New tasks": "新任务",
+  "Completed tasks": "完成任务",
+  "Review requests": "请求审阅",
+  "Approvals": "审阅通过",
+  "Requests for changes": "要求修改",
+  "Nothing here matches these filters.": "没有符合筛选条件的动态。",
+  "Nothing new since your last visit.": "自上次查看以来没有新动态。",
+  "Nothing new in this range.": "这段时间没有新动态。",
+  "Show the last 7 days": "查看 7 天内的动态",
+  "Show the last 30 days": "查看 30 天内的动态",
+  "{count} times": "{count} 次",
+  "Was “{name}”": "原名「{name}」",
+  "From {path}": "原位置：{path}",
+  "Written by an agent": "Agent 撰写",
+  "The note {path} is unavailable. It may have been moved or deleted.": "笔记 {path} 不可用，可能已被移动或删除。"
+};
 
 },
 "orbit-notify/src/stats-data.js": (module, exports) => {
@@ -14953,7 +13908,8 @@ const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { agentFolderOf, spellAs, rootNames } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 const { reviewPagePath } = __orbitUse("orbit-collab-core/notifications.js");
-const { decisionState, validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { decisionState } = __orbitUse("orbit-core/collab/decisions-tally.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 
 const records = __orbitUse("orbit-notify/src/stats-records.js");
 const { buildStats, statsView } = __orbitUse("orbit-notify/src/stats-build.js");
@@ -15646,7 +14602,7 @@ const {
 } = __orbitUse("orbit-collab-core/stats.js");
 const { agentFolderOf } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
-const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const {
   METRICS, SCORE, LINK_WEIGHTS, ACTIVE, NOTICE_KINDS,
   CREATED, DELETED, TYPED, SMALL, BULK, ASSISTED, AGENT_PAGE, AGENT_KNOWN, FLAGS,
@@ -16408,7 +15364,7 @@ const { isPersonalTaskPath, MEMBER_FILE } = __orbitUse("orbit-collab-core/person
 const { agentFolderOf } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { reviewPagePath } = __orbitUse("orbit-collab-core/notifications.js");
 const { reviewRequester } = __orbitUse("orbit-collab-core/review-state.js");
-const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 
 const METRICS = Object.freeze([
   "pages", "created", "deleted", "words", "removed", "agentPages", "agentWords", "agentRemoved",
@@ -16981,12 +15937,6 @@ module.exports = {
   skipPage, skipFile, propertyShape, frontMatterInfo, frontMatterEnd,
   fileChange, classOf, copiesOf, dayBuilder, dayRecords, dayKeys, recordFacts,
 };
-
-},
-"orbit-collab-core/core.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/core.js");
 
 },
 "orbit-collab-core/review-state.js": (module, exports) => {
@@ -17566,6 +16516,271 @@ module.exports = { levelsOf, levelOf };
 module.exports = __orbitUse("orbit-core/collab/person-style.js");
 
 },
+"orbit-core/collab/decisions-tally.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { fencedBlocks } = __orbitUse("orbit-core/markdown/fences.js");
+const {
+  FLAGS_OF, DECISION_FORMAT, TIEBREAK_IGNORED, UUID,
+  DEFINITION, RECHECK_FIELDS, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, DAY,
+  has, plain, ensure, stable, validateFields, teamOf, causalOrder,
+} = __orbitUse("orbit-core/collab/core-constants.js");
+
+function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
+  const values = decision.values;
+  ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
+  ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
+  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
+  ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
+  if (ballot.withdrawn) {
+    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
+    return;
+  }
+  ensure(ballot.choices.length > 0 && (values.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
+  const allowed = new Set([...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])]);
+  ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
+  ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
+}
+
+function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
+  const events = decision?.history || [], states = new Map(), CONFLICT = {};
+  let latest = "";
+  if (events.length < 2) return latest;
+  for (const event of causalOrder(events)) {
+    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
+    let changed = false;
+    for (const field of fields) {
+      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
+      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
+      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
+    }
+    states.set(event.id, state);
+    if (changed && event.at > latest) latest = event.at;
+  }
+  return latest;
+}
+
+function voidReason(values, actor, choices, at, deadline = values.closesAt) {
+  if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
+  if (deadline && Date.parse(at) > Date.parse(deadline)) return "deadline";
+  const options = new Set(values.options.map((item) => item.id));
+  if (choices.some((choice) => choice !== "other" && !options.has(choice))) return "option-removed";
+  if (choices.includes("other") && !values.allowOther) return "other-disabled";
+  if (values.mode !== "multiple" && choices.length > 1) return "mode";
+  return "";
+}
+
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
+  const values = decision.values;
+  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
+    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
+  if (Object.keys(decision.conflicts).length) return tally;
+  const ends = deadline === undefined ? values.closesAt : deadline;
+  for (const item of values.options) tally.counts[item.id] = 0;
+  if (values.allowOther) tally.counts.other = 0;
+  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
+  tally.editedAt = definitionChangedAt(decision);
+  const seen = new Set();
+  for (const ballot of ballots) {
+    if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
+    let actor, at;
+    try {
+      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
+      actor = ballot.values.owner;
+      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
+      validateFields("ballot", ballot.values, true);
+      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
+      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+    } catch { tally.excluded++; continue; }
+    seen.add(actor);
+    const { choices, otherText, withdrawn } = ballot.values;
+    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
+    const reason = voidReason(values, actor, choices, at, ends);
+    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
+    tally.voters++;
+    for (const choice of choices) tally.counts[choice]++;
+    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
+  }
+  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.quorumMet = tally.voters >= values.quorum;
+  const result = tally.result;
+  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
+  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
+    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
+    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
+    if (format >= DECISION_FORMAT && leaders.length === 1 && leaders[0] === "other") {
+      const answers = new Set(tally.ballots.filter((ballot) => ballot.choices.includes("other")).map((ballot) => ballot.otherText.trim().replace(/\s+/g, " ")));
+      if (answers.size === 1) {
+        result.winner = "other";
+        result.otherText = [...answers][0];
+      } else {
+        result.other = true;
+      }
+    } else if (leaders.length === 1) result.winner = leaders[0];
+    else result.tied = leaders;
+  }
+  return tally;
+}
+
+function extensionSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, TALLY_FIELDS);
+  return opened > changed ? opened : changed;
+}
+
+function extensionOf(record, flags = []) {
+  if (!record || record.kind !== "decision" || !record.values?.closesAt) return null;
+  const since = extensionSince(record);
+  let best = null;
+  for (const flag of flags) {
+    if (flag.flag !== "extension" || (flag.since || "") !== since) continue;
+    if (!best || flag.extensions > best.extensions || (flag.extensions === best.extensions && flag.at < best.at)) {
+      best = { extensions: flag.extensions, deadline: flag.deadline, reason: flag.reason, since, at: flag.at, actor: flag.actor, flag: flag.id };
+    }
+  }
+  return best;
+}
+
+function voteDeadline(record, ballots, format, now) {
+  const values = record.values, closesAt = values.closesAt;
+  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
+  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
+  const startAt = Date.parse(closesAt);
+  let at = startAt, extensions = 0, unanswered = "", counted = 0;
+  const persisted = record.extension && record.extension.since === extensionSince(record) ? record.extension : null;
+  if (persisted && persisted.extensions > 0 && Number.isFinite(Date.parse(persisted.deadline)) && startAt + VOTE_GRACE_MS <= now) {
+    const capped = Math.min(persisted.extensions, MAX_EXTENSIONS);
+    const floorAt = Math.max(startAt + capped * length, Date.parse(persisted.deadline));
+    if (floorAt > at) {
+      at = floorAt;
+      extensions = capped;
+      const priorWindowEnd = startAt + (extensions - 1) * length;
+      while (counted < times.length && times[counted] <= priorWindowEnd) counted++;
+      unanswered = persisted.reason || (counted ? "quorum" : "empty");
+    }
+  }
+  while (at + VOTE_GRACE_MS <= now) {
+    while (counted < times.length && times[counted] <= at) counted++;
+    if (counted > 0 && counted >= values.quorum) break;
+    unanswered = counted ? "quorum" : "empty";
+    if (extensions >= MAX_EXTENSIONS) break;
+    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
+    at += steps * length; extensions += steps;
+  }
+  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
+}
+
+function latestWith(history, field) {
+  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
+  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
+  let latest = null;
+  for (const event of history || []) {
+    if (!has(event.patch || {}, field)) continue;
+    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
+    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
+  }
+  return latest;
+}
+
+function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
+  const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
+    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
+  if (state.conflicted || values.status === "draft") {
+    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
+    if (values.status === "draft") state.phase = "draft";
+    else if (values.status === "closed") state.phase = "closed";
+    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
+    if (state.conflicted) state.waiting = "owner";
+    return state;
+  }
+  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
+  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
+  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
+  const result = state.result = state.tally.result;
+  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
+  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
+  else if (state.deadline && time >= Date.parse(state.deadline)) {
+    state.phase = "ended";
+    if (result.empty || result.belowQuorum) state.waiting = "owner";
+    else if (result.kind === "multiple") state.decidedBy = "votes";
+    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
+    else if (result.other) state.waiting = "owner";
+    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
+    else state.waiting = "tiebreak";
+  }
+  return state;
+}
+
+function tiedAt(record, ballots, team, time) {
+  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
+  if (!deadline || time < Date.parse(deadline)) return [];
+  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
+}
+
+function openedAt(record) {
+  let latest = "";
+  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
+  return latest;
+}
+
+function tiebreakSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
+  return opened > changed ? opened : changed;
+}
+
+function tiebreakOf(record, flags, team, notes, ballots = []) {
+  if (record.kind !== "decision") return null;
+  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
+  let found = null;
+  for (const flag of flags) {
+    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
+    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
+    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
+  }
+  return found;
+}
+
+function parseDecisionBlock(source) {
+  ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
+  const value = JSON.parse(source);
+  ensure(plain(value) && Object.keys(value).length === 1 && UUID.test(value.id), "Expected JSON containing only a UUID id.");
+  return value;
+}
+
+const isDecisionFence = info => String(info || "").split(/\s+/)[0] === "orbit-decision";
+const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function decisionBlocks(text) {
+  const found = [];
+  for (const block of fencedBlocks(text)) {
+    if (!isDecisionFence(block.info)) continue;
+    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch { /* Not a reference. */ }
+  }
+  return found;
+}
+
+module.exports = {
+  validateBallot,
+  definitionChangedAt,
+  voidReason,
+  tallyDecision,
+  voteDeadline,
+  extensionSince,
+  extensionOf,
+  latestWith,
+  decisionState,
+  tiedAt,
+  openedAt,
+  tiebreakSince,
+  tiebreakOf,
+  parseDecisionBlock,
+  isDecisionFence,
+  decisionBlocks,
+};
+
+},
 "orbit-collab-core/schedule.js": (module, exports) => {
 "use strict";
 
@@ -17605,9 +16820,10 @@ const { archivedPath, protectedPath, safePath, hiddenPath } = __orbitUse("orbit-
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { isPersonalTaskPath } = __orbitUse("orbit-collab-core/personal-tasks.js");
 const { sameText } = __orbitUse("orbit-collab-core/activity.js");
-const { decisionState, validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { decisionState } = __orbitUse("orbit-core/collab/decisions-tally.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { openPlace } = __orbitUse("orbit-collab-core/reveal.js");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { PAGE, sentinel } = __orbitUse("orbit-collab-core/windowed-list.js");
 const { DAY, memberList } = __orbitUse("orbit-notify/src/common.js");
 const feed = __orbitUse("orbit-notify/src/team-feed.js");
@@ -18513,15 +17729,16 @@ module.exports = { BulletinView, Bulletin, BULLETIN, bulletinState };
 
 const { Modal } = require("obsidian");
 const { digest, mentions, archivedPath, protectedPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const clean = record => record && !Object.keys(record.conflicts || {}).length;
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const DAY = 86400000;
 const { reviewState, reviewRequester, waitsFor, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = __orbitUse("orbit-collab-core/review-state.js");
 const { revealInNote, lineKey, blockKey } = __orbitUse("orbit-collab-core/reveal.js");
-const { decisionState } = __orbitUse("orbit-collab-core/core.js");
-const { dateText, ACCEPTANCE, documentLifecycle, boundDecision, deletedThread } = __orbitUse("orbit-collab-core/notifications.js");
+const { decisionState } = __orbitUse("orbit-core/collab/decisions-tally.js");
+const { dateText, ACCEPTANCE } = __orbitUse("orbit-collab-core/notifications.js");
+const { documentLifecycle, boundDecision, deletedThread } = __orbitUse("orbit-core/collab/notification-links.js");
 const { AccountState } = __orbitUse("orbit-collab-core/account-state.js");
 const { taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = __orbitUse("orbit-collab-core/relevance.js");
 // Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
@@ -19120,7 +18337,11 @@ const {
   LOGIN,
   FUTURE,
 } = __orbitUse("orbit-core/storage/account-state.js");
+const { newId } = __orbitUse("orbit-core/runtime/ids.js");
 const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+
+const generatedDeviceIds = new WeakMap();
+let fallbackDeviceId = null;
 
 const DAY = 864e5;
 const ACCOUNTS_ROOT_OF = () => place("accounts");
@@ -19214,10 +18435,17 @@ function deviceIdOf(app) {
   } catch { /* Identity not ready. */ }
   try {
     const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
-    return DEVICE.test(stored || "") ? stored : null;
-  } catch {
-    return null;
-  }
+    if (DEVICE.test(stored || "")) return stored;
+  } catch { /* Local storage unavailable. */ }
+  const cached = app && typeof app === "object" ? generatedDeviceIds.get(app) : fallbackDeviceId;
+  if (DEVICE.test(cached || "")) return cached;
+  const generated = String(newId()).toLowerCase();
+  try {
+    if (typeof app?.saveLocalStorage === "function") app.saveLocalStorage("orbit-identity-device", generated);
+  } catch { /* Keep the generated device ID in memory for this session. */ }
+  if (app && typeof app === "object") generatedDeviceIds.set(app, generated);
+  else fallbackDeviceId = generated;
+  return generated;
 }
 
 function reloadAccountStates() {
@@ -19234,6 +18462,33 @@ module.exports = {
 };
 
 Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
+
+},
+"orbit-core/runtime/ids.js": (module, exports) => {
+"use strict";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * Generates a RFC 4122 v4 UUID using Web Crypto first and Node crypto as fallback.
+ */
+function newId() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  const crypto = require("node:crypto");
+  return crypto.randomUUID();
+}
+
+function isUuid(value) {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
+module.exports = {
+  newId,
+  isUuid,
+  UUID_RE,
+};
 
 },
 "orbit-core/storage/account-state.js": (module, exports) => {
@@ -19993,3575 +19248,6 @@ module.exports = {
 module.exports = __orbitUse("orbit-core/collab/ui-kit.js");
 
 },
-"orbit-collab-core/i18n.js": (module, exports) => {
-"use strict";
-
-const coreI18n = __orbitUse("orbit-core/runtime/i18n.js");
-
-const legacyCatalogs = [
-  __orbitUse("orbit-collab-core/locales/ui-dialogs.js"),
-  __orbitUse("orbit-collab-core/locales/common.js"),
-  __orbitUse("orbit-collab-core/locales/board.js"),
-  __orbitUse("orbit-collab-core/locales/identity.js"),
-  __orbitUse("orbit-collab-core/locales/decisions.js"),
-  __orbitUse("orbit-collab-core/locales/comments.js"),
-  __orbitUse("orbit-collab-core/locales/discussion.js"),
-  __orbitUse("orbit-collab-core/locales/store.js"),
-  __orbitUse("orbit-collab-core/locales/board-tasks.js"),
-  __orbitUse("orbit-collab-core/locales/board-panels.js"),
-  __orbitUse("orbit-collab-core/locales/board-posts.js"),
-  __orbitUse("orbit-collab-core/locales/reviews.js"),
-  __orbitUse("orbit-collab-core/locales/notify.js"),
-  __orbitUse("orbit-collab-core/locales/sync.js"),
-  __orbitUse("orbit-collab-core/locales/sync-config.js"),
-  __orbitUse("orbit-collab-core/locales/storage.js"),
-  __orbitUse("orbit-collab-core/locales/board-links.js"),
-  __orbitUse("orbit-collab-core/locales/notify-sections.js"),
-  __orbitUse("orbit-collab-core/locales/changes.js"),
-  __orbitUse("orbit-collab-core/locales/properties.js"),
-  __orbitUse("orbit-collab-core/locales/projects.js"),
-  __orbitUse("orbit-collab-core/locales/ui-widgets.js"),
-  __orbitUse("orbit-collab-core/locales/stats.js"),
-];
-
-coreI18n.registerCatalogs(legacyCatalogs);
-
-module.exports = {
-  t: coreI18n.t,
-  language: coreI18n.language,
-  configureI18n: coreI18n.configureI18n,
-  registerCatalogs: coreI18n.registerCatalogs,
-  hasTranslation: coreI18n.hasTranslation,
-};
-
-},
-"orbit-collab-core/locales/stats.js": (module, exports) => {
-"use strict";
-
-// The words of the statistics dashboard in the team activity tab (orbit-notify/src/stats-view.js, stats-widgets.js,
-// stats-team.js and the view switch in bulletin.js, 0.1.0-dev.7). The first part serves the two shared view files and
-// names no person and no shared feature, so the single-vault edition can take it as it is; the second part is Orbit
-// Collab's own: its metrics, tiles, the member scope and the rule of who wrote a change. Keys that other catalogs had
-// first (Refresh, Documents, All members, Total, No data, …) stay there.
-module.exports = {
-  // ---- The shared board and its tiles ----
-  "Statistics": "统计",
-  "1 year": "1 年",
-  "{count} days": "{count} 天",
-  "{count} day": "{count} 天",
-  "Last {range}": "近 {range}",
-  "vs the {range} before": "与前 {range}相比",
-  "Loading statistics…": "正在加载统计…",
-  "Counting day {done} of {total}…": "正在统计第 {done}/{total} 天…",
-  "Filling in day {done} of {total}…": "正在补全第 {done}/{total} 天…",
-  "Statistics are unavailable.": "统计暂时无法读取。",
-  "No activity in the last {range}.": "近 {range}没有任何活动。",
-  "Show the last {range}": "查看近 {range}",
-  "This widget could not be drawn.": "这个组件无法绘制。",
-  "{count} days of this range are not counted: {days}.": "本期有 {count} 天未计入：{days}。",
-  "{count} day of this range is not counted: {days}.": "本期有 {count} 天未计入：{days}。",
-  // A tile's ⋯ menu and the edit mode's gallery.
-  "Show": "显示",
-  "Show chart": "显示图表",
-  "Show data": "显示数据",
-  "Remove widget": "移除组件",
-  "Copy as CSV": "复制为 CSV",
-  "The table could not be copied.": "表格无法复制。",
-  "Widgets to add": "可添加的组件",
-  "Every widget is on the board.": "所有组件都已在面板上。",
-  "How it is computed": "计算方法",
-  // Figures, the score and the heatmap.
-  "{name} per day": "每日{name}",
-  "Day": "日期",
-  "Not scored": "未得分",
-  "Active days": "活跃天数",
-  "Longest run": "最长连续",
-  "Current run": "当前连续",
-  "Busiest day": "最活跃的一天",
-  "Pages changed": "改动的文档",
-  "Average": "平均",
-  "{name}, 7 days rolling": "{name}（7 日滚动）",
-  // Folders, keywords, hours, the overview.
-  "{count} pages": "{count} 篇",
-  "{count} page": "{count} 篇",
-  "No words on this day.": "这一天没有关键词。",
-  "Word": "词",
-  "Pages written on": "页次",
-  "Times": "次数",
-  "Weekday": "星期",
-  "Hour": "时段",
-  "Most often {weekday} {hour}:00": "最常在{weekday} {hour} 点",
-  "{rate} done": "完成 {rate}",
-  "{count} overdue": "逾期 {count}",
-  "No tasks yet.": "还没有任务。",
-  "Closest: {a} ↔ {b}": "最紧密：{a} ↔ {b}",
-  // The open formula (the breakdown tile).
-  "Each part scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. A day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
-    "每个维度的得分 = 权重 × √(折合每周 ÷ 每周参考值)，最多为权重：达到参考值的四分之一即得一半。每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
-  "Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
-    "每个维度的得分 = 权重 × (折合每周 ÷ 每周参考值)，最多为权重；每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
-  "Dimension": "维度",
-  "Weight": "权重",
-  "What counts": "计入什么",
-  "Weekly reference": "每周参考值",
-  "Daily cap": "每日上限",
-  "This period (counted)": "本期数量（计入）",
-  "{raw} ({counted} counted)": "{raw}（计入 {counted}）",
-  "Per week": "折合每周",
-  "Points": "得分",
-
-  // ---- Orbit Collab: the view switch, the toolbar and the team's model ----
-  "View": "视图",
-  "Focused day": "所选日期",
-  "Edit layout": "编辑布局",
-  "Add widget": "添加组件",
-  "Restore default": "恢复默认",
-  "Done editing": "完成",
-  "Team statistics": "团队统计",
-  "Unrecognized": "未识别",
-  "Not in the average": "不计入平均",
-  "Member average": "成员平均",
-  "Average of {count} members": "{count} 位成员的平均",
-  "Average of {count} member": "{count} 位成员的平均",
-  "Change from before": "变化",
-  "Rank {rank} of {count}": "排名 {rank}/{count}",
-  "Activity shows how much someone took part, not the quality of the work.": "活跃度反映参与的多少，不代表工作的质量",
-  // Units after a figure.
-  "words": "字",
-  "pages": "篇",
-  // Metrics.
-  "Words": "字数",
-  "Words removed": "删除的字数",
-  "Removed words": "删除",
-  "New documents": "新建文档",
-  "New": "新建",
-  "Deleted documents": "删除的文档",
-  "Agent documents": "Agent 文档",
-  "Agent words": "Agent 字数",
-  "Agent words removed": "Agent 删除的字数",
-  "Bulk documents": "批量文档",
-  "Bulk words": "批量字数",
-  "Bulk words removed": "批量删除的字数",
-  "Commits": "提交",
-  "Decisions started": "发起决策",
-  "Decisions closed": "结束决策",
-  "Tasks created": "新建任务",
-  "Tasks completed": "任务完成",
-  "Tasks done": "任务完成",
-  "Mentioned": "被提及",
-  "Edited together": "共同编辑",
-  // The kinds of writing and the score's dimensions.
-  "Member-written": "成员写入",
-  "Agent-written": "Agent 写入",
-  "Bulk-written": "批量写入",
-  "Writing": "写作",
-  "Rhythm": "节奏",
-  "Activity score": "活跃度",
-  // Tiles: titles, captions and the gallery's line on each.
-  "Net {count}": "净增 {count}",
-  "{count} created": "新建 {count}",
-  "{count} docs": "{count} 篇",
-  "{count} doc": "{count} 篇",
-  "{count} resolved": "已解决 {count}",
-  "{count} vote": "{count} 票",
-  "{count} started": "发起 {count}",
-  "{count} mentions": "提及 {count}",
-  "{count} mention": "提及 {count}",
-  "{count} active days": "{count} 天活跃",
-  "{count} active day": "{count} 天活跃",
-  "Activity heatmap": "活跃热力图",
-  "Trend": "趋势",
-  "Member activity": "成员活跃度",
-  "Collaboration": "协作关系",
-  "Active folders": "活跃位置",
-  "Keywords": "关键词",
-  "Active hours": "活跃时段",
-  "Writing sources": "写作来源",
-  "Project overview": "项目概览",
-  "How the score works": "活跃度算法",
-  "Daily details": "每日明细",
-  "Version": "版本",
-  "Contributors": "参与人数",
-  "Latest release": "最新发布",
-  "Waiting for review: {reviews} · Decisions in progress: {decisions}": "待审阅 {reviews} · 进行中的决策 {decisions}",
-  "Each member's share in writing, discussion, decisions, tasks and rhythm, from 0 to 100": "每位成员在写作、讨论、决策、任务和节奏上的参与，0–100",
-  "Words members wrote themselves": "成员亲手写下的字数",
-  "Documents with a change of their text": "正文有改动的文档",
-  "Words agents wrote, and in how many documents": "Agent 写下的字数，以及涉及的文档数",
-  "Imports, scripts and large pastes": "导入、脚本和大段粘贴",
-  "Comment threads started and replies": "发起的评论和回复",
-  "Decisions started, votes cast and decisions closed": "发起的决策、投出的票和结束的决策",
-  "Tasks completed and created": "完成和新建的任务",
-  "Mentions, assignments, review requests, vote invitations, replies and verdicts received": "收到的提及、分配、审阅请求、投票邀请、回复和审阅结论",
-  "Commits that changed documents": "改动文档的提交",
-  "Files other than documents that were added": "新增的附件（文档以外的文件）",
-  "Each day of the past year by its activity score": "过去一年每天的活跃度",
-  "A metric day by day, one line per member": "一项指标的每日变化，每位成员一条线",
-  "Members by their activity score, with its parts and change": "按活跃度排列的成员，含各维度得分和变化",
-  "Who works with whom: mentions, replies, reviews, assignments, votes and shared documents": "谁和谁一起工作：提及、回复、审阅、分配、投票和共同编辑",
-  "Where the words went, by kind of writing": "字写在了哪里，按写作来源区分",
-  "The most frequent words of the range or of the focused day": "本期或所选日期最常出现的词",
-  "Commits by weekday and hour": "按星期和钟点统计的提交",
-  "Member-written, agent-written and bulk-written words per day": "每天的成员写入、Agent 写入和批量写入字数",
-  "Version, documents, tasks by status, reviews and the newest release": "版本、文档、按状态统计的任务、审阅和最新发布",
-  "The open formula with this period's numbers": "公开的计算公式和本期的数字",
-  "Every day of the range in one table": "本期每一天的数字，一张表看完",
-  // The rule of who wrote a change (the sources tile's ⓘ), as the contract defines it.
-  "Who wrote a change": "如何判定写作来源",
-  "Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor.": "手动输入：提交信息的 Orbit-Editing 标记写明了这一页，说明是成员在 Obsidian 编辑器里输入的。",
-  "Assisted: the commit has an Assisted-by trailer, so an agent made it.": "Agent 协助：提交信息带有 Assisted-by 标记，说明这次提交由 Agent 完成。",
-  "Other: neither trailer. A change that adds and removes at most {words} words of a page in one commit is small, a larger one is bulk.": "其他：两种标记都没有。一次提交里对一页增删都不超过 {words} 字的算小改动，超过的算批量改动。",
-  "Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark.":
-    "成员写入：手动输入的改动，加上非 Agent 页面上的小改动。Agent 写入：Agent 协助的改动，加上 Agent 页面上的其他所有改动。批量写入：其他页面上的批量改动，比如导入的文件、脚本的输出、没有标记的 Agent 产出。",
-  "How keywords are counted": "关键词怎么算",
-  "A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages.": "一个词按写到它的页面计数：同一页同一天不管出现多少次都只算一次。词的数字就是这个页次。",
-  "A word that fewer than three pages hold is left out: it is those pages' own subject matter, not a subject of the team's work.": "含有的页面不到三页的词不计入：它是那几页自己的内容，不是团队在做的事。",
-  "Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory.": "批量写入（比如导入的文件、脚本的输出）不产生关键词；Agent 自己的文件夹（规则和记忆）也不产生。",
-  "Members' names and words of any subject, such as 可以 or 问题, are left out.": "成员的名字和泛用词（比如“可以”“问题”）不计入。",
-  "An agent page says origin: agent in its properties or lies in an agent folder.": "Agent 页面：属性里写着 origin: agent，或者位于 Agent 文件夹中。",
-  // What the engine could not read (stats-data.js coverage.note, one sentence each).
-  "Some days could not be read from Git.": "有些日期无法从 Git 读取。",
-  "Comments, decisions and tasks could not be read.": "评论、决策和任务无法读取。",
-  "Project facts could not be read.": "项目概况无法读取。",
-};
-
-},
-"orbit-collab-core/locales/ui-widgets.js": (module, exports) => {
-"use strict";
-
-// The words of the kit's widgets and charts (ui-widgets.js, ui-charts.js, 0.1.0-dev.7). More, Remove {name}, Show more
-// and Show less, which they also use, live in the catalogs that had them first.
-module.exports = {
-  // The heat scale under a calendar heatmap reads 较少 ▢▢▢▢▢ 更多.
-  "Less": "较少",
-  "No data": "暂无数据",
-  "Total": "合计",
-  // A widget grid in edit mode.
-  "Resize": "调整大小",
-  "Drag to rearrange": "拖动以调整位置",
-  "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个",
-};
-
-},
-"orbit-collab-core/locales/projects.js": (module, exports) => {
-"use strict";
-
-// Orbit Projects (Orbit Collab 0.1.0): the projects view, the GitHub connection, publishing and the bindings. Words the
-// suite already translates (Open, Closed, All, Approve, Request changes, Copy link, Refresh, Loading…) live in their
-// own catalogs. GitHub's terms follow GitHub's Chinese interface: 拉取请求, 议题.
-module.exports = {
-  // View and lists.
-  "Projects": "项目",
-  "Open projects": "打开项目",
-  "Pull requests": "拉取请求",
-  "Issues": "议题",
-  "Published": "已发布",
-  "Everyone": "所有人",
-  "Merged": "已合并",
-  "Review requested": "请你审阅",
-  "Checks passed": "检查通过",
-  "Checks failed": "检查未通过",
-  "Checks running": "检查进行中",
-  "Create a task": "创建任务",
-  "Task created.": "任务已创建。",
-  "Link copied.": "链接已复制。",
-  "The link could not be copied.": "无法复制链接。",
-  "Open on GitHub": "在 GitHub 上打开",
-  "Show the project folder": "显示项目文件夹",
-  "The folder does not exist.": "文件夹不存在。",
-  "folder missing": "文件夹缺失",
-  "Not connected": "未连接",
-  "Connected to GitHub": "已连接 GitHub",
-  "Try again": "重试",
-  "Updated {time}": "更新于 {time}",
-  "updated {time}": "更新于 {time}",
-  "opened {time}": "创建于 {time}",
-  "Nothing here involves you.": "这里没有与你相关的条目。",
-  "Nothing here.": "这里没有条目。",
-  "No page of this project is published yet.": "这个项目还没有发布过页面。",
-  "Changed since publishing": "发布后已修改",
-  "In step": "与发布一致",
-  "Pull request open": "拉取请求未关闭",
-  "GitHub's rate limit is reached until {time}.": "GitHub 的请求次数已用完，{time}后恢复。",
-  "No project folder is bound to a repository yet.": "还没有项目文件夹绑定到仓库。",
-  "No project folder is bound to a repository yet. Bind one in the Orbit Projects settings.": "还没有项目文件夹绑定到仓库。请在 Orbit Projects 设置中绑定。",
-  "No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings.": "还没有项目文件夹绑定到仓库。维护者可在 Orbit Projects 设置中绑定。",
-  "Connect GitHub to see this project's issues and pull requests and to review with your own account.": "连接 GitHub 后，可以查看这个项目的议题和拉取请求，并用你自己的账号审阅。",
-  "Paste a token: kept in Obsidian's secret storage on this device.": "粘贴令牌：保存在本设备 Obsidian 的密钥存储中。",
-  "Use the GitHub CLI: the account that gh auth login signed in.": "使用 GitHub CLI：gh auth login 登录的账号。",
-  "Use the Git credential: the github.com login that syncs this vault.": "使用 Git 凭据：同步这个库所用的 github.com 登录。",
-  // Detail and composer.
-  "Back to the list": "返回列表",
-  "Checks ({count})": "检查（{count}）",
-  "Files ({count})": "文件（{count}）",
-  "Passed": "通过",
-  "Failed": "未通过",
-  "Running": "进行中",
-  "{count} more lines on GitHub.": "另有 {count} 行，请在 GitHub 上查看。",
-  "No text diff.": "没有文本差异。",
-  "Write on GitHub…": "写到 GitHub…",
-  "Post to GitHub as @{login}?": "以 @{login} 的身份发布到 GitHub？",
-  "Write a comment first.": "请先写评论。",
-  "Say what should change.": "请说明需要修改什么。",
-  "Only an open pull request by someone else can be reviewed here.": "这里只能审阅他人发起、尚未关闭的拉取请求。",
-  "Unknown action.": "未知操作。",
-  // Connection.
-  "Connect GitHub": "连接 GitHub",
-  "Connect GitHub…": "连接 GitHub…",
-  "Connect GitHub first.": "请先连接 GitHub。",
-  "Connect": "连接",
-  "Disconnect": "断开",
-  "Checking with GitHub…": "正在向 GitHub 核对…",
-  "Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.": "Orbit Projects 用你自己的 GitHub 账号读取议题和拉取请求、发布你的审阅。令牌只留在本设备，只发送给 {host}。",
-  "Paste a token": "粘贴令牌",
-  "A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing.": "细粒度令牌：议题、拉取请求和内容的读取权限；如需发布，还要拉取请求和内容的写入权限。",
-  "Use the GitHub CLI": "使用 GitHub CLI",
-  "Uses the account that gh auth login signed in on this computer.": "使用这台电脑上 gh auth login 登录的账号。",
-  "Use the Git credential": "使用 Git 凭据",
-  "Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens.": "使用 Git 为同步这个库保存的 github.com 凭据。不会弹出密码输入框。",
-  "Works only with github.com.": "仅适用于 github.com。",
-  "Connected as @{login}.": "已连接为 @{login}。",
-  "Connected as @{login} for this session; Obsidian cannot keep the token.": "已连接为 @{login}，仅限本次运行：Obsidian 无法保存令牌。",
-  "Choose how to connect to GitHub.": "请选择连接 GitHub 的方式。",
-  "The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.": "GitHub CLI 和 Git 凭据只适用于 github.com。请为 {host} 粘贴令牌。",
-  "Paste a GitHub token.": "请粘贴 GitHub 令牌。",
-  "No token is saved for {host}. Connect GitHub again.": "本设备没有保存 {host} 的令牌。请重新连接 GitHub。",
-  "The GitHub CLI gave no token. Run gh auth login in a terminal first.": "GitHub CLI 没有返回令牌。请先在终端运行 gh auth login。",
-  "Git has no saved credential for github.com.": "Git 没有保存 github.com 的凭据。",
-  "This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.": "这个 GitHub 账号是 @{viewer}，而你在库中是 @{actor}。请用你自己的账号连接。",
-  "Enable Orbit Identity first: it says who you are in the vault.": "请先启用 Orbit Identity：它确定你在库中的身份。",
-  "The GitHub API address is not valid.": "GitHub API 地址无效。",
-  // GitHub answers.
-  "GitHub did not accept the token.": "GitHub 不接受这个令牌。",
-  "GitHub's rate limit is reached.": "GitHub 的请求次数已用完。",
-  "The repository is private or does not exist for this account.": "仓库是私有的，或对这个账号不存在。",
-  "GitHub refused the request.": "GitHub 拒绝了这个请求。",
-  "GitHub could not be reached.": "无法连接 GitHub。",
-  "GitHub answered with an error.": "GitHub 返回了错误。",
-  // Settings.
-  "GitHub connection": "GitHub 连接",
-  "Connected as @{login} through {source}.": "已通过{source}连接为 @{login}。",
-  "Connects through {source} when the projects view opens.": "打开项目视图时通过{source}连接。",
-  "Not connected. Nothing is read from GitHub until you connect.": "未连接。连接之前不会从 GitHub 读取任何内容。",
-  "a pasted token": "粘贴的令牌",
-  "the GitHub CLI": " GitHub CLI ",
-  "the Git credential": " Git 凭据",
-  "GitHub API address": "GitHub API 地址",
-  "{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token.": "github.com 使用 {base}。GitHub Enterprise 服务器需要填写它自己的地址，并粘贴令牌。",
-  "Open the projects view in": "项目视图打开位置",
-  "A tab": "标签页",
-  "The right sidebar": "右侧边栏",
-  "Clear the GitHub cache": "清除 GitHub 缓存",
-  "Lists and items from GitHub are kept on this device only. Clearing them loads everything again.": "来自 GitHub 的列表和条目只保存在本设备。清除后会重新加载。",
-  "The GitHub cache is cleared.": "GitHub 缓存已清除。",
-  "Orbit Projects settings were not saved.": "Orbit Projects 设置未保存。",
-  "The projects file is invalid and binds nothing: {reason}": "项目文件无效，没有绑定任何项目：{reason}",
-  "Only maintainers bind project folders.": "只有维护者可以绑定项目文件夹。",
-  "Bind a folder": "绑定文件夹",
-  "Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages.": "标识（小写字母、数字和连字符）、名称、库中的文件夹、仓库（owner/name），以及可选的发布页面所在的仓库文件夹。",
-  "Name": "名称",
-  "Vault folder": "库中的文件夹",
-  "docs/human/<language>": "docs/human/<语言>",
-  // Bindings file.
-  "Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.": "项目标识“{id}”须为 1 到 40 个小写字母、数字或连字符。",
-  "Project {id} must be an object.": "项目 {id} 必须是一个对象。",
-  "Project {id} needs a name of 1 to 60 characters.": "项目 {id} 需要 1 到 60 个字符的名称。",
-  "Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.": "项目 {id} 需要一个库中的文件夹，且不在 Archive、隐藏文件夹或协作存储中。",
-  "Project {id} needs a repository as owner/name.": "项目 {id} 需要 owner/name 形式的仓库。",
-  "Project {id} has an invalid repository folder for published pages.": "项目 {id} 的发布文件夹无效。",
-  "The projects file needs schema 1 and a projects object.": "项目文件需要 schema 1 和 projects 对象。",
-  "At most {count} projects can be bound.": "最多可以绑定 {count} 个项目。",
-  "Two projects bind the same folder.": "两个项目绑定了同一个文件夹。",
-  "The projects file is larger than 16 KiB.": "项目文件超过 16 KiB。",
-  "The projects file is not valid JSON.": "项目文件不是有效的 JSON。",
-  // Publishing.
-  "Publish to the repository…": "发布到仓库…",
-  "Publish to the repository": "发布到仓库",
-  "Publish": "发布",
-  "Publishing…": "正在发布…",
-  "Repository": "仓库",
-  "Path in the repository": "仓库中的路径",
-  "The team's repositories keep pages for people under docs/human/<language>/.": "团队仓库把给人看的页面放在 docs/human/<语言>/ 下。",
-  "Pull request": "拉取请求",
-  "A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.": "新建分支 {branch}，或选择你尚未关闭的拉取请求，让两种语言的页面进入同一个拉取请求。",
-  "New branch and pull request": "新分支和拉取请求",
-  "Properties removed: {keys}": "移除的属性：{keys}",
-  "Comments removed: {count}": "移除的注释：{count} 处",
-  "Card link titles removed: {count}": "移除的卡片链接标题：{count} 处",
-  "Links to vault pages turned into text: {count}": "库内页面链接改为文字：{count} 处",
-  "Not published: {name}": "不发布：{name}",
-  "The page is published as it is.": "页面将原样发布。",
-  "Published to {repo} in pull request #{pr}.": "已发布到 {repo}，拉取请求 #{pr}。",
-  "Only Markdown pages can be published.": "只能发布 Markdown 页面。",
-  "This page is not inside a project folder bound to a repository.": "这个页面不在已绑定仓库的项目文件夹中。",
-  "This page is waiting for review. Publish it after the review.": "这个页面正在等待审阅，请在审阅后发布。",
-  "You cannot edit this page, so you cannot publish it. In charge: {owners}.": "你没有这个页面的编辑权限，不能发布。负责人：{owners}。",
-  "You cannot edit this page, so you cannot publish it.": "你没有这个页面的编辑权限，不能发布。",
-  "Choose a repository path that ends in .md.": "请选择以 .md 结尾的仓库路径。",
-  "That pull request is no longer open.": "这个拉取请求已经关闭。",
-  "The default branch was not found.": "找不到默认分支。",
-  "Every branch name for today is taken.": "今天可用的分支名都已被占用。",
-  "Publishing stopped at {step} on branch {branch}: {reason}": "发布在{step}这一步停止（分支 {branch}）：{reason}",
-  "the branch": "创建分支",
-  "the file": "写入文件",
-  "the pull request": "创建拉取请求",
-  "the page property": "写入页面属性",
-};
-
-},
-"orbit-collab-core/locales/properties.js": (module, exports) => {
-"use strict";
-
-// Orbit Collab 0.0.6: automatic document properties and contributions that follow the net change. 0.1.0-dev.5: the
-// canonical writer (properties.plan) and the report of 规范全部文档属性.
-module.exports = {
-  "a property appears twice": "有属性重复出现",
-  "a comment among the properties": "属性中有注释",
-  "a line that is not a property": "有一行不是属性",
-  "a value Orbit cannot read": "有 Orbit 读不懂的值",
-  "a drawing keeps its own properties": "绘图保留自己的属性",
-  "legacy key": "旧属性",
-  "changed value": "值已更改",
-  "empty, removed": "空值，已移除",
-  "property format": "属性格式",
-  "filled": "已补全",
-  "property order": "属性顺序",
-  "byte order mark": "字节顺序标记",
-  "blank lines": "空行",
-  "Working…": "处理中…",
-  "{files} documents checked · {changed} to change · {missing} with missing properties · {kept} with values to look at · {refused} left alone": "已检查 {files} 篇文档 · {changed} 篇需要调整 · {missing} 篇缺少属性 · {kept} 篇有待人工查看的值 · {refused} 篇保持原样",
-  "{written} documents changed; {skipped} skipped because they changed meanwhile or have unsaved text.": "已调整 {written} 篇文档；{skipped} 篇因期间有改动或有未保存的内容而跳过。",
-  "Every document's properties are already in order.": "所有文档的属性都已符合规范。",
-  "Only the properties change: the order, the format and legacy keys. Text, dates and people are never guessed; missing ones are only listed.": "只调整属性：顺序、格式和旧属性。正文不变，日期和人员从不猜测，缺少的只列出来。",
-  "Nothing to report.": "没有需要报告的内容。",
-  "Missing: {keys}": "缺少：{keys}",
-  "Look at: {keys}": "请查看：{keys}",
-  "Left alone: {reason}": "保持原样：{reason}",
-  "Skipped: it changed meanwhile or has unsaved text": "已跳过：期间有改动或有未保存的内容",
-  "Apply to {count} documents": "应用到 {count} 篇文档",
-  "A maintainer applies these changes.": "这些调整由维护者应用。",
-};
-
-},
-"orbit-collab-core/locales/changes.js": (module, exports) => {
-"use strict";
-
-// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights. 0.1.0-dev.6: the changes
-// view in a tab (the history rail, the member filter, the range and display switches).
-module.exports = {
-  // Notify: a task you created was completed (Activity, kind task).
-  "{name} completed your task {item}": "{name} 完成了你的任务{item}",
-  "{name} completed your task": "{name} 完成了你的任务",
-  // Comments: the changes button beside the comment chip and in the open rail's header.
-  "Show changes by other members": "查看其他成员的修改",
-  "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
-  // The changes view: title, toolbar and history rail.
-  "Changes to {name}": "「{name}」的改动",
-  "Changes": "改动",
-  "Loading changes…": "正在读取改动…",
-  "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
-  "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
-  "This change is unavailable.": "这次修改已无法读取。",
-  "This note is over 1 MiB, so its changes are not shown.": "这篇笔记超过 1 MiB，不显示修改。",
-  "Enable Orbit Identity to see the changes of a note.": "请先启用 Orbit Identity，再查看笔记的改动。",
-  "Range": "范围",
-  "Since last look": "自上次查看",
-  "Last 7 days": "7 天",
-  "Content": "内容",
-  "Body text": "正文",
-  "With properties": "含属性",
-  "Diff layout": "对比方式",
-  "Unified": "单栏",
-  "Side by side": "并排",
-  "Highlight in the note": "在笔记中高亮",
-  "Only changes by {name}": "只看 {name} 的改动",
-  "History of changes": "改动记录",
-  "Since you last looked": "自上次查看以来",
-  "Changes since you last looked": "自上次查看以来的改动",
-  "{count} changes": "{count} 次修改",
-  "Show {count} older changes": "再显示 {count} 次更早的改动",
-  "No changes to this note yet.": "这篇笔记还没有改动记录。",
-  "Nothing changed since you last looked.": "自上次查看以来没有新的改动。",
-  "Nothing changed in the last 7 days.": "最近 7 天没有改动。",
-  "Show all changes": "查看全部改动",
-  // What a change did, on the second line of its node.
-  "Created the note": "创建了这篇笔记",
-  "Added: {text}": "添加「{text}」",
-  "Changed to: {text}": "改为「{text}」",
-  "Removed: {text}": "删除「{text}」",
-  "Changed properties: {keys}": "修改属性：{keys}",
-  "Renamed to: {name}": "重命名为「{name}」",
-  "No difference": "没有差异",
-  // The diff.
-  "{count} unchanged lines": "{count} 行未改动",
-  "{count} unchanged lines. Show {more} more.": "{count} 行未改动，点击再显示 {more} 行。",
-  "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",
-  "Only properties changed; the text is the same.": "只改了属性，正文没有改动。",
-  "No changes by the chosen members here.": "所选成员在这里没有改动。",
-  "Nothing to highlight: these changes are no longer in the note, or only properties changed.": "没有可高亮的段落：这些改动已不在笔记中，或只改了属性。",
-};
-
-},
-"orbit-collab-core/locales/notify-sections.js": (module, exports) => {
-"use strict";
-
-// Orbit Collab 0.0.6: Notify's To-do and Activity sections, their panes and the activity card actions.
-module.exports = {
-  // Section panes (the others reuse Tasks, Decisions, Reviews, Mentions, Comments, Edits, Read and Archived).
-  "Sync & updates": "同步与更新",
-  "Updates": "通知",
-  "Drag to resize the sections": "拖动调整分区高度",
-  // Activity cards: kind chips and the open action.
-  "Changed": "修改",
-  "Assigned": "分配",
-  "Agent": "Agent",
-  "Notice": "提示",
-  "Open": "打开",
-  // Settings: finished tasks.
-  "Task updates": "任务动态",
-  "You can turn this off once every member runs Orbit Collab 0.0.6 or later (waiting: {members}).": "所有成员都运行 Orbit Collab 0.0.6 或更高版本后才能关闭（等待：{members}）。",
-  "A task you created or assigned was completed.": "你创建或分配的任务已完成。",
-};
-
-},
-"orbit-collab-core/locales/board-links.js": (module, exports) => {
-"use strict";
-
-// Orbit Collab 0.0.6: Board's list rows with drag ordering, drag-to-subtask, mention links and discussion states.
-module.exports = {
-  // Discussions: every topic kind resolves when each of its conversations is resolved.
-  "Resolve my comments": "解决我的评论",
-  "Resolve your comments; the others' comments stay open until their authors resolve them.": "解决你发起的评论；其他人发起的评论在他们解决之前保持未解决。",
-  // Drag a task onto another to make it a subtask.
-  "Make subtask": "成为子任务",
-  "Make subtask of…": "设为子任务…",
-  "Make top-level task": "设为顶层任务",
-  "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办行的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",
-  "Only a formal task can hold subtasks.": "只有正式任务才能包含子任务。",
-  "A task cannot become a subtask of itself or of one of its own subtasks.": "任务不能成为它自己或它的子任务的子任务。",
-  // List rows with drag ordering.
-  "Change order": "调整顺序",
-  "Move up": "上移",
-  "Move down": "下移",
-  "Remove": "移除",
-  "Unlink document": "取消关联文档",
-  "Remove from parent": "移出父任务",
-  "Remove prerequisite": "移除前置任务",
-  // Linking a mention to an existing task.
-  "Unlink mention": "取消关联提及",
-  "Linked mentions": "关联提及",
-  "Unavailable mention": "不可用的提及",
-  "The mention was edited away or its note is gone.": "这条提及已被改掉，或所在笔记已不存在。",
-  "Open the linked task": "打开关联的任务",
-  "Link to task": "关联到任务",
-  "Only tasks in member task notes can link mentions.": "只有成员任务笔记中的任务才能关联提及。",
-  "This mention changed. Refresh and review it before linking it.": "这条提及已更改。请刷新并查看后再关联。",
-  "This mention was converted to a task already.": "这条提及已经转为任务。",
-  "This mention is linked to another task already. Unlink it there first.": "这条提及已关联到另一个任务。请先在那里取消关联。",
-  "Link up to 100 distinct mentions.": "最多关联 100 条不同的提及。",
-  "Provide the mention id and the taskId.": "请提供提及的 id 和 taskId。",
-  "Invalid personal task mentions.": "个人任务的关联提及无效。",
-  // Orbit Collab 0.0.7: the person in charge resolves a whole discussion.
-  "Resolve discussion": "解决讨论",
-  "Marked this discussion as resolved.": "已将这段讨论标为已解决。",
-  "You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.": "你负责这一项：可以把整段讨论标为已解决，即使其他人的对话仍未解决。之后有任何新评论都会重新打开。",
-};
-
-},
-"orbit-collab-core/locales/storage.js": (module, exports) => {
-"use strict";
-
-// Orbit Collab 0.0.6: the store layout, its switch in Identity's team settings, the move and its notices.
-module.exports = {
-  "Store layout": "存储结构",
-  "Where Orbit keeps the team's shared records. Shared with every member through the vault.": "Orbit 存放团队共享记录的位置。通过仓库与所有成员共享。",
-  "Layout 1": "结构 1",
-  "Layout 2": "结构 2",
-  "The shared records are in {path} at the vault root, grouped into team, records, log, state and reports. Moved by {name} on {date}.": "共享记录位于仓库根目录的 {path}，分为 team、records、log、state 和 reports 五组。由 {name} 于 {date} 迁移。",
-  "The shared records are in {path} at the vault root, grouped into team, records, log, state and reports.": "共享记录位于仓库根目录的 {path}，分为 team、records、log、state 和 reports 五组。",
-  "The shared records are in {path}. Orbit Collab 0.0.6 can move them to {target} at the vault root, grouped by kind, once every member runs 0.0.6 or later. Older builds read only {path}.": "共享记录位于 {path}。所有成员都升级到 Orbit Collab 0.0.6 或更高版本后，可以把它们按类别迁移到仓库根目录的 {target}。旧版本只读取 {path}。",
-  "{count} file(s) that older Orbit builds wrote are still in {path}.": "旧版 Orbit 写入的 {count} 个文件仍在 {path}。",
-  "Orbit moves them into place on its own; a file that differs from its copy stays for review.": "Orbit 会自动把它们移到正确位置；与新位置副本不同的文件会保留原处，等待检查。",
-  "Moving Orbit's shared records: {done} of {total} files…": "正在迁移 Orbit 的共享记录：{done} / {total} 个文件…",
-  "Moving Orbit's shared records to {path}…": "正在把 Orbit 的共享记录迁移到 {path}…",
-  "Pausing Orbit Sync before the move…": "迁移前正在暂停 Orbit Sync…",
-  "A store move stopped before it finished, so Orbit Sync stays paused on the tie-breaker's device.": "存储迁移未完成，因此拍板成员设备上的 Orbit Sync 保持暂停。",
-  "The tie-breaker moves the store again to finish it.": "拍板成员再次迁移存储即可完成。",
-  "{count} file(s) kept both copies because of a name clash:": "{count} 个文件因重名而保留了两份副本：",
-  "{count} link(s) in moved notes point to no file and stay as they were:": "已迁移笔记中有 {count} 个链接找不到目标文件，已保持原样：",
-  "Members ready for layout 2": "可使用结构 2 的成员",
-  "Device {device} still runs {build}.": "设备 {device} 仍在运行 {build}。",
-  "No device has recorded its build yet.": "还没有设备记录它的版本。",
-  "Move the store": "迁移存储",
-  "Finish the move": "完成迁移",
-  "Move anyway": "仍然迁移",
-  "Choose the team's tie-breaker first: only the tie-breaker moves the store.": "请先选择团队的拍板成员：只有拍板成员可以迁移存储。",
-  "Pauses Orbit Sync, moves every file into {target} as one commit, then resumes the sync. Every member's Orbit switches after their next sync.": "暂停 Orbit Sync，把所有文件作为一次提交迁移到 {target}，然后恢复同步。每位成员的 Orbit 会在下次同步后切换。",
-  "Only the tie-breaker @{login} can move the store.": "只有拍板成员 @{login} 可以迁移存储。",
-  "{members} still run an older Orbit build, which reads only {path}. Until they update, their Orbit shows none of the moved records and writes new ones into the old folder.": "{members} 仍在使用旧版 Orbit，它只读取 {path}。在他们升级之前，他们的 Orbit 看不到已迁移的记录，并会把新记录写入旧文件夹。",
-  "Ask them to update Orbit first; each name turns ready once its device runs 0.0.6.": "请先让他们升级 Orbit；设备运行 0.0.6 后，对应成员会显示为已就绪。",
-  "store.migrate takes only force (true or false).": "store.migrate 只接受 force（true 或 false）。",
-  "diagnostics.recent takes limit, level, plugin, event and since.": "diagnostics.recent 只接受 limit、level、plugin、event 和 since。",
-  "The store is already moving. Please wait.": "存储正在迁移，请稍候。",
-  "The shared records are already in {path}.": "共享记录已经位于 {path}。",
-  "Fix the collaboration journal's diagnostics before moving the store.": "请先修复协作日志的诊断问题，再迁移存储。",
-  "Orbit knows no team members yet, so it cannot check that everyone is ready. The store stays where it is.": "Orbit 还不知道任何团队成员，无法确认所有人都已准备好。存储保持不变。",
-  "Not every member runs Orbit Collab 0.0.6 or later yet: {members}. Wait until they update Orbit, or pass force: true.": "还有成员没有使用 Orbit Collab 0.0.6 或更高版本：{members}。请等待他们升级 Orbit，或传入 force: true。",
-  "Orbit Sync must sync this device to move the store, so the team receives the move as one commit.": "迁移存储需要由 Orbit Sync 同步本设备，这样团队会以一次提交收到迁移。",
-  "Orbit Sync did not pause, so the store did not move.": "Orbit Sync 未能暂停，因此存储没有迁移。",
-  "{count} file(s) could not be moved, so the store keeps its old layout and Orbit Sync stays paused: {files}. Fix them, then move the store again.": "{count} 个文件无法迁移，因此存储保持旧结构，Orbit Sync 保持暂停：{files}。修复后请再次迁移存储。",
-  "Orbit moved its shared records to {path}. {count} file(s) kept both copies because of a name clash; see Identity's settings.": "Orbit 已把共享记录迁移到 {path}。{count} 个文件因重名保留了两份副本，请在 Identity 设置中查看。",
-  "Orbit moved its shared records to {path}. {count} link(s) in moved notes point to no file; see Identity's settings.": "Orbit 已把共享记录迁移到 {path}。已迁移笔记中有 {count} 个链接找不到目标文件，请在 Identity 设置中查看。",
-  "Orbit moved its shared records to {path}.": "Orbit 已把共享记录迁移到 {path}。",
-  "Resume Orbit Sync by hand: {error}": "请手动恢复 Orbit Sync：{error}",
-  "{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}": "{legacy} 中有 {count} 个文件与 {path} 中的副本不同，已保留在原处等待检查：{files}",
-  "Orbit could not tidy the old store folder: {error}": "Orbit 无法整理旧的存储文件夹：{error}",
-  "Orbit is moving its shared records to the new store layout. Try again in a moment.": "Orbit 正在把共享记录迁移到新的存储结构，请稍后再试。",
-  "A page link needs an existing Markdown page outside archive, private and hidden folders and outside the Orbit store.": "页面链接需要指向一个已有的 Markdown 页面，且不在归档、私有、隐藏文件夹或 Orbit 存储中。",
-  "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.": "insert.path 必须是不在归档、私有、隐藏文件夹或 Orbit 存储中的 Markdown 页面。",
-  // Orbit Collab 0.1.0: a note that cannot be indexed is set aside alone; history compaction.
-  "Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}": "Orbit 无法索引 {path}，修复这篇笔记之前不会从这里修改它：{error}",
-  "Only the people who may edit “{title}” can give it subtasks.": "只有可以编辑“{title}”的人才能给它添加子任务。",
-  "Relate up to 100 distinct tasks.": "最多关联 100 个不同的任务。",
-  "This device has no Orbit device ID yet. Reload Orbit Identity, then move the card again.": "这台设备还没有 Orbit 设备 ID。请重新加载 Orbit Identity，然后再移动卡片。",
-  "History compaction stopped before it finished: {error} Orbit Sync stays paused so that nothing half-done is shared. Run the compaction again, then resume the sync.": "任务历史压缩没有完成：{error} Orbit Sync 保持暂停，避免把做到一半的结果同步出去。请再次运行压缩，然后恢复同步。",
-};
-
-},
-"orbit-collab-core/locales/sync-config.js": (module, exports) => {
-"use strict";
-
-// Orbit Sync's shared Obsidian configuration (team settings) and Orbit Identity's Orbit Sync bootstrap.
-module.exports = {
-  // Status and settings section
-  "Team settings": "团队设置",
-  "Team settings are not running.": "团队设置同步未运行。",
-  "This vault shares no Obsidian settings ({path} is missing).": "此仓库不共享 Obsidian 设置（缺少 {path}）。",
-  "Update Orbit Sync to read the team settings (format {schema}).": "请更新 Orbit Sync 以读取团队设置（格式 {schema}）。",
-  "The team settings cannot be read.": "无法读取团队设置。",
-  "You maintain the team settings: changes on this device are shared.": "你负责维护团队设置：本设备上的更改会共享给所有人。",
-  "This device follows the team settings managed by {maintainers}.": "本设备使用由 {maintainers} 维护的团队设置。",
-  "Waiting for Orbit Identity before applying team settings.": "正在等待 Orbit Identity，随后应用团队设置。",
-  "Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account.":
-    "Obsidian 设置、插件设置、侧栏布局、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份和本机绑定只保存在本设备；已读状态和打开的标签页跟随你的账号。",
-  "Could not update {path}: {error}": "无法更新 {path}：{error}",
-  "Apply team settings now": "立即应用团队设置",
-  "Applies the shared settings again without restarting Obsidian.": "重新应用共享设置，无需重启 Obsidian。",
-  "Share this device's plugin settings now": "立即共享本设备的插件设置",
-  "Writes the shared part of each plugin's settings to {path}.": "把各插件设置中的共享部分写入 {path}。",
-  "Share": "共享",
-  // Notices, problems and pending work
-  "Team settings are managed by {maintainers}; your change to {file} was undone.": "团队设置由 {maintainers} 维护；你对 {file} 的更改已撤销。",
-  "{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.": "{path} 被不负责团队设置的 @{login} 修改；已恢复维护者的版本。",
-  "A change to {path} by @{login} was not applied: only {maintainers} change the team settings.": "@{login} 对 {path} 的修改未应用：团队设置只由 {maintainers} 修改。",
-  "Could not put back {path}: {error}": "无法恢复 {path}：{error}",
-  "Could not check who changed {path}: {error}": "无法确认 {path} 由谁修改：{error}",
-  "{path} stays on this device: only {maintainers} change the team settings.": "{path} 只保留在本设备：团队设置只由 {maintainers} 修改。",
-  "{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.": "{path} 在本设备上反复被修改；Orbit Sync 已停止撤销。请重启 Obsidian。",
-  "{plugin} keeps changing its shared settings back; Orbit Sync stopped applying them until the shared settings change.": "{plugin} 反复改回其共享设置；在共享设置再次变化前，Orbit Sync 不再应用它们。",
-  "Orbit Sync could not restart after an update; Obsidian Git syncs this device again. Restart Obsidian.": "Orbit Sync 更新后未能重新启动；本设备已改由 Obsidian Git 同步。请重启 Obsidian。",
-  "Could not read {path}: {error}": "无法读取 {path}：{error}",
-  "{path} is invalid ({detail}); team settings are not applied until it is fixed.": "{path} 无效（{detail}）；修复前不会应用团队设置。",
-  "Update Obsidian to {version} to use {plugin}.": "请将 Obsidian 更新到 {version} 以使用 {plugin}。",
-  "Waiting for the files of {plugins}; they turn on when they arrive.": "正在等待 {plugins} 的文件；同步到后会自动开启。",
-  "Could not turn on {plugins}.": "无法开启 {plugins}。",
-  "Restart Obsidian to apply the shared app and appearance settings.": "请重启 Obsidian 以应用共享的应用和外观设置。",
-  "{path} is not valid JSON; the shared settings of {plugin} are not applied.": "{path} 不是有效的 JSON；未应用 {plugin} 的共享设置。",
-  "This device's settings file of {plugin} is not valid JSON; it was left as it is.": "本设备上 {plugin} 的设置文件不是有效的 JSON；已保持原样。",
-  "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",
-  "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
-  "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
-  "Updated {plugins} load at the next pause or when Obsidian restarts.": "{plugins} 的更新将在你下次停下操作或重启 Obsidian 时加载。",
-  // A member's own appearance (appearance.json overrides)
-  "Appearance": "外观",
-  "Use the team's appearance": "使用团队外观",
-  "This device follows the team's appearance.": "本设备使用团队的外观设置。",
-  "This device keeps its own appearance changes ({changes}); the team's appearance applies to everything else.": "本设备保留自己的外观更改（{changes}）；其余外观仍使用团队设置。",
-  "snippets turned on: {names}": "开启的 CSS 片段：{names}",
-  "snippets turned off: {names}": "关闭的 CSS 片段：{names}",
-  "own values for: {keys}": "自定义的设置项：{keys}",
-  "Your appearance change stays on this device; the team's appearance still applies to everything else. Orbit Sync settings can reset it.":
-    "你的外观更改只保留在本设备；其余外观仍使用团队设置。可在 Orbit Sync 设置中恢复为团队外观。",
-  "{path} keeps changing on this device; Orbit Sync stopped writing your appearance changes until the team's appearance changes.":
-    "{path} 在本设备上反复被修改；在团队外观再次变化前，Orbit Sync 不再写入你的外观更改。",
-  // Feature 11: an account that cannot be found, a plugin update that does not load, a contested .gitignore block.
-  "No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted.":
-    "无法确定本设备的账号（Orbit Identity 没有给出账号，Git 的邮箱也不是 GitHub noreply 地址）。团队设置照常应用；你对团队文件的修改只保留在本设备，不会提交。",
-  "{plugin} could not load its update; its previous build runs until the next update arrives.": "{plugin} 的更新无法加载；在下一次更新到来之前，继续运行上一个版本。",
-  "Another device keeps rewriting Orbit Sync's block in .gitignore; update Orbit Sync on every maintainer device.": "另一台设备在反复改写 .gitignore 中 Orbit Sync 管理的部分；请在维护者的每台设备上更新 Orbit Sync。",
-  // Orbit Identity: Orbit Sync turned on but not loaded
-};
-
-},
-"orbit-collab-core/locales/sync.js": (module, exports) => {
-"use strict";
-
-// Orbit Sync: the Git sync engine, its status bar item and panel, settings, and the conflict resolver.
-module.exports = {
-  // Status bar and panel.
-  "Orbit Sync": "Orbit 同步",
-  "Sync starting": "正在启动同步",
-  "Syncing…": "正在同步…",
-  "Synced {time}": "已同步 {time}",
-  "Offline": "离线",
-  "Offline · {count} unpushed": "离线 · {count} 个提交待推送",
-  "Sync paused": "同步已暂停",
-  "Paused": "已暂停",
-  "Sign in to GitHub again": "请重新登录 GitHub",
-  "Git unavailable": "Git 不可用",
-  "Sync stopped": "同步已停止",
-  "Sync failed": "同步失败",
-  "Waiting for Git": "正在等待 Git",
-  "Waiting for another Git process": "正在等待另一个 Git 进程",
-  "Sync off": "同步已关闭",
-  "{count} files not synced": "{count} 个文件未同步",
-  "{count} conflicts kept": "保留了 {count} 处冲突",
-  "Branch": "分支",
-  "Last synced": "上次同步",
-  "Not yet": "尚未同步",
-  "Unpushed commits": "待推送的提交",
-  "Paused until": "暂停到",
-  "Resumed by hand": "手动恢复前一直暂停",
-  "Last error": "最近的错误",
-  "Not synced": "未同步的文件",
-  "Conflicts kept ({count})": "保留的冲突（{count}）",
-  "Resolve the conflict in {path}": "处理 {path} 中的冲突",
-  "Resume": "恢复",
-  "Pause 1 hour": "暂停 1 小时",
-  "Sync now": "立即同步",
-  "Pause sync": "暂停同步",
-  "Resume sync": "恢复同步",
-  "Show sync status": "查看同步状态",
-  // Why the engine stopped or skipped files.
-  "This vault is not a Git repository": "这个库不是 Git 仓库",
-  "No branch is checked out": "当前没有检出分支",
-  "The branch has no upstream branch": "当前分支没有上游分支",
-  "A rebase is in progress. Finish or abort it, then sync again.": "正在进行 rebase。请先完成或中止，再同步。",
-  "A cherry-pick is in progress. Finish or abort it, then sync again.": "正在进行 cherry-pick。请先完成或中止，再同步。",
-  "A revert is in progress. Finish or abort it, then sync again.": "正在进行 revert。请先完成或中止，再同步。",
-  "A bisect is in progress. Run git bisect reset, then sync again.": "正在进行 bisect。请先运行 git bisect reset，再同步。",
-  "A merge is in progress outside Orbit Sync. Finish or abort it, then sync again.": "有一个不是 Orbit 同步发起的合并正在进行。请先完成或中止，再同步。",
-  "name has characters Windows does not allow": "文件名含有 Windows 不允许的字符",
-  "name ends with a dot or space": "文件名以句点或空格结尾",
-  "name is reserved on Windows": "文件名是 Windows 保留名称",
-  "name differs from another file only in letter case": "文件名与另一个文件只有大小写不同",
-  "larger than 50 MB": "大于 50 MB",
-  "inside a new hidden folder": "位于新的隐藏文件夹中",
-  "executable program": "可执行程序",
-  // Settings.
-  "Git sync": "Git 同步",
-  "Sync this vault with Git": "用 Git 同步这个库",
-  "Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device.":
-    "每隔几秒提交你的修改、拉取并推送，并合并同时进行的编辑。关闭后，这台设备上不再自动执行任何 Git 操作。",
-  "Check for changes every (seconds)": "检查远程更新的间隔（秒）",
-  "Your own edits sync three seconds after you stop typing, whatever this says.": "无论这里设为多少，你停止输入三秒后自己的修改都会同步。",
-  "Git program": "Git 程序",
-  "Leave empty to use git from the system path. On Windows, Git for Windows is found automatically.": "留空则使用系统路径中的 git。在 Windows 上会自动找到 Git for Windows。",
-  "Let Obsidian Git sync this device": "让 Obsidian Git 同步这台设备",
-  "Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops.":
-    "关闭：Orbit 同步在这台设备上关掉 Obsidian Git 的自动提交、拉取和推送，保留它的视图。开启：恢复 Obsidian Git 原来的定时设置，Orbit 同步停止。",
-  "Team settings are unavailable.": "团队设置不可用。",
-  "Git sync needs Obsidian on a desktop computer.": "Git 同步需要在电脑版 Obsidian 上使用。",
-  "Git sync is off on this device. Turn it on in Orbit Sync's settings.": "这台设备上的 Git 同步已关闭。请在 Orbit 同步的设置中开启。",
-  // The conflict resolver.
-  "{name} changed the same place in {path} at the same time. Your text stays in the note until you choose.": "{name} 同时修改了 {path} 的同一处。在你选择之前，笔记中保留你的内容。",
-  "another member": "另一位成员",
-  "Kept in the note": "笔记中保留的内容",
-  "{name}'s version": "{name} 的版本",
-  "(removed here)": "（这里已删除）",
-  "(removed in this version)": "（这个版本中已删除）",
-  "The full version is in {path}.": "完整版本在 {path}。",
-  "Open the note": "打开笔记",
-  "Keep current": "保留当前内容",
-  "Keep both": "两者都保留",
-  "Use {name}'s version": "使用 {name} 的版本",
-  "This conflict was already resolved.": "这处冲突已经处理过了。",
-  "Choose keep, theirs or both.": "请选择保留当前、使用对方版本或两者都保留。",
-  "The other version's copy is gone.": "对方版本的副本已不存在。",
-  "Only one version of a setting can stay.": "一项设置只能保留一个版本。",
-  "The changed value is no longer in the file. Open it and edit it by hand.": "改动的值已不在文件中。请打开文件手动编辑。",
-  "The other version is empty.": "对方的版本是空的。",
-  "The other version is too long to insert here. Compare it with the copy {path}.": "对方的版本太长，无法插入这里。请与副本 {path} 对照。",
-  "The passage changed since the conflict. Open the note and edit it by hand.": "冲突之后这段内容又被修改了。请打开笔记手动编辑。",
-  // Round 4 review: pause between steps, old Git, branch changes, hooks, stale locks, whole-file conflicts.
-  "Pausing…": "正在暂停…",
-  "Finishing the current step before pausing": "完成当前步骤后暂停",
-  "Update Git": "请更新 Git",
-  "Update Git to 2.38 or newer to use Orbit Sync": "请把 Git 更新到 2.38 或更高版本，才能使用 Orbit 同步",
-  "The checked-out branch changed during sync": "同步过程中检出的分支变了",
-  "A Git hook stopped the commit": "Git 钩子阻止了提交",
-  "A stale Git lock stops sync": "残留的 Git 锁文件阻止了同步",
-  "Remove stale lock": "删除残留的锁文件",
-  "The Git lock is recent; another Git process may still be running.": "这个 Git 锁文件是新的，可能还有 Git 进程在运行。",
-  "Delete the file": "删除这个文件",
-  "Only one version of this file can stay.": "这个文件只能保留一个版本。",
-  "{name} deleted {path} while you changed or renamed it. Your file stays until you choose.": "你修改或重命名 {path} 时，{name} 删除了它。在你选择之前，你的文件保留。",
-  "You deleted {path} while {name} changed or renamed it. Their file stays until you choose.": "{name} 修改或重命名 {path} 时，你删除了它。在你选择之前，对方的文件保留。",
-  "{name} made {path} a folder while you kept a file with that name. Your file was set aside as {copy}.": "{name} 把 {path} 变成了文件夹，而你这里有同名文件。你的文件已另存为 {copy}。",
-  "{name} changed the link or submodule {path} at the same time. Yours stays.": "{name} 同时修改了链接或子模块 {path}。保留你的版本。",
-  // Second review: one branch per device, outgoing names, set-aside copies, pausing while Obsidian Git syncs.
-  "Another branch is checked out. Orbit Sync syncs only its own branch on this device; switch back to sync.": "当前检出的是另一个分支。Orbit 同步在这台设备上只同步自己的分支；切换回去后才会同步。",
-  "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.": "待推送的提交中有 Windows 无法使用的文件名。请重命名该文件后再同步。",
-  "renamed to a name that is not synced": "被重命名为不会同步的名称",
-  "Set aside as copies": "另存为副本的文件",
-  "Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead.": "这台设备现在由 Obsidian Git 同步，而不是 Orbit 同步。请改为暂停 Obsidian Git。",
-  "Synced branch": "同步的分支",
-  "Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then.": "Orbit 同步在这台设备上只同步这个分支，检出其他分支时会停下。首次同步时设定；留空表示使用那时检出的分支。",
-  // Round 5: the shared conflict card, the status panel and presence.
-  "Sync conflict · 《{note}》": "同步冲突 ·《{note}》",
-  "You and @{login} changed this passage at the same time": "你和 @{login} 同时修改了这一段",
-  "You changed this passage on two devices at the same time": "你在两台设备上同时修改了这一段",
-  "@{a} and @{b} changed this passage at the same time": "@{a} 和 @{b} 同时修改了这一段",
-  "You and @{login} changed this file at the same time": "你和 @{login} 同时修改了这个文件",
-  "You changed this file on two devices at the same time": "你在两台设备上同时修改了这个文件",
-  "@{a} and @{b} changed this file at the same time": "@{a} 和 @{b} 同时修改了这个文件",
-  "Your version (kept)": "你的版本（已保留）",
-  "Your version": "你的版本",
-  "@{login}'s version": "@{login} 的版本",
-  "@{login}'s version (kept)": "@{login} 的版本（已保留）",
-  "Kept version": "已保留的版本",
-  "Your change on another device": "你在另一台设备上的修改",
-  "Keep mine": "保留我的",
-  "Use @{login}'s": "用 @{login} 的",
-  "Keep @{login}'s": "保留 @{login} 的",
-  "Use the other device's": "用另一台设备的",
-  "You deleted this file on one device and changed it on another": "你在一台设备上删除了这个文件，又在另一台设备上修改了它",
-  "You deleted this file while @{login} changed it": "你删除了这个文件，而 @{login} 修改了它",
-  "@{login} deleted this file while you changed it": "@{login} 删除了这个文件，而你修改了它",
-  "@{a} deleted this file while @{b} changed it": "@{a} 删除了这个文件，而 @{b} 修改了它",
-  "Keep the file": "保留文件",
-  "@{login} made this file's name a folder; your file was saved as a copy.": "@{login} 把这个文件名变成了文件夹，你的文件已另存为副本。",
-  "The link or submodule changed on both sides; this version stays.": "两边同时修改了这个链接或子模块，保留当前版本。",
-  "Got it": "知道了",
-  "A structured value differs; open the file to compare.": "结构化的值不同，请打开文件对照。",
-  "The other version is long; it was saved as a copy next to the note.": "对方的版本较长，已另存为笔记旁的副本。",
-  "Last synced {time}": "上次同步 {time}",
-  "{count} commits to push": "{count} 个提交待推送",
-  "Paused until {time}": "暂停到 {time}",
-  "Conflicts to resolve": "待处理的冲突",
-  "and {count} more": "另有 {count} 项",
-  "@{name} is editing “{section}”": "@{name} 正在编辑「{section}」",
-  "@{name} is editing this note": "@{name} 正在编辑这篇笔记",
-  "@{name} is editing": "@{name} 正在编辑",
-  "{count} people are editing": "{count} 人正在编辑",
-  // Follow-up: own other device's presence, team layout at startup only.
-  "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
-  "You are editing this note on another device": "你在另一台设备上正在编辑这篇笔记",
-  "Editing on your other device": "你在另一台设备上正在编辑",
-  "Apply team layout": "应用团队布局",
-  "Team layout updated · applies at the next start": "团队布局已更新 · 下次启动时生效",
-  "Apply now": "立即应用",
-  "The team layout applies on desktop devices only.": "团队布局只在电脑上应用。",
-  "There is no team layout yet.": "还没有团队布局。",
-  "Team layout applied.": "已应用团队布局。",
-  "A drag is in progress; apply the team layout when it ends.": "正在拖动；拖动结束后再应用团队布局。",
-  "Unsaved text is open outside a note; save or close it, then apply the team layout.": "笔记之外还有未保存的文字；请保存或关闭后再应用团队布局。",
-  "The team layout could not be applied; Obsidian refused the layout change.": "无法应用团队布局：Obsidian 拒绝了这次布局更改。",
-  "{path} cannot be read or is invalid; the team layout is not captured until it is fixed.": "{path} 无法读取或无效；修复之前不会保存团队布局。",
-  // 0.1.0: files that only the maintainers change (protection.json), kept aside on members' devices.
-  "These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.": "这些文件由维护者管理，你的修改已另存到 {folder}；如需修改请联系 {maintainers}",
-  "New top-level files and folders are not synced ({paths}). Only the maintainers add them; contact {maintainers}.": "新的一级文件或文件夹不会同步（{paths}）。一级文件夹由维护者管理；如需添加请联系 {maintainers}",
-  "{count} changes kept aside": "{count} 处修改已另存",
-  "Kept aside (managed by the maintainers)": "已另存（由维护者管理）",
-  "Saved in {folder}": "保存在 {folder}",
-  "managed by the maintainers": "由维护者管理",
-  "new top-level entry; only the maintainers add these": "新的一级文件或文件夹，只有维护者可以添加",
-  "managed by the maintainers; could not be kept aside": "由维护者管理；无法另存，已留在原处",
-  "managed by the maintainers; it keeps changing on this device, so it stays uncommitted": "由维护者管理；它在这台设备上反复被修改，因此不会提交",
-  "managed by the maintainers; changed while it was kept aside": "由维护者管理；另存时又被修改，下次同步再处理",
-  "managed by the maintainers; could not be restored (locked or read-only)": "由维护者管理；无法还原（文件被锁定或只读），不会提交",
-  "could not be staged under the folder's spelling; tried again at the next sync": "无法按已有文件夹的大小写暂存，下次同步重试",
-  "protection rules could not be read; held for safety": "无法读取保护规则，为安全起见暂不提交",
-  "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.": "无法读取保护规则（{path}）；对智能体文件夹的修改会等到能读取时再处理。",
-  "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
-  // 0.1.0: the private folder (privateFolder). Ignored files move there; nothing inside it is ever committed.
-  "Moved {count} files that Git ignores into {folder}; they keep their paths there.": "已把 {count} 个被 Git 忽略的文件移到 {folder}，路径保持不变",
-  "Removed {count} folders that only system files kept.": "已删除 {count} 个只剩系统文件的旧文件夹",
-  "{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.": "{count} 个被 Git 忽略的凭证文件（.env、密钥）留在原处，请把它们移出这个库",
-  "inside the private folder": "位于私有文件夹中，不会同步",
-  // Feature 11: what stops a cycle, and files that are held.
-  "symbolic link": "符号链接，不会同步",
-  "{path} ({count} files)": "{path}（{count} 个文件）",
-  "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.":
-    "远程的历史被改写了。Orbit 同步不会把旧的历史合并回去；请联系维护者，把这台设备切换到新的历史。",
-  "The branch's upstream changed. Orbit Sync syncs only with the upstream it started with on this device; set it back, or clear the synced branch in the settings to accept the new one.":
-    "分支的上游变了。Orbit 同步在这台设备上只和最初的上游同步；请改回去，或在设置中清空「同步的分支」以接受新的上游。",
-  "Git's index has unmerged files (for example after git stash pop). Resolve them with Git, then sync again.": "Git 的暂存区里有未合并的文件（例如执行过 git stash pop）。请先用 Git 处理，再同步。",
-  "The Git server's SSH host key could not be verified": "无法验证 Git 服务器的 SSH 主机密钥",
-  "A Git command took too long and was stopped": "一个 Git 命令运行太久，已被停止",
-  "A Git process is still running in this vault; the lock was not removed.": "这个库里还有 Git 进程在运行，没有删除锁文件。",
-  // Feature 11: many files deleted at once wait for a confirmation.
-  "Deletions waiting for you": "等待确认的删除",
-  "{count} deletions waiting": "{count} 个删除待确认",
-  "{count} files were deleted on this device at once. They are not deleted for the team until you confirm.": "这台设备上一次删除了 {count} 个文件。在你确认之前，团队的这些文件不会被删除。",
-  "{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.": "这台设备上一次删除了 {count} 个文件。在你到同步状态里确认之前，团队的这些文件不会被删除。",
-  "Confirm deletion": "确认删除",
-  "Restore the files": "恢复文件",
-  "Sync is paused; resume it, then restore the files.": "同步已暂停；请先恢复同步，再恢复文件。",
-  // Feature 11: a forgotten pause, and the cleanup of this device's leftovers.
-  "Sync has been paused since {time}, for more than a day. Nothing from this device reaches the team until you resume.": "同步从 {time} 起一直暂停，已超过一天。恢复之前，这台设备上的修改不会同步给团队。",
-  "Clean up Orbit Sync's files on this device": "清理同步的本机文件",
-  "Nothing to clean up.": "没有需要清理的文件。",
-  "{count} items, {size}. Notes and synced files are never touched.": "共 {count} 项，{size}。笔记和已同步的文件不会被改动。",
-  "Removed {count} items, {size}.": "已清理 {count} 项，{size}。",
-  "could not be removed": "无法删除",
-  "Clean up": "清理",
-  // Feature 12: commit-time edit rules (access.json). A refused change stays on the device, held in place.
-  "{count} changes not synced: no permission": "{count} 处修改没有权限，未同步",
-  "{count} changes wait for this device's account": "{count} 处修改等待确认账号",
-  "{count} commits crossed the edit rules": "{count} 个提交越过了编辑规则",
-  "{count} of your changes are not synced: you have no permission to change them there. See the sync status.": "你有 {count} 处修改没有权限，未同步。可在同步状态中查看。",
-  "Not synced: no permission": "没有权限，未同步",
-  "These changes stay on this device and are not synced. They sync by themselves once an owner gives you the right or the team turns the rules off.":
-    "这些修改保留在你的设备上，没有同步给团队。负责人给你权限或团队关闭规则后，会自动同步。",
-  "These changes wait until this device knows your account; then the edit rules decide.": "这台设备确认你的账号之前，这些修改先不同步；确认后按编辑规则处理。",
-  "account not known yet": "尚未确认账号",
-  "merging the team's change": "正在合并团队的修改",
-  "{owners} in charge": "由 {owners} 负责",
-  "{action} (held whole)": "{action}（整份保留）",
-  "New file": "新建",
-  "Deleted file": "删除",
-  "Moved": "移动",
-  "Restore the file": "恢复文件",
-  "Discard my change": "放弃我的修改",
-  "Discard your change?": "放弃你的修改？",
-  "The team's version of {path} comes back.": "{path} 会恢复成团队的版本。",
-  "{path} goes away.": "{path} 会被移除。",
-  "{from} goes back to where it was and {path} goes away.": "{from} 会回到原来的位置，{path} 会被移除。",
-  "Your version is saved in .git/orbit-sync/kept/ first. Clean up Orbit Sync's files on this device removes copies older than {days} days.": "你的版本会先保存到 .git/orbit-sync/kept/。「清理同步的本机文件」会删除超过 {days} 天的副本。",
-  "Discard {count} changes?": "放弃这 {count} 处修改？",
-  "Each file goes back to the team's version: moved files return to where they were and new files go away.": "每个文件都会恢复成团队的版本：移动过的文件回到原来的位置，新建的文件会被移除。",
-  "Discard all": "全部放弃",
-  "Discard all {count}": "全部放弃（{count} 处）",
-  "paired by file name": "按文件名配对",
-  "the team deleted or moved this note; your version stays here as a new file": "团队删除或移动了这篇笔记；你的版本作为新文件留在原处",
-  "{count} conflicts with the team's version, recorded when it syncs": "与团队版本有 {count} 处冲突，同步时一并记录",
-  "{path}: the team changed this file, so the pull brought it back; your deletion no longer applies.": "{path}：团队修改了这个文件，拉取时已恢复；你的删除不再生效。",
-  "{path}: the team deleted or moved this note; your version stays here as a new file, still held.": "{path}：团队删除或移动了这篇笔记；你的版本作为新文件留在原处，仍未同步。",
-  "{path}: a newer file took its place during a pull; your version was saved in {folder}.": "{path}：拉取期间原位置出现了更新的文件；你的版本已保存到 {folder}。",
-  "The edit rules could not be checked at the last sync ({error}); the changes held before stay held, and the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；之前未同步的修改继续保留，下次同步会再检查。",
-  "The edit rules could not be checked at the last sync ({error}); nothing is held for them until the next sync checks again.": "上次同步时无法检查编辑规则（{error}）；下次同步重新检查之前，不会因编辑规则暂留任何修改。",
-  "{file} could not be read and was kept beside it; Orbit Sync started a new one.": "无法读取 {file}，已在旁边另存一份；Orbit 同步已重新开始记录。",
-  "The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.": "无法读取编辑规则（{file}，{error}）；此前读到的规则继续有效，下次同步会再次读取。",
-  "The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.": "无法读取编辑规则（{file}，{error}）；在能读取之前，不会因编辑规则暂留任何修改。",
-  "The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步沿用上次读到的规则。",
-  // Second review of the edit rules: merges that wait for a pause in typing.
-  "{count} notes wait to merge the team's change: pause typing for a moment": "{count} 篇笔记等待合并团队的修改：停止输入片刻即可",
-  "Waiting to merge": "等待合并",
-  "The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment.": "你输入时团队修改了这些笔记。你的内容保持原样；只要停止输入片刻，团队的修改就会合并进来，笔记随即同步。",
-  "Merge now": "立即合并",
-  "A note you are typing in was changed again by the team; it merges and syncs as soon as you pause typing.": "你正在输入的笔记又被团队修改了；停止输入片刻就会合并并同步。",
-  "This note does not wait for a merge.": "这篇笔记没有在等待合并。",
-  "The team changed a note you are typing in: it syncs as soon as the input method has finished.": "团队修改了你正在输入的笔记：输入法完成当前输入后即同步。",
-  "A change marked “held whole” also holds a part that could sync on its own (a vote, a review step, a link update): a change goes out whole or not at all.":
-    "标有「整份保留」的修改里也有可以单独同步的部分（投票、审阅步骤、链接更新），但一处修改要么整份同步，要么整份保留。",
-  "Commits that crossed the edit rules": "越过编辑规则的提交",
-  "These commits came from devices that do not check the edit rules (older builds, or Git by hand). Nothing was undone; decide yourself what to do.":
-    "这些提交来自不检查编辑规则的设备（旧版本，或手动用 Git 提交）。没有撤销任何内容，请自行决定如何处理。",
-  "This change is no longer held.": "这处修改已不再保留。",
-  "This change is not held.": "这处修改没有被保留。",
-  "Orbit Identity is needed to ask for edit access.": "申请编辑需要 Orbit Identity。",
-  "Sync is paused; resume it, then discard the change.": "同步已暂停；请先恢复同步，再放弃修改。",
-  "The file changed while it was being kept aside. Try again.": "另存时文件又被修改了，请再试一次。",
-  "The edit rules ({path}) could not be read; until they can, Orbit Sync holds no change for them.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步不会因编辑规则暂留任何修改。",
-  "The edit rules ({path}) are invalid; until they are fixed, Orbit Sync holds no change for them.": "编辑规则（{path}）无效；修复之前，Orbit 同步不会因编辑规则暂留任何修改。",
-};
-
-},
-"orbit-collab-core/locales/notify.js": (module, exports) => {
-"use strict";
-
-// Orbit Notify: banners, the inbox, settings and agent review requests. Aliases and titles are values, never keys.
-module.exports = {
-  // Every notification names who did what to which item. Each sentence has an inbox form, with the quoted item as {item},
-  // and a banner form, whose banner title names the item. Activity from Git and the journal:
-  "“{title}”": "「{title}」",
-  "{name} mentioned you in {item}": "{name} 在{item}提到了你",
-  "{name} mentioned you": "{name} 提到了你",
-  "{name} mentioned everyone in {item}": "{name} 在{item}提到了所有人",
-  "{name} mentioned everyone": "{name} 提到了所有人",
-  "{name} asked for your decision in {item}": "{name} 在{item}请你做决定",
-  "{name} asked for your decision": "{name} 请你做决定",
-  "{name} assigned the page {item} to you": "{name} 把页面{item}分配给了你",
-  "{name} assigned this page to you": "{name} 把这个页面分配给了你",
-  "{name} assigned you the task {item}": "{name} 给你分配了任务{item}",
-  "{name} assigned you this task": "{name} 给你分配了任务",
-  "{name} edited your text in {item}": "{name} 修改了你在{item}写的内容",
-  "{name} edited your text": "{name} 修改了你写的内容",
-  "{name} edited your page {item}": "{name} 修改了你的页面{item}",
-  "{name} edited your page": "{name} 修改了你的页面",
-  "{name} changed {count} pages, including {item}": "{name} 修改了 {count} 个页面，包括{item}",
-  "{name} changed {count} pages, including yours": "{name} 修改了 {count} 个页面，包括你的",
-  "{name} mentioned you in a comment on {item}": "{name} 在{item}的评论中提到了你",
-  "{name} mentioned you in a comment": "{name} 在评论中提到了你",
-  "{name} mentioned everyone in a comment on {item}": "{name} 在{item}的评论中提到了所有人",
-  "{name} mentioned everyone in a comment": "{name} 在评论中提到了所有人",
-  "{name} replied to your comment on {item}": "{name} 回复了你在{item}的评论",
-  "{name} replied to your comment": "{name} 回复了你的评论",
-  "{name} commented on your text in {item}": "{name} 评论了你在{item}写的内容",
-  "{name} commented on your text": "{name} 评论了你写的内容",
-  "{name} commented on your page {item}": "{name} 评论了你的页面{item}",
-  "{name} commented on your page": "{name} 评论了你的页面",
-  "{name} commented on your task {item}": "{name} 评论了你的任务{item}",
-  "{name} commented on your task": "{name} 评论了你的任务",
-  "{name} commented on your decision {item}": "{name} 评论了你的决策{item}",
-  "{name} commented on your decision": "{name} 评论了你的决策",
-  "{name} replied in a thread you joined on {item}": "{name} 在{item}回复了你参与的讨论",
-  "{name} replied in a thread you joined": "{name} 回复了你参与的讨论",
-  "{name} edited the decision {item}: please review it and vote again": "{name} 修改了决策{item}，请重新查看并投票",
-  "{name} edited this decision: please review it and vote again": "{name} 修改了这个决策，请重新查看并投票",
-  "Voting on {item} has ended: open it to see the result": "决策{item}已截止，点击查看结果",
-  "Everyone voted on {item}: end the vote to record the result": "《{item}》所有人都已投票：结束投票以记录结果",
-  "Everyone voted: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
-  "This vote has ended: open it to see the result": "该投票已截止，点击查看结果",
-  "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
-  "Decision closed: {outcome}": "决策已结束：{outcome}",
-  "Decision {item} closed": "决策{item}已结束",
-  "Decision closed": "决策已结束",
-  "Your agent asks you to review {item}": "你的 Agent 请你审阅{item}",
-  "Your agent finished a task: please review": "你的 Agent 已完成任务，请审阅",
-  "{name} updated {item}": "{name} 更新了{item}",
-  "{name} updated something that concerns you": "{name} 更新了与你相关的内容",
-  // Reminders (to-dos): with the person behind them, then without one.
-  "{name} asked you to review {item}": "{name} 请你审阅{item}",
-  "{name} asked you to review this page": "{name} 请你审阅这个页面",
-  "{item} waits for your review": "{item}等你审阅",
-  "An agent page waits for your review": "Agent 页面等你审阅",
-  "Agent page waits for your review": "Agent 页面等你审阅",
-  "{name} revised {item}: please review it again": "{name} 已修改{item}，请你复审",
-  "{name} revised this page: please review it again": "{name} 已修改这个页面，请你复审",
-  "{item} was revised: please review it again": "{item}已修改，请你复审",
-  "Revised page waits for your re-review": "页面已修改，等你复审",
-  "{name} requested changes to {item}": "{name} 要求修改{item}",
-  "{name} requested changes to your page": "{name} 要求修改你的页面",
-  "Changes were requested to {item}": "审阅人要求修改{item}",
-  "Changes were requested on your page": "审阅人要求修改你的页面",
-  "Your task {item}": "你的任务{item}",
-  "Your task": "你的任务",
-  "Task {item} is due soon": "任务{item}即将到期",
-  "This task is due soon": "任务即将到期",
-  "Task {item} waits for your acceptance": "任务{item}等待你验收",
-  "This task waits for your acceptance": "任务等待你验收",
-  "Task {item} is overdue": "任务{item}已逾期",
-  "This task is overdue": "任务已逾期",
-  "You were mentioned in {item}": "{item}中提到了你",
-  "You were mentioned on a page": "页面中提到了你",
-  "Your decision is requested in {item}": "{item}中请你做决定",
-  "Your decision is requested on a page": "页面中请你做决定",
-  "Decision {item} awaits your vote": "决策{item}等你投票",
-  "This decision awaits your vote": "决策等你投票",
-  "Your draft decision {item} has not started voting": "你的决策草稿{item}还未开始投票",
-  "Your draft decision has not started voting": "你的决策草稿还未开始投票",
-  // A decision reminder that says why (a tie, too few votes, an edit): the decision, then the reason.
-  "Decision {item}: {reason}": "决策{item}：{reason}",
-  "You were mentioned in a comment on {item}": "{item}的评论中提到了你",
-  "You were mentioned in a comment": "评论中提到了你",
-  // Context after the action, and the banner's assembly.
-  "Section {title}": "段落{title}",
-  "{added} lines added, {removed} removed": "新增 {added} 行，删除 {removed} 行",
-  "Someone": "有人",
-  "{name} (Agent)": "{name}（Agent）",
-  "{count} new updates · {text}": "{count} 条新动态 · {text}",
-  "{text}: {excerpt}": "{text}：{excerpt}",
-  "Git history changed; activity between {from} and {to} may be incomplete": "Git 历史已改写；{from} 与 {to} 之间的动态可能不完整",
-  "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.": "Git 动态已连续三次读取失败。提醒仍会送达；原因见上方状态。",
-  "Some Git activity could not be analyzed ({reason}).": "部分 Git 动态无法分析（{reason}）。",
-  "A changed file is over 1 MiB, so its activity was not analyzed.": "有变更的文件超过 1 MiB，未分析其动态。",
-  "A collaboration event file could not be read, so its activity was not analyzed.": "有协作事件文件无法读取，未分析其动态。",
-  "Git could not read a changed file, so its activity was not analyzed.": "Git 无法读取有变更的文件，未分析其动态。",
-  // Inbox: header, status line and attention banners.
-  "Orbit notifications": "Orbit 通知",
-  "Notifications": "通知",
-  "To-do": "待办",
-  // The status bar's to-do count and its tooltip.
-  "To-do {count}": "待办 {count}",
-  "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
-  "Mark all as read": "全部标为已读",
-  "Notification settings": "通知设置",
-  "Open notification inbox": "打开通知收件箱",
-  "Mark all activity read": "将全部动态标为已读",
-  "Enable system notifications": "开启系统通知",
-  "Retry failed banners": "重试发送失败的横幅",
-  "Banners confirmed": "横幅正常",
-  "Banners not tested yet": "横幅尚未测试",
-  "Banner test sent": "测试通知已发送",
-  "Banners not appearing": "横幅没有弹出",
-  "Banners off": "横幅已关闭",
-  "Banners unavailable": "横幅不可用",
-  "System notifications off": "系统通知未开启",
-  "System notifications blocked": "系统通知已被阻止",
-  "No system notifications on this device": "本机不支持系统通知",
-  "Checking Git activity…": "正在检查 Git 动态…",
-  "Git activity up to date": "Git 动态已是最新",
-  "Waiting for Orbit Identity. The list updates when it is ready.": "正在等待 Orbit Identity，就绪后列表会更新。",
-  "Git activity unavailable": "Git 动态不可用",
-  "System banners need macOS to allow Obsidian to send notifications.": "系统横幅需要 macOS 允许 Obsidian 发送通知。",
-  "System banners need Windows to allow Obsidian to send notifications.": "系统横幅需要 Windows 允许 Obsidian 发送通知。",
-  "System banners need your system to allow Obsidian to send notifications.": "系统横幅需要系统允许 Obsidian 发送通知。",
-  "Send a test banner once to check this device.": "发送一条测试通知，确认本机能看到横幅。",
-  "Send test banner": "发送测试通知",
-  "Open System Settings": "打开系统设置",
-  "Test banner sent. Did you see it?": "测试通知已发送。看到横幅了吗？",
-  "I saw it": "看到了",
-  "I did not": "没看到",
-  "Test again": "再测试一次",
-  "Open System Settings → Notifications → Obsidian, turn on Allow notifications and choose the Banners style.": "请打开“系统设置 → 通知 → Obsidian”，开启“允许通知”，并将提醒样式设为“横幅”。",
-  "Open Settings → System → Notifications and turn on notifications for Obsidian.": "请打开“设置 → 系统 → 通知”，开启 Obsidian 的通知。",
-  "Allow Obsidian in your system notification settings.": "请在系统的通知设置中允许 Obsidian 发送通知。",
-  "Focus modes hide banners while they are on.": "专注模式开启时，横幅不会弹出。",
-  "Do not disturb hides banners while it is on.": "勿扰模式开启时，横幅不会弹出。",
-  "This is a test banner from Orbit. If you can read it, banners work on this device.": "这是一条 Orbit 测试通知。能看到它，说明本机可以弹出横幅。",
-  "System notifications are not on yet. Turn them on to get a banner when someone mentions or replies to you.": "系统通知尚未开启。开启后，有人提到你或回复你时会弹出横幅。",
-  "Obsidian is not allowed to send notifications.": "系统未允许 Obsidian 发送通知。",
-  "{count} banners could not be sent. The notifications are still here.": "有 {count} 条横幅未能发送，通知仍保留在这里。",
-  "Retry": "重试",
-  "Git activity is unavailable. Reminders still arrive.": "Git 动态不可用，提醒仍会照常送达。",
-  "Not run yet.": "尚未运行。",
-  "Unavailable since {time}: {reason} · cursor {sha}": "自 {time} 起不可用：{reason} · 读取位置 {sha}",
-  "Last run {time} · cursor {sha}": "上次运行 {time} · 读取位置 {sha}",
-  // Inbox: lists and rows.
-  "Today": "今天",
-  "Yesterday": "昨天",
-  "Earlier": "更早",
-  "No new activity: mentions, replies and edits to your text appear here.": "没有新动态。有人提到你、回复你或修改你写的内容时，会显示在这里。",
-  "Nothing to do: tasks assigned to you, votes and pages to review appear here.": "没有待办。指派给你的任务、邀请你投票的决策和待审阅的页面会显示在这里。",
-  "Notifications appear here once Orbit Identity is ready.": "Orbit Identity 就绪后，通知会显示在这里。",
-  "Show {count} older": "显示更早的 {count} 条",
-  "Unread": "未读",
-  "Read": "已读",
-  "No unread activity.": "没有未读动态。",
-  "Mark as read": "标为已读",
-  "Mark as unread": "标为未读",
-  "+{count} more": "另有 {count} 条",
-  "Content deleted": "内容已删除",
-  "Banner not delivered": "横幅未送达",
-  "Page no longer available": "页面已不可用",
-  "Task no longer available": "任务已不可用",
-  "Decision no longer available": "决策已不可用",
-  "Outcome: {option}": "结果：{option}",
-  // To-do actions; kinds, review states and steps, and task fields come from their own catalogs.
-  "Complete": "完成",
-  "Cast your vote": "去投票",
-  "Submit for acceptance": "提交验收",
-  // A review to-do whose review moved on shows where it is now, with its round (0.0.9).
-  "Waiting for review in round {n}": "第 {n} 轮等待审阅",
-  "Changes were requested in round {n}": "第 {n} 轮已要求修改",
-  "Revised in round {n}, waiting for re-review": "第 {n} 轮已修改，等待复审",
-  "Approved in round {n}": "第 {n} 轮已通过",
-  "Update and enable Orbit Decisions to vote here.": "请更新并启用 Orbit Decisions 后再在这里投票。",
-  "Remind me later": "稍后提醒",
-  "Remind in 1 hour": "1 小时后提醒",
-  "Remind tomorrow": "明天提醒",
-  "Snoozed until {time}": "已推迟到 {time}",
-  // Settings.
-  "System banners": "系统横幅",
-  "Show system banners": "弹出系统横幅",
-  "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.": "默认开启。横幅显示在系统通知中心。关闭后，通知仍会进入收件箱；重新开启时，期间的新通知会合并为一条横幅。",
-  "Banner test": "横幅测试",
-  "You confirmed that banners appear on this device.": "已确认本机能看到横幅。",
-  "System notification permission": "系统通知权限",
-  "System notifications: allowed": "已允许",
-  "System notifications: blocked. Allow Obsidian in your system notification settings.": "已被阻止。请在系统通知设置中允许 Obsidian。",
-  "System notifications: not enabled yet": "尚未开启",
-  "System notifications are unavailable on this device.": "本机不支持系统通知。",
-  "Show previews in banners": "横幅显示内容预览",
-  "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.": "默认关闭。横幅总会写明对象和操作人；开启后还会以纯文本附上正文开头（评论，或提到你的那一行）。预览可能出现在锁屏上。",
-  "Notify me about": "通知我以下内容",
-  "Mentions and assignments": "提及与分配",
-  "Someone mentions you or @all, asks for your decision, or assigns a page or task to you.": "有人提到你或 @所有人、请你做决定，或把页面或任务分配给你。",
-  "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论串中的回复。",
-  "Edits": "修改",
-  "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容，或编辑了你作为作者或所有者的页面。",
-  "Decision results": "决策结果",
-  "A decision you could vote on has an outcome.": "你可以参与投票的决策公布了结果。",
-  "Agent page reviews": "Agent 页面审阅",
-  "An agent page waits for your review or re-review, or a reviewer asks for changes to your page.": "Agent 页面等你审阅或复审，或审阅人要求修改你的页面。",
-  "Agent notices": "Agent 通知",
-  "Your own agent session finished a task and asks you to review it.": "你自己的 Agent 会话完成了任务并请你审阅。",
-  "Grouping": "合并",
-  "Fold window (minutes)": "合并时间窗（分钟）",
-  "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论串的合并时间为五分钟。",
-  "Git activity": "Git 动态",
-  "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
-  // Errors and diagnostics shown in the inbox, the settings tab or a notice.
-  "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
-  "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
-  "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
-  "Orbit Notify is unloading.": "Orbit Notify 正在停用。",
-  "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
-  "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
-  "Identity changed before snoozing.": "推迟前身份已改变。",
-  "Reminder changed or was acknowledged; refresh the inbox.": "提醒已改变或已确认；请刷新收件箱。",
-  "Reminder or identity changed; refresh before snoozing.": "提醒或身份已改变；请刷新后再推迟。",
-  "Snooze must be between one minute and 30 days.": "推迟时长须在 1 分钟到 30 天之间。",
-  "Wait for the notification baseline before snoozing.": "请等通知初始化完成后再推迟。",
-  "Refresh the current identity before retrying.": "请刷新当前身份后再重试。",
-  "This notification is no longer in the inbox.": "此通知已不在收件箱中。",
-  "This page is no longer available.": "此页面已不可用。",
-  "This mention is no longer available.": "这条提及已不可用。",
-  "Enable Orbit Board to change this task.": "请启用 Orbit Board 以修改这项任务。",
-  "Enable Orbit Board to convert this mention.": "请启用 Orbit Board 以把这条提及转为任务。",
-  "Enable Orbit Comments to open this comment.": "请启用 Orbit Comments 以打开这条评论。",
-  "The right sidebar is unavailable.": "右侧边栏不可用。",
-  "Orbit notifications are unavailable.": "Orbit 通知不可用。",
-  "Notification receipts are unavailable.": "通知回执不可用。",
-  "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.": "无法加载通知状态。请保留 data.json；未重置任何回执，也不会发送横幅。",
-  "Notification state is unavailable. Preserve local data and review it before restarting.": "通知状态不可用。请保留本机数据并检查后再重启。",
-  "Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.": "系统通知不可用。通知仍保留在收件箱中；请授予通知权限，然后运行“重试发送失败的横幅”。",
-  "Invalid notification state. Preserve data.json and repair it before enabling delivery.": "通知状态无效。请保留 data.json 并修复后再启用推送。",
-  "Invalid notification recipient state.": "通知接收者状态无效。",
-  "Invalid notification recipient receipts.": "通知接收者回执无效。",
-  "Invalid notification fold times.": "通知合并时间无效。",
-  "Invalid notification receipt.": "通知回执无效。",
-  "Notification receipt capacity reached. Review a local migration; no receipts were removed.": "通知回执已达上限。请检查本机迁移方案；未删除任何回执。",
-  "Invalid reminder inbox. Update matching Orbit plugins before delivery.": "提醒收件箱无效。请把各 Orbit 插件更新到相互匹配的版本。",
-  "Invalid notification preferences.": "通知偏好设置无效。",
-  "Invalid notification IDs.": "通知标识无效。",
-  "Invalid activity batch.": "动态批次无效。",
-  "Activity rows need a SHA-256 id.": "动态条目需要 SHA-256 标识。",
-  "Notifications are disabled.": "通知已停用。",
-  "Git activity needs a desktop vault folder.": "Git 动态需要桌面端的本地仓库文件夹。",
-  "The vault is not a Git repository with commits.": "此仓库不是已有提交的 Git 仓库。",
-  "A commit is too large to analyze.": "有提交过大，无法分析。",
-  "Identity changed during Git analysis; the cursor was kept.": "分析 Git 期间身份已改变；已保留读取位置。",
-  "Git activity is unavailable.": "Git 动态不可用。",
-  "Git activity failed.": "Git 动态读取失败。",
-  // pi-notify's native adapter reports these messages.
-  "The host does not provide the public Web Notification API.": "当前环境不提供公开的 Web Notification API。",
-  "Notifications are denied; check the host app and OS notification settings.": "通知已被拒绝；请检查应用和操作系统的通知设置。",
-  "Notification permission has not been granted; request it from a user gesture.": "尚未授予通知权限；请通过点击操作请求权限。",
-  "The notifier has been disposed.": "通知器已停用。",
-  "Could not request notification permission.": "无法请求通知权限。",
-  "The notification click callback failed.": "通知点击处理失败。",
-  "The notification host reported an error; check app and OS notification settings.": "系统通知报告了错误；请检查应用和操作系统的通知设置。",
-  "Could not create the host notification; check app and OS notification settings.": "无法创建系统通知；请检查应用和操作系统的通知设置。",
-  "Could not close the host notification.": "无法关闭系统通知。",
-  "Notification text must be strings and onClick must be a function.": "通知文本必须是字符串，点击处理必须是函数。",
-  // reveal.js, shared by every plugin that opens a note at a place.
-  "The note {path} is unavailable. It may have been moved or deleted.": "笔记 {path} 不可用，可能已被移动或删除。",
-  // To-dos: manual archive, finished states, sync conflicts and navigation notes (round 4).
-  "Nothing to do. Archived to-dos stay below for 30 days.": "没有待办。已归档的待办会在下方保留 30 天。",
-  "Archived {time}": "{time}归档",
-  "Completed": "已完成",
-  "Submitted for acceptance": "已提交验收",
-  "Ended": "已结束",
-  "No longer assigned": "已不再分配给你",
-  "Removed": "已删除",
-  "Sync conflict": "同步冲突",
-  "Resolve": "解决",
-  "Sync conflict in {item} with {name}": "{item}中与 {name} 的同步冲突",
-  "Sync conflict with {name}": "与 {name} 的同步冲突",
-  "Sync conflict in {item}": "{item}中有同步冲突",
-  "Sync conflict on a page": "页面上有同步冲突",
-  "This sync conflict was resolved.": "这个同步冲突已解决。",
-  "Update Orbit Sync to resolve this conflict.": "请更新 Orbit Sync 以解决这个冲突。",
-  "That comment was deleted; the task opened instead.": "那条评论已删除，已改为打开任务。",
-  "That comment was deleted; the decision opened instead.": "那条评论已删除，已改为打开决策。",
-  "That comment was deleted; the page opened where it was.": "那条评论已删除，已在它原来的位置打开页面。",
-  "{page} opened near where it was: that text has changed since.": "已在「{page}」中原位置附近打开：那段内容之后已被修改。",
-  "The page": "该页面",
-  // Suite releases (release records) and their update to-do.
-  "{name} released {item}": "{name} 发布了{item}",
-  "{name} released {title}": "{name} 发布了 {title}",
-  "{name} released an update: {item}": "{name} 发布了更新：{item}",
-  "{name} released an update": "{name} 发布了更新",
-  "Update to {item}": "更新到 {item}",
-  "Could not copy": "无法复制",
-  "Update available": "有可用更新",
-  "Update": "更新",
-  "Copy update prompt": "复制更新提示词",
-  "View release notes": "查看更新说明",
-  "Open the update guide": "打开更新指南",
-  "Restart Obsidian": "重启 Obsidian",
-  "Restart Obsidian?": "重启 Obsidian？",
-  "Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.": "Obsidian 将立即重新加载，所有插件以已安装的版本启动。Obsidian 会保留未保存的修改。",
-  "Restart": "重启",
-  "This release record is no longer available.": "这条发布记录已不可用。",
-  "The clipboard is unavailable.": "剪贴板不可用。",
-  // The inbox: the item line names a note in book-title marks; history loads once per new device.
-  "“{note}”": "《{note}》",
-  "Loading the last 30 days of activity…": "正在载入最近 30 天的动态…",
-  "the maintainers": "维护者",
-  "Team settings: your changes here apply to every member.": "团队设置：你在这里的修改会应用到每位成员。",
-  "Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written.": "已读、已归档的待办和稍后提醒会跟随你的账号同步到每台设备。新设备会安静地载入最近 30 天的动态。别人仍在编辑的修改会在编辑结束后只通知一次。Git 只读取，从不写入。",
-  "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
-  "This action is not available for that to-do.": "这条待办没有这个操作。",
-  "read must be true or false.": "read 必须是 true 或 false。",
-  "This release has no update prompt.": "这个版本没有更新提示词。",
-  "Send this page's mentions again": "重新发送本页提及",
-  "Send mentions again": "重新发送提及",
-  "Choose a Markdown page that Orbit may read.": "请选择 Orbit 可以读取的 Markdown 页面。",
-  "Fix this page's properties first.": "请先修复这个页面的属性。",
-  "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "只有页面的所有者和贡献者、团队维护者，以及页面 orbit_notify_senders 列出的成员可以重新发送提及。",
-  "This page mentions nobody.": "这个页面没有提及任何人。",
-  "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
-  // Deleted pages (0.1.0): a row archived because its page was deleted.
-  "Document deleted by {name}": "{name} 删除了此文档",
-  // Paged panes (0.1.0): rows that arrived above while the member reads further down.
-  "{count} new": "新增 {count} 条",
-  // Where a click opens a note (0.1.0, a device setting).
-  "When you click a notification": "点击通知时",
-  "Go to the tab that shows it, else use the current tab": "跳到已打开的标签页，否则用当前标签页",
-  "Open in the current tab": "在当前标签页打开",
-  "Open in a new tab": "在新标签页打开",
-  "Cmd/Ctrl-click or a middle click always opens a new tab.": "按住 Cmd/Ctrl 点击或用鼠标中键点击时，总在新标签页打开。",
-  // The team activity board (0.1.0): what the others did since the member's last visit.
-  "Team activity": "团队动态",
-  "Open team activity": "打开团队动态",
-  "Loading team activity…": "正在读取团队动态…",
-  "Team activity is unavailable.": "团队动态暂时无法读取。",
-  "Team activity needs a vault that is a Git repository with commits.": "团队动态需要一个已有提交的 Git 仓库。",
-  "Since your last visit": "自上次查看",
-  "7 days": "7 天",
-  "By member": "按成员",
-  "By folder": "按文件夹",
-  "Include my own": "包括我自己的",
-  "Mark all as seen": "全部标为已看",
-  "Nothing new since your last visit.": "自上次查看以来没有新动态。",
-  "Nothing new in this range.": "这段时间没有新动态。",
-  "And older changes: only the newest {count} commits were read.": "还有更早的改动：只读取了最新的 {count} 个提交。",
-  "Releases": "版本发布",
-  "Tasks and decisions": "任务与决策",
-  "Written by an agent": "Agent 撰写",
-  "View changes": "查看改动",
-  "Show team activity on start": "启动时显示团队动态",
-  // Team activity, redesigned on the UI kit (0.1.0-dev.6): the toolbar, the filters and the row sentences. A sentence is
-  // the actor's name followed by one of these templates; {item} is the page, task or decision, which the row emphasizes.
-  "30 days": "30 天",
-  "By day": "按日期",
-  "Search titles…": "搜索标题…",
-  "Type": "类型",
-  "Search": "搜索",
-  "Fold all": "全部折叠",
-  "Unfold all": "全部展开",
-  "Default types": "默认类型",
-  "{names}, with yours": "{names}，含我自己的",
-  "Clear filters": "清除筛选",
-  "Nothing here matches these filters.": "没有符合筛选条件的动态。",
-  "Show the last 7 days": "查看 7 天内的动态",
-  "Show the last 30 days": "查看 30 天内的动态",
-  "After the first sync of a session, team activity opens as a tab when it has something to show you since your last visit (with the filters you chose there).": "每次启动后第一次同步完成时，如果自上次查看以来有要给你看的动态（按你在团队动态中设置的筛选），团队动态会在新标签页中打开。",
-  "Pages": "页面",
-  "New pages": "新建页面",
-  "Page edits": "修改页面",
-  "Moves and renames": "移动与重命名",
-  "Deleted pages": "删除页面",
-  "Attachments": "附件",
-  "New comments": "新评论",
-  "Replies": "回复",
-  "Resolved comments": "解决评论",
-  "New decisions": "新决策",
-  "Votes": "投票",
-  "New tasks": "新任务",
-  "Assignments": "分配任务",
-  "Completed tasks": "完成任务",
-  "Review requests": "请求审阅",
-  "Approvals": "审阅通过",
-  "Requests for changes": "要求修改",
-  "created {item}": "新建了{item}",
-  "edited {item}": "修改了{item}",
-  "moved {item}": "移动了{item}",
-  "renamed {item}": "重命名了{item}",
-  "deleted {item}": "删除了{item}",
-  "deleted {count} pages": "删除了 {count} 个页面",
-  "created {count} files in {item}": "在{item}新建了 {count} 个文件",
-  "edited {count} files in {item}": "在{item}修改了 {count} 个文件",
-  "added the attachment {item}": "添加了附件{item}",
-  "added {count} attachments to {item}": "在{item}添加了 {count} 个附件",
-  "commented on {item}": "评论了{item}",
-  "replied in {item}": "在{item}回复了评论",
-  "resolved a comment on {item}": "解决了{item}的评论",
-  "started the decision {item}": "发起了决策{item}",
-  "voted “{option}” on {item}": "投票「{option}」{item}",
-  "closed the decision {item}": "结束了决策{item}",
-  "created the task {item}": "新建了任务{item}",
-  "assigned {item} to {name}": "把{item}分配给 {name}",
-  "completed {item}": "完成了任务{item}",
-  "asked for a review of {item}": "请求审阅{item}",
-  "approved {item}": "通过了审阅{item}",
-  "requested changes to {item}": "要求修改{item}",
-  "released {item}": "发布了{item}",
-  // The second line of a row: what changed, from where it moved, who the task is for.
-  "{count} times": "{count} 次",
-  "Added “{text}”": "添加「{text}」",
-  "Removed “{text}”": "删除「{text}」",
-  "Was “{name}”": "原名「{name}」",
-  "From {path}": "原位置：{path}",
-  "Assignee: {name}": "负责人：{name}",
-  // Sending a page's mentions again writes into the page, so it follows the folder rules (0.1.0-dev.6).
-  "{owners} in charge of this page: only they can send its mentions again.": "此页面由 {owners} 负责，只有他们可以重新发送提及。",
-  "You may not edit this page, so you cannot send its mentions again.": "你没有这个页面的编辑权限，不能重新发送提及。",
-};
-
-},
-"orbit-collab-core/locales/reviews.js": (module, exports) => {
-"use strict";
-
-// Review workflow: the Board's Reviews tab, review cards, the trajectory view and review steps.
-module.exports = {
-  // Tab, lanes and sorting
-  "Reviews": "审阅",
-  "Search reviews…": "搜索审阅…",
-  "Latest change": "最近变化",
-  "Open reviews": "打开审阅",
-  // States (chips and lanes) and steps (buttons). A step names what the reader does; the state names where the page is.
-  "Pending review": "待审阅",
-  "Changes requested": "需修改",
-  "Revised": "已修改",
-  "Revised · awaiting re-review": "已修改·待复审",
-  "Approved": "已通过",
-  "Approve": "通过",
-  "Request changes": "需修改",
-  "Mark revised": "已修改",
-  "Reopen review": "重新审阅",
-  "Round {n}": "第 {n} 轮",
-  "Now {state}. The page banner is updated.": "已改为“{state}”，页面横幅已同步。",
-  "Drop here: {step}": "拖到这里：{step}",
-  // Cards
-  "Reviewers": "审阅人",
-  "Page review": "审阅",
-  "Review trajectory": "审阅轨迹",
-  "Open document": "打开文档",
-  "Open review decision": "打开审阅决策",
-  "{count} approved earlier are not shown.": "另有 {count} 篇更早通过的页面未显示。",
-  // Empty lanes
-  "No pages are waiting for review.": "没有待审阅的页面。",
-  "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.": "没有待审阅的页面。在属性 orbit_reviewers 中写明审阅人的 Agent 页面会显示在这里。",
-  "No pages need changes.": "没有需要修改的页面。",
-  "No revised pages wait for re-review.": "没有待复审的页面。",
-  "No pages approved in the last 30 days.": "最近 30 天没有通过审阅的页面。",
-  "No reviews match these filters.": "没有匹配的审阅。可选择“全部”或清空搜索。",
-  // Why a card cannot move to a lane, and review service errors
-  "Only pages with requested changes can be marked as revised.": "只有“需修改”的页面才能标记为已修改。",
-  "Only approved pages can be reopened for review.": "只有已通过的页面才能重新审阅。",
-  "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",
-  "Only the page's reviewers can approve, request changes or reopen it.": "只有页面的审阅人可以通过、要求修改或重新审阅。",
-  "You cannot edit this page.": "你没有这个页面的编辑权限。",
-  "This page is not available for review.": "这个页面不在审阅范围内。",
-  "This page is not under review.": "这个页面不在审阅中。",
-  "This review changed. Review the page again before choosing.": "审阅状态刚刚变化。请重新查看页面后再选择。",
-  "This review step is not available now.": "现在不能执行这个审阅步骤。",
-  "The review decision has conflicts. Resolve them in the decision first.": "审阅决策存在冲突。请先在决策中解决。",
-  // Trajectory
-  "Loading review history…": "正在读取审阅记录…",
-  "No review history yet. Commits, votes and comments on this page appear here.": "还没有审阅记录。这个页面的提交、投票和评论会显示在这里。",
-  "Commit": "提交",
-  "Agent commit": "Agent 提交",
-  "Status change": "状态变化",
-  "Current state": "当前状态",
-  "Not synced yet": "未同步",
-  "Withdrew the vote": "撤回了投票",
-  "Created the review decision": "创建了审阅决策",
-  "Closed the review decision": "结束了审阅决策",
-  "Reopened the review decision": "重新开放了审阅决策",
-  "Copy the commit SHA": "复制提交哈希",
-  "Open the comment": "打开评论",
-  // Review decisions in Decisions and on the Board
-  "Reviewed page": "审阅页面",
-  "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
-  "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
-  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
-  "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
-  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」",
-  // Deleted pages (0.1.0): page lifecycle steps in review and decision histories.
-  "Document “{name}” was deleted": "文档「{name}」已删除",
-  "Document “{name}” was restored": "文档「{name}」已恢复",
-  "Document “{name}” was archived": "文档「{name}」已归档",
-  "Related document “{name}” was deleted": "关联文档「{name}」已删除",
-  "Related document “{name}” was restored": "关联文档「{name}」已恢复",
-  "Related document “{name}” was archived": "关联文档「{name}」已归档",
-};
-
-},
-"orbit-collab-core/locales/board-posts.js": (module, exports) => {
-"use strict";
-
-// Board Discussions (Posts) tab. English templates are stable keys; user-authored Markdown is not translated.
-module.exports = {
-  "Documents": "文档",
-  "Discussion kind": "讨论类型",
-  "No discussions of this kind.": "没有这类讨论。",
-  "Open source document": "打开原文",
-  "Unavailable topic": "不可用的主题",
-  // Discussions as the home of comments: grouped by document, state and note filters (2026-10-22)
-  "Thread state": "讨论状态",
-  "This note": "当前笔记",
-  "This note: {name}": "当前笔记：{name}",
-  "Open a note first.": "请先打开一篇笔记。",
-  "No discussions match these filters.": "没有符合这些筛选条件的讨论。",
-  "Passage": "段落",
-  "Passage not found": "找不到原段落",
-  "Open discussion": "打开讨论",
-  "This discussion is unavailable.": "这条讨论不可用。",
-};
-
-},
-"orbit-collab-core/locales/board-panels.js": (module, exports) => {
-"use strict";
-
-// Board header, Mentions and Decisions panels. English templates are stable keys; user-authored Markdown is not translated.
-module.exports = {
-  "Dismiss": "关闭提示",
-  "Related to me": "与我相关",
-  "This board link names an unknown list.": "此看板链接指定了不存在的列表。",
-  "Section": "章节",
-  "List": "列表",
-  "Paragraph": "段落",
-  "Quote": "引用",
-  "Document": "文档",
-  "Untitled document": "未命名文档",
-  "Open the created task": "打开已创建的任务",
-  "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
-  "Contains {count} tasks": "含 {count} 个任务",
-  "Show this document's tasks": "查看此文档中的任务",
-  "Show full document": "展开全文",
-  // Decisions tab: archived group and archiving
-  "Archived · {count}": "已归档 · {count}",
-  "{name} archived {time}": "{name} · {time}",
-  "Update Orbit Identity to archive decisions.": "请更新 Orbit Identity 后再归档决策。",
-  "Archived. Find it under Archived at the end of Closed.": "已归档。可在“已结束”列底部的“已归档”中找到。",
-  "Unarchived. The decision is back in its lane.": "已取消归档，决策已回到原来的列。",
-  // Settled (packed) history: "Show older" rows at the end of Decisions' Closed lane and of Posts, and linked decisions
-  "Show {count} older decisions": "显示更早的 {count} 项决策",
-  "Show older decisions": "显示更早的决策",
-  "Show {count} older discussions": "显示更早的 {count} 条讨论",
-  "Show older discussions": "显示更早的讨论",
-  "Loading…": "正在加载…",
-  "Older items loaded. None match the current filters.": "已加载更早的内容，但都不符合当前筛选条件。",
-  "Could not load this decision": "无法加载这项决策",
-  // Every decision linked to a task (task details and the card menu; decision format 2 links)
-  "Linked decisions": "关联决策",
-  "Decision: {title}": "决策：{title}",
-  // Mentions sort (stored key `activity`): the newest mention notification first.
-  "Latest mention": "最新提及",
-  // Admin controls on others' items.
-  "Resolve this thread as an admin.": "以管理员身份解决这条讨论。",
-  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。",
-  // Deleted pages (0.1.0): a decision archived because its page was deleted.
-  "Document deleted": "文档已删除",
-  "{name} deleted its page {time}": "{name} {time}删除了它的页面",
-  "Its page was deleted {time}": "它的页面已于{time}删除",
-  // Precise "Related to me" and lists drawn in pages (0.1.0-dev.5).
-  "Include @all": "含 @all",
-  "All I am involved in": "我参与的全部",
-  "Show {count} more": "再显示 {count} 条",
-  "These notes cannot be read and are skipped until they are fixed: {names}": "以下笔记无法读取，修复前暂不计入：{names}",
-  "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "为全队保存当前的筛选、分组和排序；@me 指每位查看者自己。",
-};
-
-},
-"orbit-collab-core/locales/board-tasks.js": (module, exports) => {
-"use strict";
-
-// Board task lists, cards and task dialogs. English templates are stable keys; user-authored Markdown is not translated.
-module.exports = {
-  "Open in document": "在文档中打开",
-  "Add subtask": "添加子任务",
-  "New subtask": "新建子任务",
-  "Subtasks": "子任务",
-  "Open parent task": "打开父任务",
-  "Show {count} subtasks": "展开 {count} 个子任务",
-  "Hide {count} subtasks": "收起 {count} 个子任务",
-  "{done} of {total} subtasks done": "子任务已完成 {done}/{total}",
-  "Priority: {priority}": "优先级：{priority}",
-  "Change status": "更改状态",
-  "Inline tasks follow their source order.": "行内任务按原文中的顺序排列，不能调整顺序。",
-  "This task has no source document.": "此任务没有对应的原文。",
-  "Advanced fields": "高级",
-  "Folder/Note.md": "文件夹/笔记.md",
-  "Saved in {path}": "保存在 {path}",
-  "Saved to {path} under “{status}”.": "将保存到 {path} 的“{status}”标题下。",
-  // Due date in the editor and details.
-  "Set due date": "设置截止日期",
-  "Due in one week by default; change it if needed.": "默认一周后截止，可修改",
-  // Converting a mention or request ("转为任务").
-  "Convert to task": "转为任务",
-  "Source:": "来源：",
-  "Source text": "原文",
-  "Created task “{title}”": "已创建任务「{title}」",
-  "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.": "原文未能固定（{reason}）。之后若修改这段文字，任务与原文的关联可能会断开。",
-  "Unsupported conversion field.": "转为任务时包含不支持的字段。",
-  // Linked documents in task details and on cards.
-  "Linked documents": "关联文档",
-  "Link document": "关联文档",
-  "No linked documents yet.": "还没有关联文档。",
-  "Only tasks in member task notes can link several documents.": "只有成员任务文档里的任务可以关联多个文档。",
-  "A task links at most 20 documents.": "每个任务最多关联 20 个文档。",
-  "Find a note to link…": "查找要关联的笔记…",
-  "Note search is unavailable in this Obsidian version.": "当前 Obsidian 版本无法搜索笔记。",
-  "Link up to 20 distinct Markdown notes outside private and archive folders.": "最多关联 20 个不重复的 Markdown 笔记，且不能位于私有或归档文件夹中。",
-  "Invalid personal task links.": "个人任务的关联文档无效。",
-  // Lanes, list groups, card actions and drag and drop.
-  "No tasks match these filters. Clear the search or choose All.": "没有匹配的任务。可清空搜索或选择“全部”。",
-  "Drop here": "拖到这里",
-  "No tasks: {groups}": "没有任务：{groups}",
-  "Copy link": "复制链接",
-  "Link copied": "已复制链接",
-  "Copying is unavailable here.": "此处无法复制。",
-  "Archive": "归档",
-  "Unarchive": "取消归档",
-  "Switched to Manual order. Press again to move.": "已切换为手动排序，再按一次即可移动。",
-  "Switched to Manual order so cards can be dragged into place.": "已切换为手动排序，可拖动卡片调整顺序。",
-  // Task editor and details: each field is its own control (2026-10-22)
-  "Related documents": "关联文档",
-  "No related documents yet.": "还没有关联文档。",
-  "This task links one document; tasks in member task notes link several.": "这项任务只能关联一篇文档；成员任务笔记中的任务可以关联多篇。",
-  "Add a label…": "添加标签…",
-  "Choose a project": "选择项目",
-  "New project “{name}”": "新建项目“{name}”",
-  "Choose parent task": "选择父任务",
-  "Link decision": "关联决策",
-  "Add prerequisites": "添加前置任务",
-  "Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.": "行内任务保留原文 Markdown：这里可修改标题、完成状态和负责人，其余内容请在原文中修改。",
-  "Change labels": "更改标签",
-  "Change project": "更改项目",
-  "Change cycle": "更改周期",
-  "Change parent task": "更改父任务",
-  "Change linked decision": "更改关联决策",
-  "Change prerequisites": "更改前置任务",
-  "Change permissions": "更改编辑权限",
-  "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
-  // Deleted pages (0.1.0): related documents and source notes that were deleted.
-  "Source deleted": "来源已删除",
-  "{path} was deleted": "{path} 已删除",
-  "Source note “{from}” was deleted": "来源文档「{from}」已删除",
-  "Source note “{from}” was restored": "来源文档「{from}」已恢复",
-  "Related document “{from}” was deleted": "关联文档「{from}」已删除",
-  "Related document “{from}” was restored": "关联文档「{from}」已恢复",
-  // Relations and the whiteboard (0.1.0-dev.5).
-  "Relations": "关系",
-  "Related tasks": "关联任务",
-  "New subtask title": "新子任务标题",
-  "Remove subtask": "移除子任务",
-  "Choose subtasks": "选择子任务",
-  "Remove related task": "移除关联任务",
-  "Add related tasks": "添加关联任务",
-  "Add existing tasks": "添加已有任务",
-  "Stored on the other task: remove it there.": "记录在另一项任务上，请在那里移除。",
-  "Update Orbit Identity to save related tasks and subtasks.": "请更新 Orbit Identity，才能保存关联任务和子任务。",
-  "Created the task. These subtasks could not be attached: {items}": "任务已创建，但以下子任务未能加入：{items}",
-  "These tasks could not become subtasks: {items}": "以下任务未能成为子任务：{items}",
-  "Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.": "这两项任务都无法由你记录这条关联：你无权编辑它们，或它们是行内待办或旧版任务。",
-  "You may not edit “{title}”.": "你无权编辑“{title}”。",
-  "You may not add subtasks to “{title}”.": "你无权为“{title}”添加子任务。",
-  "“{title}” changed since it was displayed. Review it and try again.": "“{title}”在显示后已被修改，请查看后重试。",
-  "A task cannot be related to itself.": "任务不能与自身建立关系。",
-  "This task has unresolved conflicts. Resolve them first.": "该任务有未解决的冲突，请先解决。",
-  "Only formal tasks can be related.": "只有正式任务可以建立关系。",
-  "This to-do takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",
-  "This would close a cycle of subtasks and prerequisites.": "这会让子任务和前置任务形成循环。",
-  "A task cannot wait for its own parent or subtask.": "任务不能等待自己的父任务或子任务。",
-  "Whiteboard": "白板",
-  "Zoom out": "缩小",
-  "Zoom in": "放大",
-  "Fit to window": "适应窗口",
-  "Tidy layout": "整理布局",
-  "Press again to arrange every task shown": "再按一次，整理所有显示的任务",
-  "The layout is not saved: update Orbit Identity to share it.": "布局未保存：更新 Orbit Identity 后才能与团队共享。",
-  "Save layout": "保存布局",
-  "Drag to another card to connect them": "拖到另一张卡片上以建立关系",
-  "As subtask": "作为子任务",
-  "Finish this first": "先完成它",
-  "Relate": "关联",
-  "Related task": "关联任务",
-  "Subtask": "子任务",
-  "Prerequisite": "前置任务",
-  "This relation is part of a cycle of subtasks and prerequisites.": "这条关系处在子任务和前置任务的循环中。",
-  "Remove relation": "删除关系",
-  "Moved to {name}": "归入了“{name}”",
-  "Moved back to the task list": "移回了任务列表",
-};
-
-},
-"orbit-collab-core/locales/store.js": (module, exports) => {
-"use strict";
-
-// Markdown scanning, member task documents, the journal and the comment protocol. English templates are stable keys; user-authored Markdown is not translated.
-// Errors are thrown in English and translated where they are shown.
-module.exports = {
-  // Scope and scanning
-  "Unsupported collaboration scope version.": "不支持的扫描范围版本。",
-  "Use a safe Markdown roster source path.": "请使用安全的 Markdown 成员名单来源路径。",
-  "Source resolves outside the vault or into a protected path.": "路径实际指向仓库之外或受保护的位置。",
-  "Shared scope is being validated; wait before scanning or writing.": "正在校验扫描范围设置，请稍候再扫描或写入。",
-  "Shared scope settings were removed. Restore and review them before scanning.": "扫描范围设置已被删除。请恢复并检查后再扫描。",
-  "Settings disappeared. Restore the reviewed scope.": "扫描范围设置文件已消失。请恢复之前确认过的设置。",
-  "Local exclusions are unavailable; scanning is stopped.": "本机排除设置不可用，已停止扫描。",
-  "Watched scope exceeds 5000 notes. Narrow the folders before scanning.": "扫描范围超过 5000 篇笔记。请缩小文件夹范围后再扫描。",
-  "Source exceeds 1 MiB; narrow or split it.": "原文超过 1 MiB，请精简或拆分。",
-  "Source left the watched scope before reading.": "读取前原文已移出扫描范围。",
-  "Source moved or was replaced during scanning; refresh the scope.": "扫描期间原文被移动或替换，请重新扫描。",
-  "Invalid orbit_document_id; review the source identity.": "orbit_document_id 无效，请检查原文的文档标识。",
-  "More than 10000 indexed items; narrow the watched folders.": "索引条目超过 10000 个，请缩小扫描范围。",
-  "Scope changed before index persistence.": "保存索引前扫描范围已更改。",
-  "Invalid prior index; preserve it and repair before replacement.": "之前的索引无效；请保留并修复后再替换。",
-  "Unsafe roster source.": "成员名单来源不安全。",
-  "Roster source is missing or too large.": "成员名单来源缺失或过大。",
-  "Resolve roster source conflicts before refreshing members.": "请先解决成员名单来源中的冲突，再刷新成员。",
-  "Roster contains no table rows with a backtick-quoted GitHub login in the first column.": "成员名单中没有首列为反引号包裹的 GitHub 用户名的表格行。",
-  "Agent and legacy event copies differ; keep both and review.": "Agent 与旧版事件副本不一致；请保留两者并检查。",
-  "History exceeds the bounded reader capacity; retain all files and plan a migration.": "历史记录超出读取上限；请保留所有文件并规划迁移。",
-  "History limit must be 1–500.": "历史记录条数须为 1–500。",
-  "History UUID collision; nothing was overwritten.": "历史记录 UUID 冲突；未覆盖任何内容。",
-  // Source Markdown structure
-  "Git conflict markers in source; no task edits or index overwrite allowed.": "原文中有 Git 冲突标记，不能编辑任务或覆盖索引。",
-  "Frontmatter must be an object.": "属性区（frontmatter）必须是对象。",
-  "Task note has an invalid orbit_id; preserve its source and repair the identity.": "任务笔记的 orbit_id 无效；请保留原文并修复标识。",
-  "Task note has an unsupported orbit_status.": "任务笔记的 orbit_status 不受支持。",
-  "Use a valid YYYY-MM-DD due date.": "请使用有效的 YYYY-MM-DD 截止日期。",
-  "Task note has multiple primary anchors; preserve both and resolve before editing.": "任务笔记有多个主锚点；请保留两者并解决后再编辑。",
-  "Task note is missing its matching primary checkbox anchor; no substitute task was selected.": "任务笔记缺少对应的主复选框锚点；未选用替代任务。",
-  "A candidate block exceeds 64 KiB; split it before indexing.": "有内容块超过 64 KiB，请拆分后再建立索引。",
-  "Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.": "任务 ID 重复或存在多个主锚点；请保留两者并解决后再编辑。",
-  "Task parents form a cycle.": "父任务关系形成了循环。",
-  "Source document changed. Refresh before editing; no other identical paragraph was selected.": "原文已更改。请刷新后再编辑；不会改用其他相同的段落。",
-  "Source paragraph changed. Refresh and review before editing.": "原文段落已更改。请刷新并查看后再编辑。",
-  "Acceptance creates a separate personal task; original prose is not converted.": "转为任务会另建个人任务，原文不会被改写。",
-  "Edit this structural container in its source; accept it without rewriting the original.": "这类内容块（整篇文档或引用）请在原文中编辑；转为任务不会改写原文。",
-  "Task titles must be one nonempty line.": "任务标题必须是非空的一行。",
-  "Unknown task status.": "未知的任务状态。",
-  "Accept this candidate as a native task before changing status.": "请先把这条提及转为任务，再更改状态。",
-  // Member task documents
-  "Personal task has an invalid orbit_id or metadata version.": "个人任务的 orbit_id 或元数据版本无效。",
-  "Personal task has an unsupported orbit_status.": "个人任务的 orbit_status 不受支持。",
-  "Invalid personal task owner or title.": "个人任务的所有者或标题无效。",
-  "Invalid personal task priority or permission.": "个人任务的优先级或权限无效。",
-  "Invalid personal task parentId.": "个人任务的父任务无效。",
-  "Invalid personal task rank.": "个人任务的顺序值无效。",
-  "Invalid personal task archived value.": "个人任务的归档值无效。",
-  "Invalid personal task metadata delimiter.": "个人任务的元数据分隔标记无效。",
-  "Invalid personal task region; no text was rewritten.": "个人任务区域无效；未改写任何文字。",
-  "Personal task status headings are missing, duplicated or out of order.": "个人任务的状态标题缺失、重复或顺序错误。",
-  "Personal task has multiple primary anchors or duplicate IDs.": "个人任务有多个主锚点或重复的 ID。",
-  "Personal task has an unsafe related-note path.": "个人任务的关联笔记路径不安全。",
-  "Personal task no longer exists.": "个人任务已不存在。",
-  "Overlapping personal task blocks.": "个人任务块相互重叠。",
-  "A task crosses a status heading.": "有任务跨越了状态标题。",
-  "Task has multiple primary anchors.": "任务有多个主锚点。",
-  "Task is missing its primary checkbox anchor.": "任务缺少主复选框锚点。",
-  "The primary checkbox overlaps user-editable content.": "主复选框与可编辑内容重叠。",
-  "Unmatched personal task delimiters; preserve all blocks.": "个人任务分隔标记不匹配；请保留所有内容块。",
-  "Invalid task content delimiters; preserve the manual text.": "任务内容分隔标记无效；请保留手写文字。",
-  "Task content contains reserved managed delimiters.": "任务内容包含保留的管理标记。",
-  "Task content region is missing; preserve its manual text.": "任务内容区域缺失；请保留其中的手写文字。",
-  "A task block exceeds 64 KiB.": "任务块超过 64 KiB。",
-  "Missing task region or invalid status.": "缺少任务区域或状态无效。",
-  "Task already exists; nothing was overwritten.": "任务已存在；未覆盖任何内容。",
-  "Invalid projected comment delimiters.": "任务文档中评论区的分隔标记无效。",
-  "Projected comments were edited manually; preserve them and review before syncing.": "任务文档中的评论区被手动修改过；请保留并检查后再同步。",
-  "Projected comments overlap user-editable content; nothing was overwritten.": "任务文档中的评论区与可编辑内容重叠；未覆盖任何内容。",
-  "Projected comments overlap the primary checkbox.": "任务文档中的评论区与主复选框重叠。",
-  "Resolve comment conflicts before projection.": "请先解决评论冲突，再写入任务文档。",
-  "Comment parents form a cycle.": "评论的回复关系形成了循环。",
-  "Comment parent is missing or belongs to another task.": "被回复的评论不存在或属于其他任务。",
-  "Invalid journal comment projection.": "协作日志中的评论无法写入任务文档。",
-  "Identity member folders are unavailable; reload Identity before creating tasks.": "成员文件夹服务不可用；请重新加载 Orbit Identity 后再创建任务。",
-  "Identity returned an unsafe member task path.": "Orbit Identity 返回了不安全的成员任务路径。",
-  "The member task note is explicitly excluded.": "成员任务文档已被明确排除。",
-  "The member task note left the allowed scope.": "成员任务文档已离开允许的范围。",
-  "The member task path is not a Markdown file.": "成员任务路径不是 Markdown 文件。",
-  "The parent task note disappeared; refresh before adding a subtask.": "父任务所在的文档已消失；请刷新后再添加子任务。",
-  "Member task document changed; refresh before creating a task.": "成员任务文档已更改；请刷新后再创建任务。",
-  "Member task note appeared; retry without replacing it.": "成员任务文档刚刚出现；请重试，不会替换它。",
-  "Member task note exceeds 1 MiB; no text was written.": "成员任务文档超过 1 MiB；未写入任何文字。",
-  "Member task note exceeds 1 MiB.": "成员任务文档超过 1 MiB。",
-  "Task document changed; refresh before projecting comments.": "任务文档已更改；请刷新后再写入评论。",
-  "Resolve workspace diagnostics before projecting comments.": "请先处理工作区诊断问题，再写入评论。",
-  // Task edits
-  "Unsupported native task field.": "不支持的任务字段。",
-  "Enter a title of 1–300 characters on one line.": "请输入一行 1–300 个字符的标题。",
-  "Unknown status.": "未知的状态。",
-  "Invalid parentId.": "父任务无效。",
-  "Invalid assignees.": "负责人无效。",
-  "Invalid assignee.": "负责人无效。",
-  "Invalid rank.": "顺序值无效。",
-  "Invalid archived value.": "归档值无效。",
-  "Use a safe Markdown related-note path.": "请使用安全的 Markdown 关联笔记路径。",
-  "Cannot safely patch this frontmatter; edit the source instead.": "无法安全修改这段属性，请直接编辑原文。",
-  "Duplicate frontmatter key; preserve it for review.": "属性键重复；请保留以便检查。",
-  "Unsupported flow frontmatter; edit it in the source.": "不支持这种行内写法的属性，请在原文中编辑。",
-  "Task dependencies would form a cycle.": "任务依赖会形成循环。",
-  "A dependency is missing or conflicted.": "依赖的任务不存在或存在冲突。",
-  "Task parents would form a cycle.": "父任务关系会形成循环。",
-  "Task parent is missing, conflicted, or not a formal task.": "父任务不存在、存在冲突，或不是正式任务。",
-  "The linked decision is missing or conflicted.": "关联的决策不存在或存在冲突。",
-  "Task title is required.": "请填写任务标题。",
-  "Invalid task ID.": "任务 ID 无效。",
-  "Resolve workspace diagnostics before creating tasks.": "请先解决诊断问题，再创建任务。",
-  "Source document changed. Refresh before accepting it.": "原文已更改。请刷新后再转为任务。",
-  "Identity changed before the workspace write.": "写入前身份已更改。",
-  "Task note changed; refresh before writing.": "任务笔记已更改；请刷新后再写入。",
-  "Task identity changed.": "任务标识已更改。",
-  "Task source is missing or excluded.": "任务的原文缺失或已被排除。",
-  "Recurring task notes cannot be completed through Board or Bases. Use an inline Tasks task for recurrence; Orbit does not clone task-note identities.": "重复任务笔记不能通过看板或 Bases 完成。重复任务请使用行内 Tasks 任务；Orbit 不会复制任务笔记的标识。",
-  "Native task not found; refresh the watched folders.": "找不到该任务，请刷新扫描范围。",
-  "Resolve workspace diagnostics before source edits.": "请先解决诊断问题，再编辑原文。",
-  "Task changed after display; review before saving.": "任务在显示后已更改；请检查后再保存。",
-  "Document task source paths cannot be changed by a task patch.": "不能通过修改任务来更改文档任务的原文路径。",
-  "Reopen this inline task with its checkbox before selecting another workflow status.": "请先用复选框重新打开这个行内任务，再选择其他状态。",
-  "Save the other edits first, then complete this inline task separately so Tasks recurrence stays intact.": "请先保存其他修改，再单独完成这个行内任务，以保持 Tasks 的重复规则。",
-  "Inline task source paths cannot be changed by a task patch.": "不能通过修改任务来更改行内任务的原文路径。",
-  "Inline tasks support title, status and people. Use a task note for advanced properties.": "行内任务只支持标题、状态和人员。其他属性请使用任务笔记。",
-  "Source is outside the watched scope or missing.": "原文不在扫描范围内或已缺失。",
-  "Source document changed. Refresh before editing.": "原文已更改。请刷新后再编辑。",
-  "Refresh the source task first.": "请先刷新任务。",
-  "Query the task, then provide current expectedHeads before toggling.": "请先查询任务，并提供当前的 expectedHeads 后再切换。",
-  "Accept this candidate as a task first.": "请先把这条提及转为任务。",
-  "Source changed or has diagnostics; refresh before toggling.": "原文已更改或有诊断问题，请刷新后再切换。",
-  "Enable Tasks 7.2+ or toggle this recurring task in its source; Orbit will not approximate recurrence.": "请启用 Tasks 7.2 以上版本，或在原文中切换这个重复任务；Orbit 不会模拟重复规则。",
-  "Source left the watched scope.": "原文已移出扫描范围。",
-  "Tasks provider changed; retry after refreshing.": "Tasks 插件已变化；请刷新后重试。",
-  "Source changed before Tasks API toggle.": "通过 Tasks API 切换前，原文已更改。",
-  "Tasks returned no editable Markdown.": "Tasks 没有返回可编辑的 Markdown。",
-  "Tasks returned ambiguous recurring identities; review the task in its source.": "Tasks 返回的重复任务标识不明确，请在原文中检查该任务。",
-  "Complete recurring tasks with continuation text in Tasks directly; Orbit will not guess which occurrence owns those lines.": "带续行文字的重复任务请直接在 Tasks 中完成；Orbit 不会猜测这些行属于哪一次。",
-  "Resolve workspace diagnostics before linking source tasks.": "请先解决诊断问题，再关联原文中的任务。",
-  "Task is no longer indexed.": "任务已不在索引中。",
-  "Source changed before pinning. Review the current revision.": "固定前原文已更改。请查看最新版本。",
-  "Source cannot be pinned safely.": "无法安全地固定此原文。",
-  "Source document changed. Refresh before linking.": "原文已更改。请刷新后再关联。",
-  "Source changed after pinning. Review it before linking.": "固定后原文已更改。请查看后再关联。",
-  "Select a mention or decision-request candidate.": "请选择一条提及或请求。",
-  "Resolve workspace diagnostics before accepting a candidate.": "请先解决诊断问题，再把提及转为任务。",
-  "Source is unavailable.": "原文不可用。",
-  "Source is outside the watched scope.": "原文不在扫描范围内。",
-  // Documents and Canvas
-  "Document content is too large.": "文档内容过大。",
-  "Document exists; nothing was overwritten.": "文档已存在；未覆盖任何内容。",
-  "Create the approved destination folder first.": "请先创建目标文件夹。",
-  "Unsupported document task field.": "不支持的文档任务字段。",
-  "Provide the current full document hash before editing properties.": "编辑属性前请提供当前完整的文档哈希。",
-  "Mark the source as orbit_kind: document-task before editing its execution properties.": "编辑执行属性前，请先在原文中设置 orbit_kind: document-task。",
-  "Provide 1–200 unique task/candidate IDs for Canvas export.": "导出到白板需要提供 1–200 个不重复的任务或提及 ID。",
-  "Resolve workspace diagnostics before Canvas export.": "请先解决诊断问题，再导出到白板。",
-  "Identity changed before Canvas export.": "导出到白板前身份已更改。",
-  "An exported task disappeared or needs conflict resolution.": "要导出的任务已消失或需要解决冲突。",
-  "Choose 1–200 tasks or candidates for a Canvas snapshot.": "白板快照需要选择 1–200 个任务或提及。",
-  "Canvas title must contain 1–160 characters.": "白板标题需为 1–160 个字符。",
-  "Canvas task IDs must be unique.": "白板中的任务不能重复。",
-  "Canvas contains an unsupported task status.": "白板中有不支持的任务状态。",
-  "Watched scope changed during scanning. Refresh before continuing.": "扫描时扫描范围发生了变化。请刷新后再继续。",
-  // Git identity, journal and record validation (core.js)
-  "Cannot read this vault's Git repository. Git must be installed and the vault must be a repository.": "无法读取此仓库的 Git 信息。请确认已安装 Git，且此仓库是一个 Git 仓库。",
-  "The vault must be the Git repository root.": "Obsidian 仓库必须就是 Git 仓库的根目录。",
-  "Git user.email could not be read. No identity was selected.": "无法读取 Git user.email，未选定身份。",
-  "Unknown record kind or invalid fields.": "未知的记录类型或无效字段。",
-  "Unknown record field. Update the plugin instead of dropping data.": "未知的记录字段。请更新插件，不要丢弃数据。",
-  "Invalid owner.": "所有者无效。",
-  "Invalid status.": "状态无效。",
-  "Use a lowercase GitHub login for assignee.": "负责人请使用小写的 GitHub 用户名。",
-  "Invalid priority.": "优先级无效。",
-  "Invalid permission.": "编辑权限无效。",
-  "Invalid due date.": "截止日期无效。",
-  "Unsafe linked note path.": "关联笔记的路径不安全。",
-  "Use 2–20 distinct options.": "请提供 2–20 个互不相同的选项。",
-  "Invalid voting mode.": "投票方式无效。",
-  "Invalid quorum.": "最低投票人数无效。",
-  "Use an ISO UTC deadline.": "截止时间请使用 ISO UTC 格式。",
-  "Invalid outcome.": "结果无效。",
-  "Invalid grouping.": "分组方式无效。",
-  "Invalid sorting.": "排序方式无效。",
-  "Invalid filters.": "筛选条件无效。",
-  "Outcome is not an option.": "结果不是可选项之一。",
-  "A comment must belong to exactly one task, decision or document.": "一条评论必须且只能属于一个任务、决策或文档。",
-  "Only a root comment can have an anchor or resolved state.": "只有首条评论可以带有定位或解决状态。",
-  "Only a document root must have an anchor.": "只有文档讨论的首条评论必须带有定位。",
-  "Invalid event envelope.": "事件结构无效。",
-  "Unsupported schema or invalid event ID.": "不支持的结构版本或无效的事件 ID。",
-  "Invalid actor or event timestamp.": "操作者或事件时间无效。",
-  "Empty events are not allowed.": "不允许空事件。",
-  "Missing or ambiguous record creation.": "记录的创建事件缺失或不明确。",
-  "Creation owner must equal its actor and agree across devices.": "所有者必须与创建时的操作者一致，且在各设备上相同。",
-  "Document topic identity must reference its root comment.": "文档主题的标识必须指向其首条评论。",
-  "Concurrent ballots must reference the same decision.": "并发选票必须指向同一个决策。",
-  "Concurrent reactions must reference the same comment.": "并发回应必须指向同一条评论。",
-  "Cyclic event history.": "事件历史存在循环。",
-  "Member identity mismatch.": "成员身份不一致。",
-  "Ballot identity mismatch.": "选票身份不一致。",
-  "Reaction identity mismatch.": "回应身份不一致。",
-  "Owner is immutable.": "所有者不可更改。",
-  "Decision has unresolved conflicts.": "决策存在未解决的冲突。",
-  "This identity is not eligible for this decision.": "你不在这项决策的可投票成员中。",
-  "The decision deadline has passed.": "决策截止时间已过。",
-  "Ballot references another decision.": "选票指向了另一个决策。",
-  "A withdrawn ballot must have no choices or input.": "已撤回的选票不能包含选项或输入。",
-  "Choose the required number of options.": "请选择规定数量的选项。",
-  "Unknown ballot option.": "未知的投票选项。",
-  "Other requires your own text; remove it when not selected.": "选择“其他”时需填写自己的内容；未选择时请删除该内容。",
-  "Conflicting ballot.": "选票存在冲突。",
-  "Invalid ballot owner.": "选票的投票人无效。",
-  "Decision reference is too large.": "决策引用过大。",
-  "Expected JSON containing only a UUID id.": "应为只包含 UUID id 的 JSON。",
-  "Unexpected nested journal folder. Preserve it and inspect before writing.": "协作日志中出现了意外的嵌套文件夹。请保留并检查后再写入。",
-  "Unexpected journal filename; keep conflicting files for review.": "协作日志的文件名异常；请保留冲突文件以便检查。",
-  "Event is too large.": "事件过大。",
-  "Event ID does not match filename.": "事件 ID 与文件名不一致。",
-  "Legacy and Agent event copies disagree; preserve both and review.": "旧版与 Agent 中的事件副本不一致；请保留两者并检查。",
-  "Event copies disagree; preserve both and review.": "同一事件的副本内容不一致；请保留两份并检查。",
-  // History packs and capacity (core.js storage tiers)
-  "A history pack is missing or unreadable; finish Git sync before writing.": "有历史记录包缺失或无法读取；请先完成 Git 同步再写入。",
-  "Invalid history pack.": "历史记录包无效。",
-  "History pack ID does not match filename.": "历史记录包的 ID 与文件名不一致。",
-  "History pack index does not match its body.": "历史记录包的索引与正文不一致。",
-  "History pack is too large.": "历史记录包过大。",
-  "History pack index is too large.": "历史记录包的索引过大。",
-  "Unexpected history pack filename; keep it for review.": "历史记录包的文件名不符合规范，请保留该文件以便检查。",
-  "Unexpected nested history pack folder. Preserve it and inspect before writing.": "历史记录包文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
-  "The written history pack differs from its events; nothing was removed.": "写入的历史记录包与原事件不一致；未移除任何文件。",
-  "Invalid request for older history.": "加载更早历史记录的请求无效。",
-  "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.": "协作日志的活跃条目已达 50,000 条。请将已结束的讨论串标记为已解决，结束旧决策，或删除不再需要的内容；Orbit 随后会把已完结的历史记录移入历史记录包。如果反复出现这种情况，请检查是否有工具在循环写入。",
-  "An item has more than 5,000 changes and was left out; its files stay in the vault for review.": "有一项内容的修改超过 5,000 次，已被略过；相关文件仍保留在仓库中，便于检查。",
-  "A history pack file could not be read and was skipped; it stays in the vault for review.": "有一个历史记录包文件无法读取，已跳过；它仍保留在仓库中，便于检查。",
-  "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了日志的历史记录包文件夹，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
-  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了历史记录包文件夹 {path}，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
-  "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.": "该内容已修改 1,000 次，现为只读。请复制为新内容后继续编辑。",
-  "Configure and refresh a GitHub noreply identity before writing.": "写入前请配置并刷新 GitHub noreply 身份。",
-  "Invalid record kind or ID.": "记录类型或 ID 无效。",
-  "Supply changed fields only; owner is managed by identity.": "只提交有变化的字段；所有者由身份自动管理。",
-  "This record changed during your action. Refresh and review before saving; your draft is not discarded.": "操作期间此记录已改变。请刷新并查看后再保存；你的草稿不会丢失。",
-  "Review and explicitly resolve every conflicting field before writing.": "写入前请查看并逐项解决所有冲突字段。",
-  "You can edit only your own record.": "你只能编辑自己的记录。",
-  "This alias already belongs to another member.": "此别名已属于其他成员。",
-  "You can write only your own ballot.": "你只能填写自己的选票。",
-  "Decision missing or closed.": "决策不存在或已结束。",
-  "A task cannot block itself.": "任务不能把自己设为前置任务。",
-  "Subtasks would form a cycle.": "子任务关系会形成循环。",
-  "A document topic ID must be its root comment ID.": "文档主题 ID 必须是其首条评论的 ID。",
-  "Document thread root is unavailable.": "文档讨论的首条评论不可用。",
-  "Comment parents would form a cycle.": "评论的回复关系会形成循环。",
-  "Reply must belong to the same topic.": "回复必须属于同一主题。",
-  "UUID collision: no file was overwritten. Retry the action.": "UUID 冲突：未覆盖任何文件。请重试。",
-  "Identity changed before the journal append.": "写入协作日志前身份已改变。",
-  // Comment protocol (comments.js, comment-anchor.js)
-  "The comment topic is unavailable or conflicted.": "评论主题不可用或存在冲突。",
-  "Source changed before capturing the comment.": "添加评论前原文已改变。",
-  "Source revision changed. Refresh and review before commenting.": "原文版本已改变。请刷新并查看后再评论。",
-  "Provide expectedHeads for a comment write.": "写入评论需要提供 expectedHeads。",
-  "Comment changed. Refresh and review before saving.": "评论已改变。请刷新并查看后再保存。",
-  "Comment topic and parent are immutable.": "评论所属主题和上级评论不可更改。",
-  "Document identity is detached or ambiguous. Explicitly reattach it before writing.": "文档标识已失效或不明确。请先重新关联，再写入。",
-  "The captured document anchor changed. Capture it again.": "已选取的文档位置已改变。请重新选取。",
-  "Document thread changed. Review it before replying.": "文档讨论已改变。请查看后再回复。",
-  "Reopen the resolved thread before replying.": "请先重新打开已解决的讨论，再回复。",
-  "Reply target changed. Review it before replying.": "回复目标已改变。请查看后再回复。",
-  "Document identity changed before commenting.": "评论前文档标识已改变。",
-  "New document threads cannot reuse a topic ID.": "新的文档讨论不能复用已有主题的 ID。",
-  "A new document thread cannot have a parent.": "新的文档讨论不能有上级评论。",
-  "Unknown comment topic.": "未知的评论主题。",
-  "Topic changed. Review before commenting.": "主题已改变，请查看后再评论。",
-  "Reply target changed. Review before replying.": "回复目标已改变，请查看后再回复。",
-  "Source revision changed. Refresh before commenting.": "原文版本已改变，请刷新后再评论。",
-  "Comment edits support text and deleted only.": "编辑评论只能修改正文或删除状态。",
-  "Query the comment and provide expectedHeads.": "请先查询该评论并提供 expectedHeads。",
-  "Resolve a root comment with explicit expectedHeads.": "解决讨论时请为首条评论提供明确的 expectedHeads。",
-  "Select a document thread root.": "请选择文档讨论的首条评论。",
-  "Comment is unavailable.": "评论不可用。",
-  "Enable the topic plugin before opening this discussion.": "请先启用该主题所属的插件，再打开此讨论。",
-  "Enable Orbit Comments to open the comment sidebar.": "请启用 Orbit Comments 以打开评论侧边栏。",
-  "Source identity is unavailable. No other file was opened.": "原文的文档标识不可用，未打开其他文件。",
-  "Source changed. Refresh before opening.": "原文已改变，请刷新后再打开。",
-  "Invalid document comment anchor.": "文档评论的定位无效。",
-  "Invalid document comment range.": "文档评论的范围无效。",
-  "Selection is outside the saved document.": "选区超出已保存的文档范围。",
-  "Invalid deletion receipt.": "删除记录无效。",
-  "A deletion receipt must name at least one record.": "删除记录必须至少包含一条被删除的内容。",
-  "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.": "删除记录文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
-  "Unexpected deletion-receipt filename; keep it for review.": "删除记录的文件名不符合规范，请保留该文件以便检查。",
-  "Deletion receipt is too large.": "删除记录过大。",
-  "Deletion receipt ID does not match filename.": "删除记录的 ID 与文件名不一致。",
-  "This item was deleted. Refresh to see the current list.": "该内容已被删除。请刷新查看最新列表。",
-  "Only comments and decisions can be deleted.": "只有评论和决策可以删除。",
-  "This item no longer exists. Refresh to see the current list.": "该内容已不存在。请刷新查看最新列表。",
-  "You can delete only your own comments and decisions.": "你只能删除自己发布的评论和决策。",
-  "Identity changed before the deletion.": "删除前你的身份发生了变化，未执行删除。",
-  "Invalid deleted records.": "删除记录中的条目无效。",
-  "Linked comment is missing or conflicted.": "关联的评论不存在或有冲突。",
-  "Linked task is missing or conflicted.": "关联的任务不存在或有冲突。",
-  "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。",
-  // Restore, archive and other record flags (archive marks and tie-break records)
-  "Invalid record flag.": "记录标记无效。",
-  "A flag must name exactly one record of a supported kind.": "记录标记必须只指向一条支持标记的记录。",
-  "Unexpected nested flag folder. Preserve it and inspect before writing.": "记录标记文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
-  "Unexpected flag filename; keep it for review.": "记录标记的文件名不符合规范，请保留该文件以便检查。",
-  "Flag is too large.": "记录标记过大。",
-  "Flag ID does not match filename.": "记录标记的 ID 与文件名不一致。",
-  "This decision is archived. Restore it before changing it, voting or commenting.": "该决策已归档。请先恢复，再修改、投票或评论。",
-  "This deletion no longer exists. Refresh to see the current list.": "这条删除记录已不存在。请刷新查看最新列表。",
-  "Only the member who deleted these items can restore them.": "只有删除这些内容的成员可以恢复它们。",
-  "These items' events are no longer in the vault. Restore them from Git history.": "这些内容的记录文件已不在仓库中，请从 Git 历史恢复。",
-  "Identity changed before the restore.": "恢复前你的身份发生了变化，未执行恢复。",
-  "Only decisions can be archived.": "只有决策可以归档。",
-  "You can archive only your own decisions.": "你只能归档自己发起的决策。",
-  "This decision is already archived.": "该决策已经归档。",
-  "This item changed during your action. Review it before archiving.": "该内容在你操作期间发生了变化。请查看后再归档。",
-  "Identity changed before archiving.": "归档前你的身份发生了变化，未执行归档。",
-  "This decision is not archived. Refresh to see the current list.": "该决策未归档。请刷新查看最新列表。",
-  "You can restore only your own decisions.": "你只能恢复自己发起的决策。",
-  "Identity changed before restoring.": "恢复前你的身份发生了变化，未执行恢复。",
-  // Decision format 2: definition edits, links and tie-breaks (core.js), team settings and device readiness
-  "Decision editing is not switched on for this team yet.": "团队尚未开启决策编辑。",
-  "A new option needs a new ID: the IDs of removed options cannot be used again.": "新选项需要新的 ID：已删除选项的 ID 不能再用。",
-  "Invalid links.": "关联的格式无效。",
-  "Link each task, page or decision only once.": "每个任务、页面或决策只能关联一次。",
-  "A decision cannot link to itself.": "决策不能关联到自身。",
-  "Invalid tie-break.": "拍板记录无效。",
-  "Only the tie-breaker can break this tie.": "只有指定的拍板成员可以对这次平票拍板。",
-  "Its owner has already ended this vote.": "所有者已经结束了这次投票。",
-  "Voting has not ended yet, so there is no tie to break.": "投票尚未截止，还没有需要拍板的平票。",
-  "Only a tied single-choice vote can be broken, with one of its tied options.": "只能对平票的单选投票拍板，并且要从并列最高的选项中选择。",
-  "This tie is already broken.": "这次平票已经拍板。",
-  "Identity changed before the tie-break.": "拍板前你的身份发生了变化，未执行拍板。",
-  "A tie-break record from someone other than the tie-breaker was ignored.": "有一条拍板记录不是指定的拍板成员写入的，已忽略。",
-  "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.": "团队设置需要包含 schema 1、tieBreaker 和 decisionFormat，且不能有其他字段。",
-  "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.": "tieBreaker 须为小写 GitHub 用户名或空文本，decisionFormat 须为 1 或 2。",
-  "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).": "决策格式 2 需要记录开启人和开启时间（decisionFormatBy、decisionFormatAt）。",
-  "Invalid device readiness record.": "设备就绪记录无效。",
-  "A device readiness file must be named <login>--<device>.json.": "设备就绪记录的文件名须为 <login>--<device>.json。",
-  "Team settings name who changed them last and when together (changedBy, changedAt).": "团队设置需要同时记录最后修改人和修改时间（changedBy、changedAt）。",
-  "Invalid write time.": "写入时间无效。",
-  "Invalid admin event.": "管理员事件无效。",
-  "Admins can change others' comments but never their words.": "管理员可以处理他人的评论，但不能改动评论内容。",
-  // Admin receipts (the admin behind a change written in the owner's name).
-  "Invalid admin receipt.": "管理员回执无效。",
-  "An admin receipt was skipped; the change it names shows its owner as author.": "有一条管理员回执无法读取，已跳过；它对应的修改将显示为所有者本人所改。",
-  "Unexpected admin receipt filename.": "管理员回执的文件名不符合要求。",
-  "Admin receipt is too large.": "管理员回执过大。",
-  "Admin receipt is not filed under its event.": "管理员回执没有存放在对应事件的位置。",
-  "Unexpected nested admin receipt folder.": "管理员回执目录中有意外的子目录。"
-};
-
-},
-"orbit-collab-core/locales/discussion.js": (module, exports) => {
-"use strict";
-
-// Inline discussion threads and composers. English templates are stable keys; user-authored Markdown is not translated.
-module.exports = {
-  "Write a comment": "写评论",
-  "Continue your draft": "继续编辑草稿",
-  "Just now": "刚刚",
-  "Edited": "已编辑",
-  "Resolved": "已解决",
-  "Mark as resolved": "标记为已解决",
-  "Reopen": "重新打开",
-  "Show all {count} comments": "展开全部 {count} 条评论",
-  "Show {count} more replies": "展开其余 {count} 条回复",
-  "Send": "发送",
-  "Send ({shortcut})": "发送（{shortcut}）",
-  "Comment… (Markdown and math supported)": "写评论…（支持 Markdown 和公式）",
-  // Deleting: a soft delete leaves "Deleted · Undo", then a placeholder while replies remain; a full deletion asks first.
-  "Deleted": "已删除",
-  "Restore": "恢复",
-  "This comment was deleted": "此评论已删除",
-  "Deleted comment": "已删除的评论",
-  "Delete permanently": "永久删除",
-  "Delete this comment?": "删除这条评论？",
-  "Delete this comment and its reply?": "删除这条评论及其 1 条回复？",
-  "Delete this comment and its {count} replies?": "删除这条评论及其 {count} 条回复？",
-  "No member will see it any more. The record stays in Git, and an agent can restore it.": "所有成员都将看不到它。记录仍保留在 Git 中，可由 Agent 恢复。",
-  "No member will see them any more. The record stays in Git, and an agent can restore it.": "所有成员都将看不到它们。记录仍保留在 Git 中，可由 Agent 恢复。",
-  "No comments yet.": "还没有评论。",
-  "Decision archived. The discussion is read-only.": "决策已归档，讨论只读",
-  "Only the comment owner can delete it.": "只有评论作者可以删除这条评论。",
-  "Comment changed. Review it before deleting.": "评论已有改动。请先查看最新内容再删除。",
-  "Update Orbit Identity to delete comments.": "请先更新 Orbit Identity，再删除评论。",
-  "The action failed. Refresh and try again.": "操作没有完成。请刷新后重试。",
-  "Comments are read-only here.": "这里的评论为只读。",
-  "This topic changed while you were writing.": "你在撰写时，这个讨论有了更新。",
-  "Your identity changed while you were writing. Review before posting.": "你在撰写时身份发生了变化，请检查后再发送。",
-  "Post comment ({shortcut})": "发送评论（{shortcut}）",
-  "Show this topic on the Board or in its note to discuss it.": "请先在看板或其所在笔记中显示此主题，再参与讨论。",
-  // Orbit Comments renders every thread; Board, Decisions and Identity show these while it is absent.
-  "Enable Orbit Comments to read and write comments.": "请启用 Orbit Comments 以读写评论。",
-  "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
-  "The comment provider is incompatible. Update the collaboration plugins together.": "评论服务不兼容。请将各协作插件一起更新到最新版本。",
-  // An admin's Resolve or Reopen on another member's document thread.
-  "As an admin, you can resolve or reopen {member}'s thread.": "你是管理员，可以解决或重新打开 {member} 的讨论。",
-};
-
-},
-"orbit-collab-core/locales/comments.js": (module, exports) => {
-"use strict";
-module.exports = {
-  "Document comments": "文档评论",
-  // A thread whose document was deleted or lost: only its owner or an admin resolves, reopens or deletes it.
-  "Only the thread owner or an admin can change a comment whose document is gone.": "文档已不存在，只有评论发起人或管理员可以更改这条评论。",
-  "Like": "赞同",
-  "Dislike": "不赞同",
-  "Resolve as Like": "保留“赞同”",
-  "Resolve as Dislike": "保留“不赞同”",
-  "Withdraw reaction": "撤回回应",
-  "Your reaction conflicts. Review it before replacing or withdrawing it.": "你的回应存在冲突。请查看后替换或撤回。",
-  "Close discussion": "关闭讨论",
-  "Task unavailable.": "任务不可用。",
-  // The floating action beside a text selection.
-  "Comment on selection": "评论",
-  "Comment on selection (Mod+Shift+M)": "评论选中的文字（Mod+Shift+M）",
-  "Use source mode for exact selection": "请切换到源码模式再选择",
-  "This rendered selection cannot be mapped exactly. Select it in source mode instead.": "无法把这段渲染后的选区准确对应到原文。请在源码模式中重新选择。",
-  "Review comment and own reaction revisions before reacting.": "回应前请查看评论和你自己回应的最新版本。",
-  "Comment changed. Review before reacting.": "评论已改变，请查看后再回应。",
-  "Topic changed. Review before reacting.": "主题已改变，请查看后再回应。",
-  "Source revision changed. Refresh before reacting.": "原文版本已改变，请刷新后再回应。",
-  "Document identity is unavailable.": "文档标识不可用。",
-  "You can write only your own comment reaction.": "只能修改自己的评论回应。",
-  "Update the topic plugin to open adjacent discussions.": "请更新主题插件以打开相邻讨论面板。",
-  "Cannot react to a deleted comment.": "无法回应已删除的评论。",
-  "Provide expectedHeads for your reaction.": "请提供本人回应的 expectedHeads。",
-  "You can write only your own reaction.": "只能修改自己的回应。",
-  "Comments provider or actor changed before saving.": "保存前评论服务或操作者已改变。",
-  "Comments provider changed. Review before saving.": "评论服务已改变，请查看后再保存。",
-  "Invalid reaction value.": "回应值无效。",
-  "Invalid commentId.": "评论 ID 无效。",
-  // Commands, the source bubble and Reading passages.
-  "Comment on active document": "评论当前文档",
-  "Comment on selected source text": "评论选中的文字",
-  "Comment on this passage": "评论这段文字",
-  "Comments ({count})": "评论（{count}）",
-  "Whole document": "整篇文档",
-  "Comments need attention. Refresh Identity and review diagnostics.": "评论暂时无法显示。请刷新身份并查看诊断信息。",
-  "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.": "未保存，草稿已保留。请检查身份、原文和讨论是否有变化，再重试。",
-  "Identity or view changed. Recapture the passage; your text is kept.": "身份或视图已改变。请重新选择文字，你写的内容已保留。",
-  "Enable matching Orbit Identity before using document comments.": "请先启用与之匹配的 Orbit Identity 版本，再使用文档评论。",
-  "Orbit Comments is disabled.": "Orbit Comments 已停用。",
-  "Document thread is unavailable.": "文档讨论不可用。",
-  "Open a Markdown source editor first.": "请先打开 Markdown 编辑器。",
-  "Save and reindex the document before capturing a comment.": "请先保存文档并等待重新索引，再添加评论。",
-  "Save the source before capturing a comment.": "请先保存原文，再添加评论。",
-  "Source or identity changed. Capture the passage again.": "原文或身份已改变，请重新选择文字。",
-  "Open a Markdown document first.": "请先打开 Markdown 文档。",
-  "Source is unavailable or excluded.": "原文不可用或已被排除。",
-  "Rendered passage is stale. Reopen the source before commenting.": "渲染的段落已过期，请重新打开原文后再评论。",
-  // Comments page (sidebar).
-  "New comment": "新评论",
-  "Comment on the selection or the whole document": "评论选中的文字或整篇文档",
-  "Newest": "最新",
-  "Show in the document": "在文档中查看",
-  "This passage appears more than once in the document.": "这段文字在文档中出现了多次，无法确定是哪一处。",
-  "The commented text was changed or removed.": "被评论的原文已被修改或删除。",
-  // Margin notes.
-  "Collapse thread": "收起讨论",
-  "1 reply": "1 条回复",
-  "{count} replies": "{count} 条回复",
-  "{count} need attention": "{count} 条无法定位原文",
-  // Folding margin: the command (a toggle) and the folded count chip.
-  "Show comments in the margin": "展开或收起页边评论",
-  "Show comments ({count})": "展开评论（{count}）",
-  // Packed (settled) resolved threads of the note, loaded on request (comments page with Resolved/All, margin with All).
-  "Show {count} older resolved threads": "显示更早的 {count} 条已解决讨论",
-  "Loading older threads…": "正在加载更早的讨论…",
-  // Settings.
-  "Comments in the margin": "在页边显示评论",
-  "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, threads open in a popover beside their passage and the Comments button lists them on the Board.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后，讨论会在所评论文字旁的浮动卡片中打开，“评论”按钮会在看板中列出全部讨论。",
-  "Fold comments when not in use": "不用时自动收起评论",
-  "Comments shrink to small markers at the right edge, so the text stays centered. They open when the pointer nears the right edge, the cursor enters commented text or you start a comment.": "评论平时收起为右侧边缘的小标记，正文保持居中。指针靠近右侧边缘、光标进入有评论的文字或开始写评论时，评论会自动展开。",
-  "Margin width": "页边宽度",
-  "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
-  "Show resolved threads": "显示已解决的讨论",
-  "Keep resolved threads as notes in the margin on this device. Board's Posts lists them either way.": "在这台设备的页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
-  "Comments in the margin are turned off in the Orbit Comments settings.": "页边评论已在 Orbit Comments 设置中关闭。",
-  "Choose where to open the note: tab, split, window or current.": "请选择打开笔记的位置：tab、split、window 或 current。",
-  "Comments settings were not saved.": "评论设置未保存。",
-  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost.
-  "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
-  "Enable Orbit Board to see all comments.": "请启用 Orbit Board 以查看全部评论。",
-  "Show all comments on the Board": "在看板中查看全部评论",
-  "The commented text was deleted.": "被评论的文字已删除。",
-  // The re-select tool (Bug Fix 3): a thread's passage changed by hand, silently, by anyone who may edit the note.
-  "Change range": "重新选择范围",
-  "Use as the new range": "设为新的范围",
-  "Select the new passage in the document, then click “Use as the new range”.": "请在文档中选中新的文字，然后点击“设为新的范围”。",
-  "Select the new passage first.": "请先选中新的文字。",
-  "A comment on the whole document has no range to change.": "针对整篇文档的评论没有可更改的范围。",
-  "Select the new passage in the thread's document.": "请在这条讨论所在的文档中选择新的文字。",
-  "Only members who may edit the document can change a comment's range.": "只有可以编辑该文档的成员才能更改评论范围。",
-  "This passage is too long to keep as a comment range.": "这段文字太长，无法作为评论范围。",
-  "Only the comment owner can resolve it.": "只有评论作者可以解决这条讨论。"
-};
-
-},
-"orbit-collab-core/locales/decisions.js": (module, exports) => {
-"use strict";
-
-// English source templates are stable keys; user-authored Markdown is not translated.
-// Decision statuses read 草稿 / 投票中 / 已结束 (ui-dialogs.js keeps "Voting" and "Closed" ahead of older catalogs).
-module.exports = {
-  "Orbit Decisions: {message}": "Orbit Decisions：{message}",
-  "Unknown error": "未知错误",
-  "[record reference]": "[记录引用]",
-  "[revision]": "[版本]",
-  "Decision": "决策",
-  "Decision unavailable.": "决策不可用。",
-  "Decision unavailable": "决策不可用",
-  "Loading decision": "正在加载决策",
-  "Unavailable": "不可用",
-  "Eligible voters": "可投票成员",
-  "All identified members": "所有成员",
-  " · Other allowed": " · 可填写“其他”",
-  "Quorum: {count}": "最低投票人数：{count}",
-  "{count} voters": "{count} 人",
-  "No minimum": "不限",
-  "Deadline": "截止时间",
-  "Permission": "编辑权限",
-  "Participants and editors": "参与者与指定编辑者",
-  "Proposed by {name}": "{name} 发起",
-
-  // Decision dialog
-  "Options": "选项",
-  "Outcome": "结果",
-  "Unavailable outcome": "未知选项",
-  "Tally unavailable": "无法计票",
-  "{count} voted": "{count} 人已投票",
-  "{count} of {total} voted": "{count}/{total} 人已投票",
-  "Met": "已达到",
-  "Not met": "未达到",
-  "{count} not counted; review More": "{count} 张选票未计入，请查看“更多”",
-  "Single choice · a click saves your vote": "单选 · 点击选项即投票",
-  "Multiple choice · saves a moment after your last click": "多选 · 停止点选片刻后保存",
-  "Voting has not started. Start it when the options are ready.": "投票尚未开始。选项确定后，点击“开始投票”。",
-  "Voting has not started yet.": "投票尚未开始。",
-  "Voting has ended.": "投票已结束。",
-  "Provider unavailable. Any local draft is kept in this view.": "暂时无法连接 Orbit Identity，本地草稿仍保留在这里。",
-  "Voting is read-only until the journal is repaired.": "协作日志修复前，暂时不能投票。",
-  "Refresh your Git identity in Orbit Identity to cast your own ballot.": "请先在 Orbit Identity 中刷新身份，然后再投票。",
-  "You are not in this decision's eligible logins. Results remain visible.": "你不在可投票成员中，但可以查看结果。",
-  "Your ballot has conflicts. Review More before saving.": "你的选票有冲突，保存前请查看“更多”。",
-  "Your answer": "你的回答",
-  "Shared with your ballot.": "会随你的选票一起公开。",
-  "Save answer": "保存回答",
-  "Not saved yet": "尚未保存",
-  "Unsaved answer kept. Your saved ballot changed elsewhere; review it before replacing it.": "未保存的回答已保留。你已保存的选票在别处有变化，替换前请先查看。",
-  "You voted: {choices}": "你的投票：{choices}",
-  "You have not voted yet.": "你还没有投票。",
-  "Withdraw": "撤回",
-  "Resolve & save ballot": "解决冲突并保存选票",
-  "Resolve & withdraw": "解决冲突并撤回",
-  "Your vote was saved.": "投票已保存。",
-  "Your ballot was withdrawn. History is preserved.": "选票已撤回，历史记录仍保留。",
-  "Your conflicted ballot is excluded. Choose a complete replacement or explicitly withdraw it, then confirm resolution in More.": "你的选票有冲突，暂不计入结果。请重新选择或撤回选票，然后在“更多”中确认解决冲突。",
-  "This ballot has unsupported conflicting fields. It is read-only; repair the journal before saving.": "这张选票含有当前版本无法处理的冲突字段，暂时只读；请先修复协作日志再保存。",
-  "I reviewed the conflicts. Explicitly replace every conflicting field with this complete ballot and keep the history.": "我已查看冲突：用这份完整的选票替换所有冲突字段，并保留历史记录。",
-  "Other answers": "“其他”的回答",
-  "More": "更多",
-  "Created the decision": "创建了决策",
-  "Started voting": "开始了投票",
-  "Ended voting": "结束了投票",
-  "Recorded the outcome": "记录了结果",
-  "Changed the settings": "修改了设置",
-  "Copy reference": "复制引用",
-  "Copy the Markdown decision reference": "复制这项决策的 Markdown 引用",
-  "Copied decision reference.": "已复制决策引用。",
-  "Open in Orbit Board": "在 Orbit 看板中打开",
-  "Requires Orbit Board with API v1": "需要 Orbit Board（API v1）",
-  "Conflicting values · excluded from the tally": "冲突值 · 不计入计票",
-  "Question": "问题",
-  "Allow Other": "允许填写“其他”",
-  "Outcome rationale": "结果理由",
-  "Decision reference": "决策引用",
-  "Task reference": "任务引用",
-  "Choices": "所选选项",
-  "Other response": "“其他”的回答",
-  "Withdrawn": "已撤回",
-  "Reference differs; review the original record.": "引用不一致，请查看原始记录。",
-
-  // Owner actions
-  "Start voting": "开始投票",
-  "No recorded outcome": "未记录结果",
-  "End voting": "结束投票",
-  "Reopen voting": "重新开始投票",
-  "Apply to task": "应用到任务",
-  "Unsaved changes kept. The decision changed elsewhere; review it before saving.": "未保存的修改已保留。决策在别处有变化，保存前请先查看。",
-  "Voting started.": "投票已开始。",
-  "Voting reopened. The original deadline still applies.": "投票已重新开始，原截止时间仍然有效。",
-  "Saved.": "已保存。",
-  // Deleting hides the decision, its ballots and discussion from every view; the deletion can be undone.
-  "Click again to remove this decision with its {items} from every view. You can restore it.": "再次点击确认删除：决策连同 {items}将从所有视图中移除，之后可以恢复。",
-  "Click again to remove this decision from every view. You can restore it.": "再次点击确认删除：决策将从所有视图中移除，之后可以恢复。",
-  "Decision deleted.": "决策已删除。",
-  "Undo": "撤销",
-  "Decision restored.": "决策已恢复。",
-  // Archive: read-only, listed apart; only the owner archives or unarchives.
-  "Archived · {name} {time}": "已归档 · {name} {time}",
-  "This decision is archived. Unarchive it to vote again.": "该决策已归档。取消归档后才能投票。",
-  "Archived. Votes, results and the discussion stay readable.": "已归档。投票、结果和讨论仍可查看。",
-  "Unarchived. Voting and comments are available again.": "已取消归档，可以继续投票和评论。",
-  "The source line was not pinned, so editing its text later may unlink this decision: {message}": "原文这一行未能固定，之后修改这行文字可能会让决策失去关联：{message}",
-  "1 ballot": "1 张选票",
-  "{count} ballots": "{count} 张选票",
-  "1 comment": "1 条评论",
-  " and ": "和 ",
-  "This decision was deleted.": "这项决策已被删除。",
-  "This decision is not in any note yet.": "这项决策还不在任何笔记中。",
-  "Update Orbit Identity to delete decisions.": "请更新 Orbit Identity 后再删除决策。",
-  "The decision was deleted, but its note could not be moved to the trash: {message}": "决策已删除，但无法把它的笔记移到回收站：{message}",
-  "The decision view closed before deleting. Nothing was deleted.": "删除前决策窗口已关闭，没有删除任何内容。",
-  "Only the owner can delete this decision.": "只有所有者可以删除这项决策。",
-
-  // Decision card in notes
-  "Vote": "投票",
-  "Change vote": "修改投票",
-  "Enable Orbit Identity to show this decision.": "启用 Orbit Identity 后才能显示这项决策。",
-
-  // Browse, create and apply dialogs
-  "{count} decisions": "共 {count} 项决策",
-  "No decisions yet. Type /decision in a note to start one.": "还没有决策。在笔记中输入 /决策 即可发起。",
-  "No active decisions.": "没有未结束的决策。",
-  "Open by reference": "按引用打开",
-  "Decision ID or reference": "决策 ID 或引用",
-  "Paste a UUID, the JSON reference, or a complete orbit-decision fence.": "粘贴 UUID、JSON 引用或完整的 orbit-decision 代码块。",
-  "Conflicted decision": "有冲突的决策",
-  "Propose a decision": "发起决策",
-  "Inserted into {path}": "将插入到 {path}",
-  "Linked to the task “{title}”": "关联任务：{title}",
-  "What needs to be decided?": "需要决定什么？",
-  "Add option": "添加选项",
-  "Remove option": "删除选项",
-  "Option {number}": "选项 {number}",
-  "Yes / No": "是／否",
-  "First option": "第一个选项",
-  "Second option": "第二个选项",
-  "Optional. Reopening never extends it.": "可选。重新开始投票不会延长截止时间。",
-  "All identified members can vote": "所有成员都可以投票",
-  "Choose voters": "选择投票成员",
-  "Change": "更改",
-  "Optional. Background that helps people vote; Markdown is supported.": "可选。补充背景，帮助大家投票；支持 Markdown。",
-  "Why this decision, and what each option means": "为什么要做这个决定，各选项分别意味着什么",
-  "More settings": "更多设置",
-  "Linking does not change the task.": "关联不会修改任务。",
-  "Allow Other with a written answer": "允许投“其他”并填写回答",
-  "The question, options and voting rules cannot change after creation.": "创建后不能修改问题、选项和投票规则。",
-  "No linked task": "不关联任务",
-  "Linked task unavailable": "关联任务不可用",
-  "Decision created": "决策已创建",
-  "Copy block": "复制代码块",
-  "Created decision reference": "已创建的决策引用",
-  "Only the reference belongs in Markdown. The immutable definition is already in the journal.": "笔记中只需放引用，决策内容已保存在协作日志中。",
-  "Decision saved. The dialog closed, so no block was inserted. Find it under Browse decisions; do not create a duplicate.": "决策已保存，但对话框已关闭，没有插入代码块。可在“浏览决策”中找到它，不要重复创建。",
-  "Decision created successfully. {message} Copy this reference into the intended note; do not create a duplicate.": "决策已创建。{message} 请把引用复制到目标笔记，不要重复创建。",
-  "Apply the outcome to the task": "把结果应用到任务",
-  "New status": "新状态",
-  "Choose the task's new status.": "请选择任务的新状态。",
-  "Status: {from} → {to}": "状态：{from} → {to}",
-  "Voting and quorum never move work automatically. The change and its history are shared with the team.": "投票和最低投票人数不会自动修改任务。这次修改及其历史记录会共享给团队。",
-  "Update the task": "修改任务",
-  "Linked task unavailable; refresh before applying anything.": "关联任务不可用，请刷新后再应用。",
-
-  // Ending a vote: the result follows from the votes (single choice: the top option; multiple choice: the counts).
-  "No votes yet": "还没有人投票",
-  "Quorum not reached": "未达到最少投票人数",
-  "Tied: {name} decides": "平票，由 {name} 拍板",
-  "Tied": "平票",
-  "Tied: choose the result": "平票：请选择结果",
-  "These options have the most votes. You break the tie: the option you choose becomes the result.": "这些选项票数相同且最多。由你拍板：你选的选项就是结果。",
-  "Voting ended. Result: {label}": "投票已结束，结果：{label}",
-  "Voting ended. The final counts are the result.": "投票已结束，最终票数即为结果。",
-  "Multiple choices · final counts": "多选 · 最终票数",
-  "1 vote": "1 票",
-  "{count} votes": "{count} 票",
-  "Result: {counts}": "结果：{counts}",
-  "Resolve the decision's conflicts first.": "请先解决这项决策的冲突。",
-  "This decision is archived. Unarchive it before ending the vote.": "这项决策已归档。取消归档后才能结束投票。",
-  "A review decision ends through its page's review.": "审阅决策随页面的审阅一起结束。",
-  "Only the decision owner can end the vote.": "只有决策所有者可以结束投票。",
-  "Only an open vote can end.": "只有投票中的决策才能结束投票。",
-  "No one has voted yet, so the vote cannot end.": "还没有人投票，暂时不能结束投票。",
-  "Fewer people voted than the quorum, so the vote cannot end.": "投票人数未达到最少投票人数，暂时不能结束投票。",
-  "The vote is tied; {name} breaks the tie.": "平票，由 {name} 拍板。",
-  "The vote is tied. Choose one of the tied options: {options}.": "平票。请从平票的选项中选一个：{options}。",
-  "Choose one of the tied options: {options}.": "请从平票的选项中选一个：{options}。",
-  "The vote cannot end now.": "现在不能结束投票。",
-  "The votes changed while you chose. Review them and end the vote again.": "你选择时票数有了变化。请查看后重新结束投票。",
-  // The owner's device ends its votes at the deadline; a failure shows on the vote, never as a popup.
-  // Context (the background voters read), edited in place by the owner.
-  "Edit context": "编辑背景",
-  "Add context": "添加背景",
-  "Context saved.": "背景已保存。",
-  "Context removed.": "背景已清空。",
-  // Older (packed) decisions load on request.
-  "Loading this decision from older history…": "正在从较早的记录中加载这项决策…",
-  "This decision's older history could not be loaded: {message}": "无法从较早的记录中加载这项决策：{message}",
-  "Update Orbit Identity to load older decisions.": "请更新 Orbit Identity 后再加载较早的决策。",
-  // Quick creation: /投票 in place, a selected list as a vote, and the one-page dialog.
-  "Start a vote": "发起投票",
-  "Question and options, right here": "就地填写问题和选项",
-  "New decision…": "新建决策…",
-  "Every setting in one dialog": "在对话框中完成全部设置",
-  "Start a vote at the cursor": "在光标处发起投票",
-  "Turn the list into a vote": "把列表转为投票",
-  "One option per line": "每行一个选项",
-  "1 option": "1 个选项",
-  "{count} options": "{count} 个选项",
-  "More settings…": "更多设置…",
-  "Add at least two options.": "请至少填写两个选项。",
-  "Keep the question under 300 characters.": "问题最多 300 个字符。",
-  "Keep each option under 200 characters.": "每个选项最多 200 个字符。",
-  "Each option needs its own wording.": "选项不能重复。",
-  "Choose a deadline in the future.": "请选择晚于现在的截止时间。",
-  "Choose a valid deadline.": "请选择有效的截止时间。",
-  "Turn into a vote": "转为投票",
-  "Turn into a vote: {reason}": "转为投票：{reason}",
-  "it needs at least two items": "至少需要两项",
-  "the list levels are unclear": "列表层级不明确",
-  "other text is selected": "选区含有列表以外的内容",
-  "the list cannot become options": "列表无法转为选项",
-  "Replaces the selected list in {path}": "将替换 {path} 中选中的列表",
-  "Save as draft": "存为草稿",
-  "Minimum counted voters before the vote can end. Zero means no minimum.": "结束投票前至少需要多少人投票。0 表示不限。",
-  "{count} can vote": "{count} 人可投票",
-  "No Other": "不可填写“其他”",
-  // Change history (the Git-style graph shared with reviews).
-  "Change history": "变更历史",
-  "Loading history…": "正在读取记录…",
-  "No history yet. Votes, comments and changes to this decision appear here.": "还没有记录。这项决策的投票、评论和修改会显示在这里。",
-  "Created and started voting": "创建并开始了投票",
-  "Reopened voting": "重新开始了投票",
-  "Archived the decision": "归档了决策",
-  "Changed the context": "修改了背景",
-  "Changed the vote": "修改了投票内容",
-  "Changed the links": "修改了关联",
-  "Changed their vote": "改投了",
-  "Links": "关联",
-  "Cleared": "已清空",
-  "{field}: {from} → {to}": "{field}：{from} → {to}",
-  "{field}: {changes}": "{field}：{changes}",
-  // The history's tie-breaker record and its computed steps (written by nobody): a deadline step nobody or too few had
-  // answered by (decision format 2; consecutive steps fold into one row), the end at the effective deadline, and their
-  // legend item.
-  "Broke the tie: {option}": "拍板：{option}",
-  "No votes by the deadline: extended to {date}": "截止时无人投票，延长到 {date}",
-  "Too few voters by the deadline: extended to {date}": "截止时投票人数未达到最少人数，延长到 {date}",
-  "No votes by the deadline: extended {count} times, to {date}": "截止时无人投票，已延长 {count} 次，到 {date}",
-  "Too few voters by the deadline: extended {count} times, to {date}": "截止时投票人数未达到最少人数，已延长 {count} 次，到 {date}",
-  "Voting ended at the deadline": "投票已截止",
-  "Computed": "按规则计算",
-
-  // Commands and slash suggestion
-  "Insert a new decision": "插入新决策",
-  "Browse decisions or open the selected reference": "浏览决策或打开选中的引用",
-  "Invalid orbit-decision block: {message}": "无效的 orbit-decision 代码块：{message}",
-  "This note is archived. Its decision block is read-only here: no voting, owner actions or comments.": "这篇笔记已归档，其中的决策在此只读：不能投票、管理或评论。",
-
-  // Status lines and errors
-  "Read-only: {message} Use More > Refresh after repairing the journal.": "只读：{message} 修复协作日志后，请在“更多”中点击“刷新”。",
-  "Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.": "只读：请启用 Orbit Identity（API v1）并刷新 Git 身份，然后点击刷新。当前显示的是之前的快照。",
-  "Decision not found. Sync the shared {path} files with your usual Git workflow, then use Refresh. No replacement is created automatically.": "未找到这项决策。请用平时的 Git 流程同步共享的 {path} 文件，然后刷新。不会自动创建替代记录。",
-  "Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.": "只读：协作日志中有 {count} 个问题。请修复原始事件文件后刷新 Orbit Identity，不要靠删除历史记录来消除错误。",
-  "Read-only: this decision has unresolved conflicts. Resolve them in the journal before voting; definitions cannot be edited here.": "只读：这项决策有未解决的冲突。请先在协作日志中解决冲突再投票；这里不能修改问题和选项。",
-  "Enable Orbit Identity with API v1, then refresh this decision.": "请启用 Orbit Identity（API v1），然后刷新这项决策。",
-  "Enable Orbit Identity with API v1, then refresh again.": "请启用 Orbit Identity（API v1），然后再刷新。",
-  "Refresh your Git identity in Orbit Identity before writing.": "请先在 Orbit Identity 中刷新身份，再写入。",
-  "Your identity changed. Review the form under the current identity before saving.": "身份已改变，请以当前身份检查表单后再保存。",
-  "The identity journal has diagnostics. Repair its original event files and refresh Orbit Identity before writing.": "协作日志有问题。请先修复原始事件文件并刷新 Orbit Identity，再写入。",
-  "Orbit Identity reloaded during this action. Review and try again.": "操作期间 Orbit Identity 重新加载了，请检查后重试。",
-  "Expected an orbit-decision JSON object containing only a UUID id.": "orbit-decision 必须是只含 UUID id 的 JSON 对象。",
-  "Choose an existing, conflict-free task, or remove the task link.": "请选择一个存在且无冲突的任务，或取消关联。",
-  "This decision has no available task link. Refresh its journal first.": "这项决策没有可用的关联任务，请先刷新。",
-  "Enable Orbit Board with API v1 to open the linked task.": "请启用 Orbit Board（API v1）后再打开关联任务。",
-  "Choose at least one option before saving your ballot.": "请至少选择一项再投票。",
-  "Answer a review on its page: approve it or request changes.": "请在页面上完成审阅：通过或要求修改。",
-  "Type your Other response before saving.": "请先填写“其他”的回答再保存。",
-  "The decision view closed before saving. No new ballot was submitted.": "保存前决策窗口已关闭，没有提交新选票。",
-  "The decision is missing or conflicted. Refresh before voting.": "决策不存在或有冲突，请刷新后再投票。",
-  "Your saved ballot changed during this action. Review the refreshed ballot, then save again.": "操作期间你的选票有变化，请查看最新选票后再保存。",
-  "Review and explicitly confirm resolution of every conflicting ballot field first.": "请先查看选票中的每个冲突字段，并勾选确认解决。",
-  "The decision view closed before saving. No owner change was submitted.": "保存前决策窗口已关闭，没有提交修改。",
-  "Only the owner can update a conflict-free decision.": "只有所有者可以修改决策，且决策不能有未解决的冲突。",
-  "The decision changed during this action. Review the refreshed record and try again.": "操作期间决策有变化，请查看最新内容后重试。",
-  "Protected or unsafe note paths cannot receive collaboration blocks.": "受保护或不安全的笔记路径不能插入协作代码块。",
-  "Open a Markdown note before inserting a decision.": "插入决策前请先打开一篇 Markdown 笔记。",
-  "The original note or editor changed. Nothing was inserted into another note.": "原笔记或编辑器已改变，没有向其他笔记插入内容。",
-  "Return to the original Markdown editor.": "请回到原来的 Markdown 编辑器。",
-  "Choose a different status, or cancel without changing the task.": "请选择不同的状态，或取消以保持任务不变。",
-  "A decision needs 2–20 option labels.": "决策需要 2–20 个选项。",
-  "Enter a decision title.": "请输入要决定的问题。",
-  "Use valid GitHub logins for eligibility, not names or email addresses.": "可投票成员须使用有效的 GitHub 用户名，不能用姓名或邮箱。",
-  "Quorum must be a nonnegative whole number.": "最低投票人数必须是 0 或正整数。",
-  "Refresh the source task or request before proposing a decision.": "发起决策前，请先刷新原任务或请求。",
-  "Provide a JSON request to an enabled Decisions plugin.": "请向已启用的 Decisions 插件提供 JSON 请求。",
-  "The draft was saved, but its note could not be created: {message}. Find it under Browse decisions; do not create a duplicate.": "草稿已保存，但无法创建笔记：{message}。可在“浏览决策”中找到它，不要重复创建。",
-  "Only the decision owner can perform this action on a conflict-free record.": "只有决策所有者可以执行此操作，且决策不能有未解决的冲突。",
-  "Provide the current decision expectedHeads after reviewing it.": "请先查看当前决策，再提供它的 expectedHeads。",
-  "Supply only the reviewed task status/people patch and current expectedTaskHeads.": "只能提供已确认的任务状态／人员修改及当前 expectedTaskHeads。",
-  "Decision or Identity provider changed before application.": "应用前 Decisions 或 Identity 服务发生了变化。",
-  "Decision changed before task application. Review the current outcome again.": "应用到任务前决策已变化，请重新查看当前结果。",
-  "Unknown Decisions request operation.": "未知的 Decisions 请求操作。",
-  "Orbit Decisions is disabled. Enable it and try again.": "Orbit Decisions 已停用，请启用后重试。",
-  "Clipboard access is unavailable. Select and copy the reference manually.": "无法访问剪贴板，请手动选中并复制引用。",
-  // The linked task uses the shared task picker (2026-10-22).
-  "Link task": "关联任务",
-
-  // Decision format 2 (2026-10-22): editing a vote in place, ballots after an edit, links, the tie-breaker and the
-  // automatic extension. 拍板 is the tie-breaker's word (团队决策 settings in Orbit Identity).
-  "Save changes": "保存修改",
-  "Drag to reorder": "拖动调整顺序",
-  "Drag to reorder, or press Alt+↑/↓": "拖动或按 Alt+↑/↓ 调整顺序",
-  "When you save": "保存后",
-  "Nothing has changed yet.": "还没有修改。",
-  "Votes already cast stay as they are.": "已投的票不受影响。",
-  "The question, options, voting mode or Other change: everyone who voted ({count}) is asked to check their vote again.": "问题、选项、投票方式或“其他”有改动：已投票的 {count} 人都会被提醒重新查看并投票。",
-  "{names} voted for an option you removed: their votes become void, and they are asked to vote again.": "{names} 投给了被删除的选项：他们的票会作废，并会被提醒重新投票。",
-  "{names} chose Other: without Other their votes become void.": "{names} 选了“其他”：不再允许“其他”后，他们的票会作废。",
-  "{names} chose several options: in a single-choice vote their votes become void.": "{names} 选了多个选项：改为单选后，他们的票会作废。",
-  "{names} can no longer vote: their votes become void.": "{names} 不再是可投票成员：他们的票会作废。",
-  "{names} voted after the new deadline: their votes become void.": "{names} 在新的截止时间之后投票：他们的票会作废。",
-  "{names}: their votes count again.": "{names} 的票将重新计入。",
-  "{names} and {count} more": "{names} 及另外 {count} 人",
-  "This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version.": "开始编辑后，这项投票已在别处被修改。请取消后重新编辑，以免覆盖较新的版本。",
-  "Editing stopped: this vote can no longer be edited.": "编辑已停止：这项投票现在不能修改。",
-  "Only a draft or an open vote can change. Reopen voting first.": "只有草稿或投票中的决策可以修改。请先重新开始投票。",
-  "Saved. Everyone who voted is asked to check their vote again.": "已保存。已投票的成员会被提醒重新查看并投票。",
-  "Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings → Team decisions).": "开启决策格式 2 后，才能修改问题、选项和投票规则（Orbit Identity 设置 → 团队决策）。",
-  "You can change the question, options and voting rules later; voters are then asked to check their vote.": "之后仍可修改问题、选项和投票规则；修改后会提醒已投票的成员重新查看。",
-  // Ballots after an edit
-  "Votes to check": "待确认的选票",
-  "The vote changed after these were cast.": "这些票投出后，投票内容有修改。",
-  "Cast before the edit": "修改前投出",
-  "{name} · cast before the edit": "{name} · 修改前投出",
-  "Void": "已作废",
-  "the option was removed": "所选选项已删除",
-  "Other is no longer allowed": "已不再允许填写“其他”",
-  "the vote is now single choice": "投票已改为单选",
-  "not an eligible voter anymore": "已不在可投票成员之列",
-  "cast after the deadline": "在截止时间之后投出",
-  "it no longer fits the vote": "与当前投票设置不符",
-  "Your vote is void: {reason}. Please vote again.": "你的票已作废：{reason}，请重新投票。",
-  "Your vote is void: {reason}.": "你的票已作废：{reason}。",
-  "You voted before the edit: {choices}": "你在修改前投了：{choices}",
-  "Keep my choice": "确认原选择",
-  "Check your vote": "重新确认投票",
-  // Links
-  "Add link": "添加关联",
-  "No links yet. Link the tasks, pages and decisions this vote belongs with.": "还没有关联。可关联与这项投票相关的任务、页面和决策。",
-  "Page": "页面",
-  "Supersedes": "取代",
-  "Follows": "接续",
-  "Related": "相关",
-  "Superseded by": "被取代",
-  "Follow-up": "后续",
-  "Task…": "任务…",
-  "Page…": "页面…",
-  "Supersedes a decision…": "取代另一项决策…",
-  "Follows a decision…": "接续另一项决策…",
-  "Related decision…": "相关决策…",
-  "Link tasks": "关联任务",
-  "Link pages": "关联页面",
-  "Choose the decision this one supersedes": "选择被本决策取代的决策",
-  "Choose the decision this one follows": "选择本决策所接续的决策",
-  "Choose a related decision": "选择相关决策",
-  "Linked.": "已关联。",
-  "Link removed.": "已移除关联。",
-  "A decision links at most 50 tasks, pages and decisions.": "一项决策最多关联 50 个任务、页面和决策。",
-  "Superseded by {title}": "已被 {title} 取代",
-  "Superseded by {title} and {count} more": "已被 {title} 及另外 {count} 项决策取代",
-  // The tie-breaker and stopping a tie
-  "Tied: break the tie": "平票：请拍板",
-  "{name} broke the tie": "已由 {name} 拍板",
-  "Voting stopped. {name} breaks the tie, and the vote ends with that choice.": "投票已停止。由 {name} 拍板，投票随后以其选择结束。",
-  "Update Orbit Identity to break ties.": "请更新 Orbit Identity 后再拍板。",
-  "The decision view closed before saving. Nothing was recorded.": "保存前决策窗口已关闭，没有记录任何内容。",
-  // The tie-breaker's wait after voting stopped
-  "Voting just stopped, and a vote cast on another device may still arrive. You can break the tie from {time}.": "投票刚刚停止，其他设备上投出的票可能还在同步。你可以从 {time} 起拍板。",
-  // Resolve conflicts: two of the owner's devices changed a vote's status, result or deadline at once
-  "Two of your devices changed this vote at the same time. Choose what stays below; until then nobody can vote on it or change it.": "你的两台设备同时修改了这项投票。请在下方选择要保留的版本；在此之前，任何人都不能投票或修改它。",
-  "Two of {name}'s devices changed this vote at the same time. {name} resolves it; until then nobody can vote on it or change it.": "{name} 的两台设备同时修改了这项投票。将由 {name} 解决；在此之前，任何人都不能投票或修改它。",
-  "Your devices saved different versions of: {fields}. Choose what stays, or recompute it from the votes.": "你的设备保存了不同版本的：{fields}。请选择要保留的版本，或根据投票重新计算。",
-  "No result": "无结果",
-  "final counts": "最终计数",
-  "From the votes: {state}": "根据投票：{state}",
-  "Recompute from the votes": "根据投票重新计算",
-  "Choose a result for a closed vote.": "请为已结束的投票选择结果。",
-  "Conflict resolved.": "冲突已解决。",
-  "Only the decision owner can resolve its conflict.": "只有决策所有者可以解决它的冲突。",
-  "Only a conflict in the status, result or deadline can be resolved here.": "这里只能解决状态、结果或截止时间的冲突。",
-  "Choose a value for every conflicting field: {fields}.": "请为每个冲突字段选择一个值：{fields}。",
-  // Undo after a quick vote or a list turned into a vote; where the commands put a vote; the quorum's limit
-  "Vote started": "已开始投票",
-  "Undo: delete this vote and take it out of the note": "撤销：删除这项投票，并把它从笔记中移除",
-  "Vote removed.": "投票已移除。",
-  "The vote was deleted, but its block could not be taken out of the note: {message}": "投票已删除，但未能把它的块从笔记中移除：{message}",
-  "This vote is no longer available.": "这项投票已不存在。",
-  "The vote's block is no longer in the note.": "投票的块已不在笔记中。",
-  "The note is no longer there.": "笔记已不存在。",
-  "A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.": "投票不能放在属性区、代码块或注释中。请移动光标后再试。",
-  "The quorum ({quorum}) is more than the {count} people who can vote.": "最低投票人数（{quorum}）多于可投票的 {count} 人。",
-  // The vote as every device computes it (nothing is written at a deadline): what an ended or extended vote waits for
-  "Tied, waiting for {name}": "平票，等待 {name} 拍板",
-  "No votes by the deadline": "截止时无人投票",
-  "Too few voters by the deadline": "截止时投票人数不足",
-  "No votes by the deadline, extended to {date}": "截止时无人投票，已延长到 {date}",
-  "Too few voters by the deadline, extended to {date}": "截止时投票人数不足，已延长到 {date}",
-  "Voting ended without enough votes, so it has no result. Once the team uses decision format 2, such a vote runs 3 more days.": "投票结束时票数不足，因此没有结果。团队开启决策格式 2 后，这类投票会再延长 3 天。",
-  "Voting has ended at its deadline: the votes decide the result, so there is nothing to end.": "投票已在截止时间结束：结果由投票决定，无需再结束。",
-  "Voting stopped less than two minutes ago, and a vote cast on another device may still arrive. Break the tie from {time}.": "投票刚停止不到两分钟，其他设备上投出的票可能还在同步。请从 {time} 起拍板。",
-  "Tied at the deadline": "截止时平票",
-  "These options have the most votes. {name} breaks the tie, and the vote's result is their choice.": "这些选项票数最多且相同。由 {name} 拍板，其选择即为投票结果。",
-  "You break this tie once the team uses decision format 2 (Orbit Identity settings → Team decisions).": "团队开启决策格式 2 后，你才能为这次平票拍板（Orbit Identity 设置 → 团队决策）。",
-  "These options have the most votes. As the team's tie-breaker you choose the result.": "这些选项票数最多且相同。你是团队的拍板成员，由你选择结果。",
-  "Recorded: {label}. It is the vote's result.": "已记录：{label}。这就是投票的结果。",
-  // Reopening after the deadline: a new deadline (decision format 2), or ballots that stay closed (format 1)
-  "Voting reopened, but its deadline has passed: no new ballots can be cast, and the votes decide the result.": "投票已重新开始，但截止时间已过：不能再投新票，结果由已投的票决定。",
-  "The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again.": "截止时间已过。请选择新的截止时间：在此之前投的票都会计入，结果再次由投票决定。",
-  "Voting reopened until {date}.": "投票已重新开始，截止到 {date}。",
-  "An open vote has no result: choose Closed, or no result.": "进行中的投票没有结果：请选择“已结束”，或不选结果。",
-  "Explicit confirmation, a result of an ended vote and a linked task are required.": "需要明确确认、已结束投票的结果以及关联任务。",
-  // An admin on another member's decision.
-  "As an admin, you can change {name}'s decision.": "你是管理员，可以修改 {name} 的决策。",
-  "You are changing {name}'s decision as an admin.": "你正在以管理员身份修改 {name} 的决策。",
-  // Deleted pages (0.1.0): archived because its page was deleted.
-  "Document deleted · {name} {time}": "文档已删除 · {name} {time}",
-  "Document deleted · {time}": "文档已删除 · {time}",
-  // Decision format 2 (0.1.0-dev.5): the grace period after a deadline, at most three extensions, and "Other" in the lead.
-  "Counting": "计票中",
-  "Counting votes": "正在计票",
-  "Result at {time}": "{time} 出结果",
-  "The deadline has passed. The votes are being counted; the result follows at {time}.": "截止时间已过，正在计票，{time} 出结果。",
-  "The deadline has passed and the votes are being counted.": "截止时间已过，正在计票。",
-  "The deadline has passed and the votes are being counted until {time}; then they decide the result.": "截止时间已过，计票至 {time}，之后由票数决定结果。",
-  "Voting ended without enough votes after three extensions, so it has no result. Its owner can reopen it with a new deadline.": "投票已延长三次，票数仍然不足，因此没有结果。发起人可以设定新的截止时间重新开始投票。",
-  "Other leads, waiting for the owner": "「其他」领先，等待发起人决定",
-  "Other leads, and its answers differ, so the votes give no result. {name} chooses the result.": "「其他」领先，但各人的回答不同，票数无法给出结果。由 {name} 选择结果。",
-  "Other leads: choose the result": "「其他」领先：请选择结果",
-  "Other has the most votes, but its answers differ (see Other answers). The option you choose becomes the result.": "「其他」票数最多，但各人的回答不同（见“其他”的回答）。你选择的选项即为结果。",
-  "Choose the result": "选择结果",
-  "Other leads, and its answers differ. Choose the result among the options: {options}.": "「其他」领先，但各人的回答不同。请从以下选项中选择结果：{options}。",
-  "Choose one of the options: {options}.": "请选择其中一个选项：{options}。",
-};
-
-},
-"orbit-collab-core/locales/identity.js": (module, exports) => {
-"use strict";
-
-module.exports = {
-  "Add document author": "添加文档作者",
-  "No document authors": "尚无文档作者",
-  "Choose document authors": "选择文档作者",
-  "Remove {name} from the document authors": "从文档作者中移除 {name}",
-  "Contributors must be a list of GitHub logins.": "作者必须是 GitHub 账号列表。",
-  "Normalize document properties": "规范文档属性",
-  "Document properties normalized.": "文档属性已规范。",
-  "Document properties are already in order.": "文档属性已经符合规范。",
-  "Still missing: {keys}": "仍缺少：{keys}",
-  "Drawings keep their own properties; nothing was changed.": "绘图文件保留自己的属性，未做任何修改。",
-  "Orbit Split View is still loading. Try again in a moment.": "Orbit Split View 仍在加载，请稍后再试。",
-  "Automatically record document authors": "自动记录文档作者",
-  "Notes you create on this device in the Human section record you as author at once. When you change a note's text in the Human section, you join its authors and its update date becomes today, without interrupting your typing; if you undo the change, both go back. In the Agent section only the dates follow your edits. Notes from Git and imports are never relabeled.": "在本机人类分区新建的笔记会立即记录你为作者。你修改人类分区笔记的正文后，会自动加入作者并把更新日期设为今天，不会打断输入；如果你把改动撤销或删回原样，这两项也会一并还原。智能体分区的笔记只更新日期。从 Git 拉取或导入的笔记不会被改动。",
-  "Enable local reminders": "启用本机提醒",
-  "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
-  "Local reminders are not ready.": "本机提醒尚未就绪。",
-  "My reminders": "我的提醒",
-  "No pending reminders.": "暂无待处理的提醒。",
-  "Orbit: {count} new reminder(s). Open Show my reminders to review them.": "Orbit：有 {count} 条新提醒。请运行“查看我的提醒”命令查看。",
-  "Reminders unavailable": "提醒暂不可用",
-  "Reminders: {count}": "提醒：{count}",
-  "Reminder changed or disappeared; refresh before acknowledging it.": "提醒已更改或消失；请刷新后再标为已读。",
-  "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
-  "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
-  "Show my reminders": "查看我的提醒",
-  "Showing the first 200 reminders. Acknowledge reviewed items to see more.": "当前显示前 200 条提醒。把已查看的提醒标为已读后可查看更多。",
-  "Untitled": "未命名",
-  "Decision requested": "请你做决定",
-  "Mentioned or assigned": "有人提及你或指派给你",
-  "Deadline needs confirmation": "截止日期待确认",
-  "Overdue": "已逾期",
-  "Due soon": "即将到期",
-  "Waiting for your acceptance": "等待你验收",
-  "Assigned to you": "指派给你",
-  "Document review pending": "文档待审阅",
-  "Draft decision needs owner action": "决策草稿待你处理",
-  "Decision deadline reached; owner review required": "决策已到截止时间，待你处理",
-  "Your vote is requested": "邀请你投票",
-  // A vote without a deadline that every eligible member answered: its owner ends it (0.0.9).
-  "All votes are in: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
-  // The end of voting (computed by every device), a step that moved the deadline of an unanswered vote, and a ballot an
-  // edit of the decision affected.
-  "Voting has ended: open it to see the result": "投票已截止，点击查看结果",
-  "Tied at the deadline: break the tie": "截止时平票，请你拍板",
-  "Tied at the deadline: you can break the tie once decision editing is switched on": "截止时平票；团队开启决策编辑后你才能拍板",
-  "No votes by the deadline: the vote now runs until {date}": "截止时无人投票，投票已延长到 {date}",
-  "Too few voters by the deadline: the vote now runs until {date}": "截止时投票人数未达到最少人数，投票已延长到 {date}",
-  "No votes by the deadline: the vote waits until decision editing is switched on": "截止时无人投票；团队开启决策编辑后才会自动延长",
-  "Too few voters by the deadline: the vote waits until decision editing is switched on": "截止时投票人数未达到最少人数；团队开启决策编辑后才会自动延长",
-  "Edited after your vote: review it and vote again": "你投票后已修改，请重新查看并投票",
-  "Your vote no longer counts after an edit: vote again": "修改后你的投票已失效，请重新投票",
-  "Mentioned in a comment": "评论中有人提及你",
-  "Open item": "打开条目",
-  "An unexpected error occurred.": "发生了意外错误。",
-  "Use a vault-relative path with ordinary folder and file names, separated by /.": "请使用相对于仓库的路径，以 / 分隔普通文件夹名和文件名。",
-  "Empty segments, traversal, and leading or trailing spaces or dots are not allowed.": "路径中不能有空的层级或上级路径跳转（..），各级名称也不能以空格或句点开头或结尾。",
-  "Local settings are invalid. Review and save the settings to reset them safely.": "本机设置无效。请检查后重新保存，以安全地重置。",
-  "Open identity and collaboration status": "打开身份与成员",
-  "Refresh Git identity and collaboration records": "刷新 Git 身份和协作记录",
-  "Create attributed Markdown note": "创建带署名的 Markdown 笔记",
-  "New attributed Markdown note": "新建带署名的 Markdown 笔记",
-  "Orbit Identity is unavailable. Enable the plugin and try again.": "Orbit Identity 不可用。请启用插件后重试。",
-  "A desktop filesystem vault is required to read Git identity.": "读取 Git 身份需要在桌面端打开本地仓库。",
-  "Git identity did not return a valid lowercase GitHub login.": "Git 身份中没有有效的小写 GitHub 用户名。",
-  "The collaboration journal has {count} diagnostic(s). Fix the original records before writing.": "协作日志中有 {count} 个问题。请先修复原始记录，再写入。",
-  "The source task disappeared. A guarded update never creates a replacement.": "原任务已不存在。受保护的更新不会新建任务来替代它。",
-  "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.": "请先把 Git 邮箱设为 GitHub noreply 地址并刷新身份，再写入。",
-  "The comment was saved, but its Markdown projection could not be updated: {error}": "评论已保存，但任务文档中的评论区未能同步更新：{error}",
-  "You can edit only your own member card.": "你只能编辑自己的成员名片。",
-  "Historical aliases must be a list of names.": "历史别名必须是名称列表。",
-  "Provide a JSON request object.": "请提供 JSON 请求对象。",
-  "Document updates are unavailable. Update the collaboration plugins together.": "无法更新文档。请把各协作插件一起更新到最新版本。",
-  "Task no longer exists; update cannot create it.": "任务已不存在，更新操作不会创建任务。",
-  "Query the task, then provide expectedHeads for a guarded update.": "请先查询任务，再提供 expectedHeads 进行受保护的更新。",
-  "Unknown Identity request operation.": "未知的 Identity 请求操作。",
-  "Orbit · Needs attention": "Orbit · 需要处理",
-  "Orbit · {name}": "Orbit · {name}",
-  "Orbit · Set up identity": "Orbit · 设置身份",
-  "Open Orbit Identity to review errors and refresh.": "打开“身份与成员”查看问题并刷新。",
-  "Set a GitHub noreply Git email, then refresh Orbit Identity.": "请把 Git 邮箱设为 GitHub noreply 地址，然后刷新身份。",
-  "Orbit Identity: {error}": "Orbit Identity：{error}",
-  "Local exclusion settings could not be read. Repair and save preferences before file operations.": "无法读取本机的排除设置。请检查并保存设置后再操作文件。",
-  "Choose a Markdown (.md) path outside hidden, private, and archive folders.": "请选择隐藏、私有和归档文件夹之外的 Markdown（.md）路径。",
-  "The collaboration protocol does not allow this note path.": "协作协议不允许使用这个笔记路径。",
-  "This path is excluded in Orbit Identity settings.": "此路径已在 Orbit Identity 设置中排除。",
-  "This path is excluded in Obsidian settings.": "此路径已在 Obsidian 设置中排除。",
-  "Another attributed note is being created. Wait for it to finish.": "正在创建另一篇带署名的笔记，请稍候。",
-  "A GitHub noreply identity is required. Refresh your identity before creating a note.": "需要 GitHub noreply 身份。请刷新身份后再创建笔记。",
-  "Your Git identity changed. Review the author shown in the dialog and create again.": "你的 Git 身份已改变。请检查对话框中的作者后重新创建。",
-  "A file or folder already exists at this path. Nothing was overwritten; choose a new path.": "此路径已有文件或文件夹。未覆盖任何内容，请选择新路径。",
-  "The destination folder must already exist. This note command does not create folders.": "目标文件夹必须已存在。此笔记命令不会创建文件夹。",
-  "Your Git identity changed. Review it and try again.": "你的 Git 身份已改变。请检查后重试。",
-  "Settings are already being saved. Please wait.": "正在保存设置，请稍候。",
-  "Local settings were not saved: {error}": "本机设置未保存：{error}",
-  "My member card": "我的成员名片",
-  "Refreshing…": "正在刷新…",
-  "Invalid collaboration record.": "无效的协作记录。",
-  "My alias": "我的别名",
-  "Your public alias": "你的公开别名",
-  "{field}: {value} · @{login} · {time}": "{field}：{value} · @{login} · {time}",
-  "Alias": "别名",
-  "Historical aliases": "历史别名",
-  "Your Git identity is unavailable or changed. Review the author and try again.": "你的 Git 身份不可用或已改变。请检查作者后重试。",
-  "Your member card changed. Review the current versions and confirm again.": "你的成员名片已改变。请检查当前版本并重新确认。",
-  "Review the conflicts and explicitly enable resolution before publishing.": "请先查看冲突，并勾选“采用上面的别名并解决冲突”，再保存。",
-  "This member card has conflicts beyond its aliases. Review the journal before writing.": "此成员名片存在别名以外的冲突。请检查协作日志后再写入。",
-  "Creating…": "正在创建…",
-  "The note was created, but could not be opened: {error}": "笔记已创建，但无法打开：{error}",
-  "GitHub identity": "GitHub 身份",
-  "Edit my alias": "编辑我的别名",
-  "Language": "语言",
-  "Simplified Chinese": "简体中文",
-  "English": "English",
-  "Attribute new notes from the folder menu": "从文件夹菜单创建带署名的笔记",
-  "Default new-note folder": "新笔记的默认文件夹",
-  "Notes": "笔记",
-  "Additional excluded folders": "额外排除的文件夹",
-  "Personal\nResearch/Restricted": "个人\n研究/受限资料",
-  "Needs attention: {errors}": "需要处理：{errors}",
-  "Use an alias of 1–60 letters, numbers, spaces, underscores, hyphens or dots; start with a letter or number and do not end with a space or dot.": "别名须为 1–60 个字符，可包含文字、数字、空格、下划线、连字符或句点；须以文字或数字开头，不能以空格或句点结尾。",
-  "Alias is too long for a safe personal folder name.": "别名过长，无法用作安全的个人文件夹名称。",
-  "This alias belongs to another member or matches their login or a historical alias. Choose a unique alias.": "此别名属于另一位成员，或与其用户名、历史别名相同。请选择唯一的别名。",
-  "{name} · @{login}": "{name} · @{login}",
-  "Select members": "选择成员",
-  "Find members": "查找成员",
-  "Cannot establish local-file provenance; attribution was not written.": "无法确认本地文件来源，未写入署名。",
-  "Repair local exclusion settings and reload Identity before automatic collaboration starts.": "请修复本机排除设置并重新加载 Orbit Identity，自动协作功能才会启动。",
-  "Invalid local creation baseline. Review it before enabling automatic attribution.": "本机新建笔记的基准记录无效。请检查后再启用自动署名。",
-  "New-note attribution requires an identified creator.": "为新笔记署名需要先识别你的身份。",
-  "The created note or identity changed before attribution.": "添加署名前，新笔记或身份已改变。",
-  "Select a registered member.": "请选择已登记的成员。",
-  "The selected Markdown note no longer exists.": "所选的 Markdown 笔记已不存在。",
-  "Refresh your own Git identity first.": "请先刷新你的身份。",
-  "The note or identity changed before updating the author.": "更新作者前，笔记或身份已改变。",
-  "This document is excluded by the shared scope.": "此文档已被扫描范围排除。",
-  "Save the document's unsaved text before changing its author.": "请先保存文档中尚未保存的文字，再修改作者。",
-  "Author changed while choosing; review the property again.": "选择期间作者已改变，请重新检查属性。",
-  "Set document author": "设置文档作者",
-  "Refresh your own Git identity before managing member folders.": "请先刷新你的身份，再管理成员文件夹。",
-  "Resolve member-card conflicts before managing folders.": "请先解决成员名片冲突，再管理文件夹。",
-  "Identity changed before the member-folder operation.": "成员文件夹操作前，身份已改变。",
-  "A member-folder path is excluded by the shared scope: {path}": "成员文件夹路径已被扫描范围排除：{path}",
-  "Member-folder operations refuse symbolic links: {path}": "成员文件夹不能是符号链接：{path}",
-  "A case-insensitive or Unicode-equivalent path already exists: {path}": "已有仅大小写或 Unicode 写法不同的同名路径：{path}",
-  "A path exists on disk but is not safely indexed by Obsidian: {path}": "磁盘上已有此路径，但 Obsidian 还没有为它建立索引：{path}",
-  "A file blocks the member-folder path: {path}": "成员文件夹的位置已被一个文件占用：{path}",
-  "Invalid member-folder ownership map. Preserve it and review before retrying.": "成员文件夹归属映射无效。请保留并检查后再重试。",
-  "Member-folder ownership changed. Refresh before retrying.": "成员文件夹归属已改变。请刷新后重试。",
-  "Managed member folder is missing or was replaced: {path}": "受管理的成员文件夹缺失或已被替换：{path}",
-  "Folder ownership cannot be proved. Existing handwritten folders are never adopted: {path}": "无法确认文件夹归属。Orbit 不会接管手动创建的文件夹：{path}",
-  "Save unsaved Markdown editors before renaming member folders.": "重命名成员文件夹前，请保存所有未保存的 Markdown 编辑内容。",
-  "Obsidian's open-file state is unavailable. Close files and reload before renaming folders.": "Obsidian 的打开文件状态不可用。请关闭文件并重新加载后再重命名文件夹。",
-  "Only the member can rename their managed folders after an alias change.": "修改别名后，只有成员本人能重命名其受管理的文件夹。",
-  "Enable Automatically update internal links in Obsidian before renaming member folders.": "重命名成员文件夹前，请在 Obsidian 中启用“自动更新内部链接”。",
-  "The destination already exists; no folder was renamed: {path}": "目标已存在，未重命名文件夹：{path}",
-  "The managed folder is too large for a safe automatic rename. Review it manually.": "受管理的文件夹过大，无法安全自动重命名，请手动检查。",
-  "Obsidian's link index is unavailable. Wait for indexing before renaming folders.": "Obsidian 的链接索引不可用。请等待索引完成后再重命名文件夹。",
-  "A linking note is unavailable: {path}": "引用此位置的笔记不可用：{path}",
-  "A member-folder operation is unfinished. Retry folder setup before changing the alias again.": "成员文件夹操作尚未完成。请先重试文件夹设置，再修改别名。",
-  "Both old and new member folders exist. Preserve both and resolve ownership before retrying.": "新旧成员文件夹同时存在。请保留两者并确认归属后再重试。",
-  "Both managed folder locations are missing. Preserve the ownership map and review manually.": "受管理文件夹的新旧位置均缺失。请保留归属映射并手动检查。",
-  "The personal board path contains an unmanaged document. Nothing was overwritten: {path}": "个人看板路径已有不受管理的文档。未覆盖任何内容：{path}",
-  "Personal board": "个人看板",
-  "Open personal tasks": "打开个人任务",
-  "Open notes were saved first; the folder rename continues automatically.": "已先保存打开的笔记；文件夹重命名将自动继续。",
-  "Folder rename pending: {error} Orbit retries automatically.": "文件夹重命名待完成：{error} Orbit 会自动重试。",
-  "Orbit · {name} · Folders pending": "Orbit · {name} · 文件夹待重命名",
-  "{name} · @{login} · Click to edit your alias.": "{name} · @{login} · 点击编辑别名。",
-  "Saving…": "正在保存…",
-  "@{login} · Mentioned as {token}": "@{login} · 提及写法：{token}",
-  "Alias saved. {status}": "别名已保存。{status}",
-  "Set priority and permission": "设置优先级与权限",
-  "Set document priority and permission": "设置文档优先级与权限",
-  "Priority: {priority} · Permissions: {permission}": "优先级：{priority} · 编辑权限：{permission}",
-  "Document priority and permission": "文档优先级与权限",
-  "This note's priority or permission changed meanwhile. Review the current values and save again.": "此文档的优先级或权限刚刚被修改。请查看当前值后重新保存。",
-  "Legacy orbit_author must be a single GitHub login; review it before changing contributors.": "旧版 orbit_author 只能是单个 GitHub 用户名；请检查后再修改作者。",
-  "Author must contain GitHub logins, or an explicit empty list.": "Author 必须是 GitHub 用户名列表，或明确的空列表。",
-  "Document is missing or outside the allowed scope.": "文档不存在或不在允许的范围内。",
-  "Resolve workspace diagnostics before editing document properties.": "请先解决诊断问题，再编辑文档属性。",
-  "Document changed; refresh before editing properties.": "文档已更改；请刷新后再编辑属性。",
-  "Unsupported document permission; repair it before editing.": "文档权限值不受支持；请修复后再编辑。",
-  "Source moved, was replaced, or left the watched scope. Refresh before writing.": "原文已移动、被替换或已移出扫描范围。请刷新后再写入。",
-  "The source editor has unsaved or newer text. Save it and refresh before a board/API edit.": "原文编辑器中有未保存或更新的文字。请保存并刷新后，再通过看板或 API 编辑。",
-  "Local exclusions are unavailable; repair settings before writing.": "本机排除设置不可用；请修复设置后再写入。",
-  "Refresh your Git identity before writing collaboration data.": "请先刷新身份，再写入协作数据。",
-  "Resolve journal diagnostics before writing.": "请先处理协作日志中的问题，再写入。",
-  "Unknown priority.": "未知的优先级。",
-  "Unknown permission.": "未知的权限。",
-  "Invalid editors.": "编辑者列表无效。",
-  "Your member task files are excluded by “{rule}”, so Orbit cannot create or update your task list and personal board. Remove that exclusion from the shared scope or Identity settings.": "你的成员任务文件被“{rule}”排除，Orbit 无法创建或更新你的任务清单和个人看板。请从扫描范围或 Orbit Identity 设置中移除这条排除规则。",
-  "@All": "@所有人",
-  "Notify every member": "通知所有成员",
-  "Mention of all members": "提及所有成员",
-  "This alias is reserved for mentioning everyone.": "此别名保留用于提及所有人，请换一个别名。",
-  "The comment was deleted, but its Markdown projection could not be updated: {error}": "评论已删除，但任务文档中的评论区未能同步更新：{error}",
-  "The comment was restored, but its Markdown projection could not be updated: {error}": "评论已恢复，但任务文档中的评论区未能同步更新：{error}",
-  "The decision was restored, but its note could not be recreated: {error}": "决策已恢复，但未能重新创建它的笔记：{error}",
-  // Shared dialog parts
-  "Remove {name}": "移除 {name}",
-  "You": "我",
-  "Not joined": "未加入",
-  "Members": "成员",
-  "No members yet. Teammates appear here after they join and sync.": "还没有成员。队友加入并同步后会显示在这里。",
-  "Identity not set up": "尚未设置身份",
-  // Identity and members
-  "Identity and members": "身份与成员",
-  "Git email": "Git 邮箱",
-  "Recognized": "已识别",
-  "Not set up": "未配置",
-  "How identity works": "身份识别说明",
-  "Orbit reads your GitHub login from user.email in this vault's Git configuration. Use the noreply address shown in your GitHub email settings.": "Orbit 从此仓库 Git 配置的 user.email 中读取你的 GitHub 用户名。请使用 GitHub 邮箱设置中显示的 noreply 地址。",
-  "Copy command": "复制命令",
-  "Only the lowercase login is used. Orbit stores no email, sends nothing over the network and never commits, pulls or pushes. A noreply identity records who wrote what; it is not a sign-in or a role.": "Orbit 只使用小写用户名，不保存邮箱、不联网，也不会提交、拉取或推送。noreply 身份只用来记录谁写了什么，不是登录凭证，也不代表角色。",
-  "Refresh identity": "刷新身份",
-  "Last checked {time}": "上次检查 {time}",
-  "Waiting for the first journal check…": "正在等待首次检查协作日志…",
-  "Publish member card": "发布成员名片",
-  "Resolve card conflict": "解决名片冲突",
-  "Set user.email as shown under How identity works, then refresh.": "请按“身份识别说明”设置 user.email，然后刷新身份。",
-  "No GitHub noreply identity was found in this vault's Git configuration.": "此仓库的 Git 配置中没有找到 GitHub noreply 身份。",
-  "Your member card is not published yet.": "你的成员名片尚未发布。",
-  "Publish it so teammates see your alias and can @-mention you.": "发布后，队友才能看到你的别名并 @ 你。",
-  "Your member card has conflicting changes.": "你的成员名片有相互冲突的修改。",
-  "Open your member card and keep one alias to resolve them.": "打开成员名片，保留一个别名即可解决。",
-  "{count} collaboration record(s) cannot be read.": "有 {count} 条协作记录无法读取。",
-  "Fix the original records outside Orbit, then refresh. Orbit never deletes or silently repairs history.": "请在 Orbit 之外修复这些原始记录，然后刷新。Orbit 不会删除或悄悄修复历史记录。",
-  "Open profile of {name}": "查看 {name} 的资料",
-  // My member card
-  "Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated.": "队友会看到这个名字，并用它来 @ 你。别名会公开记录在协作日志和 Git 历史中，最多 60 个字符。你的成员文件夹和周报文件夹会随之改名，链接也会同步更新。",
-  "Refresh your identity before editing your member card.": "请先刷新身份，再编辑成员名片。",
-  "Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed.": "旧别名仍会指向你，之前的 @ 提及不会失效，因此无法删除。",
-  "Keep the alias above and resolve the conflict. All earlier aliases keep pointing to you.": "采用上面的别名并解决冲突。之前的别名仍会指向你。",
-  // New attributed note
-  "New attributed note": "新建带署名的笔记",
-  "Creates a new Markdown note that records you as its author and owner. Existing notes are never changed.": "新建一篇 Markdown 笔记，并记录你为作者和所有者。不会改动已有笔记。",
-  "Folder": "文件夹",
-  "Vault root": "仓库根目录",
-  "An existing folder. Leave it empty for the vault root.": "填写已有文件夹；留空表示仓库根目录。",
-  "Authors": "作者",
-  "Add": "添加",
-  "Add authors": "添加作者",
-  "Create": "创建",
-  "A title cannot contain / or \\.": "标题不能包含 / 或 \\。",
-  "The folder “{folder}” does not exist.": "文件夹“{folder}”不存在。",
-  "This folder already has a note with this title.": "该文件夹中已有同名笔记。",
-  "Refresh your identity before creating a note.": "请先刷新身份，再创建笔记。",
-  "Will create": "将创建",
-  "The note was created, but {name} could not be added as an author: {error}": "笔记已创建，但未能把 {name} 添加为作者：{error}",
-  // Member profile
-  "Member profile": "成员资料",
-  "Not in the roster": "不在成员列表中",
-  "Also known as": "曾用名",
-  "Open tasks": "未完成任务",
-  "Open task list": "打开任务清单",
-  "View on the board": "在看板中查看",
-  // Document priority and permission
-  "Document owner": "所有者",
-  "Team can edit": "团队可编辑",
-  "Participants only": "仅参与者",
-  "Only the owner": "仅所有者",
-  "Every member can edit.": "所有成员都可以编辑。",
-  "Only the owner, assignees and the editors chosen below can edit.": "只有所有者、负责人和下方指定的编辑者可以编辑。",
-  "Only the owner can edit.": "只有所有者可以编辑。",
-  "This document has no recorded owner, so who may edit it cannot be restricted.": "这篇文档没有记录所有者，因此无法限制编辑权限。",
-  "You do not have permission to edit this document.": "你没有编辑这篇文档的权限。",
-  "Not recorded": "未记录",
-  "Only the owner can change who may edit.": "只有所有者可以修改编辑权限。",
-  "No editors chosen": "尚未指定编辑者",
-  // Settings
-  "Identity": "身份",
-  "New notes": "新笔记",
-  "Reminders": "提醒",
-  "Privacy": "隐私",
-  "Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token.": "读取此仓库 Git 配置中 user.email 的 GitHub noreply 地址。不能手动指定用户名，也没有角色或令牌。",
-  "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
-  "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
-  "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
-  "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
-  "Save settings": "保存设置",
-  "Unsaved changes.": "有未保存的更改。",
-  "The journal refreshes when its store files change and when Git updates; a check every minute covers the rest and pauses while the window is hidden. Window focus rereads only the Git identity. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志在存储文件变化和 Git 更新时刷新，另外每分钟检查一次，窗口隐藏时暂停。窗口获得焦点时只重新读取 Git 身份。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
-  "Open Identity and members to review the problem and refresh.": "打开“身份与成员”查看问题并刷新。",
-  "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
-  "No GitHub noreply identity yet.": "尚未识别 GitHub noreply 身份。",
-  "Set this vault's Git user.email to your GitHub noreply address, then refresh.": "请把此仓库的 Git user.email 设为你的 GitHub noreply 邮箱，然后刷新。",
-  // Member pickers
-  "No member matches “{query}”.": "没有与“{query}”匹配的成员。",
-  "{count} selected": "已选 {count} 人",
-  // Journal storage tiers (status issues)
-  "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.": "协作日志即将用满：已有 {active} 条活跃条目，上限为 {limit} 条。请将已结束的讨论串标记为已解决，并结束旧决策；Orbit 随后会把已完结的历史记录移入历史记录包。",
-  "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.": "协作日志文件夹中的文件已超过 100,000 个。Orbit 仍可正常使用，但加载会变慢；请将已结束的讨论串标记为已解决并结束旧决策，以便把已完结的历史记录移入历史记录包。",
-  "Orbit could not move settled history into packs: {error}": "Orbit 未能把已完结的历史记录移入历史记录包：{error}",
-  "{count} task history file(s) could not be read and were skipped; they stay in the vault for review.": "{count} 个任务历史记录文件无法读取，已跳过；这些文件仍保留在仓库中，便于检查。",
-  "Orbit could not pack older task history records: {error}": "Orbit 未能打包较早的任务历史记录：{error}",
-  // Team settings (team.json) and device readiness
-  "Team settings must be one small JSON file.": "团队设置必须是一个较小的 JSON 文件。",
-  "The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}": "{path} 中的团队设置无效，Orbit 暂用默认设置（不指定拍板成员，不开启决策编辑）：{error}",
-  "A device readiness record must be one small JSON file.": "设备就绪记录必须是一个较小的 JSON 文件。",
-  "{count} device readiness record(s) could not be read and are ignored: {files}": "{count} 条设备就绪记录无法读取，已忽略：{files}",
-  "{count} document lifecycle record(s) could not be read and are ignored: {files}": "{count} 条文档生命周期记录无法读取，已忽略：{files}",
-  "Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false).": "团队设置只接受 tieBreaker（小写 GitHub 用户名或空文本）、decisionFormat（1 或 2）和 force（true 或 false）。",
-  "Team settings are already being saved. Please wait.": "正在保存团队设置，请稍候。",
-  "The team settings in {path} are invalid. Repair or remove the file before changing them: {error}": "{path} 中的团队设置无效。请先修复或删除该文件，再修改团队设置：{error}",
-  "Decision editing stays on once the team uses decision format 2.": "团队开始使用决策格式 2 后，决策编辑无法再关闭。",
-  "Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.": "以下成员还没有能读取决策格式 2 的 Orbit 版本：{members}。请等他们更新 Orbit，或传入 force: true。",
-  "Orbit could not record which build this device runs: {error}": "Orbit 未能记录本设备运行的版本：{error}",
-  "The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}": "{path} 中的团队设置无效，Orbit 沿用上一次有效的拍板成员（@{login}），并在文件修复前关闭决策编辑：{error}",
-  "Only the tie-breaker @{login} can change the team settings.": "只有拍板成员 @{login} 可以修改团队设置。",
-  "Orbit knows no team members yet, so it cannot check that everyone is ready. Decision format 2 stays off.": "Orbit 还不知道团队有哪些成员，无法确认每个人都已就绪，因此不开启决策格式 2。",
-  "Fix the collaboration journal's diagnostics before switching the decision format.": "请先修复协作日志中的问题，再切换决策格式。",
-  "Recorded with this build": "使用此版本记录",
-  "The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.": "团队设置文件 {path} 不存在，Orbit 沿用上一次有效的拍板成员（@{login}），并在文件恢复前关闭决策编辑。",
-  // Settings tab: Team decisions (the tie-breaker and decision format 2; 团队设置 is Orbit Sync's shared configuration)
-  "Team decisions": "团队决策",
-  "Shared with every member through {path}, and saved at once.": "通过 {path} 与全体成员共享，修改会立即保存。",
-  "Shared with every member through {path}. Refresh your GitHub identity to change them.": "通过 {path} 与全体成员共享。刷新你的 GitHub 身份后才能修改。",
-  "Repair or remove the file, then change the settings here.": "请先修复或删除该文件，再在这里修改。",
-  "Tie-breaker": "拍板成员",
-  "Breaks ties in single-choice votes, also on other members' votes. With nobody chosen, each vote's owner breaks its ties.": "单选投票平票时由此成员拍板，也包括其他成员发起的投票。未指定时，由每项投票的所有者拍板。",
-  "Not chosen": "未指定",
-  "Choose tie-breaker": "选择拍板成员",
-  "Change tie-breaker": "更换拍板成员",
-  "Decision format 2 (editing and links)": "决策格式 2（修改与关联）",
-  "Lets owners edit their votes in place (question, options, rules, voters and deadline) and link decisions to tasks, pages and other decisions, and lets the tie-breaker break ties on other members' votes. Once on, it stays on.": "开启后，所有者可以直接修改投票（问题、选项、规则、可投票成员和截止时间），决策可以关联任务、页面和其他决策，拍板成员也可以为其他成员的投票拍板。开启后无法关闭。",
-  "On since {date}, switched on by {name}. Owners edit their votes in place, decisions link tasks, pages and other decisions, and the tie-breaker breaks ties on other members' votes.": "{name} 于 {date} 开启。所有者可以直接修改投票，决策可以关联任务、页面和其他决策，拍板成员也可以为其他成员的投票拍板。",
-  "On": "已开启",
-  "Turn on": "开启",
-  "Turn on anyway": "仍要开启",
-  "Turn on now": "立即开启",
-  "Members' Orbit builds": "成员的 Orbit 版本",
-  "Ready": "已就绪",
-  "Needs an update": "需要更新",
-  "No device runs a build that reads format 2 yet.": "还没有设备运行能读取格式 2 的版本。",
-  "{members} still run an older Orbit build. Until they update, their Orbit stops syncing the shared log: it shows an error and cannot comment, vote or change tasks and decisions.": "{members} 仍在使用旧版 Orbit。更新之前，他们的 Orbit 会停止同步共享日志：会显示错误，并且无法评论、投票或修改任务和决策。",
-  "Ask them to update Orbit first; each name leaves this list once its device runs the new build.": "请先让他们更新 Orbit；设备运行新版本后，名字就不再列在这里。",
-  "Every member has at least one device on a build that reads decision format 2. Any other device still on an older build stops syncing the shared log until it updates. Once on, it cannot be switched off.": "每位成员至少有一台设备运行能读取决策格式 2 的版本。其他仍使用旧版本的设备在更新前会停止同步共享日志。开启后无法关闭。",
-  "Check with every member that each device they use Orbit on runs the new build: {members}.": "请与每位成员确认，他们使用 Orbit 的每台设备都已运行新版本：{members}。",
-  "I checked with every member that each of their devices runs the new build.": "我已与每位成员确认：他们的每台设备都已运行新版本。",
-  "When you change the tie-breaker, the ties the previous tie-breaker broke no longer count: the new tie-breaker breaks them again.": "更换拍板成员后，前一位拍板成员的拍板不再有效，需要由新的拍板成员重新拍板。",
-  "Turn on decision format 2 before {members} update? Their Orbit stops syncing the shared log until they do.": "要在 {members} 更新之前开启决策格式 2 吗？在他们更新之前，他们的 Orbit 会停止同步共享日志。",
-  "Decision format 2 is on for the team.": "已为团队开启决策格式 2。",
-  "Saved for the team.": "已为团队保存。",
-  // Orbit Sync bootstrap (orbit-identity/src/plugin.js bootstrapSync).
-  "Orbit could not turn on Orbit Sync: {error}": "Orbit 无法开启 Orbit Sync：{error}",
-  "Obsidian did not load it.": "Obsidian 未能加载它。",
-  "Orbit Sync is turned on but did not load, so this device does not sync. Let Obsidian Git sync it until Orbit Sync is fixed.": "Orbit Sync 已开启但未能加载，本设备目前不会同步。在 Orbit Sync 修复前，可改由 Obsidian Git 同步。",
-  "Let Obsidian Git sync": "改由 Obsidian Git 同步",
-  "Orbit Sync did not load; Obsidian Git syncs this device.": "Orbit Sync 未能加载；本设备由 Obsidian Git 同步。",
-  "Orbit could not turn on Obsidian Git's sync: {error}": "Orbit 无法开启 Obsidian Git 的同步：{error}",
-  "Acknowledge": "标为已读",
-  "Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.": "你的提醒。标为已读后，你的所有设备同步后都会归档它；其他成员只看到各自的提醒。",
-  "Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one.": "根据本机已有的协作记录显示提醒。标为已读会在你的所有设备上归档该提醒，但不代表任何人已收到。",
-  "Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.": "Orbit 无法读取 {path} 中旧的提醒已读记录，因此没有迁移到你的账号；该文件保持原样。",
-  "The shared Orbit Identity settings are invalid, so this device keeps its current settings: {error}": "共享的 Orbit Identity 设置无效，本机继续使用当前设置：{error}",
-  "Language of the Orbit collaboration plugins and Orbit Split View. Member aliases and note content are not translated.": "Orbit 协作插件和 Orbit Split View 的界面语言。成员别名和笔记内容不会被翻译。",
-  "Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own.": "保存在此插件的 data.json 中，不写入协作日志。由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里。",
-  "Settings saved.": "设置已保存。",
-  "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
-  "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.": "由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里；否则这些设置只保存在本机。",
-  "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
-  "Admin": "管理员",
-  "Admins": "管理员",
-  "{members} may resolve, delete and restore others' comments (never change their words) and change others' tasks, documents and decisions.": "{members} 可以解决、删除和恢复他人的评论（但不能改动评论内容），并修改他人的任务、文档和决策。",
-  "Nobody: Orbit Sync's team file names no maintainers.": "暂无：Orbit Sync 的团队文件没有指定维护者。",
-  "Text width": "正文宽度",
-  "Text width: {px} px ({value})": "正文宽度：{px} px（{value}）",
-  "Text width: {px} px ({value}). Click the number to reset it to the team default ({team}).": "正文宽度：{px} px（{value}）。点击数值恢复为团队默认值（{team}）。",
-  "This note sets its own width: {px} px ({value}, {property}). The slider still sets this device's width for other notes; click to reset it to the team default ({team}).": "此笔记设置了自己的宽度：{px} px（{value}，{property}）。滑块仍会调整本机其他笔记的宽度；点击可恢复为团队默认值（{team}）。",
-  "Make text wider": "加宽正文",
-  "Make text narrower": "收窄正文",
-  "Reset text width": "恢复默认正文宽度",
-  "Show the text width slider": "显示正文宽度滑块",
-  "A slider and its value in the status bar set how wide notes are on this device. Each device keeps its own width; clicking the value goes back to the team default.": "状态栏中的滑块和数值设置本机笔记的显示宽度。每台设备各自保存自己的宽度；点击数值即恢复为团队默认值。",
-  "Team default width": "团队默认宽度",
-  "The width of devices that have not chosen their own: 0 is Obsidian's 700 px, each step adds 10 px, 100 is 1700 px.": "尚未自行调整的设备使用此宽度：0 即 Obsidian 默认的 700 px，每一级增加 10 px，100 为 1700 px。",
-  "Slider length": "滑块长度",
-  "Length of the status-bar slider in pixels (60–240).": "状态栏滑块的长度，单位为像素（60–240）。",
-  "The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).": "只有在 Obsidian 的“缩减栏宽”（设置 → 编辑器）开启时，宽度才会生效。笔记可以用属性 editor-width（0–100）设置自己的宽度。",
-  "Member folders": "成员文件夹",
-  "Member root": "成员根目录",
-  "Where a member's folder is created: <member root>/<alias> (@<login>). Folders that already exist are found by their bindings wherever they are moved. Default: 团队/成员与分工.": "新建成员文件夹的位置：<成员根目录>/<别名> (@<账号>)。已有的文件夹无论移到哪里，都按其绑定文件找到。默认：团队/成员与分工。",
-  "Weekly folder": "周报文件夹",
-  "Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报.": "新建成员周报文件夹的位置：{member} 表示成员文件夹，{name} 表示“<别名> (@<账号>)”。默认：团队/进展汇报/周报/{name}；周报文件夹放在成员文件夹内时：{member}/周报。",
-  "Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying.": "两个文件夹带有同一个成员文件夹绑定。请保留两者，确认归属后再重试。",
-  // 0.1.0-dev.5: the canonical property writer, 规范全部文档属性 and 重建缓存并清理.
-  "Normalize all document properties": "规范全部文档属性",
-  "Rebuild caches and clean up": "重建缓存并清理",
-  "The properties of {path} were left as they are because of {reason}. Fix them by hand.": "{path} 的属性保持原样，原因是{reason}。请手动修正。",
-  "Orbit set today's date in {path} but did not add you to its Author property: that property holds something other than GitHub logins. Fix it by hand.": "Orbit 已把 {path} 的日期更新为今天，但没有把你加入 Author 属性：该属性含有 GitHub 账号以外的内容。请手动修正。",
-  "Only a maintainer can compact the task history.": "只有维护者可以压缩任务历史。",
-  "History compaction is unavailable. Update the collaboration plugins together.": "无法压缩历史。请同时更新所有协作插件。",
-  "Orbit Sync is synchronizing. Try again when it has finished.": "Orbit Sync 正在同步，请在同步结束后重试。",
-  "Fix the collaboration journal's diagnostics before cleaning up.": "请先修复协作日志的诊断问题，再进行清理。",
-  "maintenance.clean takes dryRun and shared (true or false).": "maintenance.clean 接受 dryRun 和 shared（true 或 false）。",
-  "Only a maintainer can clean up shared files.": "只有维护者可以清理共享文件。",
-  "Orbit is already cleaning up. Please wait.": "Orbit 正在清理，请稍候。",
-  "Orbit Sync must sync this device to clean up shared files, so the team receives them as one commit.": "清理共享文件需要由 Orbit Sync 同步本设备，这样团队会以一次提交收到这些改动。",
-  "Orbit Sync did not pause, so nothing was removed.": "Orbit Sync 没有暂停，因此没有移除任何文件。",
-  "Previous plugin build left by an installer": "安装脚本留下的旧插件版本",
-  "Temporary file of an interrupted write": "中断写入留下的临时文件",
-  "Index snapshot of another login": "其他账号的索引快照",
-  "Earlier reminder receipts (now in your account)": "旧的提醒回执（已迁入你的账号）",
-  "Journal cache": "日志缓存",
-  "Task history cache": "任务历史缓存",
-  "Path checks": "路径检查",
-  "Document lifecycle index": "文档生命周期索引",
-  "Store catalog": "存储目录",
-  "Obsidian's trash ({count} items)": "Obsidian 回收站（{count} 项）",
-  "Index snapshot that no build reads any more": "已没有版本读取的索引快照",
-  "File of a device silent for 180 days ({device})": "180 天无活动设备的文件（{device}）",
-  "{removed} removed; {failed} could not be removed: {files}": "已移除 {removed} 项；{failed} 项无法移除：{files}",
-  "{removed} removed; caches rebuilt.": "已移除 {removed} 项；缓存已重建。",
-  "Only this device's leftovers go and only caches are rebuilt. Shared history, records, other devices' files and your settings stay.": "只移除本设备的遗留文件，只重建缓存。共享历史、记录、其他设备的文件和你的设置都会保留。",
-  "This device": "本设备",
-  "Rebuilt": "将重建",
-  "Empty it yourself when you no longer need what it holds.": "确认不再需要其中内容后，请自行清空。",
-  "Show in folder": "在文件夹中显示",
-  "Shared files (maintainers)": "共享文件（维护者）",
-  "{count} index snapshot(s) stay until these devices run this build: {devices}": "{count} 个索引快照会保留到这些设备运行本版本：{devices}",
-  "Nothing to remove.": "没有需要移除的内容。",
-  "Remove {count} shared file(s) in one commit": "以一次提交移除 {count} 个共享文件",
-  "Clean up this device": "清理本设备",
-  "document.normalizeAll takes dryRun (true or false), folder (a vault folder) and limit (a positive whole number).": "document.normalizeAll 接受 dryRun（true 或 false）、folder（库中的文件夹）和 limit（正整数）。",
-  "Only a maintainer can normalize the properties of all documents.": "只有维护者可以规范全部文档的属性。",
-  "Document properties are already being normalized. Please wait.": "正在规范文档属性，请稍候。",
-  "Orbit Sync did not pause, so no document was changed.": "Orbit Sync 没有暂停，因此没有改动任何文档。",
-  // 0.1.0-dev.5 part B: owners and permissions, the getting started guide.
-  "Open the getting started guide": "打开新手指南",
-  "Owners and permissions of this note": "本笔记的负责人与权限",
-  "{count} note(s) could not be read for tasks and are set aside, so their tasks may be out of date: {files}": "有 {count} 篇笔记无法读取任务，已暂时搁置，其中的任务可能不是最新的：{files}",
-  "Update Orbit Identity to save the whiteboard layout.": "请更新 Orbit Identity 后再保存白板布局。",
-  "{count} rule(s) in {path} are invalid and restrict nothing.": "{path} 中有 {count} 条规则无效，不限制任何人。",
-  "Only a maintainer can change owners and permissions.": "只有维护者可以修改负责人与权限。",
-  "Choose a vault folder (ending in /) or a note outside hidden, private and store folders.": "请选择库中的文件夹（以 / 结尾）或笔记，不能是隐藏、私有或协作存储中的位置。",
-  "A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters.": "一条规则包含负责人和编辑者（GitHub 账号；编辑者可以是 [\"*\"]），以及不超过 200 字的职责。",
-  "enforce takes true or false.": "enforce 只接受 true 或 false。",
-  "access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to.": "access.check 接受 action（edit、create、rename、move、delete 或 manage）、path，以及可选的 actor 和 to。",
-  "{owners} in charge · you cannot edit this note": "由 {owners} 负责 · 你没有编辑权限",
-  "You cannot edit this note": "你没有编辑权限",
-  "A notice only for now": "当前仅提示",
-  "Ask to edit": "申请编辑",
-  "Owners and permissions": "负责人与权限",
-  "Nobody is in charge here; ask a maintainer.": "这里没有负责人，请联系维护者。",
-  "Asked @{login} for edit access.": "已向 @{login} 申请编辑。",
-  "No owners are set here yet.": "这里还没有设置负责人。",
-  "Editors: inherited": "编辑者：沿用上级",
-  "Editors: every member": "编辑者：所有成员",
-  "Editors: owners only": "编辑者：仅负责人",
-  "Editors: {people}": "编辑者：{people}",
-  "Nobody": "无",
-  "from {path}": "来自 {path}",
-  "Owners": "负责人",
-  "Every member": "所有成员",
-  "Owners only": "仅负责人",
-  "Duty": "职责",
-  // The owners dialog's one notice: what holds for the member here, and whether the team enforces the rules.
-  "The team enforces these rules: you may edit here.": "团队已启用这些规则：你可以在这里编辑。",
-  "The team enforces these rules: you cannot edit here.": "团队已启用这些规则：你不能在这里编辑。",
-  "These rules are only shown for now; once the team enforces them, you may still edit here.": "这些规则目前只显示、不强制执行；团队启用后你仍可以在这里编辑。",
-  "These rules are only shown for now; once the team enforces them, you cannot edit here.": "这些规则目前只显示、不强制执行；团队启用后你将不能在这里编辑。",
-  "This note's own policy": "本笔记自己的权限",
-  "Owner: {owner} · Permission: {permission}": "所有者：{owner} · 权限：{permission}",
-  "This is a collaboration guard, not confidentiality: every member's device holds the whole vault. Keep confidential material in the private folder.": "这是协作约束，不是保密：每位成员的设备上都有完整的库。需要保密的内容放在私有文件夹。",
-  "Rule for this place": "此处的规则",
-  "Add a rule for this place": "为此处添加规则",
-  "Inherited": "沿用上级",
-  "Chosen people": "指定成员",
-  "What the owners are responsible for here": "负责人在这里负责什么",
-  "Remove rule": "移除规则",
-  "Save rule": "保存规则",
-  // The dialog's history tab: its own key, because "History" reads 历史记录 in the dialogs catalog.
-  "Edit history": "历史",
-  "Reading the history…": "正在读取历史…",
-  "No changes here yet.": "这里还没有改动。",
-  "{who} · {when} · permission change": "{who} · {when} · 权限变更",
-  "{who} · {when} · {count} note(s) · +{added} −{removed}": "{who} · {when} · {count} 篇笔记 · +{added} −{removed}",
-  "Your identity is recognized": "身份已识别",
-  "Orbit knows you by the GitHub login of this vault's Git email; teammates see your display name.": "Orbit 通过本库 Git 邮箱中的 GitHub 账号认出你；队友看到的是你的显示名。",
-  "Set display name": "设置显示名",
-  "Sync is working": "同步正常",
-  "Orbit Sync saves and shares your changes every few seconds.": "Orbit Sync 每隔几秒保存并共享你的改动。",
-  "Orbit Sync is not running on this device.": "本设备没有运行 Orbit Sync。",
-  "Open sync status": "打开同步状态",
-  "Orbit tells you when someone mentions you or assigns you work.": "有人提及你或给你分配工作时，Orbit 会通知你。",
-  "Send a test notification": "发送测试通知",
-  "Get to know the three panes": "认识三栏",
-  "The upper and middle panes hold the folders for people; the lower pane holds the agents' files. The switches on the right of each pane show logs, agent documents and the pages waiting for your review.": "上、中两栏是给人看的文件夹，下栏是 Agent 的文件；每栏右侧的开关可以显示日志、Agent 文档和待我审阅的页面。",
-  "Your first task": "第一个任务",
-  "Tasks live in your member folder and on the Board.": "任务保存在你的成员文件夹中，也显示在看板上。",
-  "Your first comment": "第一条评论",
-  "Select text in a note and press the comment button beside it to start a thread there.": "在笔记中选中文字，点击旁边的评论按钮，就能在那里开始讨论。",
-  "See what everyone is doing": "看看大家在做什么",
-  "The team activity board lists what changed since your last visit.": "团队动态列出你上次查看之后的变化。",
-  "Getting started": "新手指南",
-  "Full guide": "完整指南",
-  // The guide's closing button has a key of its own: "Done" is the Board's task status (已完成) in the shared catalogs.
-  "Close the guide": "关闭指南",
-  "New members": "新成员",
-  "Full guide page": "完整指南页面",
-  "The vault note that “Full guide” in the getting started guide opens, for example 知识与指南/使用说明.md. Empty: no link.": "新手指南中“完整指南”打开的库内笔记，例如 知识与指南/使用说明.md。留空则不显示链接。",
-  "Who is in charge of which folders, from {path}. A guard in the interface, not confidentiality: every member's device holds the whole vault.": "谁负责哪些文件夹，来自 {path}。这是界面中的协作约束，不是保密：每位成员的设备上都有完整的库。",
-  "Enforce the rules": "启用规则",
-  "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 会拒绝在那里新建、移动、重命名或删除，Orbit Sync 会把这类修改留在成员的设备上、不同步给团队，这类页面也不能发布到仓库。已设置 {count} 条规则。",
-  "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
-  "The index folder, which no build uses any more": "已没有版本使用的索引文件夹",
-};
-
-},
-"orbit-collab-core/locales/board.js": (module, exports) => {
-"use strict";
-
-// English templates are stable keys; user-authored Markdown is not translated.
-module.exports = {
-  "Document review is pending; task completion does not clear it.": "文档仍待审阅；完成任务不会自动清除审阅状态。",
-  "Document tasks edit frontmatter only. Review status and original prose are preserved.": "文档任务只修改属性，保留审阅状态和原文。",
-  "Only the explicit owner can change document permissions.": "只有文档中登记的所有者才能修改文档权限。",
-  "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.": "这些属性作用于整篇原文。作者与所有者分开记录；只有登记的所有者才能修改权限。",
-  "Document discussion": "文档讨论",
-  "Review latest topic (keep draft)": "查看最新内容（保留草稿）",
-  "Open comment view": "打开评论视图",
-  "Resolved thread": "已解决的讨论",
-  "Resolve thread": "解决讨论",
-  "Reopen thread": "重新打开讨论",
-  "Orbit Board": "Orbit 看板",
-  // Board shell: the header's two rows, the Display and Filter popovers and the overflow menu.
-  "Layout": "布局",
-  "Board": "看板",
-  "Filter": "筛选",
-  "Manual order": "手动排序",
-  "Newest first": "最新在前",
-  "Recently updated": "最近更新",
-  "Latest activity": "最近动态",
-  "More actions": "更多操作",
-  "Export visible items to Canvas": "将可见条目导出为白板",
-  "Scan scope…": "扫描范围…",
-  "Apply shared view": "应用共享视图",
-  "Save current view…": "保存当前视图…",
-  "{field}: {value}": "{field}：{value}",
-  "Workspace": "工作空间",
-  "Open Orbit Board": "打开 Orbit 看板",
-  "Open board": "打开看板",
-  "Open personal board": "打开个人看板",
-  "Refresh board": "刷新看板",
-  "Refresh shared tasks": "刷新共享任务",
-  "Refresh watched folders": "刷新扫描范围",
-  "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
-  "Configure watched folders": "设置扫描范围",
-  "Workspace lists": "看板标签页",
-  "Search tasks…": "搜索任务…",
-  "Search mentions…": "搜索提及…",
-  "Search decisions…": "搜索决策…",
-  "Search discussions…": "搜索讨论…",
-  "Filter by member": "按成员筛选",
-  "Group by": "分组",
-  "Assignee": "负责人",
-  "Sort": "排序",
-  "Member": "成员",
-  "Label": "标签",
-  "Project": "项目",
-  "Cycle": "周期",
-  "Save view…": "保存视图…",
-  "Reset filters": "重置筛选",
-  "{done} / {count} complete": "已完成 {done} / {count}",
-  "All members": "全部成员",
-  "Me": "我",
-  "All statuses": "全部状态",
-  "All priorities": "全部优先级",
-  "All labels": "全部标签",
-  "All projects": "全部项目",
-  "All cycles": "全部周期",
-  "Unnamed view": "未命名视图",
-  "Needs resolution": "待解决冲突",
-  "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "这些任务的字段被同时修改而产生冲突，暂不计入看板统计和筛选。请先解决冲突，再移动或编辑。",
-  "Other assignments": "其他负责人",
-  "Add task to {label}": "在“{label}”中新建任务",
-  "No matching tasks": "没有匹配的任务",
-  "Open decisions": "未结束的决策",
-  "Closed decisions": "已结束的决策",
-  "No matching decisions": "没有匹配的决策",
-  "Unresolved decision": "未命名决策",
-  "{count} unregistered": "{count} 个未登记账号",
-  "Source references, not members: {members}": "原文中提到的账号，不是成员：{members}",
-  "Create personal task": "创建个人任务",
-  "No matching mentions or requests": "没有匹配的提及或请求",
-  "Task discussion": "任务讨论",
-  "Mention discussion": "提及讨论",
-  "Decision discussion": "决策讨论",
-  "Untitled topic": "未命名主题",
-  "No discussions match this member or search.": "没有与此成员或搜索条件匹配的讨论。",
-  "Toggle {title}": "切换“{title}”的完成状态",
-  "Toggle task": "切换任务完成状态",
-  "Task details": "任务详情",
-  "Due {date}": "截止 {date}",
-  "Assign members": "分配负责人",
-  "Edit task": "编辑任务",
-  "Move task": "移动任务",
-  "Propose decision": "发起决策",
-  "Unavailable selection": "不可用的选项",
-  "Unavailable task": "不可用的任务",
-  "Unavailable decision": "不可用的决策",
-  "Not set": "未设置",
-  "Time unavailable": "时间不可用",
-  "Task needs resolution": "任务待解决冲突",
-  "Parent task": "父任务",
-  "Linked decision": "关联决策",
-  "Blocked by": "前置任务",
-  "Blocking": "后续任务",
-  "{field} · conflicting versions": "{field} · 冲突版本",
-  "Unresolved": "未解决",
-  "Resolve task conflicts": "解决任务冲突",
-  "Latest saved values (your inputs below are not replaced)": "最新保存的内容（不会覆盖你在下方的输入）",
-  "Replace inputs with latest": "用最新内容替换输入",
-  "Explicitly discard this editor's unsaved inputs and load the latest saved task": "放弃未保存的输入，载入最新保存的任务",
-  "No linked decision": "不关联决策",
-  "No parent task": "无父任务",
-  "Context and planning": "背景与计划",
-  "Markdown and LaTeX are supported.": "支持 Markdown 和 LaTeX。",
-  "Labels": "标签",
-  "Separate labels with commas.": "多个标签用逗号分隔",
-  "Relationships": "关联关系",
-  "Subtasks keep their own status and remain visible when their parent is elsewhere.": "子任务保留独立状态；父任务位于其他分组时，子任务仍然可见。",
-  "Linked note": "关联笔记",
-  "Existing vault-relative Markdown path, for example Projects/Launch.md. Opening never creates a note.": "已有 Markdown 笔记的路径（相对于仓库根目录），例如 Projects/Launch.md。打开时不会新建笔记。",
-  "Link an existing shared decision. This does not set its outcome.": "关联一项已有的决策，不会改变它的结果。",
-  "Select task dependencies. Use Ctrl/Cmd to select or clear individual items; keyboard navigation is supported.": "选择前置任务。按 Ctrl/Cmd 可选择或取消单项，也支持键盘操作。",
-  "Access and organization": "权限与组织",
-  "Local collaboration rules, not a repository access control.": "这是本地执行的协作规则，不是仓库访问控制。",
-  "Rank": "顺序值",
-  "Finite number; lower ranks appear first in Manual rank order.": "填写数字；手动排序时，数值越小越靠前。",
-  "Inline tasks keep their original Markdown. Advanced fields belong to task notes; editing never silently converts a note.": "行内任务保留原始 Markdown。其他字段只适用于任务笔记；编辑不会自动把行内任务转成任务笔记。",
-  "Choose every conflicting field explicitly": "逐项选择冲突字段要保留的值",
-  "Pick a recorded version or confirm your edited value. All versions remain in history.": "选择一个已记录的版本，或确认你编辑后的值。所有版本都会保留在历史记录中。",
-  "Choose a resolution…": "选择解决方式…",
-  "Use my edited value above": "使用我在上方编辑的值",
-  "Resolve and save": "解决冲突并保存",
-  "Save task": "保存任务",
-  "Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.": "当前版本无法处理这些字段的冲突：{fields}。请更新插件，在此之前不能保存。",
-  "This task changed elsewhere. Your inputs are kept. Review the latest values before saving.": "此任务已在其他地方修改。你的输入已保留；保存前请查看最新值。",
-  "Normal edits are blocked until all conflicts are explicitly resolved.": "解决全部冲突之前，不能进行其他修改。",
-  "Task unavailable": "任务不可用",
-  "Task unavailable. Your unsent comment is kept.": "任务不可用，未发送的评论已保留。",
-  "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally.": "此任务的字段被同时修改而产生冲突，暂不计入看板统计，也不能正常移动或编辑。",
-  "Resolve conflicts": "解决冲突",
-  "Open linked note": "打开关联笔记",
-  "View linked decision": "查看关联决策",
-  "Description has conflicting versions.": "说明存在冲突版本。",
-  "Due": "截止日期",
-  "Note": "关联笔记",
-  "Decision needs resolution": "决策待解决冲突",
-  "Enable Orbit Decisions for voters and voting controls.": "启用 Orbit Decisions 以查看投票者和投票控件。",
-  "Closes": "关闭时间",
-  "Eligible": "可参与者",
-  "All locally identified participants": "所有已在本地识别身份的参与者",
-  "Recorded outcome": "已记录结论",
-  "Not finalized": "尚未确定",
-  "Open voting controls": "前往投票",
-  "Open decision's linked task": "打开决策关联的任务",
-  "Save a shared view": "保存共享视图",
-  "View name": "视图名称",
-  "Update the selected view": "更新所选视图",
-  "Only its owner can update it. Leave unchecked to save a copy.": "只有视图所有者可以更新它。不勾选则另存为副本。",
-  "This view is not editable by you; save a new copy.": "你无法编辑此视图；请保存新副本。",
-  "Save view": "保存视图",
-  "Shared views are visible to all collaborators; names and filters are not private.": "共享视图对所有成员可见，名称和筛选条件都是公开的。",
-  "Position": "位置",
-  "Watched folders": "扫描范围",
-  "Update and enable Orbit Identity first.": "请先更新并启用 Orbit Identity。",
-  "Only these folders are scanned. Agent/collaboration/tasks is always included. Hidden, private and archive paths are always excluded. One vault-relative folder per line; no wildcards.": "只扫描这些文件夹。始终包含 Agent/collaboration/tasks，始终排除隐藏、私有和归档路径。每行填写一个仓库相对路径，不支持通配符。",
-  "Include folders": "包含文件夹",
-  "Exclude folders": "排除文件夹",
-  "Save scope and scan": "保存范围并扫描",
-  "Diagnostics · originals are never changed by the board": "诊断 · 看板不会修改原始记录",
-  "Enable Orbit Identity and refresh your Git identity to join the workspace.": "启用 Orbit Identity 并刷新身份后，即可使用看板。",
-  "Orbit Identity v1 is unavailable. Enable or update Orbit Identity in Settings → Community plugins, then Refresh.": "Orbit Identity（API v1）不可用。请在“设置 → 第三方插件”中启用或更新 Orbit Identity，然后刷新。",
-  "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below.": "协作日志有问题，已暂停所有写入。请修复导致问题的同步冲突或损坏文件（不要删除历史记录），然后刷新。详见下方诊断。",
-  "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board.": "只读：请为此仓库配置 GitHub noreply Git 身份，在 Orbit Identity 中刷新身份，然后刷新看板。",
-  "Orbit Identity could not read the journal. Refresh identity and retry.": "Orbit Identity 无法读取协作日志。请刷新身份后重试。",
-  "Unable to render shared records. Refresh the board and review diagnostics.": "无法显示共享记录。请刷新看板并查看诊断。",
-  "The action could not be completed.": "无法完成此操作。",
-  "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.": "无法完成此操作。你的输入已保留；请检查当前条目和诊断后重试。",
-  "Preview unavailable. Open the source to read this content.": "无法预览，请打开原文查看。",
-  "These ranks have no space between them. Edit a task's Rank to separate them, then retry.": "相邻任务的顺序值太接近，无法插入。请先修改任务的顺序值拉开间隔，再重试。",
-  "Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.": "这些字段已在其他地方修改：{fields}。你的输入已保留；请查看最新值，重新载入后再保存。",
-  "This task is no longer available.": "此任务已不可用。",
-  "Rank must be a finite number.": "顺序值必须是数字。",
-  "Use a safe vault-relative Markdown path.": "请使用仓库内安全的 Markdown 相对路径。",
-  "Task unavailable. Your inputs are kept.": "任务不可用；你的输入已保留。",
-  "The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.": "冲突状态已变化。你的输入已保留；请查看后载入最新任务。",
-  "This version cannot resolve all conflicting fields.": "当前版本无法处理全部冲突字段。",
-  "Choose a resolution for {field}.": "请为{field}选择解决方式。",
-  "Enable Orbit Decisions to draft a proposal.": "请启用 Orbit Decisions 以发起决策。",
-  "The linked decision is not available in this journal.": "协作日志中找不到关联的决策。",
-  "Enable Orbit Decisions to vote or manage this decision.": "请启用 Orbit Decisions 以投票或管理此决策。",
-  "Enter a view name.": "请输入视图名称。",
-  "Choose a view to update first.": "请先选择需要更新的视图。",
-  "This view is unavailable, conflicted or belongs to another member. Save a copy instead.": "此视图不可用、有冲突或属于其他成员。请另存为副本。",
-  "Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.": "请在“任务”或“提及”中导出白板；决策请通过它的 Markdown 引用打开。",
-  "Other assignments is a display group, not a member. Choose a member or Unassigned.": "“其他负责人”是显示分组，不是成员。请选择成员或“未分配”。",
-  "The board filters, grouping or sort changed during the move. Retry in the current view.": "移动过程中看板筛选、分组或排序发生了变化。请在当前视图中重试。",
-  "The task is missing or has unresolved conflicts. Refresh and resolve it before moving.": "任务不存在或有未解决的冲突。请刷新并解决后再移动。",
-  "The task changed since it was displayed. Review its current column and retry the move.": "任务在显示后已发生变化。请检查其当前分组后重试移动。",
-  "Unknown status column.": "未知的状态分组。",
-  "The task changed columns. Reordering will not change its status or assignee.": "任务已变更分组。排序不会改变其状态或负责人。",
-  "The target position changed or is filtered out. Retry the move.": "目标位置已变化或被筛选隐藏。请重试移动。",
-  "Orbit Board is no longer active. Re-enable it before retrying.": "Orbit Board 已停用。请重新启用后重试。",
-  "Enable Orbit Identity v1 in Settings → Community plugins, then retry.": "请在“设置 → 第三方插件”中启用 Orbit Identity（API v1）后重试。",
-  "Orbit Board was disabled during this action. No new action was started.": "操作期间 Orbit Board 被停用，未开始新的操作。",
-  "Orbit Identity reloaded during this action. Retry with the current provider.": "操作期间 Orbit Identity 重新加载了，请重试。",
-  "Configure your vault's GitHub noreply Git identity and refresh it in Orbit Identity first.": "请先为此仓库配置 GitHub noreply Git 身份，并在 Orbit Identity 中刷新身份。",
-  "Journal errors block writes. Repair the original sync/corruption issue and refresh first.": "协作日志有错误，暂时不能写入。请先修复导致问题的同步冲突或损坏文件，然后刷新。",
-  "This board link belongs to a different vault.": "此看板链接属于其他仓库。",
-  "Choose a canonical lowercase GitHub member login.": "请使用成员的小写 GitHub 用户名。",
-  "This source changed. Refresh and review it before creating a personal task.": "原文已变化。请刷新并查看后再创建个人任务。",
-  "Task not found in the current shared journal. Refresh and review the source.": "当前协作日志中找不到此任务。请刷新并检查原文。",
-  "Unsafe note path. Use an existing vault-relative Markdown path.": "笔记路径不安全。请填写仓库内已有的 Markdown 笔记路径。",
-  "The linked Markdown note does not exist. No file was created.": "关联的 Markdown 笔记不存在，未创建任何文件。",
-  "Discussion ({count})": "讨论（{count}）",
-  "Cancel reply": "取消回复",
-  "Preview unavailable. Your text is kept.": "无法预览；文字已保留。",
-  "This topic is unavailable, conflicted or read-only. Your draft is kept.": "此主题不可用、有冲突或为只读。草稿已保留。",
-  "Identity or view changed. Your draft is kept; retry after review.": "身份或视图已变化。草稿已保留；请检查后重试。",
-  "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.": "无法保存评论；草稿已保留。请检查主题和诊断后重试。",
-  "Enter a comment first.": "请先输入评论。",
-  "The reply target is unavailable or conflicted. Your draft is kept.": "要回复的评论不可用或有冲突；草稿已保留。",
-  "Edit your comment": "编辑自己的评论",
-  "Delete your comment": "删除自己的评论",
-  "Review every version, then explicitly resolve with your text. History is retained.": "请查看每个版本，再用你的文字解决冲突。历史记录会保留。",
-  "Resolve all comment conflicts with my text": "用我的文字解决所有评论冲突",
-  "Save comment": "保存评论",
-  "Only the comment owner can edit it.": "只有评论作者可以编辑这条评论。",
-  "Comment changed. Keep your draft and reopen editing to review the latest version.": "评论已有新版本。草稿已保留，请重新打开编辑查看最新版本。",
-  "Confirm every comment conflict before saving.": "保存前请确认所有评论冲突。",
-  "Enter comment text.": "请输入评论内容。",
-  "Comment deleted. Replies and history are retained.": "评论已删除，回复和历史记录仍保留。",
-  "Comment has conflicting versions.": "评论存在冲突版本。",
-  "Replying to {member}": "正在回复 {member}",
-  "Unavailable comment": "不可用的评论",
-  "Invalid discussion context.": "讨论上下文无效。",
-  "Source document properties": "文档属性",
-  "Update document properties": "更新文档属性",
-  "Open task": "打开任务",
-  "Orbit mentions & requests": "Orbit 提及与请求",
-  "Orbit tasks": "Orbit 任务",
-  // Bases view of legacy task notes
-  "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
-  "Open task note": "打开任务笔记",
-  "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
-  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
-  // Board views (0.1.0-dev.6): layouts, grouping, sort direction, fields, density, filters and the team's default view.
-  "Display": "显示",
-  "Table": "表格",
-  "No grouping": "不分组",
-  "Created": "创建时间",
-  "Updated": "更新时间",
-  "Order": "顺序",
-  "Ascending": "升序",
-  "Descending": "降序",
-  "Fields": "字段",
-  "Density": "密度",
-  "Comfortable": "舒适",
-  "Compact": "紧凑",
-  "Show done": "显示已完成",
-  "Show canceled": "显示已取消",
-  "Due today": "今天到期",
-  "Due within 7 days": "7 天内到期",
-  "No due date": "无截止日期",
-  "No project": "无项目",
-  "Read-only": "只读",
-  "Save as team default": "设为团队默认",
-  "Saved as the team's default view.": "已设为团队默认视图。",
-  "Only a maintainer can change the team's default view.": "只有维护者可以修改团队默认视图。",
-  "These filters stay on this device and are not saved in the shared view: {fields}.": "这些筛选只保留在本机，不保存到共享视图：{fields}。",
-  "Blocked by {count}: {titles}": "有 {count} 项前置任务未完成：{titles}",
-  "{count} related tasks": "{count} 项关联任务",
-  // What "Related to me" (与我相关) includes on each tab: relevance.js and the panels' rules.
-  "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).": "与我相关：分给你的任务，以及你创建的、正等你处理的任务（待验收，或还没有负责人）。",
-  "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.": "与我相关：本身点名你的提及；打开“含 @all”后也包括提到所有人的提及。",
-  "Related to me: pages waiting for you to review them or to revise them.": "与我相关：等你审阅或等你修改的页面。",
-  "Related to me: your drafts, votes you may still answer, votes waiting for you, and closed votes you took part in.": "与我相关：你的草稿、你还能投票的进行中投票、等你处理的投票，以及你参与过的已结束投票。",
-  "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.": "与我相关：你评论过的讨论、其他成员在评论中提到你的讨论，以及你负责或被分配的条目的讨论。",
-};
-
-},
-"orbit-collab-core/locales/common.js": (module, exports) => {
-"use strict";
-
-// Vocabulary that several Orbit plugins share: record kinds, statuses, priorities, fields, permissions and common
-// actions. Every key lives in exactly one catalog, so no plugin's wording silently overrides another's.
-module.exports = {
-  // Board lists and record kinds
-  "Tasks": "任务", "Mentions & requests": "提及", "Decisions": "决策", "Posts": "讨论", "Mentions": "提及",
-  "Task": "任务", "Mention": "提及", "Request": "请求", "Discussion": "讨论", "Comments": "评论", "Activity": "动态",
-  // Task statuses (also the status headings of member task documents)
-  "Backlog": "待规划", "Todo": "待处理", "To do": "待处理", "In progress": "进行中", "In review": "待验收", "Done": "已完成", "Canceled": "已取消",
-  "backlog": "待规划", "todo": "待处理", "in-progress": "进行中", "in-review": "待验收", "done": "已完成", "canceled": "已取消",
-  "In Progress": "进行中", "In Review": "待验收",
-  // Decision statuses and voting. Decisions read 草稿 / 投票中 / 已结束, never 进行中.
-  "Draft": "草稿", "Voting": "投票中", "Closed": "已结束", "draft": "草稿", "open": "投票中", "closed": "已结束",
-  "New decision": "新建决策", "Open decision": "打开决策", "Voting mode": "投票方式", "Single choice": "单选", "Multiple choices": "多选",
-  "Quorum": "最低投票人数", "No deadline": "无截止时间", "Other": "其他", "Unavailable option": "未知选项",
-  // Priorities
-  "None": "无", "Low": "低", "Medium": "中", "High": "高", "Urgent": "紧急",
-  "none": "无", "low": "低", "medium": "中", "high": "高", "urgent": "紧急",
-  // Fields, people and permissions. The owner (所有者) is who created the record or owns the document.
-  "Priority": "优先级", "Status": "状态", "Title": "标题", "Description": "说明", "Assigned to": "负责人", "Due date": "截止日期",
-  "Owner": "所有者", "Editors": "编辑者", "Linked task": "关联任务", "Reference": "引用",
-  "Permissions": "编辑权限", "Team": "团队可编辑", "Participants": "仅参与者", "Owner only": "仅所有者",
-  "Choose member": "选择成员", "Find a member…": "查找成员…", "Choose members": "选择成员", "Unassigned": "未分配",
-  // States and placeholders
-  "Archived": "已归档", "Conflict": "冲突", "Unknown": "未知", "Untitled task": "未命名任务", "Yes": "是", "No": "否", "[deleted]": "[已删除]",
-  "Tasks and todos": "任务与待办",
-  // Actions
-  "Save": "保存", "Cancel": "取消", "Close": "关闭", "Refresh": "刷新", "Delete": "删除", "Edit": "编辑", "Reply": "回复", "Comment": "评论",
-  "Post comment": "发表评论", "Apply": "应用", "Advanced": "更多选项", "All": "全部", "My tasks": "我的任务", "Filters": "筛选", "New task": "新建任务",
-  "Open details": "打开详情", "Open source": "打开原文", "Open linked task": "打开关联任务", "Show more": "展开", "Show less": "收起", "Copied": "已复制",
-  "Click again to delete": "再次点击确认删除", "{count} comments": "{count} 条评论",
-  // Field pickers (pickers.js): searchable lists, chips, labels, projects, recurrence and date-time fields
-  "Choose": "选择", "Search…": "搜索…", "Showing {count} of {total}. Type to narrow the list.": "显示 {total} 项中的 {count} 项，输入文字可缩小范围。",
-  "Nothing matches “{query}”.": "没有与“{query}”匹配的内容。", "Nothing to choose yet.": "暂时没有可选内容。", "Untitled decision": "未命名决策",
-  "Choose tasks": "选择任务", "Choose a task": "选择任务", "Find a task…": "查找任务…", "No other tasks yet.": "还没有其他任务。",
-  "Choose a decision": "选择决策", "Find a decision…": "查找决策…", "No decisions yet.": "还没有决策。",
-  "Link documents": "关联文档", "Link": "关联", "No notes to link.": "没有可关联的笔记。", "Create “{name}”": "新建“{name}”", "New “{name}”": "新建“{name}”",
-  "Does not repeat": "不重复", "Every day": "每天", "Every weekday": "每个工作日", "Every week": "每周", "Every two weeks": "每两周", "Every month": "每月",
-  "Every {count} days": "每 {count} 天", "Every {count} weeks": "每 {count} 周", "Every {count} months": "每 {count} 个月", "Custom interval…": "自定义间隔…",
-  "{count} chosen": "已选 {count} 项", "Interval": "间隔", "Unit": "单位", "days": "天", "weeks": "周", "months": "个月", "Time": "时间",
-  // Messages
-  "Enter a title.": "请输入标题。",
-  "You do not have permission to edit this item.": "你没有此条目的编辑权限。",
-  "Only the owner can change permissions.": "只有所有者可以修改权限。",
-  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。",
-  "Enable Orbit Decisions to open this decision.": "请启用 Orbit Decisions 以打开这项决策。",
-  "This item changed during your action. Review it before deleting.": "操作期间该内容已有改动。请先查看最新内容再删除。"
-};
-
-},
-"orbit-collab-core/locales/ui-dialogs.js": (module, exports) => {
-"use strict";
-
-// Board and Identity dialogs (task details and editor, saved views, watched folders, linked decision, member and
-// document dialogs) and the Decisions lane strings that the Board shares with Orbit Decisions.
-module.exports = {
-  // Separator between field names in one line ("状态、优先级").
-  ", ": "、",
-
-  // Task details
-  "Properties": "属性",
-  "History": "历史记录",
-  "{count} conflicts": "{count} 处冲突",
-  "Add a description": "添加说明",
-  "No subtasks yet.": "还没有子任务。",
-  "Change priority": "更改优先级",
-  "Change due date": "更改截止日期",
-  "The task changed since it was displayed. Review it and try again.": "任务在打开后有了变化，请查看最新内容后重试。",
-  "Clipboard access is unavailable.": "无法访问剪贴板。",
-  "No recorded activity yet.": "还没有活动记录。",
-  "Changed {fields}": "修改了{fields}",
-  "Created the task": "创建了任务",
-  "Accepted it as a task": "转为了任务",
-  "Updated the task": "更新了任务",
-  "Changed completion": "更改了完成状态",
-  "Edited the source text": "修改了原文",
-  "The source document changed": "原文有变化",
-  "Applied a decision outcome": "应用了决策结果",
-  "Pinned the source block": "固定了原文段落",
-  // History rows of observed changes, worded passively: {fields} joins field names with "、", {name} in "Source moved
-  // to" is the note, and in the eye icon's label the member whose device recorded the change.
-  "{fields} changed": "{fields}有变化",
-  "The source text changed": "原文文字有变化",
-  "First recorded": "首次记录",
-  "Appeared in the source": "出现在原文中",
-  "Removed from the source": "已从原文中移除",
-  "Source moved to {name}": "原文移到了“{name}”",
-  "Recorded by {name}'s device; who made the change is unknown": "由 {name} 的设备记录，改动者未知",
-
-  // Date picker (orbit-collab-core/date-picker.js), shared by Board and Notify. "Today" and "Yesterday" live in notify.js.
-  "Choose a date": "选择日期",
-  "Type a date": "输入日期",
-  "Type a date: 10-28, tomorrow, next Monday": "输入日期：10-28、明天、下周一",
-  "Quick choices": "快捷选择",
-  "Tomorrow": "明天",
-  "This Friday": "本周五",
-  "Next Friday": "下周五",
-  "Next Monday": "下周一",
-  "In one week": "一周后",
-  "In two weeks": "两周后",
-  "Clear": "清除",
-  "Previous month": "上个月",
-  "Next month": "下个月",
-  "Press Enter to set": "按 Enter 确认",
-  "Unrecognized date": "无法识别该日期",
-  "Choose a date between 2000 and 2100": "请选择 2000 至 2100 年之间的日期",
-
-  // Task editor
-  "Subtask of {title}": "父任务：{title}",
-  "Task title": "任务标题",
-  "Add a description… Markdown and LaTeX are supported.": "添加说明…（支持 Markdown 和 LaTeX）",
-  "More fields": "更多字段",
-  "Create task": "创建任务",
-
-  // Saved view and scan scope
-  "Saves the current filters, grouping and sort for the whole team. Include archived stays on this device; @me means each reader.": "为全队保存当前的筛选、分组和排序。“包含已归档”只在本机生效；@me 指每位查看者自己。",
-  "For example: Open tasks this week": "例如：本周未完成的任务",
-  "You can't update this view, so a copy will be saved.": "你不能更新这个视图，将另存为副本。",
-  "Scan scope": "扫描范围",
-  "The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。{path} 始终包含；隐藏、私有和归档文件夹始终跳过。",
-  "One folder per line, for example Projects/Launch": "每行一个文件夹，例如 Projects/Launch",
-  "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "每行一个文件夹（相对于仓库根目录），不支持通配符。留空表示扫描整个仓库。",
-  "Whole vault. Or one folder per line, for example Projects/Launch": "整个仓库。也可以每行填一个文件夹，例如 Projects/Launch",
-  "Subfolders to skip inside the included folders.": "在包含的文件夹中要跳过的子文件夹。",
-  "Save and scan": "保存并扫描",
-
-  // Decisions tab and linked decision; the Decisions plugin shows the same strings. Decisions are never 进行中.
-  "Active decisions": "未结束的决策",
-  "No active decisions. Type /decision in a note to start one.": "没有未结束的决策。在笔记中输入 /决策 即可发起。",
-  "No closed decisions yet.": "还没有已结束的决策。",
-  "No decisions match the current filters.": "没有符合当前筛选的决策。",
-  "Ended {date}": "{date} 已截止",
-  "Closes {date}": "{date} 截止",
-  "{count}/{total} voted": "{count}/{total} 人已投票",
-  "Outcome: {label}": "结果：{label}",
-  "Details": "详情",
-  "Context": "背景",
-
-  // Orbit Projects: an issue's or a pull request's state, in GitHub's Chinese words. The shared "Open" (打开, a verb) and
-  // "Closed" (已结束, a vote) do not fit, so these context keys exist; in English the view shows the plain word.
-  "GitHub state: Open": "未关闭",
-  "GitHub state: Closed": "已关闭",
-};
-
-},
 "orbit-notify/src/stats-team.js": (module, exports) => {
 "use strict";
 // Orbit Notify: Orbit Collab's model of the statistics dashboard (round Feature 13, 0.1.0-dev.7), the part of the
@@ -23574,8 +19260,8 @@ module.exports = {
 const { setIcon } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const w = __orbitUse("orbit-collab-core/ui-widgets.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-const { STATUSES } = __orbitUse("orbit-collab-core/core.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { STATUSES } = __orbitUse("orbit-core/collab/core-constants.js");
 const { SMALL_EDIT_WORDS, LINK_WEIGHTS } = __orbitUse("orbit-notify/src/stats-data.js");
 
 // The default board's version: a layout a member saved under another version gives way to the default.
@@ -24715,7 +20401,7 @@ module.exports = {
 const { Notice } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const w = __orbitUse("orbit-collab-core/ui-widgets.js");
-const { t, language, registerCatalogs } = __orbitUse("orbit-collab-core/i18n.js");
+const { t, language, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
 registerCatalogs?.([{ "No widgets on the board.": "面板上没有组件。" }]);
 const { addDays } = __orbitUse("orbit-collab-core/stats.js");
 const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
@@ -25259,7 +20945,7 @@ const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const w = __orbitUse("orbit-collab-core/ui-widgets.js");
 const charts = __orbitUse("orbit-collab-core/ui-charts.js");
 const { levelsOf, levelOf, addDays } = __orbitUse("orbit-collab-core/stats.js");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const EMPTY = Object.freeze({});
 const SIZE = /^(?:[1-9]|1[0-2])x[1-6]$/;
@@ -27359,8 +23045,8 @@ const paths = require("path");
 const { Platform, setIcon } = require("obsidian");
 const { ACCEPTANCE } = __orbitUse("orbit-collab-core/notifications.js");
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES } = __orbitUse("orbit-collab-core/notify-sections.js");
-const { validLogin } = __orbitUse("orbit-collab-core/core.js");
-const { language } = __orbitUse("orbit-collab-core/i18n.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { language } = __orbitUse("orbit-core/runtime/i18n.js");
 const VIEW = "orbit-notify-inbox", DEVICE = "orbit-notify-device", RELEASES = "orbit-notify-releases", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
 // Panes: a section's share of the height stays within these bounds, and an open pane is never dragged below PANE_MIN
 // pixels (the kit's min-height); first-seen times are kept for this many rows.
@@ -27466,8 +23152,9 @@ module.exports = __orbitUse("orbit-core/collab/trajectory.js");
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { button } = __orbitUse("orbit-core/collab/ui-kit.js");
-const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = __orbitUse("orbit-core/collab/core.js");
-const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = __orbitUse("orbit-core/collab/notifications.js");
+const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = __orbitUse("orbit-core/collab/core-constants.js");
+const { decisionState, voteDeadline } = __orbitUse("orbit-core/collab/decisions-tally.js");
+const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = __orbitUse("orbit-core/collab/notification-links.js");
 
 // Review states: chip label and tone, and the lane title on the Board.
 const REVIEW_STATES = Object.freeze({
@@ -28653,12 +24340,12 @@ module.exports = { PAGE, MARGIN, nextCount, sentinel };
 const { Modal } = require("obsidian");
 const { rowId } = __orbitUse("orbit-collab-core/notifications.js");
 const { archivedPath, protectedPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
-const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 const { teamConfigPath, rootNames } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { openPlace } = __orbitUse("orbit-collab-core/reveal.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { RELEASES, DAY, HASH, readGitHeadSignature } = __orbitUse("orbit-notify/src/common.js");
 // Release records: `<tool>-v<version>.json` with exactly the fields below (CONTRACT, release records).
 const RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;
@@ -28892,7 +24579,7 @@ module.exports = { Releases, compareVersions, compareBuilds };
 // in the leaf the member's setting or the click names, comment threads, tasks and decisions in their own views.
 const { revealChange } = __orbitUse("orbit-collab-core/changes.js");
 const { openPlace, clickMode } = __orbitUse("orbit-collab-core/reveal.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { isNews, CANDIDATES, basename, record, reviewUi } = __orbitUse("orbit-notify/src/common.js");
 // The navigation matrix shared with Identity's reminder service, and the excerpt builder, loaded on first use.
 const navigation = () => __orbitUse("orbit-collab-core/reminders.js");
@@ -29532,13 +25219,13 @@ module.exports = { Lists };
 // suite's UI kit (orbit-collab-core/ui-kit.js, 0.1.0-dev.6); its rows keep their cards.
 const { ItemView, Menu, Component, MarkdownRenderer, Keymap } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
-const { sanitizeRenderedDom } = __orbitUse("orbit-core/markdown/safe-markdown.js");
+const { sanitizeRenderedDom, escapeHtmlOutsideCode } = __orbitUse("orbit-core/markdown/safe-markdown.js");
 const { displayName, activityText, reminderText, quote, plainText, plainTitle } = __orbitUse("orbit-collab-core/notifications.js");
 const { MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = __orbitUse("orbit-collab-core/notify-sections.js");
 const { mentionSpans } = __orbitUse("orbit-collab-core/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { isPersonalTaskPath } = __orbitUse("orbit-collab-core/personal-tasks.js");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { relativeTime } = kit;
 const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
 const { PAGE, nextCount, sentinel } = __orbitUse("orbit-collab-core/windowed-list.js");
@@ -30502,24 +26189,24 @@ class ReminderView extends ItemView {
           if (mine.includes(option.id)) { control.classList.add("is-current"); control.setAttribute("aria-pressed", "true"); }
         }
         add("vote", "Cast your vote", (_control, event) => plugin.openDecision(row.targetId, { ballot: true, sourcePath: docPath, event }), { icon: "vote", archive: true });
-      } else if (decisions || !docPath) {
+      } else if (decisions) {
         add("vote", "Cast your vote", (_control, event) => plugin.openDecision(row.targetId, { ballot: true, sourcePath: docPath, event }), { primary: true, archive: true });
-      } else {
+      } else if (docPath) {
         add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
       }
     }
     else if (category === "draft") {
       const docPath = record(api, "decision", row.targetId)?.values?.document || row.sourcePath || "";
-      if (plugin.decisionsApi() || !docPath) add("start", "Start voting", (_control, event) => plugin.openDecision(row.targetId, { sourcePath: docPath, event }), { primary: true });
-      else add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
+      if (plugin.decisionsApi()) add("start", "Start voting", (_control, event) => plugin.openDecision(row.targetId, { sourcePath: docPath, event }), { primary: true });
+      else if (docPath) add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
     }
     // Ending a vote happens in the dialog: decision-close stays until the vote is closed (opening the dialog is not the end).
     else if (["expired", "decision-close"].includes(category) && !facts.archived) {
       const docPath = record(api, "decision", row.targetId)?.values?.document || row.sourcePath || "";
-      if (plugin.decisionsApi() || !docPath) add("close", "End voting", (_control, event) => plugin.openDecision(row.targetId, { sourcePath: docPath, event }), { primary: true, archive: category === "expired" });
-      else add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
+      if (plugin.decisionsApi()) add("close", "End voting", (_control, event) => plugin.openDecision(row.targetId, { sourcePath: docPath, event }), { primary: true, archive: category === "expired" });
+      else if (docPath) add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
     }
-    else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
+    else if (category === "sync-conflict" && typeof plugin.syncApi()?.openConflict === "function") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
     else if (category === "release-update") {
       // Copying the prompt is the step that leads to the update; the button confirms in place.
       const copy = !plugin.releaseOf(row.targetId)?.prompt ? null : add("copy", "Copy update prompt", async control => {
@@ -30588,7 +26275,8 @@ class ReminderView extends ItemView {
       more.addEventListener("click", event => { event.stopPropagation(); if (this.expanded.has(id)) this.expanded.delete(id); else this.expanded.add(id); entry.collapsed = 0; this.measure(entry); });
       this.excerpts.set(key, entry); this.addChild(component); this.bodies.set(body, entry); this.observer?.observe(body);
       const target = doc.createElement("div");
-      entry.ready = this.rendering(() => (this.excerpts.has(key) ? MarkdownRenderer.render(this.app, source.text, target, source.sourcePath || "", component) : null)).then(() => {
+      const safeMarkdown = escapeHtmlOutsideCode(source.text);
+      entry.ready = this.rendering(() => (this.excerpts.has(key) ? MarkdownRenderer.render(this.app, safeMarkdown, target, source.sourcePath || "", component) : null)).then(() => {
         if (!this.excerpts.has(key)) return;
         sanitizeRenderedDom(target);
         // Task checkboxes in an excerpt are pictures of the note, never controls: a click on them opens the row (0.1.0).

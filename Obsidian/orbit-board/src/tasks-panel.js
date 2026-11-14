@@ -27,7 +27,7 @@ const {
 const { TaskEditorModal } = require("./task-modals");
 const { pickTasks, taskItem } = require("../../orbit-collab-core/pickers");
 const { warmRecord, linkedDecisions } = require("./decisions-panel");
-const { deletedDocument } = require("../../orbit-collab-core/notifications");
+const { deletedDocument } = require("../../orbit-core/collab/notification-links");
 const { NATURAL } = require("./view-options");
 
 // Clicks on these keep their own behavior and never open the task.

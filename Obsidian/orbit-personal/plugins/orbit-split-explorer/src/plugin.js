@@ -4,6 +4,11 @@ let Plugin, Notice, debounce, moment;
 try { ({ Plugin, Notice, debounce, moment } = require('obsidian')); } catch {}
 
 const { getCapability } = require('../../../../orbit-core/runtime/capabilities');
+const { configureI18n, registerCatalogs } = require('../../../../orbit-core/runtime/i18n');
+
+registerCatalogs([
+  require('../../../../orbit-core/locales/personal/common'),
+]);
 const {
   AGENT,
   SECTIONS,
@@ -65,6 +70,12 @@ const BasePlugin = Plugin ?? class {
 
 class SplitExplorerPlugin extends BasePlugin {
   async onload() {
+    registerCatalogs([require('../../../../orbit-core/locales/personal/common')]);
+    configureI18n(() => {
+      const lang = this.recordLanguage?.()
+        ?? (this.settings?.language === 'auto' ? globalThis.moment?.locale?.() : this.settings?.language);
+      return /^en/i.test(String(lang || '')) ? 'en' : 'zh-CN';
+    });
     this.reloaded = Boolean(this.app.workspace?.layoutReady);
     this.settings = sanitizeSettings(await this.loadData());
     this.applyLanguage();

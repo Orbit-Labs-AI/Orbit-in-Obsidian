@@ -53,7 +53,7 @@ const { t, hasTranslation, configureI18n } = require("../../orbit-core/runtime/i
 const { isUuid } = require("../../orbit-core/runtime/ids");
 const { Notice } = require("obsidian");
 const decisionBlock = id => `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\``;
-const { placeBlock } = require("../../orbit-decisions/src/placement");
+const { placeBlock } = require("../../orbit-core/collab/placement");
 
 function makeGitEnv(home) {
   const env = {

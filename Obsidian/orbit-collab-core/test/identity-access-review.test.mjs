@@ -631,7 +631,7 @@ test("V2-COMP-06, V3-06, V3-24: AccessHost loading gate, assert(), move isolatio
   assert.equal(preLoad.ok, false);
   assert.equal(preLoad.reason, "loading");
   assert.equal(preLoad.enforced, true);
-  assert.throws(() => host.assert("create", "Notes/new.md"), /loading/);
+  assert.throws(() => host.assert("create", "Notes/new.md"), /loading|仍在加载/);
 
   await host.ready();
   assert.equal(host.loaded, true);

@@ -28,6 +28,7 @@ const DECISION_LOCALES = [
   require("../../orbit-core/locales/collab/reviews"),
   require("../../orbit-core/locales/collab/ui-dialogs"),
   require("../../orbit-core/locales/collab/ui-widgets"),
+  { "Document deleted": "文档已删除" },
 ];
 registerCatalogs(DECISION_LOCALES);
 // Ending a vote (results.js), lists as options (lists.js), where a block may go (placement.js) and the quick vote (quick.js).

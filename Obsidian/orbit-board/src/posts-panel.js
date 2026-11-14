@@ -17,7 +17,7 @@ const {
 } = require("./ui");
 const { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups } = require("./rows");
 const { olderRow, coldTopics, thawTopics } = require("./decisions-panel");
-const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = require("../../orbit-collab-core/notifications");
+const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = require("../../orbit-core/collab/notification-links");
 
 // Each kind: its name and icon.
 const KIND_ICONS = { task: ["Task", "list-checks"], mention: ["Mention", "at-sign"], decision: ["Decision", "vote"], document: ["Document", "file-text"] };

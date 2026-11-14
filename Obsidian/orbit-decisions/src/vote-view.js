@@ -7,7 +7,7 @@ const { VOTE_GRACE_MS } = require("../../orbit-core/collab/core-constants");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
 const { relativeTime, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
 const { tieBreakerOf } = require("./results");
-const { boundDecision, documentArchived } = require("../../orbit-core/collab/notifications");
+const { boundDecision, documentArchived } = require("../../orbit-core/collab/notification-links");
 const { element, personName } = require("./ui");
 const { coded } = require("./errors");
 

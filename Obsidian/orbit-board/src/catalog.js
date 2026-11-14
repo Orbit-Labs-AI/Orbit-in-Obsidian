@@ -45,6 +45,7 @@ const LOCAL_CATALOG = Object.freeze({
   "Stored on “{title}” and cannot be removed: {reason}": "该关联保存在“{title}”中且无法移除：{reason}",
   "Task has unresolved conflicts: {title}": "任务“{title}”存在未解决的冲突。",
   "Task unavailable.": "任务不可用。",
+  "The note {path} is unavailable. It may have been moved or deleted.": "笔记 {path} 不可用，可能已被移动或删除。",
   "The deadline has passed. The votes are being counted; the result follows at {time}.": "截止时间已过，正在计票，{time} 出结果。",
   "Tied": "平票",
   "Tied, waiting for {name}": "平票，等待 {name} 拍板",

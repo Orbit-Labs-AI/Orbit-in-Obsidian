@@ -28,7 +28,7 @@ const {
 } = require("./ui");
 const { BoardModal, kitButton, kitField } = require("./modals");
 const { breadcrumb, fileName } = require("./mentions-panel");
-const { deletedDocument } = require("../../orbit-collab-core/notifications");
+const { deletedDocument } = require("../../orbit-core/collab/notification-links");
 const { coldRecord, retryCold, linkedDecisions, decisionState } = require("./decisions-panel");
 const { renderActivity } = require("./task-activity");
 

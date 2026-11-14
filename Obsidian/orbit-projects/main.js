@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29.48d6ad1";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29";
 const __orbitModules = {
 "orbit-projects/src/plugin.js": (module, exports) => {
 "use strict";
@@ -4512,7 +4512,8 @@ module.exports = {
   "Total": "合计",
   "Resize": "调整大小",
   "Drag to rearrange": "拖动以调整位置",
-  "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个"
+  "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个",
+  "{columns} × {rows}": "{columns} 列 × {rows} 行"
 };
 
 },
@@ -4650,6 +4651,7 @@ module.exports = Object.assign(
     "Choose members": "选择成员",
     "Unassigned": "未分配",
     "Conflict": "冲突",
+    "Members": "成员",
     "Untitled task": "未命名任务",
     "[deleted]": "[已删除]",
     "Tasks and todos": "任务与待办",
@@ -4752,7 +4754,13 @@ module.exports = {
   "Show more": "展开",
   "Show less": "收起",
   "Copied": "已复制",
-  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。"
+  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。",
+  "Clear": "清除",
+  "Conflict": "冲突",
+  "Just now": "刚刚",
+  "More": "更多",
+  "Remove {name}": "移除 {name}",
+  "Yesterday": "昨天"
 };
 
 },

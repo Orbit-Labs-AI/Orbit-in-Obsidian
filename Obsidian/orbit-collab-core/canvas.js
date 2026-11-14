@@ -1,6 +1,6 @@
 "use strict";
 
-const { STATUSES } = require("./core");
+const { STATUSES } = require("../orbit-core/collab/core-constants");
 const MAX_CANVAS_ITEMS = 200;
 const escape = text => String(text || "").replace(/[\\`*_{}\[\]()#+.!|<>$]/g, "\\$&").replace(/[\r\n]+/g, " ");
 

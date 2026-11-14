@@ -1,6 +1,8 @@
 "use strict";
 
-const { newId, validateFields, validLogin } = require("./core");
+const { validateFields } = require("../orbit-core/collab/core-constants");
+const { newId } = require("../orbit-core/runtime/ids");
+const { validLogin } = require("../orbit-core/runtime/login");
 const { digest, archivedPath } = require("./markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
 const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical } = require("./comment-anchor");
