@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const md = require("../collab/markdown.js");
 const fm = require("../markdown/frontmatter.js");
+const placement = require("../collab/placement.js");
 
 const members = [
   { id: "alice", label: "Alice" },
@@ -135,5 +136,40 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.equal(secondRescan.length, 1);
     assert.equal(secondRescan[0].id, second[0].id);
     assert.equal(secondRescan[0].source.stable, true);
+  });
+
+  it("exposes shared placement layout, blocked line detection, headings, and callout/quote prefix placement (V2-ARCH-02)", () => {
+    const sample = [
+      "---",
+      "title: Spec",
+      "---",
+      "# Overview",
+      "",
+      "```md",
+      "# Inside fence should be ignored",
+      "<!-- block-end -->",
+      "```",
+      "",
+      "> [!tip]+ Review item",
+      "> Check deployment details",
+      "",
+      "## Next Steps",
+      "- Item one",
+    ].join("\n");
+    const lines = sample.split("\n");
+    const map = placement.layout(lines);
+    assert.equal(map.body, 3);
+    assert.equal(map.blocked[0], true);
+    assert.equal(map.blocked[6], true);
+    assert.equal(map.blocked[8], false);
+    assert.deepEqual(placement.headingOf("## Next Steps"), { level: 2, text: "Next Steps" });
+    assert.equal(placement.headingOf("Not a heading"), null);
+    assert.equal(placement.blockedAt(lines.slice(0, 7).join("\n")), true);
+    assert.equal(placement.blockedAtLine({ getLine: (idx) => lines[idx] }, 6), true);
+    assert.equal(placement.blockedAtLine({ getLine: (idx) => lines[idx] }, 4), false);
+
+    const placed = placement.placeBlock(sample, { line: 12 }, { block: "```orbit-decision\n{}\n```", mention: "@alice" });
+    assert.ok(placed.text.includes("> @alice\n> ```orbit-decision"));
+    assert.ok(placed.line >= 12);
   });
 });

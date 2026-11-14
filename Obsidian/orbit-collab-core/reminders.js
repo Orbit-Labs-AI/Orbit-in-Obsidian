@@ -2,15 +2,16 @@
 
 const { Modal } = require("obsidian");
 const { digest, mentions, archivedPath, protectedPath } = require("./markdown");
-const { t } = require("./i18n");
+const { t } = require("../orbit-core/runtime/i18n");
 const kit = require("./ui-kit");
 const clean = record => record && !Object.keys(record.conflicts || {}).length;
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const DAY = 86400000;
 const { reviewState, reviewRequester, waitsFor, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = require("./review-state");
 const { revealInNote, lineKey, blockKey } = require("./reveal");
-const { decisionState } = require("./core");
-const { dateText, ACCEPTANCE, documentLifecycle, boundDecision, deletedThread } = require("./notifications");
+const { decisionState } = require("../orbit-core/collab/decisions-tally");
+const { dateText, ACCEPTANCE } = require("./notifications");
+const { documentLifecycle, boundDecision, deletedThread } = require("../orbit-core/collab/notification-links");
 const { AccountState } = require("./account-state");
 const { taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
 // Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on

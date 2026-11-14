@@ -1,6 +1,9 @@
 "use strict";
 const { parseYaml, stringifyYaml, TFile } = require("obsidian");
-const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("./core");
+const { newId } = require("../orbit-core/runtime/ids");
+const { validLogin } = require("../orbit-core/runtime/login");
+const { safeNotePath } = require("../orbit-core/storage/vault-paths");
+const { STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("../orbit-core/collab/core-constants");
 const { place, storeRoot, currentLayout, recordAt, inStore } = require("./store-layout");
 const { agentFolderOf } = require("./vault-paths");
 const { storeReadme, packsReadme, readmeFolders } = require("./store-pages");
@@ -8,7 +11,7 @@ const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, ass
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { assertCanEdit, canEdit } = require("./permissions");
 const { appendTask, updatePersonalTask, parsePersonalTasks, staleParentLabel, syncComments, emptyRegion, MANAGED_NOTICE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, removeBlocks, insertBlocks } = require("./personal-tasks");
-const { t } = require("./i18n");
+const { t } = require("../orbit-core/runtime/i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
 const { HistoryStore, observedItem, involved, stable, changedPair, sameChange } = require("./history-store");
 const { ordered, ORDER, KINDS, LEGACY_KEYS, kindOf, serialize, plan } = require("./properties");
@@ -36,11 +39,6 @@ const BOARD_FILE_BYTES = 4194304, BOARD_EVENT_MS = 300;
 const DAY_MS = 86400000, ROLL_EVERY_MS = DAY_MS, ROLL_BYTES = 262144, ROLL_STALE_MS = 90 * DAY_MS, ROLL_AGE_MS = 30 * DAY_MS, ROLL_PAUSE_MS = 120000, ROLL_RETRY_MS = 600000;
 const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const primaryText = record => record.source.text.split("\n")[(record.source.primaryLine ?? record.source.line) - record.source.line] || "";
-const stripCommentProjection = text => String(text || "").replace(/\r\n/g, "\n").replace(/\n*<!-- orbit-comments:begin [^\n]+\n[\s\S]*?<!-- orbit-comments:end [^\n]+(?:\n|$)/g, "\n").trimEnd();
-function personalTaskHead(fm, blockText) {
-  const header = { orbit_owner: fm?.orbit_owner ?? null, orbit_permission: fm?.orbit_permission || "team", orbit_editors: loginList(fm?.orbit_editors), orbit_kind: fm?.orbit_kind || "" };
-  return digest(`${stable(header)}\0${stripCommentProjection(blockText)}`);
-}
 const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors", related: "orbit_related" };
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 // Fields a conversion (promote) may set; source tracking and the stable task ID stay with the workspace.
@@ -175,7 +173,7 @@ function editProperties(parsed, match, changes, eol) {
 class WorkspaceService {
   constructor(plugin) {
     this.version = 1; this.plugin = plugin; this.app = plugin.app; this.scope = clone(DEFAULT_SCOPE); this.records = new Map(); this.files = new Map(); this.documents = new Map(); this.roster = [];
-    this.scopeError = ""; this.diagnostics = []; this.running = null; this.pending = false; this.disposed = false; this.persisted = null; this.queue = Promise.resolve(); this.personalPaths = new Set();
+    this.scopeError = ""; this.diagnostics = []; this.running = null; this.pending = false; this.disposed = false; this.persisted = null; this.queue = Promise.resolve(); this.editQueue = new Map(); this.personalPaths = new Set();
     // Record IDs seen moving into an archive (kept in this observer's index) and old paths of moves seen this session.
     this.archivedIds = new Set(); this.archivedMoves = new Set(); this.movedPaths = null;
     // Record IDs of pages deleted on the shared branch (also in archivedIds, which hides their threads).
@@ -213,6 +211,48 @@ class WorkspaceService {
   localIndexPath(actor) { return this.localFile(`index/${actor}.json`); }
   members() { return this.plugin.getMembers?.() || this.plugin.api?.getMembers?.() || [...this.roster, ...this.plugin.journal.list("member").map(record => ({ id: record.id, ...record.values }))]; }
   enqueue(operation) { const result = this.queue.then(operation); this.queue = result.catch(() => {}); return result; }
+  // Per-file write lock (for member task notes and multi-file rollovers in deterministic path order).
+  queueEdit(path, operation) {
+    const prev = this.editQueue.get(path) || Promise.resolve();
+    const result = prev.then(operation);
+    const tail = result.catch(() => {});
+    this.editQueue.set(path, tail);
+    tail.finally(() => { if (this.editQueue.get(path) === tail) this.editQueue.delete(path); });
+    return result;
+  }
+  queueEdits(paths, operation) {
+    const ordered = [...new Set(paths.filter(Boolean))].sort();
+    const next = index => index >= ordered.length ? operation() : this.queueEdit(ordered[index], () => next(index + 1));
+    return next(0);
+  }
+  async readyAccess() { await this.plugin.access?.ready?.(); }
+  accessDoc(source) {
+    if (!source?.values) return undefined;
+    return {
+      owner: source.values.owner || "",
+      permission: source.values.permission || "team",
+      editors: Array.isArray(source.values.editors) ? source.values.editors : [],
+      assignees: Array.isArray(source.assignees) ? source.assignees : (Array.isArray(source.values.assignees) ? source.values.assignees : []),
+    };
+  }
+  accessVerdict(action, path, { doc, to, actor = this.actor } = {}) {
+    const host = this.plugin.access;
+    if (typeof host?.can !== "function") return null;
+    return host.can(action, path, { actor, ...(to !== undefined ? { to } : {}), ...(doc !== undefined ? { doc } : {}) });
+  }
+  accessDenied(verdict) {
+    return Boolean(verdict && !verdict.ok && (verdict.enforced || ["loading", "protected", "manage", "unknown"].includes(verdict.reason)));
+  }
+  assertAccess(action, path, options = {}) {
+    const verdict = this.accessVerdict(action, path, options);
+    if (!this.accessDenied(verdict)) return;
+    const host = this.plugin.access;
+    const owners = Array.isArray(verdict.owners) && verdict.owners.length ? ` (${verdict.owners.map(id => `@${id}`).join(", ")})` : "";
+    const message = typeof host?.refusalText === "function"
+      ? host.refusalText(verdict, action, path)
+      : t("Access rules restrict {action} on {path}{owners}.", { action, path, owners });
+    throw new Error(message);
+  }
   allowedSource(path) {
     if (!inScope(path, this.scope) && !(safePath(path) && this.personalPaths.has(path) && !this.scope.excludedFolders.some(folder => within(path, folder)))) return false;
     try { this.plugin.validateNotePath(path); return true; } catch { return false; }
@@ -648,11 +688,6 @@ class WorkspaceService {
           const documentKey = fm.orbit_document_id || "";
           if (documentKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(documentKey)) throw new Error("Invalid orbit_document_id; review the source identity.");
           const records = scanMarkdown(path, raw, onceParseYaml, members);
-          for (const record of records) if (record.source?.personal) {
-            const blockHead = personalTaskHead(fm, record.source.text);
-            record.heads = [blockHead];
-            record.source.blockHead = blockHead;
-          }
           const parse = { stamp, records, document: { ...this.documentSnapshot(path, raw, { fm, documentHash: rawHash, editorHash: lfHash }), documentKey, file }, signature: rawHash };
           // A note read while its stamp changed is parsed again next time.
           if (stamp && stampOf() === stamp) parsed.set(path, parse);
@@ -732,7 +767,7 @@ class WorkspaceService {
         const completionMismatch = (record.values.status === "done") !== (record.source.checkStatus === "done");
         const reposition = record.source.personal && propertyChanged && record.source.section !== record.values.status;
         if ((checkboxChanged !== propertyChanged && completionMismatch) || reposition) {
-          if (!canEdit(record, this.actor, { admin: false })) continue; // An observer (an admin too) does not reconcile an owner-only task.
+          if (!canEdit(record, this.actor, { admin: false }) || this.accessDenied(this.accessVerdict("edit", record.source.path, { doc: this.accessDoc(documents.get(record.source.path)), actor: this.actor }))) continue; // An observer (an admin too) does not reconcile an owner-only or access-restricted task.
           try {
             const desired = checkboxChanged && !propertyChanged && completionMismatch ? record.source.checkStatus : record.values.status;
             await this.writeManaged(record, { status: desired }, "native-bases-reconcile", null);
@@ -1158,10 +1193,12 @@ class WorkspaceService {
   }
   async ensurePersonalTasks(member) {
     const actor = this.actor; this.assertActor(actor);
+    await this.readyAccess();
     const path = await this.memberTaskPath(member);
     if (await this.app.vault.adapter.exists(path)) return path;
     this.assertActor(actor); this.plugin.validateNotePath(path);
     if (!this.allowedSource(path)) throw new Error("The member task note is explicitly excluded.");
+    this.assertAccess("create", path, { actor });
     await this.app.vault.create(path, `${this.personalDocument(member)}\n${emptyRegion()}`);
     return path;
   }
@@ -1194,7 +1231,8 @@ class WorkspaceService {
   }
   createOne(values, id, options, actor) {
     return this.enqueue(async () => {
-      this.assertActor(actor); validateTaskPatch(values); values = clone(values); this.validateRelations(id, values);
+      this.assertActor(actor); await this.readyAccess();
+      validateTaskPatch(values); values = clone(values); this.validateRelations(id, values);
       if (!values.title?.trim()) throw new Error("Task title is required.");
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) throw new Error("Invalid task ID.");
       if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before creating tasks.");
@@ -1211,8 +1249,9 @@ class WorkspaceService {
       const file = this.app.vault.getAbstractFileByPath(path);
       if (file && !(file instanceof TFile)) throw new Error("The member task path is not a Markdown file.");
       if (beside && !file) throw new Error("The parent task note disappeared; refresh before adding a subtask.");
+      this.assertAccess(file ? "edit" : "create", path, { ...(file ? { doc: this.accessDoc(this.documents.get(path)) } : {}), actor });
       const raw = file ? await this.app.vault.read(file) : "", snapshot = this.documentSnapshot(path, raw);
-      if (file) { this.assertSourceEditor(snapshot, file, actor); assertCanEdit(snapshot, actor); }
+      if (file) { this.assertSourceEditor(snapshot, file, actor); assertCanEdit(snapshot, actor); this.assertAccess("edit", path, { doc: this.accessDoc(snapshot), actor }); }
       const data = { version: 1, id, owner: actor, title: values.title.trim(), status: "todo", assignees, priority: "none", permission: "team", editors: [], parentId: "",
         labels: [], project: "", cycle: "", due: "", note: "", decisionId: "", blockedBy: [], rank: values.rank ?? -Date.now(), archived: false, ...values };
       delete data.assignee; delete data.description; data.assignees = assignees; data.title = values.title.trim();
@@ -1240,15 +1279,19 @@ class WorkspaceService {
         scanMarkdown(path, next, parseYaml, this.members()); // Validate identities and block limits before persisting.
         return next;
       };
-      if (file) await this.app.vault.process(file, current => {
-        this.assertSourceEditor(snapshot, file, actor); check();
-        if (digest(current) !== snapshot.source.documentHash) throw new Error("Member task document changed; refresh before creating a task.");
-        assertCanEdit(this.documentSnapshot(path, current), actor); return prepare(current);
+      await this.queueEdit(path, async () => {
+        if (file) await this.app.vault.process(file, current => {
+          this.assertSourceEditor(snapshot, file, actor); check();
+          if (digest(current) !== snapshot.source.documentHash) throw new Error("Member task document changed; refresh before creating a task.");
+          const liveDoc = this.documentSnapshot(path, current);
+          assertCanEdit(liveDoc, actor); this.assertAccess("edit", path, { doc: this.accessDoc(liveDoc), actor }); return prepare(current);
+        });
+        else {
+          check(); this.assertAccess("create", path, { actor });
+          if (this.app.vault.getAbstractFileByPath(path)) throw new Error("Member task note appeared; retry without replacing it.");
+          await this.app.vault.create(path, prepare(this.personalDocument(member)));
+        }
       });
-      else {
-        check(); if (this.app.vault.getAbstractFileByPath(path)) throw new Error("Member task note appeared; retry without replacing it.");
-        await this.app.vault.create(path, prepare(this.personalDocument(member)));
-      }
       await this.audit({ action: source ? "accept-candidate-completed" : "create-task-completed", actor, taskId: id, intent, path });
       await this.scan();
       if (Array.isArray(data.related) && data.related.length) await this.syncSymmetricRelated(id, actor, data.related, []);
@@ -1282,21 +1325,24 @@ class WorkspaceService {
     this.assertEditorClean(record.source.path, record.source.editorHash || record.source.documentHash);
   }
   async writeManaged(record, patch, action = "task-update", actor = this.actor, beforeWrite = () => {}) {
-    this.assertWrite(); validateTaskPatch(patch); patch = clone(patch); this.assertSourceEditor(record);
+    this.assertWrite(); await this.readyAccess(); validateTaskPatch(patch); patch = clone(patch); this.assertSourceEditor(record);
     const writer = this.actor; assertCanEdit(record, writer, patch);
     if (patch.status === "done" && record.source.checkStatus !== "done" && primaryText(record).includes("🔁")) throw new Error("Recurring task notes cannot be completed through Board or Bases. Use an inline Tasks task for recurrence; Orbit does not clone task-note identities.");
     const file = this.app.vault.getAbstractFileByPath(record.source.path);
     if (!(file instanceof TFile) || !this.allowedSource(file.path)) throw new Error("Task source is missing or excluded.");
+    this.assertAccess("edit", file.path, { doc: this.accessDoc(this.documents.get(file.path)), actor: writer });
     // An intent names the task and the patch; the values before it are in the task's earlier records.
     const intent = await this.audit({ action: `${action}-intent`, actor, taskId: record.id, patch, path: file.path });
-    await this.app.vault.process(file, raw => {
+    const runProcess = () => this.app.vault.process(file, raw => {
       this.assertSourceEditor(record, file, writer); beforeWrite();
       if (digest(raw) !== record.source.documentHash) throw new Error("Task note changed; refresh before writing.");
+      const liveDoc = this.documentSnapshot(file.path, raw);
+      this.assertAccess("edit", file.path, { doc: this.accessDoc(liveDoc), actor: writer });
       const live = scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === record.id);
       if (!live?.source.managed) throw new Error("Task identity changed.");
       assertCanEdit(live, writer, patch); this.validateRelations(record.id, { ...live.values, ...patch }, live.values);
       if (live.source.personal) {
-        assertCanEdit(this.documentSnapshot(file.path, raw), writer);
+        assertCanEdit(liveDoc, writer);
         // Any write of the task also stores the current paths of documents that moved since (the patch's own win).
         // A write that changes the task also records when and by whom it last changed (0.1.0); a write that changes
         // nothing leaves the note byte for byte, so repeated updates stay deterministic and never churn the file.
@@ -1319,6 +1365,7 @@ class WorkspaceService {
       const updated = Object.keys(blockPatch).length ? patchBlock(raw, record, blockPatch, false, this.members()) : raw;
       return patchProperties(updated, changes, this.propertyOptions(file.path));
     });
+    await (record.source?.personal ? this.queueEdit(file.path, runProcess) : runProcess());
     await this.audit({ action: `${action}-completed`, actor, taskId: record.id, intent, path: file.path });
   }
   async syncSymmetricRelated(id, actor, added = [], removed = []) {
@@ -1331,6 +1378,7 @@ class WorkspaceService {
       try {
         if (!canEdit(other, actor, { related: nextList })) continue;
         this.assertSourceEditor(other);
+        this.assertAccess("edit", other.source.path, { doc: this.accessDoc(this.documents.get(other.source.path)), actor });
         await this._updateTask(otherId, { related: nextList }, { expectedHeads: other.heads, skipSymmetricRelated: true });
       } catch { /* Do not block healthy local cleanup on read-only, quarantined, or unsaved peers. */ }
     }
@@ -1343,13 +1391,14 @@ class WorkspaceService {
       try {
         if (!canEdit(other, actor, { related: nextList })) continue;
         this.assertSourceEditor(other);
+        this.assertAccess("edit", other.source.path, { doc: this.accessDoc(this.documents.get(other.source.path)), actor });
         await this._updateTask(otherId, { related: nextList }, { expectedHeads: other.heads, skipSymmetricRelated: true });
       } catch { /* Uneditable or quarantined peer keeps one-sided relation safely. */ }
     }
   }
   updateTask(id, patch, options = {}) { return this.enqueue(() => this._updateTask(id, patch, options)); }
   async _updateTask(id, patch, options = {}) {
-    this.assertWrite(); validateTaskPatch(patch); patch = clone(patch); const actor = this.actor;
+    this.assertWrite(); await this.readyAccess(); validateTaskPatch(patch); patch = clone(patch); const actor = this.actor;
     options.beforeWrite?.();
     let record = this.get(id); if (!record) throw new Error("Native task not found; refresh the watched folders.");
     // For personal task files, pick up non-conflicting sibling block or comment-projection writes since the last scan
@@ -1366,6 +1415,7 @@ class WorkspaceService {
     if (patch.mentions !== undefined && !record.source.personal) throw new Error("Only tasks in member task notes can link mentions.");
     if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before source edits.");
     this.assertSourceEditor(record); assertCanEdit(record, actor, patch);
+    this.assertAccess("edit", record.source.path, { doc: this.accessDoc(this.documents.get(record.source.path)), actor });
     if (options.expectedHeads && JSON.stringify(options.expectedHeads) !== JSON.stringify(record.heads)) throw new Error("Task changed after display; review before saving.");
     this.validateRelations(id, { ...record.values, ...patch }, record.values);
     const prevStored = Array.isArray(record.values.related) ? record.values.related : [];
@@ -1395,6 +1445,7 @@ class WorkspaceService {
         await this.app.vault.process(file, raw => {
           this.assertSourceEditor(record, file, actor); options.beforeWrite?.();
           if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before editing.");
+          this.assertAccess("edit", file.path, { doc: this.accessDoc(this.documentSnapshot(file.path, raw)), actor });
           const live = scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === id);
           assertCanEdit(live, actor, patch); this.validateRelations(id, { ...live.values, ...patch }, live.values);
           return patchBlock(raw, record, patch, false, this.members());
@@ -1445,13 +1496,23 @@ class WorkspaceService {
   }
   toggleTask(id, expectedHeads, options = {}) { return this.enqueue(() => this._toggleTask(id, expectedHeads, options)); }
   async _toggleTask(id, expectedHeads, options = {}) {
+    await this.readyAccess();
     const actor = this.actor; options.beforeWrite?.();
-    const record = this.get(id); if (!record) throw new Error("Refresh the source task first.");
+    let record = this.get(id); if (!record) throw new Error("Refresh the source task first.");
+    if (record.source?.personal) {
+      const file = this.app.vault.getAbstractFileByPath(record.source.path);
+      if (file instanceof TFile && this.allowedSource(file.path) && digest(await this.app.vault.read(file)) !== record.source.documentHash) {
+        await this.scan();
+        record = this.get(id);
+        if (!record) throw new Error("Refresh the source task first.");
+      }
+    }
     if (!Array.isArray(expectedHeads) || JSON.stringify(record.heads) !== JSON.stringify(expectedHeads)) throw new Error("Query the task, then provide current expectedHeads before toggling.");
     if (record.source.checkbox === null && !record.source.documentTask) throw new Error("Accept this candidate as a task first.");
     const status = record.values.status === "done" ? "todo" : "done";
     if (record.source.managed || record.source.documentTask) return this._updateTask(id, { status }, { ...options, expectedHeads });
     this.assertWrite(); this.assertSourceEditor(record); assertCanEdit(record, actor, { status });
+    this.assertAccess("edit", record.source.path, { doc: this.accessDoc(this.documents.get(record.source.path)), actor });
     if (this.diagnostics.length || JSON.stringify(record.heads) !== JSON.stringify(expectedHeads)) throw new Error("Source changed or has diagnostics; refresh before toggling.");
     const tasks = this.app.plugins?.plugins?.["obsidian-tasks-plugin"]?.apiV1;
     if (typeof tasks?.executeToggleTaskDoneCommand !== "function") {
@@ -1463,12 +1524,14 @@ class WorkspaceService {
     // Run and validate Tasks API output before writing the intent record so failed/ambiguous toggles leave no intent.
     const initialRaw = await this.app.vault.read(file);
     this.assertSourceEditor(record, file, actor);
+    this.assertAccess("edit", file.path, { doc: this.accessDoc(this.documentSnapshot(file.path, initialRaw)), actor });
     const prepared = this.computeTasksApiToggle(record, initialRaw, tasks, status);
     const intent = await this.audit({ action: "tasks-api-toggle-intent", actor, taskId: id, patch: { status }, path: file.path });
     await this.app.vault.process(file, raw => {
       this.assertSourceEditor(record, file, actor); options.beforeWrite?.();
       if (this.app.plugins?.plugins?.["obsidian-tasks-plugin"]?.apiV1 !== tasks) throw new Error("Tasks provider changed; retry after refreshing.");
       if (digest(raw) !== record.source.documentHash) throw new Error("Source changed before Tasks API toggle.");
+      this.assertAccess("edit", file.path, { doc: this.accessDoc(this.documentSnapshot(file.path, raw)), actor });
       return prepared;
     });
     await this.audit({ action: "tasks-api-toggle-completed", actor, taskId: id, intent, path: file.path });
@@ -1477,18 +1540,21 @@ class WorkspaceService {
   pinTask(id, options = {}) {
     return this.enqueue(async () => {
       const { expectedHeads } = options;
-      const actor = this.actor; this.assertWrite(); if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before linking source tasks.");
+      const actor = this.actor; this.assertWrite(); await this.readyAccess();
+      if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before linking source tasks.");
       const record = this.get(id); if (!record) throw new Error("Task is no longer indexed.");
       if (expectedHeads && JSON.stringify(record.heads) !== JSON.stringify(expectedHeads)) throw new Error("Source changed before pinning. Review the current revision.");
       if (record.source.stable) return record;
       this.assertWrite(); this.assertSourceEditor(record); assertCanEdit(record, actor);
       const file = this.app.vault.getAbstractFileByPath(record.source.path);
       if (!(file instanceof TFile) || !this.allowedSource(file.path) || this.diagnostics.length) throw new Error("Source cannot be pinned safely.");
+      this.assertAccess("edit", file.path, { doc: this.accessDoc(this.documents.get(file.path)), actor });
       const intent = await this.audit({ action: "pin-source-intent", actor, taskId: id, path: file.path });
       let pinnedHash;
       await this.app.vault.process(file, raw => {
         this.assertSourceEditor(record, file, actor);
         if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before linking.");
+        this.assertAccess("edit", file.path, { doc: this.accessDoc(this.documentSnapshot(file.path, raw)), actor });
         assertCanEdit(scanMarkdown(file.path, raw, parseYaml, this.members()).find(item => item.id === id), actor);
         const next = record.source.structure === "document" ? patchProperties(raw, { orbit_document_id: record.id }, this.propertyOptions(file.path)) : patchBlock(raw, record, {}, false, this.members());
         pinnedHash = digest(next); return next;
@@ -1570,7 +1636,7 @@ class WorkspaceService {
   }
   syncTaskComments(taskId) {
     const actor = this.actor;
-    return this.enqueue(async () => { for (let attempt = 0; ; attempt++) {
+    return this.enqueue(async () => { await this.readyAccess(); for (let attempt = 0; ; attempt++) {
       this.assertActor(actor);
       const record = this.get(taskId) || this.plugin.journal.get("task", taskId);
       if (!record) throw new Error("Task is no longer indexed.");
@@ -1580,18 +1646,25 @@ class WorkspaceService {
       // A synced edit can land before the debounced scan; refresh the index once instead of failing a fresh post.
       if (!attempt && file instanceof TFile && this.allowedSource(file.path) && digest(await this.app.vault.read(file)) !== record.source.documentHash) { await this.scan(); continue; }
       this.assertSourceEditor(record, file, actor); assertCanEdit(record, actor);
-      const raw = await this.app.vault.read(file);
-      if (digest(raw) !== record.source.documentHash) throw new Error("Task document changed; refresh before projecting comments.");
-      if (syncComments(raw, taskId, this.plugin.journal.list("comment")) === raw) return record;
-      await this.app.vault.process(file, current => {
-        this.assertSourceEditor(record, file, actor);
-        if (digest(current) !== record.source.documentHash) throw new Error("Task document changed; refresh before projecting comments.");
-        const live = scanMarkdown(file.path, current, parseYaml, this.members()).find(item => item.id === taskId);
-        assertCanEdit(live, actor); assertCanEdit(this.documentSnapshot(file.path, current), actor);
-        const next = syncComments(current, taskId, this.plugin.journal.list("comment"));
-        if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB.");
-        scanMarkdown(file.path, next, parseYaml, this.members()); return next;
+      this.assertAccess("edit", file.path, { doc: this.accessDoc(this.documents.get(file.path)), actor });
+      const changed = await this.queueEdit(file.path, async () => {
+        const raw = await this.app.vault.read(file);
+        if (digest(raw) !== record.source.documentHash) throw new Error("Task document changed; refresh before projecting comments.");
+        if (syncComments(raw, taskId, this.plugin.journal.list("comment")) === raw) return false;
+        await this.app.vault.process(file, current => {
+          this.assertSourceEditor(record, file, actor);
+          if (digest(current) !== record.source.documentHash) throw new Error("Task document changed; refresh before projecting comments.");
+          const liveDoc = this.documentSnapshot(file.path, current);
+          this.assertAccess("edit", file.path, { doc: this.accessDoc(liveDoc), actor });
+          const live = scanMarkdown(file.path, current, parseYaml, this.members()).find(item => item.id === taskId);
+          assertCanEdit(live, actor); assertCanEdit(liveDoc, actor);
+          const next = syncComments(current, taskId, this.plugin.journal.list("comment"));
+          if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB.");
+          scanMarkdown(file.path, next, parseYaml, this.members()); return next;
+        });
+        return true;
       });
+      if (!changed) return record;
       await this.scan(); return this.get(taskId);
     } });
   }
@@ -1616,6 +1689,7 @@ class WorkspaceService {
     await this.scan();
     return this.enqueue(async () => {
       try { this.assertActor(actor); } catch { return; }
+      await this.readyAccess();
       if (this.diagnostics.length) return;
       const files = new Map(), title = id => this.records.get(id)?.values.title, preserved = this.quarantinedPersistedIds();
       for (const record of this.records.values()) {
@@ -1630,10 +1704,12 @@ class WorkspaceService {
         try {
           const file = this.app.vault.getAbstractFileByPath(path);
           this.assertSourceEditor(record, file, actor);
-          await this.app.vault.process(file, raw => {
+          this.assertAccess("edit", path, { doc: this.accessDoc(this.documents.get(path)), actor });
+          await this.queueEdit(path, () => this.app.vault.process(file, raw => {
             this.assertSourceEditor(record, file, actor);
             if (digest(raw) !== record.source.documentHash) throw new Error("Member task note changed; the next run repairs it.");
-            assertCanEdit(this.documentSnapshot(path, raw), actor);
+            const liveDoc = this.documentSnapshot(path, raw);
+            assertCanEdit(liveDoc, actor); this.assertAccess("edit", path, { doc: this.accessDoc(liveDoc), actor });
             let next = raw;
             for (const id of ids) {
               const task = parsePersonalTasks(next)?.tasks.find(item => item.data.id === id);
@@ -1645,7 +1721,7 @@ class WorkspaceService {
             scanMarkdown(path, next, parseYaml, this.members());
             wrote ||= next !== raw;
             return next;
-          });
+          }));
         } catch { /* Board shows the current paths meanwhile; the task's next write stores them. */ }
       }
       if (wrote) await this.scan();
@@ -1660,6 +1736,7 @@ class WorkspaceService {
   async healRolledDuplicates(actor, live) {
     const pages = this.quarantinedDuplicatePages(actor, live);
     if (!pages.length) return 0;
+    await this.readyAccess();
     const vault = this.app.vault, liveFile = vault.getAbstractFileByPath(live);
     if (!(liveFile instanceof TFile) || !this.allowedSource(live)) return 0;
     const liveRec = [...this.records.values()].find(r => r.source.path === live);
@@ -1677,7 +1754,7 @@ class WorkspaceService {
         this.plugin.validateNotePath(page);
         const rawPage = await vault.read(pageFile), snap = this.documentSnapshot(page, rawPage);
         if (snap.values.owner !== actor) continue;
-        assertCanEdit(snap, actor);
+        assertCanEdit(snap, actor); this.assertAccess("edit", page, { doc: this.accessDoc(snap), actor });
         this.assertEditorClean(page, snap.source.editorHash || snap.source.documentHash);
         const parsed = parsePersonalTasks(rawPage);
         if (!parsed) continue;
@@ -1686,11 +1763,12 @@ class WorkspaceService {
         const nextPage = removeBlocks(rawPage, dupIds).raw;
         if (Buffer.byteLength(nextPage, "utf8") > this.scope.maxFileBytes) continue;
         scanMarkdown(page, nextPage, parseYaml, this.members());
-        await vault.process(pageFile, current => {
+        await this.queueEdit(page, () => vault.process(pageFile, current => {
           this.assertActor(actor);
+          this.assertAccess("edit", page, { doc: this.accessDoc(this.documentSnapshot(page, current)), actor });
           if (digest(current) !== digest(rawPage)) throw new Error("Rolled task note changed during duplicate cleanup.");
           return nextPage;
-        });
+        }));
         await this.audit({ action: "tasks-deduplicated", actor, ids: dupIds, path: page, live });
         healed += dupIds.length;
         await this.scan();
@@ -1928,7 +2006,7 @@ class WorkspaceService {
   // Moves the blocks of `ids` from one of `actor`'s task files to another (created when it is a missing period page),
   // then records the move once. Runs inside enqueue, on a fresh index.
   async moveTaskBlocks(actor, from, to, ids, action) {
-    this.assertActor(actor);
+    this.assertActor(actor); await this.readyAccess();
     if (!ids.length) return;
     const vault = this.app.vault, fromFile = vault.getAbstractFileByPath(from), toFile = vault.getAbstractFileByPath(to);
     const first = this.records.get(ids[0]), members = this.members();
@@ -1938,49 +2016,55 @@ class WorkspaceService {
     if (!toFile && !isRolledTaskPath(to)) throw new Error("The member task note is missing.");
     this.plugin.validateNotePath(to); this.personalPaths.add(to);
     if (!this.allowedSource(to)) throw new Error("The member task note is explicitly excluded.");
-    const rawFrom = await vault.read(fromFile), rawTo = toFile ? await vault.read(toFile) : null;
-    if (digest(rawFrom) !== this.files.get(from) || (toFile && digest(rawTo) !== this.files.get(to))) throw new Error("A member task note changed; the next run moves the tasks.");
-    assertCanEdit(this.documentSnapshot(from, rawFrom), actor);
-    if (toFile) { this.assertSourceEditor(this.documentSnapshot(to, rawTo), toFile, actor); assertCanEdit(this.documentSnapshot(to, rawTo), actor); }
-    const base = rawTo ?? this.rolledDocument(this.documentSnapshot(from, rawFrom).values.owner || actor, to, rawFrom.includes("\r\n") ? "\r\n" : "\n");
-    // The destination's IDs, read now: a block that is already there (another device moved it) is not written again,
-    // and leaves the source only when the two copies hold the same task data.
-    const there = new Map((parsePersonalTasks(base)?.tasks || []).map(task => [task.data.id, task.data]));
-    const taken = removeBlocks(rawFrom, ids);
-    for (const block of taken.blocks) if (there.has(block.data.id) && stable(there.get(block.data.id)) !== stable(block.data)) throw new Error("A task is in both member task notes with different data; both are kept for review.");
-    const fresh = taken.blocks.filter(block => !there.has(block.data.id)), moved = new Set(ids);
-    // Meta lines name a parent by a link: a parent that moved along is in the same note again, any other is where the
-    // index has it; subtasks that stay behind link their parent in its new note.
-    const title = id => this.records.get(id)?.values.title;
-    const context = (path, data, inside) => ({ path, parent: !data.parentId ? null : inside(data.parentId) ? { title: title(data.parentId), path, blockId: `orbit-${data.parentId}` }
-      : moved.has(data.parentId) ? { title: title(data.parentId), path: to, blockId: `orbit-${data.parentId}` } : this.parentLink(data.parentId) || null });
-    let nextTo = insertBlocks(base, fresh);
-    for (const block of fresh) nextTo = updatePersonalTask(nextTo, block.data.id, {}, context(to, block.data, id => moved.has(id) || there.has(id)));
-    let nextFrom = taken.raw;
-    for (const task of parsePersonalTasks(nextFrom)?.tasks || []) if (moved.has(task.data.parentId)) nextFrom = updatePersonalTask(nextFrom, task.data.id, {}, context(from, task.data, () => false));
-    for (const [path, text] of [[to, nextTo], [from, nextFrom]]) {
-      if (Buffer.byteLength(text, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB; no text was written.");
-      scanMarkdown(path, text, parseYaml, members); // Validate identities and block limits before persisting.
-    }
-    const check = () => { this.assertActor(actor); if (!this.allowedSource(to) || !this.allowedSource(from)) throw new Error("The member task note left the allowed scope."); };
-    check();
-    let created = null;
-    if (toFile) await vault.process(toFile, current => { check(); if (digest(current) !== digest(rawTo)) throw new Error("A member task note changed; the next run moves the tasks."); return nextTo; });
-    else { if (vault.getAbstractFileByPath(to)) throw new Error("Member task note appeared; retry without replacing it."); created = await vault.create(to, nextTo); }
-    try {
-      await vault.process(fromFile, current => {
-        this.assertSourceEditor(first, fromFile, actor); check();
-        if (digest(current) !== digest(rawFrom)) throw new Error("A member task note changed; the next run moves the tasks.");
-        return nextFrom;
-      });
-    } catch (error) {
-      // The source still holds every block, so the append goes back: no task may stand in two notes.
+    this.assertAccess("edit", from, { doc: this.accessDoc(this.documents.get(from)), actor });
+    this.assertAccess(toFile ? "edit" : "create", to, { ...(toFile ? { doc: this.accessDoc(this.documents.get(to)) } : {}), actor });
+    await this.queueEdits([from, to], async () => {
+      const rawFrom = await vault.read(fromFile), rawTo = toFile ? await vault.read(toFile) : null;
+      if (digest(rawFrom) !== this.files.get(from) || (toFile && digest(rawTo) !== this.files.get(to))) throw new Error("A member task note changed; the next run moves the tasks.");
+      const fromDoc = this.documentSnapshot(from, rawFrom), toDoc = toFile ? this.documentSnapshot(to, rawTo) : null;
+      assertCanEdit(fromDoc, actor); this.assertAccess("edit", from, { doc: this.accessDoc(fromDoc), actor });
+      if (toFile) { this.assertSourceEditor(toDoc, toFile, actor); assertCanEdit(toDoc, actor); this.assertAccess("edit", to, { doc: this.accessDoc(toDoc), actor }); }
+      else this.assertAccess("create", to, { actor });
+      const base = rawTo ?? this.rolledDocument(fromDoc.values.owner || actor, to, rawFrom.includes("\r\n") ? "\r\n" : "\n");
+      // The destination's IDs, read now: a block that is already there (another device moved it) is not written again,
+      // and leaves the source only when the two copies hold the same task data.
+      const there = new Map((parsePersonalTasks(base)?.tasks || []).map(task => [task.data.id, task.data]));
+      const taken = removeBlocks(rawFrom, ids);
+      for (const block of taken.blocks) if (there.has(block.data.id) && stable(there.get(block.data.id)) !== stable(block.data)) throw new Error("A task is in both member task notes with different data; both are kept for review.");
+      const fresh = taken.blocks.filter(block => !there.has(block.data.id)), moved = new Set(ids);
+      // Meta lines name a parent by a link: a parent that moved along is in the same note again, any other is where the
+      // index has it; subtasks that stay behind link their parent in its new note.
+      const title = id => this.records.get(id)?.values.title;
+      const context = (path, data, inside) => ({ path, parent: !data.parentId ? null : inside(data.parentId) ? { title: title(data.parentId), path, blockId: `orbit-${data.parentId}` }
+        : moved.has(data.parentId) ? { title: title(data.parentId), path: to, blockId: `orbit-${data.parentId}` } : this.parentLink(data.parentId) || null });
+      let nextTo = insertBlocks(base, fresh);
+      for (const block of fresh) nextTo = updatePersonalTask(nextTo, block.data.id, {}, context(to, block.data, id => moved.has(id) || there.has(id)));
+      let nextFrom = taken.raw;
+      for (const task of parsePersonalTasks(nextFrom)?.tasks || []) if (moved.has(task.data.parentId)) nextFrom = updatePersonalTask(nextFrom, task.data.id, {}, context(from, task.data, () => false));
+      for (const [path, text] of [[to, nextTo], [from, nextFrom]]) {
+        if (Buffer.byteLength(text, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB; no text was written.");
+        scanMarkdown(path, text, parseYaml, members); // Validate identities and block limits before persisting.
+      }
+      const check = () => { this.assertActor(actor); if (!this.allowedSource(to) || !this.allowedSource(from)) throw new Error("The member task note left the allowed scope."); };
+      check();
+      let created = null;
+      if (toFile) await vault.process(toFile, current => { check(); if (digest(current) !== digest(rawTo)) throw new Error("A member task note changed; the next run moves the tasks."); return nextTo; });
+      else { if (vault.getAbstractFileByPath(to)) throw new Error("Member task note appeared; retry without replacing it."); created = await vault.create(to, nextTo); }
       try {
-        const file = created || toFile;
-        if (digest(await vault.read(file)) === digest(nextTo)) { if (created) { if (typeof vault.delete === "function") await vault.delete(file); else await vault.adapter.remove(to); } else await vault.process(file, current => digest(current) === digest(nextTo) ? rawTo : current); }
-      } catch (undo) { this.plugin.logger?.warn?.("tasks.rollover-undo-failed", { path: to, error: undo?.name || "Error" }); }
-      throw error;
-    }
+        await vault.process(fromFile, current => {
+          this.assertSourceEditor(first, fromFile, actor); check();
+          if (digest(current) !== digest(rawFrom)) throw new Error("A member task note changed; the next run moves the tasks.");
+          return nextFrom;
+        });
+      } catch (error) {
+        // The source still holds every block, so the append goes back: no task may stand in two notes.
+        try {
+          const file = created || toFile;
+          if (digest(await vault.read(file)) === digest(nextTo)) { if (created) { if (typeof vault.delete === "function") await vault.delete(file); else await vault.adapter.remove(to); } else await vault.process(file, current => digest(current) === digest(nextTo) ? rawTo : current); }
+        } catch (undo) { this.plugin.logger?.warn?.("tasks.rollover-undo-failed", { path: to, error: undo?.name || "Error" }); }
+        throw error;
+      }
+    });
     for (const id of ids) this.explained.set(id, this.flushes);
     await this.audit({ action, actor, ids, path: from, to });
   }
@@ -2058,7 +2142,9 @@ class WorkspaceService {
     await this.app.workspace.getLeaf(false).openFile(file, { eState: { line: record.source.line } });
   }
   async createDocument(path, content = "") {
-    this.assertWrite(); const actor = this.actor; this.plugin.validateNotePath(path);
+    this.assertWrite(); const actor = this.actor; await this.readyAccess();
+    this.plugin.validateNotePath(path);
+    this.assertAccess("create", path, { actor });
     if (typeof content !== "string" || content.length > 1048576) throw new Error("Document content is too large.");
     if (await this.app.vault.adapter.exists(path)) throw new Error("Document exists; nothing was overwritten.");
     const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
@@ -2086,6 +2172,7 @@ class WorkspaceService {
     if (!fm.added) fm.added = localDate();
     if (!fm.updated) fm.updated = fm.added;
     this.assertActor(actor); this.plugin.validateNotePath(path);
+    this.assertAccess("create", path, { actor });
     // Canonical front matter (properties.js): serialize writes the block, plan gives every standard value its canonical
     // form. A nested value, which that form does not hold, is written as the host writes YAML.
     let text;
@@ -2098,7 +2185,7 @@ class WorkspaceService {
     await this.audit({ action: "create-document", actor, path }); return { path: file.path, authors: Array.isArray(fm.Author) ? fm.Author : [] };
   }
   async updateDocument(path, patch, expectedHash, options = {}) {
-    this.assertWrite(); const actor = this.actor;
+    this.assertWrite(); const actor = this.actor; await this.readyAccess();
     if (!patch || typeof patch !== "object" || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).some(key => ![...Object.keys(MAP).filter(key => key !== "note"), "assignee", "assignees"].includes(key))) throw new Error("Unsupported document task field.");
     validateTaskPatch(patch); patch = clone(patch);
     if (typeof expectedHash !== "string" || !/^[0-9a-f]{64}$/.test(expectedHash)) throw new Error("Provide the current full document hash before editing properties.");
@@ -2112,6 +2199,7 @@ class WorkspaceService {
       const fm = splitFrontmatter(current, parseYaml).properties;
       const record = this.documentSnapshot(path, current);
       assertCanEdit(record, actor, patch);
+      this.assertAccess("edit", path, { doc: this.accessDoc(record), actor });
       if (fm.orbit_kind !== "document-task" && Object.keys(patch).some(key => !["priority", "permission", "editors", "assignee", "assignees", "decisionId"].includes(key))) throw new Error("Mark the source as orbit_kind: document-task before editing its execution properties.");
       const task = scanMarkdown(path, current, parseYaml, this.members()).find(item => item.source.structure === "document");
       if (task) this.validateRelations(task.id, { ...task.values, ...patch }, task.values);

@@ -4,10 +4,12 @@
 // {schema: 1, id, observedBy, at, action, actor, before, after, note}. Builds before 2026-10-21 list only
 // history/*.json, so packs stay invisible to them and leave them fewer, recent files.
 const { createHash } = require("node:crypto");
-const { newId, validLogin, gitIgnores } = require("./core");
+const { newId } = require("../orbit-core/runtime/ids");
+const { validLogin } = require("../orbit-core/runtime/login");
+const { gitIgnores } = require("../orbit-core/node/git-ignores");
 const { assertPhysicalPath } = require("./markdown");
 const { place, recordAt, currentLayout, monthFolder } = require("./store-layout");
-const { t } = require("./i18n");
+const { t } = require("../orbit-core/runtime/i18n");
 
 // Layout 1: history/ and history/packs/; layout 2: log/history/<YYYY-MM>/ and log/packs/history/.
 const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");

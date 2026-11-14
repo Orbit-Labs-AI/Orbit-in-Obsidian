@@ -680,4 +680,95 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(f.hostEl.querySelector(".orbit-discussion-edit").querySelector("textarea").value, "Edited draft one");
     cleanup();
   });
+
+  test("V2-ARCH-06: discussion.js invokes composer.release() when hiding composer on submit, cancel, and thread close", async () => {
+    let releaseCalls = 0;
+    const realLiveEditor = load("../live-editor.js");
+    const spyLiveEditor = {
+      ...realLiveEditor,
+      createLiveEditor(app, parent, options) {
+        const editor = realLiveEditor.createLiveEditor(app, parent, options);
+        const origRelease = editor.release;
+        editor.release = () => {
+          releaseCalls++;
+          return origRelease?.();
+        };
+        return editor;
+      },
+    };
+    const { renderDiscussion } = load("../discussion.js", { overrides: { "./live-editor": spyLiveEditor } });
+    const f = makeDiscussionFixture({ actor: "alice", owner: "alice" });
+    const cleanup = renderDiscussion(f.hostEl, {
+      app: f.app, owner: f.ownerComp, topicKind: "document", topicId: "topic-1",
+      sourcePath: "Notes/a.md", initiallyOpen: true, showComposer: false, collapsed: false,
+    });
+    await tick();
+
+    // Open composer via Start button, type text, submit -> composer hides and release() is called.
+    const startBtn = f.hostEl.querySelector(".orbit-discussion-start");
+    assert.ok(startBtn);
+    startBtn.emit("click");
+    const composerEl = f.hostEl.querySelector(".orbit-discussion-composer");
+    assert.ok(composerEl);
+    const textarea = composerEl.querySelector("textarea");
+    assert.ok(textarea);
+    textarea.value = "Submitting comment";
+    textarea.emit("input");
+    const beforeSubmit = releaseCalls;
+    const postBtn = f.hostEl.querySelector(".orbit-discussion-post");
+    assert.ok(postBtn);
+    postBtn.emit("click");
+    await tick();
+    assert.ok(releaseCalls > beforeSubmit, "submit must release active editor");
+
+    // Re-open composer, click Cancel -> release() is called.
+    startBtn.emit("click");
+    const cancelBtn = f.hostEl.querySelector(".orbit-discussion-cancel");
+    assert.ok(cancelBtn);
+    const beforeCancel = releaseCalls;
+    cancelBtn.emit("click");
+    assert.ok(releaseCalls > beforeCancel, "cancel must release active editor");
+
+    // Re-open composer and close whole discussion toggle -> release() is called.
+    startBtn.emit("click");
+    const beforeClose = releaseCalls;
+    const toggleBtn = f.hostEl.querySelector(".orbit-discussion-toggle");
+    assert.ok(toggleBtn);
+    toggleBtn.emit("click");
+    assert.ok(releaseCalls > beforeClose, "closing discussion toggle must release active editor");
+    cleanup();
+  });
+
+  test("PERF-03: decoupled orbit-collab-core leaf modules load cleanly without pulling core.js or i18n.js", () => {
+    const collabCoreDir = path.resolve(__dirname, "..");
+    const fullHost = {
+      ...host,
+      ItemView: host.ItemView || class {},
+      SuggestModal: host.SuggestModal || class {},
+      EditorSuggest: host.EditorSuggest || class {},
+      Modal: host.Modal || class {},
+      Notice: host.Notice || class {},
+      Platform: { isDesktop: true },
+      parseYaml: host.parseYaml || (() => ({})),
+      stringifyYaml: host.stringifyYaml || (() => ""),
+    };
+    const targets = [
+      "changes.js", "comment-panel.js", "comment-selection.js", "discussion.js",
+      "history-compact.js", "history-store.js", "member-folders.js", "reminders.js",
+    ];
+    for (const rel of targets) {
+      const seen = new Set();
+      loadLocal(path.join(collabCoreDir, rel), fullHost, {
+        overrides: new Proxy({}, {
+          has: (_t, key) => {
+            if (typeof key === "string" && (key === "./core" || key === "./i18n" || key.endsWith("/core") || key.endsWith("/core.js") || key.endsWith("/i18n") || key.endsWith("/i18n.js"))) {
+              seen.add(key);
+            }
+            return false;
+          },
+        }),
+      });
+      assert.deepEqual([...seen], [], `${rel} must not pull barrel ./core or ./i18n`);
+    }
+  });
 });

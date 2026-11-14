@@ -63,12 +63,100 @@ function validChange(change) {
   return Boolean(change) && typeof change === "object" && typeof change.path === "string" && change.path.length > 0
     && (change.base === "" || SHA.test(change.base || "")) && SHA.test(change.head || "");
 }
-async function withGit(app, work, given = null) {
-  if (given) return work(given);
+const MAX_GIT_CONCURRENCY = 2, GIT_IDLE_MS = 15000, LIST_CACHE_MS = 3000, LIST_CACHE_MAX = 200;
+const gitPool = new Map(), givenStates = new WeakMap();
+
+function enqueueRun(state, task) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+      state.active++;
+      Promise.resolve().then(task).then(resolve, reject).finally(() => {
+        state.active--;
+        const next = state.queue.shift();
+        if (next) next();
+        else state.onIdle?.();
+      });
+    };
+    if (state.active < MAX_GIT_CONCURRENCY) start();
+    else state.queue.push(start);
+  });
+}
+
+function poolFor(root, gitPath) {
+  const key = `${root}\0${gitPath || ""}`;
+  let entry = gitPool.get(key);
+  if (!entry || entry.git?.closed || entry.git?.disposed) {
+    entry = {
+      key,
+      git: new GitHistory({ root, gitPath }),
+      active: 0,
+      queue: [],
+      cache: new Map(),
+      inFlight: new Map(),
+      timer: null,
+      onIdle() {
+        if (this.active > 0 || this.queue.length > 0) return;
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => {
+          this.timer = null;
+          if (this.active === 0 && this.queue.length === 0 && gitPool.get(key) === this) {
+            gitPool.delete(key);
+            try { this.git?.dispose(); } catch { /* Already closed. */ }
+          }
+        }, GIT_IDLE_MS);
+        this.timer.unref?.();
+      },
+    };
+    gitPool.set(key, entry);
+  }
+  return entry;
+}
+
+function stateForGiven(git) {
+  let state = givenStates.get(git);
+  if (!state) {
+    state = { active: 0, queue: [], cache: new Map(), inFlight: new Map(), timer: null, onIdle: null };
+    givenStates.set(git, state);
+  }
+  return state;
+}
+
+async function resolveGitState(app, given) {
+  if (given) return { state: stateForGiven(given), git: given, pooled: null };
   const root = app?.vault?.adapter?.getBasePath?.();
   if (typeof root !== "string" || !root) throw new Error(t("Changes need a desktop vault that is a Git repository."));
-  const git = new GitHistory({ root, gitPath: await gitBinary(app) });
-  try { return await work(git); } finally { try { git.dispose(); } catch { /* Already closed. */ } }
+  const entry = poolFor(root, await gitBinary(app));
+  return { state: entry, git: entry.git, pooled: entry };
+}
+
+function pruneListCache(cache) {
+  const now = Date.now();
+  for (const [k, v] of cache) if (now - v.at >= LIST_CACHE_MS) cache.delete(k);
+  while (cache.size > LIST_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+async function runPooled(state, git, pooled, work) {
+  return enqueueRun(state, async () => {
+    try {
+      return await work(git);
+    } catch (error) {
+      if (pooled && (error?.code === "ORBIT_GIT_DISPOSED" || git?.disposed) && gitPool.get(pooled.key) === pooled) {
+        gitPool.delete(pooled.key);
+      }
+      throw error;
+    }
+  });
+}
+
+async function withGit(app, work, given = null) {
+  if (given) return work(given);
+  const { state, git, pooled } = await resolveGitState(app, null);
+  return runPooled(state, git, pooled, work);
 }
 const blobText = (blobs, spec) => { const blob = spec ? blobs.get(spec) : null; return typeof blob?.text === "string" ? normalize(blob.text) : null; };
 const titleOf = path => String(path || "").split("/").at(-1).replace(/\.md$/i, "");
@@ -87,29 +175,48 @@ async function movedPaths(app, from) {
     return { head, paths };
   });
 }
+async function computeChanges(git, path, limit) {
+  const commits = await git.noteLog(path, limit), changes = [];
+  let open = null;
+  for (const commit of commits) {
+    const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
+    const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
+    // A change holds only its editor's work: it ends where another commit (a merge, another member's commit to any
+    // file) came in between, so base..head never carries someone else's merged text.
+    const joins = open && open.editor === editor && editor && commit.parents[0] === open.head && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
+    if (!joins) {
+      open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
+        head: commit.sha, editor, at: commit.at, firstAt: commit.at, last: commit.at, session, commits: 0 };
+      changes.push(open);
+    }
+    open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
+    if (entry.status === "D") open = null;
+  }
+  return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
+}
 // A note's changes, newest first: [{ path, oldPath, base, head, editor, at, firstAt, commits }]. path is the note's name
 // at head, oldPath its name at base ("" when the change created it). Commits by authors without a GitHub noreply address
 // count with editor "". options.git (0.1.0-dev.6): a caller's reader, left open.
 async function listChanges(app, path, { limit = LIMIT, git: given = null } = {}) {
-  return withGit(app, async git => {
-    const commits = await git.noteLog(path, limit), changes = [];
-    let open = null;
-    for (const commit of commits) {
-      const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
-      const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
-      // A change holds only its editor's work: it ends where another commit (a merge, another member's commit to any
-      // file) came in between, so base..head never carries someone else's merged text.
-      const joins = open && open.editor === editor && editor && commit.parents[0] === open.head && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
-      if (!joins) {
-        open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
-          head: commit.sha, editor, at: commit.at, firstAt: commit.at, last: commit.at, session, commits: 0 };
-        changes.push(open);
-      }
-      open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
-      if (entry.status === "D") open = null;
-    }
-    return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
-  }, given);
+  const { state, git, pooled } = await resolveGitState(app, given);
+  const cloneList = list => list.map(item => ({ ...item }));
+  const cacheKey = `${path}\0${limit}`;
+  const cached = state.cache.get(cacheKey);
+  if (cached && Date.now() - cached.at < LIST_CACHE_MS) {
+    if (typeof git.head !== "function") return cloneList(cached.value);
+    const currentHead = await git.head().catch(() => null);
+    if (currentHead && currentHead === cached.head) return cloneList(cached.value);
+  }
+  if (state.inFlight.has(cacheKey)) return cloneList(await state.inFlight.get(cacheKey));
+  const pending = runPooled(state, git, pooled, async reader => {
+    const head = typeof reader.head === "function" ? await reader.head().catch(() => null) : null;
+    const value = await computeChanges(reader, path, limit);
+    pruneListCache(state.cache);
+    state.cache.set(cacheKey, { at: Date.now(), head, value });
+    return value;
+  });
+  state.inFlight.set(cacheKey, pending);
+  try { return cloneList(await pending); } finally { state.inFlight.delete(cacheKey); }
 }
 // Both versions of a change as LF text: { before, after, oldPath } (before is "" for a created note, after null when
 // head no longer has the note). The name at base comes from the change, else from Git's rename detection. options.git: a
@@ -1031,16 +1138,22 @@ function viewClass() {
     rowOf(key) { return [...this.rail.querySelectorAll(".orbit-changes-node-row")].find(row => row.dataset.key === key) || null; }
     // Sizes and one-line summaries of the drawn changes, one Git read per page; only these facts stay, not the texts.
     async loadFacts(changes) {
-      if (!changes.length) return;
+      if (!changes.length || this.closed) return;
+      const serial = this.serial, nodesEl = this.nodesEl;
+      const stale = () => this.closed || this.serial !== serial || this.nodesEl !== nodesEl;
       let texts;
       try { texts = await readTexts(await this.reader(), changes); } catch { return; }
-      if (this.closed) return;
+      if (stale()) return;
+      let count = 0;
       for (const [change, pair] of texts) {
+        if (stale()) return;
         const key = keyOf(change), diff = lineDiff(pair.before, pair.after, { words: false }), facts = { ...sizes(diff), summary: changeSummary(diff, change) };
         this.facts.set(key, facts);
         const row = this.rowOf(change === this.sinceChange ? "since" : key), num = row?.querySelector(".mod-num"), detail = row?.querySelector(".mod-detail");
         if (num) { num.replaceChildren(); stats(num, facts); }
         if (detail && change !== this.sinceChange) { detail.textContent = summaryText(facts.summary); detail.title = detail.textContent; }
+        count++;
+        if (count < texts.size) await yieldTurn();
       }
     }
     // A click selects one node; with Shift the nodes from the last clicked one (the anchor) to this one.

@@ -6,16 +6,17 @@ const { createLiveEditor, SUBMIT_SHORTCUT } = require("./live-editor");
 const { moveNode, reveal } = require("./comment-panel");
 const { flashElement } = require("./reveal");
 const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comment-topics");
-const { newId } = require("./core");
+const { newId } = require("../orbit-core/runtime/ids");
 const { canEdit } = require("./permissions");
 const { commentTopic } = require("./comment-anchor");
 const { personColor } = require("./person-style");
-const { t, language, configureI18n } = require("./i18n");
-const { boundDecision } = require("./notifications");
+const { t, language, configureI18n, registerCatalogs } = require("../orbit-core/runtime/i18n");
+const { boundDecision } = require("../orbit-core/collab/notification-links");
 const { deleteButton } = require("./delete-button");
 const kit = require("./ui-kit");
 // Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
 const catalogs = [require("./locales/board"), require("./locales/discussion"), require("./locales/comments"), require("./locales/store"), require("./locales/common")];
+registerCatalogs(catalogs);
 
 // Posts rows may pass mention/request topics: they are task discussions.
 const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
@@ -373,7 +374,7 @@ function renderDiscussion(parent, options = {}) {
       if (draft.text === text) { draft.text = ""; if (alive) composer?.setValue(""); }
       if (draft.parentId === parentId) { draft.parentId = ""; draft.parentHeads = undefined; }
       // The composer closes after a post; focus moves to the control that opens it again.
-      draft.compose = false; focusWanted = false;
+      draft.compose = false; focusWanted = false; composer?.release?.();
       if (alive) setTimeout(() => { if (alive && !start.hidden && !body.hidden && (doc.activeElement === doc.body || !doc.activeElement)) start.focus?.({ preventScroll: true }); }, 0);
     });
   }
@@ -401,6 +402,7 @@ function renderDiscussion(parent, options = {}) {
   function cancelCompose() {
     if (showComposer && !draft.parentId) { setOpen(false); if (toggle.isConnected !== false && !toggle.hidden) toggle.focus?.({ preventScroll: true }); return; }
     draft.compose = false; draft.parentId = ""; draft.parentHeads = undefined; actionError = ""; focusWanted = false;
+    composer?.release?.();
     refresh();
     if (!start.hidden) start.focus?.({ preventScroll: true });
   }
@@ -997,6 +999,7 @@ function renderDiscussion(parent, options = {}) {
     // An archived decision shows no composer; an unsent draft stays in memory until the decision is restored.
     editorBox.hidden = !(composing || (hasDraft && !writable && !archived));
     if (open && !editorBox.hidden) ensureComposer();
+    else composer?.release?.();
     start.hidden = !editorBox.hidden || !writable || resolved;
     let closing = null;
     try { closing = open && writable && !archived ? closeTargets(api) : null; } catch { closing = null; }
@@ -1021,7 +1024,7 @@ function renderDiscussion(parent, options = {}) {
   function setOpen(next, { focus = false } = {}) {
     const changed = expanded !== Boolean(next);
     expanded = Boolean(next); draft.open = expanded;
-    if (!expanded) { focusWanted = false; watch(false); }
+    if (!expanded) { focusWanted = false; watch(false); composer?.release?.(); }
     refresh();
     if (expanded) { composer?.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer?.focus(); }
     // Hosts that frame the thread (margin notes) follow its open state.

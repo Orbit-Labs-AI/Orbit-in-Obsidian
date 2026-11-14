@@ -1,7 +1,7 @@
 "use strict";
 const { Modal, EditorSuggest, setIcon } = require("obsidian");
 const { lineContext, archivedPath, protectedPath, BROADCAST_TOKENS, isBroadcastToken } = require("./markdown");
-const { validLogin } = require("./core");
+const { validLogin } = require("../runtime/login");
 const { t } = require("../runtime/i18n");
 const kit = require("./ui-kit");
 const MAX_ALIAS_LENGTH = 60;

@@ -1087,3 +1087,131 @@ test("V3-15: non-admin review decisions allow eligible close and editor reopen w
   assert.throws(() => core.project("decision", dagId, [badReopenAfterRestrictEv, closeEv, restrictEv, rootEv]), /Only the owner may write decision history/);
   assert.throws(() => core.project("decision", dagId, [rootEv, restrictEv, closeEv, badReopenAfterRestrictEv]), /Only the owner may write decision history/);
 });
+
+test("S4-02 concurrent sibling writes: Promise.all updateTask and toggleTask preserve unrelated sibling blockHeads", async () => {
+  const f = createServiceFixture();
+  const a = await f.service.createTask({ title: "Sibling Alpha", assignees: ["alice", "bob"] });
+  const b = await f.service.createTask({ title: "Sibling Beta", assignees: ["alice", "bob"] });
+  const filePath = memberPath("alice");
+  const fm = md.splitFrontmatter(f.files.get(filePath), rawParseYaml).properties;
+
+  assert.deepEqual(a.heads, [a.source.blockHead]);
+  assert.equal(a.source.blockHead, md.taskBlockHead(fm, a.source.text));
+
+  const [updA, updB] = await Promise.all([
+    f.service.updateTask(a.id, { priority: "high" }, { expectedHeads: a.heads }),
+    f.service.updateTask(b.id, { priority: "low" }, { expectedHeads: b.heads }),
+  ]);
+  assert.equal(updA.values.priority, "high");
+  assert.equal(updB.values.priority, "low");
+  assert.notEqual(updA.heads[0], a.heads[0]);
+  assert.notEqual(updB.heads[0], b.heads[0]);
+
+  const [togA, togB] = await Promise.all([
+    f.service.toggleTask(a.id, updA.heads),
+    f.service.toggleTask(b.id, updB.heads),
+  ]);
+  assert.equal(togA.values.status, "done");
+  assert.equal(togB.values.status, "done");
+});
+
+test("V3-06: WorkspaceService enforces plugin.access.ready() and plugin.access.can() across task/document mutations", async () => {
+  const blockedNote = "Notes/Blocked/secret.md";
+  const openNote = "Notes/Open/work.md";
+  const peerNote = "Notes/Blocked/peer-task.md";
+  const blockedMentionNote = "Notes/Blocked/mention.md";
+  const peerTaskId = core.newId();
+  const docTaskId = core.newId();
+  const inlineText = frontmatterNote({ orbit_author: "alice" }, "- [ ] Blocked inline @alice\n");
+  const f = createServiceFixture({
+    [blockedNote]: inlineText,
+    [blockedMentionNote]: frontmatterNote({ orbit_author: "alice" }, "Blocked mention for @alice"),
+    [openNote]: frontmatterNote({ orbit_author: "alice", orbit_kind: "document-task", orbit_document_id: docTaskId }, "# Open work"),
+    [peerNote]: frontmatterNote({ orbit_kind: "document-task", orbit_document_id: peerTaskId, orbit_author: "alice", orbit_assignees: ["alice"] }, "# Peer Task"),
+  });
+  await f.service.scan();
+
+  let readyCalls = 0;
+  const deniedFolders = new Set(["Notes/Blocked/"]);
+  const canCalls = [];
+  f.plugin.access = {
+    async ready() { readyCalls++; },
+    can(action, targetPath, opts = {}) {
+      canCalls.push({ action, targetPath, actor: opts.actor, hasDoc: Boolean(opts.doc) });
+      for (const prefix of deniedFolders) {
+        if (targetPath.startsWith(prefix)) {
+          return { ok: false, reason: "folder", owners: ["bob"], enforced: true };
+        }
+      }
+      if (targetPath === openNote && opts.doc?.permission === "owner" && opts.doc?.owner !== opts.actor) {
+        return { ok: false, reason: "document", owners: [opts.doc.owner], enforced: true };
+      }
+      return { ok: true, reason: "", owners: [], enforced: true };
+    },
+  };
+
+  const blockedRec = f.service.list().find((r) => r.source.path === blockedNote);
+  const blockedMention = f.service.list().find((r) => r.source.path === blockedMentionNote);
+  assert.ok(blockedRec);
+  assert.ok(blockedMention);
+
+  // Blocked folder refuses updateTask, toggleTask, pinTask, createDocument, updateDocument, moveTaskBlocks.
+  await assert.rejects(f.service.updateTask(blockedRec.id, { title: "Hijacked" }), /Access rules restrict edit/);
+  await assert.rejects(f.service.toggleTask(blockedRec.id, blockedRec.heads), /Access rules restrict edit/);
+  await assert.rejects(f.service.pinTask(blockedRec.id), /Access rules restrict edit/);
+  await assert.rejects(f.service.createDocument("Notes/Blocked/new-doc.md", "# Denied"), /Access rules restrict create/);
+  assert.equal(f.files.has("Notes/Blocked/new-doc.md"), false);
+
+  // promote() catches pinTask denial in notes and still creates the task in member's editable task file.
+  const promoteNotes = [];
+  const promoted = await f.service.promote(blockedMention.id, {}, { notes: promoteNotes });
+  assert.ok(promoted.source.personal);
+  assert.equal(promoteNotes.some((msg) => /Access rules restrict/.test(msg)), true);
+
+  // syncSymmetricRelated cleanly skips peer in denied folder without blocking local edit.
+  const localTask = await f.service.createTask({ title: "Local task", assignees: ["alice"] });
+  await f.service.updateTask(localTask.id, { related: [peerTaskId] }, { expectedHeads: localTask.heads });
+  assert.deepEqual(f.service.get(localTask.id).values.related, [peerTaskId]);
+  assert.deepEqual(f.service.get(peerTaskId).values.related || [], []);
+
+  // Open note works for owner alice, then fails access check when denied folder added or permission restricted.
+  const openDocHash = md.digest(f.files.get(openNote));
+  await f.service.updateDocument(openNote, { priority: "high" }, openDocHash);
+  assert.equal(f.service.get(docTaskId).values.priority, "high");
+
+  const aliceTasks = memberPath("alice");
+  const movedTarget = rolledPath("alice", "2026 Q1");
+  deniedFolders.add(movedTarget);
+  await assert.rejects(f.service.moveTaskBlocks("alice", aliceTasks, movedTarget, [localTask.id], "tasks-rolled"), /Access rules restrict/);
+  deniedFolders.delete(movedTarget);
+
+  // Loading/unknown access verdicts fail closed even when enforced is false.
+  f.plugin.access.can = () => ({ ok: false, reason: "loading", owners: ["bob"], enforced: false });
+  await assert.rejects(f.service.createTask({ title: "During loading" }), /Access rules restrict edit/);
+  await assert.rejects(f.service.createTask({ title: "New file during loading", assignees: ["carol"] }), /Access rules restrict create/);
+  assert.ok(readyCalls >= 7);
+  assert.ok(canCalls.length >= 7);
+});
+
+test("V2-COMP-03: account-state deviceIdOf persists UUIDv4 and caches fallback when storage throws", () => {
+  const { deviceIdOf } = require("../account-state.js");
+  const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const store = new Map();
+  const app1 = {
+    loadLocalStorage: (k) => store.get(k) || null,
+    saveLocalStorage: (k, v) => { store.set(k, v); },
+  };
+  const first = deviceIdOf(app1);
+  assert.match(first, UUID_V4);
+  assert.equal(store.get("orbit-identity-device"), first);
+  assert.equal(deviceIdOf(app1), first);
+
+  const throwingApp = {
+    loadLocalStorage: () => { throw new Error("blocked"); },
+    saveLocalStorage: () => { throw new Error("blocked"); },
+  };
+  const fallback1 = deviceIdOf(throwingApp);
+  const fallback2 = deviceIdOf(throwingApp);
+  assert.match(fallback1, UUID_V4);
+  assert.equal(fallback2, fallback1);
+});

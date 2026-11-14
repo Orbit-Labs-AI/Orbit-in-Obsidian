@@ -1,6 +1,6 @@
 "use strict";
 const { rectOf } = require("./comment-panel");
-const { t } = require("./i18n");
+const { t } = require("../orbit-core/runtime/i18n");
 // Does not focus itself. Captured immutable offsets outlive toolbar focus; a
 // subsequent action still verifies the original file/editor/source revision.
 // Loaded lazily: offline tests require this module without the Obsidian host.

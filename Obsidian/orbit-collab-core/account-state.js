@@ -8,7 +8,11 @@ const {
   LOGIN,
   FUTURE,
 } = require("../orbit-core/storage/account-state");
+const { newId } = require("../orbit-core/runtime/ids");
 const { place } = require("./store-layout");
+
+const generatedDeviceIds = new WeakMap();
+let fallbackDeviceId = null;
 
 const DAY = 864e5;
 const ACCOUNTS_ROOT_OF = () => place("accounts");
@@ -102,10 +106,17 @@ function deviceIdOf(app) {
   } catch { /* Identity not ready. */ }
   try {
     const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
-    return DEVICE.test(stored || "") ? stored : null;
-  } catch {
-    return null;
-  }
+    if (DEVICE.test(stored || "")) return stored;
+  } catch { /* Local storage unavailable. */ }
+  const cached = app && typeof app === "object" ? generatedDeviceIds.get(app) : fallbackDeviceId;
+  if (DEVICE.test(cached || "")) return cached;
+  const generated = String(newId()).toLowerCase();
+  try {
+    if (typeof app?.saveLocalStorage === "function") app.saveLocalStorage("orbit-identity-device", generated);
+  } catch { /* Keep the generated device ID in memory for this session. */ }
+  if (app && typeof app === "object") generatedDeviceIds.set(app, generated);
+  else fallbackDeviceId = generated;
+  return generated;
 }
 
 function reloadAccountStates() {
