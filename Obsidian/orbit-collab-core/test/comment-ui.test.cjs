@@ -164,7 +164,7 @@ test("host CM extension handles selectionSet, Shift+arrows, exact offsets and di
   const instance = new extension.Type(view), toolbar = plugin.toolbars.get(f.doc);
   assert.equal(toolbar.control.hidden, false); assert.equal(f.doc.activeElement, f.doc.body);
   view.state.selection.main = { from: 2, to: 12, empty: false }; instance.update({ selectionSet: true, transactions: [] });
-  extension.spec.eventHandlers.keyup.call(instance, { key: "ArrowRight", shiftKey: true }); toolbar.activate();
+  assert.equal(extension.spec.eventHandlers?.keyup, undefined); toolbar.activate();
   assert.equal(captured[0][0], source); assert.deepEqual(captured[0].slice(1, 4), [raw, 2, 12]);
   assert.deepEqual(captured[0][5], { file: source.file, path: "a.md" });
   toolbar.control.focus(); view.hasFocus = false; instance.update({ focusChanged: true, transactions: [] }); assert.equal(toolbar.control.hidden, false);

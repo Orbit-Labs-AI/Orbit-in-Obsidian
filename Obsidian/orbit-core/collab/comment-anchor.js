@@ -38,7 +38,24 @@ const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
 const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
-const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
+const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+function weightedLength(text) {
+  let score = 0;
+  for (const ch of String(text || "")) score += CJK_CHAR.test(ch) ? 3 : 1;
+  return score;
+}
+function cjkSimilarity(a, b) {
+  const ca = Array.from(String(a || "").replace(/\s+/g, "")), cb = Array.from(String(b || "").replace(/\s+/g, ""));
+  if (!ca.length || !cb.length) return 0;
+  const counts = new Map();
+  for (const ch of ca) counts.set(ch, (counts.get(ch) || 0) + 1);
+  let shared = 0;
+  for (const ch of cb) {
+    const left = counts.get(ch) || 0;
+    if (left > 0) { shared++; counts.set(ch, left - 1); }
+  }
+  return 2 * shared / (ca.length + cb.length);
+}
 // Hint sources: a range a member chose by hand ("selected", the re-select tool) outranks an editor that followed the
 // text, which outranks a passage the owner's device confirmed; all outrank the anchor.
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
@@ -114,24 +131,30 @@ function hitsOf(text, needle, keepLast) {
 // there are tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
 function contextEnds(text, prefix) {
   if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
-  for (const skip of SKIPS) for (const size of TAILS) {
+  const tails = CJK_CHAR.test(prefix) ? [...TAILS, 4] : TAILS;
+  for (const skip of SKIPS) for (const size of tails) {
     if (size + skip > prefix.length) continue;
-    const found = hitsOf(text, prefix.slice(prefix.length - size - skip, prefix.length - skip), true);
+    const piece = prefix.slice(prefix.length - size - skip, prefix.length - skip);
+    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
+    const found = hitsOf(text, piece, true);
     // A context piece found everywhere (past the hit cap) locates nothing.
     if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size })), overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size: weightedLength(piece) })), overflow: false };
   }
-  return { list: prefix.length < TAILS.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: prefix.length }] : [], overflow: false };
+  return { list: prefix.length < tails.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: weightedLength(prefix) }] : [], overflow: false };
 }
 function contextStarts(text, suffix) {
   if (!suffix) return { list: [{ at: text.length, size: 0 }], overflow: false };
-  for (const skip of SKIPS) for (const size of TAILS) {
+  const tails = CJK_CHAR.test(suffix) ? [...TAILS, 4] : TAILS;
+  for (const skip of SKIPS) for (const size of tails) {
     if (size + skip > suffix.length) continue;
-    const found = hitsOf(text, suffix.slice(skip, skip + size), false);
+    const piece = suffix.slice(skip, skip + size);
+    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
+    const found = hitsOf(text, piece, false);
     if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size })), overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size: weightedLength(piece) })), overflow: false };
   }
-  return { list: suffix.length < TAILS.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: suffix.length }] : [], overflow: false };
+  return { list: suffix.length < tails.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: weightedLength(suffix) }] : [], overflow: false };
 }
 // A recovered span keeps whitespace at its edges only where the quote had it (a list passage never ends inside the
 // next item's indentation).
@@ -144,19 +167,24 @@ function trimmed(text, from, to, quote) {
 // quote's is cut to where the quote's head (tail) occurs in it, as long as the rest keeps most of the quote's length.
 // Edits inside the passage stay inside; a head or tail that was itself edited leaves that edge as it is.
 function aligned(text, from, to, quote) {
-  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP);
-  if (gap === quote || quote.length < ALIGNED) return [from, to];
+  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP), cjkQuote = CJK_CHAR.test(quote);
+  if (gap === quote || (!cjkQuote && quote.length < ALIGNED) || quote.length < 2) return [from, to];
+  const edges = cjkQuote ? [...EDGE, 2] : EDGE;
   let start = 0, end = gap.length;
-  if (commonPrefix(gap, quote) < ALIGNED) for (const size of EDGE) {
+  if (commonPrefix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
     if (size > quote.length) continue;
-    const at = gap.indexOf(quote.slice(0, size));
+    const head = quote.slice(0, size);
+    if (size < 3 && !CJK_CHAR.test(head)) continue;
+    const at = gap.indexOf(head);
     if (at === -1) continue;
     if (at > 0 && gap.length - at >= keep) start = at;
     break;
   }
-  if (commonSuffix(gap, quote) < ALIGNED) for (const size of EDGE) {
+  if (commonSuffix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
     if (size > quote.length) continue;
-    const at = gap.lastIndexOf(quote.slice(-size));
+    const tail = quote.slice(-size);
+    if (size < 3 && !CJK_CHAR.test(tail)) continue;
+    const at = gap.lastIndexOf(tail);
     if (at === -1) continue;
     if (at + size < gap.length && at + size - start >= keep) end = at + size;
     break;
@@ -167,6 +195,7 @@ function aligned(text, from, to, quote) {
 // stays linear in the bounded window).
 function approximate(text, basis, quote, edge, forward) {
   if (!quote.size) return null;
+  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   const reach = 2 * basis.quote.length + 200;
   let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
   // A passage never continues into another section.
@@ -181,7 +210,12 @@ function approximate(text, basis, quote, edge, forward) {
     const value = tokens[i].value, count = seen.get(value) || 0;
     if (count < (quote.counts.get(value) || 0)) shared++;
     seen.set(value, count + 1);
-    const dice = 2 * shared / (quote.size + i + 1);
+    let dice = 2 * shared / (quote.size + i + 1);
+    if (cjkShort) {
+      const spanFrom = forward ? edge : tokens[i].from, spanTo = forward ? tokens[i].to : edge;
+      const charSim = cjkSimilarity(basis.quote, text.slice(spanFrom, spanTo));
+      if (charSim > dice) dice = charSim;
+    }
     if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
   }
   if (!best || best.dice < SIMILAR) return null;
@@ -191,7 +225,8 @@ function approximate(text, basis, quote, edge, forward) {
 function locateBasis(text, basis, matterEnd, memo) {
   // Hints of one thread mostly share their quote and context: each search runs once per resolve.
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = basis.quote.trim().length < SHORT_QUOTE;
+  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   let overflow = false;
   const offer = (from, to, score, strong, exact = false) => {
     const key = `${from}:${to}`, old = candidates.get(key);
@@ -202,7 +237,9 @@ function locateBasis(text, basis, matterEnd, memo) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
     for (const at of found.hits) {
       const end = at + basis.quote.length;
-      const context = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at)) + commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
+      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
+      const rawAfter = commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
+      const context = (rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0) + (rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
       // A short quote occurs by chance: it needs some of its context, even when it is unique.
       if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
     }
@@ -221,9 +258,13 @@ function locateBasis(text, basis, matterEnd, memo) {
       let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
       if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
       if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
-      const before = Math.max(end.size, commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at)));
-      const after = Math.max(start.size, commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length)));
-      const gap = text.slice(from, to), like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at));
+      const rawAfter = commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length));
+      const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
+      const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
+      const gap = text.slice(from, to);
+      let like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
       offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
     }
   }
@@ -321,7 +362,7 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
     if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
     // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way (a point can: the
     // passage may have moved, see below).
-    if (best && found?.found === best && best.to > best.from && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
+    if (best && found?.found === best && best.to > best.from && best.score >= weightedLength(basis.prefix) + weightedLength(basis.suffix) + LIKENESS) break;
   }
   // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
   // found verbatim elsewhere: the paragraph moved.

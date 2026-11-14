@@ -40,14 +40,15 @@ class CommentPopover {
   }
   // The composer for a captured passage. Send posts the thread, then the card shows it.
   compose(capture, anchor) {
-    const plugin = this.plugin, path = capture.anchor.path, kept = plugin.composeDrafts, whole = capture.anchor.kind === "document";
+    const plugin = this.plugin, path = capture.anchor.path, kept = (plugin.composeDrafts ||= new Map()), whole = capture.anchor.kind === "document";
+    const key = typeof plugin.composeDraftKey === "function" ? plugin.composeDraftKey(capture.anchor) : path;
     const current = this.frame(anchor, "New comment", { capture });
     const { content, owner } = current;
     node(content, "p", "orbit-comments-popover-title", "New comment");
     this.quote(content, current, plugin.passageMarkdown(capture.anchor), path, whole);
-    current.editor = createLiveEditor(plugin.app, content, { owner, value: kept.get(path) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
+    current.editor = createLiveEditor(plugin.app, content, { owner, value: kept.get(key) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => kept.set(path, text), onSubmit: () => { void post(); }, onEscape: () => this.close() });
+      onChange: text => kept.set(key, text), onSubmit: () => { void post(); }, onEscape: () => this.close() });
     const actions = node(content, "div", "orbit-discussion-submit orbit-comments-popover-actions");
     node(actions, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
     kit.button(actions, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => this.close() });
@@ -61,7 +62,7 @@ class CommentPopover {
       try {
         const result = await plugin.postCapture(capture, current.editor.getValue());
         if (this.current !== current) return;
-        kept.delete(path);
+        kept.delete(key);
         this.thread(result.id, { anchor });
       } catch (failure) {
         if (this.current !== current) return;

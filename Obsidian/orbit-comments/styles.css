@@ -107,8 +107,9 @@ body .orbit-comments-margin button.orbit-ui-btn.orbit-comments-margin-attention 
 .orbit-comments-note.is-active, .orbit-comments-note.is-draft { border-color: hsla(var(--interactive-accent-hsl), .45); box-shadow: inset 3px 0 0 var(--interactive-accent), var(--shadow-l); }
 .orbit-comments-note.is-resolved:not(.is-expanded, :hover) { opacity: .68; }
 @media (prefers-reduced-motion: no-preference) { .orbit-comments-note { transition: top 140ms ease, box-shadow 120ms ease, border-color 120ms ease; } }
-/* While the text column moves, notes jump with their anchors instead of easing after them. */
-.orbit-comments-margin.is-gliding .orbit-comments-note { transition: none; }
+/* While the text column moves or scrolls, notes jump with their anchors instead of easing after them. */
+.orbit-comments-margin.is-gliding .orbit-comments-note,
+.orbit-comments-margin.is-scrolling .orbit-comments-note { transition: none; }
 .orbit-comments-note-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
 .orbit-comments-note-author { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .orbit-comments-note-author .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
@@ -169,7 +170,7 @@ body .orbit-comments-margin button.orbit-ui-btn.orbit-comments-margin-attention 
 .orbit-comments-margin:is(.is-compact, .is-folded) .orbit-comments-note-marker { display: flex; align-items: center; justify-content: center; width: 22px; height: 18px; border-radius: 9px 9px 9px 2px; background: var(--orbit-comments-ink); color: var(--text-on-accent, #fff); font-size: 10px; font-weight: var(--font-semibold); }
 .orbit-comments-margin.is-folded .orbit-comments-note.is-resolved .orbit-comments-note-marker { opacity: .6; }
 /* Kit buttons keep the kit's focus ring; the marker strip's own buttons and the fields use this one. */
-.orbit-comments-margin :is(input, button.orbit-comments-margin-chip, button.orbit-comments-margin-changes):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-comments-margin :is(input, button.orbit-comments-margin-chip, button.orbit-comments-margin-changes):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus, 0 0 0 2px hsla(var(--interactive-accent-hsl), .45)); }
 /* Folded: the count chip heads the marker strip, one marker wide (icon over the unresolved count), so it never
    reaches into the text. Resting on it or clicking it opens the rail. */
 body .orbit-comments-margin button.orbit-comments-margin-chip {
@@ -251,7 +252,7 @@ body button.orbit-discussion-fold:not(.is-link) {
   font: 500 12px / 1.35 var(--font-interface); text-align: start; cursor: pointer;
 }
 body button.orbit-discussion-fold:not(.is-link):hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-body button.orbit-discussion-fold:not(.is-link):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+body button.orbit-discussion-fold:not(.is-link):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus, 0 0 0 2px hsla(var(--interactive-accent-hsl), .45)); }
 /* The kit's disclosure chevron, inked on the column edge open or closed, like the group headers in lists. */
 .orbit-discussion-fold-icon { display: inline-flex; justify-self: start; color: var(--text-faint); }
 .orbit-discussion-fold-icon > svg { display: none; }

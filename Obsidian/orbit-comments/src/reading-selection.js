@@ -1,6 +1,6 @@
 "use strict";
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
-const { exactSectionMap, stackedRanges, attachedRanges, documentAnchors, documentOf, lineStarts } = require("../../orbit-collab-core/comment-ranges");
+const { exactSectionMap, formattedSectionMap, stackedRanges, attachedRanges, documentAnchors, documentOf, lineStarts } = require("../../orbit-collab-core/comment-ranges");
 const { t } = require("../../orbit-collab-core/i18n");
 function textNodes(container) {
   const doc = container.ownerDocument, walker = doc.createTreeWalker(container, 4), nodes = [];
@@ -29,8 +29,10 @@ const mappings = new WeakMap();
 function sectionMap(entry, snapshot, fresh = false) {
   const cached = fresh ? null : mappings.get(entry);
   if (cached && cached.snapshot === snapshot && cached.text === snapshot.text && cached.source === entry.info.text && cached.nodes.every(node => node.isConnected !== false)) return cached;
-  const nodes = textNodes(entry.el), result = { snapshot, text: snapshot.text, source: entry.info.text, nodes,
-    mapping: exactSectionMap(snapshot.text, { ...entry.info, text: normalized(entry.info.text) }, nodes.map(node => node.textContent).join("")) };
+  const nodes = textNodes(entry.el), rendered = nodes.map(node => node.textContent).join(""), info = { ...entry.info, text: normalized(entry.info.text) };
+  const mapping = exactSectionMap(snapshot.text, info, rendered);
+  const renderMapping = mapping || formattedSectionMap(snapshot.text, info, rendered);
+  const result = { snapshot, text: snapshot.text, source: entry.info.text, nodes, mapping, renderMapping };
   mappings.set(entry, result);
   return result;
 }
@@ -43,7 +45,7 @@ function sectionMap(entry, snapshot, fresh = false) {
 class ReadingMarks {
   constructor(plugin, doc) {
     this.plugin = plugin; this.doc = doc; this.win = doc.defaultView; this.entries = new Set(); this.source = {};
-    this.frame = null; this.overlay = null; this.drawing = null; this.alive = true;
+    this.frame = null; this.overlay = null; this.drawing = null; this.pool = []; this.alive = true;
     this.toolbar = plugin.toolbar(doc);
     const select = () => this.select();
     this.listeners = [];
@@ -92,7 +94,7 @@ class ReadingMarks {
     if (Boolean(this.drawing) === on) return;
     if (!on) {
       for (const off of this.drawing.listeners) off();
-      this.drawing.observer?.disconnect(); this.overlay?.remove(); this.overlay = null; this.drawing = null;
+      this.drawing.observer?.disconnect(); this.overlay?.remove(); this.overlay = null; this.drawing = null; this.pool.length = 0;
       return;
     }
     const overlay = this.overlay = this.doc.createElement("div");
@@ -123,10 +125,17 @@ class ReadingMarks {
       if (!segments.length || !entry.el.isConnected) continue;
       const box = entry.el.getBoundingClientRect?.();
       if (box && (box.bottom < 0 || box.top > height)) continue;
-      const ctx = this.context(entry);
-      if (!ctx?.mapping) continue;
+      const ctx = this.context(entry), mapping = ctx?.renderMapping || ctx?.mapping;
+      if (!mapping) continue;
       for (const segment of segments) {
-        const from = Math.max(0, segment.from - ctx.mapping.from), to = Math.min(ctx.mapping.length, segment.to - ctx.mapping.from);
+        let from, to;
+        if (typeof mapping.range === "function") {
+          const mapped = mapping.range(segment.from, segment.to);
+          if (!mapped) continue;
+          from = mapped.from; to = mapped.to;
+        } else {
+          from = Math.max(0, segment.from - mapping.from); to = Math.min(mapping.length, segment.to - mapping.from);
+        }
         if (to <= from) continue;
         const range = domRange(this.doc, ctx.nodes, from, to); if (!range) continue;
         for (const rect of range.getClientRects()) for (const mark of segment.marks) {
@@ -141,19 +150,28 @@ class ReadingMarks {
     }
     this.setDrawing([...byPath.values()].some(segments => segments.length));
     if (!this.overlay) return;
-    this.overlay.replaceChildren(...lines.map(spec => {
-      const line = this.doc.createElement("span"); line.className = "orbit-comment-reading-line"; line.dataset.orbitTopics = spec.topicId;
+    const now = Date.now(), flashingId = plugin.flashing && now < plugin.flashing.until ? plugin.flashing.id : "";
+    for (let i = 0; i < lines.length; i++) {
+      const spec = lines[i];
+      let line = this.pool[i];
+      if (!line) { line = this.doc.createElement("span"); line.className = "orbit-comment-reading-line"; this.pool.push(line); }
+      if (line.parentNode !== this.overlay) this.overlay.appendChild(line);
+      line.dataset.orbitTopics = spec.topicId;
       // Bars redrawn (scroll, resize) while a thread is being shown keep its flash.
-      if (plugin.flashing?.id === spec.topicId && Date.now() < plugin.flashing.until) line.classList.add("is-flash");
+      line.classList.toggle("is-flash", flashingId === spec.topicId);
       Object.assign(line.style, { left: `${spec.left}px`, top: `${spec.top}px`, width: `${spec.width}px`, backgroundColor: `hsl(${spec.hue} 65% 50%)` });
-      return line;
-    }));
+    }
+    for (let i = lines.length; i < this.pool.length; i++) {
+      if (this.pool[i].parentNode) this.pool[i].remove();
+    }
+    if (this.pool.length > Math.max(lines.length, 128)) this.pool.length = Math.max(lines.length, 128);
   }
   dispose() {
     if (!this.alive) return;
     this.alive = false;
     if (this.frame !== null) this.win?.cancelAnimationFrame?.(this.frame);
     this.setDrawing(false);
+    this.pool.length = 0;
     for (const off of this.listeners) off();
     for (const ref of this.refs) this.plugin.app.workspace.offref(ref);
     this.plugin.readingRefresh?.delete(this.redraw); this.toolbar.hide(this.source);
@@ -176,19 +194,25 @@ function readingThreadsAt(plugin, path, range) {
   const api = plugin.provider?.(), snapshot = plugin.sourceSnapshots?.get(path);
   const entry = api && snapshot && range ? [...(plugin.readingSections?.get(path) || [])].find(item => item.el.contains(range.startContainer)) : null;
   if (!entry) return [];
-  const { nodes, mapping } = sectionMap(entry, snapshot);
-  const start = mapping ? offsetOf(nodes, range.startContainer, range.startOffset) : null;
+  const { nodes, mapping, renderMapping } = sectionMap(entry, snapshot);
+  const activeMap = renderMapping || mapping;
+  const start = activeMap ? offsetOf(nodes, range.startContainer, range.startOffset) : null;
   if (start === null) return [];
   const inside = !range.collapsed && entry.el.contains(range.endContainer) ? offsetOf(nodes, range.endContainer, range.endOffset) : null;
-  const end = range.collapsed ? start : inside ?? mapping.length;
-  const from = mapping.from + start, to = mapping.from + Math.max(start, end);
+  const maxLen = activeMap.renderedLength ?? activeMap.length;
+  const end = range.collapsed ? start : inside ?? maxLen;
+  let from, to;
+  if (typeof activeMap.sourceRange === "function") {
+    const mapped = activeMap.sourceRange(start, Math.max(start, end));
+    if (!mapped) return [];
+    from = mapped.from; to = mapped.to;
+  } else {
+    from = activeMap.from + start; to = activeMap.from + Math.max(start, end);
+  }
   return documentAnchors(api, path, snapshot.hash)
     .filter(anchor => anchor.status === "attached" && !anchor.resolved && anchor.owners.length && (from === to ? anchor.from <= from && from <= anchor.to : anchor.from < to && from < anchor.to))
     .map(anchor => ({ id: anchor.topicId, from: anchor.from, to: anchor.to }));
 }
-// Client top of source offset `from` inside a rendered section, or null unless the section's whole rendered
-// text equals its saved source lines: the same strict rule as Reading capture, never a phrase search. The comparison and
-// the section's text nodes are kept per section and snapshot, so the margin's layout passes only measure.
 const tops = new WeakMap();
 function sectionTop(container, info, snapshot, from) {
   const starts = lineStarts(snapshot.text);
@@ -198,11 +222,16 @@ function sectionTop(container, info, snapshot, from) {
   let cached = tops.get(container);
   if (!cached || cached.snapshot !== snapshot || cached.start !== start || cached.end !== end || !cached.nodes.every(node => node.isConnected !== false)) {
     const nodes = textNodes(container), rendered = nodes.map(node => node.textContent).join("");
-    cached = { snapshot, start, end, nodes, exact: rendered.length === end - start && snapshot.text.slice(start, end) === rendered };
+    const exact = rendered.length === end - start && snapshot.text.slice(start, end) === rendered;
+    const formatted = exact ? null : formattedSectionMap(snapshot.text, { lineStart: info.lineStart, lineEnd: info.lineEnd, text: snapshot.text }, rendered);
+    cached = { snapshot, start, end, nodes, exact, formatted, renderedLength: rendered.length };
     tops.set(container, cached);
   }
-  if (!cached.exact) return null;
-  const rect = domRange(container.ownerDocument, cached.nodes, from - start, from - start + 1)?.getClientRects?.()[0];
+  let pos;
+  if (cached.exact) pos = from - start;
+  else if (cached.formatted && cached.renderedLength > 0) pos = Math.max(0, Math.min(cached.renderedLength - 1, cached.formatted.renderedAt(from - start)));
+  else return null;
+  const rect = domRange(container.ownerDocument, cached.nodes, pos, pos + 1)?.getClientRects?.()[0];
   return rect && Number.isFinite(rect.top) ? rect.top : null;
 }
-module.exports = { trackReadingSelection, readingThreadsAt, textNodes, offsetOf, domRange, sectionTop };
+module.exports = { ReadingMarks, trackReadingSelection, readingThreadsAt, textNodes, offsetOf, domRange, sectionTop };

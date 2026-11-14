@@ -12,7 +12,7 @@
 // 0.0.3 of Orbit Comments reject "selected" files and simply keep showing the earlier range. `anchorHash` binds the hint to one revision of the
 // thread's anchor, so a reattach retires every older hint whatever the writers' clocks say.
 const { safePath, digest, assertPhysicalPath } = require("./markdown");
-const { place } = require("./store-layout");
+const { place, within } = require("./store-layout");
 const { normalized, anchorHash } = require("./comment-anchor");
 
 const HINTS_ROOT_OF = () => place("anchors");
@@ -51,12 +51,24 @@ function makeHint({ topicId, writer, device, source = "mapped", anchor, path, do
       quote: text.slice(from, to), prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) });
   } catch { return null; }
 }
-const fileName = path => typeof path === "string" && path.startsWith(`${HINTS_ROOT_OF()}/`) ? path.slice(HINTS_ROOT_OF().length + 1) : "";
+const fileName = path => {
+  const root = HINTS_ROOT_OF();
+  return typeof path === "string" && path.length > root.length && within(path, root) ? path.slice(root.length + 1) : "";
+};
+async function ensureDir(adapter, folder) {
+  if (await adapter.exists(folder)) return;
+  let current = "";
+  for (const part of String(folder).split("/").filter(Boolean)) {
+    current = current ? `${current}/${part}` : part;
+    if (!await adapter.exists(current)) { try { await adapter.mkdir(current); } catch { /* Created meanwhile. */ } }
+  }
+}
 
 // The hints of the vault, kept in memory and updated from vault events. `onChange` runs after any change.
 class AnchorHints {
   constructor(app, { onChange = () => {} } = {}) {
     this.app = app; this.onChange = onChange; this.byTopic = new Map(); this.loading = null; this.disposed = false;
+    this.epoch = 0;
     // Reads of one file may finish out of order: only the newest started read may store its result.
     this.generations = new Map();
     // A counter per thread that moves whenever one of its hints changes, so the service re-resolves only those threads.
@@ -80,19 +92,26 @@ class AnchorHints {
     this.bump(match[1]);
     return true;
   }
+  /** Drop cached hint state so the next load scans the current store layout cleanly. */
+  reset() {
+    this.epoch++; this.byTopic.clear(); this.revisions.clear(); this.generations.clear(); this.loading = null;
+  }
   // Reads every hint once, a few files at a time; later changes arrive through `changed`.
   load() {
-    if (!this.loading) this.loading = (async () => {
-      if (this.disposed || !await this.adapter.exists(HINTS_ROOT_OF())) return;
-      const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(path => FILE.test(fileName(path)));
-      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
-      if (!this.disposed) this.onChange();
-    })().catch(() => { this.loading = null; });
+    if (!this.loading) {
+      const epoch = this.epoch;
+      this.loading = (async () => {
+        if (this.disposed || this.epoch !== epoch || !await this.adapter.exists(HINTS_ROOT_OF())) return;
+        const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(path => FILE.test(fileName(path)));
+        for (let index = 0; index < files.length && !this.disposed && this.epoch === epoch; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
+        if (!this.disposed && this.epoch === epoch) this.onChange();
+      })().catch(() => { if (this.epoch === epoch) this.loading = null; });
+    }
     return this.loading;
   }
   // An oversized, invalid, unreadable or orphan-named file is ignored (and forgotten if it held a hint before).
   async read(path, notify = true) {
-    const name = fileName(path);
+    const name = fileName(path), epoch = this.epoch;
     if (!FILE.test(name) || this.disposed) return;
     const generation = (this.generations.get(name) || 0) + 1;
     this.generations.set(name, generation);
@@ -105,7 +124,7 @@ class AnchorHints {
       if (raw.length > MAX_BYTES) throw new Error("Hint too large.");
       hint = validateHint(JSON.parse(raw), name);
     } catch { hint = null; }
-    if (this.disposed || this.generations.get(name) !== generation) return;
+    if (this.disposed || this.epoch !== epoch || this.generations.get(name) !== generation) return;
     const changed = hint ? this.set(name, hint) : this.drop(name);
     if (changed && notify) this.onChange();
   }
@@ -123,12 +142,13 @@ class AnchorHints {
     const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`;
     const base = adapter.getBasePath?.();
     assertPhysicalPath(base, path);
-    if (!await adapter.exists(HINTS_ROOT_OF())) { try { await adapter.mkdir(HINTS_ROOT_OF()); } catch { /* Created meanwhile. */ } }
+    await ensureDir(adapter, HINTS_ROOT_OF());
     let written = false;
     if (base) {
       // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
       try {
         const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
+        await fs.promises.mkdir(paths.dirname(target), { recursive: true });
         await fs.promises.writeFile(temporary, text, "utf8");
         try { await fs.promises.rename(temporary, target); written = true; }
         finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
@@ -142,14 +162,16 @@ class AnchorHints {
   }
   // Removes one hint file: this device's own when it no longer serves, or any device's under the service's clean-up rules
   // (comments.js cleanHints).
-  async remove(topicId, writer, device) {
+  async remove(topicId, writer, device, { notify = true } = {}) {
     const path = hintPath(topicId, writer, device), name = fileName(path);
     assertPhysicalPath(this.adapter.getBasePath?.(), path);
     this.generations.set(name, (this.generations.get(name) || 0) + 1);
     if (await this.adapter.exists(path)) await this.adapter.remove(path);
-    if (this.drop(name)) this.onChange();
+    const dropped = this.drop(name);
+    if (dropped && notify) this.onChange();
+    return dropped;
   }
-  dispose() { this.disposed = true; this.byTopic.clear(); this.revisions.clear(); }
+  dispose() { this.disposed = true; this.epoch++; this.byTopic.clear(); this.revisions.clear(); this.generations.clear(); this.loading = null; }
 }
 module.exports = { AnchorHints, hintPath, validateHint, makeHint, canonicalTime };
 // Read at access time: the place follows the vault's store layout.

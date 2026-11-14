@@ -66,7 +66,7 @@ function topicState(kind, record, comments, { admins = [] } = {}) {
 // builds). `adminReadiness` is accepted and ignored.
 // Records are looked up by ID once and a `path` filter applies before people and mentions are computed, so a margin
 // that asks for one note pays for that note's threads only.
-function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false, admins = [] }, { member = "", text = "", path = "" } = {}) {
+function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false, hidden = () => null, admins = [] }, { member = "", text = "", path = "" } = {}) {
   const groups = new Map(), who = member === "@me" ? actor : member, admin = Array.isArray(admins) && admins.includes(actor);
   const roots = new Map(), byId = { task: new Map(tasks.map(record => [record.id, record])), decision: new Map(decisions.map(record => [record.id, record])) };
   for (const comment of comments) {
@@ -79,6 +79,7 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
   const query = text.trim().toLocaleLowerCase(), result = [];
   for (const group of groups.values()) {
     const record = group.kind === "document" ? roots.get(group.id) : byId[group.kind].get(group.id);
+    if (!record && hidden(group.kind, group.id)) continue;
     const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
     const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
     if (path && (source.path || originalPath) !== path) continue;
