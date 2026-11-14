@@ -4,7 +4,7 @@
 // through api.renderConflict, by Orbit Notify's to-do rows. It speaks from the viewer's side: the member whose text the
 // note kept sees "your version (kept)", the other member sees their own text as "your version", a third member sees both
 // names, and two devices of one account say so. No raw JSON, hashes or paths: the note's name and plain text only.
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 const { matches, tokens } = require("./merge");
 
 const LINES_COMPACT = 3, LONG_TEXT = 160;

@@ -215,7 +215,7 @@ class SyncEngine {
     // Work avoided while nothing happened: `dirty` is set by every vault event (touch, markDirty) and cleared by a status
     // that found nothing left to commit; the counts are reused while HEAD and the remote branch stay the same.
     this.dirty = true; this.lastFull = 0; this.lazySince = 0; this.lazyTimer = null; this.changedDuring = false;
-    this.countsKey = ""; this.countsValue = null; this.upstreamCache = null; this.lastTips = { head: "", remote: "" };
+    this.countsKey = ""; this.countsValue = null; this.upstreamCache = null; this.localLoginCache = null; this.cycleToken = 0; this.lastTips = { head: "", remote: "" };
     // When something last happened (idleDelay), the private top-level names (never committed), the deletions that wait
     // for the person and the ones the person confirmed.
     this.lastActivity = this.clock.now(); this.privateNames = new Set();
@@ -262,6 +262,7 @@ class SyncEngine {
   stop() {
     this.stopped = true; this.clock.clearTimeout(this.timer); this.clock.clearTimeout(this.touchTimer); this.clock.clearTimeout(this.lazyTimer); this.clock.clearTimeout(this.maintainTimer);
     this.timer = this.touchTimer = this.lazyTimer = this.maintainTimer = null;
+    this.localLoginCache = null; this.cycleToken = 0;
     this.summary(true);
   }
   schedule(delay, reason = "timer") {
@@ -477,6 +478,7 @@ class SyncEngine {
   async cycleLocked(reason) {
     const started = this.clock.now(), gitBefore = this.stats.git;
     this.stats.cycles += 1;
+    this.cycleToken += 1;
     try {
       const repo = await this.preflight();
       if (!repo) return this.state.state === "paused" ? this.pauseDelay() : this.state.state === "waiting" ? 2000 : ERROR_RETRY;
@@ -777,15 +779,40 @@ class SyncEngine {
     const bad = added.filter(path => invalidName(path));
     if (bad.length) throw new SyncStop("blocked", "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.", bad.slice(0, 20).join("\n"));
   }
+  async gitIdentityStamp() {
+    if (typeof this.fs?.stat !== "function") return "";
+    const candidates = [];
+    if (this.gitDir) candidates.push(await this.configFile());
+    else if (this.git?.cwd) candidates.push(nodePath.join(this.git.cwd, ".git", "config"));
+    const env = this.git?.configEnv || this.git?.env || process.env;
+    const home = env.HOME || homeDir();
+    const globalCfg = env.GIT_CONFIG_GLOBAL || (env.GIT_CONFIG_NOGLOBAL === "1" || !home ? "" : nodePath.join(home, ".gitconfig"));
+    const xdgBase = env.XDG_CONFIG_HOME || (home ? nodePath.join(home, ".config") : "");
+    const xdgCfg = env.GIT_CONFIG_NOGLOBAL === "1" || !xdgBase ? "" : nodePath.join(xdgBase, "git", "config");
+    for (const file of [globalCfg, xdgCfg]) if (file) candidates.push(file);
+    let hits = 0;
+    const parts = [];
+    for (const file of candidates) {
+      try { const stat = await this.fs.stat(file); hits += 1; parts.push(`${stat.ino || 0}:${stat.mtimeMs}:${stat.ctimeMs || 0}:${stat.size}`); }
+      catch { parts.push("-"); }
+    }
+    return hits > 0 && (this.gitDir || parts[0] !== "-") ? parts.join("|") : "";
+  }
   async localLogin() {
-    const lines = (await this.git.text(["config", "--get-regexp", "^user\\.(email|name)$"], { ok: [0, 1] })).split(/\r?\n/).filter(Boolean);
+    const stamp = await this.gitIdentityStamp(), cached = this.localLoginCache;
     let email = "", name = "";
-    for (const line of lines) {
-      const space = line.indexOf(" ");
-      if (space < 0) continue;
-      const key = line.slice(0, space), val = line.slice(space + 1).trim();
-      if (key === "user.email") email = val;
-      else if (key === "user.name") name = val;
+    if (cached && (stamp ? cached.stamp === stamp : this.cycleToken > 0 && cached.cycle === this.cycleToken)) {
+      email = cached.email; name = cached.name;
+    } else {
+      const lines = (await this.git.text(["config", "--get-regexp", "^user\\.(email|name)$"], { ok: [0, 1] })).split(/\r?\n/).filter(Boolean);
+      for (const line of lines) {
+        const space = line.indexOf(" ");
+        if (space < 0) continue;
+        const key = line.slice(0, space), val = line.slice(space + 1).trim();
+        if (key === "user.email") email = val;
+        else if (key === "user.name") name = val;
+      }
+      if (stamp || this.cycleToken > 0) this.localLoginCache = { cycle: this.cycleToken, stamp, email, name };
     }
     return loginOf(email, name, (await this.hooks.members?.()) || []);
   }
@@ -1278,10 +1305,12 @@ class SyncEngine {
       let maintainers = [];
       try { maintainers = (await this.hooks.maintainers?.()) || []; } catch { maintainers = []; }
       if (!maintainers.length) {
-        const syncBlob = await this.blobAt("HEAD:Tools/obsidian/sync.json");
-        if (syncBlob) { try { const parsed = JSON.parse(syncBlob.toString("utf8")); if (Array.isArray(parsed?.maintainers)) maintainers = parsed.maintainers; } catch { /* Invalid sync.json. */ } }
+        for (const rel of ["Tools/obsidian/sync.json", "tools/obsidian/sync.json"]) {
+          const syncBlob = await this.blobAt(`HEAD:${rel}`);
+          if (!syncBlob) continue;
+          try { const parsed = JSON.parse(syncBlob.toString("utf8")); if (Array.isArray(parsed?.maintainers)) { maintainers = parsed.maintainers; break; } } catch { /* Invalid sync.json. */ }
+        }
       }
-      if (!maintainers.length) maintainers = ["yhyfhgs"];
       const members = (await this.hooks.members?.()) || [];
       const context = { signatures: new Map() };
       const untrusted = [];

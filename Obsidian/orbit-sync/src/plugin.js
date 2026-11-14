@@ -1,6 +1,58 @@
 "use strict";
 const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice, setIcon } = require("obsidian");
-const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
+const { t, language, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+
+const LOCAL_CATALOG = Object.freeze({
+  "Ask to edit": "申请编辑",
+  "Changed": "修改",
+  "Open full copy to compare": "打开完整副本进行对比",
+  "Sync conflict": "同步冲突",
+  "the maintainers": "维护者",
+});
+
+const CATALOGS = [
+  require("../../orbit-core/locales/collab/sync"),
+  require("../../orbit-core/locales/collab/sync-config"),
+  require("../../orbit-core/locales/collab/common"),
+  require("../../orbit-core/locales/shared/common"),
+  require("../../orbit-core/locales/collab/ui-dialogs"),
+  require("../../orbit-core/locales/collab/discussion"),
+  require("../../orbit-core/locales/shared/notify"),
+  LOCAL_CATALOG,
+];
+
+function ensureCatalogs() { registerCatalogs(CATALOGS); }
+
+function normalizeLanguageTag(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "";
+  if (raw.startsWith("zh")) return "zh-CN";
+  if (raw.startsWith("en")) return "en";
+  return "en";
+}
+
+function resolveLanguage(app) {
+  try {
+    const idLang = app?.plugins?.plugins?.["orbit-identity"]?.settings?.language;
+    const resolved = normalizeLanguageTag(idLang);
+    if (resolved) return resolved;
+  } catch { /* Ignore missing Orbit Identity plugin. */ }
+  try {
+    const obsidian = require("obsidian");
+    if (typeof obsidian?.getLanguage === "function") {
+      const resolved = normalizeLanguageTag(obsidian.getLanguage());
+      if (resolved) return resolved;
+    }
+  } catch { /* Obsidian may not expose getLanguage in tests. */ }
+  try {
+    const configLang = app?.vault?.getConfig?.("language");
+    const resolved = normalizeLanguageTag(configLang);
+    if (resolved) return resolved;
+  } catch { /* Ignore missing vault config. */ }
+  return "zh-CN";
+}
+
+ensureCatalogs();
 const { diffKeys } = require("../../orbit-collab-core/diff");
 const { trustedGit } = require("./config-policy");
 const { createGit } = require("./git");
@@ -361,7 +413,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.active = true; this.lastError = "";
     // One JSONL diagnostics sink per app (orbit-collab-core/diagnostics.js): errors, slow phases, refusals, summaries.
     this.log = createLogger(this.app, { plugin: "orbit-sync", build: this.manifest?.version || "" });
-    configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    ensureCatalogs();
+    configureI18n(() => resolveLanguage(this.app));
     this.local = { ...DEFAULTS, ...(await this.readLocal()) };
     // The engine reads the layout at every merge; the conflict list follows a switch.
     await followLayout(this, async () => { this.queueConflicts(0); await reloadAccountStates(); });
@@ -633,7 +686,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   // One notice per refusal batch (and per new top-level entry); the status bar and the panel keep the state.
   onProtected(report) {
-    const maintainers = this.configSync?.maintainersLabel?.() || "@yhyfhgs";
+    const maintainers = this.configSync?.maintainersLabel?.() || t("the maintainers");
     if (report.restored.length || report.moved.length) new Notice(t("These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.", { folder: `${report.folder}/`, maintainers }), 15000);
     if (report.topLevel.length) {
       const tops = [...new Set(report.topLevel.map(path => path.split("/")[0]))];

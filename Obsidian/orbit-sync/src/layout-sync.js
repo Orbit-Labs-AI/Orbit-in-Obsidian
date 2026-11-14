@@ -9,7 +9,8 @@
 // Applying uses workspace.changeLayout with the current main area (or the account's), after saving open editors.
 // The helpers at the top have no Obsidian imports, so a Node script can check them.
 
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
+const { newId, isUuid } = require("../../orbit-core/runtime/ids");
 
 // The default spelling; the file is addressed through ConfigSync.teamPath("layout.json") (Tools/obsidian or tools/obsidian).
 const LAYOUT_FILE = "tools/obsidian/layout.json";
@@ -124,8 +125,16 @@ class LayoutSync {
   // Account state of the current actor ("workspace" namespace), recreated when the actor changes.
   async accountState() {
     const login = this.config?.login, { AccountState, deviceIdOf } = require("../../orbit-collab-core/account-state");
-    const device = deviceIdOf(this.app);
-    if (!login || !device) return null;
+    if (!login) return null;
+    let device = deviceIdOf(this.app);
+    if (!device) {
+      device = String(newId() || "").toLowerCase();
+      if (!isUuid(device)) return null;
+      try {
+        if (typeof this.app?.saveLocalStorage === "function") this.app.saveLocalStorage("orbit-identity-device", device);
+        else if (typeof globalThis?.localStorage?.setItem === "function") globalThis.localStorage.setItem("orbit-identity-device", device);
+      } catch { /* Local storage may be unavailable in tests or restricted contexts. */ }
+    }
     const key = `${login}\0${device}`;
     if (this.state && this.stateKey === key) { await this.state.load(); return this.state; }
     if (this.state) void this.state.dispose();
