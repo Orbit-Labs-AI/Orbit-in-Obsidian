@@ -27,7 +27,7 @@ const {
   plain, ensure, validLogin, text, array, iso, stampAfter, stable, validId,
   validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
   TEAM_DEFAULTS, validateTeam, teamOf, validateDevice, project,
-  isReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+  isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
 } = coreConst;
 
 const {
@@ -1165,8 +1165,9 @@ class Journal {
       // check here runs with the admin as actor; an admin receipt (below) names the admin for builds that read it.
       // Others' tasks stay open to everyone the task allows, in the writer's own name.
       const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
+      const reviewTransition = kind === "decision" && foreign && !admin && canTransitionReviewDecision(previous.values, actor, patch, previous.conflicts);
       const onBehalf = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
-      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind))) ensure(previous.values.owner === actor, "You can edit only your own record.");
+      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind)) && !reviewTransition) ensure(previous.values.owner === actor, "You can edit only your own record.");
       if (onBehalf && kind === "comment") ensure(!has(patch, "text"), ADMIN_WORDS);
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
