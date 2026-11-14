@@ -274,7 +274,7 @@ body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diag
   display: flex;
   gap: 2px;
   padding: 4px;
-  border: 1px solid var(--background-modifier-border);
+  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));
   border-radius: 10px;
   background-color: var(--background-secondary);
   box-shadow: var(--shadow-s);
@@ -294,7 +294,7 @@ body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diag
   align-items: center;
   margin-inline-start: var(--size-4-2);
   padding: 0 var(--size-4-2);
-  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s, 6px));
   background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
   color: var(--text-accent);
   font-size: var(--font-ui-smaller);
@@ -306,7 +306,7 @@ body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diag
 .orbit-diagrams-team-note {
   margin-bottom: var(--size-4-3);
   padding-bottom: var(--size-4-2);
-  border-bottom: var(--border-width) solid var(--orbit-ui-border, var(--background-modifier-border));
+  border-bottom: var(--border-width, 1px) solid var(--orbit-ui-border, var(--background-modifier-border));
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
   line-height: var(--line-height-tight);

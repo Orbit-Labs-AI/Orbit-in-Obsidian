@@ -16,7 +16,15 @@ const PREFIX_ONLY = new RegExp(String.raw`^${LINE_PREFIX}$`);
 // Nodes that rule a paste out when they touch the cursor from either side, and nodes that do when they enclose it.
 const AROUND = /codeblock|inline-code|math|comment|frontmatter/i;
 const INSIDE = /link|url/i;
-const FENCE = /^\s{0,3}(?:>\s*)*(`{3,}|~{3,}|\$\$)/;
+const QUOTE_PREFIX = /^((?: {0,3}> ?)*)/;
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+const MATH_OPEN = /^ {0,3}\$\$/;
+
+function quoteParts(line) {
+  const prefix = QUOTE_PREFIX.exec(String(line || ''))?.[1] || '';
+  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || '').slice(prefix.length) };
+}
 
 function insideSyntax(state, pos) {
   const tree = syntaxTree(state);
@@ -29,6 +37,7 @@ function insideSyntax(state, pos) {
 
 // Fenced code, display math and front matter around line `lineNo`, read from the text above it: the syntax tree does
 // not mark the empty lines inside them. Runs once per paste of a URL, never while typing.
+// CommonMark-compliant: tracks blockquote depth and rejects closing fences that carry an info string (e.g. ```js inside ````markdown).
 function insideBlock(editor, lineNo) {
   let open = null;
   for (let i = 0; i < lineNo; i += 1) {
@@ -40,10 +49,28 @@ function insideBlock(editor, lineNo) {
       i = end;
       continue;
     }
-    const fence = FENCE.exec(text)?.[1];
-    if (!fence || (fence === '$$' && text.trim().length > 2 && text.trim().endsWith('$$'))) continue;
-    if (!open) open = fence;
-    else if (fence[0] === open[0] && fence.length >= open.length) open = null;
+    const { depth, rest } = quoteParts(text);
+    if (open && depth < open.depth) open = null;
+    if (open) {
+      if (open.char === '$') {
+        if (depth === open.depth && /^\s*\$\$\s*$/.test(rest)) open = null;
+        continue;
+      }
+      const close = FENCE_CLOSE.exec(rest)?.[1];
+      if (close && depth === open.depth && close[0] === open.char && close.length >= open.length) open = null;
+      continue;
+    }
+    const fence = FENCE_OPEN.exec(rest);
+    if (fence) {
+      const char = fence[1][0];
+      if (char === '`' && fence[2].includes('`')) continue;
+      open = { char, length: fence[1].length, depth };
+      continue;
+    }
+    if (MATH_OPEN.test(rest)) {
+      const trimmed = rest.trim();
+      if (!(trimmed.length > 2 && trimmed.endsWith('$$'))) open = { char: '$', length: 2, depth };
+    }
   }
   return Boolean(open);
 }

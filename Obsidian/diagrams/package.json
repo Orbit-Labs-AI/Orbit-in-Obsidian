@@ -14,6 +14,6 @@
   "keywords": ["obsidian", "obsidian-plugin", "mermaid", "diagrams", "theme", "heatmap"],
   "engines": { "node": ">=22.19" },
   "scripts": {
-    "test": "node --check main.js && bash -n install.sh"
+    "test": "node --check main.js && node --test test/*.test.mjs && bash -n install.sh"
   }
 }

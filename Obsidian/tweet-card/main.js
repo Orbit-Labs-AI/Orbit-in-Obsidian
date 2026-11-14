@@ -23,6 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29.6b5ec6a";
 const __orbitModules = {
 "tweet-card/src/plugin.js": (module, exports) => {
 'use strict';
@@ -69,6 +70,14 @@ const SLOW_FETCH = 3000;           // ms; slower requests are reported to the su
 const SAVE_IDLE = 5000;            // ms; the cache is written when the app is idle, at the latest this long after
 const SWEEP_AFTER = 600e3;         // ms; cards of notes closed this long ago are no longer waited for or re-mounted
 const CACHE_FILE = 'cache.json';
+const MANAGED_MARKERS = [
+  'Tools/obsidian/access.json',
+  'tools/obsidian/access.json',
+  'Tools/obsidian/sync.json',
+  'tools/obsidian/sync.json',
+  'Collaboration/team.json',
+  'collaboration/team.json',
+];
 // The device-only switch that stops all requests, in Obsidian's per-vault local storage: never in data.json, so no
 // team policy can share it.
 const OFFLINE_KEY = 'orbit-tweet-card-offline';
@@ -99,6 +108,7 @@ class TweetCardPlugin extends Plugin {
     this.nearObservers = new Map();
     this.listening = new WeakSet();  // documents whose card controls are listened to
     this.swept = 0;
+    this._managedVault = false;
     // Writing the cache serialises every kept card: it waits for an idle moment, so typing and scrolling stay smooth.
     this.saveCache = debounce(() => this.whenIdle(() => this.writeCache()), 2000, true);
     const cache = await this.readCache(saved);
@@ -111,6 +121,8 @@ class TweetCardPlugin extends Plugin {
     };
     this.applySettings();
     if (cache.moved) this.moveCache(saved);
+    else if (Object.keys(cache.saved?.entries || {}).length > this.settings.cacheSize) this.writeCache();
+    void this.probeManagedVault();
     this.restyle();
     for (const doc of this.documents()) listen(this, doc);
     this.registerEvent(this.app.workspace.on('window-open', (_, win) => {
@@ -256,25 +268,53 @@ class TweetCardPlugin extends Plugin {
     for (const doc of this.documents()) applyStyle(doc, null);
   }
 
+  // Probes disk markers for managed TeamHub/Collab vaults so access gating fails closed even before Identity loads.
+  async probeManagedVault() {
+    const adapter = this.app?.vault?.adapter;
+    if (!adapter || typeof adapter.exists !== 'function') return;
+    for (const path of MANAGED_MARKERS) {
+      try {
+        if (await adapter.exists(path)) {
+          if (!this._managedVault) {
+            this._managedVault = true;
+            this.refreshViews('content');
+          }
+          return;
+        }
+      } catch (_) { /* ignore adapter errors */ }
+    }
+  }
+
   // Words follow the suite's language while Orbit Identity runs, else this plugin's setting.
   applySettings() {
     setLanguage(this.identityLanguage() ?? this.settings.language);
+    const beforeLimit = this.store.limit;
     this.store.limit = this.settings.cacheSize;
     this.store.staleAfter = this.settings.refreshHours * 3600e3;
     this.store.offline = this.offline;
     this.store.trim();
+    if (this.settings.cacheSize < beforeLimit) void this.writeCache();
+  }
+
+  // Stops watching and tracking a detached Reading view card host immediately (`PERF-11`).
+  unwatch(host) {
+    if (!host) return;
+    this.nearObservers.get(host.ownerDocument?.defaultView)?.unobserve(host);
+    this.waiting.delete(host);
+    this.hosts.delete(host);
   }
 
   // Renders the card of `ref` into `host`: from the cache, from what a provider knows without a request (Orbit
   // Projects), or a loading card that is filled once the request answers. `where`: { view } in Live Preview, where a
-  // link may still be typed, so the request waits until it has settled; { sourcePath, ctx, el } in Reading view, where
-  // it waits until the card comes near view. A stale cached card refreshes the same way, and only a fresh answer
+  // link may still be typed, so the request waits until it has settled; { sourcePath, section? } in Reading view,
+  // where it waits until the card comes near view. A stale cached card refreshes the same way, and only a fresh answer
   // replaces it. `width`: the card's own width from its link, or null for the default width.
-  mount(host, ref, onChange, where, width = null) {
+  mount(host, ref, onChange, where, width = null, options = {}) {
     host.orbitCard = { ref, where, width };
     setCardWidth(host, width, ref.provider.minWidth);
     const settle = Boolean(where?.view);
     if (!settle) this.track(host);
+    const force = Boolean(options?.force);
     const { provider } = ref;
     const show = (result) => {
       if (!result) provider.renderLoading(host, ref);
@@ -282,33 +322,45 @@ class TweetCardPlugin extends Plugin {
       else {
         const retry = result.state === 'error' ? () => {
           this.store.failures.delete(ref.id);
-          this.mount(host, ref, onChange, where, host.orbitCard.width);
+          this.mount(host, ref, onChange, where, host.orbitCard.width, { force: true });
         } : null;
         provider.renderStatus(host, result.state, ref, retry);
       }
       addControls(this, host);
       if (onChange) onChange();
     };
-    const known = this.store.peek(ref) || provider.local?.(ref, this.app) || (this.offline ? { state: 'offline' } : null);
+    const known = force ? null : (this.store.peek(ref) || provider.local?.(ref, this.app) || (this.offline ? { state: 'offline' } : null));
     show(known);
-    if (known && !known.stale) return;
+    if (!force && known && !known.stale) return;
     const load = () => {
-      if (settle && !host.isConnected) return;
-      this.store.load(ref).then((result) => { if (!known || result.state === 'ok') show(result); });
+      if (!host.isConnected) {
+        if (!settle) this.unwatch(host);
+        return;
+      }
+      this.store.load(ref, { force }).then((result) => {
+        if (!host.isConnected) { if (!settle) this.unwatch(host); return; }
+        if (!known || result.state === 'ok') show(result);
+      });
     };
-    if (settle) setTimeout(load, 500);
+    if (force) load();
+    else if (settle) setTimeout(load, 500);
     else this.whenNear(host, load);
   }
 
   // Reading view renders sections around the visible ones and keeps others aside: a card is fetched when it comes
   // near the visible part of the note, not for every link of a long note at once.
   whenNear(host, load) {
+    if (!host.isConnected) return;
     const win = host.ownerDocument?.defaultView || window;
     if (!win.IntersectionObserver) { load(); return; }
     let observer = this.nearObservers.get(win);
     if (!observer) {
       observer = new win.IntersectionObserver((entries) => {
         for (const entry of entries) {
+          if (!entry.target.isConnected) {
+            this.unwatch(entry.target);
+            continue;
+          }
           if (!entry.isIntersecting) continue;
           observer.unobserve(entry.target);
           const waiting = this.waiting.get(entry.target);
@@ -400,10 +452,15 @@ class TweetCardPlugin extends Plugin {
       if (scope === 'detect') view.previewMode?.rerender(true);
     });
     if (scope === 'detect') {
+      for (const host of [...this.waiting.keys()]) this.unwatch(host);
       this.hosts.clear();
       return;
     }
     for (const host of [...this.hosts.keys()]) {
+      if (!host.isConnected) {
+        this.unwatch(host);
+        continue;
+      }
       const card = host.orbitCard;
       if (card && (!providerId || card.ref.provider.id === providerId)) this.mount(host, card.ref, null, card.where, card.width);
     }
@@ -561,13 +618,22 @@ module.exports = { DEAD_ZONE, addControls, listen, startResize };
 
 const { Menu, Notice, editorInfoField } = require('obsidian');
 const { STRINGS, lang } = __orbitUse("tweet-card/src/strings.js");
-const { parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl } = __orbitUse("tweet-card/src/links.js");
+const { parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = __orbitUse("tweet-card/src/links.js");
 const { shortText } = __orbitUse("tweet-card/src/registry.js");
 const { setCardWidth, widthRange } = __orbitUse("tweet-card/src/render.js");
 
 // The step of the menu's Wider and Narrower, in pixels.
 const STEP = 80;
 const IDENTITY_PLUGIN = 'orbit-identity';
+const SYNC_PLUGIN = 'orbit-sync';
+const MANAGED_MARKERS = [
+  'Tools/obsidian/access.json',
+  'tools/obsidian/access.json',
+  'Tools/obsidian/sync.json',
+  'tools/obsidian/sync.json',
+  'Collaboration/team.json',
+  'collaboration/team.json',
+];
 
 function attempt(call) {
   try { return call(); } catch (_) { return null; }
@@ -575,6 +641,19 @@ function attempt(call) {
 
 function lf(text) {
   return String(text).replace(/\r\n?/g, '\n');
+}
+
+function isManagedVault(plugin) {
+  if (plugin?._managedVault) return true;
+  const app = plugin?.app;
+  if (app?.orbit?.isCollab?.()) return true;
+  if (app?.plugins?.enabledPlugins?.has?.(IDENTITY_PLUGIN) || app?.plugins?.enabledPlugins?.has?.(SYNC_PLUGIN)) return true;
+  if (app?.plugins?.plugins?.[IDENTITY_PLUGIN] || app?.plugins?.plugins?.[SYNC_PLUGIN]) return true;
+  const vault = app?.vault;
+  if (vault && typeof vault.getAbstractFileByPath === 'function') {
+    for (const rel of MANAGED_MARKERS) if (vault.getAbstractFileByPath(rel)) return true;
+  }
+  return false;
 }
 
 // Whether the card can write its width where it stands: Live Preview, or Reading view of a Markdown note (not a canvas,
@@ -590,15 +669,25 @@ function notePath(host) {
   return (where?.view ? attempt(() => where.view.state.field(editorInfoField, false)?.file?.path) : where?.sourcePath) || '';
 }
 
-// Why the member may not change the note at `path`, as one sentence that names who is in charge, or null. Orbit
-// Identity answers, as its editor lock and Orbit Projects read it: refused while the team enforces the folder owners'
-// rules and they do not let the member edit the note. Without Identity's access API, or while the rules are not
-// enforced, nothing is refused.
+// Why the member may not change the note at `path`, as one sentence that names who is in charge, or null.
+// Fail-closed (`V2-COMP-06`): refuses writes when Identity returns `unknown`/`loading`/`pending`, or when a managed
+// team vault has Identity missing or still loading access rules. Standalone unmanaged vaults remain editable.
 function refusalOf(plugin, path) {
   if (!path) return null;
-  const verdict = attempt(() => plugin.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.access?.can?.('edit', path));
-  if (!verdict || verdict.ok || !verdict.enforced || verdict.reason === 'unknown') return null;
+  const identity = plugin?.app?.plugins?.plugins?.[IDENTITY_PLUGIN];
+  const verdict = attempt(() => identity?.api?.access?.can?.('edit', path));
+  if (!verdict) return isManagedVault(plugin) ? lang.T.noEditRight('') : null;
+  if (verdict.ok) {
+    if (verdict.pending || (identity?.access && 'state' in identity.access && !identity.access.loadedKey && isManagedVault(plugin))) {
+      return lang.T.noEditRight('');
+    }
+    return null;
+  }
   const owners = (Array.isArray(verdict.owners) ? verdict.owners : []).map((login) => `@${login}`);
+  if (verdict.reason === 'unknown' || verdict.reason === 'loading') {
+    return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '、' : ', '));
+  }
+  if (!verdict.enforced) return null;
   return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '、' : ', '));
 }
 
@@ -629,15 +718,20 @@ async function editLine(plugin, host, accept, edit) {
     if (change) view.dispatch({ changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert }, userEvent: 'input' });
   } else {
     const file = plugin.app.vault.getAbstractFileByPath(where?.sourcePath || '');
-    const section = attempt(() => where.ctx?.getSectionInfo?.(where.el));
+    const savedSection = where?.section || attempt(() => where?.ctx?.getSectionInfo?.(where.el));
     if (file && 'extension' in file) {
       await plugin.app.vault.process(file, (text) => {
-        const current = Boolean(section) && lf(text) === lf(section.text);
-        stale = Boolean(section) && !current;
+        const normalized = lf(text);
+        const current = Boolean(savedSection) && (
+          typeof savedSection.text === 'string'
+            ? normalized === lf(savedSection.text)
+            : sectionDigest(normalized) === savedSection.digest
+        );
+        stale = Boolean(savedSection) && !current;
         const lines = text.split('\n');
-        const last = current ? Math.min(section.lineEnd, lines.length - 1) : lines.length - 1;
+        const last = current ? Math.min(savedSection.lineEnd, lines.length - 1) : lines.length - 1;
         const found = [];
-        for (let i = current ? section.lineStart : 0; i <= last; i += 1) {
+        for (let i = current ? savedSection.lineStart : 0; i <= last; i += 1) {
           const link = parseLinkLine(lines[i]);
           if (link && sameUrl(link.url, ref.url) && accept(link)) found.push(i);
         }
@@ -1119,7 +1213,12 @@ async function fetchPage(ref) {
   // match() already applied the policy; a cached key is checked again in case the policy grew stricter.
   if (!fetchable(ref.key)) return { state: 'gone' };
   const accept = lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5';
-  const response = await request(ref.key, { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'Accept-Language': accept });
+  const response = await request(ref.key, {
+    headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'Accept-Language': accept },
+    maxBytes: MAX_BYTES,
+    truncate: true,
+    validateUrl: fetchable,
+  });
   if (response.status === 404 || response.status === 410) return { state: 'gone' };
   if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
   const host = hostOf(ref.url);
@@ -1173,15 +1272,105 @@ module.exports = { provider, match, hostText, decode };
 // Which link hosts a card may request. Only the web provider requests the host of the link itself (X and GitHub
 // cards ask fixed API hosts), so only its links pass through `fetchable`. It refuses anything that could reach this
 // device or the local network: other schemes than https, credentials in the URL, a port other than the default, local
-// and single-label host names, and private, loopback, link-local, carrier-grade (Tailscale) and multicast addresses.
-// requestUrl follows redirects and a public name can resolve to a private address; the README says so.
+// and single-label host names, and private, loopback, link-local, carrier-grade (Tailscale), NAT64/6to4/Teredo,
+// proxy/benchmark (198.18.0.0/15) and multicast/reserved addresses.
 
 const LOCAL_NAME = /(^|\.)(localhost|local|lan|internal|home\.arpa)$/i;
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
-function privateIPv4(a, b) {
+function privateIPv4(a, b, c = 0) {
   return a === 0 || a === 10 || a === 127 || a >= 224
-    || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 0 && (c === 0 || c === 2))
+    || (a === 192 && b === 88 && c === 99)
+    || (a === 192 && b === 168)
+    || (a === 198 && (b === 18 || b === 19))
+    || (a === 198 && b === 51 && c === 100)
+    || (a === 203 && b === 0 && c === 113);
+}
+
+function parseIPv4(host) {
+  const m = IPV4.exec(host);
+  if (!m) return null;
+  const parts = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (parts.some((n) => n > 255)) return null;
+  return parts;
+}
+
+function parseIPv6(raw) {
+  if (typeof raw !== 'string') return null;
+  let s = raw.trim().toLowerCase();
+  if (s.startsWith('[') && s.endsWith(']')) s = s.slice(1, -1);
+  if (!s || s.includes('%')) return null;
+
+  // Handle embedded dotted-quad IPv4 suffix (e.g. ::ffff:127.0.0.1 or 64:ff9b::10.0.0.1).
+  const lastColon = s.lastIndexOf(':');
+  if (lastColon === -1) return null;
+  const tail = s.slice(lastColon + 1);
+  let tailGroups = [];
+  if (tail.includes('.')) {
+    const v4 = parseIPv4(tail);
+    if (!v4) return null;
+    tailGroups = [(v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]];
+    s = s.slice(0, lastColon);
+    if (s.endsWith(':')) s += ':';
+  }
+
+  const dbl = s.indexOf('::');
+  if (dbl !== -1 && s.indexOf('::', dbl + 2) !== -1) return null;
+  const parseSide = (part) => {
+    if (!part) return [];
+    const groups = part.split(':');
+    const out = [];
+    for (const g of groups) {
+      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+      out.push(parseInt(g, 16));
+    }
+    return out;
+  };
+
+  let hextets;
+  if (dbl !== -1) {
+    const left = parseSide(s.slice(0, dbl));
+    const right = parseSide(s.slice(dbl + 2));
+    if (!left || !right) return null;
+    const missing = 8 - (left.length + right.length + tailGroups.length);
+    if (missing < 1) return null;
+    hextets = [...left, ...new Array(missing).fill(0), ...right, ...tailGroups];
+  } else {
+    const groups = parseSide(s);
+    if (!groups) return null;
+    hextets = [...groups, ...tailGroups];
+  }
+  return hextets.length === 8 ? hextets : null;
+}
+
+function isPublicIPv6(h) {
+  // Only global unicast (2000::/3); automatically rejects ::/128, ::1, ::ffff:0:0/96, fc00::/7, fe80::/10, ff00::/8, 64:ff9b::/96, etc.
+  if ((h[0] & 0xe000) !== 0x2000) return false;
+  // Block NAT64 well-known (64:ff9b::/96) & local (64:ff9b:1::/48) & IPv4-mapped (::ffff:0:0/96) defensively as well.
+  if (h[0] === 0x0064 && h[1] === 0xff9b) return false;
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && (h[5] === 0xffff || h[5] === 0)) return false;
+  // Block transition & special-purpose prefixes inside 2000::/3:
+  if (h[0] === 0x2002) return false;                                         // 6to4 (2002::/16)
+  if (h[0] === 0x2001 && h[1] === 0x0000) return false;                     // Teredo (2001::/32)
+  if (h[0] === 0x2001 && h[1] === 0x0002 && h[2] === 0x0000) return false;  // Benchmarking (2001:2::/48)
+  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0010) return false;          // ORCHID (2001:10::/28)
+  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0020) return false;          // ORCHIDv2 (2001:20::/28)
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return false;                     // Documentation (2001:db8::/32)
+  return true;
+}
+
+function isPublicIP(address) {
+  if (typeof address !== 'string') return false;
+  const host = address.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  const v4 = parseIPv4(host);
+  if (v4) return !privateIPv4(v4[0], v4[1], v4[2]);
+  const v6 = parseIPv6(host);
+  if (v6) return isPublicIPv6(v6);
+  return false;
 }
 
 function fetchable(href) {
@@ -1189,32 +1378,259 @@ function fetchable(href) {
   try { url = new URL(href); } catch (_) { return false; }
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
-  // The URL parser writes every IPv4 form (decimal, hex, short) as four decimal parts.
-  const ipv4 = IPV4.exec(host);
-  if (ipv4) return !privateIPv4(Number(ipv4[1]), Number(ipv4[2]));
-  // IPv6 literals: only global unicast (2000::/3); mapped, local and special ranges all start elsewhere.
-  if (host.startsWith('[')) return /^\[[23][0-9a-f]{3}:/.test(host);
+  // The URL parser normalizes every IPv4 form (decimal, hex, short) as four decimal parts; check IPv4 and IPv6 literals.
+  const v4 = parseIPv4(host);
+  if (v4) return !privateIPv4(v4[0], v4[1], v4[2]);
+  if (host.startsWith('[') || host.includes(':')) {
+    const v6 = parseIPv6(host);
+    return Boolean(v6 && isPublicIPv6(v6));
+  }
   return host.includes('.') && !LOCAL_NAME.test(host);
 }
 
-module.exports = { fetchable };
+module.exports = { fetchable, isPublicIP, privateIPv4, parseIPv6 };
 
 },
 "tweet-card/src/fetch.js": (module, exports) => {
 'use strict';
 
-// Requests through Obsidian's requestUrl, which is not subject to CORS and sends no browser cookies. The timeout ends
-// the wait, not the request itself, which requestUrl cannot cancel.
+// Hardened HTTPS fetcher for Orbit Cards (`V3-20`).
+// On desktop / Node, uses `node:https` + `node:dns` directly so we can:
+// - resolve DNS once and assert every returned IP passes `isPublicIP()` (pinning the custom lookup to eliminate TOCTOU DNS rebinding);
+// - disable automatic redirects and re-validate every redirect hop with `fetchable()` up to `MAX_REDIRECTS`;
+// - enforce timeouts with `AbortController` and explicit socket/stream destruction;
+// - cap buffered response bytes via streaming instead of allocating unbounded payloads.
+// Falls back to Obsidian's `requestUrl` only on platforms without `node:https` (mobile) or when explicitly mocked in unit tests.
 
 const { requestUrl } = require('obsidian');
+const { fetchable, isPublicIP } = __orbitUse("tweet-card/src/policy.js");
 
 const TIMEOUT = 15e3;
+const MAX_REDIRECTS = 5;
+const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 
-async function request(url, headers) {
-  let timer;
-  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), TIMEOUT); });
+function nodeDeps() {
   try {
-    return await Promise.race([requestUrl(headers ? { url, headers, throw: false } : { url, throw: false }), timeout]);
+    const https = require('node:https');
+    const http = require('node:http');
+    const dns = require('node:dns');
+    const net = require('node:net');
+    if (typeof https?.request === 'function' && typeof dns?.lookup === 'function') return { https, http, dns, net };
+  } catch (_) { /* Unavailable on Obsidian mobile webview. */ }
+  return null;
+}
+
+function normalizeOptions(headersOrOptions) {
+  if (!headersOrOptions || typeof headersOrOptions !== 'object') return {};
+  const isOpts = 'headers' in headersOrOptions || 'maxBytes' in headersOrOptions || 'timeout' in headersOrOptions
+    || 'timeoutMs' in headersOrOptions || 'maxRedirects' in headersOrOptions
+    || 'validateUrl' in headersOrOptions || 'truncate' in headersOrOptions || 'lookup' in headersOrOptions
+    || 'httpsRequest' in headersOrOptions || 'httpRequest' in headersOrOptions || 'useNode' in headersOrOptions;
+  return isOpts ? headersOrOptions : { headers: headersOrOptions };
+}
+
+async function resolvePublicAddrs(hostname, dns, net, customLookup) {
+  const bare = hostname.replace(/^\[|\]$/g, '');
+  const ipKind = typeof net?.isIP === 'function' ? net.isIP(bare) : (bare.includes(':') ? 6 : /^\d+\.\d+\.\d+\.\d+$/.test(bare) ? 4 : 0);
+  if (ipKind) {
+    if (!isPublicIP(bare)) throw new Error('blocked-address');
+    return [{ address: bare, family: ipKind }];
+  }
+  const lookupFn = customLookup || ((host, opts) => new Promise((resolve, reject) => {
+    dns.lookup(host, opts, (err, res) => (err ? reject(err) : resolve(res)));
+  }));
+  const records = await lookupFn(bare, { all: true, verbatim: true });
+  const list = Array.isArray(records) ? records : records ? [records] : [];
+  if (!list.length || list.some((entry) => !isPublicIP(entry?.address))) throw new Error('blocked-address');
+  return list.map((entry) => ({ address: entry.address, family: entry.family || (entry.address.includes(':') ? 6 : 4) }));
+}
+
+function makeResponse(status, rawHeaders, buffer) {
+  const headers = rawHeaders || {};
+  const ab = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  let cachedText = null;
+  const textOf = () => (cachedText ??= new TextDecoder('utf-8').decode(buffer));
+  return {
+    status,
+    headers,
+    arrayBuffer: ab,
+    get text() { return textOf(); },
+    get json() { return JSON.parse(textOf()); },
+  };
+}
+
+function sanitizeRedirectHeaders(headers, prevUrl, nextUrl) {
+  if (!headers) return undefined;
+  const prevOrigin = new URL(prevUrl).origin;
+  const nextOrigin = new URL(nextUrl).origin;
+  if (prevOrigin === nextOrigin) return headers;
+  const clean = {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (!/^(?:authorization|cookie|proxy-authorization)$/i.test(k)) clean[k] = v;
+  }
+  return clean;
+}
+
+function singleHop({ url, headers, addrs, maxBytes, truncate, signal, httpsRequest }) {
+  const parsed = new URL(url);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let req = null;
+    let activeRes = null;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      if (err) {
+        try { activeRes?.destroy(); } catch (_) {}
+        try { req?.destroy(); } catch (_) {}
+        reject(err);
+      } else {
+        resolve(value);
+      }
+    };
+    const onAbort = () => finish(signal.reason instanceof Error ? signal.reason : new Error('timeout'));
+    if (signal?.aborted) { onAbort(); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    const reqOptions = {
+      protocol: parsed.protocol,
+      hostname: parsed.hostname.replace(/^\[|\]$/g, ''),
+      port: parsed.port || (parsed.protocol === 'http:' ? 80 : 443),
+      path: `${parsed.pathname}${parsed.search}`,
+      method: 'GET',
+      headers,
+      signal,
+      lookup: (_host, opts, cb) => {
+        if (typeof opts === 'function') return opts(null, addrs[0].address, addrs[0].family);
+        if (opts?.all) return cb(null, addrs);
+        return cb(null, addrs[0].address, addrs[0].family);
+      },
+    };
+
+    try {
+      req = httpsRequest(reqOptions, (res) => {
+        activeRes = res;
+        const status = Number(res.statusCode) || 0;
+        if (REDIRECT_CODES.has(status)) {
+          res.destroy();
+          finish(null, { status, headers: res.headers || {}, buffer: Buffer.alloc(0) });
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        let overflowed = false;
+        res.on('data', (chunk) => {
+          if (settled || overflowed) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          if (total + buf.length > maxBytes) {
+            overflowed = true;
+            if (truncate) {
+              const room = maxBytes - total;
+              if (room > 0) chunks.push(buf.subarray(0, room));
+              res.destroy();
+              finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
+            } else {
+              res.destroy(new Error('response-too-large'));
+              finish(new Error('response-too-large'));
+            }
+            return;
+          }
+          chunks.push(buf);
+          total += buf.length;
+        });
+        res.on('end', () => finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) }));
+        res.on('close', () => {
+          if (!settled && overflowed && truncate) {
+            finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
+          } else if (!settled) {
+            finish(new Error('stream-closed'));
+          }
+        });
+        res.on('error', (err) => {
+          if (overflowed && truncate) finish(null, { status, headers: res.headers || {}, buffer: Buffer.concat(chunks) });
+          else finish(err);
+        });
+      });
+      req.on('error', (err) => finish(err));
+      req.end();
+    } catch (err) {
+      finish(err);
+    }
+  });
+}
+
+async function nodeRequest(url, headersOrOptions, deps = null) {
+  const opts = normalizeOptions(headersOrOptions);
+  const resolvedDeps = deps || nodeDeps();
+  if (!resolvedDeps) throw new Error('node-https-unavailable');
+  const { https, http, dns, net } = resolvedDeps;
+  const timeoutRaw = Number.isFinite(opts.timeout) ? opts.timeout : opts.timeoutMs;
+  const validateUrl = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
+  const timeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw > 0 ? timeoutRaw : TIMEOUT;
+  const maxBytes = Number.isFinite(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : DEFAULT_MAX_BYTES;
+  const maxRedirects = Number.isFinite(opts.maxRedirects) && opts.maxRedirects >= 0 ? opts.maxRedirects : MAX_REDIRECTS;
+  const truncate = Boolean(opts.truncate);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('timeout')), timeoutMs);
+  let currentUrl = url;
+  let headers = opts.headers;
+  let hops = 0;
+
+  try {
+    while (true) {
+      if (!validateUrl(currentUrl)) throw new Error('blocked-url');
+      const parsed = new URL(currentUrl);
+      const transportRequest = parsed.protocol === 'http:'
+        ? (opts.httpRequest || opts.httpsRequest || http?.request)
+        : (opts.httpsRequest || https?.request);
+      if (typeof transportRequest !== 'function') throw new Error('node-http-unavailable');
+      const addrs = await resolvePublicAddrs(parsed.hostname, dns, net, opts.lookup);
+      const hop = await singleHop({
+        url: currentUrl,
+        headers,
+        addrs,
+        maxBytes,
+        truncate,
+        signal: controller.signal,
+        httpsRequest: transportRequest,
+      });
+      if (!REDIRECT_CODES.has(hop.status)) return makeResponse(hop.status, hop.headers, hop.buffer);
+      const location = hop.headers?.location;
+      if (typeof location !== 'string' || !location.trim()) return makeResponse(hop.status, hop.headers, hop.buffer);
+      hops += 1;
+      if (hops > maxRedirects) throw new Error('too-many-redirects');
+      const nextUrl = new URL(location, currentUrl).href;
+      if (!validateUrl(nextUrl)) throw new Error('blocked-redirect');
+      headers = sanitizeRedirectHeaders(headers, currentUrl, nextUrl);
+      currentUrl = nextUrl;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function request(url, headersOrOptions) {
+  const opts = normalizeOptions(headersOrOptions);
+  const deps = nodeDeps();
+  const useNode = Boolean(opts.useNode || opts.httpsRequest || opts.lookup || (deps && (!requestUrl || !requestUrl.__orbitMock)));
+  if (useNode) return nodeRequest(url, opts, deps);
+
+  // Unit-test stub / mobile fallback when `node:https` is unavailable or stubbed `requestUrl` is active.
+  const validateUrl = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
+  if (!validateUrl(url)) throw new Error('blocked-url');
+  const timeoutMs = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : TIMEOUT;
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); });
+  try {
+    const req = opts.headers ? { url, headers: opts.headers, throw: false } : { url, throw: false };
+    const res = await Promise.race([requestUrl(req), timeout]);
+    if (opts.maxBytes && res?.arrayBuffer && res.arrayBuffer.byteLength > opts.maxBytes && !opts.truncate) {
+      throw new Error('response-too-large');
+    }
+    return res;
   } finally {
     clearTimeout(timer);
   }
@@ -1231,7 +1647,7 @@ function headersOf(response) {
   return headers;
 }
 
-module.exports = { TIMEOUT, request, jsonOf, headersOf };
+module.exports = { TIMEOUT, MAX_REDIRECTS, DEFAULT_MAX_BYTES, request, nodeRequest, jsonOf, headersOf };
 
 },
 "tweet-card/src/providers/github.js": (module, exports) => {
@@ -1316,7 +1732,7 @@ function fromProjects(hit, t) {
   const state = hit.draft && hit.state === 'open' ? 'draft' : String(hit.state || '').toLowerCase();
   return {
     v: DATA, kind, repo, number: Number(hit.number) || t.number || null,
-    title: cleanText(hit.title, 200), state, updated: String(hit.updated || ''),
+    title: cleanText(hit.title, 200), state, author: cleanText(hit.author, 60), updated: String(hit.updated || ''),
   };
 }
 
@@ -1342,42 +1758,61 @@ function fromApi(t, json) {
   };
 }
 
-async function publicFetch(t, previous) {
-  if (Date.now() < limit.until) throw new Error('rate-limited');
+async function publicFetch(t, previous, { suggestConnect = false } = {}) {
+  if (Date.now() < limit.until) {
+    if (suggestConnect) return { state: 'connect' };
+    throw new Error('rate-limited');
+  }
   const path = { repo: '', issue: `/issues/${t.number}`, pr: `/pulls/${t.number}`, commit: `/commits/${t.sha}` }[t.kind];
   const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   if (previous?.etag) headers['If-None-Match'] = previous.etag;
   const response = await request(`${API}/repos/${encodeURIComponent(t.owner)}/${encodeURIComponent(t.repo)}${path}`, headers);
   const head = headersOf(response);
   if (response.status === 304 && previous) return { state: 'same' };
-  if (response.status === 404 || response.status === 410) return { state: 'gone' };
+  if (response.status === 404 || response.status === 410) return suggestConnect ? { state: 'connect' } : { state: 'gone' };
   if ((response.status === 403 || response.status === 429) && (head['x-ratelimit-remaining'] === '0' || head['retry-after'])) {
     const reset = Number(head['x-ratelimit-reset']) * 1000, wait = Number(head['retry-after']) * 1000;
     limit.until = reset > Date.now() ? reset : Date.now() + (wait > 0 ? wait : 60e3);
+    if (suggestConnect && response.status === 403) return { state: 'connect' };
     throw new Error('rate-limited');
   }
+  if (response.status === 403 && suggestConnect) return { state: 'connect' };
   const json = response.status === 200 ? jsonOf(response) : null;
   if (!json || typeof json !== 'object') throw new Error(`HTTP ${response.status}`);
   return { state: 'ok', data: fromApi(t, json), etag: head.etag || undefined };
 }
 
-// Without a request: Orbit Projects' cached answer, or the "connect" card while Projects is on but cannot answer.
-// null means a fetch may run.
+// Without a request: Orbit Projects' cached answer when available; otherwise let fetchCard run
+// (which falls back to public GitHub API while disconnected, or asks Projects when connected).
 function local(ref, app) {
   const { enabled, api } = projects(app);
   if (!enabled) return null;
   const hit = api && attempt(() => api.lookup(ref.url));
   if (hit && typeof hit === 'object') return { state: 'ok', data: fromProjects(hit, target(ref.url)) };
-  return api && attempt(() => api.connected?.()) !== false ? null : { state: 'connect' };
+  return null;
 }
 
 async function fetchCard(ref, ctx) {
   const t = target(ref.url);
   const { enabled, api } = projects(ctx.app);
-  if (!enabled) return publicFetch(t, ctx.previous);
-  if (!api || attempt(() => api.connected?.()) === false) return { state: 'connect' };
-  const hit = attempt(() => api.lookup(ref.url)) || await Promise.resolve(attempt(() => api.fetchCard(ref.url))).catch(() => null);
+  const connected = Boolean(api && attempt(() => api.connected?.()) === true);
+  if (!enabled || !connected) {
+    return publicFetch(t, ctx.previous, { suggestConnect: enabled && !connected });
+  }
+  const hit = !ctx.force ? attempt(() => api.lookup(ref.url)) : null;
   if (hit && typeof hit === 'object') return { state: 'ok', data: fromProjects(hit, t) };
+  let answer;
+  try {
+    answer = await api.fetchCard(ref.url, ctx.force ? { force: true, status: true } : { status: true });
+  } catch (error) {
+    if (error && (error.status === 404 || error.status === 410)) return { state: 'gone' };
+    throw error instanceof Error ? error : new Error('projects-miss');
+  }
+  if (answer && typeof answer === 'object') {
+    if (answer.state === 'gone' || answer.status === 404 || answer.status === 410) return { state: 'gone' };
+    if (answer.state === 'mismatch') return publicFetch(t, ctx.previous, { suggestConnect: false });
+    if (typeof answer.repo === 'string' || typeof answer.title === 'string') return { state: 'ok', data: fromProjects(answer, t) };
+  }
   throw new Error('projects-miss');
 }
 
@@ -2136,15 +2571,11 @@ const POST_URL = /^https?:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter|fxtwitter|vxtw
 
 // Optional indent, quote markers and one list marker or task box before the link.
 const LINE_PREFIX = String.raw`(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)`;
+const PREFIX_RE = new RegExp(`^${LINE_PREFIX}`);
 // A line holding nothing but a link, bare or in angle brackets.
 const LINK_LINE = new RegExp(String.raw`^${LINE_PREFIX}(<?)(https?:\/\/[^\s<>]+)(>?)\s*$`);
-// A line holding nothing but a Markdown link: [text](url) or [text](<url>), with an optional title in quotes.
-// Groups: 2 the link, 3 its text, 4 or 5 the URL, 6 or 7 the title.
-const NAMED_LINE = new RegExp(String.raw`^${LINE_PREFIX}(\[((?:\\.|[^\]\\\n])*)\]\((?:<(https?:\/\/[^\s<>]+)>|(https?:\/\/[^\s<>()]+))(?:[ \t]+(?:"([^"\n]*)"|'([^'\n]*)'))?[ \t]*\))\s*$`);
 // Cheap test before the patterns: every post link has /status in it, every forced card has the title "card".
 const CARD_HINT = /\/status|card/i;
-// A card's own width at the end of its link text; an escaped pipe (`\|`) is text.
-const WIDTH = /(^|[^\\])\|(\d{2,4})$/;
 
 function postIdOf(url) {
   const match = POST_URL.exec(String(url).trim());
@@ -2152,9 +2583,89 @@ function postIdOf(url) {
 }
 
 // Link text as { name, width }: the text without its width, and the width in pixels or null.
+// Only an unescaped `|` (preceded by an even number of backslashes) before 2-4 digits counts as a card width.
 function splitWidth(label) {
-  const match = WIDTH.exec(label);
-  return match ? { name: label.slice(0, match.index + match[1].length), width: Number(match[2]) } : { name: label, width: null };
+  const match = /\|(\d{2,4})$/.exec(label);
+  if (!match) return { name: label, width: null };
+  let slashes = 0;
+  for (let i = match.index - 1; i >= 0 && label[i] === '\\'; i -= 1) slashes += 1;
+  if (slashes % 2 === 1) return { name: label, width: null };
+  return { name: label.slice(0, match.index), width: Number(match[1]) };
+}
+
+// Parses a standalone Markdown link `[label](destination "title")` starting at `pos`,
+// supporting balanced `[...]` inside link labels, balanced `(...)` inside unbracketed URLs, and quoted titles.
+function parseNamedAt(text, pos) {
+  if (text[pos] !== '[') return null;
+  let i = pos + 1;
+  let bracketDepth = 1;
+  while (i < text.length && bracketDepth > 0) {
+    const ch = text[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '\n' || ch === '\r') return null;
+    if (ch === '[') bracketDepth += 1;
+    else if (ch === ']') bracketDepth -= 1;
+    i += 1;
+  }
+  if (bracketDepth !== 0 || text[i] !== '(') return null;
+  const label = text.slice(pos + 1, i - 1);
+  i += 1; // skip '('
+
+  let url = '';
+  if (text[i] === '<') {
+    i += 1;
+    const urlStart = i;
+    while (i < text.length && text[i] !== '>' && !/[\s<]/.test(text[i])) i += 1;
+    if (text[i] !== '>') return null;
+    url = text.slice(urlStart, i);
+    i += 1;
+  } else {
+    const urlStart = i;
+    let parenDepth = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 2;
+        continue;
+      }
+      if (/[\s<>]/.test(ch)) break;
+      if (ch === '(') parenDepth += 1;
+      else if (ch === ')') {
+        if (parenDepth === 0) break;
+        parenDepth -= 1;
+      }
+      i += 1;
+    }
+    if (parenDepth !== 0) return null;
+    url = text.slice(urlStart, i);
+  }
+  if (!/^https?:\/\/\S+$/i.test(url)) return null;
+
+  let title = null;
+  const spaceStart = i;
+  while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i += 1;
+  if (text[i] === '"' || text[i] === "'") {
+    if (i === spaceStart) return null; // title requires whitespace separator after URL
+    const quote = text[i];
+    i += 1;
+    const titleStart = i;
+    while (i < text.length && text[i] !== quote && text[i] !== '\n' && text[i] !== '\r') {
+      if (text[i] === '\\' && i + 1 < text.length) { i += 2; continue; }
+      i += 1;
+    }
+    if (text[i] !== quote) return null;
+    title = text.slice(titleStart, i);
+    i += 1;
+    while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i += 1;
+  }
+
+  if (text[i] !== ')') return null;
+  i += 1;
+  if (text.slice(i).trim()) return null;
+  return { end: i, label, url, title };
 }
 
 // The link that stands alone on a line: { url, start, end, bare, label, name, width, title, id } (`name` is the label
@@ -2166,11 +2677,23 @@ function parseLinkLine(text) {
     const start = bare[1].length;
     return { url: bare[3], start, end: start + bare[2].length + bare[3].length + bare[4].length, bare: true, label: null, name: null, width: null, title: null, id: postIdOf(bare[3]) };
   }
-  const named = NAMED_LINE.exec(text);
+  const prefix = PREFIX_RE.exec(text);
+  if (!prefix) return null;
+  const start = prefix[1].length;
+  const named = parseNamedAt(text, start);
   if (!named) return null;
-  const url = named[4] || named[5];
-  const start = named[1].length;
-  return { url, start, end: start + named[2].length, bare: false, label: named[3], ...splitWidth(named[3]), title: named[6] ?? named[7] ?? null, id: postIdOf(url) };
+  return { url: named.url, start, end: named.end, bare: false, label: named.label, ...splitWidth(named.label), title: named.title, id: postIdOf(named.url) };
+}
+
+function sectionDigest(text) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b) >>> 0;
+  }
+  return `${text.length}:${h1.toString(36)}:${h2.toString(36)}`;
 }
 
 // The two kinds of card links; any title other than "card" and "nocard" follows the X rule.
@@ -2235,8 +2758,8 @@ function safeUrl(value, hosts) {
 }
 
 module.exports = {
-  POST_URL, LINE_PREFIX, LINK_LINE, NAMED_LINE, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel,
-  linkMarkdown, switchLink, resizeLink, sameUrl, safeUrl,
+  POST_URL, LINE_PREFIX, LINK_LINE, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel,
+  linkMarkdown, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest,
 };
 
 },
@@ -2259,7 +2782,15 @@ const PREFIX_ONLY = new RegExp(String.raw`^${LINE_PREFIX}$`);
 // Nodes that rule a paste out when they touch the cursor from either side, and nodes that do when they enclose it.
 const AROUND = /codeblock|inline-code|math|comment|frontmatter/i;
 const INSIDE = /link|url/i;
-const FENCE = /^\s{0,3}(?:>\s*)*(`{3,}|~{3,}|\$\$)/;
+const QUOTE_PREFIX = /^((?: {0,3}> ?)*)/;
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+const MATH_OPEN = /^ {0,3}\$\$/;
+
+function quoteParts(line) {
+  const prefix = QUOTE_PREFIX.exec(String(line || ''))?.[1] || '';
+  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || '').slice(prefix.length) };
+}
 
 function insideSyntax(state, pos) {
   const tree = syntaxTree(state);
@@ -2272,6 +2803,7 @@ function insideSyntax(state, pos) {
 
 // Fenced code, display math and front matter around line `lineNo`, read from the text above it: the syntax tree does
 // not mark the empty lines inside them. Runs once per paste of a URL, never while typing.
+// CommonMark-compliant: tracks blockquote depth and rejects closing fences that carry an info string (e.g. ```js inside ````markdown).
 function insideBlock(editor, lineNo) {
   let open = null;
   for (let i = 0; i < lineNo; i += 1) {
@@ -2283,10 +2815,28 @@ function insideBlock(editor, lineNo) {
       i = end;
       continue;
     }
-    const fence = FENCE.exec(text)?.[1];
-    if (!fence || (fence === '$$' && text.trim().length > 2 && text.trim().endsWith('$$'))) continue;
-    if (!open) open = fence;
-    else if (fence[0] === open[0] && fence.length >= open.length) open = null;
+    const { depth, rest } = quoteParts(text);
+    if (open && depth < open.depth) open = null;
+    if (open) {
+      if (open.char === '$') {
+        if (depth === open.depth && /^\s*\$\$\s*$/.test(rest)) open = null;
+        continue;
+      }
+      const close = FENCE_CLOSE.exec(rest)?.[1];
+      if (close && depth === open.depth && close[0] === open.char && close.length >= open.length) open = null;
+      continue;
+    }
+    const fence = FENCE_OPEN.exec(rest);
+    if (fence) {
+      const char = fence[1][0];
+      if (char === '`' && fence[2].includes('`')) continue;
+      open = { char, length: fence[1].length, depth };
+      continue;
+    }
+    if (MATH_OPEN.test(rest)) {
+      const trimmed = rest.trim();
+      if (!(trimmed.length > 2 && trimmed.endsWith('$$'))) open = { char: '$', length: 2, depth };
+    }
   }
   return Boolean(open);
 }
@@ -2316,7 +2866,8 @@ module.exports = { pasteLink, insideBlock };
 
 // Reading view: a Markdown post processor that swaps card links standing alone on their line for cards.
 
-const { postIdOf, splitWidth } = __orbitUse("tweet-card/src/links.js");
+const { MarkdownRenderChild } = require('obsidian');
+const { postIdOf, splitWidth, parseLinkLine, isCard, sameUrl, sectionDigest } = __orbitUse("tweet-card/src/links.js");
 const { resolve } = __orbitUse("tweet-card/src/registry.js");
 
 const LINE_EXTRAS = '.list-bullet, .list-collapse-indicator, .collapse-indicator, .task-list-item-checkbox';
@@ -2336,11 +2887,34 @@ function lineEdge(node, step) {
   return node;
 }
 
+// Extracts scalar section metadata and raw source card links without retaining DOM nodes or contexts.
+function extractSection(ctx, el, namedLinks) {
+  const info = typeof ctx?.getSectionInfo === 'function' ? ctx.getSectionInfo(el) : null;
+  if (!info || typeof info.text !== 'string') return { meta: null, links: [] };
+  const normalized = info.text.replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  const start = Math.max(0, Number(info.lineStart) || 0);
+  const end = Math.min(lines.length - 1, Number(info.lineEnd) ?? lines.length - 1);
+  const links = [];
+  for (let i = start; i <= end; i += 1) {
+    const link = parseLinkLine(lines[i]);
+    if (link && isCard(link, namedLinks)) links.push(link);
+  }
+  return {
+    meta: { lineStart: start, lineEnd: end, digest: sectionDigest(normalized) },
+    links,
+  };
+}
+
 // Replaces card links in rendered Markdown with cards when they stand on their own line: links titled "card", bare
 // post links (text equals the URL), and named post links when that setting is on. "nocard" keeps any link a link. A
-// card's own width is the `|480` at the end of the link's text.
+// card's own width is read from the raw source line in the section so escaped pipes (`\|480`) align with Live Preview.
 function renderLinks(plugin, el, ctx) {
   if (!plugin.settings.readingView || plugin.skips(ctx?.sourcePath)) return;
+  const { meta, links: rawLinks } = extractSection(ctx, el, plugin.settings.namedLinks);
+  const where = { sourcePath: ctx?.sourcePath || '', ...(meta ? { section: meta } : {}) };
+  const hosts = [];
+
   for (const anchor of el.querySelectorAll('a.external-link')) {
     const href = anchor.getAttribute('href') || '';
     // Obsidian may move a link's title to aria-label for its own tooltips; either holds "card" or "nocard".
@@ -2359,11 +2933,23 @@ function renderLinks(plugin, el, ctx) {
     const before = lineEdge(anchor, 'previousSibling');
     const after = lineEdge(anchor, 'nextSibling');
     if (!before || !after) continue;
+
+    const rawIndex = rawLinks.findIndex((link) => sameUrl(link.url, href) || sameUrl(link.url, ref.url));
+    const width = rawIndex >= 0 ? rawLinks.splice(rawIndex, 1)[0].width : splitWidth(anchor.textContent).width;
     const host = createDiv({ cls: 'tweet-card-host' });
-    const { width } = splitWidth(anchor.textContent);
     anchor.replaceWith(host);
     if (after.tagName === 'BR') after.remove();
-    plugin.mount(host, ref, null, { sourcePath: ctx?.sourcePath, ctx, el }, width);
+    hosts.push(host);
+    plugin.mount(host, ref, null, where, width);
+  }
+
+  if (hosts.length && typeof ctx?.addChild === 'function' && typeof MarkdownRenderChild === 'function') {
+    const child = new MarkdownRenderChild(el);
+    child.onunload = () => {
+      for (const host of hosts) plugin.unwatch?.(host);
+      hosts.length = 0;
+    };
+    ctx.addChild(child);
   }
 }
 
@@ -2734,7 +3320,7 @@ const { byId } = __orbitUse("tweet-card/src/registry.js");
 
 const CACHE_VERSION = 3;           // cache.json; data.json's `cache` (Tweet Card up to 0.1.0-dev.4) held X posts only
 const RETRY_AFTER = 60e3;          // the first retry after a failed load
-const RETRY_MAX = 3600e3;          // the longest wait between retries
+const RETRY_MAX = 5 * 60e3;        // cap transient retry backoff at 5 minutes instead of locking for an hour
 const GONE_AFTER = 3600e3;         // deleted or private links are re-checked hourly
 const MAX_PARALLEL = 4;
 const MAX_FAILURES = 500;
@@ -2798,11 +3384,14 @@ class CardStore {
     return this.recentFailure(ref.id);
   }
 
-  load(ref) {
+  load(ref, options = {}) {
     if (this.offline) return Promise.resolve({ state: 'offline' });
-    if (this.loading.has(ref.id)) return this.loading.get(ref.id);
+    const force = Boolean(options?.force);
+    if (force) this.failures.delete(ref.id);
+    if (!force && this.loading.has(ref.id)) return this.loading.get(ref.id);
+    if (force && this.loading.has(ref.id)) return this.loading.get(ref.id);
     const previous = this.entries.get(ref.id) || null;
-    const job = this.schedule(() => this.timed(ref, () => ref.provider.fetch(ref, { app: this.app, previous })))
+    const job = this.schedule(() => this.timed(ref, () => ref.provider.fetch(ref, { app: this.app, previous, force })))
       .then((result) => this.settle(ref, result), () => this.fail(ref, 'error'))
       .finally(() => this.loading.delete(ref.id));
     this.loading.set(ref.id, job);
@@ -2919,7 +3508,9 @@ module.exports = { CACHE_VERSION, RETRY_AFTER, RETRY_MAX, GONE_AFTER, MAX_PARALL
 const __orbitCache = new Map();
 function __orbitUse(id) {
   if (__orbitCache.has(id)) return __orbitCache.get(id).exports;
-  const instance = { exports: {} }; __orbitCache.set(id, instance);
-  __orbitModules[id](instance, instance.exports); return instance.exports;
+  const instance = { exports: {} };
+  __orbitCache.set(id, instance);
+  __orbitModules[id](instance, instance.exports);
+  return instance.exports;
 }
 module.exports = __orbitUse("tweet-card/src/plugin.js");

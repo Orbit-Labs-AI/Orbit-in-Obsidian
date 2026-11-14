@@ -48,7 +48,12 @@ async function fetchPage(ref) {
   // match() already applied the policy; a cached key is checked again in case the policy grew stricter.
   if (!fetchable(ref.key)) return { state: 'gone' };
   const accept = lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5';
-  const response = await request(ref.key, { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'Accept-Language': accept });
+  const response = await request(ref.key, {
+    headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'Accept-Language': accept },
+    maxBytes: MAX_BYTES,
+    truncate: true,
+    validateUrl: fetchable,
+  });
   if (response.status === 404 || response.status === 410) return { state: 'gone' };
   if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
   const host = hostOf(ref.url);
