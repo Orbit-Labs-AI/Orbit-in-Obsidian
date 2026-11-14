@@ -10,6 +10,7 @@ import {
   fileWriter,
   sinkOf,
   sleepGuard,
+  thin,
 } from "../runtime/diagnostics.js";
 
 describe("orbit-core runtime/diagnostics", () => {
@@ -126,5 +127,49 @@ describe("orbit-core runtime/diagnostics", () => {
     const count = await write("2026-11", JSON.stringify({ v: 1, ts: "2026-11-14T00:00:00Z", level: "perf", event: "a", ms: 300 }) + "\n");
     assert.equal(count, 1);
     assert.ok(files.has(".git/orbit-sync/diagnostics/2026-11/alice--mac1.jsonl"));
+  });
+
+  it("propagates __ORBIT_SUITE_BUILD__ into logger records and perf.summary, and clears sink config on final detach (V3-33a, V3-34)", async () => {
+    const prevBuild = globalThis.__ORBIT_SUITE_BUILD__;
+    globalThis.__ORBIT_SUITE_BUILD__ = "0.1.0-dev.8+test";
+    try {
+      const app = {};
+      const localWrites = [];
+      const host = { id: "identity" };
+      const sink = sinkOf(app);
+      sink.configure({
+        login: "alice",
+        device: "dev99999",
+        host,
+        write: async () => {},
+        writePerf: async (month, text) => { localWrites.push({ month, text }); },
+      });
+
+      const log = createLogger(app, { plugin: "orbit-sync" });
+      log.perf("fast.task", 15);
+      await sink.flush();
+
+      assert.equal(localWrites.length, 1);
+      const summary = JSON.parse(localWrites[0].text.trim().split("\n")[0]);
+      assert.equal(summary.event, "perf.summary");
+      assert.equal(summary.build, "0.1.0-dev.8+test");
+
+      const thinned = thin([
+        { v: 1, ts: "2026-11-14T00:00:00Z", device: "dev99999", plugin: "orbit-sync", level: "perf", event: "p1", ms: 10 },
+        { v: 1, ts: "2026-11-14T00:00:01Z", device: "dev99999", plugin: "orbit-sync", level: "perf", event: "p1", ms: 20 },
+        { v: 1, ts: "2026-11-14T00:00:02Z", device: "dev99999", plugin: "orbit-sync", level: "perf", event: "p1", ms: 30 },
+        { v: 1, ts: "2026-11-14T00:00:03Z", device: "dev99999", plugin: "orbit-sync", level: "perf", event: "p1", ms: 40 },
+      ]);
+      const thinnedSummary = thinned.find(r => r.event === "perf.summary");
+      assert.equal(thinnedSummary?.build, "0.1.0-dev.8+test");
+
+      assert.equal(sink.configured(), true);
+      await log.dispose();
+      assert.equal(sink.configured(), false);
+      assert.equal(sink.host, null);
+    } finally {
+      if (prevBuild === undefined) delete globalThis.__ORBIT_SUITE_BUILD__;
+      else globalThis.__ORBIT_SUITE_BUILD__ = prevBuild;
+    }
   });
 });

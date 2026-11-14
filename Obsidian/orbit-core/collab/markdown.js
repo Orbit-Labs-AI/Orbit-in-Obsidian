@@ -41,6 +41,7 @@ const {
   isGfmTableStart,
   calloutHeaderOf,
   structuralBlocks,
+  scanContainerProtection,
   checkState,
   emojiPriority,
   linkChildren,
@@ -121,16 +122,19 @@ function lineContext(text) {
 
 function isProtectedAnchorLine(line, flag) {
   if (flag?.protected) return true;
-  const stripped = String(line || "").replace(/^(?:\s{0,3}> ?)*\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
+  const stripped = flag?.stripped ?? String(line || "").replace(/^(?:\s{0,3}> ?)*\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
   return Boolean(parseFenceOpen(stripped) || isMathFenceLine(stripped) || /^\s*<!--/.test(stripped));
 }
 
-function pickSafeAnchorIndex(blockLines, preferredIndex) {
-  const flags = scanLineProtection(blockLines);
+function pickSafeAnchorIndex(blockLines, preferredIndex, allowedIndices = null) {
+  const flags = scanContainerProtection(blockLines);
   const clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
+  const isList = /^\s*(?:[-*+]|\d+[.)])\s+/.test(String(blockLines[0] || "").replace(/^(?:\s{0,3}> ?)+/, ""));
   const isSafe = idx => idx >= 0 && idx < blockLines.length
+    && (!allowedIndices || allowedIndices.has(idx))
+    && !(isList && idx > 0 && /^\s*(?:[-*+]|\d+[.)]|>)\s+/.test(flags[idx]?.stripped || ""))
     && !isProtectedAnchorLine(blockLines[idx], flags[idx])
-    && String(blockLines[idx] ?? "").trim().length > 0;
+    && String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim().length > 0;
   if (isSafe(clamped)) return clamped;
   for (let i = clamped - 1; i >= 0; i--) if (isSafe(i)) return i;
   for (let i = clamped + 1; i < blockLines.length; i++) if (isSafe(i)) return i;
@@ -296,11 +300,17 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     const ownText = textOf(node.lines.filter(line => !claimed(node, line)));
     const assigned = [...new Set([...inherited, ...mentions(assignmentText, members)])];
     node.assigned = assigned;
+    // List items absorb child paragraph lines into `node.lines`; skip child paragraphs so anchors are not claimed twice.
+    if (node.type === "paragraph" && node.parent?.type === "list") continue;
 
     const checkbox = node.checkbox ?? null;
     const primary = lines[node.start];
     let effectiveEnd = node.end;
     let tableAnchorMatch = null;
+    let listAnchorLine = -1;
+    let listAnchorMatch = null;
+    let listMarkerId = null;
+
     if (node.type === "table") {
       const next1 = STANDALONE_ANCHOR.exec(lines[node.end + 1] || "");
       const next2 = !next1 && lines[node.end + 1] !== undefined && !lines[node.end + 1].trim()
@@ -313,6 +323,35 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
         tableAnchorMatch = next2;
         effectiveEnd = node.end + 2;
       }
+    } else if (node.type === "list") {
+      const ownSet = new Set(node.lines);
+      const blockSlice = lines.slice(node.start, node.end + 1);
+      const sliceFlags = scanContainerProtection(blockSlice);
+      for (const lineIdx of [...ownSet].sort((a, b) => a - b)) {
+        const rel = lineIdx - node.start;
+        if (rel < 0 || rel >= blockSlice.length || sliceFlags[rel]?.protected) continue;
+        const textLine = lines[lineIdx] || "";
+        const hit = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(textLine);
+        if (hit && !listAnchorMatch) {
+          listAnchorMatch = hit;
+          listAnchorLine = lineIdx;
+        }
+        const idHit = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(textLine);
+        if (idHit && !listMarkerId) listMarkerId = idHit[1];
+      }
+      if (!listAnchorMatch && !listMarkerId) {
+        const next1 = STANDALONE_ANCHOR.exec(lines[node.end + 1] || "");
+        if (next1) {
+          listAnchorMatch = next1;
+          listAnchorLine = node.end + 1;
+          effectiveEnd = node.end + 1;
+        }
+      }
+      if (listAnchorLine < 0) {
+        const ownRel = new Set([...ownSet].map(l => l - node.start));
+        const safeRel = pickSafeAnchorIndex(blockSlice, 0, ownRel);
+        listAnchorLine = safeRel >= 0 ? node.start + safeRel : node.end;
+      }
     }
     const block = lines.slice(node.start, effectiveEnd + 1).join("\n");
     const request = DECISION_TAG.test(assignmentText);
@@ -321,14 +360,18 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     const ownsAnchor = !["document", "blockquote"].includes(node.type);
     const anchorText = node.type === "paragraph" ? node.ownText : primary;
     const anchor = ownsAnchor
-      ? (tableAnchorMatch?.[1] || /\s\^([A-Za-z0-9-]+)\s*$/.exec(anchorText)?.[1] || "")
+      ? (tableAnchorMatch?.[1] || listAnchorMatch?.[1] || /\s\^([A-Za-z0-9-]+)\s*$/.exec(anchorText)?.[1] || "")
       : "";
-    const markerId = ownsAnchor ? /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(node.type === "table" ? block : anchorText)?.[1] : null;
+    const markerId = ownsAnchor
+      ? (listMarkerId || /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(node.type === "table" ? block : anchorText)?.[1] || null)
+      : null;
     const anchorLine = node.type === "table"
       ? offset + (tableAnchorMatch ? effectiveEnd : node.end)
-      : node.type === "paragraph"
-        ? offset + (node.ownEnd ?? (node.start + Math.max(0, node.ownText.split("\n").length - 1)))
-        : offset + node.start;
+      : node.type === "list"
+        ? offset + listAnchorLine
+        : node.type === "paragraph"
+          ? offset + (node.ownEnd ?? (node.start + Math.max(0, node.ownText.split("\n").length - 1)))
+          : offset + node.start;
 
     let containerId = null;
     if (node.type === "document") containerId = fm.orbit_document_id;
@@ -572,22 +615,33 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   blockLines[primaryIndex] = block;
   const preferred = source.anchorLine !== undefined
     ? source.anchorLine - source.line
-    : source.blockId ? primaryIndex : primaryIndex;
+    : primaryIndex;
   const safeIdx = pickSafeAnchorIndex(blockLines, preferred);
+  const hasOwnIdAnchor = actual.includes(`^orbit-${record.id}`) || actual.includes(`orbit-id:${record.id}`);
 
   if (safeIdx >= 0) {
     let anchored = blockLines[safeIdx];
-    const existingAnchor = /\s\^([\w-]+)\s*$/.exec(anchored);
-    if (!existingAnchor) {
+    const existingAnchor = /(?:^|\s)\^([\w-]+)\s*$/.exec(anchored);
+    if (!existingAnchor && !hasOwnIdAnchor) {
       anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
-    } else if (existingAnchor[1] !== `orbit-${record.id}` && !actual.includes(`orbit-id:${record.id}`)) {
-      anchored = `${anchored.slice(0, existingAnchor.index).trimEnd()} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`;
+    } else if (existingAnchor && existingAnchor[1] !== `orbit-${record.id}` && !hasOwnIdAnchor) {
+      const head = anchored.slice(0, existingAnchor.index).trimEnd();
+      const leadIndent = /^(\s*)/.exec(anchored)?.[1] || "";
+      anchored = head
+        ? `${head} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`
+        : `${leadIndent}<!-- orbit-id:${record.id} --> ${existingAnchor[0].trimStart()}`;
     }
     blockLines[safeIdx] = anchored;
   } else {
     const trailing = blockLines.at(-1) || "";
-    if (!STANDALONE_ANCHOR.test(trailing) && !actual.includes(`orbit-id:${record.id}`)) {
-      blockLines.push(`^orbit-${record.id}`);
+    if (!STANDALONE_ANCHOR.test(trailing) && !hasOwnIdAnchor) {
+      const listLead = source.structure === "list"
+        ? /^((?:\s{0,3}> ?)*)(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
+        : null;
+      const prefix = listLead
+        ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
+        : "";
+      blockLines.push(`${prefix}^orbit-${record.id}`);
     }
   }
 
