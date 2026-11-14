@@ -967,3 +967,123 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   // Column y progression respects custom height of t1 (180 + gapY >= 180) rather than fixed 96.
   assert.ok(laid.get(t2).y - laid.get(t1).y >= 180);
 });
+
+test("V3-15: non-admin review decisions allow eligible close and editor reopen with deterministic ancestor validation", async () => {
+  const reviewOptions = [{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }];
+  const reviewId = core.newId();
+  const teamRestrictedId = core.newId();
+  const nonReviewId = core.newId();
+  const fakeAllowOtherId = core.newId();
+
+  const fx = createJournalFixture("alice");
+  await fx.journal.load();
+
+  await fx.journal.mutate("decision", reviewId, {
+    title: "审阅：Architecture Spec", options: reviewOptions, mode: "single", allowOther: false,
+    eligible: ["bob"], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "审阅 [[Notes/Spec|Spec]]",
+    taskId: "", priority: "none", permission: "team", editors: [], links: [],
+  });
+
+  // Non-admin reviewer bob closes with approve, then team member carol reopens, then bob closes with revise.
+  const headEvent = (record) => record.history.find((ev) => ev.id === record.heads[0]);
+  fx.as("bob");
+  await fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "approve" }, { expectedHeads: fx.journal.get("decision", reviewId).heads });
+  const closedByBob = fx.journal.get("decision", reviewId);
+  assert.equal(closedByBob.values.owner, "alice");
+  assert.equal(closedByBob.values.status, "closed");
+  assert.equal(closedByBob.values.outcome, "approve");
+  assert.equal(headEvent(closedByBob).actor, "bob");
+
+  // Non-eligible team member cannot close a review decision.
+  fx.as("carol");
+  await fx.journal.mutate("decision", reviewId, { status: "open", outcome: "" }, { expectedHeads: closedByBob.heads });
+  const reopenedByCarol = fx.journal.get("decision", reviewId);
+  assert.equal(reopenedByCarol.values.owner, "alice");
+  assert.equal(reopenedByCarol.values.status, "open");
+  assert.equal(headEvent(reopenedByCarol).actor, "carol");
+  await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "approve" }), /edit only your own/i);
+
+  // Eligible reviewer bob closes with revise and can also reopen with status-only patch (when outcome cleared or omitted per V3-15).
+  fx.as("bob");
+  await fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "revise" });
+  assert.equal(fx.journal.get("decision", reviewId).values.outcome, "revise");
+
+  // Unauthorized fields, invalid outcomes, and non-open outcomes are rejected even for eligible reviewer.
+  await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "open", outcome: "approve" }), /edit only your own/i);
+  await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "other" }), /edit only your own/i);
+  await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "open", outcome: "", rationale: "hijack" }), /edit only your own/i);
+  await assert.rejects(() => fx.journal.mutate("decision", reviewId, { eligible: ["bob", "carol"] }), /edit only your own/i);
+
+  // No admin receipts were emitted for any non-admin review transition.
+  assert.equal([...fx.files.keys()].filter((p) => p.includes("/admin/")).length, 0);
+
+  // Permission enforcement on reopen: participants limits reopen to eligible/editors; owner limits reopen to eligible/owner.
+  fx.as("alice");
+  await fx.journal.mutate("decision", teamRestrictedId, {
+    title: "审阅：Restricted", options: reviewOptions, mode: "single", allowOther: false,
+    eligible: ["bob"], quorum: 1, closesAt: "", status: "closed", outcome: "approve", rationale: "",
+    taskId: "", priority: "none", permission: "participants", editors: ["dave"], links: [],
+  });
+  fx.as("eve");
+  await assert.rejects(() => fx.journal.mutate("decision", teamRestrictedId, { status: "open", outcome: "" }), /edit only your own/i);
+  fx.as("dave");
+  await fx.journal.mutate("decision", teamRestrictedId, { status: "open", outcome: "" });
+  assert.equal(fx.journal.get("decision", teamRestrictedId).values.status, "open");
+  fx.as("alice");
+  await fx.journal.mutate("decision", teamRestrictedId, { permission: "owner", status: "closed", outcome: "approve" });
+  fx.as("dave");
+  await assert.rejects(() => fx.journal.mutate("decision", teamRestrictedId, { status: "open", outcome: "" }), /edit only your own/i);
+  fx.as("bob");
+  await fx.journal.mutate("decision", teamRestrictedId, { status: "open" });
+  assert.equal(fx.journal.get("decision", teamRestrictedId).values.status, "open");
+
+  // Regular (non-review) decisions and allowOther: true polls still block non-owner non-admin transitions.
+  fx.as("alice");
+  await fx.journal.mutate("decision", nonReviewId, {
+    title: "Pick Release Date", options: [{ id: "a", label: "Monday" }, { id: "b", label: "Friday" }], mode: "single", allowOther: false,
+    eligible: ["bob"], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "", priority: "none", permission: "team", editors: [], links: [],
+  });
+  await fx.journal.mutate("decision", fakeAllowOtherId, {
+    title: "审阅：With Other", options: reviewOptions, mode: "single", allowOther: true,
+    eligible: ["bob"], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "", priority: "none", permission: "team", editors: [], links: [],
+  });
+  fx.as("bob");
+  await assert.rejects(() => fx.journal.mutate("decision", nonReviewId, { status: "closed", outcome: "a" }), /edit only your own/i);
+  await assert.rejects(() => fx.journal.mutate("decision", fakeAllowOtherId, { status: "closed", outcome: "approve" }), /edit only your own/i);
+
+  // Direct project() order-independence across concurrent branches using causal-ancestor snapshots.
+  const dagId = core.newId();
+  const rootEv = {
+    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "alice", at: "2026-11-14T10:00:00.000Z", parents: [],
+    patch: {
+      owner: "alice", title: "审阅：DAG Check", options: reviewOptions, mode: "single", allowOther: false,
+      eligible: ["bob"], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "",
+      priority: "none", permission: "team", editors: [], links: [],
+    },
+  };
+  const closeEv = {
+    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "bob", at: "2026-11-14T10:01:00.000Z", parents: [rootEv.id],
+    patch: { status: "closed", outcome: "approve" },
+  };
+  const restrictEv = {
+    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "alice", at: "2026-11-14T10:02:00.000Z", parents: [rootEv.id],
+    patch: { permission: "owner" },
+  };
+  const reopenOnTeamEv = {
+    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "carol", at: "2026-11-14T10:03:00.000Z", parents: [closeEv.id],
+    patch: { status: "open", outcome: "" },
+  };
+  const forward = core.project("decision", dagId, [rootEv, closeEv, restrictEv, reopenOnTeamEv]);
+  const reversed = core.project("decision", dagId, [reopenOnTeamEv, restrictEv, closeEv, rootEv]);
+  assert.equal(forward.values.permission, "owner");
+  assert.equal(forward.values.status, "open");
+  assert.deepEqual(reversed.values, forward.values);
+  assert.deepEqual(reversed.heads, forward.heads);
+
+  const badReopenAfterRestrictEv = {
+    schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "carol", at: "2026-11-14T10:04:00.000Z", parents: [closeEv.id, restrictEv.id],
+    patch: { status: "open", outcome: "" },
+  };
+  assert.throws(() => core.project("decision", dagId, [badReopenAfterRestrictEv, closeEv, restrictEv, rootEv]), /Only the owner may write decision history/);
+  assert.throws(() => core.project("decision", dagId, [rootEv, restrictEv, closeEv, badReopenAfterRestrictEv]), /Only the owner may write decision history/);
+});
