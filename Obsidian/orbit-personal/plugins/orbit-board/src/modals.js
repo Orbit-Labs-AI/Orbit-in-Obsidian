@@ -2,8 +2,8 @@
 
 // The Board's dialog skeleton (BoardModal, on the kit's dialog classes) and the scan scope dialog.
 const { Modal, Component } = require("obsidian");
-const kit = require("../../../core/ui-kit");
-const { t } = require("../../../core/i18n");
+const kit = require("../../../../orbit-core/ui/ui-kit");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 const { place } = require("../../../core/store-layout");
 const { element, errorText } = require("./ui");
 

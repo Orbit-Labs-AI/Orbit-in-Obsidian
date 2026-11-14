@@ -3,8 +3,8 @@
 // A task's History section (task details): the lines of the record service's task history (workspace.history), newest
 // first, one row per change: the task was created, a field changed (its name with the old and the new value), it moved
 // to another note, or it was removed. Read when History opens, never on a refresh.
-const { t } = require("../../../core/i18n");
-const { relativeTime } = require("../../../core/ui-kit");
+const { t } = require("../../../../orbit-core/runtime/i18n");
+const { relativeTime } = require("../../../../orbit-core/ui/ui-kit");
 const { element, errorText, dateTime, fieldLabel, fieldValue, noteName } = require("./ui");
 
 // The history lines read for one task, and the rows shown at most.

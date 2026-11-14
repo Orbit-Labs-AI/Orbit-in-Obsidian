@@ -6,7 +6,7 @@
 // 0-based and refer to the note text with CRLF turned into LF and without a BOM (excerpt.normalize), like CodeMirror
 // lines minus one and Obsidian's eState line. flashElement flashes any element (a card, a row) the same way.
 const { normalize, widenLines } = require("./excerpt");
-const { t } = require("./i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
 

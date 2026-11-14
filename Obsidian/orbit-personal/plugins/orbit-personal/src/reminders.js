@@ -5,11 +5,12 @@
 // so acknowledging a reminder on one device archives it on all. Only tasks and page properties are read, never note text,
 // and nothing is sent to a network service.
 const { Modal } = require("obsidian");
-const { digest } = require("../../../core/markdown");
-const { t } = require("../../../core/i18n");
-const kit = require("../../../core/ui-kit");
+const { digest } = require("../../../../orbit-core/markdown/markdown");
+const { t } = require("../../../../orbit-core/runtime/i18n");
+const kit = require("../../../../orbit-core/ui/ui-kit");
 const { revealInNote } = require("../../../core/reveal");
-const { RoamingState } = require("../../../core/roaming-state");
+const { ReplicatedState } = require("../../../../orbit-core/storage/account-state");
+const { place } = require("../../../core/store-layout");
 const { WAITING } = require("../../../core/review-state");
 
 const DAY = 86400000;
@@ -206,7 +207,7 @@ class ReminderService {
     if (!device || !this.app?.vault) return;
     let store;
     // The first-run guide's mark (guide.js) shares this store and never expires.
-    try { store = new RoamingState(this.app, { namespace: NAMESPACE, device, forever: ["onboarding.v1"], onChange: () => this.remoteChanged() }); }
+    try { store = new ReplicatedState(this.app, { namespace: NAMESPACE, device, folder: () => place("state"), forever: ["onboarding.v1"], onChange: () => this.remoteChanged(), onError: error => console.error("Orbit reminders", error) }); }
     catch (error) { console.error("Orbit reminders", error); return; }
     this.store = store;
     this.storeLoad = store.load().then(() => {

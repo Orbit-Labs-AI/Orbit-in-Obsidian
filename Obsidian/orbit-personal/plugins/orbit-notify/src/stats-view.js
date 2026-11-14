@@ -47,10 +47,11 @@
 //     optional line, `counted` the line on the days the score reads ({day} and {count} of `coverage.counted`; {words}, the
 //     first day with word counts when it comes later, else ""; `whole`, whether the score reads the whole range)
 const { Notice } = require("obsidian");
-const kit = require("../../../core/ui-kit");
-const w = require("../../../core/ui-widgets");
-const { t, language } = require("../../../core/i18n");
-const { addDays } = require("../../../core/stats");
+const kit = require("../../../../orbit-core/ui/ui-kit");
+const w = require("../../../../orbit-core/ui/ui-widgets");
+const { t, language } = require("../../../../orbit-core/runtime/i18n");
+const { frameBatched } = require("../../../../orbit-core/runtime/schedule");
+const { addDays } = require("../../../../orbit-core/stats/stats");
 const { catalog } = require("./stats-widgets");
 
 const RANGES = Object.freeze([7, 30, 90, 365]);
@@ -112,7 +113,7 @@ function dayList(days) {
 function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, notify, logger } = {}) {
   const doc = docOf(host), defs = new Map(catalog(model).map(def => [def.id, def])), version = Number.isSafeInteger(model?.version) ? model.version : 0;
   let choices = boardState(state), stats = null, day = null, editing = false, reading = 0, ended = false, filled = false, busy = false, filling = null;
-  let cache = { stats: null, series: [], scopes: [], estimated: new Set() }, columns = "";
+  let cache = { stats: null, series: [], scopes: [], estimated: new Set() }, columns = "", statsVersion = 0;
   const root = kit.el(host, "div", "orbit-notify-stats");
   const status = kit.el(root, "div", "orbit-notify-stats-status");
   const frame = kit.el(root, "div", "orbit-notify-stats-frame");
@@ -124,13 +125,15 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   // When the grid's column count changes, tiles that fill their body by measuring it (rows that fit, columns that fit)
   // draw again; the kit's grid sets the count first, as its observer is older than this one.
   const Observer = doc.defaultView?.ResizeObserver;
-  const observer = Observer ? new Observer(() => {
+  const resizeFrame = frameBatched(() => {
+    if (ended) return;
     const now = grid.el.style.getPropertyValue("--orbit-ui-widget-cols");
     if (now === columns) return;
     const before = columns;
     columns = now;
     if (before && stats) redraw(def => def.fluid);
-  }) : null;
+  }, () => doc.defaultView);
+  const observer = Observer ? new Observer(() => resizeFrame()) : null;
   observer?.observe(grid.el);
 
   function text(name, values) {
@@ -182,6 +185,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     if (generation !== reading || ended) return null;
     busy = false; root.classList.remove("is-reloading");
     stats = result && typeof result === "object" ? result : null;
+    statsVersion++;
     if (day && !(stats?.days || []).some(item => item.day === day)) day = null;
     render(); changed();
     if (!filled && typeof backfill === "function" && stats) fillIn();
@@ -241,7 +245,8 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     const actions = (def.actions || []).map(action => ({ id: action.id, icon: action.icon, label: typeof action.label === "function" ? action.label(context(entry)) : action.label,
       onClick: event => { try { action.run(context(entry), event.currentTarget); } catch (error) { logger?.warn?.("notify.stats-action", { widget: def.id, error: error?.name || "Error" }); } } }));
     entry.tile = w.widget(grid, { id: def.id, title: def.title, icon: def.icon, size: item.size, sizes: def.sizes, tone: def.tone, actions,
-      onResize: () => { keepLayout(); draw(entry); changed(); }, onRemove: () => { removeTile(def.id); return false; }, menu: (panel, close) => menu(entry, panel, close) });
+      onResize: () => { keepLayout(); entry.drawSig = ""; measure(entry); draw(entry, { measured: true }); changed(); },
+      onRemove: () => { removeTile(def.id); return false; }, menu: (panel, close) => menu(entry, panel, close) });
     entries.set(def.id, entry);
     return entry;
   }
@@ -303,8 +308,15 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     for (const item of entry.items) { try { item.destroy?.(); } catch { /* Already gone. */ } }
     entry.items.clear();
   }
+  function tileDrawSig(entry) {
+    const def = entry.def, choice = choices.choices[def.id] || EMPTY;
+    return JSON.stringify([statsVersion, scopeOf(), def.days ? day : null, entry.tile?.size || def.size, columns, choice, entry.box?.width || 0, entry.box?.height || 0]);
+  }
   function draw(entry, { measured = false } = {}) {
     if (!measured) measure(entry);
+    const sig = tileDrawSig(entry);
+    if (stats && entry.drawSig === sig) return;
+    entry.drawSig = stats ? sig : "";
     release(entry);
     const { tile, def } = entry;
     tile.body.replaceChildren(); tile.foot.replaceChildren(); tile.setEmpty(null);
@@ -316,6 +328,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       if (table) { const spec = def.table(ctx); w.dataTable(tile.body, { columns: spec.columns, rows: spec.rows, sort: spec.sort, decorate: spec.decorate }); }
       else def.draw(ctx);
     } catch (error) {
+      entry.drawSig = "";
       release(entry); tile.body.replaceChildren(); tile.setEmpty(t("This widget could not be drawn."));
       logger?.warn?.("notify.stats-widget", { widget: def.id, error: error?.name || "Error" });
     }
@@ -375,8 +388,8 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       canOpen: () => typeof openFolder === "function",
       openFolder: path => { try { return openFolder?.(path) === true; } catch { return false; } },
       notice: message => tell(message),
-      width: () => (body === entry.tile?.body && entry.box?.width) || body?.clientWidth || estimate[0] * cell,
-      height: () => (body === entry.tile?.body && entry.box?.height) || body?.clientHeight || estimate[1] * (row + 12) - 70,
+      width: () => (body === entry.tile?.body && entry.box ? entry.box.width : body?.clientWidth) || estimate[0] * cell,
+      height: () => (body === entry.tile?.body && entry.box ? entry.box.height : body?.clientHeight) || estimate[1] * (row + 12) - 70,
       filling: () => filling,
     };
   }
@@ -497,6 +510,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   function destroy() {
     if (ended) return;
     ended = true; reading++;
+    resizeFrame.cancel();
     observer?.disconnect();
     for (const entry of entries.values()) release(entry);
     entries.clear();

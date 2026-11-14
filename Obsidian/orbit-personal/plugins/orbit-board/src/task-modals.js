@@ -2,12 +2,12 @@
 
 // The task dialogs on the kit skeleton: a compact editor for a new or an existing task, and a two-column details view.
 const { Component, Notice } = require("obsidian");
-const kit = require("../../../core/ui-kit");
-const { t } = require("../../../core/i18n");
-const { dateField } = require("./date-picker");
-const { createLiveEditor } = require("./live-editor");
-const { pickTasks, pickNotes, taskItem, statusChip, chipList, tokenField, comboField, frequencyField, formatFrequency, PRIORITY_TONES } = require("./pickers");
-const { STATUSES, newId } = require("../../../core/core");
+const kit = require("../../../../orbit-core/ui/ui-kit");
+const { t } = require("../../../../orbit-core/runtime/i18n");
+const { dateField } = require("../../../../orbit-core/ui/date-picker");
+const { createLiveEditor } = require("../../../../orbit-core/ui/live-editor");
+const { pickTasks, pickNotes, taskItem, statusChip, chipList, tokenField, comboField, frequencyField, formatFrequency, PRIORITY_TONES } = require("../../../../orbit-core/ui/pickers");
+const { STATUSES, newId } = require("../../../core/constants");
 const { place } = require("../../../core/store-layout");
 const {
   VIEW_TYPE, TASK_FIELDS, DEFAULT_TASK, element, input, select, titleCase, same, copy, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown,

@@ -5,9 +5,9 @@
 // folders that changed on the same days. The vault is one whole: the model lists no scopes and no series, so every tile
 // shows the vault's totals. stats-view.js and stats-widgets.js draw what it lists (stats-view.js describes the model's
 // fields); they are the same files as in Orbit Collab.
-const w = require("../../../core/ui-widgets");
-const { t } = require("../../../core/i18n");
-const { STATUSES } = require("../../../core/personal-tasks");
+const w = require("../../../../orbit-core/ui/ui-widgets");
+const { t } = require("../../../../orbit-core/runtime/i18n");
+const { STATUSES } = require("../../../core/constants");
 const { LINK_WEIGHTS } = require("./stats-data");
 
 // The default board's version: a layout saved under another version gives way to the default.
