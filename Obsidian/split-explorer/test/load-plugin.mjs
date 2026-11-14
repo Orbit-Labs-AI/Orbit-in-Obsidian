@@ -3,7 +3,9 @@
 // tests can call them directly. `vault()` builds a tree of stub files and folders.
 import { readFileSync } from "node:fs";
 
-const source = readFileSync(new URL("../main.js", import.meta.url), "utf8");
+function readBundle() {
+  return readFileSync(new URL("../main.js", import.meta.url), "utf8");
+}
 
 class TAbstractFile {}
 class TFile extends TAbstractFile {}
@@ -18,13 +20,16 @@ function stubs(locale) {
     obsidian: {
       AbstractInputSuggest: class {},
       FileSystemAdapter: class {},
+      FuzzySuggestModal: class {},
       ItemView: class {},
+      Menu: class {},
       Modal: class {},
       Notice: class {},
       Plugin: class {},
       PluginSettingTab: class {},
       Setting: class {},
       SettingGroup: class {},
+      TAbstractFile,
       TFile,
       TFolder,
       debounce: (fn) => fn,
@@ -39,9 +44,14 @@ function stubs(locale) {
 export function loadPlugin(names, { locale = "en" } = {}) {
   const module = { exports: {} };
   const modules = stubs(locale);
-  const body = `${source}\nmodule.exports.__internals = { ${names.join(", ")} };`;
+  const body = `${readBundle()}`;
   new Function("module", "require", body)(module, (name) => modules[name]);
-  return module.exports.__internals;
+  const bag = module.exports?.__exports ?? {};
+  const result = {};
+  for (const name of names) {
+    result[name] = name === "SplitExplorerPlugin" ? module.exports : bag[name];
+  }
+  return result;
 }
 
 // Builds a vault from paths; a trailing slash makes a folder, and parent folders are

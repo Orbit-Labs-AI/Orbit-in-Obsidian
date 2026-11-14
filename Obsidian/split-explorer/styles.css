@@ -454,13 +454,35 @@
 
 /* The unified view (per device): the tab groups that hold only the middle or the Agent pane are hidden, so Files, which
    lists every top-level folder, fills the sidebar's height. Nothing is resized, collapsed or closed: the stored heights
-   and the shared layout stay as they are. The dividers between the sidebar's tab groups are hidden too, since dragging
-   one would measure the hidden panes as zero and store that; the sidebar's own width handle stays. */
+   and the shared layout stay as they are. The dividers strictly next to the hidden split-explorer panes are hidden,
+   while resize handles belonging to other workspace tab groups remain untouched. */
 body.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {
   display: none !important;
 }
 
-body.split-explorer-unified .mod-left-split .workspace-tabs > .workspace-leaf-resize-handle {
+body.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,
+body.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,
+body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {
+  display: none;
+}
+
+.split-explorer-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  padding: var(--size-4-1) var(--size-4-2);
+}
+
+.split-explorer-filter.is-hidden {
+  display: none;
+}
+
+.split-explorer-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.split-explorer-filter-clear.is-hidden {
   display: none;
 }
 
