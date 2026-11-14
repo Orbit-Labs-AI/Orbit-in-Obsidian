@@ -717,7 +717,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     if (legacy.tab === "todo") put("ui:tab", "todo", 1);
     for (const group of ["activity", "archived"]) if (legacy.readOpen?.[group] === true) put(`ui:open:${group}`, true, 1);
-    const bucket = this.delivery?.state.actors[actor];
+    const bucket = this.delivery?.state?.actors?.[actor];
     for (const row of bucket?.inbox || []) if (row.read && (stable.has(row.kind) || row.reason === "assigned-task")) put(`r:${row.id}`, 1, at(row.at));
     for (const [id, entry] of Object.entries(bucket?.receipts || {})) if (entry.status === "snoozed" && entry.until > now) put(`z:${id}`, entry.until, at(entry.at));
     for (const [key, value, time] of writes) { try { store.set(key, value, time); } catch { /* A malformed legacy value is skipped. */ } }

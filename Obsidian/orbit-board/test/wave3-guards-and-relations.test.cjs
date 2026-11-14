@@ -596,6 +596,7 @@ test("PERF-03: orbit-board uses orbit-core leaf modules & selective locales whil
   }
   for (const notifFile of ["plugin.js", "posts-panel.js", "task-activity.js", "task-modals.js", "tasks-panel.js"]) {
     const content = fs.readFileSync(path.join(srcDir, notifFile), "utf8");
-    assert.match(content, /orbit-collab-core\/notifications/, `${notifFile} keeps notifications import for @integrator`);
+    assert.match(content, /orbit-core\/collab\/notification-links/, `${notifFile} uses orbit-core/collab/notification-links`);
+    assert.equal(/orbit-(?:collab-)?core\/(?:collab\/)?notifications["']/.test(content), false, `${notifFile} must not import notifications.js`);
   }
 });

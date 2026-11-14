@@ -279,7 +279,7 @@ test("PERF-03: orbit-notify uses leaf runtime/collab imports only and registers 
   Plugin.__i18n.configureI18n(() => "zh-CN");
   assert.equal(Plugin.__i18n.t("Start voting"), "开始投票");
   assert.equal(Plugin.__i18n.t("No widgets on the board."), "面板上没有组件。");
-  assert.equal(Plugin.__i18n.t("{columns} × {rows}", { columns: 3, rows: 2 }), "3 × 2");
+  assert.equal(Plugin.__i18n.t("{columns} × {rows}", { columns: 3, rows: 2 }), "3 列 × 2 行");
 
   // Without orbit-identity, resolveLanguage follows Obsidian's UI language and falls back to zh-CN.
   assert.equal(Plugin.__resolveLanguage({}), "en");
