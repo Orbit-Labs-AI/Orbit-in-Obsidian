@@ -4,6 +4,21 @@ All notable changes to Orbit Personal are recorded here. Versions follow the rep
 
 ## Unreleased
 
+My activity gets a second view: a statistics board of your vault, counted on your device.
+
+### Added
+
+- **Statistics in My activity.** A switch at the start of the toolbar (**Activity | Statistics**) shows a board of tiles for the last 7, 30 or 90 days or the last year: your words, the pages you changed, note changes, words from outside, tasks completed and reviews, each with its change against the period before; the activity heatmap of the past year; the trend of a metric; related folders; active folders; keywords; active hours; writing sources (Me and Outside); the vault overview; how the score works; and the daily details. Click a day to focus it.
+- **The activity score** (0–100): writing 40, outside 10, reviews 15, tasks 20 and rhythm 15 points, each against an open weekly reference and daily cap. The board shows the formula with this period's numbers and says that the score reflects how much you put in, not the quality of the work.
+- **Your own board.** **Edit layout** rearranges, resizes and removes tiles; **Add widget** brings them back and **Restore default** restores the first board. A tile's menu chooses its metric, shows its numbers as a table, and copies the daily details as CSV. The choices stay on this device.
+- **Word counts by line.** Orbit Notify now counts the words that each change added and removed, on the visible text of a note's lines before and after it. For the notes open in an editor and the 64 changed or opened last it counts the words that changed (one word changed is one word; bold, links, ticked boxes and renumbered lists count nothing); other notes count whole changed lines; drawings count no words. The counts are kept per day beside the activity log (`stats/<YYYY-MM>.json`, the current month and the 13 before it), with each day's 400 most frequent words and their counts, never the text.
+- The agent request `notify.stats` returns the statistics of 7, 30, 90 or 365 days.
+
+### Notes
+
+- The numbers are per device and are not added up across your devices. The score counts only days with real word counts, from the statistics' first run on a device. Earlier days have no word counts: they come from the activity log where it has entries, and before that from the notes' file times, which alone carry ≈ in the daily table; the heatmap shows them by pages changed.
+- The board and its tiles are the same code as the statistics dashboard of Orbit Collab, with Orbit Personal's own model: no ranking and nothing to narrow to.
+
 ## 0.0.3 — 2026-11-13
 
 Orbit Personal gets a fifth plugin, Orbit PDF: an export to PDF that looks like the note on screen and keeps Chinese text.

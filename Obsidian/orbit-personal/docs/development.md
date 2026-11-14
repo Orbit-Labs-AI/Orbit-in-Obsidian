@@ -4,14 +4,14 @@ How Orbit Personal is built, changed, checked and released. The user guide is th
 
 ## The source tree
 
-Orbit Personal has its own sources since 0.0.2. They were derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`) and no longer follow that suite: a fix that both need is made in both.
+Orbit Personal has its own sources since 0.0.2. They were derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`) and no longer follow that suite: a fix that both need is made in both. The statistics dashboard is the exception: `core/stats.js`, `core/ui-widgets.js`, `core/ui-charts.js` and Notify's `src/stats-view.js` and `src/stats-widgets.js` are the same files as in Orbit Collab (the last two differ only in the paths of their `require` calls), the kit's widget and chart styles in `plugins/orbit-personal/styles.css` are the same rules as in Orbit Collab's Identity stylesheet, and a fix to one of them is made in both.
 
 | Part | Holds |
 | --- | --- |
-| `core/` | Modules that two or more plugins share: the store's places (`store-layout.js`), the parsers of notes and of the task list, the review states, the per-device state files, the interface kit, `i18n.js` and the Chinese texts in `core/locales/` |
+| `core/` | Modules that two or more plugins share: the store's places (`store-layout.js`), the parsers of notes and of the task list, the review states, the per-device state files, the interface kit (`ui-kit.js`, with the widgets and figures of `ui-widgets.js` and the charts of `ui-charts.js`), the statistics' arithmetic (`stats.js`: word counts, line comparisons, keywords, the score), `i18n.js` and the Chinese texts in `core/locales/`. `stats.js` and the kit's widgets and charts stay in `core/`, as in Orbit Collab, although only Notify draws a dashboard |
 | `plugins/orbit-personal/` | The record service: `src/plugin.js` and its modules (the task model in `workspace.js`, `reminders.js`, `review.js`, the move from 0.0.1 in `migrate.js`), `manifest.json`, `styles.css` (also the interface kit's styles) |
 | `plugins/orbit-board/` | Orbit Board, the same shape |
-| `plugins/orbit-notify/` | Orbit Notify, the same shape; `src/change-log.js` is the change log behind the activity view |
+| `plugins/orbit-notify/` | Orbit Notify, the same shape; `src/change-log.js` is the change log behind the activity view, `src/change-stats.js` the statistics that count beside it, `src/stats-data.js` the dashboard's numbers and the request `notify.stats`, `src/stats-view.js` and `src/stats-widgets.js` the dashboard, and `src/stats-own.js` Orbit Personal's model of it (its metrics, tiles, texts and default layout) |
 | `plugins/orbit-split-explorer/` | Orbit Split View: one hand-written `main.js`, shipped as it is |
 | `plugins/orbit-pdf/` | Orbit PDF: `src/plugin.js` (menus, commands, the replacement of Obsidian's own export), `print-document.js` (the hidden print window), `stylesheets.js`, `fonts.js`, `outline.js`, `preview.js`, the dialog in `dialog.js` and `options.js`, the settings model in `model.js` |
 | `agent.mjs` | The request bridge that agents run outside Obsidian |
