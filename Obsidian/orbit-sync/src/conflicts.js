@@ -4,7 +4,7 @@
 // carries to everyone; the file keeps the local text, the record holds the other side's text. Resolving changes the note
 // (or not) and deletes the record, which is an ordinary synced change. Old Orbit builds ignore the folder.
 const { Modal } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const { formatJson } = require("./merge");
 

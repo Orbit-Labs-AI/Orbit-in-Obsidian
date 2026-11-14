@@ -10,6 +10,7 @@ import { execFile, execFileSync } from "node:child_process";
 const require = createRequire(import.meta.url);
 const Module = require("node:module");
 const origLoad = Module._load;
+const capturedNotices = [];
 
 Module._load = function patchedLoad(request, parent, isMain) {
   if (request === "obsidian") {
@@ -20,6 +21,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
         parseYaml: () => ({}),
         normalizePath: value => String(value || "").replace(/\\/g, "/"),
         Modal: class Modal { constructor(app) { this.app = app; this.contentEl = { empty() {}, createEl() {} }; } open() {} close() {} },
+        Notice: class Notice { constructor(message, timeout) { this.message = message; this.timeout = timeout; capturedNotices.push(String(message)); } static messages = capturedNotices; },
       },
       { get: (target, key) => (key in target ? target[key] : class {}) },
     );
@@ -47,7 +49,9 @@ const SyncPlugin = require("../src/plugin");
 const access = require("../../orbit-collab-core/access");
 const props = require("../../orbit-collab-core/properties");
 const reviewStateMod = require("../../orbit-collab-core/review-state");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t, hasTranslation, configureI18n } = require("../../orbit-core/runtime/i18n");
+const { isUuid } = require("../../orbit-core/runtime/ids");
+const { Notice } = require("obsidian");
 const decisionBlock = id => `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\``;
 const { placeBlock } = require("../../orbit-decisions/src/placement");
 
@@ -1102,4 +1106,330 @@ test("V3-13 (#74): access-guard allows reviewer ensureDecision with non-empty Au
     if (origCanStepReview === undefined) delete reviewStateMod.canStepReview;
     else reviewStateMod.canStepReview = origCanStepReview;
   }
+});
+
+
+function makeDiskAdapter(dir) {
+  return {
+    exists: async rel => fs.existsSync(path.join(dir, rel)),
+    read: async rel => fs.promises.readFile(path.join(dir, rel), "utf8"),
+    readBinary: async rel => fs.promises.readFile(path.join(dir, rel)),
+    write: async (rel, text) => {
+      await fs.promises.mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+      await fs.promises.writeFile(path.join(dir, rel), text);
+    },
+    writeBinary: async (rel, buf) => {
+      await fs.promises.mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+      await fs.promises.writeFile(path.join(dir, rel), Buffer.from(buf));
+    },
+    mkdir: async rel => { await fs.promises.mkdir(path.join(dir, rel), { recursive: true }); },
+    remove: async rel => { await fs.promises.rm(path.join(dir, rel), { force: true }); },
+    list: async rel => {
+      const target = path.join(dir, rel);
+      const files = [], folders = [];
+      if (!fs.existsSync(target)) return { files, folders };
+      for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
+        const sub = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) folders.push(sub);
+        else files.push(sub);
+      }
+      return { files, folders };
+    },
+  };
+}
+
+function makeStubWindow() {
+  const prev = globalThis.window;
+  const stub = {
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: id => clearTimeout(id),
+  };
+  globalThis.window = stub;
+  return () => {
+    if (prev === undefined) delete globalThis.window;
+    else globalThis.window = prev;
+  };
+}
+
+test("V2-COMP-03 (#92.4): ConfigSync and LayoutSync fall back cleanly when orbit-identity is absent", async () => {
+  const s = makeScratch();
+  const restoreWindow = makeStubWindow();
+  try {
+    s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }, null, 2));
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "add sync config");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    const makeApp = (dir, { withIdentity = false } = {}) => {
+      const storage = new Map();
+      return {
+        storage,
+        app: {
+          vault: { configDir: ".obsidian", adapter: makeDiskAdapter(dir), on: () => ({}), offref() {}, getFiles: () => [] },
+          workspace: { on: () => ({}), offref() {}, trigger() {}, getLeavesOfType: () => [], getLayout: () => null },
+          plugins: {
+            manifests: {},
+            plugins: withIdentity ? { "orbit-identity": { settings: { language: "en" }, api: { version: 1, getActor: () => null, getMembers: () => [] } } } : {},
+            enabledPlugins: new Set(withIdentity ? ["orbit-identity"] : []),
+          },
+          loadLocalStorage: key => (storage.has(key) ? storage.get(key) : null),
+          saveLocalStorage: (key, val) => { storage.set(key, val); },
+        },
+      };
+    };
+
+    // 1) Standalone maintainer with GitHub noreply email skips waitForRole timer and begins immediately.
+    const maintGit = createGit({ execFile, cwd: s.maint, binary: "git", env: s.env });
+    const maintApp = makeApp(s.maint);
+    const maintCfg = new ConfigSync({ app: maintApp.app, engine: { git: maintGit }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    let maintWaits = 0;
+    maintCfg.waitForRole = () => { maintWaits += 1; };
+    await maintCfg.start();
+    try {
+      assert.equal(maintCfg.login, "maint");
+      assert.equal(maintCfg.role, "maintainer");
+      assert.equal(maintCfg.roleAssumed, false);
+      assert.equal(maintCfg.ready, true);
+      assert.equal(maintWaits, 0, "standalone startup must not schedule 120s waitForRole poll");
+    } finally {
+      maintCfg.stop();
+    }
+
+    // 2) Standalone device with non-noreply git email skips 120s wait and assumes member immediately.
+    s.git(s.bob, "config", "user.email", "bob@example.com");
+    const bobGit = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+    const bobApp = makeApp(s.bob);
+    const bobCfg = new ConfigSync({ app: bobApp.app, engine: { git: bobGit }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    let bobWaits = 0;
+    bobCfg.waitForRole = () => { bobWaits += 1; };
+    await bobCfg.start();
+    try {
+      assert.equal(bobCfg.login, null);
+      assert.equal(bobCfg.role, "member");
+      assert.equal(bobCfg.roleAssumed, true);
+      assert.equal(bobCfg.ready, true);
+      assert.ok(bobCfg.problems.has("role"));
+      assert.equal(bobWaits, 0, "non-noreply standalone device must not poll for Orbit Identity");
+    } finally {
+      bobCfg.stop();
+    }
+
+    // 3) When orbit-identity IS enabled and actor isn't ready yet, waitForRole still schedules polling cleanly.
+    const idApp = makeApp(s.bob, { withIdentity: true });
+    const idCfg = new ConfigSync({ app: idApp.app, engine: { git: bobGit }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    await idCfg.start();
+    try {
+      assert.equal(idCfg.role, "unknown");
+      assert.ok(idCfg.timers.size >= 1, "active orbit-identity with unknown actor still schedules waitForRole");
+    } finally {
+      idCfg.stop();
+    }
+
+    // 4) LayoutSync.accountState generates and persists a lowercase UUIDv4 device ID when orbit-identity is absent.
+    const layoutApp = makeApp(s.maint);
+    const layoutSync = new LayoutSync({ app: layoutApp.app, configSync: { login: "Maint" } });
+    const acct1 = await layoutSync.accountState();
+    const persisted = layoutApp.storage.get("orbit-identity-device");
+    assert.ok(acct1, "standalone LayoutSync.accountState creates AccountState without orbit-identity");
+    assert.equal(typeof persisted, "string");
+    assert.equal(persisted, persisted.toLowerCase());
+    assert.equal(isUuid(persisted), true, "fallback device id must be a valid RFC 4122 UUID");
+    const acct2 = await layoutSync.accountState();
+    assert.equal(acct2, acct1, "subsequent accountState calls reuse the persisted fallback device id");
+  } finally {
+    restoreWindow();
+    s.cleanup();
+  }
+});
+
+test("V3-07 (#92.6): removes hardcoded yhyfhgs maintainer fallback across policy, engine, configSync, and plugin", async () => {
+  const s = makeScratch();
+  const restoreWindow = makeStubWindow();
+  try {
+    assert.deepEqual(policy.DEFAULT_MAINTAINERS, []);
+    const parsedNoMaint = policy.parseSync(JSON.stringify({ schema: 1, plugins: {} }));
+    assert.deepEqual(parsedNoMaint.maintainers, [], "parseSync must default missing maintainers to empty []");
+
+    const diskApp = {
+      vault: { configDir: ".obsidian", adapter: makeDiskAdapter(s.bob), getFiles: () => [] },
+      plugins: { manifests: {}, plugins: {}, enabledPlugins: new Set() },
+    };
+    const cfg = new ConfigSync({ app: diskApp, engine: { git: null }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    assert.deepEqual(cfg.trustedMaintainers(), []);
+    assert.equal(cfg.maintainersLabel(), "");
+
+    Notice.messages.length = 0;
+    const fakePlugin = new SyncPlugin(diskApp, { id: "orbit-sync", version: "0.0.8" });
+    fakePlugin.configSync = cfg;
+    fakePlugin.render = () => {};
+    fakePlugin.onProtected({ folder: "Kept", restored: ["Tools/obsidian/sync.json"], moved: [], topLevel: [] });
+    assert.ok(Notice.messages.length >= 1);
+    assert.equal(Notice.messages.some(msg => msg.includes("yhyfhgs")), false, "Notice must never emit hardcoded @yhyfhgs");
+
+    // 1) Engine fallback reads lowercase tools/obsidian/sync.json when Tools/obsidian/sync.json is absent.
+    s.write(s.maint, "tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["alice"], plugins: {} }));
+    s.write(s.maint, ".obsidian/app.json", "{}\n");
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "lowercase sync config + app", "--author", "alice <alice@users.noreply.github.com>");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+
+    const bobEngLower = s.engineFor(s.bob);
+    await bobEngLower.cycle("manual");
+    const pulledLower = await bobEngLower.verifyPulledObsidian([".obsidian/app.json"], "");
+    assert.equal(pulledLower.untrusted.length, 0, "alice listed in lowercase tools/obsidian/sync.json is trusted");
+
+    // 2) While alice is maintainer, an edit by yhyfhgs is untrusted and rolled back to alice's commit.
+    s.write(s.maint, ".obsidian/app.json", "{\"pwned\":1}\n");
+    s.git(s.maint, "add", ".obsidian/app.json");
+    s.git(s.maint, "commit", "-q", "-m", "yhyfhgs edit while alice maintains", "--author", "yhyfhgs <yhyfhgs@users.noreply.github.com>");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    const unlistedRes = await bobEngLower.verifyPulledObsidian([".obsidian/app.json"], "");
+    assert.equal(unlistedRes.untrusted.length, 1, "yhyfhgs is not trusted unless named in sync.json maintainers");
+    assert.equal(s.read(s.bob, ".obsidian/app.json"), "{}\n", "untrusted yhyfhgs edit rolled back to alice's trusted content");
+
+    // 3) Once ConfigSync initializes state.maintainers, subsequent untrusted commits to sync.json cannot overwrite maintainers.
+    s.git(s.bob, "checkout", "--", ".obsidian/app.json");
+    const cfgGit = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+    const guardCfg = new ConfigSync({
+      app: { vault: { configDir: ".obsidian", adapter: makeDiskAdapter(s.bob), getFiles: () => [] }, plugins: { manifests: {}, plugins: {} }, workspace: { trigger() {} } },
+      engine: { git: cfgGit },
+      manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" },
+      render() {},
+    });
+    guardCfg.state.maintainers = ["alice"];
+    guardCfg.login = "bob";
+    guardCfg.role = "member";
+    s.write(s.maint, "tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["bob"], plugins: {} }));
+    s.git(s.maint, "add", "tools/obsidian/sync.json");
+    s.git(s.maint, "commit", "-q", "-m", "bob tries to hijack sync.json", "--author", "bob <bob@users.noreply.github.com>");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+    await guardCfg.readSync();
+    assert.deepEqual(guardCfg.trustedMaintainers(), ["alice"], "untrusted commit to sync.json never promotes attacker maintainer");
+
+    // 4) If sync.json omits maintainers, yhyfhgs still has NO implicit maintainer trust and file has no trusted commit (removed).
+    s.write(s.maint, "tools/obsidian/sync.json", JSON.stringify({ schema: 1, plugins: {} }));
+    s.git(s.maint, "add", "tools/obsidian/sync.json");
+    s.git(s.maint, "commit", "-q", "-m", "clear maintainers", "--author", "alice <alice@users.noreply.github.com>");
+    s.write(s.maint, ".obsidian/app.json", "{\"pwned\":2}\n");
+    s.git(s.maint, "add", ".obsidian/app.json");
+    s.git(s.maint, "commit", "-q", "-m", "yhyfhgs edit with empty maintainers", "--author", "yhyfhgs <yhyfhgs@users.noreply.github.com>");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    const emptyMaintCheck = await bobEngLower.verifyPulledObsidian([".obsidian/app.json"], "");
+    assert.equal(emptyMaintCheck.untrusted.length, 1, "yhyfhgs must NOT be trusted implicitly when maintainers is missing");
+    assert.equal(s.read(s.bob, ".obsidian/app.json"), null, "untrusted yhyfhgs edit removed when sync.json names no maintainers");
+  } finally {
+    restoreWindow();
+    s.cleanup();
+  }
+});
+
+test("PERF-07 (#93.7): localLogin caches by git config mtime/cycle and ConfigSync invalidates trustCache incrementally", async () => {
+  const s = makeScratch();
+  const restoreWindow = makeStubWindow();
+  try {
+    // Instrument git.text calls for user.email/name queries.
+    const rawGit = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+    let configCalls = 0;
+    const countedGit = {
+      ...rawGit,
+      text: (args, opts) => {
+        if (Array.isArray(args) && args[0] === "config" && args[2]?.includes("user\\.")) configCalls += 1;
+        return rawGit.text(args, opts);
+      },
+    };
+    let members = [];
+    const eng = new SyncEngine({
+      git: countedGit,
+      fs: fs.promises,
+      root: s.bob,
+      hooks: { members: () => members },
+      settings: { fetchMs: 1000 },
+    });
+    await eng.preflight();
+
+    assert.equal(await eng.localLogin(), "bob");
+    assert.equal(await eng.localLogin(), "bob");
+    assert.equal(configCalls, 1, "repeat localLogin calls with unchanged .git/config reuse cached identity");
+
+    // Updated hooks.members resolves without re-running git config.
+    s.git(s.bob, "config", "user.email", "bob-personal@example.com");
+    s.git(s.bob, "config", "user.name", "Bob Alias");
+    const firstChanged = await eng.localLogin();
+    assert.equal(firstChanged, "Bob Alias");
+    assert.equal(configCalls, 2, "repo .git/config edit invalidates localLogin cache immediately");
+
+    members = [{ id: "bob", label: "Bob Alias" }];
+    assert.equal(await eng.localLogin(), "bob", "hooks.members change resolves cleanly without spawning git");
+    assert.equal(configCalls, 2);
+
+    // Editing GIT_CONFIG_GLOBAL after unsetting repo email also invalidates cache immediately.
+    s.git(s.bob, "config", "--unset", "user.email");
+    s.git(s.bob, "config", "--global", "user.email", "alice@users.noreply.github.com");
+    assert.equal(await eng.localLogin(), "alice");
+    assert.equal(configCalls, 3, "global gitconfig change invalidates localLogin cache");
+
+    // Incremental ConfigSync trustCache invalidation.
+    const app = {
+      vault: { configDir: ".obsidian", adapter: makeDiskAdapter(s.bob), on: () => ({}), offref() {}, getFiles: () => [] },
+      workspace: { on: () => ({}), offref() {}, trigger() {} },
+      plugins: { manifests: {}, plugins: {} },
+    };
+    const cfg = new ConfigSync({ app, engine: { git: rawGit }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    const seed = () => {
+      cfg.trustCache.clear();
+      cfg.trustCache.set(".obsidian/app.json", { trusted: true, login: "maint", sha: "1" });
+      cfg.trustCache.set("Tools/obsidian/protection.json", { trusted: true, login: "maint", sha: "1" });
+      cfg.trustCache.set("Tools/obsidian/plugins/other.json", { trusted: true, login: "maint", sha: "1" });
+      cfg.trustCache.set("notes/keep.md", { trusted: true, login: "maint", sha: "1" });
+    };
+
+    seed();
+    await cfg.afterRevert(["notes/keep.md"]);
+    assert.equal(cfg.trustCache.has("notes/keep.md"), false);
+    assert.equal(cfg.trustCache.has(".obsidian/app.json"), true);
+    assert.equal(cfg.trustCache.has("Tools/obsidian/protection.json"), true);
+
+    seed();
+    await cfg.afterIntegrate(["tools/obsidian/plugins/other.json"], "abc");
+    assert.equal(cfg.trustCache.has("Tools/obsidian/plugins/other.json"), false, "case-insensitive path evicted on pull");
+    assert.equal(cfg.trustCache.has(".obsidian/app.json"), true, "unrelated entries stay cached across non-authority pull");
+    assert.equal(cfg.trustCache.has("Tools/obsidian/protection.json"), true);
+
+    seed();
+    await cfg.afterIntegrate(["Tools/obsidian/allowed_signers"], "def");
+    assert.equal(cfg.trustCache.size, 0, "trust-authority file change clears entire trustCache");
+
+    seed();
+    await cfg.verifyPulledObsidian(["Tools/obsidian/sync.json"], "ghi");
+    assert.equal(cfg.trustCache.size, 0, "sync.json pull clears entire trustCache");
+  } finally {
+    restoreWindow();
+    s.cleanup();
+  }
+});
+
+test("PERF-03: orbit-sync sources use orbit-core/runtime/i18n and cover every literal t(...) key", () => {
+  const srcDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../src");
+  const files = fs.readdirSync(srcDir).filter(name => name.endsWith(".js"));
+  const missing = [];
+  configureI18n(() => "zh-CN");
+  for (const file of files) {
+    const code = fs.readFileSync(path.join(srcDir, file), "utf8");
+    assert.equal(/orbit-collab-core\/i18n/.test(code), false, `${file} must not import orbit-collab-core/i18n`);
+    for (const match of code.matchAll(/\bt\(\s*"((?:\\.|[^"\\])*)"/g)) {
+      const key = JSON.parse(`"${match[1]}"`);
+      if (!hasTranslation(key)) missing.push(`${file}: ${key}`);
+    }
+  }
+  assert.deepEqual(missing, [], `Uncovered translation keys in orbit-sync/src: ${missing.join("; ")}`);
+  assert.equal(t("the maintainers"), "维护者");
+  assert.equal(t("Open full copy to compare"), "打开完整副本进行对比");
 });

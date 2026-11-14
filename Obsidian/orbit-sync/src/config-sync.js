@@ -16,7 +16,7 @@
 // device puts the last maintainer-written version back, as an ordinary synced change, and says so once.
 
 const { Notice, Setting } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const policy = require("./config-policy");
 const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, restoringLeaves, cancelRestoreLeaves } = require("./config-apply");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
@@ -79,6 +79,7 @@ const HANDOFF = Symbol.for("orbit-sync.config-handoff");
 const LOADED_AT = Symbol.for("orbit-sync.loaded-at");
 const loadedAt = () => (globalThis[LOADED_AT] ||= new Map());
 
+const TRUST_AUTHORITY_NAMES = new Set(["sync.json", "allowed_signers", "collaboration-plugins.json", "team-plugins.json"]);
 const messageOf = error => String(error?.message || error || "");
 const pathsOf = entries => (Array.isArray(entries) ? entries : []).map(entry => typeof entry === "string" ? entry : entry?.path).filter(path => typeof path === "string");
 
@@ -114,6 +115,7 @@ class ConfigSync {
     this.holdRevert = new Set();
     this.told = new Set();      // what was announced this session
     this.trustCache = new Map();
+    this.trustAuthorityKey = "";
     this.beforeRevert = null;
     this.lastInput = 0;
     this.running = false;
@@ -195,11 +197,30 @@ class ConfigSync {
     await this.serial(async () => {
       // The login first: a maintainer's device reads its own working copy of the description.
       this.resolveRole();
+      if (this.role === "unknown" && !this.identityActive()) await this.loginFromGit();
       await this.readSync();
       this.resolveRole();
+      if (this.role === "unknown" && !this.identityActive()) await this.assumeMemberRole({ checkGit: false });
       if (this.ready) await this.begin();
     });
-    if (this.role === "unknown") this.waitForRole(Date.now());
+    if (this.role === "unknown" && this.identityActive()) this.waitForRole(Date.now());
+  }
+
+  identityActive() {
+    const plugins = this.app?.plugins;
+    if (!plugins) return false;
+    if (plugins.plugins?.["orbit-identity"]) return true;
+    return plugins.enabledPlugins instanceof Set && plugins.enabledPlugins.has("orbit-identity");
+  }
+
+  async assumeMemberRole({ checkGit = true } = {}) {
+    if (this.role !== "unknown") return;
+    if (checkGit) await this.loginFromGit();
+    if (this.role === "unknown") {
+      this.role = "member"; this.roleAssumed = true;
+      this.problems.set("role", t("No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted."));
+      this.teamSettingsChanged();
+    }
   }
 
   // Everything that needs the role: the full apply, what arrived meanwhile, builds that changed under running plugins,
@@ -232,19 +253,39 @@ class ConfigSync {
     this.timers.clear(); this.captureTimers.clear(); this.reloads.clear();
     this.reloadTimer = null; this.reloadsSince = 0; this.reloadingNow = false; this.reloadSettledAt = 0;
     this.pending.delete("reloads");
+    this.trustCache.clear();
+    this.trustAuthorityKey = "";
     cancelRestoreLeaves(this.app);
   }
 
   // ---- Trust: who may change team configuration ----
 
   trustedMaintainers() {
-    return (this.state.maintainers?.length ? this.state.maintainers : policy.DEFAULT_MAINTAINERS).map(login => String(login).toLowerCase());
+    return (this.state.maintainers?.length ? this.state.maintainers : []).map(login => String(login).toLowerCase());
   }
   members() {
     const members = this.app.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.();
     return Array.isArray(members) ? members : [];
   }
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
+
+  invalidateTrust(paths) {
+    if (!this.trustCache.size) return;
+    if (!Array.isArray(paths)) { this.trustCache.clear(); return; }
+    if (!paths.length) return;
+    const lowered = new Set();
+    for (const path of paths) {
+      if (typeof path !== "string" || !path) continue;
+      if (policy.classify(path, this.configDir)?.file === "sync") { this.trustCache.clear(); return; }
+      const match = /^tools\/obsidian\/([^/]+)$/i.exec(path.trim());
+      if (match && TRUST_AUTHORITY_NAMES.has(match[1].toLowerCase())) { this.trustCache.clear(); return; }
+      this.trustCache.delete(path);
+      lowered.add(path.toLowerCase());
+    }
+    for (const key of this.trustCache.keys()) {
+      if (lowered.has(key.toLowerCase())) this.trustCache.delete(key);
+    }
+  }
 
   isReloading() {
     return this.reloads.size > 0
@@ -257,8 +298,12 @@ class ConfigSync {
   // allowed_signers), and the last maintainer commit of it. Cached until the next pull or undo.
   async authorship(path, context = null) {
     if (!this.git) return { trusted: false, login: "", sha: null, noGit: true };
+    const maintainers = this.trustedMaintainers(), members = this.members();
+    const authKey = `${maintainers.join(",")}\0${JSON.stringify(members)}`;
+    if (this.trustAuthorityKey && this.trustAuthorityKey !== authKey) this.trustCache.clear();
+    this.trustAuthorityKey = authKey;
     if (!context && this.trustCache.has(path)) return this.trustCache.get(path);
-    const result = await trust.authorship(this.git, path, this.trustedMaintainers(), this.members(), null, {
+    const result = await trust.authorship(this.git, path, maintainers, members, null, {
       signersPaths: [this.teamPath("allowed_signers")],
       manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
       context,
@@ -362,7 +407,7 @@ class ConfigSync {
   reportUntrusted(path, login, restored) {
     const key = `untrusted:${path}:${login}`;
     const text = restored ? t("{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.", { path, login: login || "?" })
-      : t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path, login: login || "?", maintainers: this.maintainersLabel() });
+      : t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path, login: login || "?", maintainers: this.maintainersLabel() || t("the maintainers") });
     this.problems.set(`untrusted-${path}`, text);
     if (!this.told.has(key)) { this.told.add(key); new Notice(text, 10000); }
   }
@@ -376,9 +421,10 @@ class ConfigSync {
     let path = this.teamPath("sync.json");
     this.problems.delete("sync");
     let text = null;
+    const readText = file => (Array.isArray(this.state.maintainers) ? this.trustedText(file) : (this.git ? this.textAt("HEAD", file) : null));
     try {
-      text = await this.trustedText(path);
-      if (text == null && this.git) { await this.refreshHeadTops(); const again = this.teamPath("sync.json"); if (again !== path) { path = again; text = await this.trustedText(path); } }
+      text = await readText(path);
+      if (text == null && this.git) { await this.refreshHeadTops(); const again = this.teamPath("sync.json"); if (again !== path) { path = again; text = await readText(path); } }
     }
     catch (error) {
       // Fail closed: keep the last description read this session, else treat it as unreadable (never as missing).
@@ -433,14 +479,9 @@ class ConfigSync {
     this.later(() => {
       if (!this.running) return;
       this.resolveRole();
-      if (this.role === "unknown" && Date.now() - since < ROLE_WAIT_MS) { this.waitForRole(since); return; }
+      if (this.role === "unknown" && this.identityActive() && Date.now() - since < ROLE_WAIT_MS) { this.waitForRole(since); return; }
       void this.serial(async () => {
-        if (this.role === "unknown") await this.loginFromGit();
-        if (this.role === "unknown") {
-          this.role = "member"; this.roleAssumed = true;
-          this.problems.set("role", t("No account is known for this device (Orbit Identity gave none, and Git's e-mail is not a GitHub noreply address). The team settings apply; your changes to the team's files stay on this device, uncommitted."));
-          this.teamSettingsChanged();
-        }
+        await this.assumeMemberRole();
         await this.begin();
       });
     }, ROLE_POLL_MS);
@@ -760,7 +801,7 @@ class ConfigSync {
     }
     // A member's new shared settings file stays on the device; say so instead of holding it silently.
     for (const path of result.held) {
-      if (policy.classify(path, this.configDir)?.kind === "managed") this.problems.set(`held-${path}`, t("{path} stays on this device: only {maintainers} change the team settings.", { path, maintainers: this.maintainersLabel() }));
+      if (policy.classify(path, this.configDir)?.kind === "managed") this.problems.set(`held-${path}`, t("{path} stays on this device: only {maintainers} change the team settings.", { path, maintainers: this.maintainersLabel() || t("the maintainers") }));
     }
     // A member's appearance change stays on this device as overrides instead of being undone (formatting only, or an
     // unreadable file: undone as before).
@@ -796,9 +837,9 @@ class ConfigSync {
     for (const path of paths) {
       if (this.told.has(path) || !(await this.userChange(path, before.get(path)))) continue;
       this.told.add(path);
-      new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel(), file: path.split("/").pop() }), 8000);
+      new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel() || t("the maintainers"), file: path.split("/").pop() }), 8000);
     }
-    this.trustCache.clear();
+    this.invalidateTrust(paths);
     if (this.running && this.role === "unknown") this.resolveRole();
     if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: true }); return; }
     if (!this.ready) { this.buffered.push({ paths, reverted: true }); return; }
@@ -821,7 +862,7 @@ class ConfigSync {
   // Synchronous trust verification + local disk rollback of pulled `.obsidian/` artifacts BEFORE loading/activating plugins.
   async verifyPulledObsidian(paths, before = "") {
     if (!Array.isArray(paths) || !paths.length) return [];
-    this.trustCache.clear();
+    this.invalidateTrust(paths);
     const context = { signatures: new Map() };
     const rolled = [];
     for (const path of paths) {
@@ -890,7 +931,7 @@ class ConfigSync {
   async afterIntegrate(changed, before = "") {
     const paths = Array.isArray(changed) ? changed : Array.isArray(changed?.changed) ? changed.changed : [];
     if (!paths.length) return;
-    this.trustCache.clear();
+    this.invalidateTrust(paths);
     await this.noteTops(paths);
     // A pulled protection.json (or sync.json, which names the maintainers) is read again at the next commit, and so is a
     // pulled access.json: the edit rules are parsed once per change of the file.
@@ -1306,7 +1347,7 @@ class ConfigSync {
     }
     if (drifted && !reverted && !this.told.has(`settings:${id}`)) {
       this.told.add(`settings:${id}`);
-      new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel(), file: id }), 8000);
+      new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel() || t("the maintainers"), file: id }), 8000);
     }
   }
 
@@ -1634,7 +1675,7 @@ class ConfigSync {
     if (this.syncError?.error === "newer") return { state: "update-needed", message: t("Update Orbit Sync to read the team settings (format {schema}).", { schema: this.syncError.schema }), problems, pending };
     if (this.syncError) return { state: "problem", message: problems[0] || t("The team settings cannot be read."), problems, pending };
     const message = this.role === "maintainer" ? t("You maintain the team settings: changes on this device are shared.")
-      : this.role === "member" ? t("This device follows the team settings managed by {maintainers}.", { maintainers: this.maintainersLabel() })
+      : this.role === "member" ? t("This device follows the team settings managed by {maintainers}.", { maintainers: this.maintainersLabel() || t("the maintainers") })
         : t("Waiting for Orbit Identity before applying team settings.");
     return { state: problems.length ? "problem" : pending.length ? "pending" : "ok", message, problems, pending };
   }

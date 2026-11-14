@@ -26,7 +26,7 @@ const PROTECTION_FILE = `${SHARED_ROOT}/protection.json`;
 const ACCESS_FILE = `${SHARED_ROOT}/access.json`;
 // Whether two vault paths name the same file, with the first segment compared without regard to case.
 const samePath = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && inFolder(a, b);
-const DEFAULT_MAINTAINERS = Object.freeze(["yhyfhgs"]);
+const DEFAULT_MAINTAINERS = Object.freeze([]);
 // The Obsidian files the team shares as they are (decision D-20261022-5), one list for every rule: classify() calls
 // only these team configuration, and the managed .gitignore block names only these. hotkeys.json, backlink.json,
 // switcher.json, page-preview.json, daily-notes.json, canvas.json, note-composer.json and bookmarks.json are personal,

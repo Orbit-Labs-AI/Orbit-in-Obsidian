@@ -121,7 +121,14 @@ function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000, m
     try { real = require("node:fs").realpathSync(root); } catch { real = root; }
     return found.some(folder => inside(folder) || folder === real || folder.startsWith(`${real}/`));
   }
-  return { run, text, trimmed, fields, chunked, running, cwd, binary };
+  const configEnv = Object.freeze({
+    GIT_CONFIG_GLOBAL: base.GIT_CONFIG_GLOBAL || "",
+    GIT_CONFIG_NOSYSTEM: base.GIT_CONFIG_NOSYSTEM || "",
+    GIT_CONFIG_NOGLOBAL: base.GIT_CONFIG_NOGLOBAL || "",
+    HOME: base.HOME || "",
+    XDG_CONFIG_HOME: base.XDG_CONFIG_HOME || "",
+  });
+  return { run, text, trimmed, fields, chunked, running, cwd, binary, configEnv };
 }
 
 module.exports = { createGit, classify, GitError, mutating, MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS };
