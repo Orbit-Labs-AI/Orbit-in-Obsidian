@@ -21,7 +21,7 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const w = require("../../orbit-collab-core/ui-widgets");
 const charts = require("../../orbit-collab-core/ui-charts");
 const { levelsOf, levelOf, addDays } = require("../../orbit-collab-core/stats");
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 
 const EMPTY = Object.freeze({});
 const SIZE = /^(?:[1-9]|1[0-2])x[1-6]$/;
