@@ -14,7 +14,7 @@ const { byId } = require('./registry');
 
 const CACHE_VERSION = 3;           // cache.json; data.json's `cache` (Tweet Card up to 0.1.0-dev.4) held X posts only
 const RETRY_AFTER = 60e3;          // the first retry after a failed load
-const RETRY_MAX = 3600e3;          // the longest wait between retries
+const RETRY_MAX = 5 * 60e3;        // cap transient retry backoff at 5 minutes instead of locking for an hour
 const GONE_AFTER = 3600e3;         // deleted or private links are re-checked hourly
 const MAX_PARALLEL = 4;
 const MAX_FAILURES = 500;
@@ -78,11 +78,14 @@ class CardStore {
     return this.recentFailure(ref.id);
   }
 
-  load(ref) {
+  load(ref, options = {}) {
     if (this.offline) return Promise.resolve({ state: 'offline' });
-    if (this.loading.has(ref.id)) return this.loading.get(ref.id);
+    const force = Boolean(options?.force);
+    if (force) this.failures.delete(ref.id);
+    if (!force && this.loading.has(ref.id)) return this.loading.get(ref.id);
+    if (force && this.loading.has(ref.id)) return this.loading.get(ref.id);
     const previous = this.entries.get(ref.id) || null;
-    const job = this.schedule(() => this.timed(ref, () => ref.provider.fetch(ref, { app: this.app, previous })))
+    const job = this.schedule(() => this.timed(ref, () => ref.provider.fetch(ref, { app: this.app, previous, force })))
       .then((result) => this.settle(ref, result), () => this.fail(ref, 'error'))
       .finally(() => this.loading.delete(ref.id));
     this.loading.set(ref.id, job);

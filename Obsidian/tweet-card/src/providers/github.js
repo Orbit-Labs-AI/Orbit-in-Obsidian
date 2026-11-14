@@ -79,7 +79,7 @@ function fromProjects(hit, t) {
   const state = hit.draft && hit.state === 'open' ? 'draft' : String(hit.state || '').toLowerCase();
   return {
     v: DATA, kind, repo, number: Number(hit.number) || t.number || null,
-    title: cleanText(hit.title, 200), state, updated: String(hit.updated || ''),
+    title: cleanText(hit.title, 200), state, author: cleanText(hit.author, 60), updated: String(hit.updated || ''),
   };
 }
 
@@ -105,42 +105,61 @@ function fromApi(t, json) {
   };
 }
 
-async function publicFetch(t, previous) {
-  if (Date.now() < limit.until) throw new Error('rate-limited');
+async function publicFetch(t, previous, { suggestConnect = false } = {}) {
+  if (Date.now() < limit.until) {
+    if (suggestConnect) return { state: 'connect' };
+    throw new Error('rate-limited');
+  }
   const path = { repo: '', issue: `/issues/${t.number}`, pr: `/pulls/${t.number}`, commit: `/commits/${t.sha}` }[t.kind];
   const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   if (previous?.etag) headers['If-None-Match'] = previous.etag;
   const response = await request(`${API}/repos/${encodeURIComponent(t.owner)}/${encodeURIComponent(t.repo)}${path}`, headers);
   const head = headersOf(response);
   if (response.status === 304 && previous) return { state: 'same' };
-  if (response.status === 404 || response.status === 410) return { state: 'gone' };
+  if (response.status === 404 || response.status === 410) return suggestConnect ? { state: 'connect' } : { state: 'gone' };
   if ((response.status === 403 || response.status === 429) && (head['x-ratelimit-remaining'] === '0' || head['retry-after'])) {
     const reset = Number(head['x-ratelimit-reset']) * 1000, wait = Number(head['retry-after']) * 1000;
     limit.until = reset > Date.now() ? reset : Date.now() + (wait > 0 ? wait : 60e3);
+    if (suggestConnect && response.status === 403) return { state: 'connect' };
     throw new Error('rate-limited');
   }
+  if (response.status === 403 && suggestConnect) return { state: 'connect' };
   const json = response.status === 200 ? jsonOf(response) : null;
   if (!json || typeof json !== 'object') throw new Error(`HTTP ${response.status}`);
   return { state: 'ok', data: fromApi(t, json), etag: head.etag || undefined };
 }
 
-// Without a request: Orbit Projects' cached answer, or the "connect" card while Projects is on but cannot answer.
-// null means a fetch may run.
+// Without a request: Orbit Projects' cached answer when available; otherwise let fetchCard run
+// (which falls back to public GitHub API while disconnected, or asks Projects when connected).
 function local(ref, app) {
   const { enabled, api } = projects(app);
   if (!enabled) return null;
   const hit = api && attempt(() => api.lookup(ref.url));
   if (hit && typeof hit === 'object') return { state: 'ok', data: fromProjects(hit, target(ref.url)) };
-  return api && attempt(() => api.connected?.()) !== false ? null : { state: 'connect' };
+  return null;
 }
 
 async function fetchCard(ref, ctx) {
   const t = target(ref.url);
   const { enabled, api } = projects(ctx.app);
-  if (!enabled) return publicFetch(t, ctx.previous);
-  if (!api || attempt(() => api.connected?.()) === false) return { state: 'connect' };
-  const hit = attempt(() => api.lookup(ref.url)) || await Promise.resolve(attempt(() => api.fetchCard(ref.url))).catch(() => null);
+  const connected = Boolean(api && attempt(() => api.connected?.()) === true);
+  if (!enabled || !connected) {
+    return publicFetch(t, ctx.previous, { suggestConnect: enabled && !connected });
+  }
+  const hit = !ctx.force ? attempt(() => api.lookup(ref.url)) : null;
   if (hit && typeof hit === 'object') return { state: 'ok', data: fromProjects(hit, t) };
+  let answer;
+  try {
+    answer = await api.fetchCard(ref.url, ctx.force ? { force: true, status: true } : { status: true });
+  } catch (error) {
+    if (error && (error.status === 404 || error.status === 410)) return { state: 'gone' };
+    throw error instanceof Error ? error : new Error('projects-miss');
+  }
+  if (answer && typeof answer === 'object') {
+    if (answer.state === 'gone' || answer.status === 404 || answer.status === 410) return { state: 'gone' };
+    if (answer.state === 'mismatch') return publicFetch(t, ctx.previous, { suggestConnect: false });
+    if (typeof answer.repo === 'string' || typeof answer.title === 'string') return { state: 'ok', data: fromProjects(answer, t) };
+  }
   throw new Error('projects-miss');
 }
 

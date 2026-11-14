@@ -11,6 +11,18 @@
  * .tweet-card-host, for example `.tweet-card-host { --tweet-card-width: 600px; }`.
  */
 
+.tweet-card-host,
+.tweet-card-settings {
+  --orbit-ui-radius-s: var(--radius-s, 6px);
+  --orbit-ui-radius-m: var(--radius-m, 10px);
+  --orbit-ui-radius-l: var(--radius-l, 14px);
+  --orbit-ui-border: var(--background-modifier-border);
+  --orbit-ui-border-strong: var(--background-modifier-border-hover);
+  --orbit-ui-surface: var(--background-primary);
+  --orbit-ui-surface-alt: var(--background-secondary);
+  --orbit-ui-hover: var(--background-modifier-hover);
+}
+
 .tweet-card-host {
   position: relative;
   display: block;
@@ -1043,7 +1055,7 @@ body.tweet-card-resizing * {
   align-items: center;
   margin-inline-start: var(--size-4-2);
   padding: 0 var(--size-4-2);
-  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s, 6px));
   background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
   color: var(--text-accent);
   font-size: var(--font-ui-smaller);
@@ -1055,7 +1067,7 @@ body.tweet-card-resizing * {
 .tweet-card-settings__team-note {
   margin-bottom: var(--size-4-3);
   padding-bottom: var(--size-4-2);
-  border-bottom: var(--border-width) solid var(--orbit-ui-border, var(--background-modifier-border));
+  border-bottom: var(--border-width, 1px) solid var(--orbit-ui-border, var(--background-modifier-border));
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
   line-height: var(--line-height-tight);

@@ -42,6 +42,14 @@ const SLOW_FETCH = 3000;           // ms; slower requests are reported to the su
 const SAVE_IDLE = 5000;            // ms; the cache is written when the app is idle, at the latest this long after
 const SWEEP_AFTER = 600e3;         // ms; cards of notes closed this long ago are no longer waited for or re-mounted
 const CACHE_FILE = 'cache.json';
+const MANAGED_MARKERS = [
+  'Tools/obsidian/access.json',
+  'tools/obsidian/access.json',
+  'Tools/obsidian/sync.json',
+  'tools/obsidian/sync.json',
+  'Collaboration/team.json',
+  'collaboration/team.json',
+];
 // The device-only switch that stops all requests, in Obsidian's per-vault local storage: never in data.json, so no
 // team policy can share it.
 const OFFLINE_KEY = 'orbit-tweet-card-offline';
@@ -72,6 +80,7 @@ class TweetCardPlugin extends Plugin {
     this.nearObservers = new Map();
     this.listening = new WeakSet();  // documents whose card controls are listened to
     this.swept = 0;
+    this._managedVault = false;
     // Writing the cache serialises every kept card: it waits for an idle moment, so typing and scrolling stay smooth.
     this.saveCache = debounce(() => this.whenIdle(() => this.writeCache()), 2000, true);
     const cache = await this.readCache(saved);
@@ -84,6 +93,8 @@ class TweetCardPlugin extends Plugin {
     };
     this.applySettings();
     if (cache.moved) this.moveCache(saved);
+    else if (Object.keys(cache.saved?.entries || {}).length > this.settings.cacheSize) this.writeCache();
+    void this.probeManagedVault();
     this.restyle();
     for (const doc of this.documents()) listen(this, doc);
     this.registerEvent(this.app.workspace.on('window-open', (_, win) => {
@@ -229,25 +240,53 @@ class TweetCardPlugin extends Plugin {
     for (const doc of this.documents()) applyStyle(doc, null);
   }
 
+  // Probes disk markers for managed TeamHub/Collab vaults so access gating fails closed even before Identity loads.
+  async probeManagedVault() {
+    const adapter = this.app?.vault?.adapter;
+    if (!adapter || typeof adapter.exists !== 'function') return;
+    for (const path of MANAGED_MARKERS) {
+      try {
+        if (await adapter.exists(path)) {
+          if (!this._managedVault) {
+            this._managedVault = true;
+            this.refreshViews('content');
+          }
+          return;
+        }
+      } catch (_) { /* ignore adapter errors */ }
+    }
+  }
+
   // Words follow the suite's language while Orbit Identity runs, else this plugin's setting.
   applySettings() {
     setLanguage(this.identityLanguage() ?? this.settings.language);
+    const beforeLimit = this.store.limit;
     this.store.limit = this.settings.cacheSize;
     this.store.staleAfter = this.settings.refreshHours * 3600e3;
     this.store.offline = this.offline;
     this.store.trim();
+    if (this.settings.cacheSize < beforeLimit) void this.writeCache();
+  }
+
+  // Stops watching and tracking a detached Reading view card host immediately (`PERF-11`).
+  unwatch(host) {
+    if (!host) return;
+    this.nearObservers.get(host.ownerDocument?.defaultView)?.unobserve(host);
+    this.waiting.delete(host);
+    this.hosts.delete(host);
   }
 
   // Renders the card of `ref` into `host`: from the cache, from what a provider knows without a request (Orbit
   // Projects), or a loading card that is filled once the request answers. `where`: { view } in Live Preview, where a
-  // link may still be typed, so the request waits until it has settled; { sourcePath, ctx, el } in Reading view, where
-  // it waits until the card comes near view. A stale cached card refreshes the same way, and only a fresh answer
+  // link may still be typed, so the request waits until it has settled; { sourcePath, section? } in Reading view,
+  // where it waits until the card comes near view. A stale cached card refreshes the same way, and only a fresh answer
   // replaces it. `width`: the card's own width from its link, or null for the default width.
-  mount(host, ref, onChange, where, width = null) {
+  mount(host, ref, onChange, where, width = null, options = {}) {
     host.orbitCard = { ref, where, width };
     setCardWidth(host, width, ref.provider.minWidth);
     const settle = Boolean(where?.view);
     if (!settle) this.track(host);
+    const force = Boolean(options?.force);
     const { provider } = ref;
     const show = (result) => {
       if (!result) provider.renderLoading(host, ref);
@@ -255,33 +294,45 @@ class TweetCardPlugin extends Plugin {
       else {
         const retry = result.state === 'error' ? () => {
           this.store.failures.delete(ref.id);
-          this.mount(host, ref, onChange, where, host.orbitCard.width);
+          this.mount(host, ref, onChange, where, host.orbitCard.width, { force: true });
         } : null;
         provider.renderStatus(host, result.state, ref, retry);
       }
       addControls(this, host);
       if (onChange) onChange();
     };
-    const known = this.store.peek(ref) || provider.local?.(ref, this.app) || (this.offline ? { state: 'offline' } : null);
+    const known = force ? null : (this.store.peek(ref) || provider.local?.(ref, this.app) || (this.offline ? { state: 'offline' } : null));
     show(known);
-    if (known && !known.stale) return;
+    if (!force && known && !known.stale) return;
     const load = () => {
-      if (settle && !host.isConnected) return;
-      this.store.load(ref).then((result) => { if (!known || result.state === 'ok') show(result); });
+      if (!host.isConnected) {
+        if (!settle) this.unwatch(host);
+        return;
+      }
+      this.store.load(ref, { force }).then((result) => {
+        if (!host.isConnected) { if (!settle) this.unwatch(host); return; }
+        if (!known || result.state === 'ok') show(result);
+      });
     };
-    if (settle) setTimeout(load, 500);
+    if (force) load();
+    else if (settle) setTimeout(load, 500);
     else this.whenNear(host, load);
   }
 
   // Reading view renders sections around the visible ones and keeps others aside: a card is fetched when it comes
   // near the visible part of the note, not for every link of a long note at once.
   whenNear(host, load) {
+    if (!host.isConnected) return;
     const win = host.ownerDocument?.defaultView || window;
     if (!win.IntersectionObserver) { load(); return; }
     let observer = this.nearObservers.get(win);
     if (!observer) {
       observer = new win.IntersectionObserver((entries) => {
         for (const entry of entries) {
+          if (!entry.target.isConnected) {
+            this.unwatch(entry.target);
+            continue;
+          }
           if (!entry.isIntersecting) continue;
           observer.unobserve(entry.target);
           const waiting = this.waiting.get(entry.target);
@@ -373,10 +424,15 @@ class TweetCardPlugin extends Plugin {
       if (scope === 'detect') view.previewMode?.rerender(true);
     });
     if (scope === 'detect') {
+      for (const host of [...this.waiting.keys()]) this.unwatch(host);
       this.hosts.clear();
       return;
     }
     for (const host of [...this.hosts.keys()]) {
+      if (!host.isConnected) {
+        this.unwatch(host);
+        continue;
+      }
       const card = host.orbitCard;
       if (card && (!providerId || card.ref.provider.id === providerId)) this.mount(host, card.ref, null, card.where, card.width);
     }

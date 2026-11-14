@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 
-export const network = { handler: async () => ({ status: 500 }) };
+export const network = { handler: async () => ({ status: 500 }), useNode: false };
 
 const entry = fileURLToPath(new URL("../src/plugin.js", import.meta.url));
 // Every module whose exports the tests may name; one load shares one instance of each module between them.
@@ -17,17 +17,30 @@ const MODULES = [
 ];
 
 function stubs(locale) {
+  const reqUrl = (request) => network.handler(request);
+  Object.defineProperty(reqUrl, "__orbitMock", {
+    get: () => !network.useNode,
+    configurable: true,
+  });
   return {
     host: {
+      MarkdownRenderChild: class {
+        constructor(containerEl) { this.containerEl = containerEl; }
+        load() {}
+        unload() {}
+        onunload() {}
+      },
       MarkdownView: class {},
       Menu: class {},
       Notice: class {},
-      Plugin: class {},
+      Plugin: class {
+        constructor(app, manifest) { this.app = app; this.manifest = manifest; }
+      },
       PluginSettingTab: class {},
       Setting: class {},
       debounce: (fn) => fn,
       moment: { locale: () => locale },
-      requestUrl: (request) => network.handler(request),
+      requestUrl: reqUrl,
       setTooltip: () => {},
       editorLivePreviewField: {},
       editorInfoField: {},
@@ -44,9 +57,11 @@ function stubs(locale) {
   };
 }
 
-export function loadPlugin(names, { locale = "en" } = {}) {
+export function loadPlugin(names, { locale = "en", overrides: extraOverrides = {}, host: extraHost = {} } = {}) {
   const { host, overrides } = stubs(locale);
-  const append = `\nmodule.exports.__internals = Object.assign({}, ${MODULES.map((name) => `require("./${name}")`).join(", ")});`;
+  Object.assign(host, extraHost);
+  Object.assign(overrides, extraOverrides);
+  const append = `\nconst __pluginExport = module.exports;\nmodule.exports.__internals = Object.assign({ OrbitCardsPlugin: __pluginExport, githubProvider: require("./providers/github").provider, webProvider: require("./providers/web").provider, xProvider: require("./providers/x").provider }, ${MODULES.map((name) => `require("./${name}")`).join(", ")});`;
   const internals = loadLocal(entry, host, { overrides, append }).__internals;
   const picked = {};
   for (const name of names) {

@@ -10,13 +10,22 @@
 
 const { Menu, Notice, editorInfoField } = require('obsidian');
 const { STRINGS, lang } = require('./strings');
-const { parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl } = require('./links');
+const { parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = require('./links');
 const { shortText } = require('./registry');
 const { setCardWidth, widthRange } = require('./render');
 
 // The step of the menu's Wider and Narrower, in pixels.
 const STEP = 80;
 const IDENTITY_PLUGIN = 'orbit-identity';
+const SYNC_PLUGIN = 'orbit-sync';
+const MANAGED_MARKERS = [
+  'Tools/obsidian/access.json',
+  'tools/obsidian/access.json',
+  'Tools/obsidian/sync.json',
+  'tools/obsidian/sync.json',
+  'Collaboration/team.json',
+  'collaboration/team.json',
+];
 
 function attempt(call) {
   try { return call(); } catch (_) { return null; }
@@ -24,6 +33,19 @@ function attempt(call) {
 
 function lf(text) {
   return String(text).replace(/\r\n?/g, '\n');
+}
+
+function isManagedVault(plugin) {
+  if (plugin?._managedVault) return true;
+  const app = plugin?.app;
+  if (app?.orbit?.isCollab?.()) return true;
+  if (app?.plugins?.enabledPlugins?.has?.(IDENTITY_PLUGIN) || app?.plugins?.enabledPlugins?.has?.(SYNC_PLUGIN)) return true;
+  if (app?.plugins?.plugins?.[IDENTITY_PLUGIN] || app?.plugins?.plugins?.[SYNC_PLUGIN]) return true;
+  const vault = app?.vault;
+  if (vault && typeof vault.getAbstractFileByPath === 'function') {
+    for (const rel of MANAGED_MARKERS) if (vault.getAbstractFileByPath(rel)) return true;
+  }
+  return false;
 }
 
 // Whether the card can write its width where it stands: Live Preview, or Reading view of a Markdown note (not a canvas,
@@ -39,15 +61,25 @@ function notePath(host) {
   return (where?.view ? attempt(() => where.view.state.field(editorInfoField, false)?.file?.path) : where?.sourcePath) || '';
 }
 
-// Why the member may not change the note at `path`, as one sentence that names who is in charge, or null. Orbit
-// Identity answers, as its editor lock and Orbit Projects read it: refused while the team enforces the folder owners'
-// rules and they do not let the member edit the note. Without Identity's access API, or while the rules are not
-// enforced, nothing is refused.
+// Why the member may not change the note at `path`, as one sentence that names who is in charge, or null.
+// Fail-closed (`V2-COMP-06`): refuses writes when Identity returns `unknown`/`loading`/`pending`, or when a managed
+// team vault has Identity missing or still loading access rules. Standalone unmanaged vaults remain editable.
 function refusalOf(plugin, path) {
   if (!path) return null;
-  const verdict = attempt(() => plugin.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.access?.can?.('edit', path));
-  if (!verdict || verdict.ok || !verdict.enforced || verdict.reason === 'unknown') return null;
+  const identity = plugin?.app?.plugins?.plugins?.[IDENTITY_PLUGIN];
+  const verdict = attempt(() => identity?.api?.access?.can?.('edit', path));
+  if (!verdict) return isManagedVault(plugin) ? lang.T.noEditRight('') : null;
+  if (verdict.ok) {
+    if (verdict.pending || (identity?.access && 'state' in identity.access && !identity.access.loadedKey && isManagedVault(plugin))) {
+      return lang.T.noEditRight('');
+    }
+    return null;
+  }
   const owners = (Array.isArray(verdict.owners) ? verdict.owners : []).map((login) => `@${login}`);
+  if (verdict.reason === 'unknown' || verdict.reason === 'loading') {
+    return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '、' : ', '));
+  }
+  if (!verdict.enforced) return null;
   return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '、' : ', '));
 }
 
@@ -78,15 +110,20 @@ async function editLine(plugin, host, accept, edit) {
     if (change) view.dispatch({ changes: { from: line.from + change.from, to: line.from + change.to, insert: change.insert }, userEvent: 'input' });
   } else {
     const file = plugin.app.vault.getAbstractFileByPath(where?.sourcePath || '');
-    const section = attempt(() => where.ctx?.getSectionInfo?.(where.el));
+    const savedSection = where?.section || attempt(() => where?.ctx?.getSectionInfo?.(where.el));
     if (file && 'extension' in file) {
       await plugin.app.vault.process(file, (text) => {
-        const current = Boolean(section) && lf(text) === lf(section.text);
-        stale = Boolean(section) && !current;
+        const normalized = lf(text);
+        const current = Boolean(savedSection) && (
+          typeof savedSection.text === 'string'
+            ? normalized === lf(savedSection.text)
+            : sectionDigest(normalized) === savedSection.digest
+        );
+        stale = Boolean(savedSection) && !current;
         const lines = text.split('\n');
-        const last = current ? Math.min(section.lineEnd, lines.length - 1) : lines.length - 1;
+        const last = current ? Math.min(savedSection.lineEnd, lines.length - 1) : lines.length - 1;
         const found = [];
-        for (let i = current ? section.lineStart : 0; i <= last; i += 1) {
+        for (let i = current ? savedSection.lineStart : 0; i <= last; i += 1) {
           const link = parseLinkLine(lines[i]);
           if (link && sameUrl(link.url, ref.url) && accept(link)) found.push(i);
         }
