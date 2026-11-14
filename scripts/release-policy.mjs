@@ -88,7 +88,7 @@ export function validateRelease({ base, head = 'HEAD', branch, approvals = [], t
   if (changed.length !== 1) throw new Error(`A release must change exactly one tool; found ${changed.length}`);
   const [name, tool] = changed[0];
   if (branch !== tool.branch) throw new Error(`${name} releases must come from ${tool.branch}, not ${branch}`);
-  const shared = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.github\/.*|docs\/.*|scripts\/.*)$/;
+  const shared = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-core\/.*)$/;
   for (const file of files) {
     if (!ownsPath(tool, file) && !shared.test(file)) throw new Error(`Unregistered or unrelated release path: ${file}`);
   }
