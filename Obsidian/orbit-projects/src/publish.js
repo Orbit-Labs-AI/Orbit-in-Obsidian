@@ -12,17 +12,197 @@
 // request); then the file; then the pull request when it is new; then `orbit_published` on the page. Nothing is deleted
 // or merged, and a failure names the step and the branch.
 const { createHash } = require("crypto");
-const { ORDER, LEGACY_KEYS, reorder } = require("../../orbit-collab-core/properties");
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { ORDER, LEGACY_KEYS, reorder } = require("../../orbit-core/collab/properties");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 
 const PROPERTY = "orbit_published";
 const BRANCH_PREFIX = "docs/";
 const MAX_SUFFIX = 20;
-const FRONT = /^(?:﻿)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 // The suite's own keys: the property model's keys, the keys it replaces, and every orbit_ key (including later ones).
 const SUITE_KEYS = new Set([...ORDER, ...LEGACY_KEYS]);
 const suiteKey = key => SUITE_KEYS.has(key) || /^orbit_/i.test(key);
+
+// Linear frontmatter splitter (handles BOM and empty `---\n---` without backtracking). Expects `\n` line endings.
+function parseFrontmatterBlock(source) {
+  let start = source.startsWith("\uFEFF") ? 1 : 0;
+  if (!source.startsWith("---\n", start)) return null;
+  const yamlStart = start + 4;
+  if (source.startsWith("---", yamlStart)) {
+    let end = yamlStart + 3;
+    while (end < source.length && (source[end] === " " || source[end] === "\t")) end++;
+    if (end === source.length || source[end] === "\n") return { yaml: "", bodyStart: end < source.length ? end + 1 : end };
+  }
+  let pos = yamlStart;
+  while (pos < source.length) {
+    const nl = source.indexOf("\n", pos);
+    const lineEnd = nl === -1 ? source.length : nl;
+    const line = source.slice(pos, lineEnd);
+    const trimmed = line.replace(/[ \t]+$/, "");
+    if (trimmed === "---" || trimmed === "...") {
+      return { yaml: source.slice(yamlStart, pos - 1), bodyStart: nl === -1 ? source.length : nl + 1 };
+    }
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  return null;
+}
+
+const isEscaped = (text, index) => {
+  let slashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) slashes++;
+  return slashes % 2 === 1;
+};
+
+// Replaces CommonMark inline code spans (1+ matching backticks, bounded by blank lines) in strict O(n) time, returning
+// `{ text, spans, marker }` so prose rewriting never touches inline code and restoration is collision-free.
+function maskCodeSpans(text) {
+  let marker = "\uE000OC_";
+  while (text.includes(marker)) marker += "_";
+  const spans = [];
+  const chunks = text.split(/(\n[ \t]*\n)/);
+  for (let c = 0; c < chunks.length; c += 2) {
+    const chunk = chunks[c];
+    if (!chunk.includes("`")) continue;
+    const runs = [];
+    const byLen = new Map();
+    for (let pos = 0; pos < chunk.length; ) {
+      if (chunk[pos] !== "`") { pos++; continue; }
+      const start = pos;
+      while (pos < chunk.length && chunk[pos] === "`") pos++;
+      const len = pos - start;
+      const idx = runs.length;
+      runs.push({ start, len, escaped: isEscaped(chunk, start) });
+      let bucket = byLen.get(len);
+      if (!bucket) byLen.set(len, (bucket = []));
+      bucket.push(idx);
+    }
+    if (runs.length < 2) continue;
+    const cursorByLen = new Map();
+    let out = "", copied = 0;
+    for (let idx = 0; idx < runs.length; ) {
+      const opener = runs[idx];
+      if (opener.escaped) { idx++; continue; }
+      const list = byLen.get(opener.len);
+      let ptr = cursorByLen.get(opener.len) || 0;
+      while (ptr < list.length && list[ptr] <= idx) ptr++;
+      cursorByLen.set(opener.len, ptr);
+      if (ptr >= list.length) { idx++; continue; }
+      const closer = runs[list[ptr]];
+      cursorByLen.set(opener.len, ptr + 1);
+      const endPos = closer.start + closer.len;
+      out += chunk.slice(copied, opener.start);
+      spans.push(chunk.slice(opener.start, endPos));
+      out += `${marker}${spans.length - 1}\uE001`;
+      copied = endPos;
+      while (idx < runs.length && runs[idx].start < endPos) idx++;
+    }
+    if (copied > 0) chunks[c] = out + chunk.slice(copied);
+  }
+  return { text: chunks.join(""), spans, marker };
+}
+
+function restoreCodeSpans(text, spans, marker) {
+  if (!spans.length) return text;
+  let out = "", pos = 0;
+  while (pos < text.length) {
+    const hit = text.indexOf(marker, pos);
+    if (hit === -1) { out += text.slice(pos); break; }
+    const end = text.indexOf("\uE001", hit + marker.length);
+    if (end === -1) { out += text.slice(pos); break; }
+    const idx = Number(text.slice(hit + marker.length, end));
+    out += text.slice(pos, hit) + (Number.isInteger(idx) && idx >= 0 && idx < spans.length ? spans[idx] : text.slice(hit, end + 1));
+    pos = end + 1;
+  }
+  return out;
+}
+
+// Single-pass bracket matching per paragraph chunk (unescaped `[` paired with `]`) in O(n) time.
+function buildBracketCloseMap(chunk) {
+  const closeOf = Object.create(null);
+  const stack = [];
+  for (let i = 0; i < chunk.length; i++) {
+    const ch = chunk[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === "[") stack.push(i);
+    else if (ch === "]" && stack.length > 0) closeOf[stack.pop()] = i;
+  }
+  return closeOf;
+}
+
+const unescapeMarkdown = value => String(value).replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~ ])/g, "$1");
+
+// Parses CommonMark inline link `(dest "title")` starting at `(` (`parenPos`), supporting `<path with spaces>`, balanced
+// parens inside bare paths/URLs, and double-quoted, single-quoted or parenthesized optional titles.
+function parseParenTarget(chunk, parenPos) {
+  if (chunk[parenPos] !== "(") return null;
+  let p = parenPos + 1;
+  const skipWs = () => {
+    while (p < chunk.length && (chunk[p] === " " || chunk[p] === "\t")) p++;
+    if (chunk[p] === "\n") {
+      p++;
+      while (p < chunk.length && (chunk[p] === " " || chunk[p] === "\t")) p++;
+    }
+  };
+  skipWs();
+  let rawDest = "", target = "";
+  if (chunk[p] === "<") {
+    const angleStart = p++;
+    while (p < chunk.length) {
+      if (chunk[p] === "\\" && p + 1 < chunk.length) { p += 2; continue; }
+      if (chunk[p] === ">" ) break;
+      if (chunk[p] === "<" || chunk[p] === "\n") return null;
+      p++;
+    }
+    if (chunk[p] !== ">") return null;
+    rawDest = chunk.slice(angleStart, p + 1);
+    target = unescapeMarkdown(chunk.slice(angleStart + 1, p).trim());
+    p++;
+  } else {
+    const destStart = p;
+    let depth = 0;
+    while (p < chunk.length) {
+      const ch = chunk[p];
+      if (ch === "\\" && p + 1 < chunk.length) { p += 2; continue; }
+      if (ch === "(") { depth++; p++; continue; }
+      if (ch === ")") {
+        if (depth === 0) break;
+        depth--; p++; continue;
+      }
+      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") break;
+      const code = chunk.charCodeAt(p);
+      if (code < 0x20 || code === 0x7f) return null;
+      p++;
+    }
+    if (depth !== 0) return null;
+    rawDest = chunk.slice(destStart, p);
+    target = unescapeMarkdown(rawDest);
+  }
+  const beforeWs = p;
+  skipWs();
+  const hadWs = p > beforeWs;
+  let title = null;
+  if (p < chunk.length && chunk[p] !== ")") {
+    if (!hadWs) return null;
+    const open = chunk[p];
+    if (open !== '"' && open !== "'" && open !== "(") return null;
+    const close = open === "(" ? ")" : open;
+    p++;
+    const titleStart = p;
+    while (p < chunk.length) {
+      if (chunk[p] === "\\" && p + 1 < chunk.length) { p += 2; continue; }
+      if (chunk[p] === close) break;
+      if (open === "(" && chunk[p] === "(") return null;
+      p++;
+    }
+    if (chunk[p] !== close) return null;
+    title = unescapeMarkdown(chunk.slice(titleStart, p));
+    p++;
+    skipWs();
+  }
+  if (chunk[p] !== ")") return null;
+  return { rawDest, target, title, end: p + 1 };
+}
 
 // The kept front matter lines and the stripped keys. Line based: a top-level `key:` starts an entry, and indented lines,
 // list items and comments belong to the entry above them, which is how Obsidian writes front matter.
@@ -68,34 +248,92 @@ function wikiText(inner) {
   const name = page.trim() ? page.trim().split("/").pop().replace(/\.md$/i, "") : "";
   return [name, ...headings.map(part => part.trim()).filter(Boolean)].filter(Boolean).join(" > ");
 }
-// Prose with inline code spans held aside, transformed, and the spans put back.
-function transformProse(text, report) {
-  const spans = [];
-  let out = text.replace(/(`+)[^`\n](?:[^\n]*?[^`\n])?\1(?!`)/g, match => `\u0000${spans.push(match) - 1}\u0000`);
-  out = out.replace(/%%[\s\S]*?%%/g, () => { report.comments++; return ""; });
-  // The line stays English in every interface language: it is part of the published text, not of the interface.
+
+function rewriteChunk(chunk, report, stripAllTargets = false) {
+  const closeOf = buildBracketCloseMap(chunk);
   const attachment = name => { report.attachments.push(name); return `(attachment: ${name})`; };
-  out = out.replace(/!\[\[([^\]\n]+)\]\]/g, (match, inner) => attachment(baseName(inner)));
-  out = out.replace(/!\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\)/g, (match, alt, target) => (SCHEME.test(target) ? match : attachment(baseName(target))));
-  // "card" and "nocard" titles go, and with them a card's width at the end of the link text (`[text|480](url "card")`;
-  // as Orbit Cards reads it, two to four digits after a pipe that no backslash escapes). Other links keep their text.
-  out = out.replace(/(?:(?<!\\)\|\d{2,4})?(\]\(<?[^)\s>]+>?)\s+"(?:no)?card"\)/g, (match, head) => { report.cardTitles++; return `${head})`; });
-  out = out.replace(/\[\[([^\]\n]+)\]\]/g, (match, inner) => { report.links++; return wikiText(inner); });
-  out = out.replace(/(^|[^!\\])\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\)/g, (match, before, label, target) => {
-    if (SCHEME.test(target) || target.startsWith("#")) return match;
-    report.links++; return `${before}${label}`;
-  });
-  return out.replace(/\n{3,}/g, "\n\n").replace(/\u0000(\d+)\u0000/g, (match, index) => spans[Number(index)]);
+  let out = "", i = 0;
+  while (i < chunk.length) {
+    if (!isEscaped(chunk, i)) {
+      if (chunk.startsWith("![[", i)) {
+        const close = chunk.indexOf("]]", i + 3);
+        if (close !== -1 && !chunk.slice(i + 3, close).includes("\n")) {
+          out += attachment(baseName(chunk.slice(i + 3, close)));
+          i = close + 2;
+          continue;
+        }
+      }
+      if (chunk.startsWith("[[", i)) {
+        const close = chunk.indexOf("]]", i + 2);
+        if (close !== -1 && !chunk.slice(i + 2, close).includes("\n")) {
+          report.links++;
+          out += wikiText(chunk.slice(i + 2, close));
+          i = close + 2;
+          continue;
+        }
+      }
+      if (chunk[i] === "!" && chunk[i + 1] === "[" && chunk[i + 2] !== "[") {
+        const close = closeOf[i + 1];
+        if (close !== undefined && chunk[close + 1] === "(") {
+          const parsed = parseParenTarget(chunk, close + 1);
+          if (parsed) {
+            if (SCHEME.test(parsed.target)) out += stripAllTargets ? chunk.slice(i + 2, close) : chunk.slice(i, parsed.end);
+            else out += attachment(baseName(parsed.target));
+            i = parsed.end;
+            continue;
+          }
+        }
+      }
+      if (chunk[i] === "[" && chunk[i + 1] !== "[" && !(i > 0 && chunk[i - 1] === "!" && !isEscaped(chunk, i - 1))) {
+        const close = closeOf[i];
+        if (close !== undefined && chunk[close + 1] === "(") {
+          const parsed = parseParenTarget(chunk, close + 1);
+          if (parsed) {
+            let label = rewriteChunk(chunk.slice(i + 1, close), report, stripAllTargets);
+            const cardTitle = parsed.title === "card" || parsed.title === "nocard";
+            if (cardTitle) {
+              report.cardTitles++;
+              label = label.replace(/(?<!\\)\|\d{2,4}$/, "");
+            }
+            if (SCHEME.test(parsed.target) || parsed.target.startsWith("#")) {
+              if (stripAllTargets) out += label;
+              else if (cardTitle) out += `[${label}](${parsed.rawDest})`;
+              else out += `[${label}${chunk.slice(close, parsed.end)}`;
+            } else {
+              report.links++;
+              out += label;
+            }
+            i = parsed.end;
+            continue;
+          }
+        }
+      }
+    }
+    out += chunk[i++];
+  }
+  return out;
+}
+
+// Prose with inline code spans held aside, comments stripped, and Markdown/wiki links rewritten linearly (SLICE7-14).
+function transformProse(text, report) {
+  const masked = maskCodeSpans(text);
+  let out = masked.text.replace(/%%[\s\S]*?%%/g, () => { report.comments++; return ""; });
+  const chunks = out.split(/(\n[ \t]*\n)/);
+  for (let c = 0; c < chunks.length; c += 2) {
+    chunks[c] = rewriteChunk(chunks[c], report);
+  }
+  out = chunks.join("").replace(/\n{3,}/g, "\n\n");
+  return restoreCodeSpans(out, masked.spans, masked.marker);
 }
 // { text, removed: { keys, comments, cardTitles, links, attachments } } for a page's full text.
 function prepare(raw) {
   const source = String(raw || "").replace(/\r\n/g, "\n");
   const report = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
   let front = "", body = source;
-  const match = FRONT.exec(source);
+  const match = parseFrontmatterBlock(source);
   if (match) {
-    const { yaml, removed } = stripFrontMatter(match[1]);
-    report.keys = removed; front = yaml ? `---\n${yaml}\n---\n` : ""; body = source.slice(match[0].length);
+    const { yaml, removed } = stripFrontMatter(match.yaml);
+    report.keys = removed; front = yaml ? `---\n${yaml}\n---\n` : ""; body = source.slice(match.bodyStart);
   }
   const text = segments(body).map(part => (part.code ? part.text : transformProse(part.text, report))).join("\n");
   const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
@@ -123,10 +361,14 @@ function targetPath(value) {
 // "zh-CN" when the page's prose (without front matter, code, comments and link targets) has more Han characters than
 // Latin words, else "en-US": a Chinese sentence with a few English names stays Chinese, and the other way round.
 function pageLanguage(raw) {
-  const source = String(raw || "").replace(/\r\n/g, "\n"), front = FRONT.exec(source);
-  const prose = segments(front ? source.slice(front[0].length) : source).filter(part => !part.code).map(part => part.text).join("\n")
-    .replace(/`[^`\n]*`/g, " ").replace(/%%[\s\S]*?%%/g, " ").replace(/\]\([^)\n]*\)/g, "]").replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
-  const han = (prose.match(/\p{Script=Han}/gu) || []).length, words = (prose.match(/\p{Script=Latin}+/gu) || []).length;
+  const source = String(raw || "").replace(/\r\n/g, "\n"), front = parseFrontmatterBlock(source);
+  const body = segments(front ? source.slice(front.bodyStart) : source).filter(part => !part.code).map(part => part.text).join("\n");
+  const masked = maskCodeSpans(body);
+  const dummy = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
+  const cleaned = rewriteChunk(masked.text.replace(/%%[\s\S]*?%%/g, " "), dummy, true)
+    .replace(/\uE000[^\uE001]*\uE001/g, " ")
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
+  const han = (cleaned.match(/\p{Script=Han}/gu) || []).length, words = (cleaned.match(/\p{Script=Latin}+/gu) || []).length;
   return han > words ? "zh-CN" : "en-US";
 }
 // The path the dialog proposes: <docs>/<file name>.md when the binding names a folder for published pages, else
@@ -155,7 +397,8 @@ function refusal(plugin, file) {
   // Publishing writes orbit_published into the page: a member who may not edit it while the rules are enforced may not.
   const denied = plugin.editRefusal?.(file.path);
   if (denied) {
-    const owners = denied.owners.map(login => `@${login}`).join(language() === "en" ? ", " : "、");
+    if (denied.pending) return t("Waiting for Orbit Identity to verify edit permissions on this page.");
+    const owners = (denied.owners || []).map(login => `@${login}`).join(language() === "en" ? ", " : "、");
     return owners ? t("You cannot edit this page, so you cannot publish it. In charge: {owners}.", { owners }) : t("You cannot edit this page, so you cannot publish it.");
   }
   if (!plugin.connected()) return t("Connect GitHub first.");
@@ -171,7 +414,7 @@ async function publishPage(plugin, file, { target, pull = null }) {
   const project = plugin.projectOf(file.path), repo = project.repo, client = await plugin.client();
   if (!client) throw new Error(t("Connect GitHub first."));
   const { text } = prepare(await plugin.app.vault.read(file));
-  let step = t("the branch"), branch = pull?.head?.ref || "";
+  let step = t("the branch"), branch = pull?.head?.ref || "", createdBranch = "", pullCreated = false;
   const fail = error => { throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "—", reason: error?.message || String(error) })); };
   try {
     const info = await client.repo(repo), into = String(info?.default_branch || "main");
@@ -185,6 +428,7 @@ async function publishPage(plugin, file, { target, pull = null }) {
       for (const candidate of branchCandidates(file.basename)) if (!(await client.ref(repo, candidate))) { branch = candidate; break; }
       if (!branch) throw new Error(t("Every branch name for today is taken."));
       await client.createRef(repo, branch, head);
+      createdBranch = branch;
     }
     step = t("the file");
     const existing = await client.getContent(repo, path, branch);
@@ -195,18 +439,34 @@ async function publishPage(plugin, file, { target, pull = null }) {
       const created = await client.createPull(repo, { title: `docs: ${file.basename}`, head: branch, base: into, body: "Published from the team vault with Orbit Projects." });
       number = created?.number; url = created?.html_url || "";
       if (!Number.isInteger(number)) throw new Error(t("GitHub answered with an error."));
+      pullCreated = true;
     }
     step = t("the page property");
-    const value = publishedValue({ repo, path, text, pr: number });
+    let value = publishedValue({ repo, path, text, pr: number });
     await plugin.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter[PROPERTY] = value; reorder(frontmatter); });
+    // Obsidian's processFrontMatter re-serializes custom YAML properties (quotes, flow arrays, key ordering). Recompute
+    // the published hash against the settled vault file so the Published tab does not mark it changed immediately (SLICE7-16).
+    const postRaw = await plugin.app.vault.read(file);
+    const { text: postText } = prepare(postRaw);
+    const postValue = publishedValue({ repo, path, text: postText, pr: number });
+    if (postValue !== value) {
+      await plugin.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter[PROPERTY] = postValue; reorder(frontmatter); });
+      value = postValue;
+    }
     return { repo, path, branch, pr: number, url, value };
-  } catch (error) { return fail(error); }
+  } catch (error) {
+    // Clean up an orphan remote branch we created if pushing the file or creating the PR failed (SLICE7-17).
+    if (createdBranch && !pullCreated) {
+      try { await client.deleteRef(repo, createdBranch); } catch { /* Best-effort orphan branch cleanup. */ }
+    }
+    return fail(error);
+  }
 }
 // The dialog for 「发布到仓库…」: repository, target path, new branch or an open docs/ pull request, and a preview of
 // what is removed. Confirming calls publishPage with the chosen values.
 async function openPublishDialog(plugin, file) {
   const { Modal, Notice, Setting } = require("obsidian");
-  const kit = require("../../orbit-collab-core/ui-kit");
+  const kit = require("../../orbit-core/collab/ui-kit");
   const problem = refusal(plugin, file);
   if (problem) { new Notice(problem); return null; }
   const project = plugin.projectOf(file.path), client = await plugin.client();

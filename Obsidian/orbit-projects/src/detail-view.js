@@ -5,8 +5,8 @@
 // Approve and Request changes. Each post asks once, "Post to GitHub as @login?". There is no merge button.
 // The small DOM helpers at the top are shared with the list (workspace-view.js).
 const { Notice } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
-const kit = require("../../orbit-collab-core/ui-kit");
+const { t } = require("../../orbit-core/runtime/i18n");
+const kit = require("../../orbit-core/collab/ui-kit");
 const { renderBody } = require("./safe-html");
 
 const MAX_DIFF_LINES = 400;
@@ -69,9 +69,11 @@ function disclosure(parent, className, title, note = "") {
   if (note) node(head, "span", "orbit-ui-meta", note);
   return box;
 }
-// Row and header actions: Create a task, Copy link.
+// Row and header actions: Create a task (when Identity/task bridge is available), Copy link.
 function itemActions(parent, plugin, project, item) {
-  iconButton(parent, "list-plus", t("Create a task"), () => { void plugin.run(() => plugin.createTask(project, item)); });
+  if (plugin.canCreateTask?.()) {
+    iconButton(parent, "list-plus", t("Create a task"), () => { void plugin.run(() => plugin.createTask(project, item)); });
+  }
   iconButton(parent, "link", t("Copy link"), () => {
     void navigator.clipboard.writeText(String(item.html_url || "")).then(() => new Notice(t("Link copied.")), () => new Notice(t("The link could not be copied.")));
   });

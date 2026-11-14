@@ -12,6 +12,7 @@
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "build": "node ../orbit-collab-core/build.mjs",
-    "check": "node --check src/plugin.js && node --check src/settings.js && node --check src/github.js && node --check src/auth.js && node --check src/bindings.js && node --check src/safe-html.js && node --check src/workspace-view.js && node --check src/detail-view.js && node --check src/publish.js && bash -n install.sh"
+    "check": "node --check src/plugin.js && node --check src/catalog.js && node --check src/settings.js && node --check src/github.js && node --check src/auth.js && node --check src/bindings.js && node --check src/safe-html.js && node --check src/workspace-view.js && node --check src/detail-view.js && node --check src/publish.js && bash -n install.sh",
+    "test": "node --test test/*.test.mjs"
   }
 }

@@ -8,20 +8,22 @@
 // server, and an error carries a code and a fixed message, never a header, a URL with credentials or the token.
 // GET answers are kept in a cache by URL with their ETag; the next GET sends If-None-Match, and a 304 answers from the
 // cache (it does not count against GitHub's rate limit).
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 
 const DEFAULT_BASE = "https://api.github.com";
 const API_VERSION = "2022-11-28";
 const JSON_TYPE = "application/vnd.github+json";
 // Items and comments with `body_html`: GitHub's own rendering, which safe-html.js reduces to an allow-list.
 const FULL_TYPE = "application/vnd.github.full+json";
-const PAGE_SIZE = 100, MAX_PAGES = 5;
+const PAGE_SIZE = 100, MAX_PAGES = 5, MAX_FILTER_PAGES = 25;
 const CACHE_ENTRIES = 300, CACHE_BYTES = 3 * 1024 * 1024;
-const LOOPBACK = new Set(["127.0.0.1", "localhost"]);
+const DEFAULT_TIMEOUT_MS = 15000;
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
 class GitHubError extends Error {
-  // code: auth (401), rate (no quota left; `reset` in ms), access (403 or 404), invalid (422 or a request this client
-  // refuses to send), offline (no answer), failed (any other status).
+  // code: auth (401), rate (no quota left; `reset` in ms), access (403, 404 or 410), invalid (422 or a request this
+  // client refuses to send), offline (no answer), failed (any other status).
   constructor(code, status = 0, reset = 0) {
     super(t({ auth: "GitHub did not accept the token.", rate: "GitHub's rate limit is reached.", access: "The repository is private or does not exist for this account.",
       invalid: "GitHub refused the request.", offline: "GitHub could not be reached.", failed: "GitHub answered with an error." }[code] || "GitHub answered with an error."));
@@ -29,17 +31,118 @@ class GitHubError extends Error {
   }
 }
 
-// The API base without a trailing slash, or null when it may not be used: https:, or http: on a loopback host, with no
-// credentials, query or fragment.
-function normalizeBase(value) {
+function loopbackHttpAllowed(flag) {
+  if (typeof flag === "boolean") return flag;
+  if (typeof flag === "function") return Boolean(flag());
+  if (globalThis.__ORBIT_PROJECTS_ALLOW_LOOPBACK_HTTP__ === true) return true;
+  try {
+    if (typeof process !== "undefined" && (process.env?.ORBIT_PROJECTS_ALLOW_HTTP === "1" || process.env?.ORBIT_E2E_ALLOW_HTTP === "1")) return true;
+  } catch { /* No process env. */ }
+  return false;
+}
+
+const isLoopbackHost = host => LOOPBACK.has(String(host || "").toLowerCase());
+
+function isDisallowedIpHost(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (host.includes(":")) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return false;
+  const octets = ipv4.slice(1).map(Number);
+  if (octets.some(n => n < 0 || n > 255)) return true;
+  const [a, b] = octets;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  return false;
+}
+
+// The API base without a trailing slash, or null when it may not be used: https: on a non-private host (no raw private
+// or link-local IP), or http: on a loopback host ONLY when the explicit test flag is enabled, with no credentials, query
+// or fragment.
+function normalizeBase(value, options = {}) {
   if (typeof value !== "string" || !value.trim()) return null;
   let url;
   try { url = new URL(value.trim()); } catch { return null; }
   if (url.username || url.password || url.search || url.hash) return null;
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) return null;
+  const allowHttp = loopbackHttpAllowed(options?.allowLoopbackHttp);
+  const loopback = isLoopbackHost(url.hostname);
+  if (url.protocol === "http:") {
+    if (!allowHttp || !loopback) return null;
+  } else if (url.protocol !== "https:") {
+    return null;
+  } else if (!loopback && isDisallowedIpHost(url.hostname)) {
+    return null;
+  }
   return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }
+
 const isGitHubCom = base => normalizeBase(base) === DEFAULT_BASE;
+
+// Only official api.github.com (or an explicitly enabled loopback mock server) may serve github.com card URLs.
+function isCardBaseCompatible(base, options = {}) {
+  const normalized = normalizeBase(base, options);
+  if (!normalized) return false;
+  if (normalized === DEFAULT_BASE) return true;
+  if (loopbackHttpAllowed(options?.allowLoopbackHttp)) {
+    try { return isLoopbackHost(new URL(normalized).hostname); } catch { return false; }
+  }
+  return false;
+}
+
+// Node desktop HTTP/HTTPS transport that NEVER follows redirects automatically (prevents leaking Authorization headers
+// or SSRF via 301/302/307/308 hops) and enforces the loopback test flag on every request.
+function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  return ({ url, method = "GET", headers = {}, body } = {}) => new Promise((resolve, reject) => {
+    let parsed;
+    try { parsed = new URL(String(url || "")); } catch { reject(new Error("Invalid URL")); return; }
+    const allowHttp = loopbackHttpAllowed(allowLoopbackHttp);
+    const loopback = isLoopbackHost(parsed.hostname);
+    if (parsed.protocol === "http:") {
+      if (!allowHttp || !loopback) { reject(new Error("Refusing insecure HTTP request")); return; }
+    } else if (parsed.protocol !== "https:") {
+      reject(new Error("Unsupported protocol")); return;
+    } else if (!loopback && isDisallowedIpHost(parsed.hostname)) {
+      reject(new Error("Refusing private IP target")); return;
+    }
+    const mod = parsed.protocol === "http:" ? require("http") : require("https");
+    let settled = false;
+    const finish = (err, res) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err); else resolve(res);
+    };
+    const req = mod.request(parsed, { method, headers, timeout: timeoutMs }, res => {
+      const status = Number(res.statusCode) || 0;
+      const resHeaders = lower(res.headers);
+      if (status >= 300 && status < 400 && status !== 304) {
+        res.resume();
+        finish(null, { status, headers: resHeaders, text: "", redirected: true });
+        return;
+      }
+      const chunks = [];
+      let total = 0;
+      res.on("data", chunk => {
+        total += chunk.length;
+        if (total > MAX_RESPONSE_BYTES) {
+          req.destroy(new Error("Response too large"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on("end", () => finish(null, { status, headers: resHeaders, text: Buffer.concat(chunks).toString("utf8") }));
+      res.on("error", err => finish(err));
+    });
+    req.on("timeout", () => req.destroy(new Error("Request timed out")));
+    req.on("error", err => finish(err));
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
 
 // "owner/name" → ["owner", "name"], or throws. Each part is encoded where it enters a path.
 function splitRepo(repo) {
@@ -69,18 +172,24 @@ function base64Utf8(data) {
   return new TextDecoder().decode(Uint8Array.from(atob(clean), char => char.charCodeAt(0)));
 }
 
+function utf8Bytes(text) {
+  if (typeof Buffer === "function") return Buffer.byteLength(text, "utf8");
+  return new TextEncoder().encode(text).length;
+}
+
 // The ETag cache: { etag, body, at } by request key, at most CACHE_ENTRIES entries and CACHE_BYTES of JSON, the oldest
-// dropped first. `entries` restores a saved cache (toJSON's value). `onChange` runs after each change (the plugin saves
-// the cache from it at most every 30 seconds).
+// dropped first. `entries` restores a saved cache (toJSON's value). `onChange` runs after each content change (the
+// plugin saves the cache from it at most every 30 seconds). A 304 touch() refreshes MRU order and age without rewriting
+// cache.json to disk or invalidating derived in-memory indexes.
 function createCache(entries = null, onChange = null) {
   const map = new Map();
   let bytes = 0;
-  const sizeOf = entry => JSON.stringify(entry).length;
+  const sizeOf = entry => utf8Bytes(JSON.stringify(entry));
   const drop = key => { const entry = map.get(key); if (entry) { bytes -= entry.size; map.delete(key); } };
   const put = (key, value) => {
     drop(key);
     const entry = { etag: String(value.etag || ""), body: value.body, at: Number(value.at) || Date.now() };
-    const size = sizeOf(entry) + key.length;
+    const size = sizeOf(entry) + utf8Bytes(key);
     if (size > CACHE_BYTES) return false;
     map.set(key, { ...entry, size }); bytes += size;
     while (map.size > CACHE_ENTRIES || bytes > CACHE_BYTES) drop(map.keys().next().value);
@@ -96,8 +205,8 @@ function createCache(entries = null, onChange = null) {
   return {
     get(key) { const entry = map.get(key); return entry ? { etag: entry.etag, body: entry.body, at: entry.at } : null; },
     set(key, value) { if (put(key, value)) { version++; onChange?.(); } },
-    // A 304 refreshes the entry's age and moves it to the end, so the entries in use are the last to go.
-    touch(key) { const entry = map.get(key); if (!entry) return; map.delete(key); entry.at = Date.now(); map.set(key, entry); onChange?.(); },
+    // A 304 refreshes the entry's age and moves it to the end without flushing the full cache back to disk.
+    touch(key) { const entry = map.get(key); if (!entry) return; map.delete(key); entry.at = Date.now(); map.set(key, entry); },
     clear() { map.clear(); bytes = 0; version++; onChange?.(); },
     entries() { return [...map].map(([key, entry]) => [key, { etag: entry.etag, body: entry.body, at: entry.at }]); },
     toJSON() { const out = {}; for (const [key, entry] of map) out[key] = { etag: entry.etag, body: entry.body, at: entry.at }; return out; },
@@ -115,7 +224,7 @@ function summary(item, repo) {
   const pull = Boolean(item.pull_request) || /\/pull\/\d+$/.test(String(item.html_url || "")) || Boolean(item.head?.ref);
   const merged = Boolean(item.merged_at || item.merged || item.pull_request?.merged_at);
   return { repo, number: item.number, kind: pull ? "pull" : "issue", title: String(item.title || ""), state: merged ? "merged" : item.state === "closed" ? "closed" : "open",
-    draft: Boolean(item.draft), updated: String(item.updated_at || "") };
+    draft: Boolean(item.draft), author: String(item.user?.login || ""), updated: String(item.updated_at || "") };
 }
 // A github.com address that a card shows (www. allowed, no port), as Orbit Cards reads it: { kind: "repo", repo },
 // { kind: "commit", repo, sha } (7 to 40 hex digits, lower case) or { kind: "issue" | "pull", repo, number }, where a
@@ -171,9 +280,9 @@ function checksState(answer) {
 }
 
 // createClient({ request, apiBase, token, cache }) → the methods below. `token` may be null (public reads, never writes).
-function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = null, onFetch = null } = {}) {
+function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = null, onFetch = null, onAuthError = null, allowLoopbackHttp } = {}) {
   if (typeof request !== "function") throw new TypeError("createClient needs a request function.");
-  const base = normalizeBase(apiBase);
+  const base = normalizeBase(apiBase, { allowLoopbackHttp });
   if (!base) throw new GitHubError("invalid");
   const { origin, pathname } = new URL(base), prefix = pathname.replace(/\/$/, "");
   // Whether an URL is on the base's origin and under its path (GitHub Enterprise serves the API under /api/v3).
@@ -182,19 +291,22 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
 
   // One request to an URL on the base's origin. GET answers come from or go to the cache unless `fresh`. `pick` reduces
   // an answer to the part that is used before it is kept (the ETag still stands for the whole answer, so a 304 keeps
-  // that part valid), under a key of its own.
+  // that part valid), under a key of its own. Redirects are refused so credentials never leave the validated host.
   async function send(method, url, { accept = JSON_TYPE, body, fresh = false, pick = null } = {}) {
     if (!own(url)) throw new GitHubError("invalid");
     if (method !== "GET" && !token) throw new GitHubError("auth", 401);
     const key = `${accept === FULL_TYPE ? "full " : ""}${pick ? "part " : ""}${url}`, cached = method === "GET" && !fresh && cache ? cache.get(key) : null;
     let answer;
     try {
-      answer = await request({ url, method, headers: { ...headersFor(accept, cached?.etag), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+      answer = await request({ url, method, headers: { ...headersFor(accept, cached?.etag), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined, redirect: "manual" });
     } catch {
       // The request function's own error may quote the request; only its kind leaves this module.
       throw new GitHubError("offline");
     }
     const status = Number(answer?.status) || 0, headers = lower(answer?.headers);
+    if (answer?.redirected || (status >= 300 && status < 400 && status !== 304) || (answer?.url && !own(answer.url))) {
+      throw new GitHubError("invalid", status || 302);
+    }
     onFetch?.({ method, status, cached: status === 304 });
     if (status === 304 && cached) { cache.touch(key); return { body: cached.body, headers }; }
     if (status >= 200 && status < 300) {
@@ -204,12 +316,15 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
       if (method === "GET" && cache && headers.etag && !fresh) cache.set(key, { etag: headers.etag, body: parsed, at: Date.now() });
       return { body: parsed, headers };
     }
-    if (status === 401) throw new GitHubError("auth", status);
+    if (status === 401) {
+      try { onAuthError?.({ status: 401, url, base }); } catch { /* Best-effort session invalidation. */ }
+      throw new GitHubError("auth", status);
+    }
     if ((status === 403 || status === 429) && (headers["x-ratelimit-remaining"] === "0" || status === 429)) {
       const reset = Number(headers["x-ratelimit-reset"]) * 1000 || (Number(headers["retry-after"]) * 1000 + Date.now()) || 0;
       throw new GitHubError("rate", status, reset);
     }
-    if (status === 403 || status === 404) throw new GitHubError("access", status);
+    if (status === 403 || status === 404 || status === 410) throw new GitHubError("access", status);
     if (status === 422) throw new GitHubError("invalid", status);
     throw new GitHubError(status ? "failed" : "offline", status);
   }
@@ -220,28 +335,33 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     return `${base}${path}${search ? `?${search}` : ""}`;
   };
   const get = async (path, query, options) => (await send("GET", url(path, query), options)).body;
-  // Every page of a list, following `Link: rel="next"` on the same origin, at most MAX_PAGES pages.
+  // Every page of a list, following `Link: rel="next"` on the same origin. When a filter is supplied (such as removing
+  // pull requests from /issues), continue scanning until `maxItems` matched records are gathered or `maxPages` ends.
   async function list(path, query = {}, options = {}) {
+    const { filter = null, maxItems = PAGE_SIZE * MAX_PAGES, maxPages = filter ? MAX_FILTER_PAGES : MAX_PAGES, ...sendOptions } = options;
     const items = [];
     let next = url(path, { per_page: PAGE_SIZE, ...query });
-    for (let page = 0; next && page < MAX_PAGES; page++) {
-      const { body, headers } = await send("GET", next, options);
-      if (Array.isArray(body)) items.push(...body);
+    for (let page = 0; next && page < maxPages && items.length < maxItems; page++) {
+      const { body, headers } = await send("GET", next, sendOptions);
+      if (Array.isArray(body)) {
+        const matched = typeof filter === "function" ? body.filter(filter) : body;
+        items.push(...matched);
+      }
       const link = nextLink(headers.link);
       next = link && own(link) ? link : null;
     }
-    return items;
+    return items.slice(0, maxItems);
   }
   const repoPath = repo => { const [owner, name] = splitRepo(repo); return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`; };
   const number = value => { if (!Number.isInteger(value) || value < 1) throw new GitHubError("invalid"); return value; };
-  const absent = async work => { try { return await work(); } catch (error) { if (error?.code === "access" && error.status === 404) return null; throw error; } };
+  const absent = async work => { try { return await work(); } catch (error) { if (error?.code === "access" && (error.status === 404 || error.status === 410)) return null; throw error; } };
 
   return {
     base,
     viewer: () => get("/user", {}, { fresh: true }),
     repo: repo => get(repoPath(repo)),
-    // Issues without pull requests (GitHub's issue list includes them).
-    issues: async (repo, { state = "open", since } = {}) => (await list(`${repoPath(repo)}/issues`, { state, since })).filter(item => !item?.pull_request),
+    // Issues without pull requests (GitHub's issue list includes them; accumulate non-PR entries across PR-heavy pages).
+    issues: (repo, { state = "open", since } = {}) => list(`${repoPath(repo)}/issues`, { state, since }, { filter: item => !item?.pull_request }),
     pulls: (repo, { state = "open" } = {}) => list(`${repoPath(repo)}/pulls`, { state }),
     issue: (repo, n) => get(`${repoPath(repo)}/issues/${number(n)}`, {}, { accept: FULL_TYPE }),
     pull: (repo, n) => get(`${repoPath(repo)}/pulls/${number(n)}`, {}, { accept: FULL_TYPE }),
@@ -263,6 +383,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     // Publishing. Branches and contents are read fresh: a cached answer could name a commit that moved.
     ref: (repo, branch) => absent(async () => (await get(`${repoPath(repo)}/git/ref/heads/${encodePath(branch)}`, {}, { fresh: true }))?.object?.sha || null),
     createRef: async (repo, branch, sha) => (await send("POST", url(`${repoPath(repo)}/git/refs`), { body: { ref: `refs/heads/${branch}`, sha } })).body,
+    deleteRef: async (repo, branch) => (await send("DELETE", url(`${repoPath(repo)}/git/refs/heads/${encodePath(branch)}`))).body,
     getContent: (repo, path, ref) => absent(async () => {
       const body = await get(`${repoPath(repo)}/contents/${encodePath(path)}`, { ref }, { fresh: true });
       return body && typeof body.sha === "string" ? { sha: body.sha, text: body.encoding === "base64" ? base64Utf8(body.content) : null } : null;
@@ -280,5 +401,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
   };
 }
 
-module.exports = { DEFAULT_BASE, JSON_TYPE, FULL_TYPE, MAX_PAGES, CACHE_ENTRIES, CACHE_BYTES, GitHubError, normalizeBase, isGitHubCom, splitRepo,
+module.exports = { DEFAULT_BASE, JSON_TYPE, FULL_TYPE, MAX_PAGES, MAX_FILTER_PAGES, CACHE_ENTRIES, CACHE_BYTES, GitHubError,
+  loopbackHttpAllowed, isLoopbackHost, normalizeBase, isGitHubCom, isCardBaseCompatible, createTransport, splitRepo,
   createCache, createClient, summary, parseCardUrl, cardKey, cardSummary, reviewState, checksState };

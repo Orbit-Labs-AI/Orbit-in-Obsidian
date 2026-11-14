@@ -1,19 +1,28 @@
 "use strict";
-const { t } = require("../../orbit-collab-core/i18n");
-const { DEFAULT_BASE, normalizeBase } = require("./github");
-// data.json: { apiBase, source, openIn, lastProject }. apiBase is the only team setting (TeamHub's sync.json keeps
-// source, openIn and lastProject local); `source` is how this device connects ("token", "gh", "git" or "" before the
-// first connection), never the token itself.
+const { t } = require("../../orbit-core/runtime/i18n");
+const { DEFAULT_BASE, normalizeBase, isGitHubCom, loopbackHttpAllowed } = require("./github");
+const { confirmApiHost } = require("./auth");
+// Shared data.json keeps { source, openIn, lastProject } without `apiBase`. `apiBase` is strictly local to this device
+// (saved via app.saveLocalStorage under API_BASE_STORAGE_KEY) so another member or synced data.json cannot redirect tokens (V3-21).
+const API_BASE_STORAGE_KEY = "orbit-projects:apiBase";
 const DEFAULT_SETTINGS = Object.freeze({ apiBase: DEFAULT_BASE, source: "", openIn: "tab", lastProject: "" });
 const SOURCES = ["", "token", "gh", "git"], OPEN_IN = ["tab", "right"];
-// Each missing or invalid value falls back to its default; unknown keys are dropped.
-function settingsFrom(data) {
+// Each missing or invalid value falls back to its default; unknown keys and external data.apiBase are dropped.
+function settingsFrom(data, localApiBase = "") {
   const source = data && typeof data === "object" && !Array.isArray(data) ? data : {};
+  const allowLoopbackHttp = loopbackHttpAllowed();
   return {
-    apiBase: normalizeBase(source.apiBase) || DEFAULT_SETTINGS.apiBase,
+    apiBase: normalizeBase(localApiBase, { allowLoopbackHttp }) || DEFAULT_SETTINGS.apiBase,
     source: SOURCES.includes(source.source) ? source.source : DEFAULT_SETTINGS.source,
     openIn: OPEN_IN.includes(source.openIn) ? source.openIn : DEFAULT_SETTINGS.openIn,
     lastProject: typeof source.lastProject === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(source.lastProject) ? source.lastProject : DEFAULT_SETTINGS.lastProject,
+  };
+}
+function sharedSettingsOf(settings) {
+  return {
+    source: SOURCES.includes(settings?.source) ? settings.source : DEFAULT_SETTINGS.source,
+    openIn: OPEN_IN.includes(settings?.openIn) ? settings.openIn : DEFAULT_SETTINGS.openIn,
+    lastProject: typeof settings?.lastProject === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(settings.lastProject) ? settings.lastProject : DEFAULT_SETTINGS.lastProject,
   };
 }
 // Orbit Sync's view of this plugin's team settings ({ managed, editable, maintainers, local }), or null without it.
@@ -27,13 +36,12 @@ function addSettingsTab(plugin) {
   const { PluginSettingTab, Setting, Notice } = require("obsidian");
   if (typeof PluginSettingTab !== "function" || typeof Setting !== "function" || typeof plugin.addSettingTab !== "function") return null;
   // The tab's buttons are the UI kit's (ui-kit.js), placed in each setting's control area.
-  const kit = require("../../orbit-collab-core/ui-kit");
+  const kit = require("../../orbit-core/collab/ui-kit");
   const action = (setting, options) => kit.button(setting.controlEl, options);
   class ProjectsSettingsTab extends PluginSettingTab {
     display() {
       const el = this.containerEl, settings = plugin.settings;
       el.replaceChildren(); el.classList.add("orbit-projects-settings");
-      const team = teamSettings(plugin.app), locked = Boolean(team?.managed && !team.editable);
       // Connection: this device's own choice.
       const state = plugin.connection.state(), problem = plugin.connection.problem();
       const connection = new Setting(el).setName(t("GitHub connection"));
@@ -42,27 +50,36 @@ function addSettingsTab(plugin) {
       else connection.setDesc(t("Not connected. Nothing is read from GitHub until you connect."));
       if (settings.source) action(connection, { label: t("Disconnect"), onClick: async () => { await plugin.disconnect(); this.display(); } });
       action(connection, { label: t("Connect GitHub…"), variant: "primary", onClick: () => plugin.openConnect() });
-      // The team's API address: the maintainers' value applies to every member.
+      // Device-local GitHub API address (never pushed via team settings; custom hosts require explicit confirmation).
       new Setting(el).setName(t("GitHub API address"))
-        .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token.", { base: DEFAULT_BASE }))
+        .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.", { base: DEFAULT_BASE }))
         .addText(text => {
-          text.setValue(settings.apiBase).setDisabled(locked); text.inputEl.dataset.field = "apiBase";
+          text.setValue(settings.apiBase); text.inputEl.dataset.field = "apiBase";
           text.inputEl.addEventListener("change", () => {
-            const base = normalizeBase(text.getValue());
-            if (base) void plugin.updateSettings({ apiBase: base }); else { text.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); }
+            void (async () => {
+              const base = normalizeBase(text.getValue(), { allowLoopbackHttp: loopbackHttpAllowed() });
+              if (!base) { text.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); return; }
+              if (base === plugin.settings.apiBase) { text.setValue(base); return; }
+              if (!isGitHubCom(base) && !(await confirmApiHost(plugin.app, base))) {
+                text.setValue(plugin.settings.apiBase);
+                return;
+              }
+              await plugin.updateSettings({ apiBase: base });
+              this.display();
+            })();
           });
         });
-      if (locked) el.createEl("p", { cls: "setting-item-description", text: t("Team settings · managed by {maintainers}", { maintainers: (team.maintainers || []).map(login => `@${login}`).join(", ") || "—" }) });
       new Setting(el).setName(t("Open the projects view in"))
         .addDropdown(dropdown => dropdown.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(settings.openIn).onChange(value => { void plugin.updateSettings({ openIn: value }); }));
       action(new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")),
         { label: t("Clear"), onClick: async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); } });
       this.projectsSection(el);
     }
-    // The bindings: everyone sees them; maintainers add and remove them.
+    // The bindings: everyone sees them; maintainers (or standalone device owners) add and remove them.
     projectsSection(el) {
       new Setting(el).setName(t("Projects")).setHeading();
-      const maintainer = plugin.isMaintainer(), projects = plugin.projects();
+      const pending = Boolean(plugin.identityPending?.());
+      const maintainer = !pending && plugin.isMaintainer(), projects = plugin.projects();
       if (plugin.bindingsProblem) el.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "error" }, text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
       if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
       for (const project of projects) {
@@ -70,6 +87,7 @@ function addSettingsTab(plugin) {
         if (project.broken) row.settingEl.classList.add("is-broken");
         if (maintainer) action(row, { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove"), onClick: () => this.save(projects.filter(item => item.id !== project.id)) });
       }
+      if (pending) { el.createEl("p", { cls: "setting-item-description", text: t("Waiting for Orbit Identity before editing team bindings.") }); return; }
       if (!maintainer) { el.createEl("p", { cls: "setting-item-description", text: t("Only maintainers bind project folders.") }); return; }
       const draft = { id: "", name: "", folder: "", repo: "", docs: "" };
       const add = new Setting(el).setName(t("Bind a folder")).setDesc(t("Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages."));
@@ -89,4 +107,4 @@ function addSettingsTab(plugin) {
   return tab;
 }
 
-module.exports = { DEFAULT_SETTINGS, settingsFrom, teamSettings, addSettingsTab };
+module.exports = { API_BASE_STORAGE_KEY, DEFAULT_SETTINGS, settingsFrom, sharedSettingsOf, teamSettings, addSettingsTab };

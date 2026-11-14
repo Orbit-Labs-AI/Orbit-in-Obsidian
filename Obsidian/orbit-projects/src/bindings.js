@@ -10,8 +10,8 @@
 // (through the plugin, in the canonical text of serialize()), and Orbit Sync protects <Tools>/ on members' devices. A
 // file that breaks any rule binds nothing: parse() reports one problem and an empty set, never a partial one.
 // Pure: no Obsidian imports, so the agent bridge and Node checks use the same rules.
-const { agentFolderOf } = require("../../orbit-collab-core/vault-paths");
-const { t } = require("../../orbit-collab-core/i18n");
+const { agentFolderOf } = require("../../orbit-core/collab/vault-paths");
+const { t } = require("../../orbit-core/runtime/i18n");
 
 const SCHEMA = 1;
 const FILE = "projects.json";

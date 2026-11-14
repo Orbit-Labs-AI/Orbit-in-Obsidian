@@ -5,10 +5,10 @@
 // (detail-view.js). Lists load only while the view is open and its window is visible: on open, on focus after five
 // minutes and on the refresh button. A refresh that changes nothing redraws nothing.
 const { ItemView, TFile, TFolder, Vault } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
-const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
-const { frameBatched, hiddenWindow } = require("../../orbit-collab-core/schedule");
-const kit = require("../../orbit-collab-core/ui-kit");
+const { t } = require("../../orbit-core/runtime/i18n");
+const { sentinel, nextCount } = require("../../orbit-core/ui/windowed-list");
+const { frameBatched, hiddenWindow } = require("../../orbit-core/runtime/schedule");
+const kit = require("../../orbit-core/collab/ui-kit");
 const { node, button, iconButton, titleButton, chip, stateWord, stateChip, person, relativeTime, itemActions, renderDetail } = require("./detail-view");
 const { parsePublished, prepare, textHash, PROPERTY } = require("./publish");
 const { httpsUrl } = require("./safe-html");
@@ -16,6 +16,7 @@ const { isGitHubCom } = require("./github");
 
 const VIEW_TYPE = "orbit-projects";
 const STALE_MS = 5 * 60 * 1000;
+const PUBLISHED_REFRESH_DELAY = 120;
 const TABS = [["pulls", "Pull requests"], ["issues", "Issues"], ["published", "Published"]];
 const STATES = [["open", "Open"], ["closed", "Closed"], ["all", "All"]];
 const SCOPES = [["mine", "Related to me"], ["everyone", "Everyone"]];
@@ -57,7 +58,20 @@ class ProjectsView extends ItemView {
     this.contentEl.classList.add("orbit-projects-view");
     this.headerEl = node(this.contentEl, "div", "orbit-projects-header");
     this.bodyEl = node(this.contentEl, "div", "orbit-projects-body");
-    this.registerEvent(this.app.workspace.on("orbit-projects:changed", () => this.schedule()));
+    this.registerEvent(this.app.workspace.on("orbit-projects:changed", () => {
+      this.schedule();
+      if (this.view.tab === "published" && !this.detail) void this.refreshPublished();
+    }));
+    const noteTouched = (file, oldPath) => {
+      if (this.view.tab !== "published" || this.detail) return;
+      const current = this.current();
+      if (!current) return;
+      const hit = p => typeof p === "string" && p.endsWith(".md") && this.plugin.projectOf(p)?.id === current.id;
+      if (hit(file?.path) || hit(oldPath)) this.schedulePublishedRefresh();
+    };
+    for (const ev of ["create", "modify", "delete"]) this.registerEvent(this.app.vault.on(ev, file => noteTouched(file)));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => noteTouched(file, oldPath)));
+    this.registerEvent(this.app.metadataCache.on("changed", file => noteTouched(file)));
     this.registerEvent(this.app.workspace.on("orbit-language:changed", () => { this.keys = {}; this.schedule(); }));
     // Back from another window or app after five minutes: load again.
     this.registerDomEvent(this.containerEl.ownerDocument.defaultView || window, "focus", () => { if (Date.now() - this.lastRefresh > STALE_MS) void this.refresh(); });
@@ -71,7 +85,17 @@ class ProjectsView extends ItemView {
     this.render();
     void this.refresh();
   }
-  async onClose() { this.schedule.cancel(); this.end?.disconnect(); this.end = null; this.detailToken = null; }
+  async onClose() { clearTimeout(this.publishedTimer); this.publishedTimer = null; this.schedule.cancel(); this.end?.disconnect(); this.end = null; this.detailToken = null; }
+  schedulePublishedRefresh() {
+    clearTimeout(this.publishedTimer);
+    this.publishedTimer = setTimeout(() => { this.publishedTimer = null; void this.refreshPublished(); }, PUBLISHED_REFRESH_DELAY);
+  }
+  async refreshPublished() {
+    const project = this.current();
+    if (!project || this.detail || this.view.tab !== "published" || !this.contentEl?.isConnected) return;
+    await this.loadPublished(project);
+    this.schedule();
+  }
   // The project shown: the chosen one, else this device's last one, else the first.
   current() {
     const plugin = this.plugin;
@@ -158,7 +182,7 @@ class ProjectsView extends ItemView {
     }
   }
   // github.com for the public API, the server itself for GitHub Enterprise.
-  webBase() { const base = this.plugin.settings.apiBase; return isGitHubCom(base) ? "https://github.com" : new URL(base).origin; }
+  webBase() { const base = this.plugin.settings.apiBase; try { return isGitHubCom(base) ? "https://github.com" : new URL(base).origin; } catch { return "https://github.com"; } }
   revealFolder(project) {
     const folder = this.app.vault.getAbstractFileByPath(project.folder);
     const explorer = this.app.workspace.getLeavesOfType("file-explorer")[0];
@@ -166,13 +190,15 @@ class ProjectsView extends ItemView {
   }
   renderBody() {
     const plugin = this.plugin, project = this.current(), body = this.bodyEl;
-    const mode = !plugin.projects().length ? "none" : !plugin.settings.source ? "connect" : this.detail ? `detail:${project?.id}#${this.detail.number}` : `list:${project?.id}:${this.view.tab}`;
+    const pending = Boolean(plugin.identityPending?.());
+    const mode = pending ? "identity" : !plugin.projects().length ? "none" : !plugin.settings.source ? "connect" : this.detail ? `detail:${project?.id}#${this.detail.number}` : `list:${project?.id}:${this.view.tab}`;
     const problem = plugin.connection.problem();
     const key = JSON.stringify([mode, mode === "connect" || mode.startsWith("list") ? [plugin.connection.state().connected, problem?.message] : null]);
     if (key !== this.keys.body) {
       this.keys.body = key; this.keys.list = null; this.keys.controls = null;
       this.end?.disconnect(); this.end = null;
       body.replaceChildren();
+      if (mode === "identity") return this.empty(body, t("Waiting for Orbit Identity before connecting or publishing."));
       if (mode === "none") return this.empty(body, plugin.isMaintainer() ? t("No project folder is bound to a repository yet. Bind one in the Orbit Projects settings.") : t("No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings."));
       if (mode === "connect") return this.connectState(body);
       if (this.detail) { void renderDetail(this, node(body, "div", "orbit-projects-detail-host"), project, this.detail.number); return; }
