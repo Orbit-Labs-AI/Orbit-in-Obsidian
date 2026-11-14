@@ -46,7 +46,7 @@ The tiles of the default board, in order:
 - **Active hours**: commits by weekday and hour.
 - **Writing sources**: member-written, agent-written and bulk-written words per day; its ⓘ explains who wrote a change.
 - **Project overview**: the suite build, the documents now, the range's commits and contributors, tasks by status with the completion rate and the overdue ones, pages waiting for review, decisions in progress and the newest release.
-- **How the score works**: the formula with this period's numbers, for every member or for the chosen one; in a narrow tile one member's table keeps the part, the amount and the points, and a row's tooltip shows the rest.
+- **How the score works**: the formula with this period's numbers, for every member or for the chosen one; in a narrow tile, also after the pane narrows, one member's table keeps the part, the amount and the points, and a row's tooltip shows the rest.
 - **Daily details**: every day of the range in one table; its ⋯ menu copies it as CSV.
 
 Using it:
