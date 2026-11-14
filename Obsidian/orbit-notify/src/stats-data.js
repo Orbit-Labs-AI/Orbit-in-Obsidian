@@ -26,7 +26,7 @@
 // The pure parts load in plain Node (no `obsidian` import); the Stats class holds the plugin methods (mixed into the
 // plugin like bulletin.js's Bulletin). Note text read from Git serves the counts and the cache's term lists only: it
 // is never logged, sent or stored anywhere else. Diagnostics hold counts and timings.
-const { lineDelta, hiddenLines, visibleKey, termCounts, topTerms, mergeTerms, dayKey, dayStart, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf,
+const { lineDelta, hiddenLines, visibleKey, termCounts, dayTerms, rankTerms, dayKey, dayStart, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf,
   linkWeight } = require("../../orbit-collab-core/stats");
 const { parseTrailers } = require("../../orbit-collab-core/editing");
 const { mentionSpans, hiddenPath, protectedPath, archivedPath } = require("../../orbit-collab-core/markdown");
@@ -77,8 +77,22 @@ const ASSISTED_BY = /^Assisted-by:[ \t]*\S/mi;
 // from the two versions (frontMatterEnd of their blobs, read in one batch per chunk). When a version cannot be read (too
 // large, missing), a candidate counts as a property change only when every line is `key: value` with a plain key and
 // the hunk starts at line PLAIN_LINES or before. TEXT_MAX caps the added text of one change that keywords and mentions
-// read; per series and day TERMS_DAY terms are kept, a period's cloud shows TERMS_RANGE.
-const PROPERTY_LINES = 40, PLAIN_LINES = 10, TEXT_MAX = 65536, TERMS_DAY = 40, TERMS_RANGE = 60, FOLDERS_MAX = 12, COEDIT_MAX = 5;
+// read; per series and day TERMS_DAY terms are kept, a period's cloud shows TERMS_RANGE. Keywords count pages, not
+// occurrences (stats.js, dayTerms and rankTerms), and never read a bulk change: an imported text says nothing about
+// what the team worked on.
+const pageName = path => String(path).split("/").pop().replace(/\.md$/i, "");
+// Names of the roster are not subjects of the work: logins, display names and their parts stay out of the keywords.
+function nameTerms(roster) {
+  const out = new Set();
+  for (const item of roster || []) for (const text of [item?.id, item?.label]) {
+    if (typeof text !== "string" || !text) continue;
+    const value = text.toLowerCase();
+    out.add(value);
+    for (const part of value.split(/[^\p{L}\p{N}]+/u)) if (part) out.add(part);
+  }
+  return out;
+}
+const PROPERTY_LINES = 40, PLAIN_LINES = 10, TEXT_MAX = 65536, TERMS_DAY = 60, TERMS_RANGE = 60, FOLDERS_MAX = 12, COEDIT_MAX = 5;
 const YAML = /^(?:---|\.\.\.|[\p{L}\p{N}_"'][^:]{0,80}:(?:[ \t].*)?|[ \t]+-(?:[ \t].*)?|[ \t]+\S.*)$/u;
 const PLAIN_KEY = /^[A-Za-z0-9_][\w.-]*:(?:[ \t].*)?$/;
 // `orbit_review_round` in a page's properties: when a review's round changed (recordFacts groups verdicts by round).
@@ -212,7 +226,7 @@ function copiesOf(commits, { lookback = LOOKBACK_MS } = {}) {
 // change with candidate property hunks then waits until settle() asks it once for all of them; without it, the rule
 // for unreadable versions decides at once. A commit counts (commits, hours) when it touches at least one counted page.
 // The record also lists when a page's review round changed (`rounds`: [[path, at, round]], from `orbit_review_round`).
-function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = path => skipFile(path), moved = null, members = [], locale = "zh", days = null, pace = null, frontMatter = null } = {}) {
+function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = path => skipFile(path), moved = null, members = [], locale = "zh", days = null, pace = null, frontMatter = null, subject = null } = {}) {
   const roster = new Set(memberIds(members)), records = new Map(), rounds = new Map(), pending = [];
   const recordOf = day => { let record = records.get(day); if (!record) records.set(day, record = new Map()); return record; };
   const seriesOf = (day, id) => {
@@ -236,7 +250,13 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
     else if (body) entry[FLAGS] |= kind;
     if (property) series.props.add(path);
     if (!text) return;
-    termCounts(text, { locale, into: series.terms, handles: true });
+    // Keywords: never from a bulk change, and only from pages that `subject` accepts (the agents' own folders hold
+    // rules and memory, not what the team worked on).
+    if (kind !== BULK && (!subject || subject(path))) {
+      let terms = series.terms.get(path);
+      if (!terms) series.terms.set(path, terms = new Map());
+      termCounts(text, { locale, into: terms, handles: true });
+    }
     const column = kind === TYPED ? 0 : kind === SMALL ? 1 : 2;
     for (const span of mentionSpans(text, members)) {
       const target = span.all ? "all" : roster.has(span.login) ? span.login : "";
@@ -311,7 +331,7 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
         const pages = {};
         for (const [path, entry] of series.pages) pages[path] = !(entry[FLAGS] & (BODY | CREATED | DELETED)) && series.props.has(path) ? [...entry.slice(0, FLAGS), entry[FLAGS] | PROPERTIES] : entry;
         const mentions = [...series.mentions].map(([key, counts]) => { const at = key.lastIndexOf("\u0000"); return [key.slice(0, at), key.slice(at + 1), ...counts]; });
-        out.series[id] = { commits: series.commits, hours: series.hours, files: series.files, pages, terms: topTerms(series.terms, TERMS_DAY), mentions };
+        out.series[id] = { commits: series.commits, hours: series.hours, files: series.files, pages, terms: dayTerms(series.terms, { locale, max: TERMS_DAY, nameOf: pageName }), mentions };
       }
       if (rounds.has(day)) out.rounds = rounds.get(day);
       return out;
@@ -319,8 +339,8 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
   };
 }
 // Day records of a list of commits: { [day]: record }. `index` (a Map of day → { key, commits }) fills in the keys.
-async function dayRecords(commits, { skip, skipFile: skipAttachment, moved = null, members = [], locale = "zh", files = [], index = null, days = null, frontMatter = null } = {}) {
-  const builder = dayBuilder({ skip, skipFile: skipAttachment, moved, members, locale, days, frontMatter });
+async function dayRecords(commits, { skip, skipFile: skipAttachment, moved = null, members = [], locale = "zh", files = [], index = null, days = null, frontMatter = null, subject = null } = {}) {
+  const builder = dayBuilder({ skip, skipFile: skipAttachment, moved, members, locale, days, frontMatter, subject });
   for (const commit of commits || []) await builder.add(commit);
   await builder.settle();
   builder.addFiles(files);
@@ -649,7 +669,7 @@ function buildStats({ records = {}, facts = [], attachments = [], roster = [], r
   // Folders, keywords, hours, links and notifications of the range.
   const folderTotals = new Map(), folderSeries = new Map();
   const addFolder = (map, place, item) => { const found = map.get(place) || { pages: new Set(), words: 0, agentWords: 0, bulkWords: 0, changes: 0 }; for (const path of item.pages) found.pages.add(path); found.words += item.words; found.agentWords += item.agentWords; found.bulkWords += item.bulkWords; found.changes += item.changes; map.set(place, found); };
-  const termsTotal = [], termsSeries = new Map(), keywordDays = {}, hoursTotal = Array.from({ length: 7 }, () => new Array(24).fill(0)), hoursSeries = new Map(), linkKinds = new Map(), notices = new Map();
+  const names = nameTerms(rosterList), termsTotal = [], termsSeries = new Map(), keywordDays = {}, hoursTotal = Array.from({ length: 7 }, () => new Array(24).fill(0)), hoursSeries = new Map(), linkKinds = new Map(), notices = new Map();
   for (const day of rangeDays) {
     const data = measure(day), weekday = weekdayOf(day);
     for (const [id, folders] of data.folders) { if (!folderSeries.has(id)) folderSeries.set(id, new Map()); for (const [place, item] of folders) { addFolder(folderSeries.get(id), place, item); addFolder(folderTotals, place, item); } }
@@ -657,7 +677,7 @@ function buildStats({ records = {}, facts = [], attachments = [], roster = [], r
       const lists = [...data.terms.values()];
       termsTotal.push(...lists);
       for (const [id, list] of data.terms) { if (!termsSeries.has(id)) termsSeries.set(id, []); termsSeries.get(id).push(list); }
-      keywordDays[day] = { total: mergeTerms(lists, TERMS_DAY), series: Object.fromEntries(data.terms) };
+      keywordDays[day] = { total: rankTerms(lists, { max: TERMS_DAY, exclude: names }), series: Object.fromEntries([...data.terms].map(([id, list]) => [id, rankTerms([list], { max: TERMS_DAY, exclude: names })])) };
     }
     for (const [id, hours] of data.hours) {
       if (!hoursSeries.has(id)) hoursSeries.set(id, Array.from({ length: 7 }, () => new Array(24).fill(0)));
@@ -689,7 +709,7 @@ function buildStats({ records = {}, facts = [], attachments = [], roster = [], r
   return { version: 1, generatedAt: now, tz, head: String(head || ""),
     range: { days: span, from, to, previousFrom, previousTo }, series, metrics: [...METRICS], days, totals, previous, scores: scoreBlock,
     folders: { total: topFolders(folderTotals), series: bySeries(id => topFolders(folderSeries.get(id) || new Map())) },
-    keywords: { total: mergeTerms(termsTotal, TERMS_RANGE), series: bySeries(id => mergeTerms(termsSeries.get(id) || [], TERMS_RANGE)), days: keywordDays },
+    keywords: { total: rankTerms(termsTotal, { max: TERMS_RANGE, exclude: names }), series: bySeries(id => rankTerms(termsSeries.get(id) || [], { max: TERMS_RANGE, exclude: names })), days: keywordDays },
     hours: { total: hoursTotal, series: bySeries(id => hoursSeries.get(id) || Array.from({ length: 7 }, () => new Array(24).fill(0))) },
     links, notices: { series: bySeries(id => notices.get(id) || Object.fromEntries(NOTICE_KINDS.map(name => [name, 0]))) }, heat, project: projectBlock,
     coverage: { from: firstKnown, missing: rangeDays.filter(day => !known(day)), estimated: [], note: String(note || "") } };
@@ -717,7 +737,7 @@ function statsView(result, { series = null, keywords = true } = {}) {
 // The device-local cache keeps at most CACHE_DAYS days; days are computed in chunks of at most CHUNK_DAYS, newest first;
 // the backfill goes BACK_DAYS back (53 weeks of heatmap); Git's window is widened by MARGIN_MS on each side, since Git
 // selects by committer time and days go by author time.
-const CACHE_VERSION = 1, CACHE_DAYS = 400, CHUNK_DAYS = 7, BACK_DAYS = 371, MARGIN_MS = 86400000, SAVE_MS = 10000, SLICE_MS = 20;
+const CACHE_VERSION = 2, CACHE_DAYS = 400, CHUNK_DAYS = 7, BACK_DAYS = 371, MARGIN_MS = 86400000, SAVE_MS = 10000, SLICE_MS = 20;
 const RANGES = [7, 30, 90, 365];
 const STATS_FIELDS = ["operation", "days", "refresh", "series", "keywords"];
 // A cached day record as read back: its shape, not its numbers, is checked.
@@ -887,7 +907,8 @@ class Stats {
       }
       return ends;
     };
-    const builder = dayBuilder({ skip: path => skipPage(path, this.app), skipFile: path => skipFile(path, this.app), moved, members, locale: "zh", days: new Set(inHistory), pace, frontMatter });
+    const builder = dayBuilder({ skip: path => skipPage(path, this.app), skipFile: path => skipFile(path, this.app), moved, members, locale: "zh", days: new Set(inHistory), pace, frontMatter,
+      subject: path => agentFolderOf(path) === null });
     const shas = chunk.flatMap(day => index.get(day)?.shas || []);
     if (shas.length) await git.patchLog({ commits: shas, head }, commit => builder.add(commit));
     await builder.settle();
@@ -913,7 +934,7 @@ class Stats {
       return ignored;
     })());
   }
-  // Reads the cache once per session (callers at the same time share the read): { version: 1, tz, zone, days }.
+  // Reads the cache once per session (callers at the same time share the read): { version: 2, tz, zone, days }.
   // Another version or time zone (by name; by offset where no name is known) starts empty; an unreadable file counts as
   // empty and is written again.
   loadStatsCache() {

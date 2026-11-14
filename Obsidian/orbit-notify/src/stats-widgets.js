@@ -375,7 +375,7 @@ function keywords(ctx) {
   ctx.chart(charts.wordCloud(ctx.body, { words: list.map(([text, value]) => ({ text, value })), color: ctx.color(), max: 60, minSize: ctx.wide >= 4 ? 13 : 12, maxSize: ctx.wide >= 4 ? 38 : 30, label: ctx.def.title }));
 }
 const keywordCaption = ctx => (ctx.day ? ctx.date(ctx.day, "day") : ctx.range());
-const keywordTable = ctx => ({ columns: [{ id: "text", label: t("Word"), width: "minmax(0, 2fr)" }, { id: "value", label: t("Times") }], rows: keywordList(ctx).map(([text, value]) => ({ text, value })), sort: { id: "value", dir: "desc" } });
+const keywordTable = ctx => ({ columns: [{ id: "text", label: t("Word"), width: "minmax(0, 2fr)" }, { id: "value", label: t("Pages written on") }], rows: keywordList(ctx).map(([text, value]) => ({ text, value })), sort: { id: "value", dir: "desc" } });
 
 function hourMatrix(ctx) { return (ctx.scope ? ctx.stats.hours?.series?.[ctx.scope] : ctx.stats.hours?.total) || []; }
 // Monday first, as the result's hours are.
@@ -420,11 +420,12 @@ function sourcesTable(ctx) {
     rows: (ctx.stats.days || []).map(item => { const metrics = pick(item, ctx.scope), row = { day: item.day }; for (const source of list) row[source.id] = num(metrics[source.words]); row.total = sum(list.map(source => row[source.id])); return row; }),
     sort: { id: "day", dir: "desc" } };
 }
-function ruleAction(ctx, anchor) {
-  const rule = ctx.text("writtenRule");
+// A tile's rule in a popover: the model's text `<name>` (one paragraph per line) under its title `<name>Title`.
+function showRule(ctx, anchor, name) {
+  const rule = ctx.text(name);
   if (!rule) return;
   kit.popover(anchor, panel => {
-    const section = kit.popSection(panel, ctx.text("writtenRuleTitle") || ctx.def.title);
+    const section = kit.popSection(panel, ctx.text(`${name}Title`) || ctx.def.title);
     const box = kit.el(section, "div", "orbit-notify-stats-rule");
     for (const paragraph of String(rule).split(/\n+/).filter(Boolean)) kit.el(box, "p", "", paragraph);
   }, { placement: "bottom-end", width: 380 });
@@ -620,9 +621,9 @@ const KINDS = {
   heatmap: { sizes: ["6x2", "4x2"], days: true, fluid: true, draw: heatmap, table: heatTable, caption: heatCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics || ["score"]) },
   trend: { sizes: ["4x2", "6x2", "2x2"], days: true, draw: trend, table: trendTable, caption: trendCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics) },
   folders: { sizes: ["2x2", "2x3"], draw: folders, table: folderTable },
-  keywords: { sizes: ["2x2", "4x2"], days: true, draw: keywords, table: keywordTable, caption: keywordCaption },
+  keywords: { sizes: ["2x2", "4x2"], days: true, draw: keywords, table: keywordTable, caption: keywordCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("keywordRuleTitle") || t("How it is computed"), run: (ctx, anchor) => showRule(ctx, anchor, "keywordRule") }] },
   hours: { sizes: ["2x2", "4x2"], draw: hours, table: hoursTable, caption: hoursCaption },
-  sources: { sizes: ["4x2", "2x2"], days: true, draw: sources, table: sourcesTable, caption: sourcesCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("writtenRuleTitle") || t("How it is computed"), run: ruleAction }] },
+  sources: { sizes: ["4x2", "2x2"], days: true, draw: sources, table: sourcesTable, caption: sourcesCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("writtenRuleTitle") || t("How it is computed"), run: (ctx, anchor) => showRule(ctx, anchor, "writtenRule") }] },
   overview: { sizes: ["2x2", "4x2"], draw: overview },
   // Fluid: its table fits its columns to the tile's width (fitColumns), so it draws again when the grid's columns change.
   breakdown: { sizes: ["4x2", "4x3", "6x2"], fluid: true, draw: breakdown },

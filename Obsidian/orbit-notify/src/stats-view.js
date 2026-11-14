@@ -41,7 +41,7 @@
 //   graph?(result, scope) → { nodes, links, kinds }; pick?(id, ctx)    the network tile's graph and a node's click
 //   overview: [{ id, label, value(result), format? }]; overviewNotes?(result) → [text]
 //   texts: { board, all, scopes, score, scoreNote, overall, rank, notCounted, average, total, root, tasks, heatScore,
-//     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
+//     heatPages, writtenRule, writtenRuleTitle, keywordRule, keywordRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
 //     words, with {placeholders}. A text the model leaves out leaves out what it names: `all` the scope list's first row
 //     (back to the whole), `rank` a scope's place in the score's caption ({rank}, {count}), `release` the overview's
 //     optional line, `counted` the line on the days the score reads ({day} and {count} of `coverage.counted`; {words}, the

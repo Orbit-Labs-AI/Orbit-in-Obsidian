@@ -2272,7 +2272,7 @@ module.exports = {
   "{count} page": "{count} 篇",
   "No words on this day.": "这一天没有关键词。",
   "Word": "词",
-  "Times": "次数",
+  "Pages written on": "页次",
   "Weekday": "星期",
   "Hour": "时段",
   "Most often {weekday} {hour}:00": "最常在{weekday} {hour} 点",
@@ -2398,6 +2398,11 @@ module.exports = {
   "Other: neither trailer. A change that adds and removes at most {words} words of a page in one commit is small, a larger one is bulk.": "其他：两种标记都没有。一次提交里对一页增删都不超过 {words} 字的算小改动，超过的算批量改动。",
   "Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark.":
     "成员写入：手动输入的改动，加上非 Agent 页面上的小改动。Agent 写入：Agent 协助的改动，加上 Agent 页面上的其他所有改动。批量写入：其他页面上的批量改动，比如导入的文件、脚本的输出、没有标记的 Agent 产出。",
+  "How keywords are counted": "关键词怎么算",
+  "A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages.": "一个词按写到它的页面计数：同一页同一天不管出现多少次都只算一次。词的数字就是这个页次。",
+  "A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of the team's work.": "正文里有它的页面不到三页的词不计入，页面名里有它的除外：它是那几页自己的内容，不是团队在做的事。",
+  "Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory.": "批量写入（比如导入的文件、脚本的输出）不产生关键词；Agent 自己的文件夹（规则和记忆）也不产生。",
+  "Members' names and words of any subject, such as 可以 or 问题, are left out.": "成员的名字和泛用词（比如“可以”“问题”）不计入。",
   "An agent page says origin: agent in its properties or lies in an agent folder.": "Agent 页面：属性里写着 origin: agent，或者位于 Agent 文件夹中。",
   // What the engine could not read (stats-data.js coverage.note, one sentence each).
   "Some days could not be read from Git.": "有些日期无法从 Git 读取。",
@@ -14648,7 +14653,7 @@ module.exports = { planBatch, analyzeBatch, groupChanges, rowId, mentionText, di
 // The pure parts load in plain Node (no `obsidian` import); the Stats class holds the plugin methods (mixed into the
 // plugin like bulletin.js's Bulletin). Note text read from Git serves the counts and the cache's term lists only: it
 // is never logged, sent or stored anywhere else. Diagnostics hold counts and timings.
-const { lineDelta, hiddenLines, visibleKey, termCounts, topTerms, mergeTerms, dayKey, dayStart, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf,
+const { lineDelta, hiddenLines, visibleKey, termCounts, dayTerms, rankTerms, dayKey, dayStart, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf,
   linkWeight } = __orbitUse("orbit-collab-core/stats.js");
 const { parseTrailers } = __orbitUse("orbit-collab-core/editing.js");
 const { mentionSpans, hiddenPath, protectedPath, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
@@ -14699,8 +14704,22 @@ const ASSISTED_BY = /^Assisted-by:[ \t]*\S/mi;
 // from the two versions (frontMatterEnd of their blobs, read in one batch per chunk). When a version cannot be read (too
 // large, missing), a candidate counts as a property change only when every line is `key: value` with a plain key and
 // the hunk starts at line PLAIN_LINES or before. TEXT_MAX caps the added text of one change that keywords and mentions
-// read; per series and day TERMS_DAY terms are kept, a period's cloud shows TERMS_RANGE.
-const PROPERTY_LINES = 40, PLAIN_LINES = 10, TEXT_MAX = 65536, TERMS_DAY = 40, TERMS_RANGE = 60, FOLDERS_MAX = 12, COEDIT_MAX = 5;
+// read; per series and day TERMS_DAY terms are kept, a period's cloud shows TERMS_RANGE. Keywords count pages, not
+// occurrences (stats.js, dayTerms and rankTerms), and never read a bulk change: an imported text says nothing about
+// what the team worked on.
+const pageName = path => String(path).split("/").pop().replace(/\.md$/i, "");
+// Names of the roster are not subjects of the work: logins, display names and their parts stay out of the keywords.
+function nameTerms(roster) {
+  const out = new Set();
+  for (const item of roster || []) for (const text of [item?.id, item?.label]) {
+    if (typeof text !== "string" || !text) continue;
+    const value = text.toLowerCase();
+    out.add(value);
+    for (const part of value.split(/[^\p{L}\p{N}]+/u)) if (part) out.add(part);
+  }
+  return out;
+}
+const PROPERTY_LINES = 40, PLAIN_LINES = 10, TEXT_MAX = 65536, TERMS_DAY = 60, TERMS_RANGE = 60, FOLDERS_MAX = 12, COEDIT_MAX = 5;
 const YAML = /^(?:---|\.\.\.|[\p{L}\p{N}_"'][^:]{0,80}:(?:[ \t].*)?|[ \t]+-(?:[ \t].*)?|[ \t]+\S.*)$/u;
 const PLAIN_KEY = /^[A-Za-z0-9_][\w.-]*:(?:[ \t].*)?$/;
 // `orbit_review_round` in a page's properties: when a review's round changed (recordFacts groups verdicts by round).
@@ -14834,7 +14853,7 @@ function copiesOf(commits, { lookback = LOOKBACK_MS } = {}) {
 // change with candidate property hunks then waits until settle() asks it once for all of them; without it, the rule
 // for unreadable versions decides at once. A commit counts (commits, hours) when it touches at least one counted page.
 // The record also lists when a page's review round changed (`rounds`: [[path, at, round]], from `orbit_review_round`).
-function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = path => skipFile(path), moved = null, members = [], locale = "zh", days = null, pace = null, frontMatter = null } = {}) {
+function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = path => skipFile(path), moved = null, members = [], locale = "zh", days = null, pace = null, frontMatter = null, subject = null } = {}) {
   const roster = new Set(memberIds(members)), records = new Map(), rounds = new Map(), pending = [];
   const recordOf = day => { let record = records.get(day); if (!record) records.set(day, record = new Map()); return record; };
   const seriesOf = (day, id) => {
@@ -14858,7 +14877,13 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
     else if (body) entry[FLAGS] |= kind;
     if (property) series.props.add(path);
     if (!text) return;
-    termCounts(text, { locale, into: series.terms, handles: true });
+    // Keywords: never from a bulk change, and only from pages that `subject` accepts (the agents' own folders hold
+    // rules and memory, not what the team worked on).
+    if (kind !== BULK && (!subject || subject(path))) {
+      let terms = series.terms.get(path);
+      if (!terms) series.terms.set(path, terms = new Map());
+      termCounts(text, { locale, into: terms, handles: true });
+    }
     const column = kind === TYPED ? 0 : kind === SMALL ? 1 : 2;
     for (const span of mentionSpans(text, members)) {
       const target = span.all ? "all" : roster.has(span.login) ? span.login : "";
@@ -14933,7 +14958,7 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
         const pages = {};
         for (const [path, entry] of series.pages) pages[path] = !(entry[FLAGS] & (BODY | CREATED | DELETED)) && series.props.has(path) ? [...entry.slice(0, FLAGS), entry[FLAGS] | PROPERTIES] : entry;
         const mentions = [...series.mentions].map(([key, counts]) => { const at = key.lastIndexOf("\u0000"); return [key.slice(0, at), key.slice(at + 1), ...counts]; });
-        out.series[id] = { commits: series.commits, hours: series.hours, files: series.files, pages, terms: topTerms(series.terms, TERMS_DAY), mentions };
+        out.series[id] = { commits: series.commits, hours: series.hours, files: series.files, pages, terms: dayTerms(series.terms, { locale, max: TERMS_DAY, nameOf: pageName }), mentions };
       }
       if (rounds.has(day)) out.rounds = rounds.get(day);
       return out;
@@ -14941,8 +14966,8 @@ function dayBuilder({ skip = path => skipPage(path), skipFile: skipAttachment = 
   };
 }
 // Day records of a list of commits: { [day]: record }. `index` (a Map of day → { key, commits }) fills in the keys.
-async function dayRecords(commits, { skip, skipFile: skipAttachment, moved = null, members = [], locale = "zh", files = [], index = null, days = null, frontMatter = null } = {}) {
-  const builder = dayBuilder({ skip, skipFile: skipAttachment, moved, members, locale, days, frontMatter });
+async function dayRecords(commits, { skip, skipFile: skipAttachment, moved = null, members = [], locale = "zh", files = [], index = null, days = null, frontMatter = null, subject = null } = {}) {
+  const builder = dayBuilder({ skip, skipFile: skipAttachment, moved, members, locale, days, frontMatter, subject });
   for (const commit of commits || []) await builder.add(commit);
   await builder.settle();
   builder.addFiles(files);
@@ -15271,7 +15296,7 @@ function buildStats({ records = {}, facts = [], attachments = [], roster = [], r
   // Folders, keywords, hours, links and notifications of the range.
   const folderTotals = new Map(), folderSeries = new Map();
   const addFolder = (map, place, item) => { const found = map.get(place) || { pages: new Set(), words: 0, agentWords: 0, bulkWords: 0, changes: 0 }; for (const path of item.pages) found.pages.add(path); found.words += item.words; found.agentWords += item.agentWords; found.bulkWords += item.bulkWords; found.changes += item.changes; map.set(place, found); };
-  const termsTotal = [], termsSeries = new Map(), keywordDays = {}, hoursTotal = Array.from({ length: 7 }, () => new Array(24).fill(0)), hoursSeries = new Map(), linkKinds = new Map(), notices = new Map();
+  const names = nameTerms(rosterList), termsTotal = [], termsSeries = new Map(), keywordDays = {}, hoursTotal = Array.from({ length: 7 }, () => new Array(24).fill(0)), hoursSeries = new Map(), linkKinds = new Map(), notices = new Map();
   for (const day of rangeDays) {
     const data = measure(day), weekday = weekdayOf(day);
     for (const [id, folders] of data.folders) { if (!folderSeries.has(id)) folderSeries.set(id, new Map()); for (const [place, item] of folders) { addFolder(folderSeries.get(id), place, item); addFolder(folderTotals, place, item); } }
@@ -15279,7 +15304,7 @@ function buildStats({ records = {}, facts = [], attachments = [], roster = [], r
       const lists = [...data.terms.values()];
       termsTotal.push(...lists);
       for (const [id, list] of data.terms) { if (!termsSeries.has(id)) termsSeries.set(id, []); termsSeries.get(id).push(list); }
-      keywordDays[day] = { total: mergeTerms(lists, TERMS_DAY), series: Object.fromEntries(data.terms) };
+      keywordDays[day] = { total: rankTerms(lists, { max: TERMS_DAY, exclude: names }), series: Object.fromEntries([...data.terms].map(([id, list]) => [id, rankTerms([list], { max: TERMS_DAY, exclude: names })])) };
     }
     for (const [id, hours] of data.hours) {
       if (!hoursSeries.has(id)) hoursSeries.set(id, Array.from({ length: 7 }, () => new Array(24).fill(0)));
@@ -15311,7 +15336,7 @@ function buildStats({ records = {}, facts = [], attachments = [], roster = [], r
   return { version: 1, generatedAt: now, tz, head: String(head || ""),
     range: { days: span, from, to, previousFrom, previousTo }, series, metrics: [...METRICS], days, totals, previous, scores: scoreBlock,
     folders: { total: topFolders(folderTotals), series: bySeries(id => topFolders(folderSeries.get(id) || new Map())) },
-    keywords: { total: mergeTerms(termsTotal, TERMS_RANGE), series: bySeries(id => mergeTerms(termsSeries.get(id) || [], TERMS_RANGE)), days: keywordDays },
+    keywords: { total: rankTerms(termsTotal, { max: TERMS_RANGE, exclude: names }), series: bySeries(id => rankTerms(termsSeries.get(id) || [], { max: TERMS_RANGE, exclude: names })), days: keywordDays },
     hours: { total: hoursTotal, series: bySeries(id => hoursSeries.get(id) || Array.from({ length: 7 }, () => new Array(24).fill(0))) },
     links, notices: { series: bySeries(id => notices.get(id) || Object.fromEntries(NOTICE_KINDS.map(name => [name, 0]))) }, heat, project: projectBlock,
     coverage: { from: firstKnown, missing: rangeDays.filter(day => !known(day)), estimated: [], note: String(note || "") } };
@@ -15339,7 +15364,7 @@ function statsView(result, { series = null, keywords = true } = {}) {
 // The device-local cache keeps at most CACHE_DAYS days; days are computed in chunks of at most CHUNK_DAYS, newest first;
 // the backfill goes BACK_DAYS back (53 weeks of heatmap); Git's window is widened by MARGIN_MS on each side, since Git
 // selects by committer time and days go by author time.
-const CACHE_VERSION = 1, CACHE_DAYS = 400, CHUNK_DAYS = 7, BACK_DAYS = 371, MARGIN_MS = 86400000, SAVE_MS = 10000, SLICE_MS = 20;
+const CACHE_VERSION = 2, CACHE_DAYS = 400, CHUNK_DAYS = 7, BACK_DAYS = 371, MARGIN_MS = 86400000, SAVE_MS = 10000, SLICE_MS = 20;
 const RANGES = [7, 30, 90, 365];
 const STATS_FIELDS = ["operation", "days", "refresh", "series", "keywords"];
 // A cached day record as read back: its shape, not its numbers, is checked.
@@ -15509,7 +15534,8 @@ class Stats {
       }
       return ends;
     };
-    const builder = dayBuilder({ skip: path => skipPage(path, this.app), skipFile: path => skipFile(path, this.app), moved, members, locale: "zh", days: new Set(inHistory), pace, frontMatter });
+    const builder = dayBuilder({ skip: path => skipPage(path, this.app), skipFile: path => skipFile(path, this.app), moved, members, locale: "zh", days: new Set(inHistory), pace, frontMatter,
+      subject: path => agentFolderOf(path) === null });
     const shas = chunk.flatMap(day => index.get(day)?.shas || []);
     if (shas.length) await git.patchLog({ commits: shas, head }, commit => builder.add(commit));
     await builder.settle();
@@ -15535,7 +15561,7 @@ class Stats {
       return ignored;
     })());
   }
-  // Reads the cache once per session (callers at the same time share the read): { version: 1, tz, zone, days }.
+  // Reads the cache once per session (callers at the same time share the read): { version: 2, tz, zone, days }.
   // Another version or time zone (by name; by offset where no name is known) starts empty; an unreadable file counts as
   // empty and is written again.
   loadStatsCache() {
@@ -15901,6 +15927,20 @@ const STOP_WORDS = new Set([
   "以后", "之后", "以前", "之前", "现在", "目前", "当前", "同时", "其中", "其他", "其它", "以下", "以上", "一个", "一些", "一下", "一起", "一直",
   "一样", "一般", "一定", "每个", "所有", "时候", "的话", "来说", "对于", "关于", "通过", "进行", "比如", "例如", "包括", "还有", "而是", "并不",
   "非常", "比较", "主要", "这么", "那么", "多少", "有些", "有的", "还要", "就要", "即可", "以便", "为了", "由于", "此外", "另外", "这次", "本次",
+  // Words of any subject: they say how something is said, not what it is about.
+  "内容", "问题", "使用", "具体", "不同", "结果", "时间", "方式", "方法", "情况", "部分", "方面", "东西", "事情", "地方", "原因", "作为", "成为",
+  "认为", "觉得", "知道", "看到", "出现", "发现", "提供", "直接", "相关", "对应", "根据", "按照", "只有", "只要", "只能", "不要", "不用", "不再",
+  "仍然", "依然", "更多", "很多", "许多", "各种", "各个", "任何", "某个", "某些", "多个", "几个", "两个", "三个", "第一", "第二", "第三", "首先",
+  "其次", "最后", "最终", "之间", "之中", "之一", "之外", "以内", "以外", "左右", "上面", "下面", "里面", "前面", "后面", "一次", "一种", "一条",
+  "一天", "每天", "每次", "今天", "昨天", "明天", "当天", "是的", "好的", "一点", "有点", "之类", "等等", "即使", "除了", "除非", "否则", "不仅",
+  "甚至", "尤其", "特别", "确实", "其实", "大概", "基本", "完全", "全部", "整个", "本身", "各自", "这时", "那时", "此时", "当时", "随后", "接着",
+  "同样", "于是", "因此", "从而", "总之", "至于", "无论", "不管", "尽管", "既然", "无法", "不到", "不了", "得到", "带来", "形成", "产生", "保持",
+  "变成", "属于", "存在", "包含", "具有", "采用", "利用", "用于", "用来", "有关", "来自", "达到", "超过", "更好", "更高", "重要", "必须", "必要",
+  "容易", "简单", "明确", "清楚", "而不是", "的时候", "有没有", "是不是", "也是", "都是", "才能", "就会", "会在", "可以在", "不同的",
+  "感觉", "希望", "想要", "一句", "一套", "写的", "说的", "做的", "来看", "而言", "看看", "一边", "这边", "那边", "起来", "下来", "出来",
+  "something", "anything", "everything", "nothing", "someone", "anyone", "thing", "things", "really", "already", "always", "never", "often",
+  "however", "therefore", "although", "though", "since", "until", "unless", "whether", "either", "neither", "another", "first", "second", "last",
+  "next", "itself", "themselves", "yourself", "myself", "ourselves", "cannot", "able", "want", "wants",
 ]);
 const FRONT_MATTER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
 const FENCES = /(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?)?(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/g;
@@ -15908,7 +15948,7 @@ const CODE = /(`+)[^`\n]*?\1|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
 const HANDLES = /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu;
 const CALLOUTS = /\[![^\]\n]*\][+-]?/g;
 const ANCHORS = /(^|\s)\^[A-Za-z0-9-]+(?=\s|$)/g;
-const NUMBER = /^\p{N}+$/u, HEX = /^(?=.*\d)[0-9a-f]{7,}$/;
+const NUMBER = /^\p{N}+$/u, HEX = /^(?=.*\d)[0-9a-f]{7,}$/, VERSION = /^v?\d[\d._]*$/;
 const FALLBACK = new RegExp(`[${CJK}]+|[\\p{L}\\p{N}\\p{M}_'’\\-]+`, "gu");
 const segmenters = new Map();
 function segmenter(locale) {
@@ -15929,7 +15969,10 @@ function keywordText(text, handles = false) {
 }
 function keep(term) {
   const length = [...term].length;
-  if (length > 32 || NUMBER.test(term) || HEX.test(term) || STOP_WORDS.has(term)) return false;
+  if (length > 32 || NUMBER.test(term) || HEX.test(term) || VERSION.test(term) || STOP_WORDS.has(term)) return false;
+  // File-name codes ("_v2_261110", "h264"): a digit beside an underscore, or digits for half of the term or more.
+  const digits = term.match(/\d/g)?.length || 0;
+  if (digits && (term.includes("_") || digits * 2 >= length)) return false;
   if (CJK_CHAR.test(term)) return length > 1;
   return length >= 3 && /\p{L}/u.test(term);
 }
@@ -15947,14 +15990,50 @@ function termCounts(text, { locale = "zh", into = new Map(), handles = false } =
 const byCount = (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 // The `max` most frequent terms of a Map or of [[term, count]] entries, ties by term.
 function topTerms(counts, max = 40) { return [...(counts instanceof Map ? counts : new Map(counts || []))].filter(([, n]) => n > 0).sort(byCount).slice(0, Math.max(0, max)); }
-function keywords(text, { locale = "zh", max = 40, handles = false } = {}) { return topTerms(termCounts(text, { locale, handles }), max); }
-function mergeTerms(lists, max = 60) {
-  const counts = new Map();
-  for (const list of lists || []) for (const entry of list || []) {
-    if (!Array.isArray(entry) || typeof entry[0] !== "string" || !Number.isFinite(entry[1])) continue;
-    counts.set(entry[0], (counts.get(entry[0]) || 0) + entry[1]);
+
+// ---- Keywords by page ---------------------------------------------------------------------------------------------------
+// A keyword cloud says what the work was about, not what one long text holds. So a term counts by the pages it was
+// written on: once for a page and day, however often the text repeats it. And a term that the text of fewer than
+// MIN_PAGES different pages holds is those pages' own subject matter (an article and its draft), not a subject of the
+// work: it is left out, unless a page's name holds it.
+const MIN_PAGES = 3;
+const pathKey = path => { let hash = 0x811c9dc5; for (let i = 0; i < path.length; i++) { hash ^= path.charCodeAt(i); hash = Math.imul(hash, 0x01000193); } return (hash >>> 0).toString(36); };
+const byPages = (a, b) => b[1].pages - a[1].pages || b[1].named - a[1].named || b[1].times - a[1].times || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+// One series' terms of one day. `pages`: Map of page path → Map of term → times (termCounts of that page's new text);
+// `nameOf(path)`: the page's name, whose terms count for the page too. Returns the `max` first of
+// [[term, pages, named, keys]]: on how many pages, 1 when a page's name holds the term, and, for a term on fewer than
+// MIN_PAGES pages, short keys of those pages joined by spaces ("" otherwise), so that a period can tell one page seen
+// on several days from several pages.
+function dayTerms(pages, { locale = "zh", max = 40, nameOf = null } = {}) {
+  const terms = new Map();
+  for (const [path, counts] of pages instanceof Map ? pages : new Map(pages || [])) {
+    const named = typeof nameOf === "function" ? termCounts(nameOf(path), { locale }) : new Map(), key = pathKey(String(path));
+    for (const term of new Set([...(counts instanceof Map ? counts.keys() : []), ...named.keys()])) {
+      let entry = terms.get(term);
+      if (!entry) terms.set(term, entry = { pages: 0, times: 0, named: 0, keys: [] });
+      entry.pages++; entry.times += (counts instanceof Map && counts.get(term)) || 0;
+      if (entry.pages < MIN_PAGES) entry.keys.push(key); else entry.keys.length = 0;
+      if (named.has(term)) entry.named = 1;
+    }
   }
-  return topTerms(counts, max);
+  return [...terms].sort(byPages).slice(0, Math.max(0, max)).map(([term, entry]) => [term, entry.pages, entry.named, entry.keys.join(" ")]);
+}
+// The keywords of a period or of a day: `lists` holds one dayTerms list per series and day. A term's value is the sum
+// of its pages over the lists (a page counts once for each day and series that wrote the term on it). Kept: terms that
+// a page's name holds, and terms on MIN_PAGES different pages or more. `exclude`: a Set of terms to leave out (names
+// of people, which are not subjects). Returns [[term, value]].
+function rankTerms(lists, { max = 60, exclude = null } = {}) {
+  const terms = new Map();
+  for (const list of lists || []) for (const entry of list || []) {
+    if (!Array.isArray(entry) || typeof entry[0] !== "string" || !(entry[1] > 0) || exclude?.has(entry[0])) continue;
+    let item = terms.get(entry[0]);
+    if (!item) terms.set(entry[0], item = { value: 0, named: false, many: false, pages: new Set() });
+    item.value += entry[1];
+    if (entry[2]) item.named = true;
+    if (entry[1] >= MIN_PAGES) item.many = true;
+    else if (typeof entry[3] === "string") for (const key of entry[3].split(" ")) if (key) item.pages.add(key);
+  }
+  return topTerms([...terms].filter(([, item]) => item.named || item.many || item.pages.size >= MIN_PAGES).map(([term, item]) => [term, item.value]), max);
 }
 
 // ---- Local days -----------------------------------------------------------------------------------------------------
@@ -16047,7 +16126,7 @@ function linkWeight(kinds, weights = {}) {
   return weight;
 }
 
-module.exports = { countWords, visibleText, visibleKey, hiddenLines, lineDelta, keywords, termCounts, topTerms, mergeTerms, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
+module.exports = { countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, topTerms, dayTerms, rankTerms, pathKey, MIN_PAGES, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
   emptyMetrics, addMetrics, scoreOf, dayScoreOf, levelsOf, levelOf, linkWeight };
 
 },
@@ -18072,6 +18151,13 @@ function teamModel({ provider = () => null } = {}) {
         t("Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark."),
         t("An agent page says origin: agent in its properties or lies in an agent folder."),
       ].join("\n"),
+      keywordRuleTitle: t("How keywords are counted"),
+      keywordRule: [
+        t("A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages."),
+        t("A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of the team's work."),
+        t("Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory."),
+        t("Members' names and words of any subject, such as 可以 or 问题, are left out."),
+      ].join("\n"),
     },
     // Lines and rows without a scope: the result's series (the roster first, by score), each in its member's colour.
     series(stats) {
@@ -19014,7 +19100,7 @@ module.exports = {
 //   graph?(result, scope) → { nodes, links, kinds }; pick?(id, ctx)    the network tile's graph and a node's click
 //   overview: [{ id, label, value(result), format? }]; overviewNotes?(result) → [text]
 //   texts: { board, all, scopes, score, scoreNote, overall, rank, notCounted, average, total, root, tasks, heatScore,
-//     heatPages, writtenRule, writtenRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
+//     heatPages, writtenRule, writtenRuleTitle, keywordRule, keywordRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
 //     words, with {placeholders}. A text the model leaves out leaves out what it names: `all` the scope list's first row
 //     (back to the whole), `rank` a scope's place in the score's caption ({rank}, {count}), `release` the overview's
 //     optional line, `counted` the line on the days the score reads ({day} and {count} of `coverage.counted`; {words}, the
@@ -19867,7 +19953,7 @@ function keywords(ctx) {
   ctx.chart(charts.wordCloud(ctx.body, { words: list.map(([text, value]) => ({ text, value })), color: ctx.color(), max: 60, minSize: ctx.wide >= 4 ? 13 : 12, maxSize: ctx.wide >= 4 ? 38 : 30, label: ctx.def.title }));
 }
 const keywordCaption = ctx => (ctx.day ? ctx.date(ctx.day, "day") : ctx.range());
-const keywordTable = ctx => ({ columns: [{ id: "text", label: t("Word"), width: "minmax(0, 2fr)" }, { id: "value", label: t("Times") }], rows: keywordList(ctx).map(([text, value]) => ({ text, value })), sort: { id: "value", dir: "desc" } });
+const keywordTable = ctx => ({ columns: [{ id: "text", label: t("Word"), width: "minmax(0, 2fr)" }, { id: "value", label: t("Pages written on") }], rows: keywordList(ctx).map(([text, value]) => ({ text, value })), sort: { id: "value", dir: "desc" } });
 
 function hourMatrix(ctx) { return (ctx.scope ? ctx.stats.hours?.series?.[ctx.scope] : ctx.stats.hours?.total) || []; }
 // Monday first, as the result's hours are.
@@ -19912,11 +19998,12 @@ function sourcesTable(ctx) {
     rows: (ctx.stats.days || []).map(item => { const metrics = pick(item, ctx.scope), row = { day: item.day }; for (const source of list) row[source.id] = num(metrics[source.words]); row.total = sum(list.map(source => row[source.id])); return row; }),
     sort: { id: "day", dir: "desc" } };
 }
-function ruleAction(ctx, anchor) {
-  const rule = ctx.text("writtenRule");
+// A tile's rule in a popover: the model's text `<name>` (one paragraph per line) under its title `<name>Title`.
+function showRule(ctx, anchor, name) {
+  const rule = ctx.text(name);
   if (!rule) return;
   kit.popover(anchor, panel => {
-    const section = kit.popSection(panel, ctx.text("writtenRuleTitle") || ctx.def.title);
+    const section = kit.popSection(panel, ctx.text(`${name}Title`) || ctx.def.title);
     const box = kit.el(section, "div", "orbit-notify-stats-rule");
     for (const paragraph of String(rule).split(/\n+/).filter(Boolean)) kit.el(box, "p", "", paragraph);
   }, { placement: "bottom-end", width: 380 });
@@ -20112,9 +20199,9 @@ const KINDS = {
   heatmap: { sizes: ["6x2", "4x2"], days: true, fluid: true, draw: heatmap, table: heatTable, caption: heatCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics || ["score"]) },
   trend: { sizes: ["4x2", "6x2", "2x2"], days: true, draw: trend, table: trendTable, caption: trendCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics) },
   folders: { sizes: ["2x2", "2x3"], draw: folders, table: folderTable },
-  keywords: { sizes: ["2x2", "4x2"], days: true, draw: keywords, table: keywordTable, caption: keywordCaption },
+  keywords: { sizes: ["2x2", "4x2"], days: true, draw: keywords, table: keywordTable, caption: keywordCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("keywordRuleTitle") || t("How it is computed"), run: (ctx, anchor) => showRule(ctx, anchor, "keywordRule") }] },
   hours: { sizes: ["2x2", "4x2"], draw: hours, table: hoursTable, caption: hoursCaption },
-  sources: { sizes: ["4x2", "2x2"], days: true, draw: sources, table: sourcesTable, caption: sourcesCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("writtenRuleTitle") || t("How it is computed"), run: ruleAction }] },
+  sources: { sizes: ["4x2", "2x2"], days: true, draw: sources, table: sourcesTable, caption: sourcesCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("writtenRuleTitle") || t("How it is computed"), run: (ctx, anchor) => showRule(ctx, anchor, "writtenRule") }] },
   overview: { sizes: ["2x2", "4x2"], draw: overview },
   // Fluid: its table fits its columns to the tile's width (fitColumns), so it draws again when the grid's columns change.
   breakdown: { sizes: ["4x2", "4x3", "6x2"], fluid: true, draw: breakdown },

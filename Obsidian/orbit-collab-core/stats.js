@@ -189,6 +189,20 @@ const STOP_WORDS = new Set([
   "以后", "之后", "以前", "之前", "现在", "目前", "当前", "同时", "其中", "其他", "其它", "以下", "以上", "一个", "一些", "一下", "一起", "一直",
   "一样", "一般", "一定", "每个", "所有", "时候", "的话", "来说", "对于", "关于", "通过", "进行", "比如", "例如", "包括", "还有", "而是", "并不",
   "非常", "比较", "主要", "这么", "那么", "多少", "有些", "有的", "还要", "就要", "即可", "以便", "为了", "由于", "此外", "另外", "这次", "本次",
+  // Words of any subject: they say how something is said, not what it is about.
+  "内容", "问题", "使用", "具体", "不同", "结果", "时间", "方式", "方法", "情况", "部分", "方面", "东西", "事情", "地方", "原因", "作为", "成为",
+  "认为", "觉得", "知道", "看到", "出现", "发现", "提供", "直接", "相关", "对应", "根据", "按照", "只有", "只要", "只能", "不要", "不用", "不再",
+  "仍然", "依然", "更多", "很多", "许多", "各种", "各个", "任何", "某个", "某些", "多个", "几个", "两个", "三个", "第一", "第二", "第三", "首先",
+  "其次", "最后", "最终", "之间", "之中", "之一", "之外", "以内", "以外", "左右", "上面", "下面", "里面", "前面", "后面", "一次", "一种", "一条",
+  "一天", "每天", "每次", "今天", "昨天", "明天", "当天", "是的", "好的", "一点", "有点", "之类", "等等", "即使", "除了", "除非", "否则", "不仅",
+  "甚至", "尤其", "特别", "确实", "其实", "大概", "基本", "完全", "全部", "整个", "本身", "各自", "这时", "那时", "此时", "当时", "随后", "接着",
+  "同样", "于是", "因此", "从而", "总之", "至于", "无论", "不管", "尽管", "既然", "无法", "不到", "不了", "得到", "带来", "形成", "产生", "保持",
+  "变成", "属于", "存在", "包含", "具有", "采用", "利用", "用于", "用来", "有关", "来自", "达到", "超过", "更好", "更高", "重要", "必须", "必要",
+  "容易", "简单", "明确", "清楚", "而不是", "的时候", "有没有", "是不是", "也是", "都是", "才能", "就会", "会在", "可以在", "不同的",
+  "感觉", "希望", "想要", "一句", "一套", "写的", "说的", "做的", "来看", "而言", "看看", "一边", "这边", "那边", "起来", "下来", "出来",
+  "something", "anything", "everything", "nothing", "someone", "anyone", "thing", "things", "really", "already", "always", "never", "often",
+  "however", "therefore", "although", "though", "since", "until", "unless", "whether", "either", "neither", "another", "first", "second", "last",
+  "next", "itself", "themselves", "yourself", "myself", "ourselves", "cannot", "able", "want", "wants",
 ]);
 const FRONT_MATTER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
 const FENCES = /(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?)?(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/g;
@@ -196,7 +210,7 @@ const CODE = /(`+)[^`\n]*?\1|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
 const HANDLES = /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu;
 const CALLOUTS = /\[![^\]\n]*\][+-]?/g;
 const ANCHORS = /(^|\s)\^[A-Za-z0-9-]+(?=\s|$)/g;
-const NUMBER = /^\p{N}+$/u, HEX = /^(?=.*\d)[0-9a-f]{7,}$/;
+const NUMBER = /^\p{N}+$/u, HEX = /^(?=.*\d)[0-9a-f]{7,}$/, VERSION = /^v?\d[\d._]*$/;
 const FALLBACK = new RegExp(`[${CJK}]+|[\\p{L}\\p{N}\\p{M}_'’\\-]+`, "gu");
 const segmenters = new Map();
 function segmenter(locale) {
@@ -217,7 +231,10 @@ function keywordText(text, handles = false) {
 }
 function keep(term) {
   const length = [...term].length;
-  if (length > 32 || NUMBER.test(term) || HEX.test(term) || STOP_WORDS.has(term)) return false;
+  if (length > 32 || NUMBER.test(term) || HEX.test(term) || VERSION.test(term) || STOP_WORDS.has(term)) return false;
+  // File-name codes ("_v2_261110", "h264"): a digit beside an underscore, or digits for half of the term or more.
+  const digits = term.match(/\d/g)?.length || 0;
+  if (digits && (term.includes("_") || digits * 2 >= length)) return false;
   if (CJK_CHAR.test(term)) return length > 1;
   return length >= 3 && /\p{L}/u.test(term);
 }
@@ -235,14 +252,50 @@ function termCounts(text, { locale = "zh", into = new Map(), handles = false } =
 const byCount = (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 // The `max` most frequent terms of a Map or of [[term, count]] entries, ties by term.
 function topTerms(counts, max = 40) { return [...(counts instanceof Map ? counts : new Map(counts || []))].filter(([, n]) => n > 0).sort(byCount).slice(0, Math.max(0, max)); }
-function keywords(text, { locale = "zh", max = 40, handles = false } = {}) { return topTerms(termCounts(text, { locale, handles }), max); }
-function mergeTerms(lists, max = 60) {
-  const counts = new Map();
-  for (const list of lists || []) for (const entry of list || []) {
-    if (!Array.isArray(entry) || typeof entry[0] !== "string" || !Number.isFinite(entry[1])) continue;
-    counts.set(entry[0], (counts.get(entry[0]) || 0) + entry[1]);
+
+// ---- Keywords by page ---------------------------------------------------------------------------------------------------
+// A keyword cloud says what the work was about, not what one long text holds. So a term counts by the pages it was
+// written on: once for a page and day, however often the text repeats it. And a term that the text of fewer than
+// MIN_PAGES different pages holds is those pages' own subject matter (an article and its draft), not a subject of the
+// work: it is left out, unless a page's name holds it.
+const MIN_PAGES = 3;
+const pathKey = path => { let hash = 0x811c9dc5; for (let i = 0; i < path.length; i++) { hash ^= path.charCodeAt(i); hash = Math.imul(hash, 0x01000193); } return (hash >>> 0).toString(36); };
+const byPages = (a, b) => b[1].pages - a[1].pages || b[1].named - a[1].named || b[1].times - a[1].times || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+// One series' terms of one day. `pages`: Map of page path → Map of term → times (termCounts of that page's new text);
+// `nameOf(path)`: the page's name, whose terms count for the page too. Returns the `max` first of
+// [[term, pages, named, keys]]: on how many pages, 1 when a page's name holds the term, and, for a term on fewer than
+// MIN_PAGES pages, short keys of those pages joined by spaces ("" otherwise), so that a period can tell one page seen
+// on several days from several pages.
+function dayTerms(pages, { locale = "zh", max = 40, nameOf = null } = {}) {
+  const terms = new Map();
+  for (const [path, counts] of pages instanceof Map ? pages : new Map(pages || [])) {
+    const named = typeof nameOf === "function" ? termCounts(nameOf(path), { locale }) : new Map(), key = pathKey(String(path));
+    for (const term of new Set([...(counts instanceof Map ? counts.keys() : []), ...named.keys()])) {
+      let entry = terms.get(term);
+      if (!entry) terms.set(term, entry = { pages: 0, times: 0, named: 0, keys: [] });
+      entry.pages++; entry.times += (counts instanceof Map && counts.get(term)) || 0;
+      if (entry.pages < MIN_PAGES) entry.keys.push(key); else entry.keys.length = 0;
+      if (named.has(term)) entry.named = 1;
+    }
   }
-  return topTerms(counts, max);
+  return [...terms].sort(byPages).slice(0, Math.max(0, max)).map(([term, entry]) => [term, entry.pages, entry.named, entry.keys.join(" ")]);
+}
+// The keywords of a period or of a day: `lists` holds one dayTerms list per series and day. A term's value is the sum
+// of its pages over the lists (a page counts once for each day and series that wrote the term on it). Kept: terms that
+// a page's name holds, and terms on MIN_PAGES different pages or more. `exclude`: a Set of terms to leave out (names
+// of people, which are not subjects). Returns [[term, value]].
+function rankTerms(lists, { max = 60, exclude = null } = {}) {
+  const terms = new Map();
+  for (const list of lists || []) for (const entry of list || []) {
+    if (!Array.isArray(entry) || typeof entry[0] !== "string" || !(entry[1] > 0) || exclude?.has(entry[0])) continue;
+    let item = terms.get(entry[0]);
+    if (!item) terms.set(entry[0], item = { value: 0, named: false, many: false, pages: new Set() });
+    item.value += entry[1];
+    if (entry[2]) item.named = true;
+    if (entry[1] >= MIN_PAGES) item.many = true;
+    else if (typeof entry[3] === "string") for (const key of entry[3].split(" ")) if (key) item.pages.add(key);
+  }
+  return topTerms([...terms].filter(([, item]) => item.named || item.many || item.pages.size >= MIN_PAGES).map(([term, item]) => [term, item.value]), max);
 }
 
 // ---- Local days -----------------------------------------------------------------------------------------------------
@@ -335,5 +388,5 @@ function linkWeight(kinds, weights = {}) {
   return weight;
 }
 
-module.exports = { countWords, visibleText, visibleKey, hiddenLines, lineDelta, keywords, termCounts, topTerms, mergeTerms, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
+module.exports = { countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, topTerms, dayTerms, rankTerms, pathKey, MIN_PAGES, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
   emptyMetrics, addMetrics, scoreOf, dayScoreOf, levelsOf, levelOf, linkWeight };

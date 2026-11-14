@@ -144,6 +144,13 @@ function teamModel({ provider = () => null } = {}) {
         t("Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark."),
         t("An agent page says origin: agent in its properties or lies in an agent folder."),
       ].join("\n"),
+      keywordRuleTitle: t("How keywords are counted"),
+      keywordRule: [
+        t("A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages."),
+        t("A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of the team's work."),
+        t("Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory."),
+        t("Members' names and words of any subject, such as 可以 or 问题, are left out."),
+      ].join("\n"),
     },
     // Lines and rows without a scope: the result's series (the roster first, by score), each in its member's colour.
     series(stats) {

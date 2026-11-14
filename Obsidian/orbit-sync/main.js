@@ -1666,7 +1666,7 @@ module.exports = {
   "{count} page": "{count} 篇",
   "No words on this day.": "这一天没有关键词。",
   "Word": "词",
-  "Times": "次数",
+  "Pages written on": "页次",
   "Weekday": "星期",
   "Hour": "时段",
   "Most often {weekday} {hour}:00": "最常在{weekday} {hour} 点",
@@ -1792,6 +1792,11 @@ module.exports = {
   "Other: neither trailer. A change that adds and removes at most {words} words of a page in one commit is small, a larger one is bulk.": "其他：两种标记都没有。一次提交里对一页增删都不超过 {words} 字的算小改动，超过的算批量改动。",
   "Member-written: typed changes, and small changes of pages that are not agent pages. Agent-written: assisted changes, and every other change of agent pages. Bulk-written: bulk changes of other pages, such as imports, scripts and agent output on pages without the mark.":
     "成员写入：手动输入的改动，加上非 Agent 页面上的小改动。Agent 写入：Agent 协助的改动，加上 Agent 页面上的其他所有改动。批量写入：其他页面上的批量改动，比如导入的文件、脚本的输出、没有标记的 Agent 产出。",
+  "How keywords are counted": "关键词怎么算",
+  "A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages.": "一个词按写到它的页面计数：同一页同一天不管出现多少次都只算一次。词的数字就是这个页次。",
+  "A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of the team's work.": "正文里有它的页面不到三页的词不计入，页面名里有它的除外：它是那几页自己的内容，不是团队在做的事。",
+  "Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory.": "批量写入（比如导入的文件、脚本的输出）不产生关键词；Agent 自己的文件夹（规则和记忆）也不产生。",
+  "Members' names and words of any subject, such as 可以 or 问题, are left out.": "成员的名字和泛用词（比如“可以”“问题”）不计入。",
   "An agent page says origin: agent in its properties or lies in an agent folder.": "Agent 页面：属性里写着 origin: agent，或者位于 Agent 文件夹中。",
   // What the engine could not read (stats-data.js coverage.note, one sentence each).
   "Some days could not be read from Git.": "有些日期无法从 Git 读取。",
