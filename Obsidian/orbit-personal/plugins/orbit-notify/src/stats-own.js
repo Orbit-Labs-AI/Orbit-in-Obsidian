@@ -71,7 +71,7 @@ function ownModel() {
       { id: "trend", title: t("Trend"), icon: "chart-spline", metrics: ["score", "words", "agentWords", "pages", "changes", "tasksDone"], describe: t("A metric day by day") },
       { id: "network", title: t("Related folders"), icon: "waypoints", describe: t("Top-level folders that changed on the same days") },
       { id: "folders", title: t("Active folders"), icon: "folder-open", fluid: true, describe: t("Where the words went, by source") },
-      { id: "keywords", title: t("Keywords"), icon: "hash", describe: t("The most frequent words of the range or of the focused day") },
+      { id: "keywords", title: t("Keywords"), icon: "hash", describe: t("The words written on the most pages in the range or on the focused day") },
       { id: "hours", title: t("Active hours"), icon: "clock", describe: t("Note changes by weekday and hour") },
       { id: "sources", title: t("Writing sources"), icon: "layers", describe: t("Words from you and from outside, day by day") },
       { id: "overview", title: t("Vault overview"), icon: "layout-dashboard", describe: t("Version, pages, words and changes; tasks by status; pages waiting for review") },

@@ -149,7 +149,7 @@ module.exports = {
   "A metric day by day": "一项指标的每日变化",
   "Top-level folders that changed on the same days": "在同一天改动的顶层文件夹",
   "Where the words went, by source": "字写在了哪里，按来源区分",
-  "The most frequent words of the range or of the focused day": "本期或所选日期最常出现的词",
+  "The words written on the most pages in the range or on the focused day": "本期或所选日期写在最多页面上的词",
   "Note changes by weekday and hour": "按星期和钟点统计的改动次数",
   "Words from you and from outside, day by day": "每天你写的字数和外部写入的字数",
   "Version, pages, words and changes; tasks by status; pages waiting for review": "版本、页面、字数和改动次数；按状态统计的任务；等待审阅的页面",

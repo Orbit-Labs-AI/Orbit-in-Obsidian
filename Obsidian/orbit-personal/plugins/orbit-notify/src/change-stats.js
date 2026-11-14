@@ -50,8 +50,11 @@
 // that day; named: 1 when such a note's name holds it; keys: the pathKey of each of those notes, joined by spaces, so that
 // a note counts once a day and a period tells one note seen on several days from several notes. A term counts on at most
 // PAGE_KEYS notes a day, which also keeps a mass import from outweighing the days of writing. A day keeps DAY_TERMS
-// terms, by pages, then named, then term. The dashboard (stats-data.js) shows a term only when a note's name holds it or
-// the text of MIN_PAGES (3) different notes holds it within the day or period.
+// terms, by pages, then named, the newest first among equals; over that, the terms on one note that no note's name holds
+// give way, the note that holds the most of them first (cutTerms), so neither one long or imported text nor a word's
+// place in the alphabet decides what the day keeps. A note renamed keeps its keys of the rename's day under the new path.
+// The dashboard (stats-data.js) shows a term only when a note's name holds it or the text of MIN_PAGES (3) different
+// notes holds it within the day or period.
 //
 // Versions. 2: keywords count notes. A file of version 1, whose terms ([[term, n]]) counted how often a word was written,
 // is read without its keywords and written as version 2 when it is written next; the marker, whose fields are the same,
@@ -295,14 +298,38 @@ function emptyDay(day) {
   return { day, local: { changes: 0, created: 0, deleted: 0, steps: 0 }, outside: { changes: 0, created: 0, deleted: 0, steps: 0 }, pages: {}, terms: [], hours: new Array(24).fill(0),
     files: 0, tasks: { created: 0, completed: 0 }, reviews: { requested: 0, approved: 0, changes: 0 } };
 }
-// A keyword entry as read from a file: [term, pages, named, keys] (see the top) with at most PAGE_KEYS keys, or null. An
-// entry of version 1, [term, n], counted how often a word was written, which says nothing of notes: it is left out.
+// A keyword entry as read from a file: [term, pages, named, keys] (see the top) with at most PAGE_KEYS pages and keys, or
+// null. An entry of version 1, [term, n], counted how often a word was written, which says nothing of notes: it is left out.
 function termEntry(item) {
   if (!Array.isArray(item) || item.length !== 4 || typeof item[0] !== "string" || !item[0] || !count$(item[1]) || (item[2] !== 0 && item[2] !== 1) || typeof item[3] !== "string") return null;
-  return [item[0], item[1], item[2], item[3].split(" ").filter(key => PAGE_KEY.test(key)).slice(0, PAGE_KEYS).join(" ")];
+  return [item[0], Math.min(item[1], PAGE_KEYS), item[2], item[3].split(" ").filter(key => PAGE_KEY.test(key)).slice(0, PAGE_KEYS).join(" ")];
 }
-// The order in which a day keeps its keywords: by pages, then named, then term.
-const termOrder = (a, b) => b[1] - a[1] || b[2] - a[2] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+// The order in which a day keeps its keywords: by pages, then named. The sort is stable: among equals the order of the
+// list holds, which addTerms makes the newest first.
+const termOrder = (a, b) => b[1] - a[1] || b[2] - a[2];
+// A day's keywords cut to DAY_TERMS (`list` in termOrder). Over that, the terms on one note that no note's name holds give
+// way: each note keeps as many of them as fit for every note (the newest first), and what the room leaves goes to the
+// newest beyond that. So one long or imported text cannot push out the words of the other notes, and no word loses its
+// place by where it falls in the alphabet (Han after Latin, z after a).
+function cutTerms(list) {
+  if (list.length <= DAY_TERMS) return list;
+  const single = entry => entry[1] === 1 && !entry[2], counts = new Map();
+  let others = 0;
+  for (const entry of list) { if (single(entry)) counts.set(entry[3], (counts.get(entry[3]) || 0) + 1); else others++; }
+  if (others >= DAY_TERMS) return list.filter(entry => !single(entry)).slice(0, DAY_TERMS);
+  const room = DAY_TERMS - others, fill = share => { let sum = 0; for (const count of counts.values()) sum += Math.min(count, share); return sum; };
+  let share = 0, high = room;
+  while (share < high) { const middle = (share + high + 1) >> 1; if (fill(middle) <= room) share = middle; else high = middle - 1; }
+  let spare = room - fill(share);
+  const taken = new Map();
+  return list.filter(entry => {
+    if (!single(entry)) return true;
+    const count = taken.get(entry[3]) || 0;
+    if (count >= share) { if (spare <= 0) return false; spare--; }
+    taken.set(entry[3], count + 1);
+    return true;
+  });
+}
 // A record as read from a file, in full shape, or null.
 function dayOf(key, value) {
   if (!DAY_KEY.test(key) || !isObject(value)) return null;
@@ -603,6 +630,7 @@ class ChangeStats {
       const print = this.prints.get(step.from), kept = this.recent.get(step.from), drawing = this.drawings.has(step.from);
       this.forget(step.from);
       if (this.counted(path)) { if (print) this.prints.set(path, print); if (kept) this.recent.set(path, kept); if (drawing) this.drawings.add(path); }
+      try { this.moveTerms(batch.day, step.from, path); } catch (error) { this.warn(error); }
     }
     if (!this.counted(path) || !read || read.late) return;
     // A note over MAX_BYTES is not read: its edit is listed without words.
@@ -639,21 +667,40 @@ class ChangeStats {
   }
   // The keywords of one note's counted text, into its day (see the top): each term of the text and of the note's name
   // counts the note once that day. A note already counted for a term, and a term already on PAGE_KEYS notes, count
-  // nothing more; a term of the name marks the entry `named` all the same.
+  // nothing more; a term of the name marks the entry `named` all the same. The text's terms go first among equals (the
+  // newest first), then cutTerms keeps the day within DAY_TERMS.
   addTerms(day, path, text) {
     const named = nameTermsOf(String(path).split("/").pop().replace(/\.md$/i, ""));
     const found = new Set([...termCounts(text.slice(0, TERM_CHARS)).keys(), ...named.keys()]);
     if (!found.size) return;
-    const key = pathKey(String(path)), terms = new Map(day.terms.map(entry => [entry[0], entry]));
+    const key = pathKey(String(path)), terms = new Map(day.terms.map(entry => [entry[0], entry])), fresh = [];
     for (const term of found) {
       let entry = terms.get(term);
-      if (!entry) terms.set(term, entry = [term, 0, 0, ""]);
+      if (entry) terms.delete(term); else entry = [term, 0, 0, ""];
+      fresh.push(entry);
       if (named.has(term)) entry[2] = 1;
       const keys = entry[3] ? entry[3].split(" ") : [];
       if (entry[1] >= PAGE_KEYS || keys.includes(key)) continue;
       entry[1]++; entry[3] = [...keys, key].join(" ");
     }
-    day.terms = [...terms.values()].sort(termOrder).slice(0, DAY_TERMS);
+    day.terms = cutTerms([...fresh, ...terms.values()].sort(termOrder));
+  }
+  // A note renamed (`from` → `to`): in the keywords of the rename's day its key becomes the new path's, once for a term
+  // that holds both, and the texts that wait for their keywords follow it, so the note counts once that day under either
+  // name. Earlier days keep the key of the path they knew.
+  moveTerms(key, from, to) {
+    if (!from || !to || from === to) return;
+    for (const item of this.terms) if (item.path === from) item.path = to;
+    const day = this.record(key), old = pathKey(String(from)), now = pathKey(String(to));
+    if (!day || old === now) return;
+    let moved = false;
+    for (const entry of day.terms) {
+      const keys = entry[3] ? entry[3].split(" ") : [], at = keys.indexOf(old);
+      if (at < 0) continue;
+      if (keys.includes(now)) { keys.splice(at, 1); entry[1] = Math.max(1, entry[1] - 1); } else keys[at] = now;
+      entry[3] = keys.join(" "); moved = true;
+    }
+    if (moved) { day.terms.sort(termOrder); this.dirty(day); }
   }
   forget(path) { this.prints.delete(path); this.recent.delete(path); this.drawings.delete(path); this.refused.delete(path); }
   // Keeps a note's body lines as the version counted last (the newest kept last), with their words when known. The measure
