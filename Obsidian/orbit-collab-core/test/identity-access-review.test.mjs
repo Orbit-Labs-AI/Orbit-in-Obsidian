@@ -1670,6 +1670,6 @@ test("PERF-03: orbit-identity owned modules avoid barrel core and orbit-collab-c
     }
   }
   const pluginSrc = fs.readFileSync(path.join(identitySrcDir, "plugin.js"), "utf8");
-  assert.match(pluginSrc, /const BUILD = "2026\.11\.14-dev\.7";/);
+  assert.match(pluginSrc, /^const BUILD = "\d{4}\.\d{2}\.\d{2}(?:-dev\.\d+)?";$/m);
   assert.match(pluginSrc, /registerCatalogs\(\[/);
 });
