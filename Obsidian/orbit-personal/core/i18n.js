@@ -3,7 +3,7 @@
 // Interface text: the English text is the key, core/locales/ holds the Chinese text. The first catalog that has a key
 // wins; each key lives in exactly one catalog.
 const catalogs = [require("./locales/common"), require("./locales/board"), require("./locales/notify"),
-  require("./locales/personal"), require("./locales/tasks"), require("./locales/reviews"), require("./locales/pdf")];
+  require("./locales/personal"), require("./locales/tasks"), require("./locales/reviews"), require("./locales/pdf"), require("./locales/stats")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }

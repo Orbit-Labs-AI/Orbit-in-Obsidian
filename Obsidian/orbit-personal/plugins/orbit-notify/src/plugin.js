@@ -4,7 +4,8 @@
 // (its reminders.js): tasks of the task list that are due within three days or overdue, and pages that wait for review.
 // Notices come from agents through notify.review. Delivery and the rules for banners are notifications.js; read
 // marks, archived to-dos, snoozes and the last visit of My activity follow the person to their devices (Notify's state in
-// Orbit/data/state, namespace "notify").
+// Orbit/data/state, namespace "notify"). The statistics count daily numbers beside the change log (change-stats.js) and
+// answer notify.stats (stats-data.js).
 const { Plugin, PluginSettingTab, Setting, Notice, TFile } = require("obsidian");
 const { createNotifier } = require("./native-notification");
 const { NotificationDelivery, readData, stateFrom, validRows, noticeId, noticeGroup, KINDS, SUMMARY_CHARS, LIST_MAX, PATH_CHARS, ID_CHARS } = require("./notifications");
@@ -20,6 +21,8 @@ const { Lists } = require("./todos");
 const { Navigation } = require("./navigate");
 const { ActivityView, Activity, ACTIVITY, activityState } = require("./activity-view");
 const { open: openChangeLog } = require("./change-log");
+const { open: openChangeStats } = require("./change-stats");
+const { Stats } = require("./stats-data");
 
 // A to-do snapshot serves its epoch for at most this long.
 const SNAPSHOT_MS = 30000;
@@ -100,6 +103,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-notify", build: this.manifest?.version });
     this.active = true; this.lastError = ""; this.device = this.loadDevice(); this.epoch = 0; this.listedPages = new Set();
+    // The change log and the statistics open once Obsidian has loaded the vault (layout ready); `logStart` settles then, or
+    // when the plugin goes before that. A view restored at start, or a request that comes early, waits for it.
+    this.logStart = new Promise(resolve => { this.logStarted = resolve; });
     // Several marks in one action (a row's read and archive) announce one change, in the next frame.
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-personal"]?.settings?.language || "zh-CN");
@@ -157,9 +163,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     // The record service hides its own reminder count while Notify runs; it listens for this.
     this.changed();
     this.app.workspace.onLayoutReady(() => {
-      if (!this.active) return;
+      if (!this.active) { this.logStarted(); return; }
       try { this.changeLog = openChangeLog(this); }
       catch (error) { this.changeLogError = error; this.logger?.warn("notify.change-log", { error: error?.message || "Error" }); }
+      if (this.changeLog) {
+        try { this.changeStats = openChangeStats(this, this.changeLog); }
+        catch (error) { this.changeStatsError = error; this.logger?.warn("notify.change-stats", { error: error?.message || "Error" }); }
+      }
+      this.logStarted();
       this.schedule();
       void this.adoptOldTabs();
       this.activityOnStart();
@@ -188,6 +199,14 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!Object.keys(patch).length) return;
     try { await this.delivery.settings(patch, { save: false }); } catch (error) { this.lastError = error?.message || t("Invalid notification preferences."); }
     this.settingsTab?.refresh(); this.changed(); this.schedule();
+  }
+  // The change log once Notify's start at layout ready has opened it: a view restored at start, or a request that comes
+  // before that, waits for the start instead of failing. Rejects with the change log's own failure, or when the plugin went.
+  async startedLog() {
+    await this.logStart;
+    if (!this.active) throw new Error(t("The change log is closed."));
+    if (!this.changeLog) throw new Error(this.changeLogError?.message || t("The change log starts once Obsidian has loaded the vault."));
+    return this.changeLog;
   }
   // The record service's API, read again on every use.
   provider() { const api = this.app.plugins?.plugins?.["orbit-personal"]?.api; return this.active && api?.version === 1 ? api : null; }
@@ -451,6 +470,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         fields(["operation", "ids", "read"]);
         if (input.read !== undefined && typeof input.read !== "boolean") throw new Error("read must be true or false.");
         return this.markReadIds(input.ids, input.read !== false);
+      case "notify.stats": fields(["operation", "days", "keywords"]); return this.statsRequest(input);
       default: throw new Error(`Unknown Orbit Notify operation: ${input.operation}`);
     }
   }
@@ -515,11 +535,18 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // Obsidian's unload of a plugin (a reload, an update, the plugin switched off) first closes the plugin's views and calls
   // onunload only after that, so a closing view still sees `active`. `unloading` is set before anything closes: a reload
-  // or an unload never marks My activity as seen.
-  unload() { this.unloading = true; return super.unload(); }
+  // or an unload never marks My activity as seen. The statistics count the open batches before anything is released,
+  // whatever order Obsidian releases the registrations in (the change log's own release comes after).
+  unload() {
+    this.unloading = true;
+    try { this.changeStats?.finish(); } catch (error) { this.logger?.warn("notify.change-stats", { error: error?.name || "Error" }); }
+    return super.unload();
+  }
   onunload() {
     void this.logger?.dispose().catch(() => {});
     this.active = false; clearTimeout(this.timer); clearTimeout(this.countTimer); this.countEl = null;
+    // A read that still waits for the change log's start ends now (startedLog rejects).
+    this.logStarted?.();
     this.delivery?.dispose(); this.notifier?.dispose(); this.announce?.cancel(); this.api = undefined;
     // Pending marks are written before the plugin goes.
     void this.stateStore?.store?.dispose?.(); this.stateStore = null;
@@ -528,8 +555,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.app.workspace.trigger("orbit-notify:changed");
   }
 };
-// The plugin's parts: the lists (todos.js), where rows open (navigate.js) and My activity (activity-view.js) are methods
-// of the plugin, defined in their own files.
-for (const part of [Lists, Navigation, Activity]) {
+// The plugin's parts: the lists (todos.js), where rows open (navigate.js), My activity (activity-view.js) and the
+// statistics (stats-data.js) are methods of the plugin, defined in their own files.
+for (const part of [Lists, Navigation, Activity, Stats]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(module.exports.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }

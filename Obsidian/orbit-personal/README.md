@@ -6,7 +6,7 @@ Orbit Personal is five Obsidian plugins for one person's vault: tasks, reviews o
 
 Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
 
-**Current version: 0.0.3.** Obsidian desktop 1.14 or newer; checked on Obsidian 1.15.0 and 1.15.1 on macOS.
+**Current version: 0.0.4.** Obsidian desktop 1.14 or newer; checked on Obsidian 1.15.0 and 1.15.1 on macOS.
 
 | Plugin | In Obsidian's list | What it does |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-Or unpack `orbit-personal-0.0.3.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.3) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
+Or unpack `orbit-personal-0.0.4.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.4) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
 
 The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin into `<vault>/.obsidian/plugins/<id>/`. It keeps every `data.json` and changes no note. Its options:
 
@@ -95,7 +95,40 @@ The view shows two sources:
 - **Me**: changes made in Obsidian on this device. An edit counts as yours when you typed in that note within the last 30 seconds; a new note when it opens right after it was created; a file added, renamed or deleted when it follows your own input within 3 seconds; and a save that follows your click or your own file operation within a second or two (a task ticked in Board, the links Obsidian rewrites after you rename a note).
 - **Outside**: every other change. An agent or another program that writes files, your sync bringing another device's work, and whatever changed while Obsidian was closed (found at the next start by comparing the vault with its last known state).
 
-That split is a best guess from timing, not a record of who wrote what. The log holds paths, times and the kind of change, never text, and keeps 120 days. It is per device: `log.jsonl` and `snapshot.json` in `<vault>/.obsidian/plugins/orbit-notify/activity/<device>/`, a folder that Obsidian Sync does not carry. "Since your last visit" counts from the time you last marked the view as seen, on any of your devices. A row opens the note; there is no "View changes", because no earlier version of a note is kept.
+That split is a best guess from timing, not a record of who wrote what. The log holds paths, times and the kind of change, never text, and keeps 120 days. It is per device: `log.jsonl` and `snapshot.json` in `<vault>/.obsidian/plugins/orbit-notify/activity/<device>/`, a folder that Obsidian Sync does not carry. "Since your last visit" counts from the time you last marked the view as seen, on any of your devices. A row opens the note; there is no "View changes", because no earlier version of a note is kept. Orbit Notify writes what it saw when Obsidian quits and when its window closes, so what you typed just before quitting still counts as yours, and it never holds Obsidian's quit up.
+
+### Statistics
+
+The switch at the start of My activity's toolbar (**Activity | Statistics**) turns the tab into a board of your vault's numbers for the last 7, 30 or 90 days or the last year. Click a day in the heatmap, in a chart or in the daily table to focus it: the figures and the keywords then show that day, and the chip under the toolbar takes you back.
+
+- **Figures**: your words (and the net after what you removed), the pages you changed and the pages created, note changes and active days, words from outside, tasks completed and created, and reviews (approvals and requests for changes, with the pages sent for review). Each shows its change against the period before and its shape day by day.
+- **Charts**: the activity heatmap of the past year, the trend of a metric, related folders (top-level folders that changed on the same days), active folders (where the words went, by source), keywords, active hours (weekday by hour), writing sources (Me and Outside, day by day), the vault overview (version, pages, words and changes; tasks by status; pages waiting for review), how the score works, and the daily details, which **Copy as CSV** puts on the clipboard.
+- **Your board**: **Edit layout** lets you drag tiles, resize them and remove them; **Add widget** brings a tile back (Attachments is one more), **Restore default** the first board. A tile's ⋯ menu chooses what it shows and shows its numbers as a table. These choices stay on this device.
+
+The **activity score** (0–100) adds up five parts. Each part counts a day up to its daily cap, turns the period into an amount per week and gets half of its points at a quarter of its weekly reference and all of them at the reference:
+
+| Part | Points | What counts | Weekly reference | Daily cap |
+| --- | --- | --- | --- | --- |
+| Writing | 40 | words you added | 5,000 | 3,000 |
+| Outside | 10 | words added from outside | 30,000 | 10,000 |
+| Reviews | 15 | approvals and requests for changes | 5 | – |
+| Tasks | 20 | tasks completed, and half of the tasks created | 8 | – |
+| Rhythm | 15 | active days | 5 | – |
+
+An active day is a day on which you changed a note in Obsidian on this device, created or completed a task, or took a review step; changes from outside alone do not make one, and neither does a day estimated from file times. The score shows how much you put in, not the quality of the work, and **How the score works** shows the formula with this period's numbers.
+
+Words are counted on the visible text of a note's lines, by comparing the note before and after each change: properties, hidden blocks (`%% … %%`, `<!-- … -->`) and the targets of links never count, and a paragraph you moved adds nothing. How exact a change is counted depends on what Orbit still knows of the note before it:
+
+- **Notes open in an editor and the 64 notes changed or opened last**: Orbit keeps their lines in memory (never on disk) and counts the words that changed in each line. Changing one word counts one word, and two edits in one line count only their own words; making a word bold, linking it, punctuation, ticking a box or renumbering a list counts nothing; a paragraph typed over several saves adds up to what you wrote.
+- **Other notes** count whole lines: a changed line counts all its words as removed and added, unless only its links, list marker or task box changed.
+- **A note that changed before Orbit read it** (while Obsidian was closed, or from outside right after it started) counts the difference of its word count once; its next changes count as above.
+- **Drawings** (Excalidraw notes) count as note changes, without words or keywords.
+
+**Keywords** count pages, not how often a word was written: a word counts once for a page and day, however often the page repeats it, and the words of a page's name count for that page too. A word shows only when a page's name holds it or when the text of at least three different pages holds it within the day or the period, so the subject matter of one long or imported text stays out of the cloud. Words of any subject (such as 可以 or 问题), numbers, version numbers and codes from file names never show. The keywords tile's ⓘ says this in short; its table counts each word's pages, a page once a day.
+
+Word counts start the first time the statistics run on a device. The days before have no word counts: they come from the activity log where it has entries (note changes, tasks and reviews), and before that, up to a year back, from the notes' file times (pages created and changed), which the daily table marks with ≈. The heatmap shows those days by pages changed, and the score counts only days with real word counts. Days estimated from file times count in no figure, no comparison with the period before, and none of active folders, active hours, related folders and keywords: they show in the heatmap and, marked ≈, in the daily table. The line under the board says from which day the score counts and, in the first week after the first run, from which day word counts begin.
+
+The statistics are kept beside the activity log, per device: `stats/<YYYY-MM>.json` (one file per month: the current month and the 13 months before it) and `stats/backfill.json` (the first run and the last entry counted) in `<vault>/.obsidian/plugins/orbit-notify/activity/<device>/`. They hold counts per day, the words added and removed per page, and each day's keywords: up to 400 per day, each with the number of pages it was written on and short keys of those pages (hashes of their paths, so that a page counts once). They never hold your text. The board shows up to 40 keywords of a day and 60 of a period, and the request `notify.stats` returns the same, unless it asks for `"keywords": false`.
 
 ### Split View
 
@@ -135,6 +168,7 @@ A request is one JSON object, for example `{"operation":"task.create","values":{
 | `reminders.list` | The to-dos |
 | `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes` | Reviews: an agent sends a page with `review.request` and reports a revision with `review.revised` |
 | `notify.review`, `notify.list`, `notify.read` | Notices: an agent tells you what it did and which pages or tasks to look at |
+| `notify.stats` | The statistics of the last 7, 30, 90 or 365 days, as the board shows them, with the keywords (`"keywords": false` leaves them out) |
 | `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild` | Diagnostics and repair |
 
 No request carries a name: there is nobody else to name.
@@ -160,7 +194,7 @@ Orbit/
 
 - Each device writes only files that carry its own ID, so two of your devices never write the same file and your sync has nothing to merge.
 - **Your notes change only when you act on them through Orbit**: ticking or renaming a checkbox in Board rewrites that line and adds a block ID (`^orbit-…`); a review step changes the page's review properties; Split View writes the `workspace` property when you move a note to the other section, and Obsidian rewrites links to notes you move. Nothing is written into a note that you only type in.
-- **`.obsidian/`**: each plugin's `data.json` (only what you set), and device-local files in the plugins' folders (diagnostics, caches, the activity log, which banners were sent and the notices from your agents). Split View arranges the sidebar layout.
+- **`.obsidian/`**: each plugin's `data.json` (only what you set), and device-local files in the plugins' folders (diagnostics, caches, the activity log and its statistics, which banners were sent and the notices from your agents). Split View arranges the sidebar layout.
 - **`.split-explorer`** at the vault root: your rules for the Agent section, written when you save the split. It is the one Orbit file outside `Orbit/`, so that every device shows the same split.
 - Task history and Split View's history are kept for 24 months; each device removes its own older files.
 
@@ -178,6 +212,8 @@ No file that the plugins write holds a name or an account. The plugins make no n
 
 - One vault scan reads at most 5,000 notes and lists at most 10,000 items; beyond that the scan stops with an error and tasks cannot be edited. Narrow the scan scope in Board (**More → Scan scope…**), which works in that state too. `Orbit/`, hidden folders and the files you excluded in Obsidian (**Settings → Files and links → Excluded files**) are never read.
 - The activity log is per device: another device's changes arrive as **Outside** when your sync brings them. A rename made outside Obsidian is seen as a rename only when the file's size and modification time are unchanged; otherwise as a deletion and a new file.
+- The statistics are per device too: each device counts what it saw, and the numbers of your devices are not added up. Days before the statistics' first run on a device have no word counts: they come from the activity log where it has entries, and from file times before that (marked ≈).
+- A note that is neither open nor among the 64 changed last, or whose text Orbit cannot keep (more than 512 KiB in memory, or beyond 16 MiB for all kept notes together), counts whole changed lines, so editing a long paragraph there counts the paragraph as removed and written again.
 - A second device: let your sync finish before you turn the plugins on there, so that `Orbit/` arrives instead of being created twice. With Obsidian Sync set up for the vault, the record service waits by itself, for up to a minute at the first start on a device, until Sync has nothing left to download; with any other sync tool it cannot know.
 - If two of your devices move closed tasks into a quarter page at the same moment, a task can appear twice there. Delete one copy.
 - A note renamed while Obsidian is closed is not followed: a task link that named it keeps the old path.
@@ -202,6 +238,8 @@ npm run check
 For 0.0.2 the built plugins were also run in an isolated Obsidian 1.15.0 (its own profile, a synthetic vault without Git): the released 0.0.1 first, then the installer's update, a first start and a restart of this version, twice, and one short launch for the settings pages. Checked there: the tasks of 0.0.1 arrive in `Orbit/任务.md` without fields that name a person; the old folders and an exported canvas go where this guide says; no file under `Orbit/` and no settings file holds a name; no screen, dialog, settings page or command shows a banned word in Chinese or English; a page under review is approved in one step; a due task raises a to-do and one banner, and the update itself raises none; typed edits appear in My activity as Me, and edits by another program or while Obsidian was closed as Outside; a checkbox longer than a title is not cut; nothing is moved twice at a restart. Not checked: Windows and Linux, mobile, vaults near the scan limits in a running Obsidian, and several devices with a real sync service.
 
 For 0.0.3 the build was run in an isolated Obsidian 1.15.1 (its own profile, a synthetic vault without Git): all five plugins loaded; Orbit PDF exported a sample note, two merged notes, a page range, one long page and a dark page; the print window was compared with the same note in the app's own note view (177 elements, their computed styles and the position of every block: no difference); the dialog was opened through Obsidian's own **Export to PDF**, its page range, header choices and export were exercised, in Chinese and in English.
+
+For 0.0.4 the build was run in an isolated Obsidian 1.15.0 (its own profile, synthetic vaults without Git): the released 0.0.3 first, then the installer's update. Checked there: the statistics board opens with its tiles and no console error; text typed into notes is counted as typed, a word typed in three notes shows as a keyword with 3 pages, and a word typed six times in one note does not show; the mouse wheel scrolls the board while the pointer is over a tile; quitting right after typing exits Obsidian, and after a restart the day's numbers are neither lost nor doubled; a My activity tab that was in front at start loads. Independent reviews also ran the collector on a file-backed stand-in for a vault: the update from 0.0.3, interrupted writes, restarts in the middle of a day and a return to 0.0.3. Not checked: Cmd+Q from the macOS menu, Windows and Linux, pop-out windows, a real input method, a trackpad's momentum scrolling, and a vault with months of recorded days.
 
 ## Uninstall
 
