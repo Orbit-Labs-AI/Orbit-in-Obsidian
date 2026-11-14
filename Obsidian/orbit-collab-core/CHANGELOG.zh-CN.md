@@ -3,7 +3,42 @@
 [English](CHANGELOG.md) | 简体中文
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.7）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。开发版 0.1.0-dev.4 增加智能体可读的诊断记录和存储目录，空闲时做更少的工作，并保护只由维护者修改的文件夹。开发版 0.1.0-dev.5 新增 Orbit Projects（把项目文件夹绑定到 GitHub 仓库），把 Tweet Card 改名为 Orbit Cards 并纳入套件构建，并带来文件夹负责人与权限、新手指南、团队动态、任务关系与白板、无法索引的笔记单独搁置，以及每次同步、扫描和重绘更少的工作。开发版 0.1.0-dev.6 带来套件控件共用的界面组件库、带列表、表格、看板和白板布局并可就地编辑的紧凑看板、一句话说清发生了什么的团队动态流、在标签页中查看笔记的改动、Orbit Sync 在成员设备提交时执行的编辑规则、像图片一样调整宽度的卡片，以及列出等你审阅的页面的“待审阅”列表。开发版 0.1.0-dev.7 为团队动态加入统计面板：依据 Git 历史和 Identity 的记录，按成员和整个仓库逐日计算的数字、公开透明的活跃度评分、一年的热力图、趋势、成员排行和协作关系图等，放在每位成员可以自行排列的组件面板上，并为智能体提供请求 `notify.stats`；界面组件库加入小组件和图表。
+面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.8）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。开发版 0.1.0-dev.4 增加智能体可读的诊断记录和存储目录，空闲时做更少的工作，并保护只由维护者修改的文件夹。开发版 0.1.0-dev.5 新增 Orbit Projects（把项目文件夹绑定到 GitHub 仓库），把 Tweet Card 改名为 Orbit Cards 并纳入套件构建，并带来文件夹负责人与权限、新手指南、团队动态、任务关系与白板、无法索引的笔记单独搁置，以及每次同步、扫描和重绘更少的工作。开发版 0.1.0-dev.6 带来套件控件共用的界面组件库、带列表、表格、看板和白板布局并可就地编辑的紧凑看板、一句话说清发生了什么的团队动态流、在标签页中查看笔记的改动、Orbit Sync 在成员设备提交时执行的编辑规则、像图片一样调整宽度的卡片，以及列出等你审阅的页面的“待审阅”列表。开发版 0.1.0-dev.7 为团队动态加入统计面板：依据 Git 历史和 Identity 的记录，按成员和整个仓库逐日计算的数字、公开透明的活跃度评分、一年的热力图、趋势、成员排行和协作关系图等，放在每位成员可以自行排列的组件面板上，并为智能体提供请求 `notify.stats`；界面组件库加入小组件和图表。开发版 0.1.0-dev.8 在协作与个人套件之间抽取共享基础层 `Obsidian/orbit-core/` 与三模式 `app.orbit` 能力注册表，完善基于全 DAG 历史、SSH 签名与清单 SHA-256 校验的本地 `.obsidian/` 回滚及安全 Markdown / SSRF 防护，将日常 `perf` 日志分流至本地 `.git/orbit-sync/diagnostics/`，彻底退役 `tasks.base` 与 `bases-view.js`，并为全部十个插件带来独立运行隔离与性能/渲染修复。
+
+### 开发版 0.1.0-dev.8
+
+套件构建 `0.0.9+2026.11.14-dev.8`（全部 10 个插件均已重新构建：Identity 0.0.9\*、Board 0.0.9\*、Decisions 0.0.9\*、Comments 0.0.8\*、Notify 0.0.8\*、Sync 0.0.8\*、Split View 0.0.7\*、Orbit Projects 0.0.1\*、Diagrams 0.0.2\*、Orbit Cards 0.0.5\*）。
+
+#### 共享基础层与打包构建
+- **抽取共享 `Obsidian/orbit-core/` 基础层**：将协议、Markdown、存储、活跃统计、UI 组件与图表、三组语言包（`shared`、`collab`、`personal`）、CSS token 与样式层、Node Git/Agent 工具及构建安装工具统一迁入 `Obsidian/orbit-core/`，由 Orbit Collab 与 Orbit Personal 共同使用，同时保证两套插件不互相泄露专属代码。
+- **三模式 `app.orbit` 能力注册表**：新增 `orbit-core/runtime/capabilities.js`，提供不可配置且只读的 `app.orbit` 句柄，覆盖 `collab`、`standalone`、`personal` 三种模式。提供方通过 `registerCapabilities` 与持有者令牌注册冻结后的能力对象；调用方通过 `orbitOf(app).capability(name)` 或 `getCapability(app, name)` 读取，未就绪时返回 `null` 而不构造不安全的替身桩对象。
+- **确定性打包、CSS 层注入与动态 `t()` 翻译覆盖校验**：移除 `orbit-core/build/bundler.mjs` 中 `computeSuiteBuild` 对 `git rev-parse HEAD` 的依赖，使跨提交的 `build.mjs --check` 输出保持确定性一致；按固定顺序在 `CORE_STYLE_BEGIN` / `CORE_STYLE_END` 之间自动注入核心 CSS 层；修复 `lexicalScanRequires` 对展开语法 `require()` 的识别；在 `orbit-collab-core/build.mjs` 中强制校验 `suite.json` 与各 `manifest.json` 版本一致；并导出 `extractTranslationKeys`、`evaluateBundleTranslators`、`checkBundleCatalogCoverage`（配合 `bundle-architecture.test.mjs`）校验全部 10 个协作插件与 5 个个人插件中静态及已登记动态 `t(...)` 键 100% 覆盖。
+- **统一原子化插件安装库（`install-lib.mjs`）**：在 `orbit-core/build/install-lib.mjs` 中集中实现 `installPlugin`，并为 `orbit-collab-core/install.mjs` 与各独立插件的 `install.sh` 统一加固配置目录名校验（`isSafeConfigName`）、规范化真实路径包含校验（`isContained`）、拒绝符号链接、支持自定义配置目录、保留已有 `data.json`/`device.json` 的暂存原子替换以及失败回滚。
+
+#### 安全与信任验证
+- **Orbit Sync 全 DAG 信任链、SSH 签名校验、清单 SHA-256 校验与不可信 `.obsidian/` 本地回滚（`V3-01`、`V3-02`）**：在 `orbit-sync/src/trust.js` 中清空硬编码维护者兜底（`DEFAULT_MAINTAINERS = []`）并移除 200 次提交截断上限；遍历完整提交 DAG 检查合并提交（非维护者合并触碰受保护配置一律不可信；仅当维护者合并提交的 blob 与所有父提交都不同时才记为维护者作者）；当仓库存在非空 `<Tools>/obsidian/allowed_signers` 时强制执行 `git verify-commit` 签名校验（若任意非维护者触碰过 `allowed_signers`，`loadSigners()` 直接 fail-closed 拒绝）；对照可信维护者提交中的 `collaboration-plugins.json` 和 `team-plugins.json` 校验 `.obsidian/plugins/<id>/` 产物的 SHA-256 摘要；并在 `config-sync.js` 中完成加载前同步校验与不可信配置本地回滚（`rolledBack`），同时在未与清单冲突时保留个人未追踪插件与本地配置。
+- **安全 Markdown 渲染与清理（`V3-22`）**：新增 `orbit-core/markdown/safe-markdown.js`，在调用 Obsidian Markdown 渲染前先转义围栏代码块和行内代码之外的原始 `<` HTML，并在渲染后对 DOM 执行严格清洗，在 Board、Decisions、Comments 与 Notify 中拦截 `<script>` 与不安全标签、远程跟踪媒体、链接 `ping` 属性及不受信任的 `obsidian://` 动作链接（Board 同时校验本地仓库图片路径）。
+- **E2E 启动参数与 `access-guard` 归位（`V3-07`）**：在 `DEFAULT_MAINTAINERS` 清空后更新 `e2e/env.mjs`，使 `BOOTSTRAP` 回退到 `MAINTAINER`（`maint`），仅在使用 `--from` 测试旧版升级时探测旧版的初始维护者；将纯 commit 阶段编辑规则保留在 `orbit-sync/src/access-guard.js`（仅引用叶级模块，不依赖 Obsidian 与 Git），配合 `engine-access.js` 执行，并与 `reviewStateMod.canStepReview` 及审阅人 `ensureDecision` 规则对齐（`V3-13`）。
+- **Orbit Cards 与 Orbit Projects 的 SSRF、认证与地址隔离加固（`V3-19`、`V3-20`、`V3-21`）**：在 `tweet-card` 网页抓取中拦截私网/回环/链路本地/CGNAT/NAT64/6to4/Teredo/基准测试 IPv4 与 IPv6 地址，固定单次 DNS 解析结果防止重绑定，禁用自动跳转并在每一跳复核目标地址，限制超时与 2 MiB 响应体上限；在 Orbit Projects 中将 `apiBase` 严格隔离保存在本地存储（不写入 `data.json`），遇到 HTTP 401 自动失效当前会话，多账号 `gh` 命令显式传递 `--user`，为子进程探测加上短超时，并对自定义主机和 HTTPS 重定向执行确认与隔离校验。
+
+#### 存储库与架构调整
+- **退役 `tasks.base` 与 `bases-view.js`（`S4-04`）**：彻底移除 `bases-view.js`、`Open task Bases` 入口、对应样式与词条，不再在布局 2 存储库中生成 `records/tasks.base`（`pageText(2, "records/tasks.base")` 返回空串），同时让 `moveStore` 与 `tidyLegacy` 清理未动过的遗留 `tasks.base`。
+- **本地性能日志分级目录（`V2-ARCH-08`）**：在 `orbit-identity/src/store-ops.js` 通过 `localPerfWriter` 将日常 `perf` 与 `perf.summary` 记录改写至本地 `<vault>/.git/orbit-sync/diagnostics/<YYYY-MM-DD>.jsonl`（单文件上限 2 MiB 轮转 `.1.jsonl`，保留 14 天，含符号链接与真实路径 containment 校验），让共享存储的 `<store>/log/diagnostics/` 只保存 `error`、`warn` 与保留的 `info` 记录。
+- **格式 2 法定人数延期幂等落盘与非管理员审阅切换（`S4-05`、`S4-06`、`V3-15`）**：通过 `journal.persistExtension` 将格式 2 决策触发的自动延期幂等写为 `"extension"` 标记记录，配合单调计算 `extensionOf` 确保后同步的离线投票不会缩短已达成的截止时间；支持“其他（`__other__`）”选项自动结算、所有者录入结论及 2 分钟平票等待窗口（`VOTE_GRACE_MS`）；允许有权限的非所有者/非管理员成员仅改动审阅决策的 `status` 或 `outcome`。
+- **独立运行隔离与分栏视图 / Orbit Projects 解耦**：按 `PERF-03` 完成各插件向 `orbit-core` 叶模块与按需词条子集的拆分；各插件在 `Orbit Identity` 未加载或缺失时仍可独立运行（Orbit Projects 在托管库未能确认 Identity 时 fail-closed 拦截）；`split-explorer/src/collab/policy.js` 移除硬编码维护者兜底并新增 `.git/config` 登录名回退；Split View 通过 `app.orbit` 的 `projects` 能力调用 `projectOf` 与 `open({ project })` 打开绑定项目，两者互不强依赖。
+
+#### 各插件与子系统修复
+- **核心存储、任务与权限**：实现分批扫描与单次 YAML/摘要复用以及防抖基线落盘（`PERF-02`、`PERF-14`）；增加跨所有者历史月份日志包压缩；在 `markdown.js` 与 `workspace.js` 为任务增加块级 `taskBlockHead` 乐观锁与串行写队列（`S4-02`）；支持原子化子任务跨期结转与重复任务修复；修复引用块和 Callout 内任务状态切换（`S4-08`）及双向 `related` 关联清理（`S4-03`）；在嵌套引用、列表与表格首列中修正结构保护标记剥离（`S4-01`）；修复远端时间戳越界导致的只读卡死（`V3-08`、`V3-37`）；在 `git-history.js` 中直接解析松散 `.git/HEAD`；为诊断摘要补全 `__ORBIT_SUITE_BUILD__` 版本标记（`V3-34`）。
+- **Identity**：将单体实现拆分为 `access.js`、`dialogs.js`、`maintenance.js`、`request-router.js`、`store-ops.js`、`sync-takeover.js`、`team-admin.js`；通过 `getLiveEditorFacet()` 跳过内嵌编辑器视图并改为仅在可见区间增量扫描 `@` 提及（`PERF-04`）；`createAttributedNote` 等待 Split Explorer 分类完成并对 Agent 或未就绪路径省略 `Author`/`orbit_owner`（`V3-29`）；在 `api.mutate('task', ...)` 强制校验 `access.json`；并将 `BUILD` 更新为 `2026.11.14-dev.8`。
+- **Board**：全量 7 个面板改用增量 DOM 修补以保留未变节点（`PERF-10`）；白板平移、缩放、拖拽与连线改用 `requestAnimationFrame` 合批并缓存拖放边界矩形（`PERF-12`）；优化自动排版与未来时钟偏移集群分离（`S4-11`）；在所有面板、弹窗、文档控件和关联入口执行 fail-closed 的 `api.access.can` 权限拦截（`V3-06`）。
+- **Decisions**：折叠的已关闭/已归档 `<details>` 决策分组改为展开时懒渲染（`PERF-10`）；`placement.js` 增加线性扫描与 4096 字符行长限制并完整保留引用块/Callout/列表缩进（`PERF-04`、`S4-13`）；严格校验 `decision.propose` / `decision.create` / `decision.edit` 入参与双向 `taskId` 绑定（`S4-12`）；借助共享 `runtime/i18n` 叶模块移除 305.9 KB 重复旧版语言包。
+- **Comments**：通过 `getLiveEditorFacet()` 排除内嵌编辑器视图；复用 `GitHistory` 连接池；掩蔽多行围栏代码块并统一 CRLF 注释摘要（`V3-17`）；移除 `SelectionToolbar.place()` 中引起布局抖动的先写后读及冗余 `keyup` 监听（`PERF-05`）；修复提交/取消/关闭时编辑器状态未释放的问题。
+- **Notify 与活跃统计**：修复中文界面活跃时段表格计数列显示为 `"Times"` 的问题并带出默认无名笔记（`Untitled`、`未命名`、`Untitled Kanban`）排除及纯数字 `rankTerms` 过滤（延续 `dev.7` 后两笔增量修复）；统计计算改用纯 Git 模式而不强制依赖 `Orbit Identity`；将待办里的决策与同步冲突操作按钮严格门控在对应插件实时 API 上；修复 `todos.js` 中 `mentionEntries` 的循环引用；保护 `migrate()` 中的可选 `delivery.state.actors` 读取；合并 Git 扫描并借助 `MessageChannel` 让步与 Orbit Sync 拉取退避钩子；完善按主题归档/延后防护与 `orbit_notify_round` 提及归因；升级至 `CACHE_VERSION=3` 支持跨午夜迁移与 Agent 关系排除，并在协作统计中强制页数下限 `MIN_PAGES`。
+- **Sync**：缓存信任与配置读取结果；本地回滚时保留未追踪的个人配置；新增 `orbit-sync:pulled` 工作区钩子联动 Split View；进一步加固保护规则与私有文件归位逻辑。
+- **Split View**：重构为模块化 `explorer-core.js` 架构实现协作/个人共用；修复成员目录递归展开与所有者提示的继承清理、无权限建页提示翻译、`ReviewService.request` 仅审阅人拒绝语，以及文件夹右键菜单的 `project-open` 查找与 `'Related to me'` 中文译文。
+- **Orbit Projects**：补齐 `'Related to me'` 中文译文；实现线性 CommonMark 行内代码扫描与尖括号链接/附件解析；在 `processFrontMatter` 更新后重新计算 `orbit_published` 哈希；新增已发布页签自动刷新、25 页 GitHub Issue 筛选、零写入 304 状态检查以及孤儿远端分支清理。
+- **Diagrams**：在 Obsidian 1.14+ 中移除全局 `doc.body` 监听，改用容器局部观察器（`V2-ARCH-04`）；按容器宽度隔离 `renderCache` 并串行化 `heatmapDefinition` 与 `window.orbitDiagramsCheck`；热力图完整支持引号包裹的 `%%`、带空格/括号行标签与发散刻度（`SLICE7-07`）；Agent 目录过滤与分栏视图解耦（`SLICE7-08`）。
+- **Orbit Cards**：统一阅读视图与实时预览下对配对 `[方括号]` 标签、`(圆括号)` 链接、CommonMark 围栏以及 `\|` 转义宽度的解析（`PERF-11`、`SLICE7-12`）；注销已脱离文档的 `MarkdownRenderChild` 宿主并在调低 `cacheSize` 时立即裁剪磁盘缓存；无授权连接 Orbit Projects 时回退公开接口且保留作者归属信息（`V2-COMP-05`）。
 
 ### 开发版 0.1.0-dev.7
 
