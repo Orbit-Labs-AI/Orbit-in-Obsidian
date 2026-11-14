@@ -2,7 +2,16 @@
 const { normalized, commonPrefix, commonSuffix } = require("../../orbit-collab-core/comment-anchor");
 const { stackedRanges, documentAnchors, threadOwners, underlineStyle, documentOf } = require("../../orbit-collab-core/comment-ranges");
 const { personColor } = require("../../orbit-collab-core/person-style");
+const { getLiveEditorFacet } = require("../../orbit-core/ui/live-editor");
 const { editorRail, pickThread } = require("./margin");
+
+function isLiveEditorView(view) {
+  try {
+    const facet = getLiveEditorFacet();
+    if (facet && typeof view?.state?.facet === "function" && view.state.facet(facet)) return true;
+  } catch { /* Ignore missing or incompatible facet state. */ }
+  return Boolean(view?.dom?.closest?.(".orbit-live-editor"));
+}
 // A replacement this much larger than the range, or inserting this much more, is a rewrite of the surrounding text (a
 // reload, a large paste): the range only follows it loosely until the service finds the passage again.
 const SLACK = 64, GROWTH = 400, CONTEXT = 16, MIN_CONTEXT = 4, MIN_QUOTE_WEIGHT = 8;
@@ -153,7 +162,7 @@ function createCommentsExtension(plugin) {
   // Refreshes the note editors that show `paths` (every one without it); composers inside discussions are never notes.
   plugin.refreshCommentEditors = paths => {
     for (const instance of instances) {
-      if (instance.view.dom.closest?.(".orbit-live-editor") || (paths && instance.ctx && !paths.has(instance.ctx.path))) continue;
+      if (isLiveEditorView(instance.view) || (paths && instance.ctx && !paths.has(instance.ctx.path))) continue;
       instance.send(refresh.of(null));
     }
   };
@@ -188,7 +197,7 @@ function createCommentsExtension(plugin) {
   return ViewPlugin.fromClass(class {
     constructor(view) {
       this.view = view; this.alive = true; this.decorations = Decoration.none;
-      this.embedded = Boolean(view.dom.closest?.(".orbit-live-editor"));
+      this.embedded = isLiveEditorView(view);
       // Display anchors per thread: offsets proven against a validated snapshot, then mapped through edits so
       // underlines and notes move with the text. A mapped range (`mapped`) outranks a service result that is not exact
       // and is reported as a position hint once the text is saved. Capture and comment writes never use them.
@@ -201,7 +210,7 @@ function createCommentsExtension(plugin) {
     send(effect) { try { this.view.dispatch({ effects: effect }); } catch { /* Mid-update or destroyed editor. */ } }
     context() {
       // Embedded composers (live editors inside discussions) are never the note's source editor.
-      if (this.view.dom.closest?.(".orbit-live-editor")) return null;
+      if (isLiveEditorView(this.view)) return null;
       const source = plugin.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).find(source => source.contentEl?.contains(this.view.dom));
       const path = source?.file?.path, api = plugin.provider();
       // While Identity reports a passing problem, the note keeps its context, ranges and margin.

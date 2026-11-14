@@ -19,7 +19,7 @@ const { liveMarkdown } = require("../../orbit-collab-core/comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
 const { renderDiscussion, relativeTime, node, memberList, labelOf, conflicted, createdAt } = require("../../orbit-collab-core/discussion");
 const { personColor } = require("../../orbit-collab-core/person-style");
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { readingThreadsAt } = require("./reading-selection");
 

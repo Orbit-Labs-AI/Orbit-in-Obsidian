@@ -1,7 +1,7 @@
 "use strict";
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
 const { exactSectionMap, formattedSectionMap, stackedRanges, attachedRanges, documentAnchors, documentOf, lineStarts } = require("../../orbit-collab-core/comment-ranges");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 function textNodes(container) {
   const doc = container.ownerDocument, walker = doc.createTreeWalker(container, 4), nodes = [];
   let node;

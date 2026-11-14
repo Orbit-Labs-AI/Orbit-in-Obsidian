@@ -7,7 +7,7 @@ const { anchoredPanel } = require("../../orbit-collab-core/comment-panel");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
 const { renderDiscussion, node } = require("../../orbit-collab-core/discussion");
 const { liveMarkdown } = require("../../orbit-collab-core/comment-render");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-collab-core/ui-kit");
 // A kit button's visible label (ui-kit.js keeps it in .orbit-ui-btn-label).
 function setLabel(button, text) { const label = button.querySelector(".orbit-ui-btn-label"); if (label) label.textContent = text; else button.textContent = text; }
