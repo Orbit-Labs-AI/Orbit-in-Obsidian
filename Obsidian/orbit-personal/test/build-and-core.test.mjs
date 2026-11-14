@@ -167,14 +167,14 @@ function makeMemoryVault() {
 }
 
 describe("Orbit Personal build boundary & core checks", () => {
-  it("passes build.mjs --check and builds valid 0.0.4 bundles without child_process or Collab wording", async () => {
+  it("passes build.mjs --check and builds valid 0.0.5 bundles without child_process or Collab wording", async () => {
     const checkRun = await execFileAsync(process.execPath, [path.join(rootDir, "build.mjs"), "--check"], { cwd: rootDir });
     assert.match(checkRun.stdout, /Verified 5 plugins/);
 
     const suite = JSON.parse(await readFile(path.join(rootDir, "suite.json"), "utf8"));
     const pkg = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8"));
-    assert.equal(suite.version, "0.0.4");
-    assert.equal(pkg.version, "0.0.4");
+    assert.equal(suite.version, "0.0.5");
+    assert.equal(pkg.version, suite.version);
     assert.deepEqual(suite.plugins, ["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-pdf"]);
 
     const dist = await mkdtemp(path.join(os.tmpdir(), "orbit-personal-dist-"));
@@ -182,7 +182,7 @@ describe("Orbit Personal build boundary & core checks", () => {
       await execFileAsync(process.execPath, [path.join(rootDir, "build.mjs"), "--out", dist], { cwd: rootDir });
       for (const id of suite.plugins) {
         const manifest = JSON.parse(await readFile(path.join(dist, id, "manifest.json"), "utf8"));
-        assert.equal(manifest.version, "0.0.4");
+        assert.equal(manifest.version, suite.version);
         const bundle = await readFile(path.join(dist, id, "main.js"), "utf8");
         new vm.Script(bundle, { filename: `${id}/main.js` });
         assert.equal(bundle.includes("child_process"), false, `${id} bundle must not include child_process`);

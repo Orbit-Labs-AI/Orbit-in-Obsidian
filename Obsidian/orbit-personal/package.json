@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/orbit-personal",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "description": "Orbit Personal: tasks, to-dos, a split file explorer and an export to PDF for one person's Obsidian vault",
   "license": "MIT",
