@@ -18,7 +18,11 @@ const props = require("../../orbit-collab-core/properties");
 const { diffKeys } = require("../../orbit-collab-core/diff");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
-const { reviewState, waitsFor, bannerLine, withBanner, MOVES, VERDICTS } = require("../../orbit-collab-core/review-state");
+const reviewStateMod = require("../../orbit-collab-core/review-state");
+const { reviewState, waitsFor, bannerLine, withBanner, MOVES, VERDICTS } = reviewStateMod;
+const canStep = (info, to, actor, asked) => (typeof reviewStateMod.canStepReview === "function"
+  ? reviewStateMod.canStepReview(info, to, actor, { requester: asked })
+  : (VERDICTS.includes(to) ? info.reviewers.includes(actor) : waitsFor(info, actor, asked)));
 const { mayResend } = require("../../orbit-collab-core/activity");
 // Decisions' own reader of fences, comments and front matter (placement.js layout), so a block is exempt only where
 // Decisions itself would put one.
@@ -190,9 +194,8 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   const same = text => { const made = frontOf(text); return !made.refused && sameValues(made.values, target.values) && made.body === target.body; };
   let asked = "";
   try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch { asked = ""; }
-  const author = info.authors.includes(actor) || (!info.authors.length && Boolean(asked) && asked === actor);
   for (const to of MOVES[info.state] || []) {
-    if (VERDICTS.includes(to) ? !info.reviewers.includes(actor) : !(author && waitsFor(info, actor, asked))) continue;
+    if (!canStep(info, to, actor, asked)) continue;
     const patch = { orbit_review: to, ...(to === "revised" || to === "pending" ? { orbit_review_round: info.round + 1 } : {}), status: to === "approved" ? undefined : "review" };
     if (VERDICTS.includes(to) && nextDecision !== (info.decisionId || undefined)) { if (!newDecision(nextDecision)) continue; patch.orbit_review_decision = nextDecision; }
     const planned = props.plan(before, { patch });

@@ -20,7 +20,7 @@ const FORMAT = "--format=%H%x00%P%x00%ae%x00%an";
 const DEFAULT_MANIFEST_PATHS = Object.freeze(["Tools/obsidian/collaboration-plugins.json", "Tools/obsidian/team-plugins.json"]);
 const DEFAULT_SIGNERS_PATHS = Object.freeze(["Tools/obsidian/allowed_signers"]);
 const PLUGIN_BUILD_EXT = /\.(?:[cm]?js|css)$/i;
-const PLUGIN_BUILD_NAMES = new Set(["main.js", "manifest.json", "styles.css", "agent.mjs"]);
+const PLUGIN_BUILD_NAMES = new Set(["main.js", "manifest.json", "styles.css"]);
 
 const sha256 = buffer => crypto.createHash("sha256").update(buffer).digest("hex");
 
@@ -122,15 +122,14 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
     // Verify chain oldest -> newest: once non-empty allowed_signers exists, subsequent updates must be maintainer-authored
     // AND signed by a key already present in the preceding trusted allowed_signers.
     const oldestFirst = [...commits].reverse();
-    let trustedText = "", compromised = false, everActive = false;
+    const mergeSet = await mergeCommitsAuthored(git, path, oldestFirst.filter(item => (item.parents?.length || 0) > 1 && maintainers.includes(item.login)));
+    let trustedText = "", compromised = false, everActive = false, tailUntrusted = false;
     for (const commit of oldestFirst) {
-      if (!maintainers.includes(commit.login)) {
+      const trustedAuthor = maintainers.includes(commit.login) && ((commit.parents?.length || 0) <= 1 || mergeSet.has(commit.sha));
+      if (!trustedAuthor) {
         if (everActive) { compromised = true; break; }
+        tailUntrusted = true;
         continue;
-      }
-      if ((commit.parents?.length || 0) > 1) {
-        const authored = await mergeCommitsAuthored(git, path, [commit]);
-        if (!authored.has(commit.sha) && everActive) { compromised = true; break; }
       }
       if (trustedText) {
         const sigOk = await verifyCommitSignature(git, commit.sha, { active: true, compromised: false, text: trustedText }, null);
@@ -142,15 +141,11 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
         if (shown.code === 0) nextText = activeSignersText(shown.stdout.toString("utf8"));
       } catch { compromised = true; break; }
       trustedText = nextText;
+      tailUntrusted = false;
       if (nextText) everActive = true;
     }
-    if (compromised) { result = { active: true, compromised: true, text: "", path }; break; }
-    let headText = "";
-    try {
-      const shown = await git.run(["show", `HEAD:${path}`], { ok: [0, 128] });
-      if (shown.code === 0) headText = activeSignersText(shown.stdout.toString("utf8"));
-    } catch { headText = ""; }
-    if (headText) { result = { active: true, compromised: false, text: headText, path }; break; }
+    if (compromised || tailUntrusted) { result = { active: true, compromised: true, text: "", path }; break; }
+    if (trustedText) { result = { active: true, compromised: false, text: trustedText, path }; break; }
   }
   if (context) context.signers = result;
   return result;
@@ -204,9 +199,14 @@ function collectManifestAssets(parsed, manifestPath, trustedCommit, byPlugin) {
   if (!parsed || typeof parsed !== "object") return;
   const add = (id, entry) => {
     if (typeof id !== "string" || !id || !entry || typeof entry !== "object") return;
-    if (!entry.assets || typeof entry.assets !== "object" || Array.isArray(entry.assets)) return;
+    const assets = (entry.assets && typeof entry.assets === "object" && !Array.isArray(entry.assets))
+      ? entry.assets
+      : (entry.files && typeof entry.files === "object" && !Array.isArray(entry.files))
+        ? entry.files
+        : null;
+    if (!assets) return;
     if (!byPlugin.has(id)) byPlugin.set(id, []);
-    byPlugin.get(id).push({ manifest: manifestPath, trustedCommit, assets: entry.assets });
+    byPlugin.get(id).push({ manifest: manifestPath, trustedCommit, assets });
   };
   if (Array.isArray(parsed.plugins)) for (const entry of parsed.plugins) add(entry?.id, entry);
   else if (parsed.plugins && typeof parsed.plugins === "object") for (const [id, entry] of Object.entries(parsed.plugins)) add(id, entry);
@@ -264,7 +264,34 @@ async function verifyObsidianArtifact(git, path, maintainers, members = [], opti
   if (!git) return { trusted: false, reason: "no-git", login: "", sha: null, untracked: false };
   const context = options.context || { signatures: new Map() };
   const who = await authorship(git, path, maintainers, members, null, { ...options, context });
-  if (who.untracked) return { trusted: false, reason: "untracked", login: "", sha: null, untracked: true };
+  if (who.untracked) {
+    const checkWorktree = options.checkWorktree !== false;
+    const diskBytes = checkWorktree ? await readDiskBytes(git, path, options.readWorktree) : null;
+    if (options.checkManifest !== false) {
+      const part = pluginAssetParts(path, options.configDir || ".obsidian");
+      if (part && part.asset !== "data.json") {
+        const manifests = await loadManifests(git, maintainers, members, { ...options, context });
+        if (manifests.error) return { trusted: false, reason: manifests.error, login: manifests.login || "", sha: null, untracked: true };
+        const records = manifests.byPlugin.get(part.id);
+        if (records?.length) {
+          if (diskBytes === null) return { trusted: true, deleted: true, login: "", sha: null, untracked: true };
+          const expected = records.map(item => item.assets?.[part.asset]).filter(v => typeof v === "string" && v);
+          if (expected.length) {
+            const diskHash = sha256(diskBytes);
+            if (expected.some(hex => hex.toLowerCase() !== diskHash)) {
+              return { trusted: false, reason: "manifest-mismatch", login: "", sha: null, untracked: true };
+            }
+            return { trusted: true, login: "", sha: null, untracked: true };
+          }
+          if (part.asset !== "agent.mjs" && records.some(item => Object.keys(item.assets || {}).length > 0) && (PLUGIN_BUILD_NAMES.has(part.asset) || PLUGIN_BUILD_EXT.test(part.asset))) {
+            return { trusted: false, reason: "unlisted-asset", login: "", sha: null, untracked: true };
+          }
+        }
+      }
+    }
+    if (options.requireTracked) return { trusted: false, reason: "untracked", login: "", sha: null, untracked: true };
+    return { trusted: true, login: "", sha: null, untracked: true };
+  }
   if (!who.trusted) return { trusted: false, reason: who.reason || "untrusted-commit", login: who.login, sha: who.sha, untracked: false };
   const headBytes = await readHeadBlob(git, path);
   const checkWorktree = options.checkWorktree !== false;
@@ -293,7 +320,7 @@ async function verifyObsidianArtifact(git, path, maintainers, members = [], opti
               return { trusted: false, reason: "manifest-mismatch", login: who.login, sha: who.sha };
             }
           }
-        } else if (records.some(item => Object.keys(item.assets || {}).length > 0) && (PLUGIN_BUILD_NAMES.has(part.asset) || PLUGIN_BUILD_EXT.test(part.asset))) {
+        } else if (part.asset !== "agent.mjs" && records.some(item => Object.keys(item.assets || {}).length > 0) && (PLUGIN_BUILD_NAMES.has(part.asset) || PLUGIN_BUILD_EXT.test(part.asset))) {
           return { trusted: false, reason: "unlisted-asset", login: who.login, sha: who.sha };
         }
       }

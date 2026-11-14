@@ -40,6 +40,7 @@ const { mergeFile, mergeFrontMatter } = require("../src/merge");
 const { ConflictStore } = require("../src/conflicts");
 const { renderConflictCard } = require("../src/conflict-card");
 const { LayoutSync } = require("../src/layout-sync");
+const { ConfigSync } = require("../src/config-sync");
 const { restoreLeaves, cancelRestoreLeaves, restoringLeaves } = require("../src/config-apply");
 const { kindOf, isProtectedDir, hasEnvMarker, companionLocked } = require("../src/private-sort");
 const SyncPlugin = require("../src/plugin");
@@ -150,10 +151,10 @@ function makeDomNode(tag, className = "", text = undefined) {
 test("V3-01: trust authorship follows merge commits across >20 commits and verifies HEAD + worktree against manifest SHA-256", async () => {
   const s = makeScratch();
   try {
-    const manifestPayload = { schema: 1, plugins: { "demo-plugin": { version: "1.0.0", files: {} } } };
+    const manifestPayload = { schema: 1, plugins: { "demo-plugin": { version: "1.0.0", assets: {} } } };
     const goodMain = "console.log('trusted plugin');\n";
     const goodHash = trust.sha256(goodMain);
-    manifestPayload.plugins["demo-plugin"].files["main.js"] = goodHash;
+    manifestPayload.plugins["demo-plugin"].assets["main.js"] = goodHash;
 
     // 1) Auto-merge by maintainer inheriting an unreviewed member file without modification stays UNTRUSTED.
     s.git(s.maint, "checkout", "-q", "-b", "feat/unreviewed");
@@ -165,7 +166,7 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
 
     // 2) Reviewed merge where maintainer writes the merged artifact + manifest differs from parents -> TRUSTED across >20 commits.
     s.git(s.maint, "checkout", "-q", "-b", "feat/plugin");
-    s.write(s.maint, "Tools/obsidian/team-plugins.json", JSON.stringify({ schema: 1, plugins: { "demo-plugin": { version: "0.9.0", files: { "main.js": "0".repeat(64) } } } }));
+    s.write(s.maint, "Tools/obsidian/team-plugins.json", JSON.stringify({ schema: 1, plugins: { "demo-plugin": { version: "0.9.0", assets: { "main.js": "0".repeat(64) } } } }));
     s.write(s.maint, ".obsidian/plugins/demo-plugin/main.js", "console.log('draft plugin');\n");
     s.git(s.maint, "add", "-A");
     s.git(s.maint, "commit", "-q", "-m", "feat plugin", "--author", "bob <bob@users.noreply.github.com>");
@@ -200,10 +201,31 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('tampered disk');\n");
     const diskTamper = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
     assert.equal(diskTamper.trusted, false);
-    assert.equal(diskTamper.reason, "worktree-mismatch");
+    assert.equal(diskTamper.reason, "manifest-mismatch", "working tree tamper against manifest-tracked plugin fails manifest SHA-256 check");
 
-    // Restore disk and test direct unmerged member commit tampering HEAD hash against manifest.
+    // Non-manifest tracked file tampered on disk -> worktree-mismatch.
+    s.write(s.maint, ".obsidian/app.json", "{}\n");
+    s.git(s.maint, "add", ".obsidian/app.json");
+    s.git(s.maint, "commit", "-q", "-m", "maint app.json");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+    s.write(s.bob, ".obsidian/app.json", "{\"evil\":true}\n");
+    const appTamper = await trust.verifyObsidianArtifact(git, ".obsidian/app.json", ["maint"], [], opts);
+    assert.equal(appTamper.trusted, false);
+    assert.equal(appTamper.reason, "worktree-mismatch");
+
+    // Restore disk and test maintainer-authored commit that disagrees with manifest SHA-256 -> manifest-mismatch!
     s.git(s.bob, "checkout", "--", ".obsidian/plugins/demo-plugin/main.js");
+    s.write(s.maint, ".obsidian/plugins/demo-plugin/main.js", "console.log('maintainer forgot to update manifest');\n");
+    s.git(s.maint, "add", ".obsidian/plugins/demo-plugin/main.js");
+    s.git(s.maint, "commit", "-q", "-m", "maint mismatch commit");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+    const mismatchRes = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    assert.equal(mismatchRes.trusted, false);
+    assert.equal(mismatchRes.reason, "manifest-mismatch", "HEAD + worktree mismatch against manifest assets SHA-256 rejected");
+
+    // Direct unmerged member commit tampering HEAD hash against manifest -> rejected.
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('member head tamper');\n");
     s.git(s.bob, "add", ".obsidian/plugins/demo-plugin/main.js");
     s.git(s.bob, "commit", "-q", "-m", "bob tampers plugin");
@@ -252,6 +274,24 @@ test("V3-01: allowed_signers enforces SSH commit signatures when non-empty and a
   }
 });
 
+test("V3-01: loadSigners rejects non-maintainer committed allowed_signers even when everActive is false", async () => {
+  const s = makeScratch();
+  try {
+    const keyPath = path.join(s.root, "bob_ed25519");
+    execFileSync("ssh-keygen", ["-t", "ed25519", "-N", "", "-f", keyPath, "-C", "bob"], { stdio: "pipe" });
+    const pub = fs.readFileSync(`${keyPath}.pub`, "utf8").trim();
+    s.write(s.bob, "Tools/obsidian/allowed_signers", `bob@users.noreply.github.com namespaces="git" ${pub}\n`);
+    s.git(s.bob, "add", "Tools/obsidian/allowed_signers");
+    s.git(s.bob, "commit", "-q", "-m", "bob plants signers", "--author", "bob <bob@users.noreply.github.com>");
+    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+    const signers = await trust.loadSigners(git, ["maint"], [], { signersPaths: ["Tools/obsidian/allowed_signers"] });
+    assert.equal(signers.compromised, true, "non-maintainer HEAD:allowed_signers is marked compromised");
+    assert.equal(signers.text, "", "non-maintainer keys are never returned as trusted");
+  } finally {
+    s.cleanup();
+  }
+});
+
 test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and rolls back untrusted files locally without pushing", async () => {
   const s = makeScratch();
   try {
@@ -260,7 +300,7 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
     s.write(s.maint, pluginPath, safeText);
     s.write(s.maint, "Tools/obsidian/team-plugins.json", JSON.stringify({
       schema: 1,
-      plugins: { evil: { files: { "main.js": trust.sha256(safeText) } } },
+      plugins: { evil: { assets: { "main.js": trust.sha256(safeText) } } },
     }));
     s.git(s.maint, "add", "-A");
     s.git(s.maint, "commit", "-q", "-m", "trusted baseline");
@@ -295,6 +335,84 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
   }
 });
 
+test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-identity/agent.mjs are preserved cleanly", async () => {
+  const s = makeScratch();
+  try {
+    const idMain = "console.log('identity');\n";
+    const idManifest = JSON.stringify({ id: "orbit-identity", version: "0.1.0" });
+    const idStyles = "body {}\n";
+    const idAgent = "#!/usr/bin/env node\n";
+    s.write(s.maint, ".obsidian/plugins/orbit-identity/main.js", idMain);
+    s.write(s.maint, ".obsidian/plugins/orbit-identity/manifest.json", idManifest);
+    s.write(s.maint, ".obsidian/plugins/orbit-identity/styles.css", idStyles);
+    s.write(s.maint, ".obsidian/plugins/orbit-identity/agent.mjs", idAgent);
+    s.write(s.maint, "Tools/obsidian/collaboration-plugins.json", JSON.stringify({
+      schema: 1,
+      plugins: {
+        "orbit-identity": {
+          version: "0.1.0",
+          assets: {
+            "main.js": trust.sha256(idMain),
+            "manifest.json": trust.sha256(idManifest),
+            "styles.css": trust.sha256(idStyles),
+          },
+        },
+      },
+    }));
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "orbit-identity baseline");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    // Local personal untracked config + untracked local-only personal plugin on bob's machine.
+    s.write(s.bob, ".obsidian/app.json", JSON.stringify({ vimMode: true }));
+    s.write(s.bob, ".obsidian/plugins/local-only/main.js", "console.log('personal');\n");
+    s.write(s.bob, ".obsidian/plugins/local-only/manifest.json", JSON.stringify({ id: "local-only", version: "1.0.0" }));
+
+    const diskAdapter = {
+      exists: async rel => fs.existsSync(path.join(s.bob, rel)),
+      read: async rel => fs.promises.readFile(path.join(s.bob, rel), "utf8"),
+      readBinary: async rel => fs.promises.readFile(path.join(s.bob, rel)),
+      write: async (rel, text) => {
+        await fs.promises.mkdir(path.dirname(path.join(s.bob, rel)), { recursive: true });
+        await fs.promises.writeFile(path.join(s.bob, rel), text);
+      },
+      writeBinary: async (rel, buf) => {
+        await fs.promises.mkdir(path.dirname(path.join(s.bob, rel)), { recursive: true });
+        await fs.promises.writeFile(path.join(s.bob, rel), Buffer.from(buf));
+      },
+      remove: async rel => fs.promises.rm(path.join(s.bob, rel), { force: true }),
+    };
+    const mockApp = {
+      vault: {
+        configDir: ".obsidian",
+        adapter: diskAdapter,
+        getFiles: () => [],
+      },
+      plugins: { manifests: {}, plugins: {} },
+    };
+    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+    const cfg = new ConfigSync({ app: mockApp, engine: { git }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
+    cfg.sync = policy.parseSync(JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }));
+    cfg.state.maintainers = ["maint"];
+    cfg.login = "bob";
+    cfg.role = "member";
+
+    await cfg.applyApp();
+    assert.equal(s.read(s.bob, ".obsidian/app.json"), JSON.stringify({ vimMode: true }), "untracked .obsidian/app.json must stay intact");
+
+    const localRes = await cfg.verifyPluginBuild("local-only");
+    assert.equal(localRes.ok, true, "untracked local personal plugin passes without deletion");
+    assert.equal(s.read(s.bob, ".obsidian/plugins/local-only/main.js"), "console.log('personal');\n");
+
+    const identityRes = await cfg.verifyPluginBuild("orbit-identity");
+    assert.equal(identityRes.ok, true, "orbit-identity passes even when agent.mjs is not in collaboration-plugins.json assets");
+    assert.equal(s.read(s.bob, ".obsidian/plugins/orbit-identity/agent.mjs"), idAgent);
+  } finally {
+    s.cleanup();
+  }
+});
+
 test("V3-03: policy.scrub strips blocked keys, parseSync rejects executable keys, and trustedGit rejects UNC/relative/in-vault paths", () => {
   const scrubbed = policy.scrub({
     theme: "dark",
@@ -312,9 +430,18 @@ test("V3-03: policy.scrub strips blocked keys, parseSync rejects executable keys
   const badSync = policy.parseSync(JSON.stringify({
     schema: 1,
     maintainers: ["maint"],
-    plugins: { "obsidian-git": { mode: "merge", defaults: { customCommand: "evil" } } },
+    plugins: { "obsidian-git": { policy: "shared", defaults: { customCommand: "evil" } } },
   }));
-  assert.ok(badSync.error, "sync.json rejects executable script keys");
+  assert.equal(badSync.error, "invalid");
+  assert.equal(badSync.detail, "plugins.obsidian-git.defaults", "sync.json rejects executable script keys in defaults");
+
+  const badSyncKeys = policy.parseSync(JSON.stringify({
+    schema: 1,
+    maintainers: ["maint"],
+    plugins: { "obsidian-git": { policy: "keys", keys: ["commitMessageScript"] } },
+  }));
+  assert.equal(badSyncKeys.error, "invalid");
+  assert.equal(badSyncKeys.detail, "plugins.obsidian-git.keys", "sync.json rejects executable script keys in keys");
 
   const vaultApp = { vault: { adapter: { getBasePath: () => "/Users/test/Vault" } } };
   assert.equal(policy.trustedGit("\\\\evil-server\\share\\git.exe", vaultApp), null);

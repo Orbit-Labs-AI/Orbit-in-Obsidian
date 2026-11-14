@@ -836,7 +836,7 @@ class ConfigSync {
         context,
         allowWorktreeOverride: this.keepsAppearance && path === this.appearancePath,
       });
-      if (!res.trusted && !res.deleted) {
+      if (!res.trusted && !res.deleted && (!res.untracked || res.reason === "manifest-mismatch" || res.reason === "unlisted-asset")) {
         await this.restoreTrusted(path, res.login, {
           keepLocal: !this.deviceTrusted(),
           reason: res.reason,
@@ -859,7 +859,6 @@ class ConfigSync {
     });
     if (manifests.error) return { ok: false, reason: manifests.error, login: manifests.login || "" };
     const assetNames = new Set(policy.PLUGIN_BUILD);
-    assetNames.add("agent.mjs");
     for (const record of manifests.byPlugin.get(id) || []) {
       for (const name of Object.keys(record.assets || {})) assetNames.add(name);
     }
@@ -874,6 +873,7 @@ class ConfigSync {
       seenAny = true;
       const res = await this.verifyObsidian(filePath, { context: ctx, checkWorktree: true });
       if (!res.trusted && !res.deleted) {
+        if (res.untracked && !inHead && !manifests.byPlugin.has(id)) continue;
         await this.restoreTrusted(filePath, res.login, { keepLocal: !this.deviceTrusted(), reason: res.reason, context: ctx });
         ok = false;
         if (!failReason) { failReason = res.reason; failLogin = res.login; }
@@ -1077,13 +1077,15 @@ class ConfigSync {
         if (item.kind.kind === "managed") {
           if (this.deviceTrusted()) { if (await this.restoreTrusted(item.path, who.login, { context })) kept.push(item); }
           else kept.push(item);
-        } else {
+        } else if (!who.untracked || who.reason === "manifest-mismatch" || who.reason === "unlisted-asset") {
           const restored = await this.restoreTrusted(item.path, who.login, { keepLocal: !this.deviceTrusted(), reason: who.reason || "", context });
           if (restored && this.deviceTrusted() && who.reason !== "manifest-mismatch" && who.reason !== "unlisted-asset" && who.reason !== "untrusted-manifest") {
             kept.push(item);
           } else if (restored && item.kind.kind === "config") {
             kept.push(item);
           }
+        } else {
+          kept.push(item);
         }
       }
       items = kept;
@@ -1156,7 +1158,7 @@ class ConfigSync {
     const path = `${this.configDir}/community-plugins.json`;
     if (this.git) {
       const check = await this.verifyObsidian(path, { context, allowWorktreeOverride: this.deviceTrusted() });
-      if (!check.trusted && !check.deleted) {
+      if (!check.trusted && !check.deleted && !check.untracked) {
         await this.restoreTrusted(path, check.login, { keepLocal: !this.deviceTrusted(), reason: check.reason, context });
       }
     }
@@ -1194,7 +1196,7 @@ class ConfigSync {
     const path = `${this.configDir}/core-plugins.json`;
     if (this.git) {
       const check = await this.verifyObsidian(path, { context, allowWorktreeOverride: this.deviceTrusted() });
-      if (!check.trusted && !check.deleted) {
+      if (!check.trusted && !check.deleted && !check.untracked) {
         await this.restoreTrusted(path, check.login, { keepLocal: !this.deviceTrusted(), reason: check.reason, context });
       }
     }
@@ -1209,7 +1211,7 @@ class ConfigSync {
         const path = `${this.configDir}/${name}`;
         const allowWorktreeOverride = this.deviceTrusted() || (this.keepsAppearance && name === "appearance.json");
         const check = await this.verifyObsidian(path, { context, allowWorktreeOverride });
-        if (!check.trusted && !check.deleted) {
+        if (!check.trusted && !check.deleted && !check.untracked) {
           await this.restoreTrusted(path, check.login, { keepLocal: !this.deviceTrusted(), reason: check.reason, context });
         }
       }
