@@ -99,10 +99,10 @@ export class Host {
       '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'];
     live.add(this);
     if (process.platform === 'darwin') {
-      execFileSync('open', ['-n', '-g', '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--stdout', log, '--stderr', log, '--args', ...args]);
+      execFileSync('open', ['-n', '-g', '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args]);
     } else {
       const out = await openFile(log, 'a');
-      const child = spawn(BINARY, args, { env: { ...process.env, HOME: home, USERPROFILE: home }, detached: true, stdio: ['ignore', out.fd, out.fd] });
+      const child = spawn(BINARY, args, { env: { ...process.env, HOME: home, USERPROFILE: home, ORBIT_PROJECTS_ALLOW_HTTP: '1', ORBIT_E2E_ALLOW_HTTP: '1' }, detached: true, stdio: ['ignore', out.fd, out.fd] });
       child.unref();
     }
     for (let i = 0; i < 120 && !this.pid; i++) { this.pid = mainPid(userdata); if (!this.pid) await sleep(250); }

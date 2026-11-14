@@ -164,7 +164,7 @@ export async function seedTeam({ env, hosts, say, cal }) {
   // 7. The project: the maintainer points the team at the stand-in and binds the folder; bob connects with the test token.
   const mock = await startMockGitHub({ state: githubState(TEAM.repo), token: TOKEN });
   seed.github = mock; seed.close = () => mock.close();
-  await maint.eval(async base => { await window.app.plugins.plugins['orbit-projects'].updateSettings({ apiBase: base }); return true; }, mock.url);
+  for (const host of [maint, bob]) await host.eval(async base => { await window.app.plugins.plugins['orbit-projects'].updateSettings({ apiBase: base }); return true; }, mock.url);
   await request(maint, { operation: 'projects.set', projects: { qingzhou: { name: '轻舟日程 iOS', folder: TEAM.project, repo: TEAM.repo } } }, 'orbit-projects');
   await syncAll(hosts, 2);
   await until(() => bob.eval(url => window.app.plugins.plugins['orbit-projects'].settings.apiBase === url && window.app.plugins.plugins['orbit-projects'].api.projects().length > 0 || null, mock.url), { label: 'the project binding on bob1' });

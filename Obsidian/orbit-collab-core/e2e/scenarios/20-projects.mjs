@@ -75,15 +75,14 @@ export default {
       const file = await readDisk(maintDevice, BINDINGS);
       ctx.check('the binding file is written under Tools/obsidian/', Boolean(file?.includes('"acme/widgets"')) && file.endsWith('\n'), file ? `${file.length} bytes` : 'missing');
 
-      // 2. One sync brings it to the member.
+      // 2. One sync brings it to the member; apiBase stays strictly device-local (V3-21).
       await syncNow(maint); await syncNow(bob);
       let bound = null;
       for (let i = 0; i < 10 && !bound?.some?.(item => item.id === 'demo'); i++) { await sleep(1000); bound = await projects(bob); }
       ctx.check('the binding reaches bob1 through one sync', Boolean(bound?.some(item => item.id === 'demo' && item.repo === 'acme/widgets')), bound);
-      let base = null;
-      for (let i = 0; i < 5 && base !== mock.url; i++) { base = await bob.eval(() => window.app.plugins.plugins['orbit-projects'].settings.apiBase); if (base !== mock.url) { await syncNow(maint); await syncNow(bob); await sleep(1500); } }
-      ctx.check('the team setting apiBase reaches bob1 (needs the orbit-projects policy in sync.json)', base === mock.url, base);
-      if (base !== mock.url) { ctx.note('apiBase set on bob1 directly so that the remaining checks run'); await bob.eval(async url => { await window.app.plugins.plugins['orbit-projects'].updateSettings({ apiBase: url }); return true; }, mock.url); }
+      const bobBase = await bob.eval(() => window.app.plugins.plugins['orbit-projects'].settings.apiBase);
+      ctx.check('apiBase stays device-local and does not sync from maint to bob1', bobBase === 'https://api.github.com' && bobBase !== mock.url, bobBase);
+      await bob.eval(async url => { await window.app.plugins.plugins['orbit-projects'].updateSettings({ apiBase: url }); return true; }, mock.url);
       const refused = await bob.eval(async () => {
         try { await window.app.plugins.plugins['orbit-projects'].api.request({ operation: 'projects.set', projects: {} }); return 'accepted'; }
         catch (error) { return String(error?.message || error); }
@@ -227,12 +226,12 @@ export default {
         const after = await vaultFiles(device), known = before[name === 'bob1' ? 'bob' : 'maint'];
         const added = [...after.keys()].filter(rel => !known.has(rel) && !rel.startsWith('Collaboration/') && !rel.startsWith('Tools/obsidian/'));
         ctx.check(`${name}: no new vault file outside Tools/obsidian/ and the store`, added.length === 0, added);
-        // The team settings file holds the stand-in's address (apiBase); GitHub's own text and the token appear nowhere.
+        // apiBase stays device-local outside synced vault files (V3-21); GitHub's own text and the token appear nowhere.
         const leaks = [...after].filter(([, text]) => text && (TITLES.some(title => text.includes(title)) || text.includes(TOKEN))).map(([rel]) => rel);
         ctx.check(`${name}: no vault file holds GitHub titles or the token`, leaks.length === 0, leaks);
       }
       const data = await readDisk(bobDevice, '.obsidian/plugins/orbit-projects/data.json');
-      ctx.check('bob1\'s data.json keeps the source, not the token', Boolean(data?.includes('"token"')) && !data.includes(TOKEN), data);
+      ctx.check('bob1\'s data.json keeps the source, not the token or apiBase', Boolean(data?.includes('"token"')) && !data.includes(TOKEN) && !data.includes('"apiBase"') && !data.includes(mock.url), data);
       const cache = await readDisk(bobDevice, '.obsidian/plugins/orbit-projects/cache.json');
       if (cache !== null) ctx.check('bob1\'s GitHub cache holds no token', !cache.includes(TOKEN));
       let ignored = false;
