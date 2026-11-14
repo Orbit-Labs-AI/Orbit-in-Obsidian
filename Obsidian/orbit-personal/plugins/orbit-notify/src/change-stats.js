@@ -71,7 +71,7 @@
 // synchronously (at most 1.5 s of reading) and the files are written.
 const fs = require("node:fs");
 const paths = require("node:path");
-const { countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, pathKey, dayKey, addDays } = require("../../../core/stats");
+const { countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, nameTermsOf, pathKey, dayKey, addDays } = require("../../../core/stats");
 const { archivedPath, protectedPath, safePath } = require("../../../core/markdown");
 const { LOCAL } = require("./change-log");
 
@@ -641,7 +641,7 @@ class ChangeStats {
   // counts the note once that day. A note already counted for a term, and a term already on PAGE_KEYS notes, count
   // nothing more; a term of the name marks the entry `named` all the same.
   addTerms(day, path, text) {
-    const named = termCounts(String(path).split("/").pop().replace(/\.md$/i, ""));
+    const named = nameTermsOf(String(path).split("/").pop().replace(/\.md$/i, ""));
     const found = new Set([...termCounts(text.slice(0, TERM_CHARS)).keys(), ...named.keys()]);
     if (!found.size) return;
     const key = pathKey(String(path)), terms = new Map(day.terms.map(entry => [entry[0], entry]));

@@ -232,7 +232,7 @@ function keywordText(text, handles = false) {
 function keep(term) {
   const length = [...term].length;
   if (length > 32 || NUMBER.test(term) || HEX.test(term) || VERSION.test(term) || STOP_WORDS.has(term)) return false;
-  // File-name codes ("_v2_261110", "h264"): a digit beside an underscore, or digits for half of the term or more.
+  // File-name codes ("_v2_261110", "h264"): a digit together with an underscore, or digits for half of the term or more.
   const digits = term.match(/\d/g)?.length || 0;
   if (digits && (term.includes("_") || digits * 2 >= length)) return false;
   if (CJK_CHAR.test(term)) return length > 1;
@@ -260,6 +260,12 @@ function topTerms(counts, max = 40) { return [...(counts instanceof Map ? counts
 // work: it is left out, unless a page's name holds it.
 const MIN_PAGES = 3;
 const pathKey = path => { let hash = 0x811c9dc5; for (let i = 0; i < path.length; i++) { hash ^= path.charCodeAt(i); hash = Math.imul(hash, 0x01000193); } return (hash >>> 0).toString(36); };
+// The terms of a page's name. Obsidian's name for a note that has none yet ("Untitled 2", "未命名") says nothing about it.
+const UNNAMED = /^(?:untitled|未命名|无标题|無標題)(?:[ _-]?\d+)?$/iu;
+function nameTermsOf(name, { locale = "zh" } = {}) {
+  const value = String(name ?? "").trim();
+  return value && !UNNAMED.test(value) ? termCounts(value, { locale }) : new Map();
+}
 const byPages = (a, b) => b[1].pages - a[1].pages || b[1].named - a[1].named || b[1].times - a[1].times || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 // One series' terms of one day. `pages`: Map of page path → Map of term → times (termCounts of that page's new text);
 // `nameOf(path)`: the page's name, whose terms count for the page too. Returns the `max` first of
@@ -269,7 +275,7 @@ const byPages = (a, b) => b[1].pages - a[1].pages || b[1].named - a[1].named || 
 function dayTerms(pages, { locale = "zh", max = 40, nameOf = null } = {}) {
   const terms = new Map();
   for (const [path, counts] of pages instanceof Map ? pages : new Map(pages || [])) {
-    const named = typeof nameOf === "function" ? termCounts(nameOf(path), { locale }) : new Map(), key = pathKey(String(path));
+    const named = typeof nameOf === "function" ? nameTermsOf(nameOf(path), { locale }) : new Map(), key = pathKey(String(path));
     for (const term of new Set([...(counts instanceof Map ? counts.keys() : []), ...named.keys()])) {
       let entry = terms.get(term);
       if (!entry) terms.set(term, entry = { pages: 0, times: 0, named: 0, keys: [] });
@@ -388,5 +394,5 @@ function linkWeight(kinds, weights = {}) {
   return weight;
 }
 
-module.exports = { countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, topTerms, dayTerms, rankTerms, pathKey, MIN_PAGES, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
+module.exports = { countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, topTerms, nameTermsOf, dayTerms, rankTerms, pathKey, MIN_PAGES, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
   emptyMetrics, addMetrics, scoreOf, dayScoreOf, levelsOf, levelOf, linkWeight };
