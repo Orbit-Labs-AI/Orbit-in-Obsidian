@@ -68,11 +68,12 @@ class ReviewService {
     const doc = documentPolicy(frontmatter || {}, "team");
     const editCheck = this.plugin.access?.can ? this.plugin.access.can("edit", file.path, { actor, doc: { ...doc.values, assignees: doc.assignees } }) : { ok: true, enforced: false };
     const hardBlocked = ["protected", "loading", "unknown"].includes(editCheck.reason);
+    const canEditPage = Boolean(actor) && !hardBlocked && (editCheck.ok || !editCheck.enforced) && canEdit(doc, actor);
     const canReview = Boolean(actor) && !hardBlocked && info.reviewers.includes(actor);
-    const canRevise = Boolean(actor) && !hardBlocked && canStepReview({ ...info, state: "changes-requested" }, "revised", actor, { requester });
-    const canRequest = Boolean(actor) && !hardBlocked && (canReview || canRevise || (editCheck.ok && canEdit(doc, actor)));
+    const canRevise = Boolean(actor) && !hardBlocked && canStepReview({ ...info, state: "changes-requested" }, "revised", actor, { requester, canEditPage });
+    const canRequest = Boolean(actor) && !hardBlocked && (canReview || canRevise || canEditPage);
     return { path: file.path, title: titleOf(file.path), ...info, updated: file.stat?.mtime || 0, canReview, canRevise, canRequest, requester, waiting: waitsFor(info, actor, requester),
-      next: MOVES[info.state].filter(to => !hardBlocked && canStepReview(info, to, actor, { requester })) };
+      next: MOVES[info.state].filter(to => !hardBlocked && canStepReview(info, to, actor, { requester, canEditPage })) };
   }
   // Every agent page under review (or approved) in the scanned scope, newest change first.
   list() {
@@ -113,9 +114,8 @@ class ReviewService {
     if (!info) throw new Error(t("This page is not under review."));
     if (expected && info.state !== expected) throw new Error(t("This review changed. Review the page again before choosing."));
     if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
-    // Reopening is a reviewer's step, except as a new request for review: that needs edit permission on the page.
-    const asked = request && to === "pending" && info.state === "approved" && info.canRequest;
-    if (!info.next.includes(to) && !asked) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
+    // Reopening (`approved -> pending`), verdicts, and reported revisions share `canStepReview` via `info.next`.
+    if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
     // Pre-validate the YAML plan BEFORE writing any ballot or decision event to the journal.
     const extension = this.plugin.extension;
     const planOpts = { path: file.path, section: extension?.sectionOf?.(file.path) ?? null, location: extension?.locationOf?.(file.path) ?? null };

@@ -1019,7 +1019,16 @@ class IdentityExtension {
       const people = authors.map(login => ({ login, label: members.find(member => member.id === login)?.label }));
       // Anyone who may edit the note chooses its contributors: a chip's × removes one, + opens the multi-select picker.
       const actor = this.plugin.getActor();
-      const editable = canEdit(documentPermission(fm), actor) && (this.plugin.access?.can?.("edit", path, { actor })?.ok !== false);
+      const docPolicy = documentPolicy(fm, "team");
+      const accessVerdict = this.plugin.access?.can?.("edit", path, {
+        actor,
+        doc: { ...docPolicy.values, assignees: docPolicy.assignees },
+      });
+      const blockedByAccess = Boolean(
+        accessVerdict && !accessVerdict.ok
+        && (accessVerdict.enforced || ["loading", "protected", "unknown"].includes(accessVerdict.reason)),
+      );
+      const editable = !blockedByAccess && canEdit(docPolicy, actor);
       const failed = error => this.plugin.notifyError(error);
       const chooseAuthors = editable ? () => pickMembers(this.app, authors, selected => this.setAuthors(path, { set: selected })) : undefined;
       const revision = JSON.stringify([path, people, editable, language(), members.map(member => member.id)]);

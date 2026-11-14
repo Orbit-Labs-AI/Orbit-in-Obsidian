@@ -21,6 +21,7 @@ const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { watchHead, useGitLogger } = require("../../orbit-collab-core/git-history");
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities");
+const { fencedBlocks } = require("../../orbit-core/markdown/fences");
 const maintenance = require("./maintenance");
 const { PRIORITY_LABELS, PERMISSION_LABELS, messageOf, hasConflicts, button } = require("./ui");
 const { IdentityOverviewModal, MemberCardModal, NewNoteModal, MemberProfileModal, DocumentPolicyModal } = require("./dialogs");
@@ -1066,17 +1067,22 @@ class OrbitIdentityPlugin extends Plugin {
     const targetId = String(id || "").toLowerCase();
     const idRe = new RegExp(`"id"\\s*:\\s*"${targetId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "i");
     const containsDecision = text => {
-      const re = /(?:^|\r?\n)[ \t]{0,3}(`{3,}|~{3,})[ \t]*orbit-decision[^\n]*\r?\n([\s\S]*?)\r?\n[ \t]{0,3}\1[ \t]*(?=\r?\n|$)/gi;
-      for (let m; (m = re.exec(text)); ) {
-        try { if (String(JSON.parse(m[2])?.id || "").toLowerCase() === targetId) return true; }
-        catch { if (idRe.test(m[2])) return true; }
+      // Support callouts/blockquotes (`> ```orbit-decision`), 4-space indented list blocks, and bullet-line openers.
+      const normalized = String(text ?? "").replace(
+        /^((?:[ \t]{0,3}>[ \t]?)*[ \t]*)(?:[-*+]|\d+[.)])[ \t]+(?=(?:`{3,}|~{3,})[ \t]*orbit-decision(?:\s|$))/gim,
+        (_, prefix) => `${prefix}  `,
+      );
+      for (const block of fencedBlocks(normalized)) {
+        if (!/^orbit-decision(?:\s|$)/i.test(String(block.info || ""))) continue;
+        try { if (String(JSON.parse(block.body)?.id || "").toLowerCase() === targetId) return true; }
+        catch { if (idRe.test(block.body)) return true; }
       }
       return false;
     };
     for (const file of files) {
       if (!file || file.path === stubPath) continue;
       const cache = this.app.metadataCache?.getFileCache?.(file);
-      if (Array.isArray(cache?.sections) && !cache.sections.some(section => section.type === "code")) continue;
+      if (Array.isArray(cache?.sections) && !cache.sections.some(section => ["code", "callout", "blockquote", "list"].includes(section.type))) continue;
       try {
         const text = typeof this.app.vault.cachedRead === "function" ? await this.app.vault.cachedRead(file) : await this.app.vault.read(file);
         if (typeof text === "string" && containsDecision(text)) return true;

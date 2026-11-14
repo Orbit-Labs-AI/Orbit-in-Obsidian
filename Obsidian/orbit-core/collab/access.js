@@ -17,8 +17,8 @@ const SCHEMA = 1, MAX_RULES = 200, MAX_BYTES = 65536, MAX_DUTY = 200, MAX_PATH =
 const ACTIONS = Object.freeze(["edit", "create", "rename", "move", "delete", "manage"]);
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const STORE_ROOTS = ["collaboration", "agent/collaboration", ".orbit-collab"];
-// ASCII letters and NFC Unicode equivalence without regard to case; other characters compare canonically.
-const fold = text => String(text).normalize("NFC").replace(/[A-Z]/g, char => char.toLowerCase());
+// Unicode lowercase and NFC normalization match OS and Obsidian path comparison across scripts.
+const fold = text => String(text).normalize("NFC").toLowerCase();
 const loginOf = value => typeof value === "string" ? fold(value.trim().replace(/^@/, "")) : "";
 
 // A valid rule key, or "" (`privateFolder`: the vault's private top-level folder, never a rule's place; `folder`:

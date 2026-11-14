@@ -151,7 +151,7 @@ class AccessHost {
   }
   assert(action, path, options = {}) {
     const verdict = this.can(action, path, options);
-    if (!verdict.ok && (verdict.enforced || verdict.reason === "loading" || verdict.reason === "protected" || verdict.reason === "manage")) {
+    if (!verdict.ok && (verdict.enforced || ["loading", "protected", "manage", "unknown"].includes(verdict.reason))) {
       throw new Error(this.refusalText(verdict, action, path));
     }
     return verdict;
@@ -196,11 +196,18 @@ class AccessHost {
     return run;
   }
   set(path, rule) {
-    const clean = stripSlash(String(path || "").trim().replace(/^\/+/, ""));
+    const raw = String(path || "").trim().replace(/^\/+/, "");
+    const clean = stripSlash(raw);
     const existing = clean ? this.app.vault.getAbstractFileByPath?.(clean) : null;
-    const folder = existing ? (Array.isArray(existing.children) || (typeof TFolder === "function" && existing instanceof TFolder) || existing.constructor?.name === "TFolder") : undefined;
-    const normalizedInput = folder === true && clean && !String(path || "").trim().endsWith("/") ? `${clean}/` : path;
-    const key = access.ruleKey(normalizedInput, this.state.protection?.privateFolder || "", { folder }), value = access.ruleOf(rule);
+    const folder = existing
+      ? (Array.isArray(existing.children) || (typeof TFolder === "function" && existing instanceof TFolder) || existing.constructor?.name === "TFolder")
+      : raw.endsWith("/") ? true : (/\.md$/i.test(clean) ? false : null);
+    const invalidFileSlash = existing && folder === false && raw.endsWith("/");
+    const normalizedInput = folder === true && clean && !raw.endsWith("/") ? `${clean}/` : raw;
+    const key = (folder === null || invalidFileSlash)
+      ? ""
+      : access.ruleKey(normalizedInput, this.state.protection?.privateFolder || "", { folder });
+    const value = access.ruleOf(rule);
     if (!key) return Promise.reject(new Error(t("Choose a vault folder (ending in /) or a note outside hidden, private and store folders.")));
     if (!value) return Promise.reject(new Error(t("A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters.")));
     return this.write(state => {

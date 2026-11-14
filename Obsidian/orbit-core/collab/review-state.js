@@ -61,8 +61,18 @@ function waitsFor(info, actor, requester = "") {
   return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
 }
 // Unified review-step permission check shared by ReviewService, waitsFor, and Orbit Sync access-guard.
-function canStepReview(info, to, actor, { requester = "" } = {}) {
+function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
   if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
+  if (to === "pending" && info.state === "approved") {
+    return info.reviewers.includes(actor)
+      || info.authors.includes(actor)
+      || (!info.authors.length && Boolean(requester) && requester === actor)
+      || Boolean(canEditPage);
+  }
+  if (to === "revised" && info.state === "changes-requested") {
+    return info.authors.includes(actor)
+      || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
+  }
   if (VERDICTS.includes(to)) return info.reviewers.includes(actor);
   return waitsFor(info, actor, requester);
 }

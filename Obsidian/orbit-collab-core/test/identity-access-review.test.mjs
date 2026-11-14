@@ -430,6 +430,11 @@ test("V2-COMP-06, V3-05, V3-24: access.js fail-closed startup, move target isola
   assert.equal(access.can(nfcCtx, "alice", "edit", nfcTarget).ok, false);
   assert.equal(access.renamedKey(nfdRule, "团队/Caf\u00e9/", "团队/Archive/"), "团队/Archive/");
 
+  // Unicode case folding (.toLowerCase()) applies to non-ASCII folder rules too
+  const unicodeCtx = { loading: false, enforce: true, admins: ["bob"], protection: {}, rules: { "DOKÜ/": { owners: ["bob"], editors: ["bob"] } } };
+  assert.equal(access.covers("DOKÜ/", "dokü/note.md"), true);
+  assert.equal(access.can(unicodeCtx, "alice", "edit", "dokü/note.md").ok, false);
+
   const memberFolders = loadLocal(path.join(collabDir, "member-folders.js"), makeObsidian(), { overrides: makeOverrides() });
   assert.equal(memberFolders.folderPaths("alice", "Alice", { memberRoot: "团队" }).memberFolder, "团队/Alice (@alice)");
   assert.equal(access.covers("团队/Cafe\u0301/", "团队/Caf\u00e9/sub/a.md"), true);
@@ -476,6 +481,14 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   assert.equal(reviewState.canStepReview(info, "revised", "alice", { requester: "alice" }), true);
   assert.equal(reviewState.canStepReview(info, "revised", "bob", { requester: "alice" }), false);
   assert.equal(reviewState.canStepReview({ ...info, state: "pending" }, "approved", "bob"), true);
+
+  // V3-13 / V3-15: approved -> pending & Author:[] changes-requested -> revised with canEditPage
+  assert.equal(reviewState.canStepReview({ state: "approved", reviewers: ["bob"], authors: ["carol"] }, "pending", "carol"), true);
+  assert.equal(reviewState.canStepReview({ state: "approved", reviewers: ["bob"], authors: [] }, "pending", "dave", { requester: "dave" }), true);
+  assert.equal(reviewState.canStepReview({ state: "approved", reviewers: ["bob"], authors: [] }, "pending", "eve", { canEditPage: true }), true);
+  assert.equal(reviewState.canStepReview({ state: "approved", reviewers: ["bob"], authors: ["carol"] }, "pending", "eve"), false);
+  assert.equal(reviewState.canStepReview({ state: "changes-requested", reviewers: ["bob"], authors: [] }, "revised", "eve", { canEditPage: true }), true);
+  assert.equal(reviewState.canStepReview({ state: "changes-requested", reviewers: ["bob"], authors: [] }, "revised", "eve", { canEditPage: false }), false);
 
   // Setup ReviewService with stale metadataCache vs fresh disk + simulated journal
   const obsidian = makeObsidian();
@@ -627,10 +640,24 @@ test("V2-COMP-06, V3-06, V3-24: AccessHost loading gate, assert(), move isolatio
   // V3-24 NFC + case folding in AccessHost
   assert.equal(host.can("edit", "团队/CAF\u00e9/doc.md").ok, false);
 
-  // V3-24 folder normalization on AccessHost.set()
+  // V3-24 folder normalization on AccessHost.set() & folder/file boundary checks
   actor = "bob";
   await host.set("OpenFolder", { owners: ["bob"], editors: ["*"] });
   assert.ok(Object.hasOwn(host.rules(), "OpenFolder/"));
+  await assert.rejects(() => host.set("NonExistentFolder", { owners: ["bob"], editors: ["*"] }), /以 \/ 结尾|ending in \//i);
+  await host.set("NonExistentFolder/", { owners: ["bob"], editors: ["*"] });
+  assert.ok(Object.hasOwn(host.rules(), "NonExistentFolder/"));
+  await assert.rejects(() => host.set("Notes/mine.md/", { owners: ["bob"], editors: ["*"] }), /folder|file|note|文件夹|笔记/i);
+
+  // V2-COMP-06: AccessHost.assert still fails closed on reason === "unknown" even when enforce: false
+  await host.setEnforce(false);
+  actor = "";
+  const unknownVerdict = host.can("edit", "Notes/mine.md");
+  assert.equal(unknownVerdict.ok, false);
+  assert.equal(unknownVerdict.reason, "unknown");
+  assert.throws(() => host.assert("edit", "Notes/mine.md"));
+  actor = "bob";
+  await host.setEnforce(true);
 
   // V3-24 syncPullingUntil suppresses echo rule rewrite during sync pull window
   let rewrites = 0;
@@ -750,6 +777,8 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
     { kind: "decision", id: "dec-review", values: { owner: "alice", rationale: "审阅 [[Agent/p|p]]" } },
     { kind: "decision", id: "dec-doc", values: { owner: "alice", documentId: "doc-1", rationale: "Linked doc" } },
     { kind: "decision", id: "dec-inline", values: { owner: "alice", rationale: "Inline block" } },
+    { kind: "decision", id: "dec-callout", values: { owner: "alice", rationale: "Callout block" } },
+    { kind: "decision", id: "dec-list", values: { owner: "alice", rationale: "List block" } },
     { kind: "decision", id: "dec-orphan", values: { owner: "alice", rationale: "Standalone decision" } },
   ];
   const createdDocs = [];
@@ -823,7 +852,11 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
       "产品与研发/Agent 调研/.keep": "",
       "Agent/collaboration/decisions/.keep": "",
       "Notes/live-inline.md": "---\n---\n\n```orbit-decision\n{\"title\":\"Inline\",\"id\":\"dec-inline\"}\n```\n",
+      "Notes/live-callout.md": "---\n---\n\n> [!note]\n> ```orbit-decision\n> {\"title\":\"Callout\",\"id\":\"dec-callout\"}\n> ```\n",
+      "Notes/live-list.md": "---\n---\n\n- item\n    ```orbit-decision\n    {\"title\":\"List\",\"id\":\"dec-list\"}\n    ```\n",
     });
+    app2.sectionsCache.set("Notes/live-callout.md", [{ type: "callout" }]);
+    app2.sectionsCache.set("Notes/live-list.md", [{ type: "list" }]);
     app2.dirs.add("Memory");
     app2.dirs.add("产品与研发/Agent 调研");
     app2.dirs.add("Notes");
@@ -1118,6 +1151,54 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
   assert.equal(Object.hasOwn(fmAfter, "Author"), false);
   assert.equal(Object.hasOwn(fmAfter, "orbit_owner"), false);
   assert.ok(fmAfter.added);
+
+  // V3-06: IdentityExtension.decorate() passes doc to access.can and keeps Author editable unless enforced or loading/protected/unknown
+  const permFile = new TFile("Notes/perm-doc.md");
+  app.files.set(permFile.path, "---\norbit_owner: alice\norbit_permission: team\nAuthor: [alice]\n---\n");
+  app.frontmatters.set(permFile.path, { orbit_owner: "alice", orbit_permission: "team", Author: ["alice"] });
+  currentSection = "human";
+  const header = makeElement("div", { cls: "view-header-title-container" });
+  header.querySelector = (sel) => sel === ":scope > .orbit-author-control"
+    ? (header.children.find(c => c.classList?.contains?.("orbit-author-control")) || null)
+    : null;
+  const viewRoot = makeElement("div");
+  viewRoot.querySelector = (sel) => sel === ".view-header-title-container" ? header : null;
+  viewRoot.querySelectorAll = () => [];
+  const leafView = Object.assign(new obsidian.MarkdownView(), { file: permFile, containerEl: viewRoot });
+  app.leaves.push({ view: leafView });
+
+  let canCalls = [];
+  let mockedVerdict = { ok: false, reason: "folder", enforced: false };
+  plugin.access = {
+    async ready() {},
+    can(action, targetPath, opts) {
+      canCalls.push({ action, targetPath, opts });
+      return mockedVerdict;
+    },
+    assert() {},
+  };
+  const hasRemoveBtn = () => {
+    const badge = header.children.find(c => c.classList?.contains?.("orbit-author-control"));
+    return Boolean(badge?.children?.some(chip => chip.children?.some(ch => ch.classList?.contains?.("orbit-author-remove"))));
+  };
+
+  ext.decorate();
+  assert.equal(canCalls.at(-1)?.opts?.doc?.owner, "alice");
+  assert.equal(canCalls.at(-1)?.opts?.doc?.permission, "team");
+  assert.equal(hasRemoveBtn(), true, "enforce:false folder verdict must keep Author editable");
+
+  mockedVerdict = { ok: false, reason: "folder", enforced: true };
+  ext.decorate();
+  assert.equal(hasRemoveBtn(), false, "enforced:true verdict must lock Author control");
+
+  mockedVerdict = { ok: false, reason: "unknown", enforced: false };
+  ext.decorate();
+  assert.equal(hasRemoveBtn(), false, "reason:unknown must fail closed even when enforce:false");
+
+  mockedVerdict = { ok: false, reason: "folder", enforced: false };
+  app.frontmatters.set(permFile.path, { orbit_owner: "bob", orbit_permission: "owner", Author: ["bob"] });
+  ext.decorate();
+  assert.equal(hasRemoveBtn(), false, "doc owner policy restricts non-owner even when access verdict allows");
 
   ext.dispose();
 });
