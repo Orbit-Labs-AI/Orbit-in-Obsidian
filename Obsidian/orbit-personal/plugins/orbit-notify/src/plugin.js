@@ -4,7 +4,8 @@
 // (its reminders.js): tasks of the task list that are due within three days or overdue, and pages that wait for review.
 // Notices come from agents through notify.review. Delivery and the rules for banners are notifications.js; read
 // marks, archived to-dos, snoozes and the last visit of My activity follow the person to their devices (Notify's state in
-// Orbit/data/state, namespace "notify").
+// Orbit/data/state, namespace "notify"). The statistics count daily numbers beside the change log (change-stats.js) and
+// answer notify.stats (stats-data.js).
 const { Plugin, PluginSettingTab, Setting, Notice, TFile } = require("obsidian");
 const { createNotifier } = require("./native-notification");
 const { NotificationDelivery, readData, stateFrom, validRows, noticeId, noticeGroup, KINDS, SUMMARY_CHARS, LIST_MAX, PATH_CHARS, ID_CHARS } = require("./notifications");
@@ -20,6 +21,8 @@ const { Lists } = require("./todos");
 const { Navigation } = require("./navigate");
 const { ActivityView, Activity, ACTIVITY, activityState } = require("./activity-view");
 const { open: openChangeLog } = require("./change-log");
+const { open: openChangeStats } = require("./change-stats");
+const { Stats } = require("./stats-data");
 
 // A to-do snapshot serves its epoch for at most this long.
 const SNAPSHOT_MS = 30000;
@@ -160,6 +163,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (!this.active) return;
       try { this.changeLog = openChangeLog(this); }
       catch (error) { this.changeLogError = error; this.logger?.warn("notify.change-log", { error: error?.message || "Error" }); }
+      if (this.changeLog) {
+        try { this.changeStats = openChangeStats(this, this.changeLog); }
+        catch (error) { this.logger?.warn("notify.change-stats", { error: error?.message || "Error" }); }
+      }
       this.schedule();
       void this.adoptOldTabs();
       this.activityOnStart();
@@ -451,6 +458,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         fields(["operation", "ids", "read"]);
         if (input.read !== undefined && typeof input.read !== "boolean") throw new Error("read must be true or false.");
         return this.markReadIds(input.ids, input.read !== false);
+      case "notify.stats": fields(["operation", "days", "keywords"]); return this.statsRequest(input);
       default: throw new Error(`Unknown Orbit Notify operation: ${input.operation}`);
     }
   }
@@ -515,8 +523,13 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // Obsidian's unload of a plugin (a reload, an update, the plugin switched off) first closes the plugin's views and calls
   // onunload only after that, so a closing view still sees `active`. `unloading` is set before anything closes: a reload
-  // or an unload never marks My activity as seen.
-  unload() { this.unloading = true; return super.unload(); }
+  // or an unload never marks My activity as seen. The statistics count the open batches before anything is released,
+  // whatever order Obsidian releases the registrations in (the change log's own release comes after).
+  unload() {
+    this.unloading = true;
+    try { this.changeStats?.finish(); } catch (error) { this.logger?.warn("notify.change-stats", { error: error?.name || "Error" }); }
+    return super.unload();
+  }
   onunload() {
     void this.logger?.dispose().catch(() => {});
     this.active = false; clearTimeout(this.timer); clearTimeout(this.countTimer); this.countEl = null;
@@ -528,8 +541,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.app.workspace.trigger("orbit-notify:changed");
   }
 };
-// The plugin's parts: the lists (todos.js), where rows open (navigate.js) and My activity (activity-view.js) are methods
-// of the plugin, defined in their own files.
-for (const part of [Lists, Navigation, Activity]) {
+// The plugin's parts: the lists (todos.js), where rows open (navigate.js), My activity (activity-view.js) and the
+// statistics (stats-data.js) are methods of the plugin, defined in their own files.
+for (const part of [Lists, Navigation, Activity, Stats]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(module.exports.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }

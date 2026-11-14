@@ -18,6 +18,9 @@
 // ID kept in Obsidian's local storage). One entry is one batch of changes from one source, kept 120 days:
 //   {"id":"<40 hex>","at":<ms>,"source":"local"|"outside","changes":[["A"|"M"|"D","<path>"],["R","<path>","<old path>"],
 //     ["T","<task id>","created"|"completed"],["V","<path>","requested"|"approved"|"changes"]]}
+// The snapshot keeps each watched file as [modification time, size] and a note whose words the statistics counted
+// (change-stats.js) as [modification time, size, words], the count of that version; a reader of the two-number form
+// takes the first two. Listeners (`listen`) hear of every entry once it is written; the statistics count from them.
 //
 // Files that Orbit keeps by itself are no changes of the vault and stay out of the watched set: Orbit's store (Orbit/),
 // the task list and its quarter pages, and what Orbit Personal 0.0.1 left: its store, a folder at the vault root named
@@ -125,6 +128,10 @@ class ChangeLog {
     // `tasksAt`: since when the task list is known, so a task that comes in with an earlier time was not created now.
     this.files = new Map(); this.tasks = null; this.reviews = null; this.snapshotAt = 0; this.hadSnapshot = false; this.dirty = false;
     this.before = null; this.legacy = []; this.tasksAt = 0; this.rewatchTimer = null;
+    // Word counts of notes: path → [modification time, size, words] of the version counted. A count stays after its note
+    // was deleted until the statistics took it (setWords with no stamp); the snapshot writes only the counts of files it
+    // holds whose version is the one counted. `loaded`: how many entries came from the file (the rest are this session's).
+    this.words = new Map(); this.wordsChanged = false; this.listeners = new Set(); this.loaded = 0;
     // The open batches per source: file changes by path, and task and review changes.
     this.pending = { [LOCAL]: new Map(), [OUTSIDE]: new Map() }; this.events = { [LOCAL]: [], [OUTSIDE]: [] };
     this.typed = new Map(); this.fresh = new Map(); this.lastInput = 0; this.lastPointer = 0; this.lastOwn = 0; this.taskWrite = null;
@@ -208,10 +215,15 @@ class ChangeLog {
     }
     // Old, unreadable and first-version lines are written again in the current form; the entries keep their order.
     if (rewrite) this.writeWhole(this.logFile, this.entries.map(entry => JSON.stringify(entry)).join("\n") + (this.entries.length ? "\n" : ""));
+    this.loaded = this.entries.length;
     try {
       const data = JSON.parse(fs.readFileSync(this.snapshotFile, "utf8"));
       if (data && typeof data.files === "object" && data.files && !Array.isArray(data.files)) {
-        for (const [path, stamp] of Object.entries(data.files)) if (Array.isArray(stamp) && Number.isFinite(stamp[0]) && Number.isFinite(stamp[1])) this.files.set(path, [stamp[0], stamp[1]]);
+        for (const [path, stamp] of Object.entries(data.files)) {
+          if (!Array.isArray(stamp) || !Number.isFinite(stamp[0]) || !Number.isFinite(stamp[1])) continue;
+          this.files.set(path, [stamp[0], stamp[1]]);
+          if (Number.isSafeInteger(stamp[2]) && stamp[2] >= 0) this.words.set(path, [stamp[0], stamp[1], stamp[2]]);
+        }
         this.hadSnapshot = true; this.snapshotAt = Number.isSafeInteger(data.at) ? data.at : 0;
         this.before = Array.isArray(data.excluded) ? data.excluded.filter(folder => typeof folder === "string" && folder.length > 0) : null;
         if (data.tasks && typeof data.tasks === "object" && !Array.isArray(data.tasks)) {
@@ -229,11 +241,43 @@ class ChangeLog {
   // The folders left out now: Orbit's store and the root folders of 0.0.1's store.
   excludedFolders() { return [storeRoot(), ...this.legacy]; }
   saveSnapshot() {
-    const data = { at: this.clock(), excluded: this.excludedFolders(), files: Object.fromEntries(this.files) };
+    const files = {};
+    for (const [path, stamp] of this.files) {
+      const words = this.words.get(path);
+      files[path] = words && words[0] === stamp[0] && words[1] === stamp[1] ? [stamp[0], stamp[1], words[2]] : stamp;
+    }
+    const data = { at: this.clock(), excluded: this.excludedFolders(), files };
     if (this.tasks) data.tasks = Object.fromEntries(this.tasks);
     if (this.reviews) data.reviews = Object.fromEntries(this.reviews);
     this.writeWhole(this.snapshotFile, JSON.stringify(data));
-    this.dirty = false;
+    this.dirty = false; this.wordsChanged = false;
+  }
+  // ---- Word counts and listeners, for the statistics (change-stats.js) ----------------------------------------------
+  // `listener(entry)` runs after each entry is written; the returned function removes it.
+  listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
+  // A note's last counted words, whatever version they belong to, or undefined.
+  wordsOf(path) { return this.words.get(path)?.[2]; }
+  // The words of a note's version `stamp` ([modification time, size]); without a stamp the count goes.
+  setWords(path, stamp, words) {
+    if (Array.isArray(stamp) && Number.isSafeInteger(words) && words >= 0) this.words.set(path, [stamp[0], stamp[1], words]);
+    else if (!this.words.delete(path)) return;
+    this.wordsChanged = true; this.dirty = true;
+  }
+  moveWords(from, to) {
+    const words = this.words.get(from);
+    if (!words || from === to) return;
+    this.words.delete(from);
+    if (to) this.words.set(to, words);
+    this.wordsChanged = true; this.dirty = true;
+  }
+  // Whether an open batch holds a change of the path, not yet written.
+  pendingPath(path) { return SOURCES.some(source => this.pending[source].has(path)); }
+  // Writes counts that changed now, unless a batch is open: a snapshot must not hide the open batch's changes from the
+  // next start's comparison if Obsidian stops before the batch is written. The batch's own write takes the counts along.
+  saveWords() {
+    if (!this.wordsChanged || !this.started || this.disposed) return;
+    if (SOURCES.some(source => this.pending[source].size || this.events[source].length)) return;
+    try { this.saveSnapshot(); } catch (error) { this.logger?.warn?.("notify.change-log", { error: error?.name || "Error" }); }
   }
 
   // The root folders that hold 0.0.1's store: named "Collaboration" in any letter case, with a store.json that says
@@ -298,7 +342,7 @@ class ChangeLog {
     const clock = this.clock();
     for (const [path, stamp] of added) {
       const from = stamp[1] > 0 ? removed.findIndex(([, old]) => old && old[0] === stamp[0] && old[1] === stamp[1]) : -1;
-      if (from >= 0) { found.push({ at: clock, change: ["R", path, removed[from][0]] }); this.moveReview(removed[from][0], path); removed[from][1] = null; }
+      if (from >= 0) { found.push({ at: clock, change: ["R", path, removed[from][0]] }); this.moveReview(removed[from][0], path); this.moveWords(removed[from][0], path); removed[from][1] = null; }
       else found.push({ at: stamp[0], change: ["A", path] });
     }
     for (const [path, stamp] of removed) if (stamp) { found.push({ at: clock, change: ["D", path] }); this.moveReview(path, ""); }
@@ -415,7 +459,7 @@ class ChangeLog {
     if (!file || !file.stat || typeof oldPath !== "string") return;
     const now = this.clock(), known = this.files.delete(oldPath), tracked = this.tracks(file);
     if (this.typed.has(oldPath)) { this.typed.set(file.path, this.typed.get(oldPath)); this.typed.delete(oldPath); }
-    this.moveReview(oldPath, tracked ? file.path : "");
+    this.moveReview(oldPath, tracked ? file.path : ""); this.moveWords(oldPath, tracked ? file.path : "");
     if (tracked) this.files.set(file.path, this.stampOf(file));
     // A page that comes in from a folder left out brings its review state, quietly.
     if (tracked && !known && this.reviews && isMarkdown(file.path)) { const state = this.reviewOf(file); if (state) { this.reviews.set(file.path, state); this.dirty = true; } }
@@ -578,10 +622,11 @@ class ChangeLog {
     const entry = { id: createHash("sha1").update(`${previous?.id || START}\n${JSON.stringify(body)}`).digest("hex"), ...body };
     fs.appendFileSync(this.logFile, `${JSON.stringify(entry)}\n`);
     this.entries.push(entry);
+    for (const listener of this.listeners) { try { listener(entry); } catch (error) { this.logger?.warn?.("notify.change-log", { error: error?.name || "Error" }); } }
   }
   dispose() {
     if (this.disposed) return;
-    try { if (this.started) this.flush(); } finally { this.disposed = true; clearTimeout(this.quiet); clearTimeout(this.deadline); clearTimeout(this.rewatchTimer); }
+    try { if (this.started) this.flush(); } finally { this.disposed = true; this.listeners.clear(); clearTimeout(this.quiet); clearTimeout(this.deadline); clearTimeout(this.rewatchTimer); }
   }
 
   // The entries from `since` (ms) on, oldest first, the newest `limit` of them: { entries, more }. What waits in the open
