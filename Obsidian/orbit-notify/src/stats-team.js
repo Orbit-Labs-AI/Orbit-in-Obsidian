@@ -147,7 +147,7 @@ function teamModel({ provider = () => null } = {}) {
       keywordRuleTitle: t("How keywords are counted"),
       keywordRule: [
         t("A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages."),
-        t("A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of the team's work."),
+        t("A word that fewer than three pages hold is left out: it is those pages' own subject matter, not a subject of the team's work."),
         t("Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory."),
         t("Members' names and words of any subject, such as 可以 or 问题, are left out."),
       ].join("\n"),
@@ -155,19 +155,24 @@ function teamModel({ provider = () => null } = {}) {
     // Lines and rows without a scope: the result's series (the roster first, by score), each in its member's colour.
     series(stats) {
       return (Array.isArray(stats?.series) ? stats.series : []).map(item => ({ id: item.id, label: item.id === "" ? t("Unrecognized") : item.label || item.id,
-        color: item.id === "" ? "var(--orbit-ui-data-muted)" : hueColor(item.hue), icon: face(item.id), counted: item.roster === true }));
+        color: item.id === "" ? "var(--orbit-ui-data-muted)" : hueColor(item.hue), icon: face(item.id), counted: item.roster === true, agent: item.agent === true }));
     },
     // What the board narrows to: every member with a login, the score as the hint.
     scopes(stats) {
       return model.series(stats).filter(item => item.id !== "").map(item => ({ ...item, hint: String(Math.round(num(stats.scores?.series?.[item.id]?.score))) }));
     },
     // Members as nodes (the roster, and others with links), sized by score, their chips inside; links by kind.
-    graph(stats) {
-      const linked = new Set((stats?.links || []).flatMap(link => [link.a, link.b]));
+    // Agent accounts stay out of the human collaboration graph; when scoped to one member, show only incident links.
+    graph(stats, scope = null) {
+      const series = model.series(stats).filter(item => item.id !== "" && !item.agent);
+      const allowed = new Set(series.map(item => item.id));
       const kinds = Object.keys(LINK_WEIGHTS).map(id => ({ id, label: KINDS[id] || id }));
-      const nodes = model.series(stats).filter(item => item.id !== "" && (item.counted || linked.has(item.id)))
+      const links = (stats?.links || [])
+        .filter(link => link.a && link.b && link.a !== link.b && allowed.has(link.a) && allowed.has(link.b) && (!scope || link.a === scope || link.b === scope))
+        .map(link => ({ source: link.a, target: link.b, value: num(link.weight), parts: kinds.map(kind => ({ id: kind.id, label: kind.label, value: num(link.kinds?.[kind.id]) })) }));
+      const linked = new Set(links.flatMap(link => [link.source, link.target]));
+      const nodes = series.filter(item => (!scope ? (item.counted || linked.has(item.id)) : (item.id === scope || linked.has(item.id))))
         .map(item => ({ id: item.id, label: item.label, value: num(stats.scores?.series?.[item.id]?.score), color: item.color, icon: made(item.icon) }));
-      const links = (stats?.links || []).map(link => ({ source: link.a, target: link.b, value: num(link.weight), parts: kinds.map(kind => ({ id: kind.id, label: kind.label, value: num(link.kinds?.[kind.id]) })) }));
       return { nodes, links, kinds };
     },
     // A member's node narrows the board to them (again: back to everyone).
@@ -185,21 +190,22 @@ function teamModel({ provider = () => null } = {}) {
   function ranking(ctx) {
     const list = model.series(ctx.stats), scores = ctx.stats.scores || {};
     if (!list.length) { ctx.tile.setEmpty(t("No data")); return; }
+    let live = ctx;
     const rows = kit.rows(ctx.body, { cols: "20px minmax(0, 1fr) auto 52px" });
     rows.classList.add("mod-compact", "orbit-notify-stats-rank");
     rows.style.setProperty("--orbit-ui-detail-col", "2 / -1");
     const line = item => {
       const score = scores.series?.[item.id], value = Math.round(num(score?.score)), before = scores.previous?.series?.[item.id], opens = item.id !== "";
-      const row = kit.row(rows, { selected: ctx.scope === item.id, onOpen: opens ? () => ctx.setScope(ctx.scope === item.id ? null : item.id) : undefined });
+      const row = kit.row(rows, { selected: live.scope === item.id, onOpen: opens ? () => live.setScope(live.scope === item.id ? null : item.id) : undefined });
       row.dataset.series = item.id;
       const chip = kit.cell(row, "mod-icon"), icon = made(item.icon);
       if (icon) chip.appendChild(icon);
       kit.cell(row, "mod-title", item.label);
       kit.cell(row, "mod-num orbit-notify-stats-rank-score", String(value));
       const change = kit.cell(row, "orbit-notify-stats-rank-delta");
-      if (Number.isFinite(before)) w.delta(change, { value: value - before, format: "number", against: ctx.against() });
-      const own = parts(ctx.stats, score), scored = own.reduce((sum, part) => sum + part.value, 0);
-      ctx.chart(w.segmentBar(kit.cell(row, "mod-detail"), { parts: [...own, { id: "", label: t("Not scored"), value: Math.max(0, 100 - scored), color: "var(--orbit-ui-heat-0)" }],
+      if (Number.isFinite(before)) w.delta(change, { value: value - before, format: "number", against: live.against() });
+      const own = parts(live.stats, score), scored = own.reduce((sum, part) => sum + part.value, 0);
+      live.chart(w.segmentBar(kit.cell(row, "mod-detail"), { parts: [...own, { id: "", label: t("Not scored"), value: Math.max(0, 100 - scored), color: "var(--orbit-ui-heat-0)" }],
         focusable: false, format: points => w.formatNumber(round1(points)), label: item.label }));
     };
     list.filter(item => item.counted).forEach(line);
@@ -213,6 +219,16 @@ function teamModel({ provider = () => null } = {}) {
     const key = w.legend(ctx.body, { items: parts(ctx.stats, null).map(part => ({ id: part.id, label: part.label, color: part.color, shape: "square" })) }).el;
     key.classList.add("orbit-notify-stats-legend");
     if (ctx.body.scrollHeight > ctx.body.clientHeight + 1) key.remove();
+    ctx.onUpdate?.(next => {
+      if (next.stats !== live.stats) return false;
+      live = next;
+      for (const rowEl of rows.querySelectorAll("[data-series]")) {
+        const selected = Boolean(rowEl.dataset.series && next.scope === rowEl.dataset.series);
+        rowEl.classList.toggle("is-selected", selected);
+        if (selected) rowEl.setAttribute("aria-current", "true"); else rowEl.removeAttribute("aria-current");
+      }
+      return true;
+    });
   }
   function rankingTable(ctx) {
     const scores = ctx.stats.scores || {}, table = scores.table?.dimensions || [];

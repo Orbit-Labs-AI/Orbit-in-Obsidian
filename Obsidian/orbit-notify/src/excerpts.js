@@ -102,6 +102,7 @@ function editExcerpt(newText, oldText, target) {
 function lineExcerpt(newText, target) {
   const text = normalize(newText), found = resolveTarget(text, target);
   if (found.found === "top") return null;
+  if (found.found === "line" && (target?.lineKey || target?.blockKey || target?.strict)) return null;
   return excerptLines(text, found.line, found.endLine)?.markdown || null;
 }
 // A scanned block's own text (a mention candidate's source) as display Markdown.

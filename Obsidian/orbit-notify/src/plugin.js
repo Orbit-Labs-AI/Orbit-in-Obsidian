@@ -4,11 +4,11 @@ const { createNotifier } = require("../../orbit-collab-core/native-notification"
 const { documentLifecycle, boundDecision } = require("../../orbit-collab-core/notifications");
 const { NotificationDelivery, initialState, validRows, quote, plainTitle, rowId, KINDS } = require("../../orbit-collab-core/notifications");
 const { todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
-const { archivedPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = require("../../orbit-collab-core/markdown");
+const { archivedPath, hiddenPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = require("../../orbit-collab-core/markdown");
 const { mayResend, notifyRound, mentionText } = require("../../orbit-collab-core/activity");
 const { configurePermissions } = require("../../orbit-collab-core/permissions");
 const { validLogin, decisionState } = require("../../orbit-collab-core/core");
-const { inStore, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
+const { inStore, place, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
 const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
@@ -18,7 +18,7 @@ const { useGitLogger, GitHistory, gitBinary } = require("../../orbit-collab-core
 const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { reorder } = require("../../orbit-collab-core/properties");
 const { ActivityFeed } = require("./feed");
-const { VIEW, DEVICE, SHARE_MIN, SHARE_MAX, PANE_ID, SEEN_MAX, PANES, isAcceptance, SNAPSHOT_MAX, HASH, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, node, glyph, memberList, basename, platform, record, snapshotOf, shareable, dueText } = require("./common");
+const { VIEW, DEVICE, SHARE_MIN, SHARE_MAX, PANE_ID, SEEN_MAX, PANES, isAcceptance, SNAPSHOT_MAX, HASH, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, node, glyph, memberList, basename, platform, record, snapshotOf, shareable, dueText, readGitHeadSignature } = require("./common");
 const { ReminderView } = require("./view");
 const { Lists } = require("./todos");
 const { Navigation } = require("./navigate");
@@ -169,6 +169,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
           delivered: ids => { const values = {}; for (const id of ids) values[`b:${id}`] = 1; try { this.store().setMany(values); } catch { /* Banners still went out. */ } },
           // A row the member read on any device closes its entry: the next row of that group starts a new one with a banner.
           read: row => this.activityRead(row),
+          readReminder: id => this.todoRead(id),
+          archived: row => this.archivedAt(row, this.store()) !== undefined,
         } });
       // A feed that starts from scratch on a new device or after the upgrade: everything before the account's first such
       // start counts as read, so the rebuilt history arrives without a flood of unread rows.
@@ -207,16 +209,55 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     // orbit-identity:lifecycle: a page was deleted or restored, so its rows archive or come back (0.1.0). Each of these
     // events can change what the reminders, records and rows read, so it starts a new epoch: the next snapshot and the
     // view's rows are computed again (0.1.0); in between they are reused.
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed", "orbit-identity:lifecycle"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; this.schedule(); }));
+    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-identity:loaded", "orbit-comments:changed", "orbit-identity:lifecycle"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; this.schedule(); }));
+    this.registerEvent(this.app.workspace.on("orbit-sync:changed", info => { void this.onSyncChanged(info); }));
+    this.registerEvent(this.app.workspace.on("orbit-sync:pulled", info => { void this.onSyncPulled(info); }));
     for (const name of ["orbit-reviews:changed", "orbit-moves:changed", "orbit-language:changed"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; }));
     // Orbit Sync says when the team settings' management changed (who may edit them); the settings tab follows.
     this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
+    // Vault changes in the releases folder invalidate release record caching without periodic directory polling.
+    const releasesPrefix = `${place("releases")}/`;
+    if (typeof this.app.vault?.on === "function") {
+      for (const name of ["create", "modify", "delete", "rename"]) {
+        this.registerEvent(this.app.vault.on(name, (file, oldPath) => {
+          if (name !== "modify" && (file?.extension === "md" || (typeof file?.path === "string" && file.path.endsWith(".md")) || (typeof oldPath === "string" && oldPath.endsWith(".md")))) {
+            this.statsVersion = (this.statsVersion || 0) + 1;
+          }
+          if ((typeof file?.path === "string" && file.path.startsWith(releasesPrefix)) || (typeof oldPath === "string" && oldPath.startsWith(releasesPrefix))) {
+            this.invalidateReleases?.();
+            this.schedule({ feed: false, releases: true });
+          }
+        }));
+      }
+    }
     // Review requests live in front matter, which can change before Identity rescans the page.
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => {
-      if (typeof file?.path === "string" && !protectedPath(file.path) && !archivedPath(file.path, this.app) && cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) { this.epoch++; this.schedule(); }
+      if (typeof file?.path === "string" && !protectedPath(file.path) && !archivedPath(file.path, this.app) && cache?.frontmatter) {
+        if (Object.hasOwn(cache.frontmatter, "origin") || Object.hasOwn(cache.frontmatter, "orbit_kind")) {
+          this.statsVersion = (this.statsVersion || 0) + 1;
+        }
+        if (Object.hasOwn(cache.frontmatter, "orbit_reviewers")) { this.epoch++; this.schedule(); }
+      }
     }));
-    this.registerInterval(setInterval(() => this.schedule(), 60000));
-    this.registerDomEvent(window, "focus", () => this.schedule());
+    this.pollDelay = 60000;
+    this.schedulePoll(60000);
+    this.registerDomEvent(window, "focus", () => {
+      void (async () => {
+        if (!this.active) return;
+        const root = this.app?.vault?.adapter?.getBasePath?.() || "";
+        const headSig = root ? await readGitHeadSignature(root) : "";
+        const headChanged = Boolean(headSig && headSig !== this.lastKnownHeadSig);
+        if (headSig) this.lastKnownHeadSig = headSig;
+        const actor = this.provider()?.getActor?.() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
+        this.resetPollBackoff();
+        if (headChanged || hasHeld || this.hasSnoozeDue()) {
+          if (headChanged) this.invalidateReleases?.();
+          this.schedule({ feed: headChanged || hasHeld, releases: headChanged });
+        } else {
+          this.schedule({ feed: false, releases: false });
+        }
+      })();
+    });
     this.api = Object.freeze({ version: 1, open: () => this.openInbox(), query: async () => (await this.snapshot()).rows,
       snooze: (id, milliseconds) => this.snooze(id, milliseconds), refresh: () => this.refresh(), request: input => this.request(input),
       // Account-wide marks for the current identity (reacquired on every call): activity rows and to-dos, to-do archive.
@@ -233,8 +274,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       if (!this.active) return;
       this.readySince = Date.now();
-      this.stopWatch = this.feed?.watch(() => this.schedule());
-      this.schedule();
+      this.stopWatch = this.feed?.watch(() => { this.invalidateReleases?.(); this.resetPollBackoff(); this.schedule({ feed: true, releases: true }); });
+      this.schedule({ feed: true, releases: true });
       this.bulletinStart();
     });
   }
@@ -325,10 +366,91 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   changed() { this.timesMemo = null; this.activityMemo = null; if (this.active) (this.announce ? this.announce() : this.app.workspace.trigger("orbit-notify:changed")); }
   // A refresh in a second. `feed: false` (another device's marks arrived) skips the Git feed for that cycle unless another
   // trigger asks for it before it runs (0.1.0).
-  schedule({ feed = true } = {}) {
+  schedule({ feed = true, releases = false } = {}) {
     if (!this.active) return;
     this.feedWanted = Boolean(this.feedWanted || feed);
-    clearTimeout(this.timer); this.timer = setTimeout(() => { const wanted = this.feedWanted; this.feedWanted = false; void this.run(() => this.refresh({ feed: wanted }), false); }, 1000);
+    this.releasesWanted = Boolean(this.releasesWanted || releases);
+    clearTimeout(this.timer); this.timer = setTimeout(() => { const wanted = this.feedWanted, wantReleases = this.releasesWanted; this.feedWanted = false; this.releasesWanted = false; void this.run(() => this.refresh({ feed: wanted, releases: wantReleases }), false); }, 1000);
+  }
+  resetPollBackoff() {
+    this.pollDelay = 60000;
+    if (this.active) this.schedulePoll(60000);
+  }
+  schedulePoll(delay = this.pollDelay || 60000) {
+    clearTimeout(this.pollTimer);
+    if (!this.active) return;
+    this.pollTimer = setTimeout(() => { void this.pollTick(); }, delay);
+    this.pollTimer?.unref?.();
+  }
+  hasSnoozeDue(now = Date.now()) {
+    const store = this.store?.();
+    if (!store) return false;
+    for (const [, until] of store.entries("z:")) if (Number.isSafeInteger(until) && until <= now) return true;
+    return false;
+  }
+  async onSyncPulled(info) {
+    if (!this.active) return;
+    const root = this.app?.vault?.adapter?.getBasePath?.() || "";
+    const headSig = root ? await readGitHeadSignature(root) : "";
+    const headMoved = Boolean(!headSig || headSig !== this.lastKnownHeadSig);
+    if (headSig) this.lastKnownHeadSig = headSig;
+    if (Number.isFinite(info?.at) && info.at > 0) this.lastSyncAt = info.at;
+    const changed = Array.isArray(info?.changed) ? info.changed : [];
+    const releasesPrefix = `${place("releases")}/`;
+    const releasesTouched = changed.some(path => typeof path === "string" && path.startsWith(releasesPrefix));
+    if (headMoved || releasesTouched) this.invalidateReleases?.();
+    this.epoch++;
+    this.resetPollBackoff();
+    this.schedule({ feed: headMoved || changed.length > 0, releases: headMoved || releasesTouched });
+  }
+  async onSyncChanged(info) {
+    if (!this.active) return;
+    const alertSig = info ? JSON.stringify([info.state || "", info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length, (info.waitingMerge || []).length]) : "";
+    const alertChanged = alertSig !== (this.lastSyncAlertSig || "");
+    this.lastSyncAlertSig = alertSig;
+    const syncAt = Number.isFinite(info?.at) ? info.at : 0;
+    const pulledByInfo = syncAt > 0 && syncAt !== (this.lastSyncAt || 0) && (info?.state === "synced" || info?.state === "idle");
+    const root = this.app?.vault?.adapter?.getBasePath?.() || "";
+    const headSig = root ? await readGitHeadSignature(root) : "";
+    const headMoved = Boolean(headSig && headSig !== this.lastKnownHeadSig);
+    if (headSig) this.lastKnownHeadSig = headSig;
+    if (syncAt > 0) this.lastSyncAt = syncAt;
+    const actor = this.provider()?.getActor?.() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
+    if (headMoved || pulledByInfo || hasHeld) {
+      if (headMoved) this.invalidateReleases?.();
+      this.epoch++;
+      this.resetPollBackoff();
+      this.schedule({ feed: true, releases: Boolean(headMoved || pulledByInfo) });
+    } else if (alertChanged || !info) {
+      this.epoch++;
+      this.schedule({ feed: false, releases: false });
+    }
+  }
+  async pollTick() {
+    if (!this.active) return;
+    const hidden = (() => { try { return typeof document !== "undefined" && document.hidden === true; } catch { return false; } })();
+    const actor = this.provider()?.getActor?.() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
+    if (hidden && !hasHeld) {
+      this.pollDelay = 600000;
+      this.schedulePoll(this.pollDelay);
+      return;
+    }
+    const root = this.app?.vault?.adapter?.getBasePath?.() || "";
+    const headSig = root ? await readGitHeadSignature(root) : "";
+    const headChanged = Boolean(headSig && headSig !== this.lastKnownHeadSig);
+    if (headSig) this.lastKnownHeadSig = headSig;
+    const syncApi = this.syncApi?.(), syncOn = Boolean(syncApi && !syncApi.status?.()?.paused);
+    const feedUnhealthy = Boolean(this.feed && this.feed.status?.state !== "ok");
+    const needFeed = headChanged || hasHeld || feedUnhealthy || (!syncOn && !headSig);
+    const snoozeDue = this.hasSnoozeDue();
+    if (needFeed || snoozeDue) {
+      if (headChanged) this.invalidateReleases?.();
+      this.pollDelay = 60000;
+      this.schedule({ feed: needFeed, releases: headChanged });
+    } else {
+      this.pollDelay = Math.min(600000, Math.round((this.pollDelay || 60000) * 2));
+    }
+    this.schedulePoll(this.pollDelay);
   }
   // Background cycles (showError false) never keep "Identity is not ready" as an error: Identity reports diagnostics for a
   // moment during every Git pull, and the next cycle tries again (0.1.0). A start's first cycle can run before Identity's
@@ -374,6 +496,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       // Whether the team activity board opens on start (0.1.0, on by default), and the board's grouping, filters and folded
       // groups (0.1.0-dev.6; earlier builds drop the field when they save, which only resets them).
       bulletinOnStart: value?.bulletinOnStart !== false, bulletin: bulletinState(value?.bulletin),
+      bulletinVisit: value?.bulletinVisit && typeof value.bulletinVisit.head === "string" && Number.isSafeInteger(value.bulletinVisit.at)
+        ? { head: value.bulletinVisit.head, at: value.bulletinVisit.at } : null,
       migrated: Object.fromEntries(Object.entries(map("migrated")).filter(([login, done]) => validLogin(login) && done === true)), titles: Object.fromEntries(titles), panes, seen: Object.fromEntries(seen),
       // What earlier builds kept here, read once by migrate().
       legacy: { tab: value?.tab, readOpen: map("readOpen"), todoRead: map("todoRead"), archived: map("archived"), snapshots: map("snapshots") } };
@@ -507,10 +631,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // `feed: false` skips the Git feed (only marks or reminders changed). Views and Board hear of the cycle only when it
   // changed something they show: delivery state (rows, receipts, cursor), the reminders, the feed's status or an error
   // that cleared (0.1.0; before, every cycle announced a change, every HEAD move and every minute).
-  async refresh({ force = false, feed = true } = {}) {
+  async refresh({ force = false, feed = true, releases = force } = {}) {
     if (!this.delivery) throw new Error(this.lastError || "Notification receipts are unavailable.");
     if (force) this.forceFeed = true;
     if (feed || force) this.feedPending = true;
+    if (releases || force) this.releasesPending = true;
     if (this.refreshing) { this.refreshPending = true; return this.refreshing; }
     const span = this.logger?.span("notify.refresh");
     this.refreshing = (async () => {
@@ -520,7 +645,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         this.refreshPending = false;
         const api = this.provider(), actor = api?.getActor();
         if (!actor || !this.current(actor, api)) throw notReady("Enable Orbit Identity, refresh identity and resolve diagnostics first.", { transient: Boolean(actor && actor === this.account?.login) });
-        const forced = this.forceFeed, runFeed = this.feedPending; this.forceFeed = false; this.feedPending = false;
+        const forced = this.forceFeed, runFeed = this.feedPending, runReleases = this.releasesPending; this.forceFeed = false; this.feedPending = false; this.releasesPending = false;
         await this.ensureAccount(actor, api);
         if (runFeed) {
           const ran = await this.feed.run(actor, api, { force: forced });
@@ -529,7 +654,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
           // A backfill or long catch-up continues in a moment, after this cycle's reminders.
           if (ran?.more) { clearTimeout(this.moreTimer); this.moreTimer = setTimeout(() => this.schedule(), 1500); }
         }
-        await this.ingestReleases(actor, api);
+        await this.ingestReleases(actor, api, { force: forced || runReleases });
         // Banners name their items from the journal; the feed reads new events from Git and can run ahead of it.
         if (this.journalBehind(actor, api)) { try { await api.refresh(); } catch { /* The banner then names less. */ } }
         const snapshot = await this.snapshot({ fresh: true });
@@ -662,8 +787,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return { path: file.path, round };
   }
   allowed(path, api = this.provider()) {
-    try { return typeof path === "string" && safePath(path) && !protectedPath(path) && !archivedPath(path, this.app) && Boolean(api?.workspace?.allowedSource?.(path)); }
-    catch { return false; }
+    try {
+      if (typeof path !== "string" || !safePath(path) || protectedPath(path) || archivedPath(path, this.app)) return false;
+      return api ? Boolean(api?.workspace?.allowedSource?.(path)) : (!inStore(path) && !hiddenPath(path) && !isPersonalTaskPath(path));
+    } catch { return false; }
   }
   // Deleting hides a comment thread or decision behind a receipt and keeps its event files, so deletion is read from
   // Identity's hidden(). Receipts from before that change removed the event files: a missing record whose event file is
@@ -712,7 +839,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const headings = (Array.isArray(task.source.headings) ? task.source.headings : []).map(item => plainTitle(typeof item === "string" ? item : item?.text || "", 60)).filter(item => item && item.toLocaleLowerCase() !== name);
     return headings.length ? `${basename(path)} › ${headings.at(-1)}` : basename(path);
   }
-  review(api, path) { try { return api?.reviews?.get?.(path) || null; } catch { return null; } }
+  review(api, path) { try { const resolved = this.pageTarget ? this.pageTarget(path, api) : path; return resolved ? api?.reviews?.get?.(resolved) || null : null; } catch { return null; } }
   // Who asked for changes: the reviewer whose verdict on the review decision is "revise", else the only other reviewer.
   requester(api, review, actor) {
     if (!review) return "";
@@ -892,8 +1019,19 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // keys existed, the mention line found by the row's ID, else the stored line while it still holds the mention.
   async lineTarget(row, text, api) {
     const line = row.line > 0 ? row.line - 1 : undefined, endLine = row.endLine > row.line ? row.endLine - 1 : undefined;
-    if (row.lineKey || row.blockKey || row.kind !== "mention") return { path: row.path, line, endLine, lineKey: row.lineKey || "", blockKey: row.blockKey || "" };
-    const index = this.mentionIndex(row, text.replace(/\r\n?/g, "\n").split("\n"), api);
+    if (row.kind !== "mention") return { path: row.path, line, endLine, lineKey: row.lineKey || "", blockKey: row.blockKey || "" };
+    const lines = text.replace(/\r\n?/g, "\n").split("\n"), actor = api?.getActor?.(), members = memberList(api);
+    if (row.lineKey || row.blockKey) {
+      const target = { path: row.path, line, endLine, lineKey: row.lineKey || "", blockKey: row.blockKey || "" };
+      const found = require("../../orbit-collab-core/reveal").resolveTarget(text, target);
+      if (found.found === "key") {
+        const slice = lines.slice(Math.max(0, found.line), Math.max(found.line, found.endLine) + 1);
+        if (!actor || slice.some(item => mentionSpans(item, members).some(span => span.all || span.login === actor))) {
+          return { ...target, line: found.line, endLine: found.endLine };
+        }
+      }
+    }
+    const index = this.mentionIndex(row, lines, api);
     return index >= 0 ? { path: row.path, line: index } : null;
   }
   // The page at an edit row's base commit, read from Git once per row (Git is only read). Null without Git or a base. The
@@ -958,10 +1096,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // the stored line counts only while it still mentions the reader.
   mentionIndex(row, lines, api) {
     const actor = api?.getActor?.();
+    const candidates = [row.origin, row.path].filter(Boolean);
+    try {
+      const history = api?.moves?.history?.(row.path);
+      if (Array.isArray(history)) for (let i = history.length - 1; i >= 0; i--) if (history[i]?.from) candidates.push(history[i].from);
+    } catch { /* Stored paths only. */ }
+    const seenPaths = [...new Set(candidates)];
     for (let index = 0; index < lines.length; index++) {
       if (!lines[index].includes("@")) continue;
       const key = mentionText(lines[index]);
-      for (let occurrence = 0; occurrence < 5; occurrence++) if (rowId(actor, "mention", row.origin || row.path, key, occurrence) === row.id) return index;
+      for (const path of seenPaths) {
+        for (let occurrence = 0; occurrence < 5; occurrence++) {
+          if (rowId(actor, "mention", path, key, occurrence) === row.id) return index;
+          if (row.round && rowId(actor, "mention", path, key, occurrence, row.round) === row.id) return index;
+        }
+      }
     }
     const index = row.line - 1;
     return lines[index] && mentionSpans(lines[index], memberList(api)).some(span => span.all || span.login === actor) ? index : -1;
@@ -1114,7 +1263,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   unload() { this.unloading = true; return super.unload(); }
   onunload() {
     void this.logger?.dispose().catch(() => {});
-    this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); clearTimeout(this.startTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null; this.dropStats(); this.dropReader(); this.announce?.cancel();
+    this.active = false; clearTimeout(this.timer); clearTimeout(this.pollTimer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); clearTimeout(this.startTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null; this.dropStats(); this.dropReader(); this.announce?.cancel();
     // Pending account marks are written before the plugin goes.
     void this.account?.store?.dispose?.(); this.account = null;
     // The inbox's leaves stay where they are: Obsidian opens them again when the plugin loads again (an update through

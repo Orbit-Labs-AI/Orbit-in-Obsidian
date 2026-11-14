@@ -700,14 +700,15 @@ class Bulletin {
   // What the board shows for a range: { head, since, more, actor, roster, events }. Git and Identity's records are read
   // now; text is not (bodies are checked when rows are drawn).
   async bulletinData(range) {
-    const api = this.provider(), actor = api?.getActor?.();
-    if (!actor || !this.sameIdentity(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
-    await this.ensureAccount(actor, api);
-    const git = await this.gitReader(), head = await git.head(), store = this.store(actor), now = Date.now();
+    const api = this.provider(), actor = api?.getActor?.() || "";
+    if (api && (!actor || !this.sameIdentity(actor, api))) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
+    if (api) await this.ensureAccount(actor, api);
+    const git = await this.gitReader(), head = await git.head(), store = api ? this.store(actor) : null, now = Date.now();
     if (!head) throw new Error("Team activity needs a vault that is a Git repository with commits.");
     let base = null, since = range === "today" ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() : now - (range === "month" ? 30 : 7) * DAY;
     if (range === "visit") {
-      const visit = store.get("visit:head"), at = store.get("visit:at");
+      const visit = store ? store.get("visit:head") : this.device?.bulletinVisit?.head;
+      const at = store ? store.get("visit:at") : this.device?.bulletinVisit?.at;
       // A visit commit unknown here (a fresh clone, rewritten history) falls back to the last 7 days.
       if (typeof visit === "string" && await git.exists(visit).catch(() => false)) { base = visit; if (Number.isSafeInteger(at)) since = at; }
     }
@@ -719,13 +720,13 @@ class Bulletin {
       try { const from = base || await git.commitBefore(head, since); if (from !== head) files = await git.changes(from, head); }
       catch (error) { this.logger?.warn?.("notify.bulletin-files", { error: error?.name || "Error" }); files = []; }
     }
-    const vault = this.app.vault, lifecycle = documentLifecycle(this.app), inRange = new Set(commits.map(commit => commit.sha));
+    const vault = this.app.vault, lifecycle = api ? documentLifecycle(this.app) : null, inRange = new Set(commits.map(commit => commit.sha));
     const exists = path => Boolean(vault.getAbstractFileByPath(path));
-    const resolve = path => { try { const found = api.moves?.resolve?.(path); return typeof found === "string" && found ? found : null; } catch { return null; } };
+    const resolve = path => { try { const found = api?.moves?.resolve?.(path); return typeof found === "string" && found ? found : null; } catch { return null; } };
     const fate = path => { try { return lifecycle?.status?.(path) || {}; } catch { return {}; } };
     // A page that arrived at `path` by a move inside the range from another place than the row's own first name.
     const arrived = (path, start) => {
-      try { const last = api.moves?.history?.(path)?.at(-1); return Boolean(last && last.from !== start && (last.sha ? inRange.has(last.sha) : last.at >= since)); }
+      try { const last = api?.moves?.history?.(path)?.at(-1); return Boolean(last && last.from !== start && (last.sha ? inRange.has(last.sha) : last.at >= since)); }
       catch { return false; }
     };
     const plain = path => typeof path === "string" && safePath(path, "") && !hiddenPath(path) && !protectedPath(path) && !archivedPath(path, this.app) && !inStore(path) && !isPersonalTaskPath(path);
@@ -736,12 +737,18 @@ class Bulletin {
     const shown = (path, gone = false) => plain(path) && (gone || (this.allowed(path, api) && !kept(path)));
     const pages = feed.placeRows(feed.pageRows(commits), { exists, resolve, fate, arrived, shown });
     const attachments = feed.attachmentRows(files, { exists, resolve, shown: path => plain(path) && !ORBIT_FILES.has(path.split("/").at(-1)), since: base ? 0 : since });
-    const records = this.bulletinRecords(api, { since, until: now, exists, resolve, shown });
+    const records = api ? this.bulletinRecords(api, { since, until: now, exists, resolve, shown }) : [];
     const releases = (await this.releases().catch(() => [])).map(record => ({ type: "release", login: record.by, at: Date.parse(record.at), path: record.path, title: record.title, summary: record.summary }))
       .filter(item => Number.isFinite(item.at) && item.at >= since && item.at <= now);
     const events = [...pages, ...attachments, ...records, ...releases];
+    let roster = api ? memberList(api) : [];
+    if (!api) {
+      const logins = new Set(commits.map(c => c.login).filter(validLogin));
+      for (const m of await this.maintainerLogins().catch(() => [])) logins.add(m);
+      roster = [...logins].sort().map(id => ({ id, label: id }));
+    }
     span?.end?.({ range, commits: commits.length, files: files.length, events: events.length });
-    return { head, since, more, actor, roster: memberList(api), events };
+    return { head, since, more, actor, roster, events };
   }
   // Events from Identity's records as they are now (team-feed.js recordEvents), with the titles of comment topics.
   bulletinRecords(api, { since, until, exists, resolve, shown }) {
@@ -828,13 +835,15 @@ class Bulletin {
   async markVisit(head = "") {
     const going = () => !this.active || this.unloading === true;
     if (going()) throw new Error("Orbit Notify is unloading.");
-    const api = this.provider(), actor = api?.getActor?.();
-    if (!actor || !this.sameIdentity(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
-    const store = await this.ensureAccount(actor, api), at = head || await (await this.gitReader()).head();
+    const api = this.provider(), actor = api?.getActor?.() || "";
+    if (api && (!actor || !this.sameIdentity(actor, api))) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
+    const store = api ? await this.ensureAccount(actor, api) : null, at = head || await (await this.gitReader()).head();
     if (going()) throw new Error("Orbit Notify is unloading.");
-    if (!store) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
+    if (api && !store) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
     if (!at) throw new Error("Team activity needs a vault that is a Git repository with commits.");
-    store.setMany({ "visit:head": at, "visit:at": Date.now() });
+    const now = Date.now();
+    if (store) store.setMany({ "visit:head": at, "visit:at": now });
+    else this.saveDevice({ bulletinVisit: { head: at, at: now } }, { quiet: true });
   }
   // A row's place, by the suite's reveal functions: the page (where a click opens notes), the comment thread at its
   // passage or in its task or decision, the decision, the task, a review page at its banner, an attachment, a release.
@@ -845,13 +854,13 @@ class Bulletin {
       case "created": case "edited": case "moved": return openPlace(this.app, { path: page(row.path) }, { mode });
       case "attachment": { const path = page(row.members?.[0]?.path || row.path); return this.app.workspace.openLinkText(path, "", mode === "tab" ? "tab" : mode === "split" ? "split" : false); }
       case "thread": case "reply": case "resolved": {
-        const topic = row.topic || {}, details = { commentId: row.id };
+        const topic = row.topic || {}, details = { commentId: row.id, sourcePath: row.path, event };
         if (topic.kind === "task") return this.openTask(topic.id, details);
         if (topic.kind === "decision") return this.openDecision(topic.id, details);
         return nav.revealThread(this.app, { topicId: topic.id, commentId: row.id, comments: api?.comments, path: row.path }, { newLeaf: mode });
       }
-      case "decision": case "vote": case "closed": return this.openDecision(row.id);
-      case "task": case "assigned": case "completed": return this.openTask(row.id);
+      case "decision": case "vote": case "closed": return this.openDecision(row.id, { sourcePath: row.path, event });
+      case "task": case "assigned": case "completed": return this.openTask(row.id, { sourcePath: row.path, event });
       case "review": case "approved": case "changes": return nav.revealPage(this.app, page(row.path), { newLeaf: mode });
       case "release": return this.openRelease(row.path, "notes", event);
       default: return null;

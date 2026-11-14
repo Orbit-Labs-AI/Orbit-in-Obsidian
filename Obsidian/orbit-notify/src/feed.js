@@ -16,6 +16,7 @@
 // change starts a new row.
 const { archivedPath, within, safePath } = require("../../orbit-collab-core/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
+const { readGitHeadSignature } = require("./common");
 const { rowId, FEED } = require("../../orbit-collab-core/notifications");
 const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000, DAY = 86400000, BACKFILL_DAYS = 30;
 // A batch over 2,000 paths or 30 seconds is split; a single commit is analyzed whatever its size.
@@ -65,6 +66,7 @@ class ActivityFeed {
   // Pages with a change by another member that is still being edited (held): their mention reminders stay quiet, and the
   // feed's row announces the finished change.
   held(actor, path) { return this.memory.actor === actor && this.memory.held.has(path); }
+  hasHeld(actor) { return this.memory.actor === actor && this.memory.held.size > 0; }
   modules() { return { ...require("../../orbit-collab-core/git-history"), ...require("../../orbit-collab-core/activity") }; }
   root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
   // Healthy means Git answered, a cursor exists and the last run succeeded; only then do mention reminders stay quiet.
@@ -89,12 +91,18 @@ class ActivityFeed {
   relevant(path, api) { return typeof path === "string" && safePath(path) && !inStore(path) && this.allowed(path, api); }
   async once(actor, api, { force = false } = {}) {
     if (this.disposed) return {};
-    if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; }
+    if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; this.lastHeadSig = ""; this.lastHeadCursor = ""; }
     if (this.memory.actor !== actor) this.memory = this.fresh(actor);
     if (!force && this.clock() < this.retryAt) return {};
+    const root = this.root();
+    const headSig = root ? await readGitHeadSignature(root) : "";
+    const cursorNow = this.delivery.cursor(actor);
+    if (!force && headSig && headSig === this.lastHeadSig && cursorNow && cursorNow === this.lastHeadCursor && !this.hasHeld(actor) && !this.memory.backfill && this.status.state === "ok") {
+      return {};
+    }
     let result = {};
     try {
-      if (!this.root()) throw new Error("Git activity needs a desktop vault folder.");
+      if (!root) throw new Error("Git activity needs a desktop vault folder.");
       const modules = this.modules(), { planBatch } = modules, git = await this.git(), checked = `${git.root}\0${git.gitPath}`;
       // The repository check runs once per root and Git binary; any failure repeats it.
       if (this.checked !== checked) { if (!(await git.available())) throw new Error("The vault is not a Git repository with commits."); this.checked = checked; }
@@ -136,7 +144,13 @@ class ActivityFeed {
       const settled = plan.action === "settle" || plan.action === "rewritten";
       const freshUntil = settled ? this.clock() + GRACE : this.status.freshUntil || 0;
       this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil, catchingUp: Boolean(result.more) }; this.retryAt = 0;
-    } catch (error) { await this.fail(actor, api, error); result = {}; }
+      if (headSig && !result.more && !this.hasHeld(actor)) {
+        this.lastHeadSig = headSig;
+        this.lastHeadCursor = this.delivery.cursor(actor) || "";
+      } else if (force || result.more) {
+        this.lastHeadSig = "";
+      }
+    } catch (error) { this.lastHeadSig = ""; await this.fail(actor, api, error); result = {}; }
     return result;
   }
   // The window base..head: its non-merge commits (git.log with details) and its graph (git.graph). While HEAD moves on (a

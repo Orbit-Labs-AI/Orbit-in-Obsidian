@@ -13,6 +13,7 @@
 // Record events (comments, decisions and votes, tasks, reviews) come from the records as they are now. Nothing here
 // touches the vault, Git or the DOM, and no text a function receives is kept.
 const { plainText } = require("../../orbit-collab-core/notifications");
+const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
 
 // Every kind of activity the type filter offers, by section: [id, section, Lucide icon, English label]. Moves and renames
 // are off by default (a folder move would otherwise fill the feed).
@@ -353,11 +354,10 @@ function groupRows(rows, grouping = "day") {
 // it added and removed, compared as a multiset of trimmed lines, and the first added sentence (or, when it only removed
 // text, the first removed one) as plain text. Lines of code and math blocks count but never become the sentence (an
 // inserted Orbit decision block is JSON); a new page's first sentence skips headings when there is a paragraph.
-const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
 function bodyLines(text) {
-  const raw = String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, ""), front = FRONTMATTER.exec(raw), lines = [];
+  const raw = splitFrontmatter(text, null).body.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"), lines = [];
   let fence = "";
-  for (const line of (front ? raw.slice(front[0].length) : raw).split("\n")) {
+  for (const line of raw.split("\n")) {
     const value = line.trim(), marker = /^(`{3,}|~{3,}|\$\$)/.exec(value)?.[1] || "";
     if (!value) continue;
     if (marker && (!fence || (marker[0] === fence[0] && marker.length >= fence.length))) {

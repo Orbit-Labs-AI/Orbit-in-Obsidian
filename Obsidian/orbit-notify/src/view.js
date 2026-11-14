@@ -3,6 +3,7 @@
 // suite's UI kit (orbit-collab-core/ui-kit.js, 0.1.0-dev.6); its rows keep their cards.
 const { ItemView, Menu, Component, MarkdownRenderer, Keymap } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
+const { sanitizeRenderedDom } = require("../../orbit-core/markdown/safe-markdown");
 const { displayName, activityText, reminderText, quote, plainText, plainTitle } = require("../../orbit-collab-core/notifications");
 const { MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
 const { mentionSpans } = require("../../orbit-collab-core/markdown");
@@ -904,7 +905,7 @@ class ReminderView extends ItemView {
   // the overflow menu. Every button is also an api.actions(id) entry. While one runs, the card's other buttons wait;
   // progress shows on the button and errors on the row; an action that finishes the work archives the to-do.
   todoActions(bar, row, data, facts, error, menu) {
-    const { actor, api } = data, plugin = this.plugin, category = row.category, path = row.targetId;
+    const { actor, api } = data, plugin = this.plugin, category = row.category, path = row.kind === "page" ? plugin.pageTarget(row.targetId, api) : row.targetId;
     const add = (id, label, task, { primary = false, button = primary, quiet = false, icon = "", archive = false, text = "" } = {}) => {
       const run = this.rowAction(actor, api, error, async (control, event) => {
         const others = control ? [...bar.querySelectorAll("button")].filter(other => other !== control && !other.disabled) : [];
@@ -934,29 +935,36 @@ class ReminderView extends ItemView {
         control?.classList.toggle("orbit-review-approve", to === "approved");
       });
       // The author (or the member whose agent wrote the page) also opens the page to revise it.
-      if (category === "page-revise") add("open", "Open document", (_control, event) => plugin.openReminder(actor, row.id, api, row, event), { button: true, primary: !steps.length });
+      if (category === "page-revise" || (!steps.length && path)) add("open", "Open document", (_control, event) => plugin.openReminder(actor, row.id, api, row, event), { button: true, primary: !steps.length });
     } else if (category === "document-review") add("open", "Open document", (_control, event) => plugin.openReminder(actor, row.id, api, row, event), { primary: true });
     else if (["assignment", "deadline"].includes(category)) {
-      // Complete and Submit for acceptance side by side; a task already submitted shows that state and keeps Complete.
-      add("complete", "Complete", () => plugin.completeTask(actor, api, row.targetId), { primary: true, archive: true });
-      if (record(api, "task", row.targetId)?.values?.status !== "in-review") add("submit", "Submit for acceptance", () => plugin.submitTask(actor, api, row.targetId), { button: true });
-      // The picker commits only an explicit choice; the save is guarded like completion and reports on the row as it is then.
-      if (!row.due) menu.push(["Set due date", "calendar", () => {
-        const anchor = bar.querySelector('[data-action="complete"]') || bar;
-        try {
-          plugin.pickDue(anchor, row, due => this.rowAction(actor, api, error, async () => {
-            await plugin.setDue(actor, api, row.targetId, due); plugin.markTodos([row.id], true, { quiet: true });
-          })({}));
-        } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); }
-      }, "due"]);
+      const taskRecord = record(api, "task", row.targetId), sourcePath = row.sourcePath || taskRecord?.source?.path || "";
+      if (typeof plugin.boardApi()?.updateTask === "function") {
+        // Complete and Submit for acceptance side by side; a task already submitted shows that state and keeps Complete.
+        add("complete", "Complete", () => plugin.completeTask(actor, api, row.targetId), { primary: true, archive: true });
+        if (taskRecord?.values?.status !== "in-review") add("submit", "Submit for acceptance", () => plugin.submitTask(actor, api, row.targetId), { button: true });
+        // The picker commits only an explicit choice; the save is guarded like completion and reports on the row as it is then.
+        if (!row.due) menu.push(["Set due date", "calendar", () => {
+          const anchor = bar.querySelector('[data-action="complete"]') || bar;
+          try {
+            plugin.pickDue(anchor, row, due => this.rowAction(actor, api, error, async () => {
+              await plugin.setDue(actor, api, row.targetId, due); plugin.markTodos([row.id], true, { quiet: true });
+            })({}));
+          } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); }
+        }, "due"]);
+      } else if (sourcePath) {
+        add("open", "Open document", (_control, event) => plugin.openPath(sourcePath, 0, api, event), { primary: true });
+      }
     } else if (["vote", "decision-edited"].includes(category)) {
       // A plain vote (one choice, no Other) is answered on the card: one button per option casts the ballot through
       // Decisions (its rules and the journal's); the dialog stays in the menu. Other votes open the dialog.
+      const decisions = plugin.decisionsApi();
       const decision = record(api, "decision", row.targetId), values = decision?.values, options = Array.isArray(values?.options) ? values.options : [];
+      const docPath = values?.document || row.sourcePath || "";
       // A conflicted own ballot is resolved in the dialog (Decisions refuses a ballot over it), so it keeps the dialog.
       const own = record(api, "ballot", `${row.targetId}--${actor}`), clash = Object.keys(own?.conflicts || {}).length > 0;
       const plain = !clash && facts.vote?.phase === "voting" && decision && !decision.archived && values.mode === "single" && !values.allowOther && options.length >= 2 && options.length <= OPTION_MAX
-        && options.every(option => typeof option?.id === "string" && option.id && option.id !== "other" && typeof option.label === "string") && typeof plugin.decisionsApi()?.vote === "function";
+        && options.every(option => typeof option?.id === "string" && option.id && option.id !== "other" && typeof option.label === "string") && typeof decisions?.vote === "function";
       if (plain) {
         const ballot = record(api, "ballot", `${row.targetId}--${actor}`)?.values, mine = ballot && !ballot.withdrawn ? ballot.choices || [] : [];
         for (const option of options) {
@@ -964,12 +972,24 @@ class ReminderView extends ItemView {
           // After an edit, the choice cast before it is marked: choosing it again confirms it.
           if (mine.includes(option.id)) { control.classList.add("is-current"); control.setAttribute("aria-pressed", "true"); }
         }
-        add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { icon: "vote", archive: true });
-      } else add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
+        add("vote", "Cast your vote", (_control, event) => plugin.openDecision(row.targetId, { ballot: true, sourcePath: docPath, event }), { icon: "vote", archive: true });
+      } else if (decisions || !docPath) {
+        add("vote", "Cast your vote", (_control, event) => plugin.openDecision(row.targetId, { ballot: true, sourcePath: docPath, event }), { primary: true, archive: true });
+      } else {
+        add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
+      }
     }
-    else if (category === "draft") add("start", "Start voting", () => plugin.openDecision(row.targetId), { primary: true });
+    else if (category === "draft") {
+      const docPath = record(api, "decision", row.targetId)?.values?.document || row.sourcePath || "";
+      if (plugin.decisionsApi() || !docPath) add("start", "Start voting", (_control, event) => plugin.openDecision(row.targetId, { sourcePath: docPath, event }), { primary: true });
+      else add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
+    }
     // Ending a vote happens in the dialog: decision-close stays until the vote is closed (opening the dialog is not the end).
-    else if (["expired", "decision-close"].includes(category) && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: category === "expired" });
+    else if (["expired", "decision-close"].includes(category) && !facts.archived) {
+      const docPath = record(api, "decision", row.targetId)?.values?.document || row.sourcePath || "";
+      if (plugin.decisionsApi() || !docPath) add("close", "End voting", (_control, event) => plugin.openDecision(row.targetId, { sourcePath: docPath, event }), { primary: true, archive: category === "expired" });
+      else add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
+    }
     else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
     else if (category === "release-update") {
       // Copying the prompt is the step that leads to the update; the button confirms in place.
@@ -985,7 +1005,7 @@ class ReminderView extends ItemView {
       add("restart", "Restart Obsidian", async () => { await plugin.restartObsidian(); return false; }, { icon: "rotate-ccw" });
     }
     else if (category === "comment-mention" || (row.sender && row.commentId)) add("reply", "Reply", (_control, event) => plugin.openReminder(actor, row.id, api, row, event), { primary: true });
-    if (row.kind === "page") {
+    if (row.kind === "page" && path) {
       add("history", "Review trajectory", () => plugin.openHistory(path), { icon: "git-graph" });
       if (typeof plugin.boardApi()?.openReviews === "function") add("board", "View on the board", () => plugin.boardApi().openReviews(path), { icon: "kanban-square" });
     }
@@ -1041,6 +1061,7 @@ class ReminderView extends ItemView {
       const target = doc.createElement("div");
       entry.ready = this.rendering(() => (this.excerpts.has(key) ? MarkdownRenderer.render(this.app, source.text, target, source.sourcePath || "", component) : null)).then(() => {
         if (!this.excerpts.has(key)) return;
+        sanitizeRenderedDom(target);
         // Task checkboxes in an excerpt are pictures of the note, never controls: a click on them opens the row (0.1.0).
         for (const box$ of target.querySelectorAll("input[type=checkbox]")) { box$.disabled = true; box$.tabIndex = -1; }
         body.replaceChildren(...target.childNodes); this.decorate(body, api); this.measure(entry);

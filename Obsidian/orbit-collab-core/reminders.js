@@ -1,7 +1,7 @@
 "use strict";
 
 const { Modal } = require("obsidian");
-const { digest, mentions, archivedPath } = require("./markdown");
+const { digest, mentions, archivedPath, protectedPath } = require("./markdown");
 const { t } = require("./i18n");
 const kit = require("./ui-kit");
 const clean = record => record && !Object.keys(record.conflicts || {}).length;
@@ -198,13 +198,25 @@ async function revealThread(app, { topicId, commentId = "", comments = null, pat
   if (location?.status === "attached" && location.to > location.from) return revealInNote(app, { path: at, from: location.from, to: location.to, line: location.line }, options);
   return revealInNote(app, { path: at, line: Number.isInteger(location?.line) ? location.line : line }, options);
 }
+function resolveMovedPage(app, path, moves) {
+  if (typeof path !== "string" || !path) return "";
+  let current = path;
+  if (!app?.vault?.getAbstractFileByPath?.(current) && typeof moves?.resolve === "function") {
+    try { const next = moves.resolve(current); if (typeof next === "string" && next) current = next; } catch { /* Keep stored path. */ }
+  }
+  return archivedPath(current, app) || protectedPath(current) ? "" : current;
+}
 // A reminder row (collectReminders, or Notify's own rows of the same shape) opened by the matrix. get(kind, id) reads the
 // journal; comments is Identity's CommentsService for the thread fallback; `options` are the reveal options of a page or
 // a thread (also read from the second argument's `newLeaf` and `leaf` when no fourth argument is given).
-async function openReminderTarget(app, row, { get = () => null, comments = null, newLeaf, leaf } = {}, options = undefined) {
+async function openReminderTarget(app, row, { get = () => null, comments = null, moves = null, newLeaf, leaf } = {}, options = undefined) {
   const reveal = options ?? (newLeaf !== undefined || leaf ? { ...(newLeaf !== undefined ? { newLeaf } : {}), ...(leaf ? { leaf } : {}) } : undefined);
   const extra = row.commentId ? { commentId: row.commentId } : undefined;
-  if (row.kind === "page") return revealPage(app, row.targetId, reveal);
+  if (row.kind === "page") {
+    const target = resolveMovedPage(app, row.targetId, moves);
+    if (!target) throw new Error(t("This page is no longer available."));
+    return revealPage(app, target, reveal);
+  }
   if (row.kind === "document") return revealThread(app, { topicId: row.targetId, commentId: row.commentId || "", comments, path: row.sourcePath || "" }, reveal);
   if (row.kind === "decision") return openDetails(app, "orbit-decisions", row.targetId, extra);
   if (row.kind === "task") {
@@ -456,15 +468,20 @@ class ReminderService {
     return { id, acknowledged: true, deviceLocal: !this.store };
   }
   async open(row) {
-    const current = this.list().find(item => item.id === row.id);
+    const list = this.list();
+    let current = list.find(item => item.id === row.id);
+    if (!current && row.kind === "page") {
+      const moved = resolveMovedPage(this.app, row.targetId, this.plugin?.moves);
+      if (moved) current = list.find(item => item.kind === "page" && item.targetId === moved && item.category === row.category);
+    }
     if (!current) throw new Error(t("Reminder changed or disappeared; refresh before opening it."));
     if (current.kind === "page") {
-      // list() just rechecked the scope, the archive and the review front matter for this path.
-      const file = this.app.vault.getAbstractFileByPath(current.targetId);
-      if (!file || file.extension !== "md" || file.path !== current.targetId) throw new Error(t("This page is no longer available."));
+      const target = resolveMovedPage(this.app, current.targetId, this.plugin?.moves);
+      const file = target ? this.app.vault.getAbstractFileByPath(target) : null;
+      if (!file || file.extension !== "md" || file.path !== target) throw new Error(t("This page is no longer available."));
     }
     // The matrix never opens a sidebar: a thread opens at its passage, a task or decision in its details.
-    await openReminderTarget(this.app, current, { get: (kind, id) => this.plugin.api.get(kind, id), comments: this.plugin.commentsService });
+    await openReminderTarget(this.app, current, { get: (kind, id) => this.plugin.api.get(kind, id), comments: this.plugin.commentsService, moves: this.plugin?.moves });
   }
   async show() {
     // Diagnostics render inside the inbox instead of a toast; only an unloaded service refuses.

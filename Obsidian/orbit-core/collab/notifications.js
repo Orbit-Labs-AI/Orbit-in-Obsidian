@@ -358,7 +358,9 @@ class NotificationDelivery {
     const call = (name, fallback) => (...args) => { try { return typeof shared[name] === "function" ? shared[name](...args) : fallback; } catch { return fallback; } };
     // read(row): whether the member read that activity row on any device (the account's read marks); the row's own flag otherwise.
     const read = typeof shared.read === "function" ? call("read", false) : row => row?.read === true;
-    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined), read };
+    const readReminder = typeof shared.readReminder === "function" ? call("readReminder", false) : id => this.shared.seen(id, false);
+    const archived = typeof shared.archived === "function" ? call("archived", false) : () => false;
+    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined), read, readReminder, archived };
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
@@ -472,7 +474,7 @@ class NotificationDelivery {
       const banner = [], quiet = [], previous = new Map(), shared = this.shared;
       const reserve = group => { if (!previous.has(group)) previous.set(group, bucket.folds[group]); bucket.folds[group] = now; };
       // Another device of the account that delivered or read a row already told the member: no second banner.
-      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false && !shared.seen(row.id, true) ? banner : quiet).push({ activity: true, row });
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false && !shared.seen(row.id, true) && !shared.read(row) ? banner : quiet).push({ activity: true, row });
       // Snoozes follow the account: a snooze newer than this device's own receipt applies here too.
       for (const row of rows) {
         const snooze = shared.snooze(row.id), entry = bucket.receipts[row.id];
@@ -492,7 +494,7 @@ class NotificationDelivery {
         }
         const waiting = row.kind === "page" && entry?.status === "pending";
         if (waiting && entry.until > now) continue;
-        if (row.acknowledged || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
+        if (row.acknowledged || shared.archived(row) || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
         const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
         // An expired snooze is the member's own request, so it fires once per account: not when another device of the
         // account already delivered it after the snooze was set.
@@ -503,10 +505,11 @@ class NotificationDelivery {
         const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
         if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
         // Release to-dos stay quiet: their activity row carries the banner.
-        const silent = !snoozed && (announced || row.kind === "release" || shared.seen(row.id, false) || (kind && next.kinds[kind] === false)
-          || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
-          || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now))
-          || (task && this.recent(next, bucket, `task:${row.targetId}`, now)));
+        const silent = row.kind === "release" || shared.readReminder(row.id) || (kind && next.kinds[kind] === false)
+          || (!snoozed && (announced || shared.seen(row.id, false)
+            || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
+            || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now))
+            || (task && this.recent(next, bucket, `task:${row.targetId}`, now))));
         (silent ? quiet : banner).push({ activity: false, row });
         if (!silent && row.kind === "page") reserve(`review:${row.targetId}`);
         // A task reminder that banners first holds the task's group, so the Git feed's assigned-task row for it folds.
