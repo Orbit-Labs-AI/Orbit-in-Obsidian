@@ -12,7 +12,7 @@ const REVIEW_OPTION_IDS = "approve,revise";
 const reviewShape = values => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map(option => option.id).join(",") === REVIEW_OPTION_IDS;
 // The tie-breaker waits this long after voting stopped, so a ballot cast just before on another device can sync first:
 // the grace period of the core's vote computation (VOTE_GRACE_MS), during which decision format 2 counts the votes.
-const GRACE_MS = require("./core").VOTE_GRACE_MS;
+const { VOTE_GRACE_MS: GRACE_MS } = require("../../orbit-core/collab/core-constants");
 
 // The result a tally implies: { kind: "single" | "multiple", winner?, tied?: [ids], empty, belowQuorum }, as core
 // tallyDecision computes it (leaving void ballots out); an empty one for a view's placeholder tally without a result.

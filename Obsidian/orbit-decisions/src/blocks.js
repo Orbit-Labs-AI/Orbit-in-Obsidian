@@ -5,7 +5,7 @@
 const { TFile } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { safePath, archivedPath } = require("../../orbit-core/collab/markdown");
-const { parseDecisionBlock } = require("./core");
+const { parseDecisionBlock } = require("../../orbit-core/collab/decisions-tally");
 const { blockedAtLine } = require("./placement");
 const { fenceOpener, fencedBlocks, isDecisionFence, splitLinePrefix, quoteBlankLine, unquote } = require("./fences");
 const { listItem } = require("./lists");
