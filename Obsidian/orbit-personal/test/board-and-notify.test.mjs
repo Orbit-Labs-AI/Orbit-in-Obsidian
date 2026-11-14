@@ -340,7 +340,7 @@ describe("Orbit Notify Personal fixes (PERF-01, PERF-13)", () => {
       day,
       local: { changes: 3 },
       outside: { changes: i % 3 === 0 ? 1 : 0 },
-      terms: [[`topic${i}`, 3, 1, "note1"]],
+      terms: [[`topic${i}`, 3, 1, "note1 note2 note3"]],
       pages: { "note.md": [(i % 5) * 400 + 200, 20, i % 3 === 0 ? 150 : 0, 0, i % 3 === 0 ? 12 : 4] },
       hours: new Array(24).fill(0).map((_, h) => (h === 10 ? 2 : 0)),
     }));

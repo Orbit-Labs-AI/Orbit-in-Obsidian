@@ -190,7 +190,7 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
         enumerable: true,
         configurable: true,
         get() {
-          if (!dayTermsCache.has(key)) dayTermsCache.set(key, { total: rankTerms([rawTerms], { max: DAY_TERMS }), series: {} });
+          if (!dayTermsCache.has(key)) dayTermsCache.set(key, { total: rankTerms([rawTerms], { max: DAY_TERMS, allowNamed: true }), series: {} });
           return dayTermsCache.get(key);
         },
       });
@@ -207,7 +207,7 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
     scores: { table: SCORE, total: own.score, series: {}, own, previous: previousScore,
       daily: { total: keys.map(key => (real(key) ? dayScoreOf(metricsOf(key), SCORE) : 0)), series: {} }, rolling: { total: rolling, series: {} } },
     folders: { total: foldersOf(kept, byDay), series: {} },
-    keywords: { total: rankTerms(kept.map(key => byDay.get(key)?.terms), { max: TERMS }), series: {}, days: dayTerms },
+    keywords: { total: rankTerms(kept.map(key => byDay.get(key)?.terms), { max: TERMS, allowNamed: true }), series: {}, days: dayTerms },
     hours: { total: hours, series: {} },
     links: linksOf(kept, byDay),
     notices: { series: {} },

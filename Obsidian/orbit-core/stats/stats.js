@@ -339,7 +339,7 @@ function dayTerms(pages, { locale = "zh", max = 40, nameOf = null, keyOf = null 
     .map(([term, entry]) => [term, entry.pages, entry.named, [...entry.keys].join(" ")]);
 }
 
-function rankTerms(lists, { max = 60, exclude = null, keyMap = null } = {}) {
+function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed = false } = {}) {
   const terms = new Map();
   const resolveKey = keyMap instanceof Map
     ? key => keyMap.get(key) || key
@@ -350,7 +350,8 @@ function rankTerms(lists, { max = 60, exclude = null, keyMap = null } = {}) {
     for (const entry of list || []) {
       if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "number" || !(entry[1] > 0) || exclude?.has(entry[0])) continue;
       let item = terms.get(entry[0]);
-      if (!item) terms.set(entry[0], item = { pages: new Set(), unkeyed: 0 });
+      if (!item) terms.set(entry[0], item = { pages: new Set(), unkeyed: 0, named: false });
+      if (entry[2]) item.named = true;
       const rawKeys = typeof entry[3] === "string" ? entry[3].trim() : "";
       if (rawKeys) {
         for (const key of rawKeys.split(" ")) {
@@ -365,7 +366,7 @@ function rankTerms(lists, { max = 60, exclude = null, keyMap = null } = {}) {
   const ranked = [];
   for (const [term, item] of terms) {
     const pages = item.pages.size + item.unkeyed;
-    if (pages >= MIN_PAGES) ranked.push([term, pages]);
+    if (pages >= MIN_PAGES || (allowNamed && item.named)) ranked.push([term, pages]);
   }
   return topTerms(ranked, max);
 }
