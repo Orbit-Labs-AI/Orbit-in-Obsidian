@@ -24,8 +24,11 @@
 // counts the days that were recorded only: the totals (every figure) and the previous period's, the folders, the hours,
 // the links and the keywords; an estimated day is listed in `coverage.estimated`, which the view reads to give it no
 // value in a figure's line or the trend.
+// Keywords count notes, not occurrences: core/stats.js rankTerms reads the records' terms (change-stats.js) and keeps a
+// term that a note's name holds or that the text of three different notes holds, within the day or within the period;
+// its value is the sum of the notes it was written on, a note once a day.
 const { t } = require("../../../core/i18n");
-const { dayKey, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf, mergeTerms, linkWeight } = require("../../../core/stats");
+const { dayKey, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf, rankTerms, linkWeight } = require("../../../core/stats");
 const { STATUSES } = require("../../../core/personal-tasks");
 
 const METRICS = Object.freeze(["pages", "created", "deleted", "words", "removed", "agentPages", "agentWords", "agentRemoved", "changes", "files", "tasksCreated", "tasksDone",
@@ -42,7 +45,8 @@ const SCORE = deepFreeze({ curve: "sqrt", week: 7, dimensions: [
 const LINK_WEIGHTS = Object.freeze({ together: 1 });
 // The score reads at least this many days.
 const SCORE_DAYS = 7;
-// The periods an agent can ask for; terms of a period, folders and links kept; how far back the heat map reaches.
+// The periods an agent can ask for; terms of a period and of a day, folders and links kept; how far back the heat map
+// reaches.
 const PERIODS = Object.freeze([7, 30, 90, 365]), TERMS = 60, DAY_TERMS = 40, FOLDERS = 12, LINKS = 200, HEAT_DAYS = 371;
 // The page flags of a day record (change-stats.js): changed by the local source, by an outside source.
 const BY_LOCAL = 4, BY_OUTSIDE = 8;
@@ -145,7 +149,8 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
   for (const key of kept) {
     const record = byDay.get(key);
     if (Array.isArray(record?.hours)) { const row = hours[weekdayOf(key)]; record.hours.slice(0, 24).forEach((value, hour) => { row[hour] += number(value); }); }
-    if (Array.isArray(record?.terms) && record.terms.length) dayTerms[key] = { total: mergeTerms([record.terms], DAY_TERMS), series: {} };
+    const terms = Array.isArray(record?.terms) && record.terms.length ? rankTerms([record.terms], { max: DAY_TERMS }) : [];
+    if (terms.length) dayTerms[key] = { total: terms, series: {} };
   }
   const heatFrom = [addDays(to, 1 - HEAT_DAYS), first || to].sort(byText).at(-1);
   const tasks = { ...emptyTasks(), ...(project.tasks || {}) };
@@ -158,7 +163,7 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
     scores: { table: SCORE, total: own.score, series: {}, own, previous: previousScore,
       daily: { total: keys.map(key => (real(key) ? dayScoreOf(metricsOf(key), SCORE) : 0)), series: {} }, rolling: { total: rolling, series: {} } },
     folders: { total: foldersOf(kept, byDay), series: {} },
-    keywords: { total: mergeTerms(kept.map(key => byDay.get(key)?.terms), TERMS), series: {}, days: dayTerms },
+    keywords: { total: rankTerms(kept.map(key => byDay.get(key)?.terms), { max: TERMS }), series: {}, days: dayTerms },
     hours: { total: hours, series: {} },
     links: linksOf(kept, byDay),
     notices: { series: {} },

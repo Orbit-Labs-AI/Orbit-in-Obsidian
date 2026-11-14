@@ -3,7 +3,7 @@
 // (change-log.js), which records what changed but never text. Per local day and per source ("local": the person in
 // Obsidian on this device; "outside": everything else, as the change log tells them apart) it counts the note changes,
 // the pages created and deleted, the attachments added, the hour of each note change, the tasks created and completed and
-// the review steps; per page the words added and removed; and the day's most frequent words.
+// the review steps; per page the words added and removed; and the day's keywords, by the notes they were written in.
 //
 // A note's words: the body below the properties block, without hidden blocks (`%% … %%` and `<!-- … -->`, also across
 // lines: core/stats.js hiddenLines runs over the lines in order), counted line by line on the visible text as lineDelta
@@ -32,19 +32,32 @@
 // words; a rename moves the fingerprint and the text and counts only what its text changed.
 //
 // Files, in the change log's device folder: stats/<YYYY-MM>.json, one per local month, written whole through a temporary
-// file: { version: 1, days: { "<YYYY-MM-DD>": record } } with the record
+// file: { version: 2, days: { "<YYYY-MM-DD>": record } } with the record
 //   { day, estimated?: true, local: { changes, created, deleted, steps }, outside: { changes, created, deleted, steps },
-//     pages: { "<path>": [localAdded, localRemoved, outsideAdded, outsideRemoved, flags] }, terms: [[term, n], …],
-//     hours: [24 note changes by local hour], files, tasks: { created, completed }, reviews: { requested, approved, changes } }
+//     pages: { "<path>": [localAdded, localRemoved, outsideAdded, outsideRemoved, flags] },
+//     terms: [[term, pages, named, keys], …], hours: [24 note changes by local hour], files, tasks: { created, completed },
+//     reviews: { requested, approved, changes } }
 // steps: the tasks created or completed and the review steps of that source. flags: 1 created, 2 deleted, 4 changed by
-// the local source, 8 changed by an outside source (a change may count no words, so the words alone cannot say). terms:
-// the day's 400 most frequent words with their counts, from the added text of both sources (the board shows 40). A page
+// the local source, 8 changed by an outside source (a change may count no words, so the words alone cannot say). A page
 // is listed when its words changed, or when it was created or deleted; a change of properties or formatting alone counts
 // in `changes` only. stats/backfill.json notes the first run and the last entry counted: { version, at, from, wordsFrom,
 // estimated, last: { id, at } }. A device removes its own months older than the 13 months before the newest month it
-// holds, never by the clock alone: a clock more than a month past the newest month removes nothing in that session. A
-// file of a later version is left as it is: such a month is neither read nor written, and a later marker stops the
-// counting for the session.
+// holds, never by the clock alone: a clock more than a month past the newest month removes nothing in that session.
+//
+// Keywords count notes, not occurrences (the shape of core/stats.js dayTerms, which rankTerms reads): from the added text
+// of both sources, a term counts once for a note and day, however often the text repeats it, and the terms of the note's
+// name (its file name without `.md`) count for the note too. In `terms`, pages: on how many notes the term was written
+// that day; named: 1 when such a note's name holds it; keys: the pathKey of each of those notes, joined by spaces, so that
+// a note counts once a day and a period tells one note seen on several days from several notes. A term counts on at most
+// PAGE_KEYS notes a day, which also keeps a mass import from outweighing the days of writing. A day keeps DAY_TERMS
+// terms, by pages, then named, then term. The dashboard (stats-data.js) shows a term only when a note's name holds it or
+// the text of MIN_PAGES (3) different notes holds it within the day or period.
+//
+// Versions. 2: keywords count notes. A file of version 1, whose terms ([[term, n]]) counted how often a word was written,
+// is read without its keywords and written as version 2 when it is written next; the marker, whose fields are the same,
+// is written again as version 2 with the session's first write, so that a build of version 1 then leaves the files as
+// they are. A file of a later version is left as it is: such a month is neither read nor written, and a later marker
+// stops the counting for the session.
 //
 // History. At every start the change log's entries after the last one counted (a session of another build, up to the
 // log's 120 days) get their counts, pages without words. Once, when the first reading of the notes has finished, the days
@@ -58,11 +71,14 @@
 // synchronously (at most 1.5 s of reading) and the files are written.
 const fs = require("node:fs");
 const paths = require("node:path");
-const { countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, topTerms, dayKey, addDays } = require("../../../core/stats");
+const { countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, pathKey, dayKey, addDays } = require("../../../core/stats");
 const { archivedPath, protectedPath, safePath } = require("../../../core/markdown");
 const { LOCAL } = require("./change-log");
 
-const VERSION = 1, KEEP_MONTHS = 13, BACKFILL_DAYS = 365, DAY_TERMS = 400;
+// VERSION: the files this build writes; it reads version 1 as well (see the top). A day keeps DAY_TERMS keywords, and a
+// term counts on at most PAGE_KEYS notes a day.
+const VERSION = 2, KEEP_MONTHS = 13, BACKFILL_DAYS = 365, DAY_TERMS = 400, PAGE_KEYS = 12;
+const readable = version => version === 1 || version === VERSION;
 // Notes up to MAX_BYTES are read; keywords read at most TERM_CHARS of the text one note added in one batch.
 const MAX_BYTES = 1048576, TERM_CHARS = 65536;
 // Work runs in slices of SLICE_MS between idle moments; on quit, notes are read for DRAIN_MS at most. Files are written
@@ -78,6 +94,8 @@ const RECENT_NOTES = 64, TEXT_NOTE = 524288, TEXT_ALL = 16777216, PAIR_LINES = 2
 const FILL_LINES = 500;
 const CREATED = 1, DELETED = 2, BY_LOCAL = 4, BY_OUTSIDE = 8;
 const MONTH_FILE = /^(\d{4}-(?:0[1-9]|1[0-2]))\.json$/, DAY_KEY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/, ENTRY_ID = /^[0-9a-f]{40}$/;
+// A note's key in a keyword entry: core/stats.js pathKey, a 32-bit hash in base 36.
+const PAGE_KEY = /^[0-9a-z]{1,7}$/;
 const SIDES = Object.freeze(["local", "outside"]), REVIEW_STEPS = Object.freeze(["requested", "approved", "changes"]);
 // What the board shows under its grid (English; the interface's catalog translates each sentence): while the first
 // reading of the notes runs, and while statistics of a later version stop the counting.
@@ -277,6 +295,14 @@ function emptyDay(day) {
   return { day, local: { changes: 0, created: 0, deleted: 0, steps: 0 }, outside: { changes: 0, created: 0, deleted: 0, steps: 0 }, pages: {}, terms: [], hours: new Array(24).fill(0),
     files: 0, tasks: { created: 0, completed: 0 }, reviews: { requested: 0, approved: 0, changes: 0 } };
 }
+// A keyword entry as read from a file: [term, pages, named, keys] (see the top) with at most PAGE_KEYS keys, or null. An
+// entry of version 1, [term, n], counted how often a word was written, which says nothing of notes: it is left out.
+function termEntry(item) {
+  if (!Array.isArray(item) || item.length !== 4 || typeof item[0] !== "string" || !item[0] || !count$(item[1]) || (item[2] !== 0 && item[2] !== 1) || typeof item[3] !== "string") return null;
+  return [item[0], item[1], item[2], item[3].split(" ").filter(key => PAGE_KEY.test(key)).slice(0, PAGE_KEYS).join(" ")];
+}
+// The order in which a day keeps its keywords: by pages, then named, then term.
+const termOrder = (a, b) => b[1] - a[1] || b[2] - a[2] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 // A record as read from a file, in full shape, or null.
 function dayOf(key, value) {
   if (!DAY_KEY.test(key) || !isObject(value)) return null;
@@ -284,7 +310,7 @@ function dayOf(key, value) {
   if (value.estimated === true) record.estimated = true;
   for (const side of SIDES) for (const field of ["changes", "created", "deleted", "steps"]) record[side][field] = count$(value[side]?.[field]);
   for (const [path, row] of Object.entries(isObject(value.pages) ? value.pages : {})) if (path && Array.isArray(row) && row.length === 5) record.pages[path] = row.map(count$);
-  if (Array.isArray(value.terms)) record.terms = value.terms.filter(item => Array.isArray(item) && typeof item[0] === "string" && item[0] && count$(item[1])).slice(0, DAY_TERMS).map(([term, n]) => [term, n]);
+  if (Array.isArray(value.terms)) record.terms = value.terms.map(termEntry).filter(Boolean).slice(0, DAY_TERMS);
   if (Array.isArray(value.hours) && value.hours.length === 24) record.hours = value.hours.map(count$);
   record.files = count$(value.files);
   record.tasks = { created: count$(value.tasks?.created), completed: count$(value.tasks?.completed) };
@@ -319,7 +345,7 @@ class ChangeStats {
     // drawings met; the paths whose text could not be kept for their version (path → version); batches waiting for their
     // words ({ day, source, at, steps, next }) and how many waiting steps name each path.
     this.prints = new Map(); this.recent = new Map(); this.drawings = new Set(); this.refused = new Map(); this.queue = []; this.busy = new Map();
-    // Texts whose keywords wait for the worker ({ day, text }: what a flush counted), and whether a flush counts now.
+    // Texts whose keywords wait for the worker ({ day, path, text }: what a flush counted), and whether a flush counts now.
     this.terms = []; this.counting = false;
     // The next entry of the change log to count (-1 before the start); a new generation makes a running step give way;
     // `stepping`: the worker is reading a note for a waiting step.
@@ -523,8 +549,8 @@ class ChangeStats {
   }
   // The keywords of a text that a flush counted, into its day.
   nextTerms() {
-    const { day, text } = this.terms.shift();
-    try { const record = this.day(day); this.addTerms(record, text); this.dirty(record); } catch (error) { this.warn(error); }
+    const { day, path, text } = this.terms.shift();
+    try { const record = this.day(day); this.addTerms(record, path, text); this.dirty(record); } catch (error) { this.warn(error); }
   }
   // An idle moment once the slice's time is used.
   async breathe() { if (clock$() - this.sliceAt > SLICE_MS) { await this.pause(); this.sliceAt = clock$(); } }
@@ -604,14 +630,31 @@ class ChangeStats {
       // A move whose text changed is a change of the note as well.
       if (code === "R") { day[local ? "local" : "outside"].changes++; day.hours[new Date(batch.at).getHours()]++; }
       // Counting inside the change log's flush leaves the keywords to the worker (see NOW_NOTES).
-      if (result.text.trim()) { if (this.counting) this.terms.push({ day: batch.day, text: result.text.slice(0, TERM_CHARS) }); else this.addTerms(day, result.text); }
+      if (result.text.trim()) { if (this.counting) this.terms.push({ day: batch.day, path, text: result.text.slice(0, TERM_CHARS) }); else this.addTerms(day, path, result.text); }
       this.dirty(day);
     }
     this.prints.set(path, next);
     this.keep(path, body, next.total, read.stamp || undefined);
     if (read.stamp) this.log.setWords(path, read.stamp, next.total);
   }
-  addTerms(day, text) { day.terms = topTerms(termCounts(text.slice(0, TERM_CHARS), { into: new Map(day.terms) }), DAY_TERMS); }
+  // The keywords of one note's counted text, into its day (see the top): each term of the text and of the note's name
+  // counts the note once that day. A note already counted for a term, and a term already on PAGE_KEYS notes, count
+  // nothing more; a term of the name marks the entry `named` all the same.
+  addTerms(day, path, text) {
+    const named = termCounts(String(path).split("/").pop().replace(/\.md$/i, ""));
+    const found = new Set([...termCounts(text.slice(0, TERM_CHARS)).keys(), ...named.keys()]);
+    if (!found.size) return;
+    const key = pathKey(String(path)), terms = new Map(day.terms.map(entry => [entry[0], entry]));
+    for (const term of found) {
+      let entry = terms.get(term);
+      if (!entry) terms.set(term, entry = [term, 0, 0, ""]);
+      if (named.has(term)) entry[2] = 1;
+      const keys = entry[3] ? entry[3].split(" ") : [];
+      if (entry[1] >= PAGE_KEYS || keys.includes(key)) continue;
+      entry[1]++; entry[3] = [...keys, key].join(" ");
+    }
+    day.terms = [...terms.values()].sort(termOrder).slice(0, DAY_TERMS);
+  }
   forget(path) { this.prints.delete(path); this.recent.delete(path); this.drawings.delete(path); this.refused.delete(path); }
   // Keeps a note's body lines as the version counted last (the newest kept last), with their words when known. The measure
   // is the lines' size in memory, 2 bytes per UTF-16 code unit: at most TEXT_NOTE per note and TEXT_ALL in all, the notes
@@ -735,7 +778,8 @@ class ChangeStats {
   // A day's record, created on first use.
   day(key) { const days = this.month(key.slice(0, 7)).days; return days[key] || (days[key] = emptyDay(key)); }
   // A month as its file holds it. A file that does not parse counts as empty and is written anew; a file that cannot be
-  // read at all, or that a later version wrote (`broken`), is neither shown nor written over in this session.
+  // read at all, or that a later version wrote (`broken`), is neither shown nor written over in this session. A file of
+  // version 1 is read without its keywords (dayOf).
   readMonth(key) {
     const month = { days: {} };
     let data;
@@ -746,7 +790,7 @@ class ChangeStats {
       return error instanceof SyntaxError ? month : { days: {}, broken: true };
     }
     if (typeof data?.version === "number" && data.version > VERSION) return { days: {}, broken: true };
-    if (data?.version !== VERSION || !isObject(data.days)) return month;
+    if (!readable(data?.version) || !isObject(data.days)) return month;
     for (const [day, value] of Object.entries(data.days)) { const record = day.startsWith(`${key}-`) ? dayOf(day, value) : null; if (record) month.days[day] = record; }
     return month;
   }
@@ -792,13 +836,15 @@ class ChangeStats {
       try { fs.rmSync(this.monthFile(month), { force: true }); this.months.delete(month); this.unsaved.delete(month); } catch (error) { this.warn(error); }
     }
   }
-  // The marker, { later: true } for one of a later version, or null.
+  // The marker, { later: true } for one of a later version, or null. A marker of version 1 has the same fields: it is
+  // taken as it is and marked to be written again as this version.
   readMarker() {
     try {
       const data = JSON.parse(fs.readFileSync(this.markerFile, "utf8"));
       if (typeof data?.version === "number" && data.version > VERSION) return { later: true };
-      if (data?.version === VERSION && DAY_KEY.test(data.from) && DAY_KEY.test(data.wordsFrom)) {
+      if (readable(data?.version) && DAY_KEY.test(data.from) && DAY_KEY.test(data.wordsFrom)) {
         const last = isObject(data.last) && ENTRY_ID.test(data.last.id || "") && Number.isSafeInteger(data.last.at) ? { id: data.last.id, at: data.last.at } : undefined;
+        if (data.version !== VERSION) this.markerDirty = true;
         return { version: VERSION, at: Number.isSafeInteger(data.at) ? data.at : 0, from: data.from, wordsFrom: data.wordsFrom, estimated: data.estimated === true, ...(last ? { last } : {}) };
       }
     } catch (error) { if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) this.warn(error); }

@@ -3,8 +3,8 @@
 // The words of the statistics dashboard in My activity (plugins/orbit-notify/src/stats-view.js, stats-widgets.js,
 // stats-own.js and the view switch in activity-view.js). The first part serves the two view files that are the same in
 // Orbit Collab and has the same keys as the first part of its catalog (in this suite's Chinese: 页面 for pages); the
-// second part is Orbit Personal's own: the view switch, the metrics, the tiles and the rule of the two sources. Keys that
-// other catalogs had first (Refresh, Tasks, Total, No data, Me, Outside, Pages, …) stay there.
+// second part is Orbit Personal's own: the view switch, the metrics, the tiles, the rule of the two sources and the rule
+// of the keywords. Keys that other catalogs had first (Refresh, Tasks, Total, No data, Me, Outside, Pages, …) stay there.
 module.exports = {
   // ---- The shared board and its tiles ----
   "Statistics": "统计",
@@ -49,9 +49,10 @@ module.exports = {
   "Folder": "文件夹",
   "No words on this day.": "这一天没有关键词。",
   "Word": "词",
-  "Times": "次数",
+  "Pages written on": "页次",
   "Weekday": "星期",
   "Hour": "时段",
+  "Times": "次数",
   "Most often {weekday} {hour}:00": "最常在{weekday} {hour} 点",
   "{rate} done": "完成 {rate}",
   "{count} overdue": "逾期 {count}",
@@ -162,4 +163,11 @@ module.exports = {
     "外部：其他所有改动：写入文件的 Agent 和其他程序、同步工具从你其他设备带来的改动，以及 Obsidian 关闭期间的改动。",
   "The source is a best guess from timing. In a note that is open or was opened or changed lately, a changed line counts the words that changed in it; in other notes, the whole line. A moved paragraph adds nothing, and properties never count.":
     "来源是根据时间做出的推断。在打开着、或最近打开或改动过的笔记里，改动的行只计入其中改变的字；其他笔记按整行计入。移动的段落不计入，属性也不计入。",
+  // The rule of the keywords (the keywords tile's ⓘ): they count pages, not how often a word was written.
+  "How keywords are counted": "关键词怎么算",
+  "A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages.":
+    "一个词按写到它的页面计数：同一页同一天不管出现多少次都只算一次。词的数字就是这个页次。",
+  "A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of your work.":
+    "正文里有它的页面不到三页的词不计入，除非某个页面的名称里有它：这样的词是那几页自己的内容，不是你在做的事。",
+  "Words of any subject, such as 可以 or 问题, are left out.": "泛用词（比如“可以”“问题”）不计入。",
 };

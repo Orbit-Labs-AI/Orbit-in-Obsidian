@@ -881,7 +881,7 @@ body .orbit-ui-widget-title {
 @media (hover: none) { .orbit-ui-widget-actions { opacity: 1; } }
 .orbit-ui-widget-body {
   position: relative; display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; margin: -3px; padding: 3px;
-  overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; container: orbit-ui-widget / inline-size;
+  overflow: hidden auto; scrollbar-width: thin; container: orbit-ui-widget / inline-size;
 }
 .orbit-ui-widget-grid > .orbit-ui-widget > .orbit-ui-widget-body { container-type: size; }
 .orbit-ui-widget.is-busy > .orbit-ui-widget-body { opacity: .5; }

@@ -110,6 +110,13 @@ function ownModel() {
         t("Outside: every other change: agents and other programs that write files, a sync tool that brings work from your other devices, and what changed while Obsidian was closed."),
         t("The source is a best guess from timing. In a note that is open or was opened or changed lately, a changed line counts the words that changed in it; in other notes, the whole line. A moved paragraph adds nothing, and properties never count."),
       ].join("\n"),
+      // The keywords tile's ⓘ: keywords count pages, not occurrences (stats-data.js, change-stats.js).
+      keywordRuleTitle: t("How keywords are counted"),
+      keywordRule: [
+        t("A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages."),
+        t("A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of your work."),
+        t("Words of any subject, such as 可以 or 问题, are left out."),
+      ].join("\n"),
     },
     // One whole vault: nothing to narrow to and no lines per series.
     scopes() { return []; },
