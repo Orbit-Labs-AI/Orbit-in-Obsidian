@@ -2,7 +2,7 @@
 
 All notable changes to Orbit Personal are recorded here. Versions follow the repository's [release workflow](../../docs/releases.md).
 
-## Unreleased
+## 0.0.4 — 2026-11-14
 
 My activity gets a second view: a statistics board of your vault, counted on your device.
 

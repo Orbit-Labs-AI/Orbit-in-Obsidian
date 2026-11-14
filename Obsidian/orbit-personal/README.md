@@ -6,7 +6,7 @@ Orbit Personal is five Obsidian plugins for one person's vault: tasks, reviews o
 
 Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
 
-**Current version: 0.0.3.** Obsidian desktop 1.14 or newer; checked on Obsidian 1.15.0 and 1.15.1 on macOS.
+**Current version: 0.0.4.** Obsidian desktop 1.14 or newer; checked on Obsidian 1.15.0 and 1.15.1 on macOS.
 
 | Plugin | In Obsidian's list | What it does |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-Or unpack `orbit-personal-0.0.3.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.3) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
+Or unpack `orbit-personal-0.0.4.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.4) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
 
 The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin into `<vault>/.obsidian/plugins/<id>/`. It keeps every `data.json` and changes no note. Its options:
 
@@ -238,6 +238,8 @@ npm run check
 For 0.0.2 the built plugins were also run in an isolated Obsidian 1.15.0 (its own profile, a synthetic vault without Git): the released 0.0.1 first, then the installer's update, a first start and a restart of this version, twice, and one short launch for the settings pages. Checked there: the tasks of 0.0.1 arrive in `Orbit/任务.md` without fields that name a person; the old folders and an exported canvas go where this guide says; no file under `Orbit/` and no settings file holds a name; no screen, dialog, settings page or command shows a banned word in Chinese or English; a page under review is approved in one step; a due task raises a to-do and one banner, and the update itself raises none; typed edits appear in My activity as Me, and edits by another program or while Obsidian was closed as Outside; a checkbox longer than a title is not cut; nothing is moved twice at a restart. Not checked: Windows and Linux, mobile, vaults near the scan limits in a running Obsidian, and several devices with a real sync service.
 
 For 0.0.3 the build was run in an isolated Obsidian 1.15.1 (its own profile, a synthetic vault without Git): all five plugins loaded; Orbit PDF exported a sample note, two merged notes, a page range, one long page and a dark page; the print window was compared with the same note in the app's own note view (177 elements, their computed styles and the position of every block: no difference); the dialog was opened through Obsidian's own **Export to PDF**, its page range, header choices and export were exercised, in Chinese and in English.
+
+For 0.0.4 the build was run in an isolated Obsidian 1.15.0 (its own profile, synthetic vaults without Git): the released 0.0.3 first, then the installer's update. Checked there: the statistics board opens with its tiles and no console error; text typed into notes is counted as typed, a word typed in three notes shows as a keyword with 3 pages, and a word typed six times in one note does not show; the mouse wheel scrolls the board while the pointer is over a tile; quitting right after typing exits Obsidian, and after a restart the day's numbers are neither lost nor doubled; a My activity tab that was in front at start loads. Independent reviews also ran the collector on a file-backed stand-in for a vault: the update from 0.0.3, interrupted writes, restarts in the middle of a day and a return to 0.0.3. Not checked: Cmd+Q from the macOS menu, Windows and Linux, pop-out windows, a real input method, a trackpad's momentum scrolling, and a vault with months of recorded days.
 
 ## Uninstall
 

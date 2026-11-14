@@ -117,9 +117,9 @@ pnpm --dir Obsidian/orbit-collab-core test
 
 ### Orbit Personal
 
-给个人笔记库用的五个插件：Orbit PDF（按屏幕上的外观导出 PDF，保留中文）、Orbit Board（任务和审阅）、Orbit Notify（待办、到期横幅、Agent 发来的通知，以及列出库内改动的 **个人动态**）、Orbit Split View，以及它们背后的记录服务。所有任务、审阅和通知都属于使用这个库的那一个人，所以其中不出现任何人名：没有账号，没有 `@`，没有多人共用的功能。库不必是 Git 仓库，任何插件都无法启动进程，同步继续用你现有的方案。插件在库里保存的内容都在 `Orbit/` 这一个文件夹里。一个库要么运行 Orbit Personal，要么运行 Orbit Collab，不能同时运行。
+给个人笔记库用的五个插件：Orbit PDF（按屏幕上的外观导出 PDF，保留中文）、Orbit Board（任务和审阅）、Orbit Notify（待办、到期横幅、Agent 发来的通知，以及列出库内改动、带统计面板的 **个人动态**）、Orbit Split View，以及它们背后的记录服务。所有任务、审阅和通知都属于使用这个库的那一个人，所以其中不出现任何人名：没有账号，没有 `@`，没有多人共用的功能。库不必是 Git 仓库，任何插件都无法启动进程，同步继续用你现有的方案。插件在库里保存的内容都在 `Orbit/` 这一个文件夹里。一个库要么运行 Orbit Personal，要么运行 Orbit Collab，不能同时运行。
 
-[**0.0.3**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.3) 是当前版本。从 0.0.2 起，Orbit Personal 有自己的源码；它源自 Orbit Collab 0.1.0-dev.6，此后不再跟随它。
+[**0.0.4**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.4) 是当前版本。从 0.0.2 起，Orbit Personal 有自己的源码；它源自 Orbit Collab 0.1.0-dev.6，此后不再跟随它。
 
 ```sh
 cd "Orbit Tools/Obsidian/orbit-personal"
