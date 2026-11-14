@@ -1,9 +1,8 @@
 "use strict";
 
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { builtinModules } from "node:module";
+import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
 import vm from "node:vm";
 
@@ -153,12 +152,7 @@ function decodeStringLiteral(raw) {
   return out;
 }
 
-/**
- * Lexically scans CommonJS source and extracts real `require("...")` call sites.
- * Skips comments, string literals, template literals (while scanning inside `${...}`),
- * regex literals, and property accesses (`obj.require(...)`, `obj?.require(...)`).
- */
-export function lexicalScanRequires(source) {
+function tokenizeJavaScript(source) {
   const tokens = [];
   const stack = [];
   let i = 0;
@@ -314,7 +308,16 @@ export function lexicalScanRequires(source) {
     pushToken("punct", ch, i, i + 1);
     i++;
   }
+  return tokens;
+}
 
+/**
+ * Lexically scans CommonJS source and extracts real `require("...")` call sites.
+ * Skips comments, string literals, template literals (while scanning inside `${...}`),
+ * regex literals, and property accesses (`obj.require(...)`, `obj?.require(...)`).
+ */
+export function lexicalScanRequires(source) {
+  const tokens = tokenizeJavaScript(source);
   const requires = [];
   for (let idx = 0; idx < tokens.length - 3; idx++) {
     const idTok = tokens[idx];
@@ -340,6 +343,37 @@ export function lexicalScanRequires(source) {
     });
   }
   return requires;
+}
+
+/**
+ * Lexically extracts literal `t("...")` and `i18n.t("...")` translation keys from JavaScript source,
+ * skipping comments, strings, regexes, declarations, and unrelated method calls.
+ */
+export function extractTranslationKeys(source) {
+  const tokens = tokenizeJavaScript(String(source ?? ""));
+  const keys = new Set();
+  for (let idx = 0; idx < tokens.length - 3; idx++) {
+    const idTok = tokens[idx];
+    if (idTok.type !== "id" || idTok.value !== "t") continue;
+    const prev = idx > 0 ? tokens[idx - 1] : null;
+    if (prev?.type === "id" && (prev.value === "function" || prev.value === "class"
+      || prev.value === "const" || prev.value === "let" || prev.value === "var")) {
+      continue;
+    }
+    if (prev?.type === "punct" && (prev.value === "." || prev.value === "?.")) {
+      const obj = idx >= 2 ? tokens[idx - 2] : null;
+      if (!(obj?.type === "id" && obj.value === "i18n")) continue;
+    }
+    const open = tokens[idx + 1];
+    const arg = tokens[idx + 2];
+    const sep = tokens[idx + 3];
+    if (open?.type !== "punct" || open.value !== "(") continue;
+    if (arg?.type !== "str") continue;
+    if (sep?.type !== "punct" || (sep.value !== ")" && sep.value !== ",")) continue;
+    const key = decodeStringLiteral(arg.value);
+    if (typeof key === "string" && key.length > 0) keys.add(key);
+  }
+  return [...keys];
 }
 
 function insideRoot(rootDir, targetPath) {
@@ -398,22 +432,13 @@ export function isAllowedExternal(specifier, { allowedExternals = [], forbidNode
 }
 
 /**
- * Computes deterministic SUITE_BUILD string from suite metadata + git HEAD hash.
+ * Computes deterministic SUITE_BUILD string from suite metadata (independent of git commit SHA
+ * so committed bundles remain reproducible across commits under `build.mjs --check`).
  */
-export function computeSuiteBuild({ repoRoot, suiteVersion, suiteDate, now = new Date() } = {}) {
-  let sha = "";
-  if (repoRoot) {
-    try {
-      sha = execFileSync("git", ["-C", repoRoot, "rev-parse", "--short=7", "HEAD"], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 3000,
-      }).trim();
-    } catch { /* No git binary or uncommitted directory without git. */ }
-  }
+export function computeSuiteBuild({ suiteVersion, suiteDate, now = new Date() } = {}) {
   const version = suiteVersion || "0.0.0";
   const datePart = (suiteDate || now.toISOString().slice(0, 10)).replace(/-/g, ".");
-  return sha ? `${version}+${datePart}.${sha}` : `${version}+${datePart}`;
+  return `${version}+${datePart}`;
 }
 
 export function styleLayersForModules(moduleKeys) {
@@ -683,4 +708,212 @@ export async function runSuiteBuild({
   }
 
   return built;
+}
+
+function makeNoopProxy() {
+  const fn = function () { return proxy; };
+  const proxy = new Proxy(fn, {
+    get(_target, prop) {
+      if (prop === Symbol.toPrimitive) return () => "";
+      if (prop === "prototype") return {};
+      return proxy;
+    },
+    construct() { return proxy; },
+  });
+  return proxy;
+}
+
+function makeObsidianStub() {
+  const noopProxy = makeNoopProxy();
+  class Component {
+    addChild(child) { return child; }
+    removeChild(child) { return child; }
+    register() {}
+    registerEvent() {}
+    registerDomEvent() {}
+    registerInterval(id) { return id; }
+    load() {}
+    unload() {}
+    onload() {}
+    onunload() {}
+  }
+  class Plugin extends Component {
+    constructor(app, manifest) { super(); this.app = app; this.manifest = manifest; }
+    addCommand() {}
+    addSettingTab() {}
+    addRibbonIcon() {}
+    addStatusBarItem() { return noopProxy; }
+    registerView() {}
+    registerEditorExtension() {}
+    registerEditorSuggest() {}
+    registerMarkdownPostProcessor() {}
+    registerMarkdownCodeBlockProcessor() {}
+    loadData() { return Promise.resolve({}); }
+    saveData() { return Promise.resolve(); }
+  }
+  return {
+    Plugin,
+    Component,
+    Modal: class { constructor(app) { this.app = app; this.modalEl = noopProxy; this.contentEl = noopProxy; } open() {} close() {} },
+    ItemView: class extends Component { constructor(leaf) { super(); this.leaf = leaf; this.contentEl = noopProxy; this.containerEl = noopProxy; } },
+    MarkdownView: class {},
+    Setting: class { setName() { return this; } setDesc() { return this; } addText() { return this; } addToggle() { return this; } addDropdown() { return this; } addButton() { return this; } addExtraButton() { return this; } },
+    PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; this.containerEl = noopProxy; } },
+    Notice: class {},
+    TFile: class {},
+    TFolder: class {},
+    AbstractInputSuggest: class {},
+    EditorSuggest: class {},
+    FuzzySuggestModal: class {},
+    SuggestModal: class {},
+    Menu: class { addItem() { return this; } addSeparator() { return this; } showAtMouseEvent() {} showAtPosition() {} },
+    MarkdownRenderChild: class extends Component { constructor(el) { super(); this.containerEl = el; } },
+    MarkdownRenderer: { render: async () => {}, renderMarkdown: async () => {} },
+    Platform: { isDesktop: true, isDesktopApp: true, isMobile: false },
+    requestUrl: async () => ({ status: 200, json: {}, text: "" }),
+    normalizePath: value => String(value || "").replace(/\\/g, "/").replace(/\/+/g, "/"),
+    debounce: fn => { const w = (...args) => fn(...args); w.cancel = () => {}; return w; },
+  };
+}
+
+async function evaluateBundleTranslators(bundle, { instantiate = true } = {}) {
+  const nodeRequire = createRequire(import.meta.url);
+  const obsidianStub = makeObsidianStub();
+  const noopProxy = makeNoopProxy();
+  const timers = new Set();
+  const intervals = new Set();
+  const mockApp = {
+    vault: {
+      adapter: { exists: async () => false, read: async () => "", write: async () => {}, mkdir: async () => {}, list: async () => ({ files: [], folders: [] }) },
+      getConfig: () => "zh-CN",
+      getName: () => "vault",
+      getMarkdownFiles: () => [],
+      getFiles: () => [],
+      on: () => ({}),
+      offref() {},
+    },
+    workspace: {
+      on: () => ({}),
+      offref() {},
+      trigger() {},
+      onLayoutReady() {},
+      getLeavesOfType: () => [],
+      getActiveViewOfType: () => null,
+      registerHoverLinkSource() {},
+      unregisterHoverLinkSource() {},
+    },
+    plugins: { plugins: {}, enabledPlugins: new Set() },
+    metadataCache: { on: () => ({}), offref() {}, getFileCache: () => null },
+    loadLocalStorage: () => null,
+    saveLocalStorage() {},
+  };
+
+  const sandboxRequire = specifier => {
+    if (specifier === "obsidian") return obsidianStub;
+    if (DEFAULT_BUILTIN_SET.has(specifier)) return nodeRequire(specifier);
+    return noopProxy;
+  };
+  const sandbox = {
+    console,
+    URL,
+    TextEncoder,
+    TextDecoder,
+    Map,
+    Set,
+    Promise,
+    window: { setTimeout: (...a) => sandbox.setTimeout(...a), clearTimeout: id => sandbox.clearTimeout(id) },
+    document: noopProxy,
+    navigator: { language: "zh-CN" },
+    setTimeout: (fn, ms, ...args) => {
+      const id = globalThis.setTimeout(() => { timers.delete(id); fn(...args); }, ms);
+      timers.add(id);
+      return id;
+    },
+    clearTimeout: id => { timers.delete(id); globalThis.clearTimeout(id); },
+    setInterval: (fn, ms, ...args) => {
+      const id = globalThis.setInterval(fn, ms, ...args);
+      intervals.add(id);
+      return id;
+    },
+    clearInterval: id => { intervals.delete(id); globalThis.clearInterval(id); },
+  };
+  sandbox.globalThis = sandbox;
+
+  const sandboxModule = { exports: {} };
+  const runner = vm.runInNewContext(
+    `(function(require, module, exports){ ${bundle}\nreturn { exports: module.exports, cache: typeof __orbitCache !== "undefined" ? __orbitCache : null }; })`,
+    sandbox,
+    { filename: "bundle-coverage-check.js" },
+  );
+
+  let plugin = null;
+  try {
+    const res = runner(sandboxRequire, sandboxModule, sandboxModule.exports);
+    if (instantiate && typeof res?.exports === "function") {
+      try {
+        plugin = new res.exports(mockApp, { id: "orbit-plugin", version: "0.0.0" });
+        await Promise.resolve(plugin?.onload?.());
+      } catch { /* Catalogs registered prior to host failures remain in __orbitCache. */ }
+    }
+    const translators = [];
+    for (const entry of res?.cache?.values?.() || []) {
+      if (typeof entry?.exports?.hasTranslation === "function") {
+        translators.push(entry.exports);
+      }
+    }
+    return translators;
+  } finally {
+    if (plugin && typeof plugin.onunload === "function") {
+      try { await Promise.resolve(plugin.onunload()); } catch { /* Ignore cleanup errors in stub host. */ }
+    }
+    for (const id of timers) globalThis.clearTimeout(id);
+    for (const id of intervals) globalThis.clearInterval(id);
+  }
+}
+
+/**
+ * Verifies that every literal `t("...")` key invoked by a bundle (or `sources`) is covered
+ * either by explicit `catalogs` or by catalogs registered in the bundle's `runtime/i18n` module.
+ */
+export async function checkBundleCatalogCoverage({
+  bundle = "",
+  sources = null,
+  catalogs = null,
+  keys = null,
+  instantiate = true,
+} = {}) {
+  let requiredKeys;
+  if (Array.isArray(keys)) {
+    requiredKeys = [...new Set(keys.filter(k => typeof k === "string" && k.length > 0))];
+  } else if (Array.isArray(sources)) {
+    const merged = new Set();
+    for (const src of sources) {
+      for (const k of extractTranslationKeys(src)) merged.add(k);
+    }
+    requiredKeys = [...merged];
+  } else {
+    requiredKeys = extractTranslationKeys(bundle);
+  }
+
+  let hasKey;
+  if (catalogs !== null && catalogs !== undefined) {
+    const list = Array.isArray(catalogs) ? catalogs : [catalogs];
+    hasKey = key => list.some(cat => Boolean(cat) && typeof cat === "object" && Object.prototype.hasOwnProperty.call(cat, key));
+  } else {
+    const translators = bundle ? await evaluateBundleTranslators(bundle, { instantiate }) : [];
+    hasKey = key => translators.some(mod => mod.hasTranslation(key));
+  }
+
+  const covered = [];
+  const missing = [];
+  for (const key of requiredKeys) {
+    if (hasKey(key)) covered.push(key);
+    else missing.push(key);
+  }
+  return {
+    ok: missing.length === 0,
+    keys: requiredKeys,
+    covered,
+    missing,
+  };
 }
