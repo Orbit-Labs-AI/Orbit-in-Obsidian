@@ -6,7 +6,10 @@ const base = require("../ui/text-width");
 
 class CollabTextWidth extends base.TextWidth {
   constructor(plugin, settings = {}) {
-    super(plugin, settings);
+    super(plugin, {
+      ...settings,
+      storageKey: settings?.storageKey || "orbit-identity-text-width",
+    });
     this.defaultSource = "team";
   }
 
@@ -30,5 +33,6 @@ class CollabTextWidth extends base.TextWidth {
 
 module.exports = {
   ...base,
+  STORAGE_KEY: "orbit-identity-text-width",
   TextWidth: CollabTextWidth,
 };

@@ -20,6 +20,7 @@ const FIT_BYTES = 900000;
 const MAX_ENTRIES = 20000;
 const MAX_VALUE = 32768;
 const FUTURE = DAY;
+const REMOTE_CEILING_BUFFER = 60000;
 const DEBOUNCE = 1500;
 const READ_BATCH = 16;
 const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
@@ -324,8 +325,7 @@ class ReplicatedState {
       if (isOwn && this.ownStat && stat && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime) return;
       if (stat && stat.size > MAX_BYTES) {
         if (isOwn) {
-          this.readOnly = true;
-          this.fail(new Error("State file exceeds the 1 MiB limit and is now read-only."));
+          this.enterReadOnly("State file exceeds the 1 MiB limit and is now read-only.");
         }
         return;
       }
@@ -334,8 +334,7 @@ class ReplicatedState {
       if (isOwn && text === this.ownText) return;
       if (utf8Bytes(text) > MAX_BYTES) {
         if (isOwn) {
-          this.readOnly = true;
-          this.fail(new Error("State file exceeds the 1 MiB UTF-8 byte limit and is now read-only."));
+          this.enterReadOnly("State file exceeds the 1 MiB UTF-8 byte limit and is now read-only.");
         }
         return;
       }
@@ -344,7 +343,7 @@ class ReplicatedState {
 
       const entries = new Map();
       const nowMs = this.clock();
-      const ceiling = nowMs + FUTURE;
+      const ceiling = nowMs + (isOwn ? FUTURE : FUTURE - REMOTE_CEILING_BUFFER);
       for (const [key, entry] of Object.entries(parsed.entries)) {
         const at = Math.min(entry[1], ceiling);
         const item = { value: entry[0], at };
@@ -470,11 +469,11 @@ class ReplicatedState {
     return out;
   }
 
-  set(key, value, at = this.clock()) {
+  set(key, value, at) {
     return this.setMany([[key, value]], at);
   }
 
-  setMany(values, at = this.clock()) {
+  setMany(values, at) {
     if (this.disposed) return this;
     if (this.readOnly) {
       const err = new Error("State file is read-only because the persisted file exceeds 1 MiB.");
@@ -483,8 +482,9 @@ class ReplicatedState {
     }
     const items = values instanceof Map ? [...values] : Array.isArray(values) ? values : Object.entries(values || {});
     if (!items.length) return this;
+    const explicit = at !== undefined && at !== null;
     const nowMs = this.clock();
-    const time = clampAt(at, nowMs);
+    const time = clampAt(explicit ? at : nowMs, nowMs);
 
     for (const [key, value] of items) {
       if (typeof key !== "string" || !KEY.test(key)) throw new Error("Invalid state key.");
@@ -494,9 +494,12 @@ class ReplicatedState {
     const keys = [];
     for (const [key, value] of items) {
       const current = this.own.get(key);
-      if (current && current.at >= time && sameEntry(current, { value, at: current.at })) continue;
-      const next = { value, at: current ? Math.max(time, current.at + 1) : time };
-      if (next.at > nowMs + FUTURE) next.at = nowMs + FUTURE;
+      const currentMerged = explicit ? null : this.merged.get(key);
+      if (current && current.at >= time && (!currentMerged || current.at >= currentMerged.at) && sameEntry(current, { value, at: current.at })) {
+        continue;
+      }
+      const baseline = Math.max(time, current ? current.at + 1 : 0, currentMerged ? currentMerged.at + 1 : 0);
+      const next = { value, at: Math.min(baseline, nowMs + FUTURE) };
       this.own.set(key, next);
       keys.push(key);
       changed = true;
@@ -510,17 +513,28 @@ class ReplicatedState {
     return this;
   }
 
-  delete(key, at = this.clock()) {
+  delete(key, at) {
     return this.set(key, null, at);
   }
 
-  touch(key, at = this.clock()) {
+  touch(key, at) {
     const value = this.get(key);
     return value === undefined ? this : this.set(key, value, at);
   }
 
+  enterReadOnly(message) {
+    this.readOnly = true;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.dirty = false;
+    this.retrying = false;
+    if (message) this.fail(new Error(message));
+  }
+
   schedule(delay) {
-    if (this.disposed || this.timer) return;
+    if (this.disposed || this.readOnly || this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.flush().catch(() => {});
@@ -534,17 +548,34 @@ class ReplicatedState {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    if (this.readOnly) {
+      this.dirty = false;
+      this.retrying = false;
+      await this.writing;
+      return;
+    }
     if (!this.dirty) return this.writing;
     this.dirty = false;
+    let failed;
+    let hasError = false;
     const run = this.writing.then(() => this.write());
-    this.writing = run.catch(error => {
+    const queued = run.catch(error => {
+      failed = error;
+      hasError = true;
       this.fail(error);
-      this.dirty = true;
-      this.retrying = true;
-      this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]);
-      throw error;
+      if (this.readOnly) {
+        this.dirty = false;
+        this.retrying = false;
+      } else {
+        this.dirty = true;
+        this.retrying = true;
+        this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]);
+      }
     });
-    return this.writing;
+    // Keep the serialization chain fulfilled so subsequent retries, no-op flushes, and dispose never inherit a stale failure.
+    this.writing = queued;
+    await queued;
+    if (hasError) throw failed;
   }
 
   fail(error) {
@@ -558,6 +589,10 @@ class ReplicatedState {
     this.own = new Map(entries);
     if (entries.length > MAX_ENTRIES) {
       const kept = entries.filter(([key, entry]) => this.isImmortal(key, entry));
+      if (kept.length > MAX_ENTRIES) {
+        this.readOnly = true;
+        throw new Error("Immortal state entries alone exceed the maximum entry limit.");
+      }
       const candidates = entries
         .filter(([key, entry]) => !this.isImmortal(key, entry))
         .sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at);
@@ -611,6 +646,7 @@ class ReplicatedState {
     }
 
     if (utf8Bytes(text) > MAX_BYTES) {
+      this.readOnly = true;
       throw new Error("Serialized state file exceeds the 1 MiB limit.");
     }
     if (this.trimmed) this.fail(new Error("State file exceeded its size budget; old entries were trimmed."));

@@ -37,7 +37,11 @@ function makeDom({ width = 420, height = 220, dark = false } = {}) {
         removeProperty(k) { this.props.delete(k); },
       },
       dataset: {},
-      attributes: new Map(),
+      attributes: new class extends Map {
+        *[Symbol.iterator]() {
+          for (const [name, value] of super.entries()) yield { name, value };
+        }
+      }(),
       children: [],
       childNodes: [],
       parentNode: null,
@@ -110,6 +114,7 @@ function makeDom({ width = 420, height = 220, dark = false } = {}) {
         if (k === "id") this.id = String(v);
         if (k === "class") this.className = String(v);
       },
+      hasAttribute(k) { return this.attributes.has(k); },
       getAttribute(k) { return this.attributes.get(k) ?? null; },
       removeAttribute(k) { this.attributes.delete(k); },
       contains(other) {
@@ -134,7 +139,7 @@ function makeDom({ width = 420, height = 220, dark = false } = {}) {
         const out = [];
         const walk = node => {
           for (const c of node.children) {
-            if (sel === "[data-date]" && Object.hasOwn(c.dataset, "date")) out.push(c);
+            if (sel === "*" || (sel === "[data-date]" && Object.hasOwn(c.dataset, "date"))) out.push(c);
             else if (sel.includes(".orbit-ui-")) {
               for (const cls of sel.match(/\.orbit-[\w-]+/g) || []) {
                 if (c.classList.contains(cls.slice(1))) { out.push(c); break; }
@@ -398,11 +403,77 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     };
     const p = new baseTW.TextWidth(fakePlugin);
     p.load();
+    assert.equal(p.storageKey, "orbit-text-width");
+    assert.equal(baseTW.STORAGE_KEY, "orbit-text-width");
     assert.equal(badgeAria.includes("default width"), true);
     assert.equal(badgeAria.includes("team"), false);
 
     const c = new collabTW.TextWidth(fakePlugin);
     c.load();
+    assert.equal(c.storageKey, "orbit-identity-text-width");
+    assert.equal(collabTW.STORAGE_KEY, "orbit-identity-text-width");
     assert.equal(badgeAria.includes("team default"), true);
+  });
+
+  it("injects fallback core styles per Document including popouts without overriding plugin styles (V2-COMP-01) and renders safe markdown (V3-22)", async () => {
+    const { doc: docMain } = makeDom();
+    const { doc: docPopout } = makeDom();
+    const pluginStyle = docMain.createElement("style");
+    pluginStyle.id = "orbit-plugin-style";
+    docMain.head.appendChild(pluginStyle);
+
+    const kit = loadOrbit("ui/ui-kit.js");
+    kit.button(docMain.body, { label: "Save" });
+    kit.button(docPopout.body, { label: "Popout" });
+
+    const mainFallback = docMain.getElementById("orbit-ui-core-style");
+    const popoutFallback = docPopout.getElementById("orbit-ui-core-style");
+    assert.ok(mainFallback);
+    assert.ok(popoutFallback);
+    assert.equal(docMain.head.firstChild, mainFallback);
+    assert.ok(mainFallback.textContent.includes(".orbit-ui-popover"));
+    assert.ok(mainFallback.textContent.includes(".orbit-ui-chart"));
+    assert.ok(mainFallback.textContent.includes("[hidden]"));
+
+    const pickers = loadOrbit("ui/pickers.js");
+    const appNoStore = {
+      vault: {
+        getMarkdownFiles: () => [
+          { path: "Notes/a.md" },
+          { path: ".orbit/internal.md" },
+          { path: "Orbit/internal.md" },
+          { path: "Collaboration/visible-unless-store-claims.md" },
+        ],
+      },
+    };
+    assert.deepEqual(
+      pickers.linkableNotes(appNoStore).map(f => f.path),
+      ["Notes/a.md", "Collaboration/visible-unless-store-claims.md"],
+    );
+
+    let capturedMd = "";
+    const safeMd = loadOrbit("markdown/safe-markdown.js", {
+      MarkdownRenderer: {
+        render: async (_app, md, container) => {
+          capturedMd = md;
+          const badImg = docMain.createElement("img");
+          badImg.setAttribute("src", "https://evil.test/beacon.png");
+          const badLink = docMain.createElement("a");
+          badLink.setAttribute("href", "obsidian://open?vault=x");
+          const goodLink = docMain.createElement("a");
+          goodLink.setAttribute("href", "https://example.com");
+          container.appendChild(badImg);
+          container.appendChild(badLink);
+          container.appendChild(goodLink);
+        },
+      },
+    });
+    const host = docMain.createElement("div");
+    await safeMd.renderSafeMarkdown({}, "Hi <script>x</script> and `<b>`", host);
+    assert.equal(capturedMd, "Hi &lt;script>x&lt;/script> and `<b>`");
+    const [img, linkBad, linkGood] = host.children;
+    assert.equal(img.attributes.has("src"), false);
+    assert.equal(linkBad.attributes.has("href"), false);
+    assert.equal(linkGood.attributes.has("href"), true);
   });
 });

@@ -259,7 +259,7 @@ function pickTasks(app, { tasks = [], selected = [], exclude = [], multiple = fa
 function isStorePath(app, path) {
   const store = getCapability(app, "store");
   if (typeof store?.inStore === "function") return Boolean(store.inStore(path));
-  return within(path, "Collaboration") || within(path, "collaboration") || within(path, ".orbit");
+  return within(path, "Orbit") || within(path, ".orbit");
 }
 function linkableNotes(app) {
   const orbitData = file => isStorePath(app, file.path) || ORBIT_KINDS.includes(app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_kind);
