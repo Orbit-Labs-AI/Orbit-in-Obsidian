@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const coreRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
+const BANNED_CODE = /\bCollaboration\b|\bcollaboration\b|orbit-identity-text-width/;
 
 async function collectFiles(dir) {
   const out = [];
@@ -28,6 +29,9 @@ describe("Orbit Personal separation boundary in orbit-core", () => {
         const rel = path.relative(coreRoot, file);
         if (code.includes("child_process")) {
           jsViolations.push(`${rel}: references child_process`);
+        }
+        if (BANNED_CODE.test(code)) {
+          jsViolations.push(`${rel}: references Collab-only folder or storage key`);
         }
         if (relDir.startsWith("locales/")) {
           for (const match of code.matchAll(/^\s*(["'])((?:\\.|(?!\1).)*)\1\s*:\s*(["'])((?:\\.|(?!\3).)*)\3/gm)) {

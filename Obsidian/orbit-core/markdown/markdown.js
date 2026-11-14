@@ -124,6 +124,158 @@ function calloutHeaderOf(line) {
   return { type: m[1].trim(), fold: m[2] || "", title: (m[3] || "").trim() };
 }
 
+const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/;
+const LIST_ITEM_PREFIX = /^(\s*(?:[-*+]|\d+[.)])\s+)(\[[^\]]\]\s+)?(.*)$/;
+
+function stripColumns(line, width) {
+  let col = 0;
+  let pos = 0;
+  const text = String(line ?? "");
+  while (pos < text.length && col < width) {
+    if (text[pos] === " ") {
+      col += 1;
+      pos += 1;
+    } else if (text[pos] === "\t") {
+      col += 4 - (col % 4);
+      pos += 1;
+    } else {
+      break;
+    }
+  }
+  return text.slice(pos);
+}
+
+/**
+ * Strips blockquote (`> `), list item (`- `, `- [ ] `), and continuation indentation prefixes
+ * before running fence/comment protection checks (`S4-01`).
+ */
+function scanContainerProtection(blockLines) {
+  const rawLines = Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/);
+  if (!rawLines.length) return [];
+  const dequoted = rawLines.map(line => String(line ?? "").replace(QUOTE_PREFIX, ""));
+  const listHead = LIST_ITEM_PREFIX.exec(dequoted[0] || "");
+  const listWidth = listHead ? listHead[1].replace(/\t/g, "    ").length : 0;
+  const checkboxExtra = listHead?.[2] ? listHead[2].replace(/\t/g, "    ").length : 0;
+
+  const unwrapped = dequoted.map((line, index) => {
+    if (index === 0) return listHead ? listHead[3] : line;
+    return listWidth ? stripColumns(line, listWidth) : line;
+  });
+
+  const flags = new Array(rawLines.length);
+  let fence = null;
+  let fenceExtraIndent = 0;
+  let inComment = false;
+
+  for (let i = 0; i < unwrapped.length; i++) {
+    const line = unwrapped[i];
+    const flag = {
+      protected: false,
+      fenceOpen: false,
+      fenceClose: false,
+      comment: false,
+      stripped: line,
+    };
+
+    if (fence) {
+      flag.protected = true;
+      let closeCandidate = line;
+      if (!isFenceClose(closeCandidate, fence) && fenceExtraIndent > 0) {
+        closeCandidate = stripColumns(line, fenceExtraIndent);
+      }
+      if (fence.char === "$") {
+        if (/^\s*\$\$\s*$/.test(closeCandidate)) {
+          fence = null;
+          fenceExtraIndent = 0;
+          flag.fenceClose = true;
+        }
+      } else if (isFenceClose(closeCandidate, fence)) {
+        fence = null;
+        fenceExtraIndent = 0;
+        flag.fenceClose = true;
+      }
+      flags[i] = flag;
+      continue;
+    }
+
+    if (inComment) {
+      flag.protected = true;
+      flag.comment = true;
+      if (line.includes("-->")) inComment = false;
+      flags[i] = flag;
+      continue;
+    }
+
+    if (/^\s*<!--/.test(line)) {
+      flag.protected = true;
+      flag.comment = true;
+      if (!line.includes("-->")) inComment = true;
+      flags[i] = flag;
+      continue;
+    }
+
+    let candidate = line;
+    let nextExtra = checkboxExtra;
+    if (!parseFenceOpen(candidate) && !isMathFenceLine(candidate)) {
+      const nestedList = i > 0 ? LIST_ITEM_PREFIX.exec(line) : null;
+      if (nestedList) {
+        candidate = nestedList[3];
+        nextExtra = nestedList[1].replace(/\t/g, "    ").length + (nestedList[2] ? nestedList[2].replace(/\t/g, "    ").length : 0);
+      } else if (checkboxExtra > 0 && i > 0) {
+        const extraStripped = stripColumns(line, checkboxExtra);
+        if (parseFenceOpen(extraStripped) || isMathFenceLine(extraStripped)) {
+          candidate = extraStripped;
+        }
+      }
+    }
+
+    const open = parseFenceOpen(candidate);
+    if (open) {
+      flag.protected = true;
+      flag.fenceOpen = true;
+      fence = open;
+      fenceExtraIndent = nextExtra;
+      flags[i] = flag;
+      continue;
+    }
+
+    if (isMathFenceLine(candidate)) {
+      flag.protected = true;
+      if (!/^\s*\$\$.+\$\$\s*$/.test(candidate)) {
+        flag.fenceOpen = true;
+        fence = { char: "$", length: 2, marker: "$$" };
+        fenceExtraIndent = nextExtra;
+      } else {
+        flag.fenceClose = true;
+      }
+      flags[i] = flag;
+      continue;
+    }
+
+    flags[i] = flag;
+  }
+
+  return flags;
+}
+
+function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1, allowedIndices = null) {
+  const flags = scanContainerProtection(blockLines);
+  const clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
+  const isSafe = idx => {
+    if (idx < 0 || idx >= blockLines.length) return false;
+    if (allowedIndices && !allowedIndices.has(idx)) return false;
+    if (flags[idx]?.protected) return false;
+    const stripped = String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim();
+    if (!stripped) return false;
+    if (parseFenceOpen(stripped) || isMathFenceLine(stripped) || /^\s*<!--/.test(stripped)) return false;
+    return true;
+  };
+  if (isSafe(clamped)) return clamped;
+  for (let i = clamped - 1; i >= 0; i--) if (isSafe(i)) return i;
+  for (let i = clamped + 1; i < blockLines.length; i++) if (isSafe(i)) return i;
+  return -1;
+}
+
 /**
  * Parses structural blocks (headings, callouts/blockquotes, GFM pipe tables, list items, paragraphs)
  * while ignoring fenced code, display math, and HTML remarks (`V3-16`, `V3-30`).
@@ -159,7 +311,7 @@ function structuralBlocks(lines) {
     const context = () => headings.at(-1) || parent;
     const add = (type, start, end, ownText, extra = {}) => {
       const sliceLines = rows.slice(start, end + 1).map(r => r.text);
-      const localAnchor = safeAnchorLineIndex(sliceLines, 0, sliceLines.length - 1, sliceLines.length - 1);
+      const localAnchor = safeBlockAnchorIndex(sliceLines, type === "list" ? 0 : sliceLines.length - 1);
       const anchorLine = localAnchor >= 0 ? rows[start + localAnchor].line : rows[end].line;
       const node = {
         type,
@@ -248,8 +400,9 @@ function structuralBlocks(lines) {
           text: row.text.replace(new RegExp(`^ {0,${width}}`), ""),
         }));
         const childStart = nodes.length;
-        const openRich = parseFenceOpen(marker[3]) || isMathFenceLine(marker[3]);
-        parse(openRich ? [{ text: marker[3], line: rows[i].line }, ...children] : children, node);
+        const firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
+        const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);
+        parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node);
         node.ownText += nodes
           .slice(childStart)
           .filter(child => child.parent === node && child.type === "paragraph")
@@ -289,7 +442,7 @@ function structuralBlocks(lines) {
   for (const node of nodes) {
     while (node.end > node.start && !lines[node.end].trim()) node.end--;
     const slice = lines.slice(node.start, node.end + 1);
-    const localAnchor = safeAnchorLineIndex(slice, 0, slice.length - 1, node.anchorLine - node.start);
+    const localAnchor = safeBlockAnchorIndex(slice, node.type === "list" ? 0 : node.anchorLine - node.start);
     node.anchorLine = localAnchor >= 0 ? node.start + localAnchor : node.end;
   }
   return nodes;
@@ -404,11 +557,36 @@ function todoRecords(path, body, offset, hashes) {
     if (node.type !== "list" || node.checkbox === null) continue;
     const checkbox = node.checkbox;
     const primary = lines[node.start];
-    const block = lines.slice(node.start, node.end + 1).join("\n");
-    const blockAnchorLine = node.anchorLine ?? node.start;
-    const anchorMatch = /\s\^([A-Za-z0-9-]+)\s*$/.exec(lines[blockAnchorLine] || primary);
-    const anchor = anchorMatch?.[1] || "";
-    const markerId = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(primary)?.[1];
+    const nested = nodes.filter(other => other !== node && other.parent === node && (other.type === "list" || other.type === "blockquote"));
+    const inNested = lineIdx => nested.some(other => lineIdx >= other.start && lineIdx <= other.end);
+    const sliceFlags = scanContainerProtection(lines.slice(node.start, node.end + 1));
+    let effectiveEnd = node.end;
+    let foundAnchor = "";
+    let foundAnchorLine = -1;
+    let foundMarkerId = null;
+    for (let idx = node.start; idx <= node.end; idx++) {
+      if (inNested(idx) || sliceFlags[idx - node.start]?.protected) continue;
+      const lineText = lines[idx] || "";
+      const aHit = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(lineText);
+      if (aHit && !foundAnchor) {
+        foundAnchor = aHit[1];
+        foundAnchorLine = idx;
+      }
+      const idHit = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(lineText);
+      if (idHit && !foundMarkerId) foundMarkerId = idHit[1];
+    }
+    if (!foundAnchor && !foundMarkerId) {
+      const nextStandalone = /^\s*\^([A-Za-z0-9-]+)\s*$/.exec(lines[node.end + 1] || "");
+      if (nextStandalone) {
+        foundAnchor = nextStandalone[1];
+        foundAnchorLine = node.end + 1;
+        effectiveEnd = node.end + 1;
+      }
+    }
+    const block = lines.slice(node.start, effectiveEnd + 1).join("\n");
+    const blockAnchorLine = foundAnchorLine >= 0 ? foundAnchorLine : (node.anchorLine ?? node.end);
+    const anchor = foundAnchor;
+    const markerId = foundMarkerId;
     const explicit = anchor.startsWith("orbit-") && ID.test(anchor.slice(6))
       ? anchor.slice(6)
       : ID.test(markerId || "")
@@ -460,7 +638,7 @@ function todoRecords(path, body, offset, hashes) {
         line: offset + node.start,
         primaryLine: offset + node.start,
         anchorLine: offset + blockAnchorLine,
-        endLine: offset + node.end,
+        endLine: offset + effectiveEnd,
         blockId: anchor,
         text: block,
         hash: digest(block),
@@ -612,23 +790,34 @@ function patchBlock(raw, record, patch = {}) {
   const preferredAnchor = source.anchorLine !== undefined
     ? source.anchorLine - source.line
     : isCheckboxLine ? primaryIndex : blockLines.length - 1;
-  const safeIdx = safeAnchorLineIndex(blockLines, 0, blockLines.length - 1, preferredAnchor);
+  const safeIdx = safeBlockAnchorIndex(blockLines, preferredAnchor);
+  const hasOwnIdAnchor = actual.includes(`^orbit-${record.id}`) || actual.includes(`orbit-id:${record.id}`);
 
   if (safeIdx >= 0) {
     let anchored = blockLines[safeIdx];
-    const existingAnchor = /\s\^([\w-]+)\s*$/.exec(anchored);
-    if (!existingAnchor) {
+    const existingAnchor = /(?:^|\s)\^([\w-]+)\s*$/.exec(anchored);
+    if (!existingAnchor && !hasOwnIdAnchor) {
       anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
-    } else if (existingAnchor[1] !== `orbit-${record.id}` && !actual.includes(`orbit-id:${record.id}`)) {
-      anchored = `${anchored.slice(0, existingAnchor.index).trimEnd()} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`;
+    } else if (existingAnchor && existingAnchor[1] !== `orbit-${record.id}` && !hasOwnIdAnchor) {
+      const head = anchored.slice(0, existingAnchor.index).trimEnd();
+      const leadIndent = /^(\s*)/.exec(anchored)?.[1] || "";
+      anchored = head
+        ? `${head} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`
+        : `${leadIndent}<!-- orbit-id:${record.id} --> ${existingAnchor[0].trimStart()}`;
     }
     blockLines[safeIdx] = anchored;
   } else {
     // Entire block is protected (e.g. a standalone code/math block): attach the anchor cleanly on a new trailing line.
     const trailing = blockLines.at(-1) || "";
     const existingStandalone = /^\s*\^([\w-]+)\s*$/.exec(trailing);
-    if (!existingStandalone && !actual.includes(`orbit-id:${record.id}`)) {
-      blockLines.push(`^orbit-${record.id}`);
+    if (!existingStandalone && !hasOwnIdAnchor) {
+      const listLead = (source.structure === "list" || isCheckboxLine)
+        ? /^((?:\s{0,3}> ?)*)(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
+        : null;
+      const prefix = listLead
+        ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
+        : "";
+      blockLines.push(`${prefix}^orbit-${record.id}`);
     }
   }
 
@@ -656,6 +845,8 @@ module.exports = {
   isGfmTableStart,
   calloutHeaderOf,
   structuralBlocks,
+  scanContainerProtection,
+  safeBlockAnchorIndex,
   lineContext,
   scanMarkdown,
   patchBlock,
