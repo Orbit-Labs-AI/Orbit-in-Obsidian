@@ -2,12 +2,12 @@
 
 // The decision block inside a note: a compact card, and a linked decision's state as a chip.
 const { MarkdownRenderChild } = require("obsidian");
-const { t, language } = require("../../orbit-collab-core/i18n");
-const { frameBatched } = require("../../orbit-collab-core/schedule");
-const { journalListing, decisionRecords } = require("../../orbit-collab-core/trajectory");
+const { t, language } = require("../../orbit-core/runtime/i18n");
+const { frameBatched } = require("../../orbit-core/runtime/schedule");
+const { journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
 const { voteResult, GRACE_MS } = require("./results");
 const { linksTo } = require("./editing");
-const { boundDecision } = require("../../orbit-collab-core/notifications");
+const { boundDecision } = require("../../orbit-core/collab/notifications");
 const { element, kitButton, setLabel, chip, uniqueId, clearMarkdown, renderMarkdown } = require("./ui");
 const { PRIORITY_LABELS, PRIORITY_TONES, priorityOf, hasConflicts, teamOf, dateLabel, voteState, stateLabel, stateNote, shownValues, coldDecision, countsLine, plainLabel, archivedText, effective } = require("./vote-view");
 const { provider, commentsApi } = require("./providers");

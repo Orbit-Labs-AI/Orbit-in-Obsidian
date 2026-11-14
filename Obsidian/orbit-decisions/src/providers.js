@@ -43,6 +43,26 @@ function boardProvider(app) {
   return api?.version === 1 && typeof api.openTask === "function" ? api : null;
 }
 
+function canOpenTask(app, api, taskId) {
+  if (!taskId) return false;
+  if (boardProvider(app)) return true;
+  if (typeof api?.workspace?.openSource !== "function") return false;
+  const task = api?.get?.("task", taskId);
+  return Boolean(task?.source?.path && app?.vault?.getAbstractFileByPath?.(task.source.path));
+}
+
+async function openLinkedTask(app, api, taskId) {
+  if (!taskId) throw new Error("This decision has no available task link. Refresh its journal first.");
+  const board = boardProvider(app);
+  if (board) return board.openTask(taskId);
+  if (canOpenTask(app, api, taskId)) return api.workspace.openSource(taskId);
+  throw new Error("Enable Orbit Board with API v1 to open the linked task.");
+}
+
+function canPickMembers(api) {
+  return typeof api?.pickMembers === "function";
+}
+
 // Orbit Comments renders every decision thread. Reacquire its API for each render: null while it is disabled, outdated or unloading.
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
 const retiredComments = new WeakSet();
@@ -79,4 +99,4 @@ async function freshIdentity(app, actor) {
   return api;
 }
 
-module.exports = { queued, provider, followPage, followedLinks, withMovedLinks, boardProvider, COMMENTS_MISSING, commentsApi, retireComments, requireIdentity, freshIdentity };
+module.exports = { queued, provider, followPage, followedLinks, withMovedLinks, boardProvider, canOpenTask, openLinkedTask, canPickMembers, COMMENTS_MISSING, commentsApi, retireComments, requireIdentity, freshIdentity };

@@ -1,22 +1,41 @@
 "use strict";
 
 const { Plugin, MarkdownView, Notice, EditorSuggest, TFile, setIcon } = require("obsidian");
-const { t, configureI18n } = require("../../orbit-collab-core/i18n");
-const { createLogger } = require("../../orbit-collab-core/diagnostics");
+const { t, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 // Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
-const permissions = require("../../orbit-collab-core/permissions");
+const permissions = require("../../orbit-core/collab/permissions");
 const { manages } = require("./admin");
-const { safePath, archivedPath } = require("../../orbit-collab-core/markdown");
-const { place, followLayout } = require("../../orbit-collab-core/store-layout");
+const { safePath, archivedPath } = require("../../orbit-core/collab/markdown");
+const { place, followLayout } = require("../../orbit-core/collab/store-layout");
 const { newId } = require("./core");
 // Review decisions: the page each one reviews.
-const { reviewsByDecision } = require("../../orbit-collab-core/trajectory");
+const { reviewsByDecision } = require("../../orbit-core/collab/trajectory");
+
+const DECISION_LOCALES = [
+  require("../../orbit-core/locales/shared/common"),
+  require("../../orbit-core/locales/shared/board"),
+  require("../../orbit-core/locales/shared/notify"),
+  require("../../orbit-core/locales/shared/ui-dialogs"),
+  require("../../orbit-core/locales/shared/ui-widgets"),
+  require("../../orbit-core/locales/collab/common"),
+  require("../../orbit-core/locales/collab/decisions"),
+  require("../../orbit-core/locales/collab/board"),
+  require("../../orbit-core/locales/collab/board-tasks"),
+  require("../../orbit-core/locales/collab/discussion"),
+  require("../../orbit-core/locales/collab/identity"),
+  require("../../orbit-core/locales/collab/notify"),
+  require("../../orbit-core/locales/collab/reviews"),
+  require("../../orbit-core/locales/collab/ui-dialogs"),
+  require("../../orbit-core/locales/collab/ui-widgets"),
+];
+registerCatalogs(DECISION_LOCALES);
 // Ending a vote (results.js), lists as options (lists.js), where a block may go (placement.js) and the quick vote (quick.js).
 const { endPlan, tieBreakerOf, REPAIRABLE, repairable } = require("./results");
 const { parseListSelection, listItem } = require("./lists");
-const { blockedAt } = require("./placement");
+const { blockedAtLine } = require("./placement");
 // One fence parser for decision blocks: indented, quoted (callouts) and ~~~ fences too (homes.js, locate, references).
-const { decisionBlocks } = require("./fences");
+const { decisionBlocks, splitLinePrefix } = require("./fences");
 const { QuickVote, openQuickVote } = require("./quick");
 // Deleted pages (Orbit Collab 0.1.0): a document-bound decision of a deleted page is archived by derivation (homes.js
 // remembers where each block lives; notifications.js holds the rule every plugin shares).
@@ -28,7 +47,7 @@ const { element, report, kitButton } = require("./ui");
 const { errorMessage, coded, endRefusal, notifyError } = require("./errors");
 const { priorityOf, hasConflicts, teamOf, voteState, coldDecision, effective, pageDeleted, sameHeads } = require("./vote-view");
 const { provider, COMMENTS_MISSING, commentsApi, retireComments, requireIdentity, freshIdentity } = require("./providers");
-const { blockId, referenceId, decisionBlock, REFERENCE_HEADING, generatedReference, renderArchivedBlock, captureSource, commandSource, insertBlock, removePlacement, restoreEditor, cursorRect } = require("./blocks");
+const { blockId, referenceId, decisionBlock, REFERENCE_HEADING, generatedReference, renderArchivedBlock, lineInsertPrefix, captureSource, commandSource, insertBlock, removePlacement, restoreEditor, cursorRect } = require("./blocks");
 const { DecisionCardChild } = require("./card");
 const { OpenDecisionModal, CreateDecisionModal, CreatedModal } = require("./modals");
 const { DecisionModal } = require("./dialog/shell");
@@ -45,12 +64,18 @@ class DecisionSlashSuggest extends EditorSuggest {
   constructor(app, plugin) { super(app); this.plugin = plugin; }
   onTrigger(cursor, editor, file) {
     if (!file || !safePath(file.path) || archivedPath(file.path, this.app)) return null;
-    const before = editor.getLine(cursor.line).slice(0, cursor.ch);
-    const match = /^\s*\/([^\s/]{0,12})$/.exec(before);
-    if (!match || !slashMatches(match[1]).length) return null;
+    const raw = editor.getLine(cursor.line);
+    if (typeof raw !== "string" || raw.length > 4096) return null;
+    const before = raw.slice(0, cursor.ch);
+    if (!before.includes("/")) return null;
+    const parts = splitLinePrefix(before);
+    if (!parts.body.startsWith("/")) return null;
+    const query = parts.body.slice(1);
+    if (query.length > 12 || /[\s/]/.test(query)) return null;
+    if (!slashMatches(query).length) return null;
     // The block takes this line: never inside front matter, a code block or a comment (HTML or %%).
-    if (blockedAt(editor.getRange({ line: 0, ch: 0 }, { line: cursor.line, ch: 0 }))) return null;
-    return { start: { line: cursor.line, ch: before.indexOf("/") }, end: cursor, query: match[1] || "" };
+    if (blockedAtLine(editor, cursor.line, cursor.ch)) return null;
+    return { start: { line: cursor.line, ch: before.length - parts.body.length }, end: cursor, query };
   }
   getSuggestions(context) { return slashMatches(context?.query); }
   renderSuggestion(command, el) {
@@ -68,7 +93,14 @@ class DecisionSlashSuggest extends EditorSuggest {
       if (!view || view.editor !== context.editor) throw new Error("Return to the original Markdown editor.");
       const api = requireIdentity(this.app);
       context.editor.replaceRange("", context.start, context.end); context.editor.setCursor(context.start);
-      const source = captureSource(this.app, context.editor, view);
+      const lineText = context.editor.getLine(context.start.line) || "";
+      const prefix = lineInsertPrefix(lineText, context.editor, context.start.line);
+      const parts = splitLinePrefix(lineText);
+      const replaceEmptyLine = !parts.body.trim();
+      const range = replaceEmptyLine
+        ? { from: { line: context.start.line, ch: 0 }, to: { line: context.start.line, ch: lineText.length } }
+        : { from: context.start, to: context.start };
+      const source = captureSource(this.app, context.editor, view, { range, prefix, replaceEmptyLine });
       this.close();
       if (command?.id === "vote") this.plugin.quickVote(source);
       else new CreateDecisionModal(this.plugin, source, api.getActor()).open();
@@ -78,11 +110,30 @@ class DecisionSlashSuggest extends EditorSuggest {
 // Why a selected list cannot become a vote (parseListSelection codes), for the disabled menu item.
 const LIST_REASONS = Object.freeze({ few: "it needs at least two items", nesting: "the list levels are unclear", outside: "other text is selected" });
 
+function resolveUiLanguage(app) {
+  const fromIdentity = app?.plugins?.plugins?.["orbit-identity"]?.settings?.language;
+  if (fromIdentity) return fromIdentity;
+  try {
+    const fromVault = app?.vault?.getConfig?.("language");
+    if (fromVault) return fromVault;
+  } catch { /* ignore */ }
+  try {
+    const fromStorage = globalThis.localStorage?.getItem?.("language");
+    if (fromStorage) return fromStorage;
+  } catch { /* ignore */ }
+  try {
+    const fromMoment = globalThis.moment?.locale?.();
+    if (fromMoment) return fromMoment;
+  } catch { /* ignore */ }
+  return "zh-CN";
+}
+
 class OrbitDecisionsPlugin extends Plugin {
   onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-decisions", build: this.manifest?.version });
     if (typeof permissions.configurePermissions === "function") permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
-    configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    registerCatalogs(DECISION_LOCALES);
+    configureI18n(() => resolveUiLanguage(this.app));
     this.active = true;
     // Decision reference notes live in the store layout's decisions folder.
     void followLayout(this);
@@ -366,7 +417,7 @@ class OrbitDecisionsPlugin extends Plugin {
     const last = to.ch === 0 && to.line > from.line ? to.line - 1 : to.line, lines = [];
     for (let line = from.line; line <= last; line++) lines.push(editor.getLine(line));
     if (!lines.some(line => listItem(line))) return null;
-    if (blockedAt(editor.getRange({ line: 0, ch: 0 }, { line: from.line, ch: 0 }))) return null;
+    if (blockedAtLine(editor, from.line)) return null;
     const parsed = parseListSelection(lines, from.line > 0 ? editor.getLine(from.line - 1) : "");
     return parsed.code === "no-list" ? null : { parsed, start: from.line };
   }
@@ -374,7 +425,7 @@ class OrbitDecisionsPlugin extends Plugin {
     requireIdentity(this.app);
     const last = start + parsed.to;
     const range = { from: { line: start + parsed.from, ch: 0 }, to: { line: last, ch: editor.getLine(last).length } };
-    this.quickVote(captureSource(this.app, editor, info, { range, replace: true }), { title: parsed.question, options: parsed.options });
+    this.quickVote(captureSource(this.app, editor, info, { range, replace: true, prefix: parsed.prefix || "" }), { title: parsed.question, options: parsed.options });
   }
 
   async saveReference(id) {
@@ -397,7 +448,6 @@ class OrbitDecisionsPlugin extends Plugin {
     const review = reviewsByDecision(this.app).get(id);
     if (review && this.app.vault.getAbstractFileByPath(review.path) instanceof TFile) return { path: review.path, line: 0 };
     const reference = `${place("decisions")}/${id}.md`;
-    if (this.app.vault.getAbstractFileByPath(reference) instanceof TFile) return { path: reference, line: 0 };
     const key = String(id || "").toLowerCase(), blockIn = text => decisionBlocks(text).find(block => block.id === key);
     const usable = file => file instanceof TFile && file.extension === "md" && safePath(file.path) && !archivedPath(file.path, this.app);
     const inFile = async file => {
@@ -407,22 +457,27 @@ class OrbitDecisionsPlugin extends Plugin {
       return block ? { path: file.path, line: block.line } : null;
     };
     for (const path of this.homes?.ids().get(key) || []) {
+      if (path === reference) continue;
       const file = this.app.vault.getAbstractFileByPath(path), found = usable(file) ? await inFile(file) : null;
       if (found) return found;
     }
     for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
-      const file = leaf.view?.file, block = usable(file) ? blockIn(leaf.view.editor?.getValue?.() ?? "") : null;
+      const file = leaf.view?.file;
+      if (file?.path === reference) continue;
+      const block = usable(file) ? blockIn(leaf.view.editor?.getValue?.() ?? "") : null;
       if (block) return { path: file.path, line: block.line };
     }
-    if (this.homes?.scanned) return null;
-    for (const file of this.app.vault.getMarkdownFiles()) {
-      if (!usable(file)) continue;
-      // Only notes with code blocks can hold a decision block; the metadata cache spares reading the rest.
-      const sections = this.app.metadataCache.getFileCache(file)?.sections;
-      if (sections && !sections.some(section => section.type === "code")) continue;
-      const found = await inFile(file);
-      if (found) return found;
+    if (!this.homes?.scanned) {
+      for (const file of this.app.vault.getMarkdownFiles()) {
+        if (file.path === reference || !usable(file)) continue;
+        // Only notes with code blocks can hold a decision block; the metadata cache spares reading the rest.
+        const sections = this.app.metadataCache.getFileCache(file)?.sections;
+        if (sections && !sections.some(section => section.type === "code")) continue;
+        const found = await inFile(file);
+        if (found) return found;
+      }
     }
+    if (this.app.vault.getAbstractFileByPath(reference) instanceof TFile) return { path: reference, line: 0 };
     return null;
   }
 

@@ -5,26 +5,72 @@
 // A fence closes with the same character, at least as long, at the same quote depth; a line of a shallower quote depth
 // ends the quote, and with it the fence. Pure: text in, blocks out.
 
-const QUOTE = /^(?:[ \t]{0,3}>[ \t]?)*/;
-const MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+const MAX_SCAN_LINE = 4096;
 
-// A line without its quote markers: { depth, rest }.
+function normalizeQuotePrefix(quote) {
+  if (!quote) return "";
+  return quote.endsWith(" ") || quote.endsWith("\t") ? quote : `${quote} `;
+}
+
+function quoteBlankLine(prefix) {
+  const raw = String(prefix || "");
+  const lastGt = raw.lastIndexOf(">");
+  return lastGt >= 0 ? raw.slice(0, lastGt + 1) : "";
+}
+
+// A line without its quote markers: { depth, quote, rest }. Linear scan to prevent regex backtracking.
 function unquote(line) {
-  const prefix = QUOTE.exec(line)[0];
-  return { depth: (prefix.match(/>/g) || []).length, rest: line.slice(prefix.length) };
+  const raw = String(line ?? "");
+  let i = 0, depth = 0;
+  while (i < raw.length) {
+    let k = i, spaces = 0;
+    while (k < raw.length && spaces < 3 && (raw[k] === " " || raw[k] === "\t")) { k++; spaces++; }
+    if (raw[k] !== ">") break;
+    depth++;
+    i = k + 1;
+    if (i < raw.length && (raw[i] === " " || raw[i] === "\t")) i++;
+  }
+  return { depth, quote: raw.slice(0, i), rest: raw.slice(i) };
+}
+
+function splitLinePrefix(line) {
+  const { depth, quote, rest } = unquote(line);
+  let k = 0;
+  while (k < rest.length && (rest[k] === " " || rest[k] === "\t")) k++;
+  return { depth, rawQuote: quote, quote: normalizeQuotePrefix(quote), indent: rest.slice(0, k), body: rest.slice(k) };
 }
 
 // The fence a line opens, or null: { depth, indent, marker, info }. A backtick fence's info string has no backticks.
 function fenceOpener(line) {
-  const { depth, rest } = unquote(line), match = MARKER.exec(rest);
-  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
-  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
+  const raw = String(line ?? "");
+  if (!raw || raw.length > MAX_SCAN_LINE || (!raw.includes("```") && !raw.includes("~~~"))) return null;
+  const { depth, rest } = unquote(raw);
+  let indent = 0;
+  while (indent < rest.length && (rest[indent] === " " || rest[indent] === "\t")) indent++;
+  const ch = rest[indent];
+  if (ch !== "`" && ch !== "~") return null;
+  let end = indent;
+  while (end < rest.length && rest[end] === ch) end++;
+  if (end - indent < 3) return null;
+  const info = rest.slice(end);
+  if (ch === "`" && info.includes("`")) return null;
+  return { depth, indent, marker: rest.slice(indent, end), info: info.trim() };
 }
 
 // Whether `line` closes the fence `open`.
 function fenceCloses(open, line) {
-  const { depth, rest } = unquote(line), match = MARKER.exec(rest);
-  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
+  const raw = String(line ?? "");
+  if (!open || !raw || raw.length > MAX_SCAN_LINE || (!raw.includes("```") && !raw.includes("~~~"))) return false;
+  const { depth, rest } = unquote(raw);
+  if (depth !== open.depth) return false;
+  let indent = 0;
+  while (indent < rest.length && (rest[indent] === " " || rest[indent] === "\t")) indent++;
+  const ch = open.marker[0];
+  if (rest[indent] !== ch) return false;
+  let end = indent;
+  while (end < rest.length && rest[end] === ch) end++;
+  if (end - indent < open.marker.length) return false;
+  return !rest.slice(end).trim();
 }
 
 // Whether `line` lies outside the quote that holds the fence `open` (so the fence ended before it).
@@ -42,7 +88,9 @@ function fencedBlocks(text) {
     for (; end < lines.length; end++) {
       if (fenceLeft(open, lines[end])) { end--; break; }
       if (fenceCloses(open, lines[end])) break;
-      const rest = unquote(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
+      const rest = unquote(lines[end]).rest;
+      let indent = 0;
+      while (indent < rest.length && (rest[indent] === " " || rest[indent] === "\t")) indent++;
       body.push(rest.slice(Math.min(indent, open.indent)));
     }
     end = Math.min(end, lines.length - 1);
@@ -67,4 +115,4 @@ function decisionBlocks(text) {
   return found;
 }
 
-module.exports = { fenceOpener, fenceCloses, fenceLeft, fencedBlocks, decisionBlocks, isDecisionFence };
+module.exports = { MAX_SCAN_LINE, normalizeQuotePrefix, quoteBlankLine, unquote, splitLinePrefix, fenceOpener, fenceCloses, fenceLeft, fencedBlocks, decisionBlocks, isDecisionFence };

@@ -51,7 +51,8 @@ function endPlan(decision, state, { actor = "", tieBreaker = "", choice = "", re
   if (!actor || (values.owner !== actor && admin !== true)) return refuse("not-owner");
   const result = state.result, tied = result?.tied || [], decider = tieBreaker || values.owner;
   const otherPick = () => {
-    const options = (values.options || []).map(item => item.id), extra = { result, tied: options, decider: values.owner, other: true };
+    const options = [...(values.options || []).map(item => item.id), ...(values.allowOther ? ["other"] : [])];
+    const extra = { result, tied: options, decider: values.owner, other: true };
     if (!choice) return refuse("choose", extra);
     if (!options.includes(choice)) return refuse("choice", extra);
     return { ok: true, patch: { status: "closed", outcome: choice }, result, choice };

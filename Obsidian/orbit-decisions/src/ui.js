@@ -3,9 +3,11 @@
 // The small DOM builders of the Decisions views: elements, kit buttons and fields, the inline status line, people, and
 // display-only Markdown that each view owns and unloads.
 const { Component, MarkdownRenderer, setIcon } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
-const { createLiveEditor } = require("../../orbit-collab-core/live-editor");
-const kit = require("../../orbit-collab-core/ui-kit");
+const { t } = require("../../orbit-core/runtime/i18n");
+const { createLiveEditor } = require("../../orbit-core/ui/live-editor");
+const kit = require("../../orbit-core/collab/ui-kit");
+const { sanitizeRenderedDom: coreSanitizeDom } = require("../../orbit-core/markdown/safe-markdown");
+const { fenceOpener, fenceCloses, fenceLeft } = require("./fences");
 
 function element(parent, tag, text, className) {
   const node = parent.ownerDocument.createElement(tag);
@@ -96,7 +98,7 @@ function checkbox(parent, text, checked = false) {
 // A Live Preview editor (Obsidian's own embedded editor; a text area with a live preview as fallback) that reads and
 // writes like the text area it replaced: value, disabled, focus() and contains(). `owner` disposes it.
 function liveField(app, owner, parent, options = {}) {
-  const editor = createLiveEditor(app, parent, { owner, maxHeight: "320px", minHeight: "4.5em", ...options });
+  const editor = createLiveEditor(app, parent, { owner, component: owner, maxHeight: "320px", minHeight: "4.5em", ...options });
   return { editor, el: editor.el,
     get value() { return editor.getValue(); }, set value(text) { if (editor.getValue() !== String(text ?? "")) editor.setValue(String(text ?? "")); },
     get disabled() { return editor.disabled; }, set disabled(value) { editor.disabled = value; },
@@ -172,10 +174,114 @@ function sentence(parent, template, key, node, values = {}) {
 // Render display-only Markdown; raw HTML is text, never injected into the DOM.
 // Each target owns a child Component so embeds/processors unload with its view.
 function clearMarkdown(owner, parent) {
-  for (const [target, entry] of owner.markdownViews || []) {
+  if (!owner?.markdownViews) return;
+  for (const [target, entry] of owner.markdownViews) {
     if (target === parent || parent.contains(target)) {
       owner.removeChild(entry.component);
       owner.markdownViews.delete(target);
+    }
+  }
+}
+
+const BLOCKED_TAGS = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "form", "input", "button", "textarea", "select", "option", "link", "meta", "base", "template", "noscript", "audio", "video", "source", "track"]);
+const ALLOWED_LINK_SCHEMES = new Set(["http", "https", "mailto"]);
+
+// Escapes raw `<` and external media beacons outside fenced code blocks and inline code spans so MarkdownRenderer never
+// evaluates raw HTML or preloads remote tracking images before sanitization.
+function escapeUnsafeMarkdownHtml(markdown) {
+  const lines = String(markdown || "").split(/\r?\n/), out = [];
+  let fence = null;
+  for (const line of lines) {
+    if (fence && fenceLeft(fence, line)) fence = null;
+    if (!fence) {
+      const open = fenceOpener(line);
+      if (open) { fence = open; out.push(line); continue; }
+    } else if (fenceCloses(fence, line)) {
+      fence = null;
+      out.push(line);
+      continue;
+    } else {
+      out.push(line);
+      continue;
+    }
+    let result = "", i = 0;
+    while (i < line.length) {
+      if (line[i] === "`") {
+        let end = i;
+        while (end < line.length && line[end] === "`") end++;
+        const close = line.indexOf(line.slice(i, end), end);
+        if (close >= 0) { result += line.slice(i, close + end - i); i = close + end - i; continue; }
+      }
+      if (line[i] === "!" && line[i + 1] === "[") {
+        const mid = line.indexOf("](", i + 2);
+        const close = mid >= 0 ? line.indexOf(")", mid + 2) : -1;
+        if (mid >= 0 && close > mid + 2) {
+          const alt = line.slice(i + 2, mid), target = line.slice(mid + 2, close).trim().replace(/[\u0000-\u0020]+/g, "");
+          if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(target)) {
+            result += alt;
+            i = close + 1;
+            continue;
+          }
+        }
+      }
+      result += line[i] === "<" ? "&lt;" : line[i];
+      i++;
+    }
+    out.push(result);
+  }
+  return out.join("\n");
+}
+
+function urlSchemeOf(value) {
+  const cleaned = String(value || "").replace(/[\u0000-\u0020]+/g, "");
+  if (!cleaned) return "";
+  if (cleaned.startsWith("//")) return "network";
+  const match = /^([a-z][a-z0-9+.-]*):/i.exec(cleaned);
+  return match ? match[1].toLowerCase() : "";
+}
+
+function isSafeLinkUrl(value) {
+  const scheme = urlSchemeOf(value);
+  return !scheme || ALLOWED_LINK_SCHEMES.has(scheme);
+}
+
+// Strips unsafe elements, event handlers, inline CSS beacons, remote media, and dangerous protocols (`obsidian:`,
+// `javascript:`, `vbscript:`, `data:`, etc.) from rendered DOM before insertion into live containers.
+function sanitizeRenderedDom(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return;
+  coreSanitizeDom(root, { extraBlockedTags: ["SVG", "MATH", "AUDIO", "VIDEO", "SOURCE", "PICTURE", "CANVAS"] });
+  const nodes = [...root.querySelectorAll("*")];
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i], tag = node.tagName?.toLowerCase?.() || "";
+    if (BLOCKED_TAGS.has(tag)) { node.remove(); continue; }
+    if (tag === "img") {
+      const src = node.getAttribute?.("src") || "";
+      if (urlSchemeOf(src)) {
+        const alt = node.getAttribute?.("alt") || "";
+        node.replaceWith?.(alt ? node.ownerDocument.createTextNode(alt) : "");
+        if (node.parentNode) node.remove();
+        continue;
+      }
+    }
+    for (const attr of [...(node.attributes || [])]) {
+      const name = String(attr.name || "").toLowerCase(), value = attr.value || "";
+      if (name.startsWith("on") || ["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"].includes(name)) {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+      if ((name === "href" || name === "data-href") && !isSafeLinkUrl(value)) {
+        node.removeAttribute(attr.name);
+        if (tag === "a") {
+          node.removeAttribute("href");
+          node.removeAttribute("data-href");
+          node.removeAttribute("target");
+          node.classList?.remove?.("external-link", "internal-link");
+        }
+        continue;
+      }
+      if ((name === "src" || name === "data") && urlSchemeOf(value)) {
+        node.removeAttribute(attr.name);
+      }
     }
   }
 }
@@ -196,9 +302,20 @@ function renderMarkdown(owner, parent, text, app, sourcePath = "") {
     if (owner.markdownViews.get(parent) === entry) target.textContent = source;
   };
   try {
-    const escaped = source.replace(/</g, "&lt;");
-    Promise.resolve(MarkdownRenderer.render(app, escaped, target, sourcePath, component)).catch(fail);
+    const escaped = escapeUnsafeMarkdownHtml(source);
+    const scratch = parent.ownerDocument?.createElement ? parent.ownerDocument.createElement("div") : null;
+    if (!scratch) {
+      Promise.resolve(MarkdownRenderer.render(app, escaped, target, sourcePath, component)).then(() => {
+        if (owner.markdownViews.get(parent) === entry) sanitizeRenderedDom(target);
+      }).catch(fail);
+      return;
+    }
+    Promise.resolve(MarkdownRenderer.render(app, escaped, scratch, sourcePath, component)).then(() => {
+      if (owner.markdownViews.get(parent) !== entry) return;
+      sanitizeRenderedDom(scratch);
+      while (scratch.firstChild) target.appendChild(scratch.firstChild);
+    }).catch(fail);
   } catch (_) { fail(); }
 }
 
-module.exports = { element, button, kitButton, setLabel, setButtonIcon, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, uniqueId, iconButton, feedbackLine, report, personName, person, namesOf, sentence, clearMarkdown, renderMarkdown };
+module.exports = { element, button, kitButton, setLabel, setButtonIcon, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, uniqueId, iconButton, feedbackLine, report, personName, person, namesOf, sentence, clearMarkdown, escapeUnsafeMarkdownHtml, isSafeLinkUrl, sanitizeRenderedDom, renderMarkdown };

@@ -3,12 +3,12 @@
 // Agent requests (CONTRACT "Agent query/write interface"): the request operations as methods of the plugin, and the
 // checks of the values that decision.create, decision.edit and decision.link take.
 const { TFile } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { manages } = require("./admin");
-const { safePath, archivedPath } = require("../../orbit-collab-core/markdown");
-const { inStore } = require("../../orbit-collab-core/store-layout");
+const { safePath, archivedPath } = require("../../orbit-core/collab/markdown");
+const { inStore } = require("../../orbit-core/collab/store-layout");
 const { newId, validLogin, safeNotePath } = require("./core");
-const { reviewsByDecision, journalListing, decisionRecords } = require("../../orbit-collab-core/trajectory");
+const { reviewsByDecision, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
 const { voteResult, tieBreakerOf, tiebreakReady, reviewShape, GRACE_MS } = require("./results");
 const { checkVote } = require("./lists");
 const { placeBlock } = require("./placement");
@@ -26,19 +26,23 @@ const latestAt = record => (record?.history || []).reduce((latest, event) => eve
 // closesAt (ISO, or YYYY-MM-DD for the end of that day), priority, context and taskId. Unknown keys are refused, so a
 // misspelled field never silently takes its default.
 const CREATE_KEYS = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "priority", "context", "taskId"]);
-function createValues(input) {
+const PROPOSE_KEYS = Object.freeze([...CREATE_KEYS, "links"]);
+const DEFAULT_PROPOSE_OPTIONS = Object.freeze([{ id: "yes", label: "Yes" }, { id: "no", label: "No" }]);
+function createValues(input, { draft = false } = {}) {
+  const allowedKeys = draft ? PROPOSE_KEYS : CREATE_KEYS;
   if (!input || typeof input !== "object" || Array.isArray(input)) throw coded("invalid", "values must be an object with title and options.");
-  const unknown = Object.keys(input).filter(key => !CREATE_KEYS.includes(key));
-  if (unknown.length) throw coded("invalid", "Unknown values: {keys}. Use {allowed}.", { keys: unknown.join(", "), allowed: CREATE_KEYS.join(", ") });
-  if (!Array.isArray(input.options)) throw coded("invalid", "values.options must list the options, as labels or {id, label}.");
+  const unknown = Object.keys(input).filter(key => !allowedKeys.includes(key));
+  if (unknown.length) throw coded("invalid", "Unknown values: {keys}. Use {allowed}.", { keys: unknown.join(", "), allowed: allowedKeys.join(", ") });
+  const rawOptions = draft && input.options === undefined ? DEFAULT_PROPOSE_OPTIONS : input.options;
+  if (!Array.isArray(rawOptions)) throw coded("invalid", "values.options must list the options, as labels or {id, label}.");
   const title = typeof input.title === "string" ? input.title.trim() : "";
-  const labels = input.options.map(item => typeof item === "string" ? item.trim() : item && typeof item === "object" && typeof item.label === "string" ? item.label.trim() : null);
+  const labels = rawOptions.map(item => typeof item === "string" ? item.trim() : item && typeof item === "object" && typeof item.label === "string" ? item.label.trim() : null);
   if (labels.some(label => label === null)) throw coded("invalid", "Each option is a label or {id, label}.");
   const problem = checkVote(title, labels);
   if (problem) throw coded("invalid", problem);
-  const given = new Set(input.options.filter(item => item && typeof item === "object" && typeof item.id === "string").map(item => item.id));
+  const given = new Set(rawOptions.filter(item => item && typeof item === "object" && typeof item.id === "string").map(item => item.id));
   let next = 1;
-  const options = input.options.map((item, index) => {
+  const options = rawOptions.map((item, index) => {
     if (item && typeof item === "object" && item.id !== undefined) {
       if (Object.keys(item).some(key => !["id", "label"].includes(key)) || typeof item.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id) || item.id === "other") {
         throw coded("invalid", "Option IDs use a-z, 0-9 and \"-\" (at most 32, never \"other\"): {id}.", { id: String(item.id) });
@@ -211,11 +215,32 @@ class DecisionRequests {
       return { receipt, keys };
     }
     if (operation === "decision.propose") {
-      const id = newId(); const input = request.values || {};
-      const task = input.taskId ? api.get("task", input.taskId) : null;
-      const values = { options: [{ id: "yes", label: t("Yes") }, { id: "no", label: t("No") }], mode: "single", allowOther: true, eligible: task?.assignees || [], quorum: 1, closesAt: "", outcome: "", rationale: "", taskId: "", priority: "none", ...input, status: "draft" };
+      const input = request.values;
+      const values = createValues(input, { draft: true });
+      try { checkTask(api, values.taskId); } catch (error) { throw coded("invalid", error.message); }
+      const task = values.taskId ? api.get("task", values.taskId) : null;
+      if (input.eligible === undefined && task) {
+        const assignees = [...new Set((task.assignees?.length ? task.assignees : task.values?.assignee ? [task.values.assignee] : [])
+          .map(login => String(login).trim().replace(/^@/, "").toLowerCase()).filter(login => validLogin(login)))];
+        values.eligible = assignees;
+      }
       checkQuorum(api, values.quorum, values.eligible);
-      await this.enqueue(() => api.mutate("decision", id, values));
+      const id = newId();
+      if (input.links !== undefined) {
+        const parsedLinks = await this.validateAddLinks(api, id, linkItems(input.links, "links"));
+        const next = applyLinkChanges({ taskId: values.taskId, links: [] }, { add: parsedLinks }, { taskExists: target => { const row = api.get("task", target); return Boolean(row) && !hasConflicts(row); } });
+        if (next.links.length > MAX_LINKS) throw coded("invalid", "A decision links at most 50 tasks, pages and decisions.");
+        values.taskId = next.taskId;
+        if (next.links.length) values.links = next.links;
+      }
+      await this.enqueue(() => api.mutate("decision", id, { ...values, status: "draft" }));
+      if (values.taskId) {
+        const liveTask = api.get("task", values.taskId);
+        if (liveTask && !hasConflicts(liveTask) && !liveTask.values?.decisionId && (!liveTask.source || liveTask.source.managed || liveTask.source.documentTask)) {
+          try { await this.enqueue(() => api.mutate("task", values.taskId, { decisionId: id }, { expectedHeads: liveTask.heads })); }
+          catch (_) { /* Inline or read-only tasks keep the decision-side link only. */ }
+        }
+      }
       try { await this.saveReference(id); }
       catch (error) { throw new Error(t("The draft was saved, but its note could not be created: {message}. Find it under Browse decisions; do not create a duplicate.", { message: errorMessage(error) })); }
       return api.get("decision", id);
@@ -325,13 +350,7 @@ class DecisionRequests {
       recheck: effects.recheck, voided: effects.voided.map(({ actor: voter, choices, reason }) => ({ actor: voter, choices, reason })) };
   }
 
-  // decision.link {id, expectedHeads, add?, remove?} (decision format 2): links to existing tasks, pages and decisions
-  // (a decision by full ID or unique prefix); taskId stays the first linked task.
-  async linkVote(api, request, actor) {
-    const id = await this.resolveDecision(api, request.id), decision = this.ownerRecord(api, id, request.expectedHeads, actor);
-    if (teamOf(api).decisionFormat < 2) throw coded("format", EDITING_OFF);
-    const add = linkItems(request.add, "add"), remove = linkItems(request.remove, "remove", { remove: true });
-    if (!add.length && !remove.length) throw coded("invalid", "Pass add, remove or both.");
+  async validateAddLinks(api, id, add) {
     for (const link of add) {
       if (link.kind === "decision") {
         link.target = await this.resolveDecision(api, link.target);
@@ -345,6 +364,17 @@ class DecisionRequests {
         }
       }
     }
+    return add;
+  }
+
+  // decision.link {id, expectedHeads, add?, remove?} (decision format 2): links to existing tasks, pages and decisions
+  // (a decision by full ID or unique prefix); taskId stays the first linked task.
+  async linkVote(api, request, actor) {
+    const id = await this.resolveDecision(api, request.id), decision = this.ownerRecord(api, id, request.expectedHeads, actor);
+    if (teamOf(api).decisionFormat < 2) throw coded("format", EDITING_OFF);
+    const add = linkItems(request.add, "add"), remove = linkItems(request.remove, "remove", { remove: true });
+    if (!add.length && !remove.length) throw coded("invalid", "Pass add, remove or both.");
+    await this.validateAddLinks(api, id, add);
     // A removal names a linked decision by its full ID or a prefix of the links it has.
     for (const link of remove) if (link.kind === "decision" && link.target.length < 36) {
       const matches = (decision.values.links || []).filter(item => item.kind === "decision" && item.target.startsWith(link.target.toLowerCase()));
@@ -454,10 +484,13 @@ class DecisionRequests {
     const unknown = Object.keys(insert).filter(key => !["path", "line", "after", "heading"].includes(key));
     if (unknown.length) throw coded("invalid", "Unknown insert fields: {keys}.", { keys: unknown.join(", ") });
     const path = insert.path;
-    if (typeof path !== "string" || !safePath(path) || archivedPath(path, this.app) || inStore(path)) {
+    if (typeof path !== "string" || !safeNotePath(path) || !safePath(path) || archivedPath(path, this.app) || inStore(path)) {
       throw coded("path", "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.");
     }
-    try { this.app.plugins?.plugins?.["orbit-identity"]?.validateNotePath?.(path); } catch (error) { throw coded("path", error.message); }
+    try {
+      const validate = provider(this.app)?.validateNotePath || this.app.plugins?.plugins?.["orbit-identity"]?.validateNotePath;
+      validate?.call(this.app.plugins?.plugins?.["orbit-identity"], path);
+    } catch (error) { throw coded("path", error.message); }
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile) || file.extension !== "md") throw coded("path", "insert.path must name an existing Markdown page.");
     return file;

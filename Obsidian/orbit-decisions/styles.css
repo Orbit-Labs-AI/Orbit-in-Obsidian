@@ -1,5 +1,5 @@
 /* Orbit Decisions: the decision dialog, the decision card in notes, browse/create/apply dialogs.
-   Built on the shared Orbit UI kit (orbit-identity/styles.css); only layout details live here. */
+   Built on the shared Orbit UI kit (orbit-core/styles/); only layout details live here. */
 :is(.orbit-decisions-modal, .orbit-decisions-card, .orbit-decisions-discussion) [hidden] { display: none !important; }
 .orbit-decisions-card[hidden], .orbit-decisions-missing[hidden], .orbit-decisions-discussion[hidden] { display: none !important; }
 

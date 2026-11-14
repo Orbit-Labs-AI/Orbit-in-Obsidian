@@ -2,11 +2,11 @@
 
 // The vote as views read it: labels, priorities and links, the computed state of a vote (core decisionState over one
 // listing of ballots per journal revision), its chips and notes, results, deadlines and archive states.
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 const { decisionState, VOTE_GRACE_MS } = require("./core");
-const { relativeTime, journalListing, decisionRecords } = require("../../orbit-collab-core/trajectory");
+const { relativeTime, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
 const { tieBreakerOf } = require("./results");
-const { boundDecision, documentArchived } = require("../../orbit-collab-core/notifications");
+const { boundDecision, documentArchived } = require("../../orbit-core/collab/notifications");
 const { element, personName } = require("./ui");
 const { coded } = require("./errors");
 
@@ -137,7 +137,11 @@ function shownValues(values, state) {
 
 // Identity keeps deletion receipts; a purged decision reads "deleted" rather than "not found".
 function purgedDecision(app, id) {
-  try { return Boolean(app.plugins?.plugins?.["orbit-identity"]?.journal?.purged?.has?.(`decision/${id}`)); } catch (_) { return false; }
+  try {
+    const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
+    if (typeof api?.hidden === "function") return Boolean(api.hidden("decision", id));
+    return false;
+  } catch (_) { return false; }
 }
 
 // A settled decision waiting in a history pack (Identity's storage tiers); it is not listed until loaded.

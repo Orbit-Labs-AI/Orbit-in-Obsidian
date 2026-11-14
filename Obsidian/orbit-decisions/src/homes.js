@@ -7,9 +7,9 @@
 // this device indexed it is read once from its last version in Git (read-only commands). Nothing here writes shared
 // records: every device derives the same answer from the vault, Git and Orbit Identity's document lifecycle.
 const { TFile } = require("obsidian");
-const { safePath } = require("../../orbit-collab-core/markdown");
-const { documentLifecycle, deletedDocument } = require("../../orbit-collab-core/notifications");
-const { place } = require("../../orbit-collab-core/store-layout");
+const { safePath } = require("../../orbit-core/collab/markdown");
+const { documentLifecycle, deletedDocument } = require("../../orbit-core/collab/notifications");
+const { place } = require("../../orbit-core/collab/store-layout");
 const { decisionBlocks } = require("./fences");
 
 const STORAGE = "orbit-decisions-homes", MAX_PATHS = 5000, MAX_CHECKED = 2000, GIT_BATCH = 40;
@@ -89,7 +89,7 @@ class DecisionHomes {
     if (!wanted.length || !root) return false;
     let git = null, learned = false;
     try {
-      const { GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
+      const { GitHistory, gitBinary } = require("../../orbit-core/node/git-history");
       git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
       if (!await git.available()) return false;
       for (const path of wanted) {
