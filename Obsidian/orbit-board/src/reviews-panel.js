@@ -6,7 +6,7 @@
 // reader may take now on hover. Every step goes through Identity's api.reviews.transition() with the state the row
 // displayed, and its result appears under the row.
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 const { MOVES, VERDICTS, waitsFor } = require("../../orbit-collab-core/review-state");
 const { openTrajectory, reviewsApi, reviewSteps, performStep, doneText, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
 const { friendly, errorText, openMenu, commentsApi, collator } = require("./ui");

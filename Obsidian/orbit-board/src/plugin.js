@@ -5,16 +5,34 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const { mentions } = require("../../orbit-collab-core/markdown");
 const permissions = require("../../orbit-collab-core/permissions");
 const { canEdit, PERMISSIONS } = permissions;
-const { t, configureI18n, language } = require("../../orbit-collab-core/i18n");
+const { t, configureI18n, registerCatalogs, language } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-list");
-const { PRIORITIES, safeNotePath, validLogin } = require("./core");
+const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
+const { validLogin } = require("../../orbit-core/runtime/login");
+const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
+const { LOCAL_CATALOG } = require("./catalog");
+// Register only the locale catalogs that Orbit Board and its UI dependencies actually read (`PERF-03`).
+registerCatalogs([
+  require("../../orbit-core/locales/collab/board"),
+  require("../../orbit-core/locales/collab/board-tasks"),
+  require("../../orbit-core/locales/collab/board-panels"),
+  require("../../orbit-core/locales/collab/board-posts"),
+  require("../../orbit-core/locales/collab/board-links"),
+  require("../../orbit-core/locales/collab/common"),
+  require("../../orbit-core/locales/collab/ui-dialogs"),
+  require("../../orbit-core/locales/collab/ui-widgets"),
+  require("../../orbit-core/locales/collab/reviews"),
+  require("../../orbit-core/locales/collab/discussion"),
+  LOCAL_CATALOG,
+]);
 // Some of these names are used only by the test suffixes appended to this file; keep them in scope.
 const {
   VIEW_TYPE, PERMISSION_LABELS, element, select, property, titleCase, conflicted, same, taskTitle, friendly, fieldLabel, fieldValue,
   recordEntries, hierarchy, emptyFilters, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING,
   commentsApi, retireComments, followPath, followTasks, MENTION_KINDS, relations, memberIndex,
+  MEMBER_ROOT, docPolicyOf, noteAccessRefusal, assertNoteAccess, taskCreateTargetPath,
 } = require("./ui");
 const { TaskEditorModal, TaskDetailModal, openConvertTask } = require("./task-modals");
 const { tasksPanel } = require("./tasks-panel");
@@ -679,11 +697,16 @@ class OrbitBoardPlugin extends Plugin {
       createTask: values => {
         const api = this.provider();
         if (!api?.workspace) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
-        return api.workspace.createTask(values);
+        const target = taskCreateTargetPath(this.app, api, this.snapshot(), values) || `${MEMBER_ROOT}/`;
+        return assertNoteAccess(this.app, api, target, { action: "edit" }).then(() => api.workspace.createTask(values));
       },
       updateTask: (id, patch, options) => {
         const api = this.provider();
         if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+        const record = api.get?.("task", id);
+        if (record?.source?.path) {
+          return assertNoteAccess(this.app, api, record.source.path, { action: "edit", doc: docPolicyOf(record) }).then(() => api.mutate("task", id, patch, options));
+        }
         return api.mutate("task", id, patch, options);
       },
       history: (id, limit) => this.provider()?.workspace?.history?.(id, limit) || [],
@@ -876,12 +899,16 @@ class OrbitBoardPlugin extends Plugin {
       const control = select(property(section, fieldLabel(field)), entries, record.values[field] || (field === "priority" ? "none" : "team"));
       // Permissions: the owner and the team's admins (front matter, which every build reads; no journal gate).
       const policy = item => (permissions.canChangePolicy || ((value, actor) => canEdit(value, actor) && (value.values || value).owner === actor))(item, api.getActor());
-      control.disabled = !this.canWrite() || !canEdit(record, api.getActor()) || (field === "permission" && !policy(record));
+      const accessRefusal = record.source?.path ? noteAccessRefusal(this.app, api, record.source.path, { action: "edit", actor: api.getActor(), doc: docPolicyOf(record) }) : null;
+      control.disabled = !this.canWrite() || !canEdit(record, api.getActor()) || Boolean(accessRefusal) || (field === "permission" && !policy(record));
+      if (accessRefusal) control.title = accessRefusal.text;
       control.addEventListener("change", () => { void this.run("Update document properties", async () => {
         const value = control.value, live = await this.readyProvider(true), current = live.get("task", record.id);
         if (!current || !canEdit(current, live.getActor()) || (field === "permission" && !policy(current))) throw new Error("Only the explicit owner can change document permissions.");
+        const targetPath = current.source?.path || record.source?.path;
+        if (targetPath) await assertNoteAccess(this.app, live, targetPath, { action: "edit", doc: docPolicyOf(current) });
         if (typeof live.workspace.updateDocument !== "function") throw new Error("Update and enable Orbit Identity first.");
-        await live.workspace.updateDocument(record.source.path, { [field]: value }, record.source.documentHash);
+        await live.workspace.updateDocument(targetPath, { [field]: value }, record.source.documentHash);
       }, control); });
     }
     return section;
@@ -963,11 +990,17 @@ class OrbitBoardPlugin extends Plugin {
     const api = await this.readyProvider(true), current = api.get("task", record.id);
     if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("This mention changed. Refresh and review it before linking it.");
     const actor = api.getActor(), tasks = this.snapshot().tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind) && !conflicted(task));
-    const describe = task => !task.source?.personal ? { ...taskItem(task), disabled: true, hint: t("Only tasks in member task notes can link mentions.") }
-      : !canEdit(task, actor) ? { ...taskItem(task), disabled: true, hint: t("You do not have permission to edit this item.") } : taskItem(task);
+    const accessRefusalOf = task => task.source?.path ? noteAccessRefusal(this.app, api, task.source.path, { action: "edit", actor, doc: docPolicyOf(task) }) : null;
+    const describe = task => {
+      if (!task.source?.personal) return { ...taskItem(task), disabled: true, hint: t("Only tasks in member task notes can link mentions.") };
+      if (!canEdit(task, actor)) return { ...taskItem(task), disabled: true, hint: t("You do not have permission to edit this item.") };
+      const refused = accessRefusalOf(task);
+      return refused ? { ...taskItem(task), disabled: true, hint: refused.text } : taskItem(task);
+    };
     pickTasks(this.app, { tasks, title: t("Link to task"), applyLabel: t("Link"), describe, onApply: async id => {
       const live = await this.readyProvider(true), task = live.get("task", id);
       if (!task) throw new Error("Native task not found; refresh the watched folders.");
+      if (task.source?.path) await assertNoteAccess(this.app, live, task.source.path, { action: "edit", doc: docPolicyOf(task) });
       await live.workspace.linkMention(record.id, id, task.heads);
     } });
   }

@@ -5,10 +5,11 @@ const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { normalize, blocks, displayLines } = require("../../orbit-collab-core/excerpt");
 const { canEdit } = require("../../orbit-collab-core/permissions");
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 const relevance = require("../../orbit-collab-core/relevance");
 const { sanitizeRenderedDom } = require("../../orbit-core/markdown/safe-markdown");
-const { PRIORITIES, safeNotePath } = require("./core");
+const { PRIORITIES } = require("../../orbit-core/collab/core-constants");
+const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
@@ -391,10 +392,82 @@ function fieldValue(field, value, snapshot = {}, record) {
   if (typeof value === "boolean") return t(value ? "Yes" : "No");
   return friendly(t(display(value)));
 }
-function canWriteTask(record, actor, resolve = false) {
+const MEMBER_ROOT = "团队/成员与分工";
+function docPolicyOf(record) {
+  if (!record?.values) return null;
+  return {
+    permission: record.values.permission,
+    owner: record.values.owner,
+    editors: record.values.editors,
+    assignees: record.assignees || (record.values.assignee ? [record.values.assignee] : []),
+  };
+}
+function isAccessBlocked(verdict) {
+  if (!verdict || verdict.ok) return false;
+  if (verdict.enforced === true || verdict.enforced === undefined) return true;
+  return ["loading", "protected", "manage", "unknown"].includes(verdict.reason);
+}
+function accessRefusalMessage(api, verdict, action = "edit", path = "") {
+  if (typeof api?.access?.refusalText === "function") {
+    try { return api.access.refusalText(verdict, action, path); } catch { /* Use localized fallback. */ }
+  }
+  if (verdict?.reason === "loading") return t("Access rules are still loading. Wait a moment and try again.");
+  if (verdict?.reason === "unknown") return t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.");
+  if (verdict?.reason === "document") return t("You do not have permission to edit this item.");
+  const owners = (verdict?.owners || []).map(login => `@${login}`).join(language() === "en" ? ", " : "、");
+  return owners ? t("{owners} in charge · you cannot edit this note", { owners }) : t("You cannot edit this note");
+}
+function noteAccessRefusal(app, api, path, { action = "edit", actor, to, doc } = {}) {
+  if (!api?.access || typeof api.access.can !== "function" || !path) return null;
+  const resolvedActor = actor !== undefined ? actor : (typeof api.getActor === "function" ? api.getActor() : undefined);
+  const options = { ...(resolvedActor !== undefined ? { actor: resolvedActor } : {}), ...(to ? { to } : {}), ...(doc ? { doc } : {}) };
+  let verdict = null;
+  try { verdict = api.access.can(action, path, options); }
+  catch {
+    return { text: t("Access rules are still loading. Wait a moment and try again."), verdict: { ok: false, reason: "loading", enforced: true }, owners: [] };
+  }
+  if (!isAccessBlocked(verdict)) return null;
+  return { text: accessRefusalMessage(api, verdict, action, path), verdict, owners: verdict.owners || [] };
+}
+async function assertNoteAccess(app, api, path, options = {}) {
+  if (!api?.access || typeof api.access.can !== "function" || !path) return null;
+  let refusal = noteAccessRefusal(app, api, path, options);
+  if (refusal?.verdict?.reason === "loading" && typeof api.access.ready === "function") {
+    try { await api.access.ready(); } catch { /* Re-check verdict cleanly. */ }
+    refusal = noteAccessRefusal(app, api, path, options);
+  }
+  if (refusal) throw new Error(refusal.text);
+  return null;
+}
+function memberTaskNotePath(app, snapshot, login) {
+  const normalized = String(login || "").trim().toLowerCase();
+  if (!normalized) return "";
+  const suffix = ` (@${normalized})/任务与待办.md`.toLowerCase();
+  const known = snapshot?.tasks?.find(task => task.source?.personal && String(task.source.path || "").toLowerCase().endsWith(suffix));
+  if (known) return friendly(known.source.path);
+  const member = snapshot?.members?.find(entry => entry.id === login);
+  const label = member?.values?.label || login;
+  const root = app?.plugins?.plugins?.["orbit-identity"]?.settings?.memberRoot;
+  return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/任务与待办.md`;
+}
+function taskCreateTargetPath(app, api, snapshot, values = {}, { candidate = null } = {}) {
+  const actor = snapshot?.actor || api?.getActor?.() || "";
+  const assignees = Array.isArray(values?.assignees) ? values.assignees : (values?.assignee ? [values.assignee] : []);
+  if (candidate) {
+    const login = assignees.includes(actor) ? actor : assignees[0] || actor;
+    return login ? memberTaskNotePath(app, snapshot, login) : "";
+  }
+  const parent = !assignees.length && values?.parentId ? snapshot?.tasks?.find(task => task.id === values.parentId) : null;
+  if (parent?.source?.personal && parent.source.path) return parent.source.path;
+  const login = assignees[0] || actor;
+  return login ? memberTaskNotePath(app, snapshot, login) : "";
+}
+function canWriteTask(record, actor, resolve = false, api = null, app = null) {
   if (!record) return false;
-  if (resolve && !record.conflicts?.permission && !record.conflicts?.owner) return canEdit({ ...record, conflicts: {} }, actor);
-  return canEdit(record, actor);
+  const allowed = resolve && !record.conflicts?.permission && !record.conflicts?.owner ? canEdit({ ...record, conflicts: {} }, actor) : canEdit(record, actor);
+  if (!allowed) return false;
+  if (api && record.source?.path && noteAccessRefusal(app, api, record.source.path, { action: "edit", actor, doc: docPolicyOf(record) })) return false;
+  return true;
 }
 
 // Keep every visible item, even when its parent is filtered, in another status,
@@ -698,9 +771,12 @@ function pickAssignees(plugin, task, run) {
     return;
   }
   const save = selected => run(async () => {
-    const current = await plugin.readyProvider(true);
-    if (!canEdit(current.get("task", task.id), current.getActor())) throw new Error("You do not have permission to edit this item.");
-    await current.mutate("task", task.id, task.source ? { assignees: selected } : { assignee: selected[0] || "" }, { expectedHeads: task.heads });
+    const current = await plugin.readyProvider(true), live = current.get("task", task.id);
+    if (!live || conflicted(live)) throw new Error("This task is no longer available.");
+    if (!canEdit(live, current.getActor())) throw new Error("You do not have permission to edit this item.");
+    if (live.source?.path) await assertNoteAccess(plugin.app, current, live.source.path, { action: "edit", doc: docPolicyOf(live) });
+    if (!same(assigneesOf(live), assigneesOf(task))) throw new Error("The task changed since it was displayed. Review it and try again.");
+    await current.mutate("task", live.id, live.source ? { assignees: selected } : { assignee: selected[0] || "" }, { expectedHeads: live.heads });
   });
   if (task.source) api.pickMembers(assigneesOf(task), save);
   else api.pickMember(selected => save(selected ? [selected] : []), true);
@@ -877,11 +953,16 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
         event.preventDefault(); moveTo(row.id, index + (/Up$/.test(event.key) ? -1 : 1));
       });
     }
-    if (onRemove && row.removable !== false) {
-      const label = t("Remove {name}", { name: row.title || "" });
+    if ((onRemove || row.removeDisabled) && row.removable !== false) {
+      const label = row.removeHint || t("Remove {name}", { name: row.title || "" });
       const remove = kit.iconButton(actions, { icon: "x", label, size: "small", onClick: () => act(removeLabel, () => onRemove(row.id), remove) });
       remove.classList.add("orbit-ui-list-remove");
       remove.dataset.focusKey = `${focusKey}-${row.id}-remove`;
+      if (row.removeDisabled || !onRemove) {
+        remove.disabled = true;
+        remove.setAttribute("aria-disabled", "true");
+        if (row.removeHint) remove.title = row.removeHint;
+      }
     }
   }
   if (!rows.length && empty) element(list, "p", "orbit-ui-list-empty", empty);
@@ -943,12 +1024,41 @@ function draftTasks(tasks, draft, adopted = []) {
 // `from`, `blocks` makes `to` wait for `from`, `related` relates them), or "" when they can: the graph's checks, then
 // the permission to edit the task that stores the edge, and for a parent whose permission is owner or participants the
 // permission to edit that parent. `tasks` may come from draftTasks.
+const isQuarantinedTask = (snapshot, task) => Boolean(task?.source?.path && (snapshot?.quarantined || []).includes(task.source.path));
+function relationSideState(snapshot, plugin, task, { action = "edit" } = {}) {
+  if (!task) return { exists: false, writable: false, reason: t("Unavailable task") };
+  if (conflicted(task)) return { exists: true, writable: false, reason: t("Task has unresolved conflicts: {title}", { title: plainTitleOf(task) }) };
+  if (isQuarantinedTask(snapshot, task)) return { exists: true, writable: false, reason: t("Stored in a quarantined note: {title}", { title: plainTitleOf(task) }) };
+  if (snapshot && !snapshot.canWrite) return { exists: true, writable: false, reason: t(snapshot.reason || "Read-only") };
+  if (!canEdit(task, snapshot?.actor)) return { exists: true, writable: false, reason: t("You may not edit “{title}”.", { title: plainTitleOf(task) }) };
+  const api = plugin?.provider?.() || null;
+  const refusal = task.source?.path && api ? noteAccessRefusal(plugin.app, api, task.source.path, { action, actor: snapshot?.actor, doc: docPolicyOf(task) }) : null;
+  if (refusal) return { exists: true, writable: false, reason: refusal.text };
+  return { exists: true, writable: true, reason: "" };
+}
+function relatedLinkState(snapshot, plugin, record, otherId) {
+  const other = snapshot?.tasks?.find(task => task.id === otherId) || null;
+  const fromHas = Boolean((record?.values?.related || []).includes(otherId));
+  const toHas = Boolean((other?.values?.related || []).includes(record?.id));
+  const fromState = relationSideState(snapshot, plugin, record);
+  const toState = relationSideState(snapshot, plugin, other);
+  const canClearFrom = fromHas && fromState.writable;
+  const canClearTo = toHas && toState.writable;
+  if (canClearFrom || canClearTo) return { canRemove: true, reason: "", other, fromHas, toHas };
+  let reason = "";
+  if (!other || (!fromHas && !toHas)) reason = t("Stored on an unavailable task and cannot be removed here.");
+  else if (isQuarantinedTask(snapshot, other)) reason = t("Stored in quarantined note “{title}” and cannot be removed until repaired.", { title: plainTitleOf(other) });
+  else if (!toState.writable) reason = t("Stored on “{title}” and cannot be removed: {reason}", { title: plainTitleOf(other), reason: toState.reason });
+  else reason = fromState.reason;
+  return { canRemove: false, reason, other, fromHas, toHas };
+}
 function relationRefusal(snapshot, kind, from, to, tasks = snapshot.tasks) {
   const reason = graph.refusal(tasks, kind, from, to);
   if (reason) return t(reason);
   const find = id => tasks.find(task => task.id === id), source = find(from), target = find(to);
   // A task the dialog is still creating has no stored version yet; its creator will store it.
-  const stored = record => snapshot.tasks.find(task => task.id === record.id), editable = record => !stored(record) || canEdit(stored(record), snapshot.actor);
+  const stored = record => snapshot.tasks.find(task => task.id === record.id);
+  const editable = record => !stored(record) || (!conflicted(stored(record)) && !isQuarantinedTask(snapshot, stored(record)) && canEdit(stored(record), snapshot.actor));
   if (kind === "related") {
     if (graph.relatedOf(source).includes(to) || graph.relatedOf(target).includes(from)) return "";
     return [source, target].some(record => (!stored(record) || holdsRelated(stored(record))) && editable(record)) ? ""
@@ -966,7 +1076,9 @@ async function editRelation(plugin, id, field, change, shown) {
   for (let attempt = 0; ; attempt++) {
     const api = await plugin.readyProvider(true), task = api.get("task", id);
     if (!task || conflicted(task)) throw new Error(t("The task is missing or has unresolved conflicts. Refresh and resolve it before moving."));
+    if (isQuarantinedTask(plugin.snapshot(), task)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(task) }));
     if (!canEdit(task, api.getActor())) throw new Error(t("You may not edit “{title}”.", { title: plainTitleOf(task) }));
+    if (task.source?.path) await assertNoteAccess(plugin.app, api, task.source.path, { action: "edit", doc: docPolicyOf(task) });
     const current = field === "parentId" ? task.values.parentId || "" : [...(task.values[field] || [])];
     if (shown !== undefined && !same(current, shown)) throw new Error(t("“{title}” changed since it was displayed. Review it and try again.", { title: plainTitleOf(task) }));
     const next = change(current);
@@ -983,17 +1095,33 @@ async function addRelation(plugin, kind, from, to) {
   const find = id => snapshot.tasks.find(task => task.id === id);
   if (kind === "parent") return editRelation(plugin, to, "parentId", () => from, find(to).values.parentId || "");
   if (kind === "blocks") return editRelation(plugin, to, "blockedBy", list => list.includes(from) ? list : [...list, from]);
-  const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && canEdit(find(id), snapshot.actor)) || [];
+  const [store, other] = [[from, to], [to, from]].find(([id]) => holdsRelated(find(id)) && relationSideState(snapshot, plugin, find(id)).writable) || [];
   if (!store) throw new Error(t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks."));
   return editRelation(plugin, store, "related", list => list.includes(other) ? list : [...list, other]);
 }
-// Removes an edge from the task that stores it; a related edge may be stored on either side.
+// Removes an edge from every editable task that stores it; a related edge may live on one or both sides.
 async function removeRelation(plugin, kind, from, to) {
   if (kind === "parent") return editRelation(plugin, to, "parentId", value => value === from ? "" : value);
   if (kind === "blocks") return editRelation(plugin, to, "blockedBy", list => list.filter(id => id !== from));
   const snapshot = plugin.snapshot(), find = id => snapshot.tasks.find(task => task.id === id);
-  const store = (find(from)?.values?.related || []).includes(to) ? from : to, other = store === from ? to : from;
-  return editRelation(plugin, store, "related", list => list.filter(id => id !== other));
+  const storing = [[from, to], [to, from]].filter(([id, peer]) => (find(id)?.values?.related || []).includes(peer));
+  if (!storing.length) {
+    const refused = [find(to), find(from)].filter(Boolean).map(task => relationSideState(snapshot, plugin, task)).find(state => !state.writable);
+    if (refused) throw new Error(refused.reason);
+    return false;
+  }
+  const editable = [], refused = [];
+  for (const [id, peer] of storing) {
+    const state = relationSideState(snapshot, plugin, find(id));
+    if (state.writable) editable.push([id, peer]);
+    else refused.push(state.reason);
+  }
+  if (!editable.length) throw new Error(refused[0] || t("You do not have permission to edit this item."));
+  let changed = false;
+  for (const [id, peer] of editable) {
+    if (await editRelation(plugin, id, "related", list => list.filter(item => item !== peer))) changed = true;
+  }
+  return changed;
 }
 // The tasks related to `record` in either direction: what it stores, its `relatedIds` (the workspace's union, from
 // 0.1.0-dev.5) and, without them, the tasks that store it.
@@ -1002,4 +1130,7 @@ function relatedTasks(snapshot, record) {
   const stored = Array.isArray(record?.relatedIds) ? [] : snapshot.tasks.filter(task => task.id !== record.id && (task.values?.related || []).includes(record.id)).map(task => task.id);
   return [...new Set([...own, ...stored])];
 }
-Object.assign(module.exports, { relatedTasks, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf });
+Object.assign(module.exports, {
+  MEMBER_ROOT, docPolicyOf, isAccessBlocked, noteAccessRefusal, assertNoteAccess, memberTaskNotePath, taskCreateTargetPath,
+  isQuarantinedTask, relationSideState, relatedLinkState, relatedTasks, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf,
+});

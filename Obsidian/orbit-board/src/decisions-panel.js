@@ -5,11 +5,12 @@
 // archived decisions leave the lanes for one collapsed group at the end of Closed, and older (packed) ones load on request.
 // Also the Board's helpers for settled history: by-ID loading of a packed record and the row that shows older items.
 const { Component, TFile } = require("obsidian");
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { openTrajectory, reviewsByDecision, stateChip, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
 // computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
-const { PRIORITIES, tallyDecision, decisionState: computedState, VOTE_GRACE_MS = 2 * 60 * 1000 } = require("./core");
+const { PRIORITIES, VOTE_GRACE_MS = 2 * 60 * 1000 } = require("../../orbit-core/collab/core-constants");
+const { tallyDecision, decisionState: computedState } = require("../../orbit-core/collab/decisions-tally");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip } = require("./ui");
 const { itemRow, kindIcon, threadLast, syncPanelGroups } = require("./rows");

@@ -3,8 +3,8 @@
 // BoardModal base class (the shared kit dialog skeleton) and the small Board dialogs: saved view and scan scope.
 const { Modal, Component } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t, language } = require("../../orbit-collab-core/i18n");
-const { newId } = require("./core");
+const { t, language } = require("../../orbit-core/runtime/i18n");
+const { newId } = require("../../orbit-core/runtime/ids");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { element, input, conflicted, copy, changedFields, assertUnchanged, errorText } = require("./ui");
 

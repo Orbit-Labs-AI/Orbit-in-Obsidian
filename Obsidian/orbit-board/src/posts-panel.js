@@ -10,7 +10,7 @@
 // Board search narrows by text. A click on a row goes where the topic lives: a document thread to its passage in the
 // note, a task or mention to the task details, a decision to its details.
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 const { flashElement } = require("../../orbit-collab-core/reveal");
 const {
   element, conflicted, friendly, errorText, commentsPlaceholder, commentsApi, collator, adminState, MENTION_KINDS, assigneesOf,

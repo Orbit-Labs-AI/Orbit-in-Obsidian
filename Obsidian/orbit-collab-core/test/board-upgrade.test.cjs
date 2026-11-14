@@ -536,10 +536,16 @@ test("task detail keeps its discussion inline instead of routing to another pane
 });
 
 test("static Board and discussion interface strings have Chinese catalog entries", () => {
-  const catalogs = fs.readdirSync(path.join(__dirname, "../locales")).filter(name => name.endsWith(".js")).map(name => require(`../locales/${name}`));
+  const legacyCatalogs = fs.readdirSync(path.join(__dirname, "../locales")).filter(name => name.endsWith(".js")).map(name => require(`../locales/${name}`));
+  const coreCollab = name => require(`../../orbit-core/locales/collab/${name}`);
+  const boardCatalogs = [
+    "board", "board-tasks", "board-panels", "board-posts", "board-links",
+    "common", "ui-dialogs", "ui-widgets", "reviews", "discussion",
+  ].map(coreCollab).concat(require("../../orbit-board/src/catalog").LOCAL_CATALOG);
+  const discussionCatalogs = [...legacyCatalogs, coreCollab("discussion"), coreCollab("common")];
   const missing = new Set();
-  const boardSources = fs.readdirSync(path.join(__dirname, "../../orbit-board/src")).filter(name => name.endsWith(".js")).map(name => `../../orbit-board/src/${name}`);
-  for (const file of [...boardSources, "../discussion.js"]) {
+  const boardSources = fs.readdirSync(path.join(__dirname, "../../orbit-board/src")).filter(name => name.endsWith(".js") && name !== "catalog.js").map(name => `../../orbit-board/src/${name}`);
+  for (const [file, catalogs] of [...boardSources.map(file => [file, boardCatalogs]), ["../discussion.js", discussionCatalogs]]) {
     const source = fs.readFileSync(path.join(__dirname, file), "utf8");
     for (const match of source.matchAll(/"((?:\\.|[^"\\])*)"/g)) {
       const text = match[1];

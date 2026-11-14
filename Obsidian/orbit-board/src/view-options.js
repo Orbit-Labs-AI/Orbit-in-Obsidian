@@ -15,9 +15,9 @@
 // 0.1.0-dev.6 saved their choices in data.json, so those values stay what they were: defaults.
 const { setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 const { formatFrequency } = require("../../orbit-collab-core/pickers");
-const { STATUSES } = require("./core");
+const { STATUSES } = require("../../orbit-core/collab/core-constants");
 const { friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS } = require("./ui");
 const { SaveViewModal, ScopeModal } = require("./modals");
 const { TaskEditorModal } = require("./task-modals");
