@@ -94,7 +94,7 @@ function stripMain(main, exists = null) {
 class LayoutSync {
   constructor(plugin) {
     this.plugin = plugin; this.app = plugin.app;
-    this.state = null; this.stateKey = ""; this.ownApply = 0; this.captureTimer = null; this.pendingTeam = false; this.blocked = ""; this.stopped = false;
+    this.state = null; this.stateKey = ""; this.ownApply = 0; this.captureTimer = null; this.startupTimer = null; this.startupAt = 0; this.pendingTeam = false; this.blocked = ""; this.stopped = false;
   }
   get config() { return this.plugin.configSync; }
   get desktop() { try { return require("obsidian").Platform.isDesktopApp; } catch { return false; } }
@@ -115,7 +115,8 @@ class LayoutSync {
     this.stopped = true;
     if (this.layoutRef) this.app.workspace.offref(this.layoutRef);
     if (this.onBlur) window.removeEventListener("blur", this.onBlur);
-    window.clearTimeout(this.captureTimer); window.clearTimeout(this.mainTimer);
+    window.clearTimeout(this.captureTimer); window.clearTimeout(this.mainTimer); window.clearTimeout(this.startupTimer);
+    this.captureTimer = null; this.mainTimer = null; this.startupTimer = null;
     const state = this.state; this.state = null;
     if (state) void state.dispose();
   }
@@ -150,16 +151,17 @@ class LayoutSync {
   // After the layout changed (not right after an apply, nor while the window is still starting): the maintainer's
   // sidebars become the team layout, and every account's main area goes to its account state.
   async capture() {
-    if (this.stopped || !this.config?.ready || Date.now() - this.ownApply < OWN_APPLY_MS || Date.now() - (this.startedAt || 0) < STARTUP_QUIET_MS) return;
+    if (this.stopped || !this.config?.ready || this.config.isReloading?.() || Date.now() - this.ownApply < OWN_APPLY_MS || Date.now() - (this.startedAt || 0) < STARTUP_QUIET_MS) return;
     let layout;
     try { layout = this.app.workspace.getLayout(); } catch { return; }
     const sidebars = sidebarsOf(layout), key = sidebarKey(sidebars);
     // A pulled team layout waiting to be applied: this device's sidebars are the old ones, never written back.
     // Without any team layout yet, the first capture seeds it (there is nothing to revert).
-    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam) {
+    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam && !this.config.isReloading?.()) {
       let exists = true, raw = null;
       const file = this.layoutPath();
       try { exists = await this.app.vault.adapter.exists(file); raw = exists ? await this.config.trustedJson(file) : null; } catch { raw = undefined; }
+      if (this.stopped || this.config.isReloading?.()) return;
       const current = validLayoutFile(raw);
       // A layout file that exists but cannot be read or used is never overwritten by this device's sidebars.
       if (exists && !current) { this.config.problems?.set?.("layout", t("{path} cannot be read or is invalid; the team layout is not captured until it is fixed.", { path: file })); return; }
@@ -207,25 +209,57 @@ class LayoutSync {
   // saved newer tabs, those tabs.
   async startup() {
     if (this.stopped || !this.desktop) return;
+    this.startupAt = Date.now();
     const team = this.config?.sync ? validLayoutFile(await this.config.trustedJson(this.layoutPath()).catch(() => null)) : null;
-    let main = null;
+    let main = null, mainAt = 0, mainActive = "";
     const state = await this.accountState().catch(() => null);
     const entry = state?.entries("main").get("main");
     if (entry && entry.device !== state.device && entry.at > this.appliedAt() && isObject(entry.value?.main)) {
       const exists = path => Boolean(this.app.vault.getAbstractFileByPath(path));
       main = stripMain(entry.value.main, exists);
-      if (main) this.markApplied(entry.at);
+      if (main) { mainAt = entry.at; mainActive = entry.value.active; }
     }
     for (let tries = 0; tries < 20 && !this.stopped; tries++) {
-      if (this.idleAtStart()) { await this.apply(team, main ? { main, active: entry.value.active } : null); return; }
-      await new Promise(resolve => window.setTimeout(resolve, 500));
+      if (this.startupInterrupted()) break;
+      if (this.idleAtStart()) {
+        const applied = await this.apply(team, main ? { main, active: mainActive } : null);
+        if (applied && mainAt) this.markApplied(mainAt);
+        return;
+      }
+      await new Promise(resolve => { this.startupTimer = window.setTimeout(() => { this.startupTimer = null; resolve(); }, 500); });
     }
-    // The person started working: the tabs stay as they are; the panel offers the team sidebars.
-    if (team) void this.teamChanged();
+    // The person started working or has unsaved drafts: abort layout reset so undo history and drafts stay intact.
+    if (team) await this.teamChanged();
   }
-  // At startup the person has not typed yet: only modals, drags and drafts count.
+  startupInterrupted() {
+    if (this.config?.hasDrafts?.() || this.hasUnsavedWork()) return true;
+    return Boolean(this.startupAt && (this.config?.lastInput || 0) > this.startupAt);
+  }
+  hasUnsavedWork() {
+    try {
+      const seen = [];
+      if (typeof this.app.workspace?.iterateAllLeaves === "function") this.app.workspace.iterateAllLeaves(leaf => seen.push(leaf));
+      else for (const type of ["markdown"]) seen.push(...(this.app.workspace?.getLeavesOfType?.(type) || []));
+      for (const leaf of seen) {
+        const view = leaf?.view;
+        if (!view) continue;
+        if (view.semaphores?.dirty || view.dirty === true || (typeof view.isDirty === "function" && view.isDirty())) return true;
+        const cmState = view.editor?.cm?.state;
+        if (cmState) {
+          try {
+            const hist = require("@codemirror/commands")?.undoDepth;
+            if (typeof hist === "function" && hist(cmState) > 0) return true;
+          } catch { /* CodeMirror optional in tests. */ }
+        }
+      }
+    } catch { /* Workspace may not be ready. */ }
+    return false;
+  }
+  // At startup the person has not typed yet: only modals, drags, unsaved editors and drafts count.
   idleAtStart() {
-    if (this.app.dragManager?.draggable || document.querySelector(".modal-container")) return false;
+    if (this.startupInterrupted()) return false;
+    if (this.app.dragManager?.draggable) return false;
+    if (typeof document !== "undefined" && document.querySelector?.(".modal-container")) return false;
     return Date.now() - (this.config?.lastInput || 0) > 1500;
   }
   // tools/obsidian/layout.json changed during the session (pulled, or restored). It is not applied live: rebuilding the

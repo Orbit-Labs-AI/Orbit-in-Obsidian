@@ -36,6 +36,7 @@ const { managedPath, boardPage, boardKind, memberFolderOk, noteKind, notePolicy,
 const { mergeFile } = require("./merge");
 const { keptFolder } = require("./protection");
 const { loginOf } = require("./login");
+const { mergeCommitsAuthored, loadSigners, verifyCommitSignature } = require("./trust");
 // A pull that waits for a pause in typing (settleDeferredForPull): the cycle ends without an error and comes back soon.
 class SyncWait extends Error {
   constructor(message, detail = "") { super(message); this.state = "waiting"; this.detail = detail; this.wait = true; }
@@ -230,7 +231,7 @@ class AccessPart {
     const doc = before && actor && /\.md$/i.test(path) ? notePolicy(before) : null;
     if (doc && access.can(context, actor, action, path, { doc }).ok) return { held: false };
     if (action === "edit" && before && after) {
-      const judged = judgeChange({ before, after, actor, follows, members: team.memberSet, decisionOf: team.decisionOf, requester: team.requesterOf, path });
+      const judged = judgeChange({ before, after, actor, follows, members: team.memberSet, decisionOf: team.decisionOf, requester: team.requesterOf, path, admins: context?.admins });
       return judged.exempt ? { held: false } : { held: true, mixed: judged.mixed };
     }
     return { held: true, mixed: false };
@@ -852,7 +853,10 @@ class AccessPart {
     const pending = await this.loadPending();
     if (this.heldAside.size) {
       const items = [...this.heldAside].map(([path, item]) => ({ path, id: item.file }));
-      const inHead = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...items.map(item => item.path)], { ok: [0, 128] }));
+      const inHead = new Set();
+      for (const batch of chunksOf(items.map(item => item.path))) {
+        for (const item of await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...batch], { ok: [0, 128] })) inHead.add(item);
+      }
       const gone = items.filter(item => !inHead.has(item.path)), kept = items.filter(item => inHead.has(item.path));
       if (kept.length) await this.restoreAside(kept, { pulled: false });
       if (gone.length) await this.restoreAside(gone, { pulled: true });
@@ -1114,8 +1118,21 @@ class AccessPart {
     const out = new Map();
     if (!guard.path) { for (const sha of shas) out.set(sha, guard.rules && guard.enforce !== false && !guard.off ? { rules: guard.rules } : null); return out; }
     const admins = Array.isArray(guard.admins) ? guard.admins : [], members = (await this.hooks.members?.()) || [];
-    const versions = (await this.git.text(["log", "--no-merges", "--format=%H%x1f%ae%x1f%an", "-n", "50", head, "--", guard.path], { ok: [0, 128] })).split("\n").filter(Boolean)
-      .map(line => line.split("\x1f")).filter(([, email, name]) => admins.includes(loginOf(email, name, members, { strict: true }))).map(([sha]) => sha);
+    const parsed = (await this.git.text(["log", "--full-history", "--format=%H%x00%P%x00%ae%x00%an", head, "--", guard.path], { ok: [0, 128] }))
+      .split("\n").filter(Boolean).map(line => {
+        const [sha, parentsStr, email, name] = line.split("\0");
+        const parents = parentsStr ? parentsStr.split(" ").filter(Boolean) : [];
+        return { sha, parents, login: loginOf(email, name, members, { strict: true }) };
+      });
+    const adminCandidates = parsed.filter(item => admins.includes(item.login));
+    const mergeAuthored = await mergeCommitsAuthored(this.git, guard.path, adminCandidates.filter(item => item.parents.length > 1));
+    const signers = await loadSigners(this.git, admins, members, { signersPaths: [guard.path.replace(/[^/]+$/, "allowed_signers")] });
+    const versions = [];
+    for (const item of adminCandidates) {
+      if (item.parents.length > 1 && !mergeAuthored.has(item.sha)) continue;
+      if (signers.active && !(await verifyCommitSignature(this.git, item.sha, signers))) continue;
+      versions.push(item.sha);
+    }
     const left = new Set(shas);
     for (const version of versions) {
       if (!left.size) break;
@@ -1142,23 +1159,45 @@ class AccessPart {
     this.auditRules.set(sha, value);
     return value;
   }
-  // The non-merge commits of members in from..head that the rules they were made under refuse (one `git log`; the
-  // parents' blobs only for notes the path rules refuse; the parent's file list only for a commit whose link updates need
-  // it).
+  // Commits of members in from..head (including evil merges / rollback merges) that the rules they were made under refuse.
   async auditRange(from, head, guard) {
     const admins = Array.isArray(guard.admins) ? guard.admins : [];
-    const text = await this.git.text(["log", "-z", "--no-merges", "-M", "--name-status", "--format=%x1e%H%x1f%ae%x1f%an%x1f%ct%x1f", `${from}..${head}`], { ok: [0, 128] });
+    const text = await this.git.text(["log", "-z", "--cc", "-M", "--name-status", "--format=%x1e%H%x1f%P%x1f%ae%x1f%an%x1f%ct%x1f", `${from}..${head}`], { ok: [0, 128] });
     const members = (await this.hooks.members?.()) || [], commits = [];
-    for (const record of text.split("\x1e")) {
-      const fields = record.split("\x1f");
-      if (fields.length < 5) continue;
-      const [sha, email, name, time] = fields, tokens = fields.slice(4).join("\x1f").split("\0").map(item => item.replace(/^\n+/, "")).filter(Boolean), files = [];
+    const parseFiles = tokens => {
+      const files = [];
       for (let index = 0; index < tokens.length;) {
         const status = tokens[index];
         if (/^[RC]\d*$/.test(status)) { files.push({ status: status[0], from: tokens[index + 1], path: tokens[index + 2] }); index += 3; }
         else { files.push({ status: status[0], path: tokens[index + 1] }); index += 2; }
       }
-      commits.push({ sha, login: loginOf(email, name, members, { strict: true }), name, at: (Number(time) || 0) * 1000, files });
+      return files;
+    };
+    for (const record of text.split("\x1e")) {
+      const fields = record.split("\x1f");
+      if (fields.length < 6) continue;
+      const [sha, parentsStr, email, name, time] = fields;
+      const parents = parentsStr ? parentsStr.split(" ").filter(Boolean) : [];
+      const tokens = fields.slice(5).join("\x1f").split("\0").map(item => item.replace(/^\n+/, "")).filter(Boolean);
+      const files = parseFiles(tokens);
+      const login = loginOf(email, name, members, { strict: true });
+      // For a non-maintainer merge commit, also catch rollback merges that revert first-parent changes without differing
+      // from every parent (so `--cc` omitted them). Any diff against parent 1 not introduced on parent k since merge-base counts.
+      if (parents.length > 1 && !(login && admins.includes(login))) {
+        const seen = new Set(files.map(item => item.path));
+        const baseOut = (await this.git.trimmed(["merge-base", "--octopus", ...parents], { ok: [0, 1] })) || "";
+        const branchChanged = new Set();
+        for (const parent of parents.slice(1)) {
+          const base = baseOut || (await this.git.trimmed(["merge-base", parents[0], parent], { ok: [0, 1] })) || "";
+          if (!base) continue;
+          for (const touched of await this.git.fields(["diff", "-z", "--name-only", base, parent], { ok: [0, 128] })) branchChanged.add(touched);
+        }
+        const firstTokens = (await this.git.text(["diff-tree", "-r", "-z", "-M", "--name-status", parents[0], sha], { ok: [0, 128] })).split("\0").filter(Boolean);
+        for (const entry of parseFiles(firstTokens)) {
+          if (!seen.has(entry.path) && !branchChanged.has(entry.path)) { seen.add(entry.path); files.push(entry); }
+        }
+      }
+      commits.push({ sha, parents, login, name, at: (Number(time) || 0) * 1000, files });
     }
     const authored = commits.filter(commit => !(commit.login && admins.includes(commit.login)));
     if (!authored.length) return [];

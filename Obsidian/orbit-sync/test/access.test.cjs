@@ -72,10 +72,14 @@ test("guard: the suite's own writes into a note are exempt, recognized by their 
   // The vote's Undo takes the block out again: by the vote's owner, also after the Undo deleted the vote.
   assert.equal(judge(placeBlock(NOTE, {}, { block: block(ID) }).text, NOTE).exempt, true);
   assert.equal(judge(placeBlock(NOTE, {}, { block: block(ID4) }).text, NOTE).exempt, true);
-  // Notify's 再次发送提及 raises orbit_notify_round by one.
-  assert.equal(judge(NOTE, plan(NOTE, { orbit_notify_round: 1 })).exempt, true);
+  // Notify's 再次发送提及 raises orbit_notify_round by one only when activity.mayResend permits the actor.
+  assert.equal(judge(NOTE, plan(NOTE, { orbit_notify_round: 1 }), "bob").exempt, false);
+  assert.equal(judge(NOTE, plan(NOTE, { orbit_notify_round: 1 }), "maint").exempt, true);
   const raised = plan(NOTE, { orbit_notify_round: 2 });
-  assert.equal(judge(raised, plan(raised, { orbit_notify_round: 3 })).exempt, true);
+  assert.equal(judge(raised, plan(raised, { orbit_notify_round: 3 }), "maint").exempt, true);
+  assert.equal(judge(NOTE, plan(NOTE, { orbit_notify_round: 1 }), "bob", null, { maintainers: ["bob"] }).exempt, true);
+  const senderNote = NOTE.replace("---\n\n##", "orbit_notify_senders:\n  - bob\n---\n\n##");
+  assert.equal(judge(senderNote, plan(senderNote, { orbit_notify_round: 1 }), "bob").exempt, true);
   // A review step by one of the page's reviewers: the review keys, `status` and the banner, as review.js writes them
   // (properties.plan, then withBanner with bannerLine), also when the banner was missing and in the Agent section.
   const page = REVIEW_PAGE("bob");
@@ -86,8 +90,9 @@ test("guard: the suite's own writes into a note are exempt, recognized by their 
   const agentSection = withBanner(plan(page, { orbit_review: "approved", status: undefined }, { section: "agent" }), bannerLine("approved", ["bob"], "bob"));
   assert.doesNotMatch(agentSection, /^Author:/m);
   assert.equal(judge(page, agentSection).exempt, true);
-  // Line endings and the byte-order mark are not content.
-  assert.equal(judge(NOTE, `﻿${NOTE.replace(/\n/g, "\r\n")}`).exempt, true);
+  // Pure CRLF / BOM flips and legacy frontmatter rewrites with no exempt change are refused.
+  assert.equal(judge(NOTE, `﻿${NOTE.replace(/\n/g, "\r\n")}`).exempt, false);
+  assert.equal(judge("---\nadded: 2026-11-01\nauthor: maint\n---\n\n正文\n", "---\nadded: 2026-11-01\nAuthor:\n  - maint\n---\n\n正文\n", "maint").exempt, false);
 });
 
 test("guard: front matter that no writer of the suite writes for this member is held (review S2, S3, N4)", () => {
@@ -116,7 +121,7 @@ test("guard: front matter that no writer of the suite writes for this member is 
   assert.equal(judge(NOTE, `${NOTE}bob 的补充\n`).exempt, false);
   assert.deepEqual(judge(NOTE, `${placeBlock(NOTE, {}, { block: block(ID) }).text}另一行\n`), { exempt: false, mixed: true, kinds: ["decision"] });
   // Without a known account nothing that names the actor is exempt; binary and invalid text never are.
-  assert.equal(judge(NOTE, plan(NOTE, { orbit_notify_round: 1 }), "").exempt, true, "the raise names nobody");
+  assert.equal(judge(NOTE, plan(NOTE, { orbit_notify_round: 1 }), "").exempt, false, "unknown actor cannot bump round");
   assert.equal(judge(placeBlock(NOTE, {}, { block: block(ID) }).text, NOTE, "").exempt, false);
   assert.equal(judge(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1]), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 2])).exempt, false);
   assert.equal(judge(Buffer.from([0xff, 0xfe, 0x41]), Buffer.from([0xff, 0xfe, 0x42])).exempt, false);

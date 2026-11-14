@@ -18,7 +18,12 @@ const props = require("../../orbit-collab-core/properties");
 const { diffKeys } = require("../../orbit-collab-core/diff");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
-const { reviewState, waitsFor, bannerLine, withBanner, MOVES, VERDICTS } = require("../../orbit-collab-core/review-state");
+const reviewStateMod = require("../../orbit-collab-core/review-state");
+const { reviewState, waitsFor, bannerLine, withBanner, MOVES, VERDICTS } = reviewStateMod;
+const canStep = (info, to, actor, asked) => (typeof reviewStateMod.canStepReview === "function"
+  ? reviewStateMod.canStepReview(info, to, actor, { requester: asked })
+  : (VERDICTS.includes(to) ? info.reviewers.includes(actor) : waitsFor(info, actor, asked)));
+const { mayResend } = require("../../orbit-collab-core/activity");
 // Decisions' own reader of fences, comments and front matter (placement.js layout), so a block is exempt only where
 // Decisions itself would put one.
 const { layout } = require("../../orbit-decisions/src/placement");
@@ -146,20 +151,21 @@ function noteKind(text) {
   return !read.span || read.refused || typeof read.frontmatter.orbit_kind !== "string" ? "" : read.frontmatter.orbit_kind;
 }
 
+const rawBytes = value => (Buffer.isBuffer(value) ? value : Buffer.from(String(value), "utf8"));
+const sameRaw = (a, b) => a !== null && a !== undefined && b !== null && b !== undefined && rawBytes(a).equals(rawBytes(b));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const valueOf = text => (text === undefined || text.startsWith("raw:") ? undefined : JSON.parse(text));
 // The one front matter key that a writer of the suite changes alone on a note the member may not edit:
 //   orbit_notify_round   Orbit Notify's 再次发送提及 (orbit-notify/src/plugin.js resendMentions) raises it by exactly one
-//                        through processFrontMatter. Every receiving device checks again that the raiser may re-send the
-//                        page's mentions (orbit-collab-core/activity.js mayResend, on the page before the commit), so
-//                        a raise by anyone else announces nothing.
+//                        through processFrontMatter, only when the actor passes activity.mayResend on the committed note.
 // No other key qualifies. Identity's Author and `updated` contribution follows typed edits in an editor, which is
 // read-only on such a note, and is held with the edit anyway; nothing in the suite writes orbit_notify_senders or
 // orbit_notify_rewrites; review keys move only as a whole review step (reviewMove below).
-function keyExempt(key, before, after) {
+function keyExempt(key, before, after, { actor = "", frontmatter = null, maintainers = [] } = {}) {
   if (key !== "orbit_notify_round") return false;
   const now = valueOf(after), was = valueOf(before), round = Number.isSafeInteger(was) && was > 0 ? was : 0;
-  return Number.isSafeInteger(now) && now === round + 1;
+  if (!(Number.isSafeInteger(now) && now === round + 1)) return false;
+  return mayResend(actor, frontmatter && typeof frontmatter === "object" ? frontmatter : {}, maintainers);
 }
 
 // ---- A review step, as the review service writes it ----
@@ -188,9 +194,8 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
   const same = text => { const made = frontOf(text); return !made.refused && sameValues(made.values, target.values) && made.body === target.body; };
   let asked = "";
   try { asked = typeof requester === "function" ? String(requester(info) || "") : String(requester || ""); } catch { asked = ""; }
-  const author = info.authors.includes(actor) || (!info.authors.length && Boolean(asked) && asked === actor);
   for (const to of MOVES[info.state] || []) {
-    if (VERDICTS.includes(to) ? !info.reviewers.includes(actor) : !(author && waitsFor(info, actor, asked))) continue;
+    if (!canStep(info, to, actor, asked)) continue;
     const patch = { orbit_review: to, ...(to === "revised" || to === "pending" ? { orbit_review_round: info.round + 1 } : {}), status: to === "approved" ? undefined : "review" };
     if (VERDICTS.includes(to) && nextDecision !== (info.decisionId || undefined)) { if (!newDecision(nextDecision)) continue; patch.orbit_review_decision = nextDecision; }
     const planned = props.plan(before, { patch });
@@ -243,16 +248,17 @@ function decisionScan(lines) {
   }
   return { blocks, other };
 }
-// An @ line names only "@所有人" or members of the team (`members`, the logins Identity lists): any other word on it would
-// be text the member may not write into the note.
-const mentionOk = (mention, members) => !mention || mention === "@所有人" || (members instanceof Set && members.size > 0 && mention.split(" ").every(word => members.has(word.slice(1))));
+// An @ line names only "@所有人" or real members of the team (`members`, the logins Identity lists): never @all/@everyone
+// or arbitrary prose words.
+const RESERVED_MENTIONS = new Set(["all", "everyone"]);
+const mentionOk = (mention, members) => !mention || mention === "@所有人"
+  || (members instanceof Set && members.size > 0 && mention.split(" ").every(word => !RESERVED_MENTIONS.has(word.slice(1).toLowerCase()) && members.has(word.slice(1))));
 // A stretch of lines put in (`added`) or taken out (`removed`) that holds nothing but decision blocks, at a line that
 // is not inside front matter, a code fence or a comment of the committed text (`blocked`, `at` the index of the line
 // before the stretch, -1 at the top). `decisionOf(id)` answers from the journal: { exists, deleted, owner, deletedBy },
 // or null while the device cannot tell (the journal is not ready, or the record is still packed). Put in: every block
-// names a live decision and its @ line names real members. Taken out: Decisions takes a block out only in the vote's
-// Undo (plugin.js undoStart → blocks.js removePlacement), which deletes the vote first and is offered to the member who
-// started it; so every block's decision is the actor's own, or was deleted by the actor. Anything else is held.
+// names a live decision owned by `actor` and its @ line names real members (or @所有人 for the actor's own vote). Taken
+// out: every block's decision is the actor's own, or was deleted by the actor. Anything else is held.
 function decisionStretch(lines, { added, blocked, at, actor, members, decisionOf }) {
   const scan = decisionScan(lines);
   if (!scan.blocks.length || scan.other || (at >= 0 && blocked[at])) return false;
@@ -260,7 +266,7 @@ function decisionStretch(lines, { added, blocked, at, actor, members, decisionOf
     let decision = null;
     try { decision = decisionOf?.(block.id) || null; } catch { decision = null; }
     if (!decision || decision.exists !== true) return false;
-    if (added) return !decision.deleted && mentionOk(block.mention, members);
+    if (added) return Boolean(actor) && decision.owner === actor && !decision.deleted && mentionOk(block.mention, members);
     return Boolean(actor) && (decision.owner === actor || (decision.deleted === true && decision.deletedBy === actor));
   });
 }
@@ -304,23 +310,40 @@ function tokens(line) {
 }
 const nameOf = path => String(path).split("/").pop();
 const stemOf = path => nameOf(path).replace(/\.md$/i, "");
-// Whether a link destination names `file` (a vault path): its last segments, with or without `.md`, compared without
-// regard to case as Obsidian resolves links; leading ./ and ../ are dropped, since a relative link names the file by its
-// trailing segments too.
-function namesFile(dest, file) {
+// Whether a link destination names `file` (a vault path): explicit ./ and ../ relative links resolve from
+// `sourcePath`'s directory (and climb past vault root returns false) to prevent sibling/prefix collisions; non-relative
+// links match trailing segments (or bare stem) case-insensitively as Obsidian resolves links.
+function namesFile(dest, file, sourcePath = "") {
   let value = String(dest || "").replace(/\\/g, "/").trim();
-  while (/^\.{1,2}\//.test(value)) value = value.replace(/^\.{1,2}\//, "");
-  value = value.replace(/^\/+/, "").toLowerCase();
+  const hasRel = /^\.{1,2}\//.test(value);
+  value = value.replace(/^\/+/, "");
   if (!value) return false;
   const full = String(file).toLowerCase(), bare = full.replace(/\.md$/, "");
-  return [full, bare].some(candidate => candidate === value || candidate.endsWith(`/${value}`));
+  if (hasRel || /(?:^|\/)\.{1,2}(?:\/|$)/.test(value)) {
+    const baseParts = sourcePath ? String(sourcePath).replace(/\\/g, "/").split("/").slice(0, -1).filter(Boolean) : null;
+    if (hasRel && !baseParts) return false;
+    const parts = baseParts ? [...baseParts] : [];
+    for (const seg of value.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        if (!parts.length) return false;
+        parts.pop();
+      } else {
+        parts.push(seg);
+      }
+    }
+    const resolved = parts.join("/").toLowerCase();
+    if (!resolved) return false;
+    return resolved === full || resolved === bare;
+  }
+  const lower = value.toLowerCase();
+  return [full, bare].some(candidate => candidate === lower || candidate.endsWith(`/${lower}`));
 }
 // A lookup over renames [{ from, to }] (vault paths of files, each one the member may make at both ends):
-// follows(oldDest, newDest) → the rename that changed one destination into the other, or null. A rename counts only when
-// its old name is a file of the committed tree (`tracked`, HEAD's paths) and the old destination resolved to that file
-// and to no other: every tracked file the destination can name (a bare stem names every file of that name) is that one.
-// So renaming a note of one's own never retargets a link that pointed to someone else's note of the same name.
-function renameIndex(pairs = [], { tracked = null } = {}) {
+// follows(oldDest, newDest, sourcePath) → the rename that changed one destination into the other, or null. A rename
+// counts only when its old name is a file of the committed tree (`tracked`, HEAD's paths) and the old destination
+// resolved to that file and to no other.
+function renameIndex(pairs = [], { tracked = null, path: defaultPath = "" } = {}) {
   const byName = new Map();
   for (const pair of pairs) {
     if (!pair || typeof pair.from !== "string" || typeof pair.to !== "string" || pair.from === pair.to || !tracked?.has?.(pair.from)) continue;
@@ -329,32 +352,55 @@ function renameIndex(pairs = [], { tracked = null } = {}) {
     byName.get(key).push(pair);
   }
   let byStem = null;
-  const named = dest => {
+  const named = (dest, sourcePath) => {
     if (!byStem) { byStem = new Map(); for (const file of tracked) { const key = stemOf(file).toLowerCase(); if (!byStem.has(key)) byStem.set(key, []); byStem.get(key).push(file); } }
-    return (byStem.get(stemOf(dest).toLowerCase()) || []).filter(file => namesFile(dest, file));
+    return (byStem.get(stemOf(dest).toLowerCase()) || []).filter(file => namesFile(dest, file, sourcePath));
   };
-  return (oldDest, newDest) => {
+  return (oldDest, newDest, sourcePath = defaultPath) => {
     for (const pair of byName.get(stemOf(oldDest).toLowerCase()) || []) {
-      if (!namesFile(oldDest, pair.from) || !namesFile(newDest, pair.to)) continue;
-      const resolved = named(oldDest);
+      if (!namesFile(oldDest, pair.from, sourcePath) || !namesFile(newDest, pair.to, sourcePath)) continue;
+      const resolved = named(oldDest, sourcePath);
       if (resolved.length === 1 && resolved[0] === pair.from) return pair;
     }
     return null;
   };
 }
+// In YAML front matter, allow balanced single <-> double quote switches immediately wrapping each link token (e.g.
+// `'[[a]]'` ↔ `"[[b]]"`). Elsewhere text around links must match verbatim.
+function linkPartsMatch(aParts, bParts, yaml) {
+  if (aParts.length !== bParts.length) return false;
+  if (!yaml) return aParts.every((part, index) => part === bParts[index]);
+  const aWork = [...aParts], bWork = [...bParts];
+  for (let index = 0; index < aWork.length - 1; index++) {
+    if (aWork[index] === bWork[index]) continue;
+    const aOpen = aWork[index].slice(-1), bOpen = bWork[index].slice(-1);
+    const aClose = aWork[index + 1][0], bClose = bWork[index + 1][0];
+    if ((aOpen === "'" || aOpen === '"') && aClose === aOpen && (bOpen === "'" || bOpen === '"') && bClose === bOpen
+      && aWork[index].slice(0, -1) === bWork[index].slice(0, -1)) {
+      aWork[index] = aWork[index].slice(0, -1);
+      bWork[index] = bWork[index].slice(0, -1);
+      aWork[index + 1] = aWork[index + 1].slice(1);
+      bWork[index + 1] = bWork[index + 1].slice(1);
+    }
+  }
+  return aWork.every((part, index) => part === bWork[index]);
+}
 // Whether two versions of one line differ only in link destinations that follow a rename (renameIndex): every text
-// around the links is the same, each link keeps its kind, heading or block reference, title, pipe and display text, and
-// each changed destination names the rename's old file before and its new file after.
-function linkOnly(before, after, follows) {
+// around the links is the same (modulo balanced YAML quote switches around frontmatter links), each link keeps its kind,
+// heading or block reference, title, pipe and display text, and each changed destination names the rename's old file
+// before and its new file after.
+function linkOnly(before, after, follows, options = {}) {
   if (before === after || typeof follows !== "function") return false;
+  const opts = typeof options === "string" ? { sourcePath: options, frontmatter: false } : (options || {});
+  const sourcePath = typeof opts.sourcePath === "string" ? opts.sourcePath : "";
   const x = tokens(before), y = tokens(after);
-  if (!x.links.length || x.links.length !== y.links.length || x.parts.some((part, index) => part !== y.parts[index])) return false;
+  if (!x.links.length || x.links.length !== y.links.length || !linkPartsMatch(x.parts, y.parts, Boolean(opts.frontmatter))) return false;
   let changed = false;
   for (let index = 0; index < x.links.length; index++) {
     const a = x.links[index], b = y.links[index];
     if (a.kind !== b.kind || a.sub !== b.sub || a.title !== b.title || a.pipe !== b.pipe || a.text !== b.text) return false;
     if (a.dest === b.dest) continue;
-    if (!follows(a.dest, b.dest)) return false;
+    if (!follows(a.dest, b.dest, sourcePath)) return false;
     changed = true;
   }
   return changed;
@@ -366,21 +412,29 @@ function linkOnly(before, after, follows) {
 // file; `actor`: the member's login ("" while the device's account is not known: then nothing that names the actor is
 // exempt); `follows`: renameIndex over the renames the member may make; `members`: a Set of the team's logins;
 // `decisionOf(id)`: { exists, deleted, archived, owner, deletedBy, rationale, options } from the journal, or null when
-// the device cannot know; `requester`: who asked for this page's review; `path`: the note's vault path. Returns { exempt, mixed, kinds }: `exempt` when every difference is exempt, `mixed` when some were
-// and something else was not (the change is held as a whole), `kinds` the exempt kinds found (links, review, properties,
-// decision).
-function judgeChange({ before, after, actor = "", follows = null, members = null, decisionOf = null, requester = "", path = "" }) {
+// the device cannot know; `requester`: who asked for this page's review; `path`: the note's vault path;
+// `maintainers`/`admins`: maintainer logins for orbit_notify_round resend checks.
+function judgeChange({ before, after, actor = "", follows = null, members = null, decisionOf = null, requester = "", path = "", maintainers = null, admins = null }) {
   const a = textOf(before), b = textOf(after), kinds = new Set();
   if (a === null || b === null) return { exempt: false, mixed: false, kinds: [] };
-  if (a === b) return { exempt: true, mixed: false, kinds: [] };
+  const rawEqual = sameRaw(before, after);
+  if (rawEqual) return { exempt: true, mixed: false, kinds: [] };
+  if (a === b) return { exempt: false, mixed: false, kinds: [] };
+  const teamMaintainers = Array.isArray(maintainers) ? maintainers : Array.isArray(admins) ? admins : [];
   let refused = false;
   // 1. Lines that differ only in links following a rename go back to their committed form, wherever they are (front
   // matter link properties too). Lines are paired one for one inside each changed stretch of equal length.
+  const fmSpan = props.span(a), fmEndLine = fmSpan ? fmSpan.lines.length + 1 : 0;
   const was = a.split("\n"), now = b.split("\n"), relinked = [...now];
   for (const hunk of diffKeys(was, now)) {
     if (hunk.a1 - hunk.a0 !== hunk.b1 - hunk.b0) continue;
     for (let index = 0; index < hunk.a1 - hunk.a0; index++) {
-      if (linkOnly(was[hunk.a0 + index], now[hunk.b0 + index], follows)) { relinked[hunk.b0 + index] = was[hunk.a0 + index]; kinds.add("links"); }
+      const lineNo = hunk.a0 + index;
+      const inFm = fmEndLine > 0 && lineNo > 0 && lineNo < fmEndLine;
+      if (linkOnly(was[lineNo], now[hunk.b0 + index], follows, { sourcePath: path, frontmatter: inFm })) {
+        relinked[hunk.b0 + index] = was[lineNo];
+        kinds.add("links");
+      }
     }
   }
   const c = relinked.join("\n");
@@ -395,11 +449,13 @@ function judgeChange({ before, after, actor = "", follows = null, members = null
   const old = frontOf(a), next = frontOf(c);
   if (old.refused || next.refused) { if (old.raw !== next.raw) refused = true; }
   else {
+    const oldFm = old.has ? parsed(a).frontmatter : {};
     for (const key of new Set([...old.values.keys(), ...next.values.keys()])) {
       const x = old.values.get(key), y = next.values.get(key);
       if (x === y) continue;
-      if (keyExempt(key, x, y)) kinds.add("properties"); else refused = true;
+      if (keyExempt(key, x, y, { actor, frontmatter: oldFm, maintainers: teamMaintainers })) kinds.add("properties"); else refused = true;
     }
+    if (!kinds.has("properties") && old.raw !== next.raw) refused = true;
   }
   // 4. The body, stretch by stretch: decision blocks put in, or taken out again by their owner.
   if (old.body !== next.body) {
@@ -415,6 +471,7 @@ function judgeChange({ before, after, actor = "", follows = null, members = null
       refused = true;
     }
   }
+  if (!refused && !kinds.size && !rawEqual) refused = true;
   return { exempt: !refused, mixed: refused && kinds.size > 0, kinds: [...kinds] };
 }
 

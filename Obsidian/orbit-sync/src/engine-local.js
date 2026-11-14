@@ -7,7 +7,7 @@ const nodePath = require("node:path");
 const { KEPT_DIR } = require("./protection");
 const { MOVES_LOG } = require("./private-sort");
 
-const DAY = 24 * 3600000, MAINTAIN_DELAY_MS = 30000, STALE_MS = 10 * 60000;
+const DAY = 24 * 3600000, MAINTAIN_DELAY_MS = 30000, STALE_MS = 10 * 60000, MAINTENANCE_TIMEOUT_MS = 300000;
 // Kept-aside versions older than this, and conflict copies under the configuration folder (config-sync.js), go.
 const KEEP_DAYS = 30, MOVES_MAX_BYTES = 1048576;
 const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json", INDEX = "orbit-sync-index-";
@@ -22,13 +22,15 @@ class LocalPart {
     this.maintainTimer = this.clock.setTimeout(() => { this.maintainTimer = null; void this.maintain().catch(() => {}); }, MAINTAIN_DELAY_MS);
   }
   async maintain({ force = false } = {}) {
-    if (this.stopped || this.running || (!force && this.isActive())) return false;
+    if (this.stopped || this.running || this.busy() || (!force && this.isActive())) return false;
     await this.locate();
     const file = this.gitFile(MAINTAINED.split("/").join(nodePath.sep));
     if (this.maintainedAt === undefined) {
       try { this.maintainedAt = Number(JSON.parse(await this.fs.readFile(file, "utf8")).at) || 0; } catch { this.maintainedAt = 0; }
     }
     if (!force && this.clock.now() - this.maintainedAt < DAY) return false;
+    const budget = Number.isFinite(this.settings?.maintenanceTimeoutMs) && this.settings.maintenanceTimeoutMs > 0
+      ? this.settings.maintenanceTimeoutMs : MAINTENANCE_TIMEOUT_MS;
     return this.exclusive(async () => {
       if (this.stopped || await this.pausedUntil() || (await this.heldLocks()).length) return false;
       const started = this.clock.now();
@@ -37,10 +39,10 @@ class LocalPart {
       try { await this.fs.mkdir(nodePath.dirname(file), { recursive: true }); await this.fs.writeFile(file, JSON.stringify({ at: started }) + "\n"); } catch { /* Remembered for this session. */ }
       let failed = "";
       try {
-        // In the foreground: a detached repack would outlive the lock.
-        await this.git.run(["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false", "maintenance", "run", "--auto", "--quiet"]);
-        await this.git.run(["commit-graph", "write", "--reachable", "--changed-paths"]);
-      } catch (error) { failed = String(error?.name || "Error"); }
+        // In the foreground inside the vault lock with a bounded timeout so it cannot outlive or wedge the lock.
+        await this.git.run(["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false", "maintenance", "run", "--auto", "--quiet"], { timeout: budget });
+        if (!this.stopped) await this.git.run(["commit-graph", "write", "--reachable", "--changed-paths"], { timeout: budget });
+      } catch (error) { failed = String(error?.code === "TIMEOUT" ? "TIMEOUT" : error?.name || "Error"); }
       try {
         const ms = this.clock.now() - started;
         if (failed) this.log?.warn?.("sync.maintenance-failed", { ms, error: failed }); else this.log?.perf?.("sync.maintenance", ms);

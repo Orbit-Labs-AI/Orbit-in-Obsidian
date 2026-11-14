@@ -209,6 +209,17 @@ function plainYaml(yaml) {
   return true;
 }
 const unquote = value => value.trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
+function keyColon(block) {
+  const first = lines(block)[0] || "";
+  const match = KEY_LINE.exec(first);
+  return match ? match[0].length - 1 : first.indexOf(":");
+}
+function flowUnsafe(item) {
+  const trimmed = String(item).trim();
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)) return false;
+  return /[,[\]{}]|:(?:\s|$)|(?:^|\s)#/.test(trimmed) || !trimmed;
+}
 // The items of a YAML flow sequence (the text between its brackets), split at the commas outside quotes. null when an
 // item nests a sequence or a mapping or a quote stays open: such a list merges as one value.
 function flowItems(inner) {
@@ -230,7 +241,7 @@ function flowItems(inner) {
   return items.filter(Boolean);
 }
 function listItems(block) {
-  const value = lines(block)[0].slice(block.indexOf(":") + 1).trim();
+  const value = lines(block)[0].slice(keyColon(block) + 1).trim();
   if (value.startsWith("[")) {
     if (!value.endsWith("]")) return null;
     const items = flowItems(value.slice(1, -1));
@@ -255,13 +266,15 @@ function mergeList(key, base, ours, theirs) {
   const result = o.items.filter(item => !(inBase.has(known(item)) && !inTheirs.has(known(item))));
   const present = new Set(result.map(known));
   for (const item of th.items) if (!inBase.has(known(item)) && !present.has(known(item))) { result.push(item); present.add(known(item)); }
-  const head = ours.slice(0, ours.indexOf(":") + 1), newline = ours.endsWith("\n") ? "\n" : "";
-  if (o.flow || (o.scalar && th.flow)) return `${head} [${result.join(", ")}]${newline}`;
+  const head = ours.slice(0, keyColon(ours) + 1), newline = ours.endsWith("\n") ? "\n" : "";
   if (!result.length) return `${head} []${newline}`;
+  const oNeutral = o.scalar || (o.flow && !o.items.length);
+  const useFlow = !result.some(flowUnsafe) && ((o.flow && o.items.length > 0) || (oNeutral && th.flow && th.items.length > 0));
+  if (useFlow) return `${head} [${result.join(", ")}]${newline}`;
   const indent = o.indent ?? th.indent ?? "  ";
   return `${head}\n${result.map(item => `${indent}- ${item}`).join("\n")}${newline}`;
 }
-function scalar(block) { return block.slice(block.indexOf(":") + 1).trim(); }
+function scalar(block) { return block.slice(keyColon(block) + 1).trim(); }
 function later(ours, theirs) {
   const a = unquote(scalar(ours)), b = unquote(scalar(theirs)), x = Date.parse(a), y = Date.parse(b);
   if (Number.isFinite(x) && Number.isFinite(y)) return y > x ? theirs : ours;
@@ -284,7 +297,7 @@ function mergeFrontMatter(base, ours, theirs) {
     // A list that one side deleted and the other changed merges as sets: the deleting side removed every value it had,
     // so a contributor taken back (the whole Author key, when it came with them) stays gone. Nothing left: the key goes.
     if (bv !== undefined && (ov === undefined) !== (tv === undefined) && LIST_KEYS.has(key.toLowerCase())) {
-      const empty = `${(ov ?? tv).slice(0, (ov ?? tv).indexOf(":"))}: []\n`, merged = mergeList(key, bv, ov ?? empty, tv ?? empty);
+      const empty = `${(ov ?? tv).slice(0, keyColon(ov ?? tv))}: []\n`, merged = mergeList(key, bv, ov ?? empty, tv ?? empty);
       if (merged !== null) return listItems(merged)?.items.length ? merged : undefined;
     }
     // Deleted on one side and changed on the other: keep the changed value.

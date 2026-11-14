@@ -4,8 +4,11 @@
 // with every conflict resolved in JavaScript), push, and retry push races. No Obsidian imports: the plugin injects Git, the
 // file system, the clock and the editor hooks, so a Node script can drive the same engine against scratch repositories.
 const nodePath = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, randomBytes } = require("node:crypto");
 const { classify } = require("./git");
+const { verifyObsidianArtifact, loadManifests } = require("./trust");
+const { COMMIT_TOKEN_REL } = require("./protection");
+const { chunksOf } = require("./engine-access");
 const { mergeFile, copyPath, extension } = require("./merge");
 // The store layout module is used through its object: from Orbit Collab 0.1.0 its marker and root follow the vault's
 // spelling (MARKER is a live getter, markerPath() the call), so nothing is copied out of it at load time.
@@ -13,7 +16,7 @@ const layoutModule = require("../../orbit-collab-core/store-layout");
 const { storePath, place, inLayout, currentLayout } = layoutModule;
 const { AGENT_FOLDERS, agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { loginOf } = require("./login");
-const { pathKey, PRIVATE_FALLBACK } = require("./private-sort");
+const { pathKey } = require("./private-sort");
 const { ProtectPart } = require("./engine-protect");
 const { PrivatePart } = require("./engine-private");
 const { LocalPart } = require("./engine-local");
@@ -215,8 +218,9 @@ class SyncEngine {
     this.countsKey = ""; this.countsValue = null; this.upstreamCache = null; this.lastTips = { head: "", remote: "" };
     // When something last happened (idleDelay), the private top-level names (never committed), the deletions that wait
     // for the person and the ones the person confirmed.
-    this.lastActivity = this.clock.now(); this.privateNames = new Set([pathKey(PRIVATE_FALLBACK)]);
+    this.lastActivity = this.clock.now(); this.privateNames = new Set();
     this.heldDeletions = new Set(); this.deleteGrant = new Set(); this.deleteCheck = null;
+    this.selfWritten = new Map(); this.localRolledBack = new Map();
     // Since when pulls have waited for an input method without a break (composeWait; 0: they do not wait).
     this.composeSince = 0;
     // Diagnostics (orbit-collab-core/diagnostics.js logger, optional) and the counters of the periodic summary.
@@ -243,12 +247,12 @@ class SyncEngine {
   }
   // Something happened: the fetch interval returns to its normal length.
   activity() { this.lastActivity = this.clock.now(); }
-  // Whether a vault path lies in the private folder (the name from protection.json, and 私有 whatever the file says).
+  // Whether a vault path lies in the private folder configured by protection.json.
   privatePath(path) { return typeof path === "string" && this.privateNames.has(pathKey(path.split("/")[0])); }
   async readPrivateNames() {
     let folder = "";
     try { folder = String((await this.hooks.privateFolder?.()) || ""); } catch { folder = ""; }
-    this.privateNames = new Set([pathKey(PRIVATE_FALLBACK), ...(folder ? [pathKey(folder)] : [])]);
+    this.privateNames = new Set(folder ? [pathKey(folder)] : []);
     return folder;
   }
   sleep(ms) { return new Promise(resolve => this.clock.setTimeout(resolve, ms)); }
@@ -273,9 +277,21 @@ class SyncEngine {
     if (this.state.next && this.state.next - this.clock.now() <= this.settings.fetchMs) return;
     this.schedule(0, reason);
   }
+  // Records vault paths Orbit Sync itself is writing so watcher echoes do not trigger redundant status/sync cycles.
+  markSelfWrite(paths, ttlMs = 2000) {
+    if (!Array.isArray(paths) || !paths.length) return;
+    const until = this.clock.now() + ttlMs;
+    for (const path of paths) if (typeof path === "string" && path) this.selfWritten.set(path, until);
+  }
+  isSelfWrite(path) {
+    if (!path || !this.selfWritten.size) return false;
+    const now = this.clock.now();
+    for (const [key, until] of this.selfWritten) if (until <= now) this.selfWritten.delete(key);
+    return (this.selfWritten.get(path) || 0) > now;
+  }
   // A file changed that Obsidian reported only as a raw event (hidden folders, the configuration folder): the next cycle
   // runs a full status, without starting one now. A path inside the private folder is never committed and marks nothing.
-  markDirty(path = "") { if (!this.privatePath(path)) this.dirty = true; }
+  markDirty(path = "") { if (!this.privatePath(path) && !this.isSelfWrite(path)) this.dirty = true; }
   isActive() { try { return this.hooks.active ? this.hooks.active() !== false : true; } catch { return true; } }
   // The delay after a successful cycle: the fetch interval while the person is active, the idle interval otherwise, and
   // longer the longer nothing has happened (QUIET_STEPS): at most a minute while active, five minutes otherwise.
@@ -284,9 +300,10 @@ class SyncEngine {
     const quiet = this.clock.now() - this.lastActivity, factor = QUIET_STEPS.find(([limit]) => quiet < limit)[1];
     return factor === 1 ? base : Math.max(base, Math.min(base * factor, active ? MAX_ACTIVE_FETCH_MS : MAX_IDLE_FETCH_MS));
   }
-  // `path`: the vault path that changed, when the caller knows it. An edit inside the private folder starts no cycle.
+  // `path`: the vault path that changed, when the caller knows it. An edit inside the private folder or an echo from
+  // Orbit Sync's own pull/checkout starts no redundant cycle.
   touch(path = "") {
-    if (this.privatePath(path)) return;
+    if (this.privatePath(path) || this.isSelfWrite(path)) return;
     this.dirty = true; this.activity();
     // Offline or signed out, edits wait for the backoff timer instead of starting cycles that fail the same way; while a
     // pause holds, the pause check picks them up.
@@ -659,8 +676,17 @@ class SyncEngine {
     try { const stat = await this.fs.stat(await this.configFile()); stamp = `${stat.mtimeMs}:${stat.size}`; } catch { stamp = ""; }
     const cached = this.upstreamCache;
     if (stamp && cached && cached.branch === branch && cached.stamp === stamp) return cached;
-    const value = async key => (await this.git.run(["config", "--get", key], { ok: [0, 1] })).stdout.toString("utf8").trim();
-    const result = { branch, stamp, remote: await value(`branch.${branch}.remote`), merge: await value(`branch.${branch}.merge`) };
+    const esc = branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const lines = (await this.git.text(["config", "--get-regexp", `^branch\\.${esc}\\.(remote|merge)$`], { ok: [0, 1] })).split(/\r?\n/).filter(Boolean);
+    let remote = "", merge = "";
+    for (const line of lines) {
+      const space = line.indexOf(" ");
+      if (space < 0) continue;
+      const key = line.slice(0, space), val = line.slice(space + 1).trim();
+      if (key === `branch.${branch}.remote`) remote = val;
+      else if (key === `branch.${branch}.merge`) merge = val;
+    }
+    const result = { branch, stamp, remote, merge };
     this.upstreamCache = stamp ? result : null;
     return result;
   }
@@ -752,8 +778,16 @@ class SyncEngine {
     if (bad.length) throw new SyncStop("blocked", "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.", bad.slice(0, 20).join("\n"));
   }
   async localLogin() {
-    const value = async key => (await this.git.run(["config", "--get", key], { ok: [0, 1] })).stdout.toString("utf8").trim();
-    return loginOf(await value("user.email"), await value("user.name"), (await this.hooks.members?.()) || []);
+    const lines = (await this.git.text(["config", "--get-regexp", "^user\\.(email|name)$"], { ok: [0, 1] })).split(/\r?\n/).filter(Boolean);
+    let email = "", name = "";
+    for (const line of lines) {
+      const space = line.indexOf(" ");
+      if (space < 0) continue;
+      const key = line.slice(0, space), val = line.slice(space + 1).trim();
+      if (key === "user.email") email = val;
+      else if (key === "user.name") name = val;
+    }
+    return loginOf(email, name, (await this.hooks.members?.()) || []);
   }
   // A held or skipped file that the pull changes: the local version is kept as a conflict copy next to it, then the
   // file returns to the committed version so the pull can proceed. Nothing of the member's is lost.
@@ -925,6 +959,18 @@ class SyncEngine {
         else candidates.set(path, { path, x: item.x, y: item.y, status: item.x + item.y, untracked: item.x === "?" });
       }
     }
+    // Untrusted .obsidian/ artifacts rolled back on disk locally stay uncommitted and never revert to untrusted HEAD.
+    if (this.localRolledBack.size && candidates.size) {
+      const checkPaths = [...this.localRolledBack.keys()].filter(path => candidates.has(path));
+      if (checkPaths.length) {
+        const currentBlobs = await this.headBlobs(checkPaths);
+        for (const path of checkPaths) {
+          const expectedSha = this.localRolledBack.get(path), nowSha = currentBlobs.get(path) || "";
+          if (expectedSha === nowSha) { candidates.delete(path); skipped.push({ path, reason: "untrusted configuration rolled back locally" }); }
+          else this.localRolledBack.delete(path);
+        }
+      }
+    }
     // Protected paths on a member's device (protection.js): kept aside and restored, or held in place.
     let guard = null;
     try { guard = this.hooks.protection ? await this.hooks.protection() : null; } catch { guard = null; }
@@ -937,7 +983,7 @@ class SyncEngine {
     const filtered = this.hooks.filterCommit ? await this.hooks.filterCommit(list) : { stage: list.map(item => item.path), revert: [] };
     const named = items => (items || []).map(item => (typeof item === "string" ? item : item?.path)).filter(path => candidates.has(path));
     const reverting = named(filtered?.revert), revert = reverting.filter(path => tracked.has(path)), unstage = reverting.filter(path => !tracked.has(path));
-    if (revert.length) { await this.git.chunked(["checkout", "HEAD"], revert); await this.hooks.afterRevert?.(revert); }
+    if (revert.length) { this.markSelfWrite(revert, 2000); await this.git.chunked(["checkout", "HEAD"], revert); await this.hooks.afterRevert?.(revert); }
     // A reverted path that HEAD does not have leaves the index and stays on disk.
     if (unstage.length) await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], unstage);
     let stage = named(filtered?.stage).filter(path => !reverting.includes(path));
@@ -983,8 +1029,19 @@ class SyncEngine {
     let trailer = "";
     try { trailer = String((await this.hooks.commitTrailer?.(staged)) || "").trim(); } catch { trailer = ""; }
     const message = ["-m", commitTitle(new Date(this.clock.now()), staged.length), ...(trailer ? ["-m", trailer] : [])];
-    // ORBIT_SYNC_COMMIT tells Orbit Sync's own pre-commit hook (protection.json gitHook) that the checks above ran.
-    const result = await this.git.run(["commit", "-q", ...message], { ok: [0, 1], env: { ORBIT_SYNC_COMMIT: "1" } });
+    // Authenticate Orbit Sync's own commits to its managed pre-commit hook via a single-use random token file.
+    const token = randomBytes(32).toString("hex");
+    const tokenFile = this.gitDir ? this.gitFile(COMMIT_TOKEN_REL.split("/").join(nodePath.sep)) : "";
+    let result;
+    try {
+      if (tokenFile) {
+        await this.fs.mkdir(nodePath.dirname(tokenFile), { recursive: true });
+        await this.fs.writeFile(tokenFile, `${token}\n`, { mode: 0o600 });
+      }
+      result = await this.git.run(["commit", "-q", ...message], { ok: [0, 1], env: { ORBIT_SYNC_COMMIT_TOKEN: token } });
+    } finally {
+      if (tokenFile) await this.fs.unlink(tokenFile).catch(() => {});
+    }
     if (result.code === 1) {
       const output = `${result.stdout.toString("utf8")}\n${result.stderr}`.trim();
       if (/nothing to commit|nothing added to commit|no changes added to commit/i.test(output)) return 0;
@@ -994,11 +1051,26 @@ class SyncEngine {
     this.stats.commits += 1; this.stats.files += staged.length; this.activity();
     return staged.length;
   }
-  // HEAD's files, their lowercase names and the hidden top-level folders that hold tracked files; kept while HEAD stays.
+  // HEAD's files, their lowercase names and the hidden top-level folders that hold tracked files; updated incrementally
+  // via diff-tree when HEAD moves cleanly, falling back to full ls-tree on cache miss or mismatch.
   async trackedFiles(repo) {
     const head = repo ? (await this.tips(repo)).head : "";
     if (head && this.trackedCache?.head === head) return this.trackedCache;
-    const tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD"], { ok: [0, 128] })), lower = new Map(), dotFolders = new Set();
+    let tracked = null;
+    if (head && this.trackedCache?.head) {
+      const diff = await this.git.run(["diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "--no-renames", this.trackedCache.head, head], { ok: [0, 128] });
+      if (diff.code === 0) {
+        tracked = new Set(this.trackedCache.tracked);
+        const tokens = diff.stdout.toString("utf8").split("\0").filter(Boolean);
+        for (let index = 0; index + 1 < tokens.length; index += 2) {
+          const status = tokens[index][0], path = tokens[index + 1];
+          if (status === "A") tracked.add(path);
+          else if (status === "D") tracked.delete(path);
+        }
+      }
+    }
+    if (!tracked) tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD"], { ok: [0, 128] }));
+    const lower = new Map(), dotFolders = new Set();
     for (const path of tracked) { lower.set(path.toLowerCase(), path); const slash = path.indexOf("/"); if (slash > 0 && path[0] === ".") dotFolders.add(path.slice(0, slash)); }
     const value = { head, tracked, lower, dotFolders };
     this.trackedCache = head ? value : null;
@@ -1156,14 +1228,26 @@ class SyncEngine {
     try { await this.settleDeferredForPull(list, session); held = await this.stageHeldForPull(before, target, list); }
     catch (error) { try { session?.close?.(); } catch { /* Nothing was written. */ } throw error; }
     // --no-autostash: a member's merge.autoStash must never stash and re-apply the files this device holds.
-    try { await this.git.run(["merge", "--ff-only", "--no-autostash", "--quiet", target]); }
-    catch (error) { try { session?.close?.(); } catch { /* Nothing was written. */ } await this.unstageHeld(held); throw error; }
+    try {
+      this.markSelfWrite(await list(), 3000);
+      await this.git.run(["merge", "--ff-only", "--no-autostash", "--quiet", target]);
+    } catch (error) {
+      if (error?.code === "TIMEOUT") { try { this.log?.warn?.("sync.merge-timeout", { before, target }); } catch { /* Diagnostics only. */ } }
+      try { session?.close?.(); } catch { /* Nothing was written. */ }
+      await this.unstageHeld(held);
+      throw error;
+    }
     this.stats.pulls += 1; this.activity();
+    const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
+    this.markSelfWrite(changed, 2000);
+    // Decision A1 / V3-02: verify pulled .obsidian/ artifacts BEFORE activating/loading, and roll back untrusted files locally.
+    if (changed.some(path => /^\.obsidian\//i.test(path))) {
+      await this.verifyPulledObsidian(changed, before);
+    }
     // The held files first, while the editor session still records saves; settleEditors leaves them out. settleEditors
     // runs, and closes the session, also when the held merges fail.
     try { await this.settleHeld(held, session); }
     finally { await this.settleEditors(session, before, held); }
-    const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
     if (changed.length) {
       // A pull that deleted or moved tracked paths can leave folders that only ignored files keep: the private sort runs
       // after this cycle (only while a private folder is set), also when files that wait for a retry made it due already.
@@ -1183,6 +1267,49 @@ class SyncEngine {
       try { await this.noteAudit(before); } catch (error) { try { this.log?.warn?.("sync.access-audit-failed", { error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ } }
     }
     return changed;
+  }
+  async verifyPulledObsidian(changed, before) {
+    const paths = changed.filter(path => /^\.obsidian\//i.test(path));
+    if (!paths.length) return { verified: [], untrusted: [] };
+    let result = null;
+    if (this.hooks.verifyObsidian) {
+      result = await this.hooks.verifyObsidian({ changed, before, git: this.git });
+    } else {
+      let maintainers = [];
+      try { maintainers = (await this.hooks.maintainers?.()) || []; } catch { maintainers = []; }
+      if (!maintainers.length) {
+        const syncBlob = await this.blobAt("HEAD:Tools/obsidian/sync.json");
+        if (syncBlob) { try { const parsed = JSON.parse(syncBlob.toString("utf8")); if (Array.isArray(parsed?.maintainers)) maintainers = parsed.maintainers; } catch { /* Invalid sync.json. */ } }
+      }
+      if (!maintainers.length) maintainers = ["yhyfhgs"];
+      const members = (await this.hooks.members?.()) || [];
+      const context = { signatures: new Map() };
+      const untrusted = [];
+      for (const path of paths) {
+        const check = await verifyObsidianArtifact(this.git, path, maintainers, members, { context, checkWorktree: true });
+        if (!check.trusted) untrusted.push({ ...check, path });
+      }
+      if (untrusted.length) {
+        for (const item of untrusted) {
+          const trustedSha = item.sha || item.trustedCommit || "";
+          const restored = trustedSha ? await this.blobAt(`${trustedSha}:${item.path}`) : null;
+          if (restored !== null) {
+            await this.fs.mkdir(nodePath.dirname(this.workFile(item.path)), { recursive: true });
+            await this.fs.writeFile(this.workFile(item.path), restored);
+          } else {
+            await this.fs.unlink(this.workFile(item.path)).catch(() => {});
+          }
+        }
+      }
+      result = { verified: paths, untrusted };
+    }
+    const rolled = (result?.rolledBack || result?.untrusted || []).map(item => (typeof item === "string" ? item : item?.path)).filter(Boolean);
+    if (rolled.length) {
+      this.markSelfWrite(rolled, 3000);
+      const blobs = await this.headBlobs(rolled);
+      for (const path of rolled) this.localRolledBack.set(path, blobs.get(path) || "");
+    }
+    return result;
   }
   // D1. Obsidian's editor writes its text over the file about every two seconds while the person types, without looking
   // at the disk, and takes in a change from outside only when the file watcher reports it. A save that lands between
@@ -1236,6 +1363,15 @@ class SyncEngine {
     if (!session) return;
     const lf = text => String(text).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
     const at = this.clock.now(), deadline = at + EDITOR_BUDGET_MS, records = [];
+    let renames = null;
+    const renamedTo = async path => {
+      if (!renames) {
+        renames = new Map();
+        const fields = await this.git.fields(["diff", "-z", "-M", "--diff-filter=R", "--name-status", before, "HEAD"], { ok: [0, 128] });
+        for (let i = 0; i + 2 < fields.length; i += 3) renames.set(fields[i + 1], fields[i + 2]);
+      }
+      return renames.get(path) || "";
+    };
     try {
       for (const path of session.paths) {
         if (held?.paths?.includes(path)) continue;
@@ -1243,9 +1379,42 @@ class SyncEngine {
           // Git first: from reading the editor to writing it nothing waits for a process or the disk, so no keystroke
           // comes in between (a composition makes the write give up its try).
           const base = await this.blobAt(`${before}:${path}`), theirs = await this.blobAt("HEAD:" + path);
-          // Deleted or moved by the pull: Obsidian closes or follows the editor.
-          if (theirs === null) continue;
-          const theirsText = lf(theirs.toString("utf8")), baseText = base === null ? null : lf(base.toString("utf8"));
+          const baseText = base === null ? null : lf(base.toString("utf8"));
+          if (theirs === null) {
+            // Deleted or renamed by the pull: inspect live unsaved editor state BEFORE discarding!
+            const state = await session.read(path);
+            const seen = Array.isArray(state?.seen) ? state.seen : [];
+            const editor = typeof state?.text === "string" ? lf(state.text) : null;
+            const editorBase = typeof state?.base === "string" ? lf(state.base) : null;
+            if (!seen.length && editor === null) continue;
+            const localOutcome = this.mergeOpen({ path, baseText, theirsText: baseText ?? "", saves: seen, editor, editorBase, at });
+            const localText = localOutcome ? localOutcome.text : (editor ?? lf(seen.at(-1) || ""));
+            if (localText === (baseText ?? "")) continue;
+            const newPath = await renamedTo(path);
+            const newTheirs = newPath ? await this.blobAt("HEAD:" + newPath) : null;
+            if (newPath && newTheirs !== null) {
+              const newTheirsText = lf(newTheirs.toString("utf8"));
+              const outcome = this.mergeOpen({ path: newPath, baseText, theirsText: newTheirsText, saves: seen, editor, editorBase, at });
+              if (outcome) {
+                await this.fs.mkdir(nodePath.dirname(this.workFile(newPath)), { recursive: true });
+                await this.fs.writeFile(this.workFile(newPath), outcome.text, "utf8");
+                try { await session.redirect?.(path, newPath, outcome.text); } catch { /* View fallback still keeps disk file. */ }
+                for (const conflict of outcome.conflicts) records.push({ path: newPath, conflict, theirs: newTheirs, theirsPath: newPath });
+                this.stats.editorMerges += 1; this.dirty = true;
+                try { this.log?.info?.("sync.editor-merge-renamed", { from: path, to: newPath, conflicts: outcome.conflicts.length }, { keep: true }); } catch { /* Diagnostics only. */ }
+              }
+              continue;
+            }
+            // Remote deleted the file while editor held unsaved changes: recreate file locally and emit conflict record.
+            await this.fs.mkdir(nodePath.dirname(this.workFile(path)), { recursive: true });
+            await this.fs.writeFile(this.workFile(path), localText, "utf8");
+            try { await session.write(path, localText, editor); } catch { /* File on disk still preserves unsaved edits. */ }
+            records.push({ path, conflict: { kind: "deleted", deletedBy: "theirs" }, theirs: Buffer.alloc(0), theirsPath: path });
+            this.stats.editorMerges += 1; this.dirty = true;
+            try { this.log?.info?.("sync.editor-merge-deleted", { path, deletedBy: "theirs" }, { keep: true }); } catch { /* Diagnostics only. */ }
+            continue;
+          }
+          const theirsText = lf(theirs.toString("utf8"));
           // Up to EDITOR_TRIES times: read the file and the editor, merge, and write only if the editor still holds the
           // text the merge was computed from (session.write answers "changed" otherwise, and nothing was written).
           let finished = false, changed = false, last = null;
@@ -1263,7 +1432,8 @@ class SyncEngine {
             // A drawing or a file that is not text is never merged in an editor.
             if (!outcome) { finished = true; break; }
             last = outcome;
-            if (disk === outcome.text && (editor === null || editor === outcome.text || outcome.text === theirsText)) { finished = true; break; }
+            // Sync clean open editors synchronously before session closes so Obsidian never runs an async watcher reload ("set").
+            if (disk === outcome.text && (editor === null || editor === outcome.text)) { finished = true; break; }
             // A write that throws (an editor of another shape) defers like typing: the merge then happens before the next
             // commit, never after it.
             let written;
@@ -1272,7 +1442,8 @@ class SyncEngine {
             finished = true;
             if (!written) break;
             const raced = disk !== theirsText;
-            this.stats.editorMerges += 1; this.dirty = true;
+            this.stats.editorMerges += 1;
+            if (raced) this.dirty = true; else this.markSelfWrite([path], 2000);
             try { this.log?.info?.("sync.editor-merge", { path, raced, conflicts: outcome.conflicts.length, saves: seen.length, tries: attempt + 1 }, { keep: raced || attempt > 0 }); } catch { /* Diagnostics only. */ }
           }
           // The other version of an overlapping passage is recorded whether or not anything had to be written.
@@ -1308,23 +1479,98 @@ class SyncEngine {
       try { this.log?.warn?.("sync.editor-conflict-failed", { error: String(error?.name || "Error") }); } catch { /* Diagnostics only. */ }
     }
   }
+  // Batches last-author queries across many conflicted paths into minimal git log calls.
+  async authorsFor(rev, paths, members = []) {
+    const out = new Map(), unique = [...new Set(paths.filter(Boolean))];
+    if (!unique.length) return out;
+    const headLine = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev], { ok: [0, 128] })).trim();
+    const [hEmail, hName] = headLine.split("\0");
+    const fallbackLogin = loginOf(hEmail, hName, members);
+    if (unique.length === 1) {
+      const target = unique[0];
+      const line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev, "--", target], { ok: [0, 128] })).trim();
+      const [email, name] = (line || headLine).split("\0");
+      out.set(target, loginOf(email, name, members));
+      return out;
+    }
+    const missing = new Set(unique);
+    for (const batch of chunksOf(unique)) {
+      const log = await this.git.text(["log", "-z", "-n", "500", "--format=%x1e%ae%x1f%an%x1f", "--name-only", rev, "--", ...batch], { ok: [0, 128] });
+      for (const rec of log.split("\x1e")) {
+        if (!rec) continue;
+        const fields = rec.split("\x1f");
+        if (fields.length < 3) continue;
+        const [email, name] = fields;
+        const login = loginOf(email, name, members);
+        const files = fields.slice(2).join("\x1f").split("\0").map(item => item.replace(/^\n+/, "")).filter(Boolean);
+        for (const file of files) if (missing.delete(file)) out.set(file, login);
+        if (!missing.size) break;
+      }
+      if (!missing.size) break;
+    }
+    for (const file of missing) {
+      const line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev, "--", file], { ok: [0, 128] })).trim();
+      if (line) { const [email, name] = line.split("\0"); out.set(file, loginOf(email, name, members)); }
+      else out.set(file, fallbackLogin);
+    }
+    return out;
+  }
+  // Reads all given blob SHAs in batched `cat-file --batch` calls.
+  async readBlobs(shas) {
+    const out = new Map(), unique = [...new Set(shas.filter(sha => typeof sha === "string" && /^[0-9a-f]{40,64}$/.test(sha)))];
+    const maxBytes = Number.isFinite(this.settings?.maxBytes) ? this.settings.maxBytes : MAX_BYTES;
+    const BATCH = 200;
+    for (let index = 0; index < unique.length; index += BATCH) {
+      const batch = unique.slice(index, index + BATCH);
+      const { stdout } = await this.git.run(["cat-file", "--batch"], { input: Buffer.from(batch.map(sha => `${sha}\n`).join(""), "utf8") });
+      let at = 0;
+      for (const sha of batch) {
+        const end = stdout.indexOf(10, at);
+        if (end < 0) break;
+        const match = /^[0-9a-f]+ (\w+) (\d+)$/.exec(stdout.subarray(at, end).toString("utf8"));
+        at = end + 1;
+        if (!match) continue;
+        const size = Number(match[2]);
+        if (match[1] === "blob" && size <= maxBytes) out.set(sha, Buffer.from(stdout.subarray(at, at + size)));
+        at += size + 1;
+      }
+    }
+    return out;
+  }
   // The records of a merge's conflicts ([{ path, conflict, theirs, theirsPath? }]) → [{ item, copy }]: `copy` is the other
-  // side's file when a passage is too long for the record (it goes to item.copyPath beside the note).
+  // side's file when a passage is too long for the record (it goes to item.copyPath beside the note). Never drops conflicts >20.
   async conflictItems(list, at) {
     const members = (await this.hooks.members?.()) || [], oursLogin = await this.localLogin(), items = [];
-    for (const { path, conflict, theirs, theirsPath } of list.slice(0, 20)) {
-      const [email, name] = (await this.git.text(["log", "-1", "--format=%ae%x00%an", "HEAD", "--", theirsPath || path], { ok: [0, 128] })).trim().split("\0");
-      const item = { schema: 1, id: randomUUID(), path, kind: conflict.kind, at, line: conflict.line || 0, from: conflict.from || 0, to: conflict.to || 0,
-        quote: conflict.quote || "", prefix: conflict.prefix || "", suffix: conflict.suffix || "", base: conflict.base || "", ours: conflict.ours || "", theirs: conflict.theirs || "",
-        oursLogin, theirsLogin: loginOf(email, name, members), copyPath: "" };
-      if (conflict.pointer !== undefined) item.pointer = conflict.pointer;
-      let copy = null;
-      // Long passages go to a copy of the other side's file, as in a merge of two commits.
-      if (["quote", "base", "ours", "theirs"].some(key => capText(item[key]) === null)) {
-        item.copyPath = copyPath(path, item.theirsLogin, new Date(at)); copy = theirs;
-        for (const key of ["quote", "base", "ours", "theirs"]) item[key] = capText(item[key]) ?? "";
+    const authors = await this.authorsFor("HEAD", list.map(entry => entry.theirsPath || entry.path), members);
+    const byPath = new Map();
+    for (const entry of list) {
+      if (!byPath.has(entry.path)) byPath.set(entry.path, []);
+      byPath.get(entry.path).push(entry);
+    }
+    for (const [path, entries] of byPath) {
+      const limit = entries.length > 100 ? 100 : entries.length;
+      for (let index = 0; index < limit; index++) {
+        const { conflict, theirs, theirsPath } = entries[index];
+        const item = { schema: 1, id: randomUUID(), path, kind: conflict.kind, at, line: conflict.line || 0, from: conflict.from || 0, to: conflict.to || 0,
+          quote: conflict.quote || "", prefix: conflict.prefix || "", suffix: conflict.suffix || "", base: conflict.base || "", ours: conflict.ours || "", theirs: conflict.theirs || "",
+          oursLogin, theirsLogin: authors.get(theirsPath || path) || "", copyPath: "" };
+        if (conflict.pointer !== undefined) item.pointer = conflict.pointer;
+        if (conflict.deletedBy) item.deletedBy = conflict.deletedBy;
+        let copy = null;
+        // Long passages go to a copy of the other side's file, as in a merge of two commits.
+        if (["quote", "base", "ours", "theirs"].some(key => capText(item[key]) === null)) {
+          item.copyPath = copyPath(path, item.theirsLogin, new Date(at)); copy = theirs;
+          for (const key of ["quote", "base", "ours", "theirs"]) item[key] = capText(item[key]) ?? "";
+        }
+        items.push({ item, copy });
       }
-      items.push({ item, copy });
+      if (entries.length > limit) {
+        const first = entries[limit], theirsLogin = authors.get(first.theirsPath || path) || "";
+        const item = { schema: 1, id: randomUUID(), path, kind: "text", at, line: first.conflict.line || 0, from: first.conflict.from || 0, to: first.conflict.to || 0,
+          quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", oursLogin, theirsLogin,
+          copyPath: copyPath(path, theirsLogin, new Date(at)) };
+        items.push({ item, copy: first.theirs });
+      }
     }
     return items;
   }
@@ -1427,12 +1673,27 @@ class SyncEngine {
   // read from the merge being built.
   async resolve({ stages, ours, theirs, mergeBase, touched, tree = null, diffs = {}, read, put, putEntry, drop }) {
     const members = (await this.hooks.members?.()) || [], records = [], at = this.clock.now();
-    // The last author of the path on that side; for a path that side deleted or never had, its newest commit's author.
+    // Pre-batch conflict stage blobs and commit authors across stages to eliminate per-conflict subprocess storms (PERF-07).
+    const allShas = [], authorQueriesOurs = [], authorQueriesTheirs = [];
+    for (const [path, entry] of stages) {
+      if (entry[1]?.sha) allShas.push(entry[1].sha);
+      if (entry[2]?.sha) allShas.push(entry[2].sha);
+      if (entry[3]?.sha) allShas.push(entry[3].sha);
+      authorQueriesOurs.push(path);
+      authorQueriesTheirs.push(path);
+    }
+    const blobCache = allShas.length ? await this.readBlobs(allShas) : new Map();
+    const authorCache = new Map([[ours, await this.authorsFor(ours, authorQueriesOurs, members)], [theirs, await this.authorsFor(theirs, authorQueriesTheirs, members)]]);
+    // The last author of the path on that side; uses batched cache first, falling back only for unusual paths (renames/copies).
     const author = async (rev, path) => {
+      const map = authorCache.get(rev);
+      if (map?.has(path)) return map.get(path);
       let line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev, "--", path], { ok: [0, 128] })).trim();
       if (!line) line = (await this.git.text(["log", "-1", "--format=%ae%x00%an", rev], { ok: [0, 128] })).trim();
       const [email, name] = line.split("\0");
-      return loginOf(email, name, members);
+      const login = loginOf(email, name, members);
+      if (map) map.set(path, login);
+      return login;
     };
     const record = async (path, conflict) => {
       const item = { schema: 1, id: randomUUID(), path, kind: conflict.kind, at, line: conflict.line || 0, from: conflict.from || 0, to: conflict.to || 0,
@@ -1488,7 +1749,7 @@ class SyncEngine {
       if (ids.has(device)) return "ours";
       return [...ids].some(id => (id.length === 36) === (device.length === 36)) ? "theirs" : newerSide(path);
     };
-    const blob = async entry => (entry ? (await this.git.run(["cat-file", "blob", entry.sha])).stdout : null);
+    const blob = async entry => (!entry ? null : blobCache.get(entry.sha) ?? (await this.git.run(["cat-file", "blob", entry.sha])).stdout);
     for (const [path, entry] of stages) {
       const [base, mine, other] = [entry[1], entry[2], entry[3]];
       // A per-device file (deviceFile) changed, added or deleted on both sides: the writer's side as it is, also when
