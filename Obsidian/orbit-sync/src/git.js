@@ -1,19 +1,23 @@
 "use strict";
 
-// The Git command line through execFile: no shell, no prompts, Buffers for blob content. Commands that only read and the
-// network commands have a timeout; a local command that changes the repository never has one (see MUTATING).
+// The Git command line through execFile: no shell, no prompts, Buffers for blob content. Every Git command (reads,
+// network ops, mutating ops and maintenance) runs with a bounded timeout so no hung hook or filter can deadlock the lock.
 // Desktop only; the engine receives this object, so a Node script can drive the same code against scratch repositories.
 const PROMPT_ENV = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_EDITOR: "true", GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C" };
 const CHUNK = 6000;
-// Local commands that write the index, the working tree, a ref or the object database. A kill in the middle of one leaves
-// a half-applied fast-forward (HEAD old, files new) that the next cycle would commit as this device's own change, and on
-// Windows a lock nobody removes. They run until Git ends them; a timer that fires after the computer slept kills only
-// reads, fetches and pushes. `hash-object` counts only with -w.
+const MUTATING_TIMEOUT_MS = 120000;
+const MAINTENANCE_TIMEOUT_MS = 300000;
+// Local commands that write the index, the working tree, a ref or the object database. Bounded timeouts (120 s for index
+// and tree ops, 300 s for foreground maintenance/commit-graph) prevent permanent deadlocks inside the single-flight lock.
+// `hash-object` counts only with -w.
 const MUTATING = new Set(["merge", "checkout", "commit", "update-index", "reset", "rm", "read-tree", "write-tree", "commit-tree", "maintenance", "commit-graph"]);
-function mutating(args) {
+function commandOf(args) {
   let index = 0;
   while (args[index] === "-c") index += 2;
-  const command = args[index];
+  return args[index];
+}
+function mutating(args) {
+  const command = commandOf(args);
   return MUTATING.has(command) || (command === "hash-object" && args.includes("-w"));
 }
 
@@ -44,12 +48,21 @@ function classify(text) {
   return "";
 }
 
-// createGit({ execFile, cwd, binary, env, timeout }) → { run, text, trimmed, fields, chunked, running, binary, cwd }.
-function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000 }) {
+// createGit({ execFile, cwd, binary, env, timeout, mutatingTimeout, maintenanceTimeout }) → { run, text, trimmed, fields, chunked, running, binary, cwd }.
+function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000, mutatingTimeout = MUTATING_TIMEOUT_MS, maintenanceTimeout = MAINTENANCE_TIMEOUT_MS }) {
   const base = { ...env, ...PROMPT_ENV };
+  const readTimeout = Number.isFinite(timeout) && timeout > 0 ? timeout : 60000;
+  const writeTimeout = Number.isFinite(mutatingTimeout) && mutatingTimeout > 0 ? mutatingTimeout : MUTATING_TIMEOUT_MS;
+  const maintTimeout = Number.isFinite(maintenanceTimeout) && maintenanceTimeout > 0 ? maintenanceTimeout : MAINTENANCE_TIMEOUT_MS;
+  function timeoutFor(args, limit) {
+    if (Number.isFinite(limit) && limit > 0) return limit;
+    if (!mutating(args)) return readTimeout;
+    const cmd = commandOf(args);
+    return cmd === "maintenance" || cmd === "commit-graph" ? maintTimeout : writeTimeout;
+  }
   function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null } = {}) {
     const full = ["-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false", ...(literal ? ["--literal-pathspecs"] : []), ...args];
-    const kill = limit ?? (mutating(args) ? 0 : timeout);
+    const kill = timeoutFor(args, limit);
     return new Promise((resolve, reject) => {
       let child;
       try {
@@ -111,4 +124,4 @@ function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000 })
   return { run, text, trimmed, fields, chunked, running, cwd, binary };
 }
 
-module.exports = { createGit, classify, GitError, mutating };
+module.exports = { createGit, classify, GitError, mutating, MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS };

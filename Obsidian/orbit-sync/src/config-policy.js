@@ -4,6 +4,9 @@
 // says, and how a plugin's shared settings merge into its device-local data.json. No Obsidian imports, so a Node script
 // can check them.
 
+const nodePath = require("node:path");
+let nodeFs = null;
+try { nodeFs = require("node:fs"); } catch { nodeFs = null; }
 const { within: inFolder } = require("../../orbit-collab-core/vault-paths");
 
 const SCHEMA = 1;
@@ -34,7 +37,23 @@ const PLUGIN_BUILD = Object.freeze(["main.js", "manifest.json", "styles.css"]);
 const THEME_FILES = Object.freeze(["theme.css", "manifest.json"]);
 const POLICIES = Object.freeze(["shared", "keys", "local"]);
 const UNSAFE_SEGMENT = new Set(["__proto__", "prototype", "constructor"]);
+const BLOCKED_SYNC_KEYS = new Set(["gitpath", "commitmessagescript", "scriptfolderpath", "storescriptfilesasjavascript"]);
+const EXECUTABLE_KEY_RE = /^(?:gitpath|commitmessagescript|scriptfolderpath|storescriptfilesasjavascript|(?:shell|custom|hook|commit)?command|scriptpath|execpath|executablepath)$/i;
 const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+function isBlockedKey(path) {
+  if (typeof path !== "string" || !path) return false;
+  return path.split(".").some(part => {
+    const lower = part.toLowerCase();
+    return BLOCKED_SYNC_KEYS.has(lower) || EXECUTABLE_KEY_RE.test(lower);
+  });
+}
+
+function hasBlockedDefault(value, depth = 0) {
+  if (depth > 8 || !value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some(item => hasBlockedDefault(item, depth + 1));
+  return Object.entries(value).some(([key, item]) => isBlockedKey(key) || hasBlockedDefault(item, depth + 1));
+}
 
 // Classifies one repository-relative path. kind: "config" (an Obsidian file), "build" (a plugin's main.js, manifest.json
 // or styles.css; id names the plugin folder), "theme", "snippet", "managed" (sync.json and the shared plugin settings),
@@ -74,10 +93,10 @@ function parseSync(text) {
     const policy = entry.policy;
     if (!POLICIES.includes(policy)) return { error: "invalid", detail: `plugins.${id}.policy` };
     const keys = policy === "keys" ? entry.keys : undefined, local = entry.local || [];
-    if (policy === "keys" && (!Array.isArray(keys) || !keys.every(validPath))) return { error: "invalid", detail: `plugins.${id}.keys` };
+    if (policy === "keys" && (!Array.isArray(keys) || !keys.every(validPath) || keys.some(isBlockedKey))) return { error: "invalid", detail: `plugins.${id}.keys` };
     if (!Array.isArray(local) || !local.every(validPath)) return { error: "invalid", detail: `plugins.${id}.local` };
     const defaults = entry.defaults === undefined ? {} : entry.defaults;
-    if (!defaults || typeof defaults !== "object" || Array.isArray(defaults) || Object.keys(defaults).some(key => UNSAFE_SEGMENT.has(key))) return { error: "invalid", detail: `plugins.${id}.defaults` };
+    if (!defaults || typeof defaults !== "object" || Array.isArray(defaults) || Object.keys(defaults).some(key => UNSAFE_SEGMENT.has(key)) || hasBlockedDefault(defaults)) return { error: "invalid", detail: `plugins.${id}.defaults` };
     plugins[id] = Object.freeze({ policy, keys: keys ? [...keys] : undefined, local: [...local], defaults });
   }
   const startup = Array.isArray(raw.startup) ? raw.startup.filter(validStartup) : [];
@@ -116,12 +135,27 @@ function deletePath(object, path) {
 }
 const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 
-// The shared part of a plugin's settings: every key (policy "shared") or the listed paths ("keys"), minus "local" paths.
+function stripBlocked(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (UNSAFE_SEGMENT.has(key) || isBlockedKey(key)) continue;
+    out[key] = stripBlocked(item);
+  }
+  return out;
+}
+
+// The shared part of a plugin's settings: every key (policy "shared") or the listed paths ("keys"), minus "local" paths
+// and built-in executable script/command keys that never sync.
 function project(data, entry) {
   const out = {};
   if (!data || typeof data !== "object" || Array.isArray(data) || entry.policy === "local") return out;
-  const roots = entry.policy === "keys" ? entry.keys : Object.keys(data).filter(key => !UNSAFE_SEGMENT.has(key));
-  for (const path of roots) { const value = getPath(data, path); if (value !== undefined) setPath(out, path, clone(value)); }
+  const roots = (entry.policy === "keys" ? entry.keys : Object.keys(data).filter(key => !UNSAFE_SEGMENT.has(key)))
+    .filter(path => !isBlockedKey(path));
+  for (const path of roots) {
+    const value = getPath(data, path);
+    if (value !== undefined) setPath(out, path, stripBlocked(clone(value)));
+  }
   for (const path of entry.local) deletePath(out, path);
   return out;
 }
@@ -144,7 +178,9 @@ function merge(local, shared, entry) {
   return applyDefaults(base, entry);
 }
 function applyDefaults(base, entry) {
-  for (const [key, value] of Object.entries(entry.defaults || {})) if (!Object.prototype.hasOwnProperty.call(base, key)) base[key] = clone(value);
+  for (const [key, value] of Object.entries(entry.defaults || {})) {
+    if (!isBlockedKey(key) && !Object.prototype.hasOwnProperty.call(base, key)) base[key] = stripBlocked(clone(value));
+  }
   return base;
 }
 
@@ -190,7 +226,7 @@ function scrub(projection) {
       const out = {};
       for (const [key, item] of Object.entries(value)) {
         const path = prefix ? `${prefix}.${key}` : key;
-        if ((SECRET_KEY.test(key) && secretValue(item)) || (typeof item === "string" && DEVICE_PATH.test(item))) { removed.push(path); continue; }
+        if (isBlockedKey(key) || (SECRET_KEY.test(key) && secretValue(item)) || (typeof item === "string" && DEVICE_PATH.test(item))) { removed.push(path); continue; }
         out[key] = walk(item, path);
       }
       return out;
@@ -346,9 +382,81 @@ function applyAppearance(team, overrides) {
   return out;
 }
 
+const STANDARD_GIT_POSIX = Object.freeze([
+  "/usr/bin/git",
+  "/usr/local/bin/git",
+  "/opt/homebrew/bin/git",
+  "/opt/local/bin/git",
+  "/bin/git",
+  "/usr/libexec/git-core/git",
+  "/Library/Developer/CommandLineTools/usr/bin/git",
+  "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+  "/home/linuxbrew/.linuxbrew/bin/git",
+]);
+const STANDARD_GIT_REAL_PREFIXES = Object.freeze([
+  "/usr/bin/",
+  "/usr/local/",
+  "/usr/libexec/",
+  "/opt/homebrew/",
+  "/opt/local/",
+  "/bin/",
+  "/Library/Developer/CommandLineTools/",
+  "/Applications/Xcode.app/",
+  "/home/linuxbrew/.linuxbrew/",
+]);
+
+function insideFolder(folder, target) {
+  const rel = nodePath.relative(nodePath.resolve(folder).toLowerCase(), nodePath.resolve(target).toLowerCase());
+  return !rel || (rel !== ".." && !rel.startsWith(`..${nodePath.sep}`) && !nodePath.isAbsolute(rel));
+}
+
+function isStandardSystemGit(candidate, platform = process.platform) {
+  if (platform === "win32" || /^[A-Za-z]:[\\/]/.test(candidate)) {
+    const winNorm = candidate.replace(/\//g, "\\").toLowerCase();
+    const sysRoot = String(process.env.SystemRoot || "C:\\Windows").replace(/\//g, "\\").toLowerCase();
+    return /^c:\\program files(?: \(x86\))?\\git\\(?:cmd|bin|mingw64\\bin|usr\\bin)\\git\.exe$/i.test(winNorm)
+      || winNorm === `${sysRoot}\\system32\\git.exe`;
+  }
+  const normalized = nodePath.posix.normalize(candidate);
+  if (STANDARD_GIT_POSIX.includes(normalized)) {
+    if (nodeFs?.realpathSync) {
+      try {
+        const real = nodeFs.realpathSync(normalized);
+        return STANDARD_GIT_REAL_PREFIXES.some(prefix => real.startsWith(prefix)) && /^git(?:\.exe)?$/i.test(nodePath.basename(real));
+      } catch {
+        return true;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+// Rejects UNC network shares (\\server\share, //server/share), relative paths with directories, inside-vault paths,
+// and arbitrary external binaries outside standard system Git installation paths.
+function trustedGit(value, app) {
+  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
+  const candidate = value.trim();
+  if (/^(?:\\\\|\/\/)/.test(candidate) || /^\\\\\?\\UNC\\/i.test(candidate)) return null;
+  if (!/^git(?:\.exe)?$/i.test(candidate.split(/[\\/]/).at(-1))) return null;
+  if (/^git(?:\.exe)?$/i.test(candidate)) return candidate;
+  const isWinAbs = /^[A-Za-z]:[\\/]/.test(candidate);
+  if (!isWinAbs && !nodePath.isAbsolute(candidate)) return null;
+  try {
+    const base = app?.vault?.adapter?.getBasePath?.();
+    if (typeof base === "string" && base) {
+      const real = item => { try { return nodeFs?.realpathSync ? nodeFs.realpathSync(item) : item; } catch { return item; } };
+      if ([candidate, real(candidate)].some(target => [base, real(base)].some(folder => insideFolder(folder, target)))) return null;
+    }
+  } catch { return null; }
+  if (!isStandardSystemGit(candidate)) return null;
+  return candidate;
+}
+
 module.exports = {
   appearanceOverrides, normalizeAppearance, applyAppearance,
   SCHEMA, SHARED_ROOT, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, PROTECTION_FILE, ACCESS_FILE, samePath, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
+  BLOCKED_SYNC_KEYS, isBlockedKey, trustedGit,
   gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END,
   classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, scrub, filterPaths,
   compareVersions, resolveStartup, clone,

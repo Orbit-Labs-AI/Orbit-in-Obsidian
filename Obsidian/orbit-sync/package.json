@@ -12,7 +12,7 @@
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "build": "node ../orbit-collab-core/build.mjs",
-    "test": "node --test test/*.test.cjs",
+    "test": "node --test test/*.test.cjs test/*.test.mjs",
     "check": "for file in src/*.js ../orbit-collab-core/locales/sync.js ../orbit-collab-core/locales/sync-config.js; do node --check \"$file\" || exit 1; done && bash -n install.sh"
   }
 }

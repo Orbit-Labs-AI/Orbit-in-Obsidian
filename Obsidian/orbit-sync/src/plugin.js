@@ -1,6 +1,8 @@
 "use strict";
 const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice, setIcon } = require("obsidian");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
+const { diffKeys } = require("../../orbit-collab-core/diff");
+const { trustedGit } = require("./config-policy");
 const { createGit } = require("./git");
 const { SyncEngine, loginOf } = require("./engine");
 const { EditingTracker, PresenceBoard, parseLog, LOG_ARGS } = require("./presence");
@@ -59,6 +61,26 @@ function smallestChange(current, text) {
   if (endA < current.length && low(current.charCodeAt(endA)) && endA > start && high(current.charCodeAt(endA - 1))) { endA++; endB++; }
   else if (endA < current.length && low(current.charCodeAt(endA)) && (endB === start || high(text.charCodeAt(endB - 1)))) { endA++; endB++; }
   return { from: start, to: endA, insert: text.slice(start, endB) };
+}
+// Disjoint per-hunk ChangeSpecs so unrelated sections, cursors, folds and selection stay intact.
+function minimalChanges(current, text) {
+  if (current === text) return [];
+  const aLines = current.match(/[^\n]*\n|[^\n]+/g) || [];
+  const bLines = text.match(/[^\n]*\n|[^\n]+/g) || [];
+  const starts = new Array(aLines.length + 1);
+  starts[0] = 0;
+  for (let index = 0; index < aLines.length; index++) starts[index + 1] = starts[index] + aLines[index].length;
+  const changes = [];
+  for (const hunk of diffKeys(aLines, bLines)) {
+    const hunkFrom = starts[hunk.a0], hunkTo = starts[hunk.a1];
+    const oldSlice = current.slice(hunkFrom, hunkTo), newSlice = bLines.slice(hunk.b0, hunk.b1).join("");
+    const small = smallestChange(oldSlice, newSlice);
+    changes.push({ from: hunkFrom + small.from, to: hunkFrom + small.to, insert: small.insert });
+  }
+  return changes.length ? changes : [smallestChange(current, text)];
+}
+function cmTransaction() {
+  try { return require("@codemirror/state").Transaction || null; } catch { return null; }
 }
 
 function node(parent, tag, text, className = "") {
@@ -480,11 +502,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     engine.stop(); this.markActive();
     try { await engine.running; } catch { /* The cycle reported its own error. */ }
   }
-  // Git from the setting, then the system path, then the usual install places (Obsidian started from the Dock or the Start
-  // menu gets a short PATH).
+  // Git from the setting (only if trusted by policy), then the system path, then the usual install places.
   async findGit(root) {
     const { execFile } = require("node:child_process");
-    const candidates = [this.local.gitBinary, "git", ...(Platform.isWin ? ["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files (x86)\\Git\\cmd\\git.exe"] : ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"])].filter(Boolean);
+    const customGit = trustedGit(this.local.gitBinary, this.app) ? this.local.gitBinary : "";
+    const candidates = [customGit, "git", ...(Platform.isWin ? ["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files (x86)\\Git\\cmd\\git.exe"] : ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"])].filter(Boolean);
     for (const binary of candidates) {
       const ok = await new Promise(resolve => { try { execFile(binary, ["--version"], { cwd: root, timeout: 10000, windowsHide: true }, error => resolve(!error)); } catch { resolve(false); } });
       if (ok) return binary;
@@ -519,7 +541,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         onAccessHeld: report => this.onAccessHeld(report),
         // What the exemptions need from the team: the member root, the roster, the journal's decisions, review requests.
         accessContext: () => this.accessContext(),
+        verifyObsidian: input => this.configSync?.verifyPulledObsidian?.(input.changed, input.before),
         afterIntegrate: input => this.afterIntegrate(input),
+        maintainers: () => this.configSync?.maintainers?.() || [],
         filterCommit: paths => (this.configSync?.filterCommit ? this.configSync.filterCommit(paths) : { stage: paths, revert: [] }),
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
         keepsLocal: path => this.configSync?.keepsLocal?.(path) || false,
@@ -705,6 +729,22 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         await this.app.vault.modify(file, text);
         return true;
       },
+      redirect: async (fromPath, toPath, text) => {
+        const target = this.app.vault.getAbstractFileByPath(toPath);
+        if (!target || target.children) return false;
+        const views = (open.get(fromPath) || []).filter(view => view.containerEl?.isConnected);
+        let moved = false;
+        for (const view of views) {
+          let leaf = null;
+          try { this.app.workspace.iterateAllLeaves(item => { if (item?.view === view) leaf = item; }); } catch { leaf = null; }
+          if (leaf && typeof leaf.openFile === "function") {
+            await leaf.openFile(target, { active: false });
+            if (typeof leaf.view?.setViewData === "function" && leaf.view.getViewData?.() !== text) leaf.view.setViewData(text, false);
+            moved = true;
+          }
+        }
+        return moved;
+      },
       close: () => {
         this.app.vault.offref(ref);
         for (const item of wrapped) {
@@ -736,9 +776,23 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (from !== null && (lf(current) !== from || views.some(item => item !== view && lf(item.getViewData()) !== from))) return "changed";
     if (current !== text && !editing) view.setViewData(text, false);
     else if (current !== text) {
-      const change = smallestChange(current, text), cm = editor.cm;
-      if (cm && typeof cm.dispatch === "function") cm.dispatch({ changes: { from: change.from, to: change.to, insert: change.insert }, userEvent: "orbit-sync.merge" });
-      else editor.replaceRange(change.insert, editor.offsetToPos(change.from), editor.offsetToPos(change.to));
+      const changes = minimalChanges(current, text), cm = editor.cm;
+      if (cm && typeof cm.dispatch === "function") {
+        const Transaction = cm?.Transaction || cmTransaction();
+        const annotations = Transaction?.addToHistory?.of ? [Transaction.addToHistory.of(false)] : undefined;
+        cm.dispatch({ changes: changes.length === 1 ? changes[0] : changes, userEvent: "orbit-sync.merge", ...(annotations ? { annotations } : {}) });
+      } else {
+        for (let index = changes.length - 1; index >= 0; index--) {
+          const change = changes[index];
+          editor.replaceRange(change.insert, editor.offsetToPos(change.from), editor.offsetToPos(change.to));
+        }
+      }
+    }
+    let diskRaw = null;
+    try { diskRaw = await this.app.vault.adapter.read(view.file.path); } catch { diskRaw = null; }
+    if (diskRaw !== null && lf(diskRaw) === lf(text)) {
+      if (typeof view.lastSavedData === "string" || "lastSavedData" in view) view.lastSavedData = diskRaw;
+      return true;
     }
     await view.save();
     // The view saves nothing when it believes the file already holds its text (its lastSavedData), and the file must hold
@@ -755,6 +809,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async afterIntegrate({ changed, before, git }) {
     try { await this.readPresence(git, before); } catch { /* Presence is a hint; a failed read changes nothing. */ }
     try { await this.configSync?.afterIntegrate?.(changed, before); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
+    if (changed?.length) {
+      try { this.app.workspace.trigger("orbit-sync:pulled", { changed: [...changed], before: before || "", at: Date.now() }); } catch { /* UI listeners only. */ }
+    }
   }
   // The commits a cycle brought in: who is editing which note (session trailers), and which notes others changed.
   async readPresence(git, before) {
@@ -862,11 +919,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.pillsShown = shown;
   }
 
-  // The shared conflict card wired to this plugin (resolve, open the note, the viewer's login).
-  renderConflictInto(container, record, { compact = false, onDone, onOpen } = {}) {
+  // The shared conflict card wired to this plugin (resolve, open the note, open large copies, the viewer's login).
+  renderConflictInto(container, record, { compact = false, onDone, onOpen, onOpenCopy } = {}) {
     return renderConflictCard(container, record, { compact, viewer: this.identity()?.getActor?.() || this.configSync?.login || "",
       onResolve: choice => this.resolveConflict(record.id, choice), onDone,
-      onOpen: onOpen || (() => this.revealConflict(record)) });
+      onOpenCopy: onOpenCopy || (() => this.revealConflict(record, { copy: true })),
+      onOpen: onOpen || (opts => this.revealConflict(record, opts)) });
   }
 
   // Obsidian Git takeover (takeover.js), with device.json as loaded by this instance.
@@ -1088,7 +1146,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     try { if (!dryRun) this.log?.info?.("sync.cleanup", { count: items.length, bytes: items.reduce((sum, item) => sum + (item.bytes || 0), 0), kinds: [...new Set(items.map(item => item.kind))] }, { keep: true }); } catch { /* Diagnostics only. */ }
     return { dryRun: Boolean(dryRun), count: items.length, bytes: items.reduce((sum, item) => sum + (item.bytes || 0), 0), items };
   }
-  async revealConflict(record) {
+  async revealConflict(record, { copy = false } = {}) {
+    if (copy && record.copyPath) {
+      if (this.app.vault.getAbstractFileByPath(record.copyPath)) await this.app.workspace.openLinkText(record.copyPath, "", false);
+      return { ok: true };
+    }
     if (record.kind !== "text" && record.kind !== "frontmatter") {
       const path = record.kind === "moved" ? record.copyPath : record.path;
       if (this.app.vault.getAbstractFileByPath(path)) await this.app.workspace.openLinkText(path, "", false);

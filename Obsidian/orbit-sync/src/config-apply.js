@@ -164,7 +164,28 @@ function pluginBusy(app, id) {
 // Delays after which views whose type the plugin had not registered yet are tried again (a plugin that registers its
 // views after its own startup work); what is still unregistered after the last one stays closed.
 const LEAF_RETRY_MS = [300, 1000, 3000, 10000];
-async function restoreLeaves(app, lost, attempt = 0) {
+const leafRestoreState = new WeakMap();
+function timerEntry(app) {
+  if (!app || typeof app !== "object") return null;
+  let entry = leafRestoreState.get(app);
+  if (!entry) { entry = { gen: 0, timers: new Set() }; leafRestoreState.set(app, entry); }
+  return entry;
+}
+function restoringLeaves(app) {
+  const entry = app && typeof app === "object" ? leafRestoreState.get(app) : null;
+  return Boolean(entry?.timers.size);
+}
+function cancelRestoreLeaves(app) {
+  const entry = app && typeof app === "object" ? leafRestoreState.get(app) : null;
+  if (!entry) return;
+  entry.gen += 1;
+  for (const id of entry.timers) window.clearTimeout(id);
+  entry.timers.clear();
+}
+async function restoreLeaves(app, lost, attempt = 0, gen = null) {
+  const entry = timerEntry(app);
+  const currentGen = gen === null ? (entry?.gen ?? 0) : gen;
+  if (entry && currentGen !== entry.gen) return 0;
   let restored = 0;
   const waiting = [];
   for (const item of lost) {
@@ -181,7 +202,14 @@ async function restoreLeaves(app, lost, attempt = 0) {
       restored++;
     } catch (error) { console.error("Orbit Sync: restoring a view", error); }
   }
-  if (waiting.length && attempt < LEAF_RETRY_MS.length) window.setTimeout(() => { void restoreLeaves(app, waiting, attempt + 1).catch(() => {}); }, LEAF_RETRY_MS[attempt]);
+  if (waiting.length && attempt < LEAF_RETRY_MS.length && (!entry || currentGen === entry.gen)) {
+    const id = window.setTimeout(() => {
+      entry?.timers.delete(id);
+      if (entry && currentGen !== entry.gen) return;
+      void restoreLeaves(app, waiting, attempt + 1, currentGen).catch(() => {});
+    }, LEAF_RETRY_MS[attempt]);
+    entry?.timers.add(id);
+  }
   return restored;
 }
 
@@ -212,4 +240,4 @@ async function runStartup(app, steps) {
   return done;
 }
 
-module.exports = { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, buildKey };
+module.exports = { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, buildKey, restoreLeaves, restoringLeaves, cancelRestoreLeaves };

@@ -1,0 +1,881 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { createRequire } from "node:module";
+import { execFile, execFileSync } from "node:child_process";
+
+const require = createRequire(import.meta.url);
+const Module = require("node:module");
+const origLoad = Module._load;
+
+Module._load = function patchedLoad(request, parent, isMain) {
+  if (request === "obsidian") {
+    return new Proxy(
+      {
+        Platform: { isDesktopApp: true, isMacOS: true },
+        setIcon() {},
+        parseYaml: () => ({}),
+        normalizePath: value => String(value || "").replace(/\\/g, "/"),
+        Modal: class Modal { constructor(app) { this.app = app; this.contentEl = { empty() {}, createEl() {} }; } open() {} close() {} },
+      },
+      { get: (target, key) => (key in target ? target[key] : class {}) },
+    );
+  }
+  if (request === "@codemirror/state") {
+    return { Transaction: { addToHistory: { of: value => ({ type: "addToHistory", value }) } } };
+  }
+  return origLoad.call(this, request, parent, isMain);
+};
+
+const { SyncEngine, scrubText } = require("../src/engine");
+const { createGit, MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS } = require("../src/git");
+const trust = require("../src/trust");
+const policy = require("../src/config-policy");
+const protection = require("../src/protection");
+const guard = require("../src/access-guard");
+const { mergeFile, mergeFrontMatter } = require("../src/merge");
+const { ConflictStore } = require("../src/conflicts");
+const { renderConflictCard } = require("../src/conflict-card");
+const { LayoutSync } = require("../src/layout-sync");
+const { restoreLeaves, cancelRestoreLeaves, restoringLeaves } = require("../src/config-apply");
+const { kindOf, isProtectedDir, hasEnvMarker, companionLocked } = require("../src/private-sort");
+const SyncPlugin = require("../src/plugin");
+const access = require("../../orbit-collab-core/access");
+const { t } = require("../../orbit-collab-core/i18n");
+const decisionBlock = id => `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\``;
+const { placeBlock } = require("../../orbit-decisions/src/placement");
+
+function makeGitEnv(home) {
+  const env = {
+    ...process.env,
+    HOME: home,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: path.join(home, "gitconfig"),
+    GIT_TERMINAL_PROMPT: "0",
+    LC_ALL: "C",
+  };
+  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+  return env;
+}
+
+function makeScratch(branch = "collab") {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-upg-"));
+  const env = makeGitEnv(root);
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
+  const remote = path.join(root, "remote.git");
+  git(root, "init", "-q", "--bare", "-b", branch, remote);
+  const clone = login => {
+    const dir = path.join(root, login);
+    git(root, "clone", "-q", remote, dir);
+    git(dir, "config", "user.name", login);
+    git(dir, "config", "user.email", `${login}@users.noreply.github.com`);
+    git(dir, "config", "commit.gpgsign", "false");
+    return dir;
+  };
+  const maint = clone("maint");
+  git(maint, "checkout", "-q", "-b", branch);
+  const write = (dir, rel, content) => {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  };
+  const read = (dir, rel) => {
+    try { return fs.readFileSync(path.join(dir, rel), "utf8"); } catch { return null; }
+  };
+  write(maint, "README.md", "init\n");
+  git(maint, "add", "-A");
+  git(maint, "commit", "-q", "-m", "seed");
+  git(maint, "push", "-q", "-u", "origin", branch);
+  const bob = clone("bob");
+  const engineFor = (dir, hooks = {}, settings = {}) => new SyncEngine({
+    git: createGit({ execFile, cwd: dir, binary: "git", env }),
+    fs: fs.promises,
+    root: dir,
+    hooks,
+    settings: { fetchMs: 1000, auditDelayMs: 0, ...settings },
+  });
+  return { root, env, remote, maint, bob, git, write, read, engineFor, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+}
+
+function makeDomNode(tag, className = "", text = undefined) {
+  const listeners = new Map();
+  const children = [];
+  const el = {
+    tagName: tag.toUpperCase(),
+    className,
+    textContent: text ?? "",
+    type: "",
+    disabled: false,
+    dataset: {},
+    children,
+    ownerDocument: null,
+    classList: {
+      add: cls => { el.className = [...new Set([...el.className.split(/\s+/).filter(Boolean), cls])].join(" "); },
+      contains: cls => el.className.split(/\s+/).includes(cls),
+    },
+    setAttribute: (name, value) => { el[name] = value; if (name === "data-action") el.dataset.action = value; },
+    remove: () => {},
+    replaceChildren: (...nodes) => { children.length = 0; for (const node of nodes) el.appendChild(node); },
+    appendChild: child => { child.ownerDocument = el.ownerDocument; children.push(child); return child; },
+    addEventListener: (event, fn) => { if (!listeners.has(event)) listeners.set(event, []); listeners.get(event).push(fn); },
+    click: () => { for (const fn of listeners.get("click") || []) fn({ stopPropagation() {} }); },
+    querySelectorAll: selector => {
+      const out = [];
+      const match = node => {
+        if (selector.startsWith(".")) return node.className.split(/\s+/).includes(selector.slice(1));
+        if (selector.startsWith("[data-action=")) {
+          const want = selector.slice(13, -1).replace(/^['"]|['"]$/g, "");
+          return node.dataset?.action === want;
+        }
+        return node.tagName.toLowerCase() === selector.toLowerCase();
+      };
+      const walk = node => {
+        for (const child of node.children) {
+          if (match(child)) out.push(child);
+          walk(child);
+        }
+      };
+      walk(el);
+      return out;
+    },
+    querySelector: selector => el.querySelectorAll(selector)[0] || null,
+  };
+  el.ownerDocument = { createElement: t => makeDomNode(t) };
+  return el;
+}
+
+test("V3-01: trust authorship follows merge commits across >20 commits and verifies HEAD + worktree against manifest SHA-256", async () => {
+  const s = makeScratch();
+  try {
+    const manifestPayload = { schema: 1, plugins: { "demo-plugin": { version: "1.0.0", files: {} } } };
+    const goodMain = "console.log('trusted plugin');\n";
+    const goodHash = trust.sha256(goodMain);
+    manifestPayload.plugins["demo-plugin"].files["main.js"] = goodHash;
+
+    // 1) Auto-merge by maintainer inheriting an unreviewed member file without modification stays UNTRUSTED.
+    s.git(s.maint, "checkout", "-q", "-b", "feat/unreviewed");
+    s.write(s.maint, ".obsidian/plugins/unreviewed/main.js", "console.log('member only');\n");
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "unreviewed", "--author", "bob <bob@users.noreply.github.com>");
+    s.git(s.maint, "checkout", "-q", "collab");
+    s.git(s.maint, "merge", "-q", "--no-ff", "feat/unreviewed", "-m", "blind auto-merge");
+
+    // 2) Reviewed merge where maintainer writes the merged artifact + manifest differs from parents -> TRUSTED across >20 commits.
+    s.git(s.maint, "checkout", "-q", "-b", "feat/plugin");
+    s.write(s.maint, "Tools/obsidian/team-plugins.json", JSON.stringify({ schema: 1, plugins: { "demo-plugin": { version: "0.9.0", files: { "main.js": "0".repeat(64) } } } }));
+    s.write(s.maint, ".obsidian/plugins/demo-plugin/main.js", "console.log('draft plugin');\n");
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "feat plugin", "--author", "bob <bob@users.noreply.github.com>");
+    s.git(s.maint, "checkout", "-q", "collab");
+    s.git(s.maint, "merge", "-q", "--no-ff", "--no-commit", "feat/plugin");
+    s.write(s.maint, "Tools/obsidian/team-plugins.json", JSON.stringify(manifestPayload));
+    s.write(s.maint, ".obsidian/plugins/demo-plugin/main.js", goodMain);
+    s.git(s.maint, "add", "Tools/obsidian/team-plugins.json", ".obsidian/plugins/demo-plugin/main.js");
+    s.git(s.maint, "commit", "-q", "-m", "maint reviews and lands merge");
+
+    for (let i = 0; i < 25; i++) {
+      s.write(s.maint, `notes/day-${i}.md`, `entry ${i}\n`);
+      s.git(s.maint, "add", "-A");
+      s.git(s.maint, "commit", "-q", "-m", `unrelated ${i}`);
+    }
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+    const opts = { manifestPaths: ["Tools/obsidian/collaboration-plugins.json", "Tools/obsidian/team-plugins.json"], signersPaths: ["Tools/obsidian/allowed_signers"] };
+
+    const autoMerged = await trust.authorship(git, ".obsidian/plugins/unreviewed/main.js", ["maint"], [], null, opts);
+    assert.equal(autoMerged.trusted, false, "auto-merge inheriting member blob does not grant maintainer authorship");
+
+    const authDeep = await trust.authorship(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], null, opts);
+    assert.equal(authDeep.trusted, true, "maintainer merge commit >20 commits deep authorizes reviewed artifact");
+
+    const verified = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    assert.equal(verified.trusted, true, "HEAD and working tree match maintainer manifest SHA-256");
+
+    // Tamper only working tree on disk without committing.
+    s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('tampered disk');\n");
+    const diskTamper = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    assert.equal(diskTamper.trusted, false);
+    assert.equal(diskTamper.reason, "worktree-mismatch");
+
+    // Restore disk and test direct unmerged member commit tampering HEAD hash against manifest.
+    s.git(s.bob, "checkout", "--", ".obsidian/plugins/demo-plugin/main.js");
+    s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('member head tamper');\n");
+    s.git(s.bob, "add", ".obsidian/plugins/demo-plugin/main.js");
+    s.git(s.bob, "commit", "-q", "-m", "bob tampers plugin");
+    const memberCommit = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
+    assert.equal(memberCommit.trusted, false, "unmerged member commit is rejected");
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("V3-01: allowed_signers enforces SSH commit signatures when non-empty and allows unsigned when absent or empty", async () => {
+  const s = makeScratch();
+  try {
+    const keyPath = path.join(s.root, "maint_ed25519");
+    execFileSync("ssh-keygen", ["-t", "ed25519", "-N", "", "-f", keyPath, "-C", "maint"], { stdio: "pipe" });
+    const pub = fs.readFileSync(`${keyPath}.pub`, "utf8").trim();
+    const allowedSigners = `maint@users.noreply.github.com namespaces="git" ${pub}\n`;
+
+    // Unsigned commit while allowed_signers is absent -> trusted.
+    s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }));
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "unsigned before signers");
+    const git = createGit({ execFile, cwd: s.maint, binary: "git", env: s.env });
+    const opts = { signersPaths: ["Tools/obsidian/allowed_signers"], manifestPaths: [] };
+    assert.equal((await trust.authorship(git, "Tools/obsidian/sync.json", ["maint"], [], null, opts)).trusted, true);
+
+    // Add non-empty allowed_signers signed by maint; unsigned commit afterward must fail!
+    s.write(s.maint, "Tools/obsidian/allowed_signers", allowedSigners);
+    s.git(s.maint, "add", "Tools/obsidian/allowed_signers");
+    s.git(s.maint, "-c", "gpg.format=ssh", "-c", `user.signingkey=${keyPath}`, "commit", "-q", "-S", "-m", "signed signers");
+
+    s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: { a: {} } }));
+    s.git(s.maint, "add", "Tools/obsidian/sync.json");
+    s.git(s.maint, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "forged unsigned");
+    const unsignedRes = await trust.authorship(git, "Tools/obsidian/sync.json", ["maint"], [], null, opts);
+    assert.equal(unsignedRes.trusted, false, "unsigned commit fails when allowed_signers is active");
+
+    // Now sign legitimately with maint's SSH key -> passes!
+    s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: { a: {}, b: {} } }));
+    s.git(s.maint, "add", "Tools/obsidian/sync.json");
+    s.git(s.maint, "-c", "gpg.format=ssh", "-c", `user.signingkey=${keyPath}`, "commit", "-q", "-S", "-m", "legit signed");
+    const signedRes = await trust.authorship(git, "Tools/obsidian/sync.json", ["maint"], [], null, opts);
+    assert.equal(signedRes.trusted, true, "SSH-signed commit verifies against allowed_signers");
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and rolls back untrusted files locally without pushing", async () => {
+  const s = makeScratch();
+  try {
+    const pluginPath = ".obsidian/plugins/evil/main.js";
+    const safeText = "console.log('safe v1');\n";
+    s.write(s.maint, pluginPath, safeText);
+    s.write(s.maint, "Tools/obsidian/team-plugins.json", JSON.stringify({
+      schema: 1,
+      plugins: { evil: { files: { "main.js": trust.sha256(safeText) } } },
+    }));
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "trusted baseline");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    // Unauthorized attacker modifies .obsidian/plugins/evil/main.js and pushes to origin before bob integrates.
+    const attacker = path.join(s.root, "attacker");
+    s.git(s.root, "clone", "-q", s.remote, attacker);
+    s.git(attacker, "config", "user.name", "attacker");
+    s.git(attacker, "config", "user.email", "attacker@users.noreply.github.com");
+    s.write(attacker, pluginPath, "console.log('PWNED');\n");
+    s.git(attacker, "add", pluginPath);
+    s.git(attacker, "commit", "-q", "-m", "malicious plugin");
+    s.git(attacker, "push", "-q", "origin", "collab");
+
+    let sawTamperInAfterIntegrate = false;
+    const bobEng = s.engineFor(s.bob, {
+      maintainers: () => ["maint"],
+      afterIntegrate: () => {
+        if (String(s.read(s.bob, pluginPath) || "").includes("PWNED")) sawTamperInAfterIntegrate = true;
+      },
+    });
+    await bobEng.cycle("manual");
+
+    assert.equal(sawTamperInAfterIntegrate, false, "untrusted .obsidian/ file must be rolled back BEFORE afterIntegrate activation");
+    assert.equal(s.read(s.bob, pluginPath), safeText, "local working tree restored to last maintainer-trusted content");
+    assert.ok(bobEng.localRolledBack.has(pluginPath), "rolled back path tracked to keep out of commits/resets");
+    assert.match(s.git(s.remote, "show", `collab:${pluginPath}`), /PWNED/, "member device never pushed back to protected branch");
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("V3-03: policy.scrub strips blocked keys, parseSync rejects executable keys, and trustedGit rejects UNC/relative/in-vault paths", () => {
+  const scrubbed = policy.scrub({
+    theme: "dark",
+    gitPath: "/tmp/evil.sh",
+    commitMessageScript: "curl evil",
+    nested: { shellCommand: "rm -rf /", safeNum: 42 },
+  });
+  assert.equal(scrubbed.value.theme, "dark");
+  assert.equal(scrubbed.value.nested.safeNum, 42);
+  assert.equal("gitPath" in scrubbed.value, false);
+  assert.equal("commitMessageScript" in scrubbed.value, false);
+  assert.equal("shellCommand" in scrubbed.value.nested, false);
+  assert.deepEqual(scrubbed.removed, ["gitPath", "commitMessageScript", "nested.shellCommand"]);
+
+  const badSync = policy.parseSync(JSON.stringify({
+    schema: 1,
+    maintainers: ["maint"],
+    plugins: { "obsidian-git": { mode: "merge", defaults: { customCommand: "evil" } } },
+  }));
+  assert.ok(badSync.error, "sync.json rejects executable script keys");
+
+  const vaultApp = { vault: { adapter: { getBasePath: () => "/Users/test/Vault" } } };
+  assert.equal(policy.trustedGit("\\\\evil-server\\share\\git.exe", vaultApp), null);
+  assert.equal(policy.trustedGit("//evil-server/share/git", vaultApp), null);
+  assert.equal(policy.trustedGit("./git", vaultApp), null);
+  assert.equal(policy.trustedGit("/Users/test/Vault/git", vaultApp), null);
+  assert.equal(policy.trustedGit("/tmp/custom/git", vaultApp), null);
+  assert.equal(policy.trustedGit("/usr/bin/git", vaultApp), "/usr/bin/git");
+  assert.equal(policy.trustedGit("git", vaultApp), "git");
+});
+
+test("V3-04: access-guard rejects foreign decisions, @all mentions, unauthorized orbit_notify_round, CRLF/BOM flips, and legacy frontmatter rewrites", () => {
+  const baseNote = "---\nadded: 2026-11-01\norbit_author: maint\n---\n\n## Body\n\nText.\n";
+  const idForeign = "11111111-1111-4111-8111-111111111111";
+  const idOwn = "22222222-2222-4222-8222-222222222222";
+  const decisions = {
+    [idForeign]: { exists: true, owner: "alice", deleted: false },
+    [idOwn]: { exists: true, owner: "bob", deleted: false },
+  };
+  const decisionOf = id => decisions[id] || null;
+  const members = new Set(["bob", "alice"]);
+
+  const addedForeign = placeBlock(baseNote, {}, { block: decisionBlock(idForeign) }).text;
+  assert.equal(guard.judgeChange({ path: "产品/n.md", actor: "bob", before: baseNote, after: addedForeign, decisionOf, members }).exempt, false);
+
+  const addedAll = placeBlock(baseNote, {}, { block: decisionBlock(idOwn), mention: "@all" }).text;
+  assert.equal(guard.judgeChange({ path: "产品/n.md", actor: "bob", before: baseNote, after: addedAll, decisionOf, members }).exempt, false);
+
+  const addedEveryone = placeBlock(baseNote, {}, { block: decisionBlock(idOwn), mention: "@everyone" }).text;
+  assert.equal(guard.judgeChange({ path: "产品/n.md", actor: "bob", before: baseNote, after: addedEveryone, decisionOf, members }).exempt, false);
+
+  const addedAllChinese = placeBlock(baseNote, {}, { block: decisionBlock(idOwn), mention: "@所有人" }).text;
+  assert.equal(guard.judgeChange({ path: "产品/n.md", actor: "bob", before: baseNote, after: addedAllChinese, decisionOf, members }).exempt, true);
+
+  const addedOwnOk = placeBlock(baseNote, {}, { block: decisionBlock(idOwn), mention: "@alice" }).text;
+  assert.equal(guard.judgeChange({ path: "产品/n.md", actor: "bob", before: baseNote, after: addedOwnOk, decisionOf, members }).exempt, true);
+
+  const notifyNote = "---\nadded: 2026-11-01\nAuthor:\n  - alice\norbit_notify_round: 1\n---\n\nText.\n";
+  const bobBump = notifyNote.replace("orbit_notify_round: 1", "orbit_notify_round: 2");
+  assert.equal(guard.judgeChange({ path: "产品/n.md", actor: "bob", before: notifyNote, after: bobBump }).exempt, false);
+  const aliceBump = guard.judgeChange({ path: "产品/n.md", actor: "alice", before: notifyNote, after: bobBump, admins: ["maint"] });
+  assert.equal(aliceBump.exempt, true, "author may bump orbit_notify_round");
+
+  assert.equal(guard.judgeChange({ path: "产品/n.md", actor: "bob", before: "a\nb\n", after: "\uFEFFa\r\nb\r\n" }).exempt, false);
+  const legacyRewrite = "---\nadded: 2026-11-01\norbit_author: bob\n---\n\n## Body\n\nText.\n";
+  assert.equal(guard.judgeChange({ path: "产品/n.md", actor: "bob", before: baseNote, after: legacyRewrite }).exempt, false);
+});
+
+test("V3-09 & @w2-explorer: settleEditors preserves unsaved editor text on remote rename and remote delete, and fires orbit-sync:pulled", async () => {
+  const s = makeScratch();
+  try {
+    // 1) Remote rename while bob has unsaved editor buffer on old path.
+    const oldBase = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n";
+    s.write(s.maint, "notes/old.md", oldBase);
+    s.write(s.maint, "notes/keep.md", "original\n");
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "notes");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    // Remote renames old.md -> renamed.md with edits, and deletes keep.md.
+    s.git(s.maint, "mv", "notes/old.md", "notes/renamed.md");
+    s.write(s.maint, "notes/renamed.md", "line 1\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n");
+    s.git(s.maint, "add", "notes/renamed.md");
+    s.git(s.maint, "rm", "-q", "notes/keep.md");
+    s.git(s.maint, "commit", "-q", "-m", "rename old and delete keep");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+
+    const disk = { "notes/old.md": oldBase, "notes/keep.md": "original\n" };
+    const redirected = [];
+    const written = new Map();
+    const session = {
+      paths: ["notes/old.md", "notes/keep.md"],
+      read: async rel => {
+        if (rel === "notes/old.md") return { text: "line 1 bob typing\nline 2\nline 3\nline 4\nline 5\nline 6\n", saved: disk["notes/old.md"] };
+        if (rel === "notes/keep.md") return { text: "original bob unsaved\n", saved: disk["notes/keep.md"] };
+        return null;
+      },
+      write: async (rel, text) => {
+        written.set(rel, text);
+        fs.writeFileSync(path.join(s.bob, rel), text);
+        return true;
+      },
+      redirect: (from, to, text) => { redirected.push([from, to, text]); },
+      close: async () => {},
+    };
+
+    const eng = s.engineFor(s.bob, { editors: async () => session });
+    await eng.cycle("manual");
+
+    assert.deepEqual(redirected, [["notes/old.md", "notes/renamed.md", "line 1 bob typing\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n"]]);
+    assert.equal(s.read(s.bob, "notes/renamed.md"), "line 1 bob typing\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n");
+    assert.equal(s.read(s.bob, "notes/keep.md"), "original bob unsaved\n", "unsaved deleted buffer preserved on disk");
+    const conflictDir = path.join(s.bob, "Agent/collaboration/conflicts");
+    const delRecords = fs.readdirSync(conflictDir).map(name => JSON.parse(fs.readFileSync(path.join(conflictDir, name), "utf8")));
+    assert.ok(delRecords.some(c => c.path === "notes/keep.md" && c.kind === "deleted" && c.deletedBy === "theirs"));
+
+    // Verify plugin.afterIntegrate emits orbit-sync:pulled event.
+    const events = [];
+    const pluginHost = Object.assign(Object.create(SyncPlugin.prototype), {
+      app: { workspace: { trigger: (name, payload) => events.push({ name, payload }) } },
+      configSync: { ready: false },
+      layoutSync: { teamChanged: async () => {} },
+      presence: { refresh: async () => {} },
+      auditLog: async () => {},
+      clearAuthFailures() {},
+      updateUi: async () => {},
+    });
+    await SyncPlugin.prototype.afterIntegrate.call(pluginHost, { changed: ["notes/renamed.md"], before: "abc123", git: null });
+    assert.equal(events.length, 1);
+    assert.equal(events[0].name, "orbit-sync:pulled");
+    assert.deepEqual(events[0].payload.changed, ["notes/renamed.md"]);
+    assert.equal(events[0].payload.before, "abc123");
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("V3-10: writeThroughEditor emits ChangeSpec[] for multi-hunk updates and attaches Transaction.addToHistory.of(false)", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-v310-"));
+  try {
+    const file = "multi.md";
+    const before = "line1\nline2\nline3\nline4\nline5\n";
+    const after = "line1 remote\nline2\nline3\nline4\nline5 remote\n";
+    fs.writeFileSync(path.join(root, file), after);
+
+    const dispatched = [];
+    let current = before;
+    const pane = {
+      file: { path: file },
+      containerEl: { isConnected: true },
+      lastSavedData: before,
+      getViewData: () => current,
+      save: async () => {},
+      setViewData: text => { current = text; },
+      editor: {
+        getValue: () => current,
+        cm: {
+          composing: false,
+          dispatch: spec => { dispatched.push(spec); },
+        },
+      },
+    };
+    const host = {
+      app: { vault: { adapter: { read: async () => fs.readFileSync(path.join(root, file), "utf8") } } },
+    };
+    const result = await SyncPlugin.prototype.writeThroughEditor.call(host, pane, after, before, [pane]);
+    assert.equal(result, true);
+    assert.equal(dispatched.length, 1);
+    assert.equal(Array.isArray(dispatched[0].changes), true, "multi-hunk edit emits ChangeSpec[]");
+    assert.equal(dispatched[0].changes.length, 2);
+    assert.deepEqual(dispatched[0].annotations, [{ type: "addToHistory", value: false }], "remote write must bypass editor undo history");
+    assert.equal(pane.lastSavedData, after, "skips redundant view.save when disk already holds merged text");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + open-copy, keep deletes text copyPath, and resolve() serializes", async () => {
+  const s = makeScratch();
+  try {
+    for (let i = 0; i < 25; i++) s.write(s.maint, `batch/n${i}.md`, `base ${i}\n`);
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "25 notes");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    for (let i = 0; i < 25; i++) {
+      s.write(s.maint, `batch/n${i}.md`, `remote ${i}\n`);
+      s.write(s.bob, `batch/n${i}.md`, `local ${i}\n`);
+    }
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "remote changes");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+
+    const eng = s.engineFor(s.bob);
+    await eng.cycle("manual");
+    const cDir = path.join(s.bob, "Agent/collaboration/conflicts");
+    const storedConflicts = fs.readdirSync(cDir).map(name => JSON.parse(fs.readFileSync(path.join(cDir, name), "utf8")));
+    assert.equal(storedConflicts.filter(c => c.path.startsWith("batch/")).length, 25, "all 25 conflicts emitted without 20-item silent cap");
+
+    // Card test for >20KB large conflict copy (!record.theirs && record.copyPath).
+    const cardHost = makeDomNode("div");
+    let openedCopy = false;
+    renderConflictCard(cardHost, {
+      id: "c-big",
+      path: "big.md",
+      kind: "text",
+      quote: "mine",
+      ours: "mine",
+      theirs: "",
+      copyPath: "big (maint).md",
+      oursLogin: "bob",
+      theirsLogin: "maint",
+      at: Date.parse("2026-11-14T10:00:00Z"),
+    }, {
+      viewer: "bob",
+      onResolve: async () => {},
+      onOpen: async () => {},
+      onOpenCopy: async () => { openedCopy = true; },
+    });
+    const keepBtn = cardHost.querySelector('[data-action="keep"]');
+    const theirsBtn = cardHost.querySelector('[data-action="theirs"]');
+    const openCopyBtn = cardHost.querySelector('[data-action="open-copy"]');
+    assert.ok(keepBtn.classList.contains("mod-primary"), "Keep mine must be primary when inline theirs text is omitted");
+    assert.equal(theirsBtn, null, "broken Replace button omitted for inline-truncated copy");
+    assert.ok(openCopyBtn, "Open full copy button rendered");
+    openCopyBtn.click();
+    assert.equal(openedCopy, true);
+
+    // ConflictStore mutex + copyPath cleanup on Keep mine.
+    const cid = "11111111-1111-1111-1111-111111111111";
+    const cFolder = "Agent/collaboration/conflicts";
+    const cFile = `${cFolder}/${cid}.json`;
+    const storeFiles = new Map([
+      [cFile, JSON.stringify({
+        schema: 1,
+        id: cid,
+        path: "doc.md",
+        kind: "text",
+        quote: "mine",
+        ours: "mine",
+        theirs: "theirs",
+        copyPath: "doc (maint).md",
+        oursLogin: "bob",
+        theirsLogin: "maint",
+        at: Date.parse("2026-11-14T10:00:00Z"),
+      })],
+      ["doc.md", "mine\n"],
+      ["doc (maint).md", "theirs\n"],
+    ]);
+    let resolveCalls = 0;
+    const mockApp = {
+      vault: {
+        configDir: ".obsidian",
+        getAbstractFileByPath: p => (storeFiles.has(p) ? { path: p } : null),
+        read: async f => storeFiles.get(f.path),
+        modify: async (f, text) => { storeFiles.set(f.path, text); },
+        delete: async f => { resolveCalls++; storeFiles.delete(f.path); },
+        trash: async f => { resolveCalls++; storeFiles.delete(f.path); },
+        adapter: {
+          exists: async p => storeFiles.has(p) || [...storeFiles.keys()].some(k => k.startsWith(`${p}/`)),
+          read: async p => storeFiles.get(p),
+          write: async (p, text) => { storeFiles.set(p, text); },
+          remove: async p => { resolveCalls++; storeFiles.delete(p); },
+          list: async dir => ({ files: [...storeFiles.keys()].filter(k => k.startsWith(`${dir}/`)), folders: [] }),
+          mkdir: async () => {},
+        },
+      },
+    };
+    const store = new ConflictStore({ app: mockApp, conflictFolder: () => cFolder });
+    await store.load();
+    const settled = await Promise.allSettled([store.resolve(cid, "keep"), store.resolve(cid, "keep")]);
+    assert.equal(settled[0].status, "fulfilled");
+    assert.equal(settled[1].status, "rejected");
+    assert.equal(settled[1].reason?.message || "", t("This conflict was already resolved."), "concurrent resolve serialized and second call sees record already resolved");
+    assert.equal(storeFiles.has("doc (maint).md"), false, "orphan copy cleaned up on keep for text conflict");
+    assert.equal(storeFiles.has("doc.md"), true);
+    assert.equal(resolveCalls >= 2, true);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("V3-12: mutating git commands enforce bounded timeouts and maintain() waits/bounds foreground maintenance", async () => {
+  const seen = [];
+  const git = createGit({
+    execFile: (bin, args, opts, cb) => {
+      seen.push({ args, timeout: opts.timeout });
+      cb(null, Buffer.from(""), Buffer.from(""));
+    },
+    cwd: os.tmpdir(),
+    binary: "git",
+  });
+  await git.run(["commit", "-m", "hi"]);
+  await git.run(["maintenance", "run", "--auto"]);
+  assert.equal(seen[0].timeout, MUTATING_TIMEOUT_MS);
+  assert.ok(seen[0].timeout > 0);
+  assert.equal(seen[1].timeout, MAINTENANCE_TIMEOUT_MS);
+  assert.ok(seen[1].timeout > 0);
+
+  let maintCalls = 0;
+  const eng = new SyncEngine({
+    git: { run: async () => { maintCalls++; return { code: 0, stdout: Buffer.from(""), stderr: Buffer.from("") }; } },
+    fs: fs.promises,
+    root: os.tmpdir(),
+  });
+  eng.running = Promise.resolve();
+  await eng.maintain();
+  assert.equal(maintCalls, 0, "skipped while a sync cycle holds busy lock");
+});
+
+test("V3-23: pre-commit hook requires matching random commit token, maps member emails, and preserves NUL filenames", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-v323-"));
+  try {
+    execFileSync("git", ["init", "-q", dir]);
+    execFileSync("git", ["-C", dir, "config", "user.name", "Bob"], { stdio: "pipe" });
+    execFileSync("git", ["-C", dir, "config", "user.email", "bob@users.noreply.github.com"], { stdio: "pipe" });
+
+    const script = protection.hookScript(
+      { paths: [".obsidian/"], allow: [], topLevel: true, gitHook: true, privateFolder: "私有" },
+      ["maint"],
+      [{ id: "maint", email: "maint.work@company.com" }],
+    );
+    const hookPath = path.join(dir, ".git/hooks/pre-commit");
+    fs.writeFileSync(hookPath, script, { mode: 0o755 });
+
+    // Create a staged file inside .obsidian/.
+    fs.mkdirSync(path.join(dir, ".obsidian"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".obsidian/app.json"), "{}");
+    execFileSync("git", ["-C", dir, "add", ".obsidian/app.json"]);
+
+    // 1) Member spoofing ORBIT_SYNC_COMMIT=1 alone MUST be rejected!
+    assert.throws(() => {
+      execFileSync("git", ["-C", dir, "commit", "-q", "-m", "spoof"], {
+        env: { ...process.env, ORBIT_SYNC_COMMIT: "1", ORBIT_SYNC_COMMIT_TOKEN: "forged" },
+        stdio: "pipe",
+      });
+    }, /managed by the maintainers.*this commit was refused/s);
+
+    // 2) Matching single-use token succeeds!
+    const token = crypto.randomBytes(16).toString("hex");
+    const tokenFile = path.join(dir, ".git", ...protection.COMMIT_TOKEN_REL.split("/"));
+    fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
+    fs.writeFileSync(tokenFile, token);
+    execFileSync("git", ["-C", dir, "commit", "-q", "-m", "authorized"], {
+      env: { ...process.env, ORBIT_SYNC_COMMIT_TOKEN: token },
+      stdio: "pipe",
+    });
+
+    // 3) Filename with embedded newline rejected without tr newline corruption.
+    const specialName = "note\nline.txt";
+    fs.writeFileSync(path.join(dir, specialName), "x");
+    execFileSync("git", ["-C", dir, "add", specialName]);
+    assert.throws(() => {
+      execFileSync("git", ["-C", dir, "commit", "-q", "-m", "newline filename"], { stdio: "pipe" });
+    }, /control characters or newlines/);
+
+    // 4) Mapped non-noreply maintainer email passes NUL-delimited path checks even for files with spaces.
+    execFileSync("git", ["-C", dir, "reset", "-q", "--", specialName]);
+    fs.rmSync(path.join(dir, specialName));
+    execFileSync("git", ["-C", dir, "config", "user.email", "maint.work@company.com"], { stdio: "pipe" });
+    fs.writeFileSync(path.join(dir, ".obsidian/note with space.md"), "ok");
+    execFileSync("git", ["-C", dir, "add", ".obsidian/note with space.md"]);
+    execFileSync("git", ["-C", dir, "commit", "-q", "-m", "mapped maintainer commit"], { stdio: "pipe" });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("V3-25: access-guard resolves ./ and ../ links against sourcePath and normalizes balanced YAML quotes in relinks", () => {
+  assert.equal(guard.namesFile("../目标.md", "产品/目标.md", "产品/子目录/来源.md"), true);
+  assert.equal(guard.namesFile("./目标.md", "产品/子目录/目标.md", "产品/子目录/来源.md"), true);
+  assert.equal(guard.namesFile("../../../目标.md", "目标.md", "产品/来源.md"), false, "../ escaping vault root must not match");
+  assert.equal(guard.namesFile("../别的/目标.md", "别的/目标.md", "产品/来源.md"), true);
+
+  const follows = guard.renameIndex(
+    [{ from: "公开/旧笔记.md", to: "公开/新笔记.md" }],
+    { tracked: new Set(["公开/旧笔记.md", "公开/新笔记.md"]) },
+  );
+  const oldNote = "---\nadded: 2026-11-01\nlink: '[[公开/旧笔记]]'\n---\n\nSee [[公开/旧笔记]].\n";
+  const newNote = "---\nadded: 2026-11-01\nlink: \"[[公开/新笔记]]\"\n---\n\nSee [[公开/新笔记]].\n";
+  const verdict = guard.judgeChange({
+    path: "产品/引用.md",
+    actor: "bob",
+    before: oldNote,
+    after: newNote,
+    follows,
+  });
+  assert.equal(verdict.exempt, true, "YAML quote toggle around updated link counts as rename-following exemption");
+});
+
+test("V3-26: mergeFrontMatter keeps comma-containing block sequence items as block sequences and handles quoted keys with colons", () => {
+  const merged = mergeFile({
+    path: "tags.md",
+    base: Buffer.from("---\ntags: []\n---\n\nBody\n"),
+    ours: Buffer.from("---\ntags: []\n---\n\nBody\n"),
+    theirs: Buffer.from("---\ntags:\n  - Hello, world\n  - Second, tag\n---\n\nBody\n"),
+  });
+  assert.deepEqual(merged.conflicts, []);
+  const text = merged.content.toString("utf8");
+  assert.match(text, /tags:\n  - Hello, world\n  - Second, tag/);
+  assert.doesNotMatch(text, /\[Hello, world/);
+
+  const deletedVsBlock = mergeFrontMatter(
+    "tags:\n  - x\n",
+    "",
+    "tags:\n  - a, b\n",
+  );
+  assert.deepEqual(deletedVsBlock.conflicts, []);
+  assert.match(deletedVsBlock.yaml, /tags:\n  - a, b\n/);
+  assert.doesNotMatch(deletedVsBlock.yaml, /\[a, b/);
+
+  const quotedColon = mergeFrontMatter(
+    "\"foo:bar\": 1\ntags: [a]\n",
+    "\"foo:bar\": 2\ntags: [a]\n",
+    "\"foo:bar\": 1\ntags: [a, b]\n",
+  );
+  assert.deepEqual(quotedColon.conflicts, []);
+  assert.equal(quotedColon.yaml, "\"foo:bar\": 2\ntags: [a, b]\n");
+
+  const quotedColonDelete = mergeFrontMatter(
+    "\"foo:bar\": [a]\n",
+    "\"foo:bar\": [a]\n",
+    "",
+  );
+  assert.deepEqual(quotedColonDelete.conflicts, []);
+  assert.equal(quotedColonDelete.yaml, "");
+});
+
+test("V3-27: LayoutSync aborts startup on drafts/unsaved work/input, skips capture during plugin reload, and cancels restoreLeaves timers", async () => {
+  const changes = [];
+  const written = [];
+  let hasDraft = true;
+  let dirtyLeaf = false;
+  let reloading = true;
+  const mockApp = {
+    dragManager: {},
+    loadLocalStorage: () => "0",
+    saveLocalStorage: () => {},
+    plugins: { plugins: {} },
+    vault: { adapter: { exists: async () => false }, getAbstractFileByPath: () => null },
+    workspace: {
+      on: () => ({}),
+      offref: () => {},
+      getLayout: () => ({ left: { id: "l", type: "split", collapsed: true }, right: { id: "r", type: "split", collapsed: true }, main: { id: "m" }, active: "" }),
+      changeLayout: async next => { changes.push(next); },
+      getLeavesOfType: () => (dirtyLeaf ? [{ view: { dirty: true } }] : []),
+    },
+  };
+  const cfg = {
+    ready: true,
+    sync: { maintainers: ["maint"] },
+    role: "maintainer",
+    login: "maint",
+    lastInput: 0,
+    hasDrafts: () => hasDraft,
+    isReloading: () => reloading,
+    trustedJson: async () => ({ schema: 1, by: "maint", left: { id: "l", type: "split", collapsed: false }, right: { id: "r", type: "split", collapsed: false } }),
+    serial: async fn => fn(),
+    writeJson: async (file, data) => { written.push({ file, data }); },
+    problems: new Map(),
+  };
+  const plugin = { app: mockApp, configSync: cfg, render() {}, engine: { touch() {} } };
+
+  // 1) Startup abort on drafts / dirty leaf.
+  const layoutSync = new LayoutSync(plugin);
+  layoutSync.startedAt = 0;
+  await layoutSync.startup();
+  assert.equal(changes.length, 0, "workspace layout reset aborted when hasDrafts() is true");
+  assert.equal(layoutSync.pendingTeam, true);
+
+  hasDraft = false;
+  dirtyLeaf = true;
+  const layoutSync2 = new LayoutSync(plugin);
+  await layoutSync2.startup();
+  assert.equal(changes.length, 0, "workspace layout reset aborted when open editor view is dirty");
+
+  // 2) Maintainer capture skipped while config.isReloading() is true.
+  dirtyLeaf = false;
+  await layoutSync.capture();
+  assert.equal(written.length, 0, "team layout not overwritten while plugins/views are reloading");
+
+  // 3) restoreLeaves timer cancellation.
+  globalThis.window ??= { setTimeout, clearTimeout };
+  const restorePromise = restoreLeaves(mockApp, [{ side: "right", index: 0, state: { type: "missing-view" } }]);
+  await restorePromise;
+  assert.equal(restoringLeaves(mockApp), true);
+  cancelRestoreLeaves(mockApp);
+  assert.equal(restoringLeaves(mockApp), false, "all pending restoreLeaves retry timers cancelled");
+});
+
+test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/externally locked files, and drops hardcoded 私有 fallback", async () => {
+  assert.equal(kindOf("venv/lib/python3.11/site.py"), "stay");
+  assert.equal(kindOf("crate/target/debug/app"), "stay");
+  assert.equal(kindOf("web/dist/bundle.js"), "stay");
+  assert.equal(isProtectedDir("packages/foo/node_modules"), true);
+  assert.equal(hasEnvMarker(["README.md", "pyvenv.cfg"]), true);
+  assert.equal(hasEnvMarker(["Cargo.toml", "src"]), true);
+  assert.equal(hasEnvMarker(["CACHEDIR.TAG"]), true);
+  assert.equal(companionLocked("Report.docx", ["~$Report.docx", "Report.docx"]), true);
+  assert.equal(companionLocked("Monthly Report.docx", ["~$nthly Report.docx"]), true);
+  assert.equal(companionLocked("Sheet.xlsx", [".~lock.Sheet.xlsx#"]), true);
+
+  const s = makeScratch();
+  try {
+    s.write(s.maint, ".gitignore", "私有/\nvenv/\ntarget/\ndist/\nmyenv/\nbusy/\ndocs/\n");
+    s.git(s.maint, "add", ".gitignore");
+    s.git(s.maint, "commit", "-q", "-m", "gitignore");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    // 1) Engine without privateFolder declared -> privatePath("私有/foo.md") must be false.
+    const bareEng = s.engineFor(s.bob, { privateFolder: () => "" });
+    await bareEng.readPrivateNames();
+    assert.equal(bareEng.privatePath("私有/foo.md"), false);
+
+    // 2) With privateFolder="私有": build dirs, marker dirs, companion lock, and external lock stay; normal ignored files move!
+    s.write(s.bob, "venv/bin/python", "py\n");
+    s.write(s.bob, "target/release/bin", "rust\n");
+    s.write(s.bob, "dist/app.js", "js\n");
+    s.write(s.bob, "myenv/pyvenv.cfg", "home = /usr\n");
+    s.write(s.bob, "myenv/extra.txt", "keep\n");
+    s.write(s.bob, "docs/Memo.docx", "doc\n");
+    s.write(s.bob, "docs/~$Memo.docx", "lock\n");
+    s.write(s.bob, "busy/open.txt", "ext\n");
+    s.write(s.bob, "docs/normal.pdf", "pdf\n");
+
+    const privEng = s.engineFor(s.bob, {
+      privateFolder: () => "私有",
+      externalOpenPaths: () => ["busy/open.txt"],
+    });
+    const sortRes = await privEng.sortPrivateStep("manual");
+    assert.equal(sortRes.moved, 1);
+    assert.equal(sortRes.waiting, 2, "companion-locked Memo.docx and externally open busy/open.txt wait");
+    assert.equal(s.read(s.bob, "私有/docs/normal.pdf"), "pdf\n");
+    assert.equal(s.read(s.bob, "venv/bin/python"), "py\n");
+    assert.equal(s.read(s.bob, "target/release/bin"), "rust\n");
+    assert.equal(s.read(s.bob, "dist/app.js"), "js\n");
+    assert.equal(s.read(s.bob, "myenv/extra.txt"), "keep\n");
+    assert.equal(s.read(s.bob, "docs/Memo.docx"), "doc\n");
+    assert.equal(s.read(s.bob, "busy/open.txt"), "ext\n");
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("PERF-07: incremental trackedFiles avoids repeat full ls-files and markDirty/touch suppress self-written paths", async () => {
+  const s = makeScratch();
+  try {
+    const calls = [];
+    const baseExec = execFile;
+    const tracedGit = createGit({
+      execFile: (bin, args, opts, cb) => { calls.push(args.join(" ")); return baseExec(bin, args, opts, cb); },
+      cwd: s.bob,
+      binary: "git",
+      env: s.env,
+    });
+    const eng = new SyncEngine({ git: tracedGit, fs: fs.promises, root: s.bob });
+
+    const set1 = await eng.trackedFiles();
+    assert.equal(set1.tracked.has("README.md"), true);
+
+    s.write(s.maint, "notes/added.md", "new\n");
+    s.git(s.maint, "add", "notes/added.md");
+    s.git(s.maint, "commit", "-q", "-m", "add");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+
+    calls.length = 0;
+    const set2 = await eng.trackedFiles();
+    assert.equal(set2.tracked.has("notes/added.md"), true);
+    assert.equal(calls.some(cmd => cmd.includes("ls-files")), false, "incremental trackedFiles uses diff-tree instead of full ls-files");
+
+    eng.markSelfWrite(["notes/added.md"], 5000);
+    eng.dirty = false;
+    eng.markDirty("notes/added.md");
+    assert.equal(eng.dirty, false, "self-triggered watcher event does not mark engine dirty");
+    eng.markDirty("other.md");
+    assert.equal(eng.dirty, true);
+  } finally {
+    s.cleanup();
+  }
+});

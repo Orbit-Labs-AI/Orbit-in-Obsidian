@@ -97,7 +97,7 @@ function fileWords(record, view) {
 
 // Renders the card of `record` into `container` and returns the card element. options: { compact, viewer, onResolve
 // (choice) → Promise, onOpen() → Promise, onDone() }.
-function renderConflictCard(container, record, { compact = false, viewer = "", onResolve, onOpen, onDone } = {}) {
+function renderConflictCard(container, record, { compact = false, viewer = "", onResolve, onOpen, onOpenCopy, onDone } = {}) {
   const card = el(container, "div", `orbit-sync-card${compact ? " is-compact" : ""}`);
   card.dataset.conflict = record.id;
   const head = el(card, "div", "orbit-sync-card-head");
@@ -125,6 +125,7 @@ function renderConflictCard(container, record, { compact = false, viewer = "", o
     const buttons = [];
     for (const [choice, label, cls] of list) {
       const button = el(bar, "button", `orbit-ui-btn mod-small ${cls || ""}`.trim(), label); button.type = "button";
+      button.dataset.action = choice;
       button.addEventListener("click", event => { event.stopPropagation(); void act(choice, buttons); });
       buttons.push(button);
     }
@@ -192,14 +193,32 @@ function renderConflictCard(container, record, { compact = false, viewer = "", o
       }
     }
     // keep: the note stays; theirs: the other version replaces the kept passage; both: theirs below it.
+    // For >20 KB text/frontmatter conflicts (`!record.theirs && record.copyPath`), replacing/inserting inline is impossible:
+    // keep becomes the primary action and the secondary button opens the full conflict copy for comparison.
     const list = [];
     const keepFirst = !words.swap;
-    const keep = ["keep", words.keep, keepFirst ? "mod-primary" : ""], use = ["theirs", words.use, keepFirst ? "" : "mod-primary"];
-    if (record.kind !== "json" || record.pointer) list.push(...(keepFirst ? [keep, use] : [use, keep]));
-    else list.push(keep);
-    if (record.kind === "text" && record.theirs) list.push(["both", t("Keep both"), ""]);
-    if (record.kind === "binary") list.splice(0, list.length, ...(keepFirst ? [keep, use] : [use, keep]));
-    const bar = actionsEl(); addButtons(bar, list); openButton(bar);
+    const tooLargeForInline = record.kind !== "binary" && !record.theirs && Boolean(record.copyPath);
+    if (tooLargeForInline) {
+      list.push(["keep", words.keep, "mod-primary"]);
+    } else {
+      const keep = ["keep", words.keep, keepFirst ? "mod-primary" : ""], use = ["theirs", words.use, keepFirst ? "" : "mod-primary"];
+      if (record.kind !== "json" || record.pointer) list.push(...(keepFirst ? [keep, use] : [use, keep]));
+      else list.push(keep);
+      if (record.kind === "text" && record.theirs) list.push(["both", t("Keep both"), ""]);
+      if (record.kind === "binary") list.splice(0, list.length, ...(keepFirst ? [keep, use] : [use, keep]));
+    }
+    const bar = actionsEl(); addButtons(bar, list);
+    if (tooLargeForInline) {
+      const openCopyBtn = el(bar, "button", "orbit-ui-btn mod-small", t("Open full copy to compare"));
+      openCopyBtn.type = "button";
+      openCopyBtn.dataset.action = "open-copy";
+      openCopyBtn.addEventListener("click", event => {
+        event.stopPropagation();
+        const run = onOpenCopy ? onOpenCopy() : onOpen?.({ copy: true });
+        void Promise.resolve(run).catch(failure => { error.textContent = t(failure?.message || "Sync failed"); });
+      });
+    }
+    openButton(bar);
   }
   card.appendChild(error);
   return card;

@@ -4,7 +4,26 @@
 // private folder at the end of a cycle. The methods run as methods of the engine (engine.js mixes this class in), so
 // `this` is the SyncEngine.
 const nodePath = require("node:path");
-const { kindOf, isZip, topLevelNames, destination, candidateFolders, topmost, nfc, pathKey, KEYNOTE_MIN_BYTES, MOVES_LOG, RETRY_MS: PRIVATE_RETRY_MS, RETRY_STEPS: PRIVATE_RETRY_STEPS } = require("./private-sort");
+const { execFile } = require("node:child_process");
+const { kindOf, isProtectedDir, hasEnvMarker, companionLocked, isZip, topLevelNames, destination, candidateFolders, topmost, nfc, pathKey, KEYNOTE_MIN_BYTES, MOVES_LOG, RETRY_MS: PRIVATE_RETRY_MS, RETRY_STEPS: PRIVATE_RETRY_STEPS } = require("./private-sort");
+
+const EXTERNAL_LSOF_TIMEOUT_MS = 5000;
+let cachedLsof = null;
+function runLsof(args) {
+  const candidates = cachedLsof ? [cachedLsof] : (process.platform === "darwin" ? ["/usr/sbin/lsof", "lsof"] : ["lsof"]);
+  return new Promise(resolve => {
+    const attempt = index => {
+      const bin = candidates[index];
+      if (!bin) return resolve("");
+      execFile(bin, args, { timeout: EXTERNAL_LSOF_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+        if (error?.code === "ENOENT") return attempt(index + 1);
+        cachedLsof = bin;
+        resolve(typeof stdout === "string" ? stdout : String(stdout || ""));
+      });
+    };
+    attempt(0);
+  });
+}
 
 class PrivatePart {
   // Runs at the end of a cycle that synced, never a hot one, while protection.json names a private folder: at startup,
@@ -62,31 +81,60 @@ class PrivatePart {
     } catch (error) { if (error?.code !== "ENOENT") throw error; }
     const rootDevice = (await this.fs.stat(this.root)).dev;
     const tops = topLevelNames(await this.fs.readdir(this.root), folder);
-    // Only the repository's own ignore rules count (.gitignore files and .git/info/exclude). An empty core.excludesFile
-    // leaves out the member's global ignore file: a personal rule such as *.log or dist/ must not move files that the
-    // team's rules do not ignore, and such a file would look ignored on this device only.
-    const listed = tops.length ? await this.git.fields(["-c", "core.excludesFile=", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...tops]) : [];
+    const dirCache = new Map(), markerCache = new Map();
+    const listed = tops.length ? await this.listIgnored(tops, { dirCache, markerCache }) : [];
+    const dirNames = async relDir => {
+      const key = relDir || ".";
+      if (dirCache.has(key)) return dirCache.get(key);
+      let names = [];
+      try {
+        const entries = await this.fs.readdir(key === "." ? this.root : this.workFile(key), { withFileTypes: true });
+        names = entries.map(entry => typeof entry === "string" ? entry : entry.name);
+      } catch { names = []; }
+      dirCache.set(key, names);
+      return names;
+    };
+    const ancestorHasMarker = async relPath => {
+      const parts = String(relPath).split("/");
+      parts.pop();
+      for (let i = 1; i <= parts.length; i += 1) {
+        const dir = parts.slice(0, i).join("/"), key = pathKey(dir);
+        if (!markerCache.has(key)) markerCache.set(key, hasEnvMarker(await dirNames(dir)));
+        if (markerCache.get(key)) return true;
+      }
+      return false;
+    };
     const kinds = new Map();
     for (const path of new Set(listed)) {
       let kind = kindOf(path);
+      if (kind === "move" && await ancestorHasMarker(path)) kind = "stay";
       if (kind === "secret" && /\.key$/i.test(path) && await this.keynoteFile(path)) kind = "move";
       kinds.set(path, kind);
     }
     let open = new Set();
     try { open = new Set(((await this.hooks.openPaths?.()) || []).map(pathKey)); } catch { open = new Set(); }
     const isOpen = path => { const key = pathKey(path); return open.has(key) || [...open].some(item => item.startsWith(`${key}/`)); };
-    const moved = [], errors = {}, planned = new Set(), plan = [];
+    const moved = [], errors = {}, planned = new Set(), candidates = [], plan = [];
     let waiting = 0, failed = 0;
     const fail = error => { failed += 1; const code = String(error?.code || "error").slice(0, 40); errors[code] = (errors[code] || 0) + 1; };
     const taken = async candidate => planned.has(pathKey(candidate)) || this.lexists(candidate);
     for (const [path, kind] of kinds) {
       if (kind !== "move") continue;
       if (isOpen(path)) { waiting += 1; continue; }
+      const slash = path.lastIndexOf("/");
+      const parentDir = slash >= 0 ? path.slice(0, slash) : ".";
+      const baseName = slash >= 0 ? path.slice(slash + 1) : path;
+      if (companionLocked(baseName, await dirNames(parentDir))) { waiting += 1; continue; }
       // A file on another volume (a share or a cloud drive mounted inside the vault) stays where it is: a move off that
       // volume would be a copy and a deletion there.
       let stat;
       try { stat = await this.fs.lstat(this.workFile(path)); } catch (error) { fail(error); continue; }
       if (stat.dev !== rootDevice) { kinds.set(path, "stay"); continue; }
+      candidates.push(path);
+    }
+    const extOpen = candidates.length ? await this.externalOpenPaths(candidates) : new Set();
+    for (const path of candidates) {
+      if (extOpen.has(pathKey(path))) { waiting += 1; continue; }
       try { const target = await destination(path, folder, taken); planned.add(pathKey(target)); plan.push({ path, target }); }
       catch (error) { fail(error); }
     }
@@ -100,7 +148,10 @@ class PrivatePart {
         if (await this.lexists(target)) throw Object.assign(new Error("taken"), { code: "EEXIST" });
         await this.fs.rename(this.workFile(path), this.workFile(target));
         moved.push({ from: path, to: target });
-      } catch (error) { fail(error); }
+      } catch (error) {
+        if (error?.code === "EBUSY" || error?.code === "ETXTBSY" || (process.platform === "win32" && (error?.code === "EACCES" || error?.code === "EPERM"))) waiting += 1;
+        else fail(error);
+      }
     }
     // Folders that only system files keep once the member files left (a file that stays or waits keeps its folder).
     const byName = new Map([...kinds].map(([path, kind]) => [nfc(path.replace(/\/$/, "")), kind]));
@@ -142,6 +193,83 @@ class PrivatePart {
     }
     if (moved.length || removed.length || secrets) { try { this.hooks.onPrivateSorted?.({ ...result }); } catch { /* The notice is a courtesy. */ } }
     return { ...result, errors };
+  }
+  async listIgnored(tops, { dirCache = new Map(), markerCache = new Map() } = {}) {
+    // Only the repository's own ignore rules count (.gitignore files and .git/info/exclude). An empty core.excludesFile
+    // leaves out the member's global ignore file: --directory avoids walking inside large dependency/build trees.
+    const listed = await this.git.fields(["-c", "core.excludesFile=", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ...tops]);
+    const results = [], seenDirs = new Set(), limit = 50000;
+    for (const entry of listed) {
+      if (!entry) continue;
+      if (!entry.endsWith("/")) { results.push(entry); continue; }
+      const dir = entry.slice(0, -1);
+      if (isProtectedDir(dir)) { results.push(entry); continue; }
+      await this.expandIgnoredDir(dir, { results, seenDirs, markerCache, dirCache, limit });
+    }
+    return results;
+  }
+  async expandIgnoredDir(rootDir, { results, seenDirs, markerCache, dirCache, limit }) {
+    const queue = [rootDir], expandedFiles = [];
+    while (queue.length && expandedFiles.length + results.length < limit) {
+      const dir = queue.shift(), key = pathKey(dir);
+      if (seenDirs.has(key)) continue;
+      seenDirs.add(key);
+      if (isProtectedDir(dir)) { results.push(`${dir}/`); continue; }
+      let stat, entries;
+      try {
+        stat = await this.fs.lstat(this.workFile(dir));
+        if (!stat.isDirectory() || stat.isSymbolicLink()) { results.push(dir); continue; }
+        entries = await this.fs.readdir(this.workFile(dir), { withFileTypes: true });
+      } catch { results.push(`${dir}/`); continue; }
+      const names = entries.map(entry => typeof entry === "string" ? entry : entry.name);
+      dirCache.set(dir, names);
+      const envHit = hasEnvMarker(names);
+      markerCache.set(key, envHit);
+      if (envHit) { results.push(`${dir}/`); continue; }
+      for (const entry of entries) {
+        const name = typeof entry === "string" ? entry : entry.name;
+        const childRel = `${dir}/${name}`;
+        if (typeof entry !== "string" && entry.isSymbolicLink?.()) { results.push(childRel); continue; }
+        const isDir = typeof entry !== "string" && entry.isDirectory?.();
+        if (isDir) {
+          if (name === "__pycache__" || name === ".private-originals" || (!name.startsWith(".") && !isProtectedDir(childRel))) queue.push(childRel);
+          else results.push(`${childRel}/`);
+        } else expandedFiles.push(childRel);
+      }
+    }
+    if (queue.length) for (const dir of queue) results.push(`${dir}/`);
+    const tracked = new Set();
+    for (let i = 0; i < expandedFiles.length; i += 200) {
+      const cached = await this.git.fields(["ls-files", "-z", "--cached", "--", ...expandedFiles.slice(i, i + 200)]);
+      for (const path of cached) tracked.add(nfc(path));
+    }
+    for (const file of expandedFiles) if (!tracked.has(nfc(file))) results.push(file);
+  }
+  async externalOpenPaths(relPaths) {
+    if (typeof this.hooks.externalOpenPaths === "function") {
+      try { return new Set(((await this.hooks.externalOpenPaths(relPaths)) || []).map(pathKey)); } catch { return new Set(); }
+    }
+    if (process.platform === "win32" || !relPaths.length) return new Set();
+    const absToRel = new Map();
+    const absPaths = [];
+    for (const rel of relPaths) {
+      const workAbs = this.workFile(rel);
+      absToRel.set(workAbs, rel);
+      let real = workAbs;
+      if (typeof this.fs.realpath === "function") { try { real = await this.fs.realpath(workAbs); } catch { real = workAbs; } }
+      absToRel.set(real, rel);
+      absPaths.push(real);
+    }
+    const openSet = new Set();
+    for (let i = 0; i < absPaths.length; i += 80) {
+      const stdout = await runLsof(["-w", "-n", "-P", "-F", "n", "--", ...absPaths.slice(i, i + 80)]);
+      for (const line of stdout.split("\n")) {
+        if (!line.startsWith("n")) continue;
+        const rel = absToRel.get(line.slice(1));
+        if (rel) openSet.add(pathKey(rel));
+      }
+    }
+    return openSet;
   }
   async lexists(path) {
     try { await this.fs.lstat(this.workFile(path)); return true; }

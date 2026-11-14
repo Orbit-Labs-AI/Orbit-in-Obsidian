@@ -51,7 +51,7 @@ function setAt(root, pointer, value) {
 }
 
 class ConflictStore {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.records = new Map(); this.files = new Map(); this.loaded = false; }
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.records = new Map(); this.files = new Map(); this.loaded = false; this.resolving = new Map(); }
   get folder() { return this.plugin.conflictFolder(); }
   // Records from the active layout's folder and, while legacy ones remain after the store moved, the other layout's.
   async load() {
@@ -82,14 +82,29 @@ class ConflictStore {
     this.records.delete(record.id);
   }
   async removeCopy(record) {
-    const copy = record.copyPath && this.app.vault.getAbstractFileByPath(record.copyPath);
+    if (!record.copyPath) return;
+    const copy = this.app.vault.getAbstractFileByPath(record.copyPath);
     if (copy) await this.app.vault.delete(copy);
+    else if (typeof this.app.vault.adapter?.exists === "function" && await this.app.vault.adapter.exists(record.copyPath)) await this.app.vault.adapter.remove(record.copyPath);
   }
   // choice: "keep" (the file stays as it is), "theirs" (the other version replaces the kept passage), "both" (the other
-  // version goes below the kept passage as its own paragraph).
+  // version goes below the kept passage as its own paragraph). Serialized per conflict ID with on-disk existence check.
   async resolve(id, choice) {
+    const previous = this.resolving.get(id) || Promise.resolve();
+    const run = previous.then(() => {}, () => {}).then(() => this.resolveLocked(id, choice));
+    this.resolving.set(id, run);
+    try { return await run; }
+    finally { if (this.resolving.get(id) === run) this.resolving.delete(id); }
+  }
+  async resolveLocked(id, choice) {
     const record = this.get(id);
     if (!record) throw new Error(t("This conflict was already resolved."));
+    const recordPath = this.files.get(record.id) || `${this.folder}/${record.id}.json`;
+    const adapter = this.app.vault.adapter;
+    if (typeof adapter?.exists === "function" && !(await adapter.exists(recordPath)) && !this.app.vault.getAbstractFileByPath(recordPath)) {
+      this.records.delete(id);
+      throw new Error(t("This conflict was already resolved."));
+    }
     if (!["keep", "theirs", "both"].includes(choice)) throw new Error(t("Choose keep, theirs or both."));
     if (choice !== "keep") {
       const file = this.app.vault.getAbstractFileByPath(record.path);
@@ -122,7 +137,7 @@ class ConflictStore {
           return { from: at.to, to: at.to, insert: gap + record.theirs + (record.theirs.endsWith("\n") || text.slice(at.to).startsWith("\n") ? "" : "\n") };
         });
       }
-    } else if (record.kind === "binary") await this.removeCopy(record);
+    } else if (record.kind !== "moved" && record.copyPath) await this.removeCopy(record);
     await this.remove(record);
   }
   // Applies a change through the open editor when the note is open (cursor and undo history kept), else through the vault.
