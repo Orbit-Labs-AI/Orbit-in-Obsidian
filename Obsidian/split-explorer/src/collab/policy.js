@@ -2,6 +2,7 @@
 
 const { Notice, TFolder, setTooltip } = require('obsidian');
 const { orbitOf } = require('../../../orbit-core/runtime/capabilities');
+const { loginFromEmail } = require('../../../orbit-core/runtime/login');
 const { rootNames, teamConfigPath } = require('../../../orbit-core/collab/vault-paths');
 const { YIELD_MS, yieldToFrame } = require('../constants');
 const { inside } = require('../disk-move');
@@ -63,11 +64,41 @@ async function readMemberMarker(app, folder) {
   }
 }
 
+function gitConfigUserEmail(configText) {
+  if (typeof configText !== 'string' || !configText) return null;
+  let inUser = false;
+  let email = null;
+  for (const rawLine of configText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+    const sec = /^\[([^\]]+)\]/.exec(line);
+    if (sec) {
+      inUser = sec[1].trim().toLowerCase() === 'user';
+      continue;
+    }
+    if (!inUser) continue;
+    const eq = line.indexOf('=');
+    if (eq < 0) continue;
+    if (line.slice(0, eq).trim().toLowerCase() !== 'email') continue;
+    let value = line.slice(eq + 1).trim();
+    if (value.startsWith('"') && value.includes('"', 1)) {
+      value = value.slice(1, value.indexOf('"', 1));
+    } else if (value.startsWith("'") && value.includes("'", 1)) {
+      value = value.slice(1, value.indexOf("'", 1));
+    } else {
+      value = value.replace(/\s+[#;].*$/, '').trim();
+    }
+    if (value) email = value;
+  }
+  return email;
+}
+
 class PolicyController {
   constructor(plugin, { onLoginResolved = null } = {}) {
     this.plugin = plugin;
     this.onLoginResolved = onLoginResolved;
     this.maintainers = [...DEFAULT_MAINTAINERS];
+    this.maintainersExplicit = false;
     this.protection = null;
     this.login = null;
     this.loginPromise = null;
@@ -81,12 +112,16 @@ class PolicyController {
   }
 
   identityApi() {
-    return orbitOf(this.app).capability('identity')
-      ?? this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN)?.api
-      ?? null;
+    const cap = orbitOf(this.app).capability('identity');
+    if (cap) return cap;
+    const enabled = this.app?.plugins?.enabledPlugins;
+    if (enabled && typeof enabled.has === 'function' && !enabled.has(IDENTITY_PLUGIN)) return null;
+    return this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN)?.api ?? null;
   }
 
   identityPlugin() {
+    const enabled = this.app?.plugins?.enabledPlugins;
+    if (enabled && typeof enabled.has === 'function' && !enabled.has(IDENTITY_PLUGIN)) return null;
     return this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? null;
   }
 
@@ -118,20 +153,37 @@ class PolicyController {
     return typeof raw === 'string' && raw.trim() ? raw.trim().replace(/^@/, '').toLowerCase() : null;
   }
 
+  async loginFromGitConfig() {
+    try {
+      const adapter = this.app?.vault?.adapter;
+      if (!adapter || typeof adapter.read !== 'function') return null;
+      if (typeof adapter.exists === 'function' && !(await adapter.exists('.git/config'))) return null;
+      const raw = await adapter.read('.git/config');
+      return loginFromEmail(gitConfigUserEmail(raw));
+    } catch {
+      return null;
+    }
+  }
+
   async refreshLogin() {
     if (this.loginPromise) return this.loginPromise;
     this.loginPromise = (async () => {
       let next = null;
       const api = this.identityApi();
       const mod = this.identityPlugin();
-      try {
-        if (typeof api?.actor === 'function') next = await api.actor();
-        else if (typeof mod?.getActor === 'function') next = await mod.getActor();
-        else if (typeof api?.refresh === 'function') next = (await api.refresh())?.login ?? api?.actor?.();
-      } catch {
-        next = null;
+      if (api || mod) {
+        try {
+          if (typeof api?.actor === 'function') next = await api.actor();
+          else if (typeof mod?.getActor === 'function') next = await mod.getActor();
+          else if (typeof api?.refresh === 'function') next = (await api.refresh())?.login ?? api?.actor?.();
+        } catch {
+          next = null;
+        }
+        if (!next) next = this.actorLogin();
+      } else {
+        // Standalone fallback when orbit-identity is absent or disabled (`V2-COMP-03`).
+        next = await this.loginFromGitConfig();
       }
-      if (!next) next = this.actorLogin();
       const normalized = typeof next === 'string' && next.trim() ? next.trim().replace(/^@/, '').toLowerCase() : null;
       const changed = normalized !== this.login;
       this.login = normalized;
@@ -150,18 +202,32 @@ class PolicyController {
   }
 
   async loadTeamConfig() {
+    this.maintainersExplicit = false;
     try {
-      const { adapter } = this.app.vault;
-      const path = this.configPath(TEAM_CONFIG[1]);
-      if (await adapter.exists(path)) {
-        const parsed = JSON.parse(await adapter.read(path));
-        if (Array.isArray(parsed?.maintainers) && parsed.maintainers.length) {
-          this.maintainers = parsed.maintainers.filter((m) => typeof m === 'string' && m.trim()).map((m) => m.trim().toLowerCase());
-          return;
+      const adapter = this.app?.vault?.adapter;
+      if (adapter && typeof adapter.read === 'function') {
+        const names = rootNames(this.app);
+        const candidates = [teamConfigPath(names, TEAM_CONFIG[1])];
+        for (const root of ['Tools', 'tools']) {
+          const alt = `${root}/${TEAM_CONFIG[0]}/${TEAM_CONFIG[1]}`;
+          if (!candidates.includes(alt)) candidates.push(alt);
+        }
+        for (const path of candidates) {
+          if (typeof adapter.exists === 'function' && !(await adapter.exists(path))) continue;
+          const parsed = JSON.parse(await adapter.read(path));
+          if (Array.isArray(parsed?.maintainers)) {
+            this.maintainers = parsed.maintainers
+              .filter((m) => typeof m === 'string' && m.trim())
+              .map((m) => m.trim().replace(/^@/, '').toLowerCase());
+            this.maintainersExplicit = true;
+            return;
+          }
+          break;
         }
       }
     } catch { /* fall back */ }
-    this.maintainers = [...DEFAULT_MAINTAINERS];
+    const team = this.teamSettings();
+    this.maintainers = team?.maintainers?.length ? [...team.maintainers] : [...DEFAULT_MAINTAINERS];
   }
 
   async loadProtection() {
@@ -176,10 +242,19 @@ class PolicyController {
     this.protection = null;
   }
 
+  configuredMaintainers() {
+    if (this.maintainers.length) return this.maintainers;
+    if (!this.maintainersExplicit) {
+      const team = this.teamSettings();
+      if (team?.maintainers?.length) return team.maintainers;
+    }
+    return DEFAULT_MAINTAINERS;
+  }
+
   isMaintainer() {
     const login = this.actorLogin();
     if (!login) return !this.identityApi() && !this.identityPlugin() && !this.syncPlugin();
-    return this.maintainers.includes(login);
+    return this.configuredMaintainers().includes(login);
   }
 
   teamSettings() {
@@ -190,7 +265,7 @@ class PolicyController {
     const team = this.teamSettings();
     const shared = new Set(team?.shared ?? []);
     const locked = Boolean(team && !team.editable);
-    const maintainers = team?.maintainers?.length ? team.maintainers : this.maintainers;
+    const maintainers = !this.maintainersExplicit && team?.maintainers?.length ? team.maintainers : this.configuredMaintainers();
     return { team, shared, locked, maintainers };
   }
 
@@ -208,7 +283,7 @@ class PolicyController {
     const t = getT();
     const note = card.createEl?.('p', { cls: 'split-explorer-team-note' });
     if (!note) return;
-    const who = policy.maintainers.length ? policy.maintainers.join(', ') : DEFAULT_MAINTAINERS.join(', ');
+    const who = policy.maintainers.join(', ');
     note.setText(policy.locked ? t.teamIntro(who) : t.teamMaintainer);
   }
 
@@ -282,12 +357,12 @@ class PolicyController {
   }
 
   topText() {
-    const who = (this.maintainers.length ? this.maintainers : DEFAULT_MAINTAINERS).join(', ');
+    const who = this.configuredMaintainers().join(', ');
     return getT().topOnly(who);
   }
 
   protectedText() {
-    const who = (this.maintainers.length ? this.maintainers : DEFAULT_MAINTAINERS).join(', ');
+    const who = this.configuredMaintainers().join(', ');
     return getT().protectedOnly(who);
   }
 
@@ -299,7 +374,7 @@ class PolicyController {
     if (!path && !target) return null;
     const res = api.can(action, path || target, { actor: this.actorLogin(), ...(target && path ? { to: target } : {}) });
     if (!res || res.ok) return null;
-    const owners = res.owners?.length ? res.owners : this.maintainers;
+    const owners = res.owners?.length ? res.owners : this.configuredMaintainers();
     const who = owners.join(', ');
     if (res.enforced) return { kind: 'access', who, enforced: true };
     if (!quiet) this.remindAccess(path || target, who);
@@ -353,7 +428,7 @@ class PolicyController {
     if (!reason) return '';
     if (reason === 'top' || reason?.kind === 'top') return this.topText();
     if (reason === 'protected' || reason?.kind === 'protected') return this.protectedText();
-    if (reason?.kind === 'access') return getT().accessOnly(reason.who || this.maintainers.join(', '));
+    if (reason?.kind === 'access') return getT().accessOnly(reason.who || this.configuredMaintainers().join(', '));
     return String(reason);
   }
 
@@ -489,6 +564,7 @@ class PolicyController {
 }
 
 module.exports = {
+  gitConfigUserEmail,
   inProtection,
   parseProtection,
   memberLoginFromFolderName,

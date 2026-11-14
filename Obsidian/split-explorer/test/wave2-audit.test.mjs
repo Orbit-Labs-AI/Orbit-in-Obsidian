@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
+import Module, { createRequire } from "node:module";
 import { loadPlugin, vault } from "./load-plugin.mjs";
 
 const require = createRequire(import.meta.url);
@@ -654,4 +654,148 @@ test("SLICE7-05: record() updates historyCache incrementally without vault resca
   assert.equal(plugin.historyCache[0].id, recorded2.id);
   assert.equal(listCalls, 0, "incremental update must not rescan history directory");
   assert.equal(reads, readsAfterFirst, "cached tail avoids rereading JSONL file on subsequent appends");
+});
+
+let collabPolicyCache = null;
+function loadCollabPolicyModules() {
+  if (collabPolicyCache) return collabPolicyCache;
+  class TAbstractFile {}
+  class TFile extends TAbstractFile {}
+  class TFolder extends TAbstractFile {
+    isRoot() { return this.path === "/"; }
+  }
+  const obsidianStub = {
+    Notice: class {},
+    TAbstractFile,
+    TFile,
+    TFolder,
+    moment: { locale: () => "en" },
+    normalizePath: (p) => p,
+    setTooltip: () => {},
+  };
+  const origLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "obsidian") return obsidianStub;
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    const constants = require("../src/collab/constants.js");
+    const policy = require("../src/collab/policy.js");
+    require("../src/collab/strings.js");
+    collabPolicyCache = { constants, policy, TFolder };
+    return collabPolicyCache;
+  } finally {
+    Module._load = origLoad;
+  }
+}
+
+test("V2-COMP-03: refreshLogin falls back to .git/config GitHub noreply email when orbit-identity is disabled or absent", async () => {
+  const { policy: { PolicyController, gitConfigUserEmail } } = loadCollabPolicyModules();
+
+  assert.equal(
+    gitConfigUserEmail("[core]\n\tbare = false\n[user]\n\tname = Alice\n\temail = 12345+Alice@users.noreply.github.com\n"),
+    "12345+Alice@users.noreply.github.com",
+  );
+  assert.equal(
+    gitConfigUserEmail("[remote \"origin\"]\n\temail = ignored@users.noreply.github.com\n[user]\n\temail = \"bob@users.noreply.github.com\" # work\n"),
+    "bob@users.noreply.github.com",
+  );
+
+  // Case 1: orbit-identity absent -> resolves login from .git/config noreply email
+  let gitConfigText = "[user]\n\temail = 98765+Alice-Dev@users.noreply.github.com\n";
+  let resolvedLogins = [];
+  const plugin = {
+    login: null,
+    settings: { author: "", memberRoot: "" },
+    app: {
+      vault: {
+        adapter: {
+          exists: async (p) => p === ".git/config",
+          read: async (p) => (p === ".git/config" ? gitConfigText : ""),
+        },
+        getRoot: () => ({ children: [] }),
+      },
+      plugins: { getPlugin: () => null },
+    },
+  };
+  const ctrl = new PolicyController(plugin, {
+    onLoginResolved: async (login) => { resolvedLogins.push(login); },
+  });
+  assert.equal(await ctrl.refreshLogin(), "alice-dev");
+  assert.equal(ctrl.login, "alice-dev");
+  assert.equal(plugin.login, "alice-dev");
+  assert.deepEqual(resolvedLogins, ["alice-dev"]);
+
+  // Case 2: orbit-identity exists in registry, disabled via enabledPlugins -> still falls back to .git/config
+  gitConfigText = "[user]\n\temail = bob@users.noreply.github.com\n";
+  plugin.app.plugins = {
+    enabledPlugins: new Set(["orbit-split-explorer"]),
+    getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => "ignored-disabled" } } : null),
+  };
+  assert.equal(await ctrl.refreshLogin(), "bob");
+  assert.equal(ctrl.actorLogin(), "bob");
+
+  // Case 3: non-noreply email in .git/config yields null without leaking stale login
+  gitConfigText = "[user]\n\temail = bob@example.com\n";
+  assert.equal(await ctrl.refreshLogin(), null);
+  assert.equal(ctrl.login, null);
+
+  // Case 4: enabled orbit-identity takes precedence over .git/config
+  gitConfigText = "[user]\n\temail = fallback@users.noreply.github.com\n";
+  plugin.app.plugins = {
+    enabledPlugins: new Set(["orbit-split-explorer", "orbit-identity"]),
+    getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => "Carol" } } : null),
+  };
+  assert.equal(await ctrl.refreshLogin(), "carol");
+});
+
+test("V3-07: DEFAULT_MAINTAINERS is empty and unconfigured vaults never treat yhyfhgs or arbitrary logins as maintainers", async () => {
+  const { constants: { DEFAULT_MAINTAINERS }, policy: { PolicyController }, TFolder } = loadCollabPolicyModules();
+  assert.deepEqual(DEFAULT_MAINTAINERS, []);
+
+  // Without sync.json or teamSettings, signed-in yhyfhgs is NOT a hardcoded maintainer
+  const files = new Map();
+  const topFolder = Object.assign(new TFolder(), { path: "TopFolder", name: "TopFolder" });
+  const plugin = {
+    login: "yhyfhgs",
+    settings: { author: "", memberRoot: "" },
+    app: {
+      vault: {
+        adapter: {
+          exists: async (p) => files.has(p),
+          read: async (p) => files.get(p),
+        },
+        getRoot: () => ({ children: [{ name: "Tools" }] }),
+      },
+      plugins: {
+        getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => "yhyfhgs" } } : null),
+      },
+    },
+  };
+  const ctrl = new PolicyController(plugin);
+  await ctrl.loadTeamConfig();
+  assert.deepEqual(ctrl.maintainers, []);
+  assert.equal(ctrl.isMaintainer(), false);
+  assert.deepEqual(ctrl.mayChange("delete", topFolder), { kind: "top" });
+  assert.equal(ctrl.topText(), "Top-level folders are managed by the maintainers.");
+  assert.equal(ctrl.protectedText(), "This place is managed by the maintainers.");
+
+  // Explicit empty maintainers in Tools/obsidian/sync.json keeps unprivileged behavior
+  files.set("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: [] }));
+  await ctrl.loadTeamConfig();
+  assert.deepEqual(ctrl.maintainers, []);
+  assert.equal(ctrl.isMaintainer(), false);
+
+  // Configured maintainers in tools/obsidian/sync.json (lowercase fallback) grants privilege only to listed users
+  files.clear();
+  files.set("tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["@Alice", "Bob"] }));
+  plugin.app.vault.getRoot = () => ({ children: [{ name: "tools" }] });
+  await ctrl.loadTeamConfig();
+  assert.deepEqual(ctrl.maintainers, ["alice", "bob"]);
+  assert.equal(ctrl.isMaintainer(), false);
+
+  plugin.app.plugins.getPlugin = (id) => (id === "orbit-identity" ? { api: { actor: () => "Alice" } } : null);
+  await ctrl.refreshLogin();
+  assert.equal(ctrl.isMaintainer(), true);
+  assert.equal(ctrl.mayChange("delete", topFolder), null);
 });
