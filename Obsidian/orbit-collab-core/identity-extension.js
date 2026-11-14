@@ -1,17 +1,18 @@
 "use strict";
 const { MarkdownView } = require("obsidian");
 const { execFile } = require("node:child_process");
-const { validLogin } = require("./core");
+const { validLogin } = require("../orbit-core/runtime/login");
 const { inStore } = require("./store-layout");
 const vaultPaths = require("./vault-paths");
 const { safePath, within, hiddenPath, archivedPath, protectedPath, mentionSpans, digest } = require("./markdown");
 const { documentAuthors, documentOwner, canonicalAuthors, documentPolicy, documentLogins } = require("./document-metadata");
 const { renderPerson, pickMembers, MentionSuggest, personColor, personTitle } = require("./people");
 const props = require("./properties");
-const { localDate } = require("./workspace");
+const { todayIso: localDate } = require("../orbit-core/runtime/dates");
 const { MemberFolders, documentPermission } = require("./member-folders");
 const { canEdit, assertCanEdit } = require("./permissions");
-const { t, language } = require("./i18n");
+const { t, language } = require("../orbit-core/runtime/i18n");
+const { getLiveEditorFacet } = require("../orbit-core/ui/live-editor");
 
 const has = (fm, key) => Object.prototype.hasOwnProperty.call(fm, key);
 const hasAttribution = fm => ["Author", "orbit_author", "author", "authors"].some(key => has(fm, key));
@@ -198,15 +199,146 @@ function liveMentionExtension(extension) {
       return node;
     }
   };
-  const build = (view, cache) => {
+  const rescan = StateEffect.define();
+  const MENTION_RESCAN_DELAY_MS = 40;
+  const RANGE_MAX_EXTEND = 65536;
+  const LITERAL_NODE_RE = /code|fence|frontmatter|yaml|comment|link|url|math|html/i;
+  const isEmbeddedLiveEditor = view => {
+    const facet = getLiveEditorFacet();
+    if (facet && view?.state && typeof view.state.facet === "function") {
+      try { if (view.state.facet(facet)) return true; } catch { /* Ignore non-CM facet hosts. */ }
+    }
+    return Boolean(view?.dom?.closest?.(".orbit-live-editor"));
+  };
+  const mergeRanges = ranges => {
+    if (ranges.length <= 1) return ranges;
+    const sorted = [...ranges].sort((a, b) => a.from - b.from || a.to - b.to);
+    const merged = [{ from: sorted[0].from, to: sorted[0].to }];
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = merged[merged.length - 1], cur = sorted[i];
+      if (cur.from <= prev.to) prev.to = Math.max(prev.to, cur.to);
+      else merged.push({ from: cur.from, to: cur.to });
+    }
+    return merged;
+  };
+  const scanLineFenceState = (lines, state = { fence: null, fenceFrom: 0, inMath: false, mathFrom: 0, inComment: false, commentFrom: 0 }) => {
+    for (let i = 0; i < lines.length; i++) {
+      const text = typeof lines[i] === "string" ? lines[i] : lines[i].text;
+      const lineFrom = typeof lines[i] === "string" ? 0 : lines[i].from;
+      if (state.fence) {
+        const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(text);
+        if (close && close[1][0] === state.fence.char && close[1].length >= state.fence.length) state.fence = null;
+        continue;
+      }
+      if (state.inMath) { if (/^\s*\$\$\s*$/.test(text)) state.inMath = false; continue; }
+      if (state.inComment) { if (text.includes("-->")) state.inComment = false; continue; }
+      const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+      if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
+        state.fence = { char: open[1][0], length: open[1].length };
+        state.fenceFrom = lineFrom;
+        continue;
+      }
+      if (/^ {0,3}\$\$/.test(text)) {
+        if (!/^\s*\$\$.+\$\$\s*$/.test(text)) { state.inMath = true; state.mathFrom = lineFrom; }
+        continue;
+      }
+      if (/^\s*<!--/.test(text) && !text.includes("-->")) { state.inComment = true; state.commentFrom = lineFrom; }
+    }
+    return state;
+  };
+  const expandScanRanges = (doc, visibleRanges, tree) => {
+    const docLen = Number(doc?.length) || 0;
+    if (!docLen || !Array.isArray(visibleRanges) || !visibleRanges.length) return [];
+    if (typeof doc.sliceString !== "function" || typeof doc.lineAt !== "function") return [{ from: 0, to: docLen }];
+    const expanded = [];
+    for (const visible of visibleRanges) {
+      let from = Math.max(0, Math.min(docLen, visible.from));
+      let to = Math.max(from, Math.min(docLen, visible.to));
+      try {
+        from = doc.lineAt(from).from;
+        to = doc.lineAt(to).to;
+      } catch { /* Keep clamped visible bounds. */ }
+      if (typeof tree?.resolveInner === "function") {
+        for (const pos of [from, to]) {
+          for (const bias of [1, -1]) {
+            for (let node = tree.resolveInner(pos, bias); node; node = node.parent) {
+              if (LITERAL_NODE_RE.test(node.name)) {
+                if (node.from < from && from - node.from <= RANGE_MAX_EXTEND) from = node.from;
+                if (node.to > to && node.to - to <= RANGE_MAX_EXTEND) to = node.to;
+              }
+            }
+          }
+        }
+      }
+      if (typeof doc.line === "function") {
+        try {
+          const startLine = doc.lineAt(from).number;
+          const endLine = doc.lineAt(to).number;
+          const maxLines = typeof doc.lines === "number" ? doc.lines : endLine;
+          // Bounded backward fence/math/comment lookback handles mocks or incremental parse gaps without reading full doc.
+          if (startLine > 1) {
+            const backFromLine = Math.max(1, startLine - 100);
+            const preLines = [];
+            for (let ln = backFromLine; ln < startLine; ln++) preLines.push(doc.line(ln));
+            const preState = scanLineFenceState(preLines);
+            if (preState.fence) from = Math.min(from, preState.fenceFrom);
+            else if (preState.inMath) from = Math.min(from, preState.mathFrom);
+            else if (preState.inComment) from = Math.min(from, preState.commentFrom);
+            if (backFromLine === 1 && preLines.length && preLines[0].text.trim() === "---") {
+              let closedFm = false;
+              for (let i = 1; i < preLines.length; i++) if (/^(?:---|\.\.\.)\s*$/.test(preLines[i].text)) { closedFm = true; break; }
+              if (!closedFm) from = 0;
+            }
+          }
+          const curState = scanLineFenceState(doc.sliceString(from, to).split(/\r?\n/));
+          if (curState.fence || curState.inMath || curState.inComment) {
+            for (let ln = endLine + 1, budget = 0; ln <= maxLines && budget < RANGE_MAX_EXTEND; ln++) {
+              const line = doc.line(ln);
+              budget += line.length + 1;
+              to = line.to;
+              scanLineFenceState([line], curState);
+              if (!curState.fence && !curState.inMath && !curState.inComment) break;
+            }
+          }
+        } catch { /* Keep syntaxTree/line bounds on partial doc mocks. */ }
+      }
+      expanded.push({ from, to });
+    }
+    return mergeRanges(expanded);
+  };
+  const coversRanges = (scanned, visible) => Array.isArray(scanned) && scanned.length > 0 && Array.isArray(visible)
+    && visible.every(range => scanned.some(slot => slot.from <= range.from && range.to <= slot.to));
+  const scanVisibleSpans = (doc, scanRanges, members) => {
+    if (!scanRanges.length) return [];
+    if (typeof doc.sliceString !== "function") return memberSpans(doc.toString(), members);
+    const spans = [], seen = new Set();
+    for (const range of scanRanges) {
+      const slice = doc.sliceString(range.from, range.to);
+      for (const span of memberSpans(slice, members)) {
+        const from = range.from + span.from, to = range.from + span.to;
+        const key = `${from}:${to}:${span.all ? "*" : span.login}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        spans.push({ ...span, from, to });
+      }
+    }
+    spans.sort((a, b) => a.from - b.from || a.to - b.to);
+    return spans;
+  };
+  const build = (view, cache, { rescanSpans = false } = {}) => {
     const path = view.state.field(editorInfoField, false)?.file?.path;
-    if (extension.disposed || !path || !extension.allowed(path) || view.state.doc.length > 1048576) return Decoration.none;
+    if (extension.disposed || isEmbeddedLiveEditor(view) || !path || !extension.allowed(path) || view.state.doc.length > 1048576) return Decoration.none;
     const live = !!view.state.field(editorLivePreviewField, false), members = extension.plugin.getMembers();
-    // Selection and viewport updates reuse the scan; document edits and roster refreshes reset it.
-    if (!cache.spans) cache.spans = memberSpans(view.state.doc.toString(), members);
-    const tree = syntaxTree(view.state), marks = [], selection = view.state.selection?.ranges || [];
+    const tree = syntaxTree(view.state), visible = view.visibleRanges || [];
+    // Reuse cached visible spans across selection changes and in-bounds viewport scrolls (PERF-04).
+    if (rescanSpans || !cache.spans || !coversRanges(cache.scannedRanges, visible)) {
+      const scanRanges = expandScanRanges(view.state.doc, visible, tree);
+      cache.scannedRanges = scanRanges;
+      cache.spans = scanVisibleSpans(view.state.doc, scanRanges, members);
+    }
+    const marks = [], selection = view.state.selection?.ranges || [];
     for (const span of cache.spans) {
-      if (!view.visibleRanges.some(range => span.from >= range.from && span.to <= range.to)) continue;
+      if (!visible.some(range => span.from >= range.from && span.to <= range.to)) continue;
       let literal = false;
       for (let node = tree.resolveInner(span.from, 1); node; node = node.parent) {
         if (/code|frontmatter|yaml|comment|link|url|math|html/i.test(node.name)) { literal = true; break; }
@@ -225,13 +357,74 @@ function liveMentionExtension(extension) {
     return Decoration.set(marks, true);
   };
   return ViewPlugin.fromClass(class {
-    constructor(view) { extension.mentionViews.add(view); this.view = view; this.decorations = build(view, this); }
-    update(update) {
-      const refreshed = update.transactions.some(tx => tx.effects.some(effect => effect.is(refresh))), live = update.state.field(editorLivePreviewField, false);
-      if (update.docChanged || refreshed) this.spans = null;
-      if (update.docChanged || refreshed || update.viewportChanged || (live && update.selectionSet) || update.startState.field(editorLivePreviewField, false) !== live) this.decorations = build(update.view, this);
+    constructor(view) {
+      this.view = view;
+      this.rescanTimer = null;
+      this.destroyed = false;
+      this.embedded = isEmbeddedLiveEditor(view);
+      if (this.embedded) { this.decorations = Decoration.none; return; }
+      extension.mentionViews.add(view);
+      this.decorations = build(view, this, { rescanSpans: true });
     }
-    destroy() { extension.mentionViews.delete(this.view); }
+    scheduleRescan(view) {
+      clearTimeout(this.rescanTimer);
+      this.rescanTimer = setTimeout(() => {
+        this.rescanTimer = null;
+        if (this.destroyed || extension.disposed || isEmbeddedLiveEditor(view)) return;
+        if (typeof view.dispatch === "function") {
+          try { view.dispatch({ effects: rescan.of(true) }); return; } catch { /* View may be closing. */ }
+        }
+        this.decorations = build(view, this, { rescanSpans: true });
+      }, MENTION_RESCAN_DELAY_MS);
+      this.rescanTimer?.unref?.();
+    }
+    update(update) {
+      this.view = update.view || this.view;
+      if (this.embedded || isEmbeddedLiveEditor(this.view)) {
+        if (!this.embedded) {
+          this.embedded = true;
+          clearTimeout(this.rescanTimer);
+          this.rescanTimer = null;
+          extension.mentionViews.delete(this.view);
+        }
+        this.decorations = Decoration.none;
+        return;
+      }
+      const effects = Array.isArray(update.transactions) ? update.transactions : [];
+      const refreshed = effects.some(tx => tx.effects?.some(effect => effect.is(refresh)));
+      const rescanned = effects.some(tx => tx.effects?.some(effect => effect.is(rescan)));
+      const live = update.state.field(editorLivePreviewField, false);
+      if (update.docChanged && !refreshed && !rescanned) {
+        if (typeof this.decorations?.map === "function") this.decorations = this.decorations.map(update.changes);
+        if (Array.isArray(this.spans) && typeof update.changes?.mapPos === "function") {
+          this.spans = this.spans
+            .map(span => ({ ...span, from: update.changes.mapPos(span.from, 1), to: update.changes.mapPos(span.to, -1) }))
+            .filter(span => span.from < span.to);
+        }
+        if (Array.isArray(this.scannedRanges) && typeof update.changes?.mapPos === "function") {
+          this.scannedRanges = mergeRanges(this.scannedRanges
+            .map(range => ({ from: update.changes.mapPos(range.from, -1), to: update.changes.mapPos(range.to, 1) }))
+            .filter(range => range.from < range.to));
+        }
+        this.scheduleRescan(this.view);
+        return;
+      }
+      if (refreshed || rescanned) {
+        clearTimeout(this.rescanTimer);
+        this.rescanTimer = null;
+        this.spans = null;
+        this.scannedRanges = null;
+      }
+      if (refreshed || rescanned || update.viewportChanged || (live && update.selectionSet) || update.startState?.field(editorLivePreviewField, false) !== live) {
+        this.decorations = build(this.view, this, { rescanSpans: refreshed || rescanned });
+      }
+    }
+    destroy() {
+      this.destroyed = true;
+      clearTimeout(this.rescanTimer);
+      this.rescanTimer = null;
+      extension.mentionViews.delete(this.view);
+    }
   }, { decorations: value => value.decorations, eventHandlers: { mousedown(event) {
     // Raw-token marks stay editable on plain click; Cmd/Ctrl-click opens the member, like a link.
     const node = event.target?.closest?.(".orbit-mention-live[data-orbit-login], .orbit-mention-live[data-orbit-all]");

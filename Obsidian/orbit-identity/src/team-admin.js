@@ -1,11 +1,12 @@
 "use strict";
 // Team settings (team.json), device readiness tracking, and admin (maintainer) resolution.
 
-const { validLogin, validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("./core");
+const { validLogin } = require("../../orbit-core/runtime/login");
+const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("../../orbit-core/collab/core-constants");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { assertPhysicalPath } = require("../../orbit-collab-core/markdown");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { teamSettings, messageOf } = require("./ui");
 
 const TEAM_KEY = "orbit-identity-team";

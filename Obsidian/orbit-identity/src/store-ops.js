@@ -1,15 +1,17 @@
 "use strict";
 // Store layout lifecycle, legacy cleanup, diagnostics sink configuration, and catalog/property maintenance.
 
+const fs = require("node:fs");
+const path = require("node:path");
 const { Notice } = require("obsidian");
 const { LEGACY_ROOT, rootOf, markerPath, place, currentLayout, setLayout } = require("../../orbit-collab-core/store-layout");
 const { moveStore, tidyLegacy, walk } = require("../../orbit-collab-core/store-move");
 const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { assertPhysicalPath } = require("../../orbit-collab-core/markdown");
 const properties = require("../../orbit-collab-core/properties");
-const { sinkOf, fileWriter } = require("../../orbit-collab-core/diagnostics");
+const { sinkOf, fileWriter } = require("../../orbit-core/runtime/diagnostics");
 const { catalogText } = require("../../orbit-collab-core/store-catalog");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { messageOf } = require("./ui");
 const { parentFolders } = require("./team-admin");
 
@@ -142,6 +144,87 @@ async function tidyLegacyStore(plugin) {
   }
 }
 
+const LOCAL_PERF_MAX_BYTES = 2 * 1048576;
+const LOCAL_PERF_KEEP_DAYS = 14;
+const LOCAL_PERF_DAY_MS = 86400000;
+const LOCAL_PERF_FILE_RE = /^(\d{4}-\d{2}-\d{2})(?:\.1)?\.jsonl$/;
+
+function perfDayKey(text, month) {
+  const firstLine = String(text || "").split("\n", 1)[0];
+  if (firstLine) {
+    try {
+      const ts = JSON.parse(firstLine)?.ts;
+      if (typeof ts === "string" && /^\d{4}-\d{2}-\d{2}/.test(ts)) return ts.slice(0, 10);
+    } catch { /* Fall back to UTC date below. */ }
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  if (typeof month === "string" && /^\d{4}-\d{2}$/.test(month) && !today.startsWith(month)) return `${month}-01`;
+  return today;
+}
+
+async function ensureLocalPerfDir(base) {
+  if (typeof base !== "string" || !base || !fs?.promises?.lstat) return null;
+  const baseStat = await fs.promises.lstat(base).catch(() => null);
+  if (!baseStat || baseStat.isSymbolicLink() || !baseStat.isDirectory()) return null;
+  let current = base;
+  for (const segment of [".git", "orbit-sync", "diagnostics"]) {
+    current = path.join(current, segment);
+    const stat = await fs.promises.lstat(current).catch(error => (error?.code === "ENOENT" ? null : Promise.reject(error)));
+    if (stat) {
+      if (stat.isSymbolicLink() || !stat.isDirectory()) return null;
+    } else {
+      try { await fs.promises.mkdir(current); }
+      catch (error) {
+        if (error?.code !== "EEXIST") throw error;
+        const after = await fs.promises.lstat(current).catch(() => null);
+        if (!after || after.isSymbolicLink() || !after.isDirectory()) return null;
+      }
+    }
+  }
+  const [realBase, realTarget] = await Promise.all([fs.promises.realpath(base), fs.promises.realpath(current)]);
+  if (realTarget !== realBase && !realTarget.startsWith(`${realBase}${path.sep}`)) return null;
+  return current;
+}
+
+function localPerfWriter(adapter) {
+  let queue = Promise.resolve();
+  let prunedDay = "";
+  return (month, text) => {
+    if (typeof text !== "string" || !text) return Promise.resolve();
+    const run = queue.then(async () => {
+      const dir = await ensureLocalPerfDir(adapter.getBasePath?.());
+      if (!dir) return;
+      const day = perfDayKey(text, month);
+      const target = path.join(dir, `${day}.jsonl`);
+      const targetStat = await fs.promises.lstat(target).catch(error => (error?.code === "ENOENT" ? null : Promise.reject(error)));
+      if (targetStat && (targetStat.isSymbolicLink() || !targetStat.isFile())) return;
+      const bytes = Buffer.byteLength(text, "utf8");
+      if (targetStat && targetStat.size + bytes > LOCAL_PERF_MAX_BYTES) {
+        const backup = path.join(dir, `${day}.1.jsonl`);
+        const backupStat = await fs.promises.lstat(backup).catch(error => (error?.code === "ENOENT" ? null : Promise.reject(error)));
+        if (backupStat?.isSymbolicLink() || (backupStat && !backupStat.isFile())) return;
+        await fs.promises.rename(target, backup);
+      }
+      await fs.promises.appendFile(target, text, "utf8");
+      if (prunedDay !== day) {
+        prunedDay = day;
+        const cutoffMs = Date.parse(`${day}T00:00:00Z`) - LOCAL_PERF_KEEP_DAYS * LOCAL_PERF_DAY_MS;
+        for (const name of await fs.promises.readdir(dir)) {
+          const match = LOCAL_PERF_FILE_RE.exec(name);
+          if (!match) continue;
+          const fileMs = Date.parse(`${match[1]}T00:00:00Z`);
+          if (!Number.isFinite(fileMs) || fileMs >= cutoffMs) continue;
+          const candidate = path.join(dir, name);
+          const stat = await fs.promises.lstat(candidate).catch(() => null);
+          if (stat && !stat.isSymbolicLink() && stat.isFile()) await fs.promises.unlink(candidate).catch(() => {});
+        }
+      }
+    });
+    queue = run.catch(() => {});
+    return run;
+  };
+}
+
 function configureDiagnosticsSink(plugin) {
   const actor = plugin.getActor(), device = plugin.deviceId();
   if (plugin.disposed || !actor || !device || !plugin.layoutStarted) return;
@@ -160,7 +243,8 @@ function configureDiagnosticsSink(plugin) {
     },
     mkdir: path => plugin.ensureFolders(parentFolders(path)),
   });
-  sink.configure({ login: actor, device, write, base: adapter.getBasePath?.() || "" });
+  const writePerf = localPerfWriter(adapter);
+  sink.configure({ login: actor, device, write, writePerf, shared: true, base: adapter.getBasePath?.() || "" });
   sink.orbitOwner = plugin;
   void writeStoreCatalog(plugin).catch(error => plugin.logger?.warn("catalog.write-failed", { error: messageOf(error) }));
   void writeMissingPropertyTypes(plugin).catch(error => plugin.logger?.warn("properties.types-failed", { error: messageOf(error) }));

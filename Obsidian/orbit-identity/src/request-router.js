@@ -8,7 +8,7 @@ const { place, currentLayout } = require("../../orbit-collab-core/store-layout")
 const { LATE_CATEGORIES } = require("../../orbit-collab-core/reminders");
 const { sinkOf, diagnosticsFile } = require("../../orbit-collab-core/diagnostics");
 const { catalogOf } = require("../../orbit-collab-core/store-catalog");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const maintenance = require("./maintenance");
 
 async function docForPath(app, path) {

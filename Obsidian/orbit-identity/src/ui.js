@@ -2,7 +2,7 @@
 // Kit helpers and labels shared by Identity's plugin, dialogs and settings tab (moved out of plugin.js unchanged).
 const { setIcon } = require("obsidian");
 const { renderPerson } = require("../../orbit-collab-core/people");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 
 const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
 const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });

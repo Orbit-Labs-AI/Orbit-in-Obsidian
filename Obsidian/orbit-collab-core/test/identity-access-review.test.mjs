@@ -112,6 +112,7 @@ function makeObsidian(extra = {}) {
     addSettingTab() {}
     registerMarkdownCodeBlockProcessor() {}
     registerEditorExtension() {}
+    unload() { this.onunload?.(); for (const cleanup of this.cleanups) cleanup(); }
   }
   class Setting {
     constructor(parent) { this.parent = parent; }
@@ -372,11 +373,13 @@ function loadIdentityPlugin(app, obsidian, opts = {}) {
     DECISION_FORMAT,
     ...(opts.coreOverrides || {}),
   };
+  overrides["../../orbit-core/collab/journal"] = fakeCore;
   const factory = new vm.Script(`(function(require, module, exports) { ${source}\n})`, { filename: "plugin.js" }).runInContext(sandbox);
   factory((name) => {
     if (name === "obsidian") return obsidian;
-    if (name === "./core") return fakeCore;
+    if (name === "./core" || name === "../../orbit-core/collab/journal") return fakeCore;
     if (overrides[name]) return overrides[name];
+    if (name.startsWith("node:")) return require(name);
     if (name.startsWith("../../orbit-collab-core/") || name.startsWith("../../orbit-core/") || /^\.\/[a-z-]+$/.test(name)) {
       return loadLocal(path.resolve(identitySrcDir, `${name}.js`), obsidian, { core: fakeCore, overrides });
     }
@@ -1286,4 +1289,387 @@ test("V3-15 (#73): ReviewService closes & reopens review decisions across non-ad
   assert.equal(props.parse(app.files.get("Agent/spec-b.md")).frontmatter.orbit_review, "approved");
 
   await journal.dispose();
+});
+
+test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded OrbitLiveEditor views; liveMentionExtension remaps without full doc.toString()", async (t) => {
+  const obsidian = makeObsidian({
+    editorLivePreviewField: { id: "live-preview" },
+    editorInfoField: { id: "editor-info" },
+  });
+  const facetToken = { id: "orbit-live-editor-facet" };
+  let capturedMentionClass = null;
+  let capturedAccessClass = null;
+  let decorationMapCalls = 0;
+
+  const cmState = {
+    Facet: {
+      define() {
+        return { of: (v) => ({ token: facetToken, value: v }) };
+      },
+    },
+    Compartment: class {
+      of(ext) { return { compartment: this, ext }; }
+      reconfigure(ext) { return { compartment: this, ext }; }
+    },
+    EditorState: {
+      readOnly: { of: (value) => ({ readOnly: value }) },
+    },
+    StateEffect: {
+      define() {
+        const effectType = {
+          of: (value) => ({
+            is: (target) => target === effectType,
+            value,
+          }),
+        };
+        return effectType;
+      },
+    },
+  };
+  const cmView = {
+    EditorView: class {},
+    ViewPlugin: {
+      fromClass(cls) {
+        // Capture both liveMentionExtension and AccessHost.editorGuard plugins in load order.
+        if (cls.prototype && Object.hasOwn(cls.prototype, "scheduleRescan")) capturedMentionClass = cls;
+        else capturedAccessClass = cls;
+        return { cls };
+      },
+    },
+    Decoration: {
+      none: { empty: true, map() { decorationMapCalls++; return this; } },
+      set(marks) {
+        return {
+          marks,
+          map(changes) {
+            decorationMapCalls++;
+            return {
+              marks: marks.map((m) => ({
+                ...m,
+                from: changes.mapPos(m.from, 1),
+                to: changes.mapPos(m.to, -1),
+              })),
+              map(nextChanges) {
+                decorationMapCalls++;
+                return this;
+              },
+            };
+          },
+        };
+      },
+      mark(spec) { return { range: (from, to) => ({ kind: "mark", from, to, ...spec }) }; },
+      replace(spec) { return { range: (from, to) => ({ kind: "replace", from, to, ...spec }) }; },
+    },
+    WidgetType: class {},
+  };
+  const cmLang = {
+    syntaxTree: () => ({ resolveInner: () => null }),
+  };
+
+  const i18nOverrides = makeOverrides();
+  const liveEditorMod = loadLocal(path.join(repoRoot, "Obsidian/orbit-core/ui/live-editor.js"), obsidian, {
+    overrides: { "@codemirror/state": cmState },
+  });
+  const liveFacet = liveEditorMod.getLiveEditorFacet();
+  assert.ok(liveFacet, "getLiveEditorFacet returns the CM6 Facet when Facet.define is available");
+
+  const extOverrides = {
+    ...i18nOverrides,
+    "@codemirror/state": cmState,
+    "@codemirror/view": cmView,
+    "@codemirror/language": cmLang,
+    "../orbit-core/ui/live-editor": liveEditorMod,
+    "../../orbit-core/ui/live-editor": liveEditorMod,
+  };
+  const { IdentityExtension, liveMentionExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, {
+    core,
+    overrides: extOverrides,
+  });
+  const { AccessHost } = loadLocal(path.join(identitySrcDir, "access.js"), obsidian, {
+    core,
+    overrides: extOverrides,
+  });
+
+  // Build line-addressed doc whose full doc.toString() throws to prove PERF-04 never reads whole document.
+  const lines = [
+    "```js",
+    "// @bob ignored start",
+    "@bob inside visible fence",
+    "```",
+    "Plain paragraph outside fence mentioning @alice",
+    ...Array.from({ length: 15 }, (_, idx) => `Trailing line ${idx}`),
+    "@bob offscreen below viewport",
+  ];
+  const makeDoc = (srcLines) => {
+    const lineMeta = [];
+    let offset = 0;
+    for (let i = 0; i < srcLines.length; i++) {
+      const text = srcLines[i];
+      const from = offset;
+      const to = from + text.length;
+      lineMeta.push({ number: i + 1, from, to, length: text.length, text });
+      offset = to + 1;
+    }
+    const totalLength = offset - 1;
+    const joined = srcLines.join("\n");
+    return {
+      length: totalLength,
+      lines: lineMeta.length,
+      toString() { throw new Error("doc.toString() must not run on build or docChanged"); },
+      sliceString(from, to) { return joined.slice(from, to); },
+      line(n) { return lineMeta[n - 1]; },
+      lineAt(pos) {
+        for (const meta of lineMeta) if (pos <= meta.to) return meta;
+        return lineMeta[lineMeta.length - 1];
+      },
+    };
+  };
+
+  const doc1 = makeDoc(lines);
+  // Visible range starts INSIDE the fenced code block (line 3) through line 5!
+  const visibleRanges = [{ from: doc1.line(3).from, to: doc1.line(5).to }];
+
+  const extPlugin = {
+    disposed: false,
+    mentionViews: new Set(),
+    allowed: () => true,
+    plugin: {
+      getMembers: () => [
+        { id: "alice", label: "Alice", aliases: [] },
+        { id: "bob", label: "Bob", aliases: [] },
+      ],
+    },
+  };
+  const liveField = obsidian.editorLivePreviewField;
+  const infoField = obsidian.editorInfoField;
+  const mentionExt = liveMentionExtension(extPlugin);
+  assert.ok(capturedMentionClass);
+
+  // 1. Embedded OrbitLiveEditor view via facet must never register or decorate mentions.
+  const embeddedMentionView = {
+    state: {
+      doc: doc1,
+      readOnly: false,
+      selection: { ranges: [] },
+      facet: (f) => f === liveFacet,
+      field: (f) => f === infoField ? { file: { path: "Notes/page.md" } } : false,
+    },
+    visibleRanges,
+  };
+  const embeddedMentionInstance = new capturedMentionClass(embeddedMentionView);
+  assert.equal(extPlugin.mentionViews.size, 0);
+  assert.equal(embeddedMentionInstance.decorations.empty, true);
+  embeddedMentionInstance.destroy();
+
+  // 2. AccessHost.editorGuard + lockView must never track or lock embedded OrbitLiveEditor views.
+  const accessApp = makeMemoryApp({
+    "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Restricted/": { owners: ["bob"], editors: ["bob"] } } }),
+  });
+  const accessHost = new AccessHost({ app: accessApp, getActor: () => "alice", admins: () => ["bob"], notifyError() {}, logger: { warn() {} } });
+  t.after(() => accessHost.dispose());
+  await accessHost.load();
+  const guardExts = accessHost.editorGuard();
+  assert.ok(Array.isArray(guardExts) && capturedAccessClass);
+
+  let embeddedDispatches = 0;
+  const embeddedAccessView = {
+    state: {
+      readOnly: false,
+      facet: (f) => f === liveFacet,
+      field: (f) => f === infoField ? { file: { path: "Restricted/locked.md" } } : false,
+    },
+    dispatch() { embeddedDispatches++; },
+  };
+  const embeddedAccessInstance = new capturedAccessClass(embeddedAccessView);
+  assert.equal(accessHost.views.size, 0);
+  accessHost.lockView(embeddedAccessView);
+  assert.equal(embeddedDispatches, 0);
+  embeddedAccessInstance.destroy();
+
+  // Normal Markdown view IS tracked and locked when path is restricted.
+  let normalDispatches = 0;
+  const normalAccessView = {
+    state: {
+      readOnly: false,
+      facet: () => false,
+      field: (f) => f === infoField ? { file: { path: "Restricted/locked.md" } } : false,
+    },
+    dispatch() { normalDispatches++; },
+  };
+  const normalAccessInstance = new capturedAccessClass(normalAccessView);
+  assert.equal(accessHost.views.size, 1);
+  accessHost.lockView(normalAccessView);
+  assert.equal(normalDispatches, 1);
+  normalAccessInstance.destroy();
+
+  // 3. Normal view liveMentionExtension scans expanded visibleRanges (fence-aware, no doc.toString) & remaps on docChanged.
+  const dispatchedEffects = [];
+  const normalMentionView = {
+    state: {
+      doc: doc1,
+      selection: { ranges: [{ from: 0, to: 0 }] },
+      facet: () => false,
+      field: (f) => f === infoField ? { file: { path: "Notes/page.md" } } : f === liveField ? true : false,
+    },
+    visibleRanges,
+    dispatch(tr) { dispatchedEffects.push(tr); },
+  };
+  const normalMentionInstance = new capturedMentionClass(normalMentionView);
+  t.after(() => normalMentionInstance.destroy());
+  assert.equal(extPlugin.mentionViews.size, 1);
+  const initialMarks = normalMentionInstance.decorations.marks;
+  // Line 3 "@bob inside visible fence" MUST be skipped because expanded range included line 1 opening ```js fence.
+  assert.equal(initialMarks.some(m => (m.widget?.login || m.attributes?.["data-orbit-login"]) === "bob"), false);
+  // Line 5 "@alice" MUST be matched, while offscreen line 21 "@bob" was not even scanned.
+  assert.equal(initialMarks.filter(m => (m.widget?.login || m.attributes?.["data-orbit-login"]) === "alice").length, 1);
+
+  const spansBeforeEdit = normalMentionInstance.spans;
+  assert.ok(Array.isArray(spansBeforeEdit) && spansBeforeEdit.length > 0);
+  const doc2 = makeDoc([" ", ...lines]);
+  normalMentionView.state = {
+    ...normalMentionView.state,
+    doc: doc2,
+  };
+  normalMentionInstance.update({
+    view: normalMentionView,
+    docChanged: true,
+    selectionSet: true,
+    viewportChanged: false,
+    changes: { mapPos: (p) => p + 1 },
+    startState: { field: () => true },
+    state: normalMentionView.state,
+    transactions: [],
+  });
+  assert.equal(decorationMapCalls, 1, "docChanged remaps decorations via decorations.map(update.changes)");
+  assert.ok(Array.isArray(normalMentionInstance.spans) && normalMentionInstance.spans.length > 0, "this.spans must not be cleared synchronously to null");
+  assert.equal(normalMentionInstance.spans[0].from, spansBeforeEdit[0].from + 1);
+});
+
+test("V3-06 (#92.1): api.mutate('task', ...) enforces access.json before creating or updating task notes", async (t) => {
+  const obsidian = makeObsidian();
+  const app = makeMemoryApp({
+    "Tools/obsidian/access.json": JSON.stringify({
+      schema: 1,
+      enforce: true,
+      rules: {
+        "Restricted/": { owners: ["bob"], editors: ["bob"] },
+        "团队/成员与分工/bob (@bob)/": { owners: ["bob"], editors: ["bob"] },
+      },
+    }),
+    "Restricted/secret.md": "---\n---\nSecret note\n",
+    "Restricted/tasks.md": "---\n---\n- [ ] Task\n",
+    "Notes/open-tasks.md": "---\n---\n- [ ] Open Task\n",
+  });
+  app.dirs.add("Restricted");
+  app.dirs.add("Notes");
+
+  app.plugins.enabledPlugins = new Set();
+  const { plugin } = loadIdentityPlugin(app, obsidian, { actor: "alice" });
+  await plugin.onload();
+  t.after(() => plugin.unload());
+  await plugin.refresh({ identity: true });
+  await plugin.access.load();
+  await plugin.access.ready();
+
+  const workspaceCalls = [];
+  const origWs = plugin.workspaceService;
+  const taskMap = new Map([
+    ["restricted-task", { id: "restricted-task", source: { path: "Restricted/tasks.md" }, values: { title: "Secret", note: "" }, heads: ["h1"] }],
+    ["open-task", { id: "open-task", source: { path: "Notes/open-tasks.md" }, values: { title: "Open", note: "" }, heads: ["h2"] }],
+  ]);
+  plugin.workspaceService = {
+    get: (id) => taskMap.get(id) || null,
+    async updateTask(id, patch) { workspaceCalls.push(["update", id, patch]); return { id, ...patch }; },
+    async createTask(patch, id) { workspaceCalls.push(["create", id, patch]); return { id, ...patch }; },
+    dispose() { origWs?.dispose?.(); },
+  };
+
+  await assert.rejects(
+    plugin.api.mutate("task", "11111111-1111-4111-8111-111111111111", { title: "Link secret", note: "Restricted/secret.md" }),
+    /Access rules restrict|权限/i,
+  );
+  await assert.rejects(
+    plugin.api.mutate("task", "restricted-task", { status: "done" }),
+    /Access rules restrict|权限/i,
+  );
+  await assert.rejects(
+    plugin.api.mutate("task", "22222222-2222-4222-8222-222222222222", { title: "Subtask", parentId: "restricted-task" }),
+    /Access rules restrict|权限/i,
+  );
+  assert.equal(workspaceCalls.length, 0);
+
+  const updated = await plugin.api.mutate("task", "open-task", { status: "done" });
+  assert.equal(updated.status, "done");
+  assert.equal(workspaceCalls.length, 1);
+});
+
+test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness and never injects Author/orbit_owner into custom agent folders", async (t) => {
+  const obsidian = makeObsidian();
+  const app = makeMemoryApp({});
+  app.dirs.add("AgentsCustom");
+  app.dirs.add("Notes");
+
+  const splitPlugin = {
+    _loaded: false,
+    api: { sectionOf: (p) => (p.startsWith("AgentsCustom/") ? "agent" : "human") },
+  };
+  app.plugins.enabledPlugins = new Set(["orbit-split-explorer"]);
+  app.plugins.plugins["orbit-split-explorer"] = splitPlugin;
+
+  const { plugin } = loadIdentityPlugin(app, obsidian, { actor: "alice" });
+  await plugin.onload();
+  t.after(() => plugin.unload());
+  await plugin.refresh({ identity: true });
+  await plugin.access.load();
+  await plugin.access.ready();
+
+  // Case A: Split Explorer finishes loading shortly after as "agent" -> omits Author & orbit_owner.
+  const timerA = setTimeout(() => {
+    splitPlugin._loaded = true;
+    app.workspace.trigger("orbit-split-explorer:changed");
+  }, 20);
+  t.after(() => clearTimeout(timerA));
+  await plugin.createAttributedNote("AgentsCustom/agent-report.md", "alice");
+  const fmAgent = props.parse(app.files.get("AgentsCustom/agent-report.md")).frontmatter;
+  assert.equal(Object.hasOwn(fmAgent, "Author"), false);
+  assert.equal(Object.hasOwn(fmAgent, "orbit_owner"), false);
+  assert.ok(fmAgent.added);
+
+  // Case B: Split Explorer finishes loading as "human" -> injects Author & orbit_owner.
+  splitPlugin._loaded = false;
+  const timerB = setTimeout(() => {
+    splitPlugin._loaded = true;
+    app.workspace.trigger("orbit-split-explorer:loaded");
+  }, 20);
+  t.after(() => clearTimeout(timerB));
+  await plugin.createAttributedNote("Notes/human-report.md", "alice");
+  const fmHuman = props.parse(app.files.get("Notes/human-report.md")).frontmatter;
+  assert.deepEqual(fmHuman.Author, ["alice"]);
+  assert.equal(fmHuman.orbit_owner, "alice");
+
+  // Case C: Split Explorer remains unready past timeout -> fail-safe omits Author & orbit_owner.
+  splitPlugin._loaded = false;
+  plugin.splitExplorerReadyTimeoutMs = 45;
+  await plugin.createAttributedNote("AgentsCustom/still-loading.md", "alice");
+  const fmTimeout = props.parse(app.files.get("AgentsCustom/still-loading.md")).frontmatter;
+  assert.equal(Object.hasOwn(fmTimeout, "Author"), false);
+  assert.equal(Object.hasOwn(fmTimeout, "orbit_owner"), false);
+});
+
+test("PERF-03: orbit-identity owned modules avoid barrel core and orbit-collab-core/i18n while covering all t() keys", () => {
+  const ownedFiles = [
+    ...fs.readdirSync(identitySrcDir).filter(f => f.endsWith(".js")).map(f => path.join(identitySrcDir, f)),
+    path.join(collabDir, "identity-extension.js"),
+    path.join(collabDir, "review.js"),
+  ];
+  for (const file of ownedFiles) {
+    const src = fs.readFileSync(file, "utf8");
+    assert.equal(/require\(\s*["'](?:\.\/core|(?:\.\.\/)*orbit-collab-core\/i18n|\.\/i18n)["']\s*\)/.test(src), false, `Forbidden barrel/legacy i18n import in ${file}`);
+    if (file !== path.join(identitySrcDir, "plugin.js")) {
+      assert.equal(/orbit-core\/collab\/journal/.test(src), false, `Unexpected journal import outside plugin.js: ${file}`);
+    }
+  }
+  const pluginSrc = fs.readFileSync(path.join(identitySrcDir, "plugin.js"), "utf8");
+  assert.match(pluginSrc, /const BUILD = "2026\.11\.14-dev\.7";/);
+  assert.match(pluginSrc, /registerCatalogs\(\[/);
 });

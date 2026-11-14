@@ -14,7 +14,8 @@ const { GitHistory, gitBinary } = require("../../orbit-collab-core/git-history")
 const { parseTrailers } = require("../../orbit-collab-core/editing");
 const { openChanges } = require("../../orbit-collab-core/changes");
 const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
-const { t, registerCatalogs } = require("../../orbit-collab-core/i18n");
+const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { getLiveEditorFacet } = require("../../orbit-core/ui/live-editor");
 registerCatalogs([{
   "zh-CN": {
     "Access rules are still loading. Wait a moment and try again.": "编辑规则仍在加载，请稍候再试。",
@@ -266,6 +267,13 @@ class AccessHost {
 
   // ---- Notes the member may not edit ----
   // A CodeMirror compartment per editor holds EditorState.readOnly; it follows `can` on every refresh of the views.
+  isEmbeddedLiveEditor(view) {
+    const facet = getLiveEditorFacet();
+    if (facet && view?.state && typeof view.state.facet === "function") {
+      try { if (view.state.facet(facet)) return true; } catch { /* Ignore non-CM facet states. */ }
+    }
+    return Boolean(view?.dom?.closest?.(".orbit-live-editor"));
+  }
   editorGuard() {
     let EditorState, Compartment, ViewPlugin, editorInfoField;
     try { ({ EditorState, Compartment } = require("@codemirror/state")); ({ ViewPlugin } = require("@codemirror/view")); ({ editorInfoField } = require("obsidian")); } catch { return null; }
@@ -273,17 +281,30 @@ class AccessHost {
     const host = this, compartment = new Compartment();
     this.views = new Set(); this.compartment = compartment; this.readOnly = EditorState.readOnly;
     const plugin = ViewPlugin.fromClass(class {
-      constructor(view) { this.view = view; host.views.add(view); this.path = view.state.field(editorInfoField, false)?.file?.path; setTimeout(() => host.lockView(view), 0); }
+      constructor(view) {
+        this.view = view;
+        this.embedded = host.isEmbeddedLiveEditor(view);
+        if (this.embedded) return;
+        host.views.add(view);
+        this.path = view.state.field(editorInfoField, false)?.file?.path;
+        setTimeout(() => host.lockView(view), 0);
+      }
       update(update) {
+        const view = update.view || this.view;
+        this.view = view;
+        if (this.embedded || host.isEmbeddedLiveEditor(view)) {
+          if (!this.embedded) { this.embedded = true; host.views.delete(view); }
+          return;
+        }
         const path = update.state.field(editorInfoField, false)?.file?.path;
-        if (path !== this.path) { this.path = path; setTimeout(() => host.lockView(update.view), 0); }
+        if (path !== this.path) { this.path = path; setTimeout(() => host.lockView(view), 0); }
       }
       destroy() { host.views.delete(this.view); }
     });
     return [compartment.of(EditorState.readOnly.of(false)), plugin];
   }
   lockView(view) {
-    if (this.disposed || !this.compartment || !view?.state) return;
+    if (this.disposed || !this.compartment || !view?.state || this.isEmbeddedLiveEditor(view)) return;
     let editorInfoField;
     try { ({ editorInfoField } = require("obsidian")); } catch { return; }
     const path = view.state.field(editorInfoField, false)?.file?.path, verdict = path ? this.can("edit", path) : { ok: true };

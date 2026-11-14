@@ -6,7 +6,7 @@
 // The command 打开新手指南 opens it for anyone. One key is recorded and never expires: "shown", "done", "dismissed" or
 // "existing". A dialog, not a sidebar leaf, so a maintainer's layout never carries it to the team.
 const { Modal, setIcon } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { button } = require("./ui");
 
 const KEY = "onboarding.v1", NEW_MS = 86400000, CHECK_MS = 5000, CHECK_FOR_MS = 10 * 60000;

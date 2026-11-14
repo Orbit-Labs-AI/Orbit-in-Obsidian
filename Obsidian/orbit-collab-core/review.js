@@ -5,12 +5,12 @@
 const { createHash } = require("node:crypto");
 const { TFile, parseYaml } = require("obsidian");
 const { archivedPath, splitFrontmatter } = require("./markdown");
-const { newId } = require("./core");
+const { newId } = require("../orbit-core/runtime/ids");
 const { canEdit } = require("./permissions");
 const { documentPolicy } = require("./document-metadata");
 const props = require("./properties");
 const { GitHistory, gitBinary } = require("./git-history");
-const { t } = require("./i18n");
+const { t } = require("../orbit-core/runtime/i18n");
 const { reviewState, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, STATES, MOVES, VERDICTS, OPTIONS, MARKER } = require("./review-state");
 
 const titleOf = path => String(path).split("/").at(-1).replace(/\.md$/i, "");
