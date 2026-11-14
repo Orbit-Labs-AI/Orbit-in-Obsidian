@@ -1,7 +1,7 @@
 {
   "id": "orbit-personal",
   "name": "Orbit Personal",
-  "version": "0.0.2",
+  "version": "0.0.4",
   "minAppVersion": "1.5.0",
   "description": "The record service of Orbit Personal: it keeps your tasks, reminders and reviews in the vault. Nothing to set up.",
   "author": "Orbit Labs",

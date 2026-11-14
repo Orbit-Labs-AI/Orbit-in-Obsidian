@@ -178,3 +178,107 @@ body .orbit-notify-inbox button[hidden] { display: none; }
 .orbit-notify-feed-row.is-sub .orbit-notify-feed-item { color: var(--text-muted); font-weight: 450; }
 .orbit-notify-feed-row.is-sub:is(:hover, :focus-within) .orbit-notify-feed-item { color: var(--text-normal); }
 body button.orbit-ui-btn.orbit-notify-feed-more { align-self: flex-start; margin: 2px 0 4px 44px; }
+
+/* The statistics dashboard (stats-view.js and stats-widgets.js, with the model in stats-own.js), the second view of My
+   activity: a board of the kit's tiles (orbit-ui-widget) up to 1,440 px wide under the same sticky head. These rules lay
+   the kit's parts out inside the tiles; colours come from the kit's data tokens and the model. */
+.orbit-notify-activity.is-stats .orbit-notify-activity-head { max-width: 1440px; }
+.orbit-notify-activity-body[hidden], .orbit-notify-activity-stats[hidden] { display: none; }
+.orbit-notify-activity-stats { box-sizing: border-box; width: 100%; max-width: 1440px; margin: 0 auto; padding: 6px 20px 48px; container: orbit-notify-stats / inline-size; }
+/* At most six columns: cells of at least 166 px give six from 1,060 px up to the 1,400 px inside (seven round down to
+   six); a tab of middle width gets four, and below 700 px two, like a phone. */
+.orbit-notify-stats .orbit-ui-widget-grid { --orbit-ui-widget-min: 166px; }
+@container orbit-notify-stats (max-width: 699px) { .orbit-notify-stats .orbit-ui-widget-grid { --orbit-ui-widget-min: 250px; } }
+.orbit-notify-stats-status:empty { display: none; }
+.orbit-notify-stats-status { display: flex; justify-content: center; padding: 96px 0 48px; }
+.orbit-notify-stats-loading { display: flex; align-items: center; gap: 10px; color: var(--text-muted); font-size: 13px; }
+.orbit-notify-stats-frame { transition: opacity var(--orbit-ui-slow, 180ms) ease; }
+.orbit-notify-stats.is-reloading .orbit-notify-stats-frame { opacity: .55; }
+.orbit-notify-stats-coverage { margin: 14px 4px 0; color: var(--orbit-ui-caption); font-size: 12px; line-height: 1.5; }
+.orbit-notify-stats-coverage[hidden] { display: none; }
+/* The breakdown tile the score's ⓘ points to rings once. */
+.orbit-notify-stats .orbit-ui-widget.is-pointed { animation: orbit-notify-stats-point 1.4s var(--orbit-ui-ease, ease); }
+@keyframes orbit-notify-stats-point { 0%, 55% { box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .55); } 100% { box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), 0); } }
+
+/* Toolbar: the title keeps its width (the controls fold into More first); the gallery's rows, the open formula's and the
+   source rule's popovers. */
+.orbit-notify-activity-head .orbit-ui-toolbar-title { flex-shrink: 0; }
+.orbit-notify-stats-gallery .orbit-ui-pop-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: "icon label hint" ". text text"; align-items: center; column-gap: 10px; row-gap: 2px; padding-block: 7px; }
+.orbit-notify-stats-gallery .orbit-ui-pop-icon { grid-area: icon; }
+.orbit-notify-stats-gallery .orbit-ui-pop-label { grid-area: label; font-weight: 500; }
+.orbit-notify-stats-gallery .orbit-ui-pop-hint { grid-area: hint; }
+.orbit-notify-stats-gallery .orbit-ui-pop-control { display: none; }
+.orbit-notify-stats-gallery-text { grid-area: text; color: var(--text-muted); font-size: 12px; line-height: 1.4; white-space: normal; }
+.orbit-notify-stats-gallery-empty { margin: 6px 8px; color: var(--text-muted); font-size: 13px; }
+.orbit-notify-stats-explain { max-height: min(72vh, 620px); overflow: auto; }
+.orbit-notify-stats-explain-body { display: flex; flex-direction: column; gap: 10px; padding: 0 8px 8px; }
+.orbit-notify-stats-rule { display: flex; flex-direction: column; gap: 8px; padding: 0 8px 8px; color: var(--text-normal); font-size: 12.5px; line-height: 1.55; }
+.orbit-notify-stats-rule p { margin: 0; }
+
+/* Figures: the value, one line of its change and detail, and the daily sparkline at the tile's foot; two cells wide the
+   sparkline takes the right side at the body's full height. */
+.orbit-notify-stats-figure { display: flex; flex-direction: column; min-width: 0; }
+.orbit-notify-stats-figure-lead { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.orbit-notify-stats-figure-line { display: flex; align-items: center; gap: 5px; min-width: 0; height: 20px; }
+.orbit-notify-stats-figure-detail { min-width: 0; overflow: hidden; color: var(--orbit-ui-caption); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-notify-stats-figure.mod-wide { display: grid; flex: 1 1 auto; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 20px; min-height: 0; }
+.orbit-notify-stats-figure.mod-wide > .orbit-ui-chart { align-self: stretch; }
+/* A figure one narrow cell wide shows its change without the triangle (the sign and the colour say the direction), so
+   the detail beside it keeps its words. */
+@container orbit-ui-widget (max-width: 170px) {
+  .orbit-notify-stats-figure-line > .orbit-ui-delta { gap: 0; padding-inline: 6px; }
+  .orbit-notify-stats-figure-line > .orbit-ui-delta > .orbit-ui-delta-mark { display: none; }
+}
+
+/* The heatmap: its facts above the grid, or in a column beside it when the tile is wider than a year of cells. */
+.orbit-notify-stats-heat { display: flex; flex: 1 1 auto; flex-direction: column; gap: 12px; min-height: 0; }
+.orbit-notify-stats-heat.mod-side { flex-direction: row-reverse; gap: 40px; }
+.orbit-notify-stats-heat.mod-side > .orbit-ui-chart { flex: 1 1 auto; width: auto; min-width: 0; }
+.orbit-notify-stats-heat.mod-side > .orbit-notify-stats-facts { flex: none; flex-direction: column; flex-wrap: nowrap; justify-content: center; gap: 16px; width: 180px; }
+
+/* Rows of facts (small figures in a line) and quiet lines. */
+.orbit-notify-stats-facts { display: flex; flex: none; flex-wrap: wrap; gap: 8px 32px; min-width: 0; }
+.orbit-notify-stats-line { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; }
+.orbit-notify-stats-line.is-late { color: var(--text-error); }
+
+/* The score: the hero, then each part as a key, a thin meter and its points of its weight; four cells wide the hero and
+   its tall bar on the left, the parts on the right. The line on what the score measures ends the tile. */
+.orbit-notify-stats-score { display: flex; flex: 1 1 auto; flex-direction: column; gap: 14px; min-height: 0; }
+.orbit-notify-stats-score-lead { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.orbit-notify-stats-parts { display: grid; grid-template-columns: max-content minmax(40px, 1fr) max-content; align-items: center; gap: 6px 12px; min-width: 0; }
+.orbit-notify-stats-part { display: contents; }
+.orbit-notify-stats-part > .orbit-ui-legend { flex-wrap: nowrap; line-height: 16px; }
+.orbit-notify-stats-part > .orbit-ui-meter { height: 6px; }
+.orbit-notify-stats-part-value { color: var(--text-faint); font: 400 12px / 16px var(--font-interface); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.orbit-notify-stats-part-value > strong { color: var(--text-normal); font-weight: 600; }
+.orbit-notify-stats-note { margin: auto 0 0; color: var(--orbit-ui-caption); font-size: 12px; line-height: 1.4; }
+.orbit-notify-stats-score.mod-wide { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); grid-template-rows: minmax(0, 1fr) auto; column-gap: 36px; row-gap: 10px; }
+.orbit-notify-stats-score.mod-wide > .orbit-notify-stats-score-lead { grid-row: 1 / 3; justify-content: space-between; }
+.orbit-notify-stats-score.mod-wide > .orbit-notify-stats-parts { align-content: center; }
+
+/* Folders: a 24 px line of name and words, and under it a thin bar split by source. */
+.orbit-notify-stats-bars { --orbit-ui-row-h: 24px; }
+.orbit-notify-stats-bars .orbit-ui-cell.mod-detail { margin-top: -1px; padding-bottom: 8px; overflow: visible; }
+.orbit-notify-stats-bars .orbit-ui-segbar { height: 6px; }
+.orbit-notify-stats-path { color: var(--text-muted); }
+.orbit-notify-stats-legend { margin-top: auto; }
+
+/* The overview: figures, tasks and notes in a column; four cells wide the tasks take the right half. */
+.orbit-notify-stats-overview { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; }
+.orbit-notify-stats-overview.mod-wide { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: auto auto 1fr; column-gap: 36px; row-gap: 10px; }
+.orbit-notify-stats-overview.mod-wide > .orbit-notify-stats-tasks { grid-column: 2; grid-row: 1 / 4; align-self: center; }
+.orbit-notify-stats-overview.mod-wide > :not(.orbit-notify-stats-tasks) { grid-column: 1; }
+/* The overview's tasks, the breakdown's formula and keyed names, the daily table's estimate mark. */
+.orbit-notify-stats-tasks { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.orbit-notify-stats-tasks-head { display: flex; align-items: baseline; gap: 6px; color: var(--text-muted); font-size: 12.5px; }
+.orbit-notify-stats-tasks-count { color: var(--text-normal); font-weight: 600; font-variant-numeric: tabular-nums; }
+.orbit-notify-stats-tasks-head > .orbit-ui-spacer { flex: 1 1 auto; }
+.orbit-notify-stats-tasks-rate { font-variant-numeric: tabular-nums; }
+.orbit-notify-stats-formula { flex: none; margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.orbit-notify-stats-keyed { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+.orbit-notify-stats-keyed > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-notify-stats-estimate { margin-inline-end: 4px; color: var(--text-faint); }
+@media (prefers-reduced-motion: reduce) {
+  .orbit-notify-stats-frame { transition: none; }
+  .orbit-notify-stats .orbit-ui-widget.is-pointed { animation: none; }
+}

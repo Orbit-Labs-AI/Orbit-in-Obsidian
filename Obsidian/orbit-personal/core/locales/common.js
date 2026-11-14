@@ -90,4 +90,11 @@ module.exports = {
   "Dismiss": "关闭提示",
   "Show {count} more": "再显示 {count} 条",
   "Vault root": "仓库根目录",
+  // The kit's widgets and charts (core/ui-widgets.js, core/ui-charts.js)
+  "Less": "较少",
+  "No data": "暂无数据",
+  "Total": "合计",
+  "Resize": "调整大小",
+  "Drag to rearrange": "拖动以调整位置",
+  "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个",
 };

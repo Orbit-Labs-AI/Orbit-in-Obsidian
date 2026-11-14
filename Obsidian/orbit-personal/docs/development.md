@@ -4,15 +4,16 @@ How Orbit Personal is built, changed, checked and released. The user guide is th
 
 ## The source tree
 
-Orbit Personal has its own sources since 0.0.2. They were derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`) and no longer follow that suite: a fix that both need is made in both.
+Orbit Personal has its own sources since 0.0.2. They were derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`) and no longer follow that suite: a fix that both need is made in both. The statistics dashboard is the exception: `core/stats.js`, `core/ui-widgets.js`, `core/ui-charts.js` and Notify's `src/stats-view.js` and `src/stats-widgets.js` are the same files as in Orbit Collab (the last two differ only in the paths of their `require` calls), the kit's widget and chart styles in `plugins/orbit-personal/styles.css` are the same rules as in Orbit Collab's Identity stylesheet, and a fix to one of them is made in both.
 
 | Part | Holds |
 | --- | --- |
-| `core/` | Modules that two or more plugins share: the store's places (`store-layout.js`), the parsers of notes and of the task list, the review states, the per-device state files, the interface kit, `i18n.js` and the Chinese texts in `core/locales/` |
+| `core/` | Modules that two or more plugins share: the store's places (`store-layout.js`), the parsers of notes and of the task list, the review states, the per-device state files, the interface kit (`ui-kit.js`, with the widgets and figures of `ui-widgets.js` and the charts of `ui-charts.js`), the statistics' arithmetic (`stats.js`: word counts, line comparisons, keywords, the score), `i18n.js` and the Chinese texts in `core/locales/`. `stats.js` and the kit's widgets and charts stay in `core/`, as in Orbit Collab, although only Notify draws a dashboard |
 | `plugins/orbit-personal/` | The record service: `src/plugin.js` and its modules (the task model in `workspace.js`, `reminders.js`, `review.js`, the move from 0.0.1 in `migrate.js`), `manifest.json`, `styles.css` (also the interface kit's styles) |
 | `plugins/orbit-board/` | Orbit Board, the same shape |
-| `plugins/orbit-notify/` | Orbit Notify, the same shape; `src/change-log.js` is the change log behind the activity view |
+| `plugins/orbit-notify/` | Orbit Notify, the same shape; `src/change-log.js` is the change log behind the activity view, `src/change-stats.js` the statistics that count beside it, `src/stats-data.js` the dashboard's numbers and the request `notify.stats`, `src/stats-view.js` and `src/stats-widgets.js` the dashboard, and `src/stats-own.js` Orbit Personal's model of it (its metrics, tiles, texts and default layout) |
 | `plugins/orbit-split-explorer/` | Orbit Split View: one hand-written `main.js`, shipped as it is |
+| `plugins/orbit-pdf/` | Orbit PDF: `src/plugin.js` (menus, commands, the replacement of Obsidian's own export), `print-document.js` (the hidden print window), `stylesheets.js`, `fonts.js`, `outline.js`, `preview.js`, the dialog in `dialog.js` and `options.js`, the settings model in `model.js` |
 | `agent.mjs` | The request bridge that agents run outside Obsidian |
 | `install.mjs` | The installer |
 | `suite.json`, `package.json` | The version and date; every plugin's `manifest.json` carries the same version |
@@ -48,12 +49,13 @@ A build is checked in an isolated Obsidian (its own HOME, profile and debug port
 - To check an update, install the last release into the fixture, start it once so that it writes its files, then install the new build and start again.
 - The harness replaces the notification class after it attaches. Plugins that loaded before that (every launch after the first) hold the real one, so Orbit Notify can show a real system banner from the test host. Reload Orbit Notify after attaching.
 - Confirm after each run that every process of the test profile exited.
+- Orbit PDF depends on Obsidian's internals, and the isolated Obsidian updates itself to the newest version at its first start, so a run there shows what a new Obsidian changed (1.15.1 asked for a window token). Export with `exportFile()` and check the files; compare the print window with the same note in the app's own note view (computed styles and the position of every block); open the dialog through Obsidian's own **Export to PDF**.
 
 ## Releasing
 
-Orbit Personal is its own tool: branch `orbit-personal`, tag `orbit-personal-v<version>`, a version-release pull request to `main` with a merge commit, as the [release workflow](../../../docs/releases.md) describes. A release raises the last number of the version in `package.json`, `suite.json` and the four manifests together and dates the changelog sections in both languages.
+Orbit Personal is its own tool: branch `orbit-personal`, tag `orbit-personal-v<version>`, a version-release pull request to `main` with a merge commit, as the [release workflow](../../../docs/releases.md) describes. A release raises the last number of the version in `package.json`, `suite.json` and the five manifests together and dates the changelog sections in both languages.
 
-The GitHub Release attaches one archive, `orbit-personal-<version>.zip`, built from the tagged commit: `install.mjs`, both READMEs, the license and `dist/` with the four plugin folders, `agent.mjs` and `suite.json`.
+The GitHub Release attaches one archive, `orbit-personal-<version>.zip`, built from the tagged commit: `install.mjs`, both READMEs, the license and `dist/` with the five plugin folders, `agent.mjs` and `suite.json`.
 
 ```sh
 node build.mjs

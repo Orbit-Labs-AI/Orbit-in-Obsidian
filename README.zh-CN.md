@@ -27,7 +27,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Orbit Notify](Obsidian/orbit-notify/) | 根据只读 Git 动态（含 `@所有人` 在内的提及、评论、编辑、决策结果）、Orbit 提醒和 Agent 审阅请求发出 macOS／Windows 原生横幅；双分区收件箱、合并、延后及本地去重 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-notify/README.zh-CN.md) · [English](Obsidian/orbit-notify/README.md) |
 | [Orbit Sync](Obsidian/orbit-sync/) | 共享笔记库的桌面端 Git 同步：在一个周期内提交、拉取、不写冲突标记地合并同时进行的编辑并推送，附冲突记录及团队共享的插件设置 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-sync/README.zh-CN.md) · [English](Obsidian/orbit-sync/README.md) |
 | [Orbit Projects](Obsidian/orbit-projects/) | 把团队笔记库的项目文件夹绑定到 GitHub 仓库：在 Obsidian 中查看议题和拉取请求，用自己的 GitHub 账号审阅，并把最终页面以拉取请求发布；GitHub 的内容不会写入笔记库。从 0.1.0 开发版起属于 Orbit 协作套件 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-projects/README.zh-CN.md) · [English](Obsidian/orbit-projects/README.md) |
-| [Orbit Personal](Obsidian/orbit-personal/) | 给个人笔记库用的四个插件：任务、对 Agent 所写页面的审阅、带到期横幅的待办、库内改动的动态，以及分成 Human 和 Agent 两部分的文件列表。没有账号，没有人名，不用 Git | Obsidian 桌面版 1.14+ | [简体中文](Obsidian/orbit-personal/README.zh-CN.md) · [English](Obsidian/orbit-personal/README.md) |
+| [Orbit Personal](Obsidian/orbit-personal/) | 给个人笔记库用的五个插件（含与屏幕外观一致的 PDF 导出）：任务、对 Agent 所写页面的审阅、带到期横幅的待办、库内改动的动态，以及分成 Human 和 Agent 两部分的文件列表。没有账号，没有人名，不用 Git | Obsidian 桌面版 1.14+ | [简体中文](Obsidian/orbit-personal/README.zh-CN.md) · [English](Obsidian/orbit-personal/README.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，显示原生用量及独立的 Translator 收据小计 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；已验证 Pi 1.4.0；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
@@ -121,9 +121,9 @@ pnpm --dir Obsidian/orbit-collab-core test
 
 ### Orbit Personal
 
-给个人笔记库用的四个插件：Orbit Board（任务和审阅）、Orbit Notify（待办、到期横幅、Agent 发来的通知，以及列出库内改动的 **个人动态**）、Orbit Split View，以及它们背后的记录服务。所有任务、审阅和通知都属于使用这个库的那一个人，所以其中不出现任何人名：没有账号，没有 `@`，没有多人共用的功能。库不必是 Git 仓库，任何插件都无法启动进程，同步继续用你现有的方案。插件在库里保存的内容都在 `Orbit/` 这一个文件夹里。一个库要么运行 Orbit Personal，要么运行 Orbit Collab，不能同时运行。
+给个人笔记库用的五个插件：Orbit PDF（按屏幕上的外观导出 PDF，保留中文）、Orbit Board（任务和审阅）、Orbit Notify（待办、到期横幅、Agent 发来的通知，以及列出库内改动、带统计面板的 **个人动态**）、Orbit Split View，以及它们背后的记录服务。所有任务、审阅和通知都属于使用这个库的那一个人，所以其中不出现任何人名：没有账号，没有 `@`，没有多人共用的功能。库不必是 Git 仓库，任何插件都无法启动进程，同步继续用你现有的方案。插件在库里保存的内容都在 `Orbit/` 这一个文件夹里。一个库要么运行 Orbit Personal，要么运行 Orbit Collab，不能同时运行。
 
-[**0.0.2**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.2) 是当前版本。从这一版起，Orbit Personal 有自己的源码；它源自 Orbit Collab 0.1.0-dev.6，此后不再跟随它。
+[**0.0.4**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.4) 是当前版本。从 0.0.2 起，Orbit Personal 有自己的源码；它源自 Orbit Collab 0.1.0-dev.6，此后不再跟随它。
 
 ```sh
 cd "Orbit Tools/Obsidian/orbit-personal"
@@ -193,7 +193,7 @@ Orbit Tools/
 │   ├── orbit-comments/          # 页边便签、讨论线程、回应及来源下划线
 │   ├── orbit-notify/            # Git 动态、原生桌面横幅与通知收件箱
 │   ├── orbit-sync/              # 桌面端 Git 同步、合并与共享插件设置
-│   ├── orbit-personal/          # Orbit Personal：给个人笔记库用的四个插件，有自己的源码
+│   ├── orbit-personal/          # Orbit Personal：给个人笔记库用的五个插件，有自己的源码
 │   ├── orbit-projects/          # Orbit Projects：把项目文件夹绑定到 GitHub 仓库
 │   ├── orbit-collab-core/       # 共享协议、构建及离线检查（不是插件）
 │   ├── diagrams/                # Diagrams（Orbit Collab 插件）：Obsidian 插件、安装器与文档

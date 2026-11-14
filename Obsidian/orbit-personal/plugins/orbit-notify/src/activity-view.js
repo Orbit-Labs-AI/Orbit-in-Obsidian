@@ -12,6 +12,14 @@
 // ms), by "Mark all as seen" or when the person closes the tab after it was the active tab for at least five seconds (a
 // reload or an unload of the plugin, which closes the tab too, writes nothing); the person's devices share it. The
 // filters, the grouping and the folded groups are this device's (`orbit-notify-device`, field `activity`).
+//
+// A view switch at the toolbar's start (动态 | 统计) turns the tab into the statistics dashboard (stats-view.js with
+// Orbit Personal's model in stats-own.js and the numbers of stats-data.js) and back. The list keeps every control and
+// behaviour; the dashboard's toolbar holds its range, 编辑布局 and 刷新 (in the edit mode 添加组件, 恢复默认 and 完成),
+// and row 2 the focused day. The dashboard reads when it is shown and, quietly, whenever the statistics report new
+// numbers while it is shown (at most every 10 seconds, and once when their first reading of the notes ends). Only time
+// spent in the list counts towards a visit. The mode and the dashboard's choices (range, layout, hidden tiles, each
+// tile's metric and table) are this device's too (fields `view` and `stats` of `activity`).
 const { ItemView, Notice, setIcon } = require("obsidian");
 const kit = require("../../../core/ui-kit");
 const { plainTitle } = require("./notifications");
@@ -24,6 +32,8 @@ const { PAGE, sentinel } = require("../../../core/windowed-list");
 const { DAY, record } = require("./common");
 const { LOCAL, OUTSIDE, SOURCES } = require("./change-log");
 const rows = require("./activity-rows");
+const { createStatsBoard, boardState, dateText, RANGES: STATS_RANGES } = require("./stats-view");
+const { ownModel } = require("./stats-own");
 
 const ACTIVITY = "orbit-notify-activity", OLD_ACTIVITY = "orbit-notify-bulletin";
 const RANGES = Object.freeze(["visit", "today", "week", "month"]), GROUPINGS = Object.freeze(["day", "source", "folder"]);
@@ -51,6 +61,9 @@ class ActivityView extends ItemView {
     this.activeSince = 0; this.activeMs = 0; this.readAt = 0; this.data = null;
     // The aggregate rows unfolded to their pages.
     this.expanded = new Set();
+    // The view's mode ("feed" or "stats", from the device's state on open); the dashboard, made on its first showing; the
+    // statistics' listener while the dashboard was shown once; whether new numbers came while the tab was hidden.
+    this.mode = "feed"; this.board = null; this.listRead = false; this.unlisten = null; this.stale = false; this.waitingForStats = false;
   }
   getViewType() { return ACTIVITY; }
   getDisplayText() { return t("My activity"); }
@@ -60,26 +73,38 @@ class ActivityView extends ItemView {
     // The view lives in the main area only: a leaf restored or dragged into a sidebar gives way to a main-area tab.
     if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) { window.setTimeout(() => { void this.plugin.openActivity({ focus: false }).then(() => this.leaf.detach()); }, 0); return; }
     // How long the tab was the active one: only a visit that was looked at counts (a background tab never writes). Coming
-    // to the front also brings the relative times up to date (no timer runs).
-    this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => { this.track(leaf); if (leaf === this.leaf) this.times(); }));
+    // to the front also brings the relative times up to date (no timer runs), or the dashboard when new numbers came.
+    this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => { this.track(leaf); if (leaf === this.leaf) this.cameForward(); }));
+    this.mode = this.state().view;
     this.track(this.app.workspace.activeLeaf);
     this.build();
-    await this.read();
+    // A tab restored at start opens before Obsidian has loaded the vault, and the change log starts only then: both modes
+    // show their loading state and read once it has started. onOpen does not wait for that read, because the layout is
+    // not ready until its views have opened.
+    if (this.mode === "stats") this.showStats(); else void this.read();
   }
-  // The interface language changed: the toolbar and the rows are drawn again, and the tab's title follows.
+  // The interface language changed: the toolbar, the rows and the dashboard (with the model's words) are drawn again, and
+  // the tab's title follows.
   async relabel() {
+    this.board?.destroy(); this.board = null;
     this.build();
     this.titleEl?.setText?.(this.getDisplayText());
     this.leaf.updateHeader?.();
-    await this.read();
+    if (this.mode === "stats") this.showStats(); else await this.read();
   }
+  // Only time in the list counts towards a visit: the clock runs while this tab is active and shows the list.
   track(leaf) {
     const now = Date.now();
     if (this.activeSince) { this.activeMs += now - this.activeSince; this.activeSince = 0; }
-    if (leaf === this.leaf) this.activeSince = now;
+    if (leaf === this.leaf && this.mode === "feed") this.activeSince = now;
+  }
+  cameForward() {
+    if (this.mode !== "stats") { this.times(); return; }
+    if (this.stale && this.board) { this.stale = false; void this.board.read({ quiet: true }); }
   }
   async onClose() {
     this.track(null); this.generation++; this.drawing++; this.end?.disconnect(); this.resizer?.disconnect();
+    this.unlisten?.(); this.unlisten = null; this.board?.destroy(); this.board = null;
     // Only the person's own close of a tab they looked at is a visit: on "Since your last visit", after it was the active
     // tab for VISIT_MS. A reload or an unload of the plugin closes the view as well, before the plugin's onunload: the
     // plugin's `unloading` says so, and then nothing is marked as seen.
@@ -91,14 +116,21 @@ class ActivityView extends ItemView {
   state() { return this.plugin.activityState(); }
   changeFilters(patch) { this.plugin.saveActivityState(patch); this.render(); }
 
-  // The toolbar: the title and the range on the left; search, sources, types, grouping, fold all, refresh and the primary
-  // action on the right. Row 2 holds the active filters. Controls fold into More when the tab is narrow, the least
-  // important first; the primary action never folds.
+  // The toolbar: the title, the view switch and the range on the left; in the list search, sources, types, grouping, fold
+  // all, refresh and the primary action on the right, and row 2 holds the active filters; in the dashboard 编辑布局 and 刷新
+  // (while the layout is edited 添加组件, 恢复默认 and the primary 完成), and row 2 the focused day. Both sets are made
+  // once; the mode shows one of them (controls()). Controls fold into More when the tab is narrow, the least important
+  // first; the primary action never folds.
   build() {
     const root = this.contentEl;
     root.replaceChildren();
+    root.classList.toggle("is-stats", this.mode === "stats");
+    this.listRead = false;
     const head = kit.el(root, "div", "orbit-notify-activity-head"), bar = this.bar = kit.toolbar(head);
     kit.el(bar.start, "span", "orbit-ui-toolbar-title", t("My activity"));
+    this.viewSwitch = kit.segmented(bar.start, { options: [{ id: "feed", label: t("Activity"), icon: "list" }, { id: "stats", label: t("Statistics"), icon: "chart-column" }],
+      value: this.mode, label: t("View"), onChange: mode => this.setMode(mode) });
+    this.viewSwitch.el.dataset.action = "view";
     this.rangeButton = kit.button(bar.start, { label: rangeLabel(this.range), variant: "quiet", trailingIcon: "chevron-down", onClick: () => this.rangeMenu() });
     this.rangeButton.dataset.action = "range"; this.rangeButton.dataset.fold = "2"; this.rangeButton.setAttribute("aria-haspopup", "dialog");
     this.search = kit.search(bar.end, { placeholder: t("Search titles…"), value: this.query, delay: 150, onInput: text => { this.query = text.trim(); this.render(); } });
@@ -116,9 +148,125 @@ class ActivityView extends ItemView {
     this.refreshButton = control("refresh-cw", t("Refresh"), "refresh", "1", () => { void this.read(); }, false);
     this.seen = kit.button(bar.end, { label: t("Mark all as seen"), variant: "primary", onClick: () => this.act(async () => { await this.plugin.markVisit(); this.range = "visit"; await this.read(); }, this.seen) });
     this.seen.dataset.action = "seen";
+    this.listControls = { start: [this.rangeButton], end: [this.search.el, this.sourceButton, this.typeButton, this.groupButton, this.foldButton, this.refreshButton, this.seen] };
+    // The dashboard's controls.
+    this.statsRange = kit.segmented(bar.start, { options: STATS_RANGES.map(days => ({ id: String(days), label: days === 365 ? t("1 year") : t("{count} days", { count: days }) })),
+      value: String(this.state().stats.range), label: t("Range"), onChange: id => this.board?.setRange(Number(id)) });
+    Object.assign(this.statsRange.el.dataset, { action: "stats-range", fold: "2" });
+    const quiet = (label, icon, action, fold, onClick, variant = "quiet") => {
+      const node = kit.button(bar.end, { label, icon, variant, onClick });
+      node.dataset.action = action; if (fold) node.dataset.fold = fold;
+      return node;
+    };
+    this.layoutButton = quiet(t("Edit layout"), "layout-grid", "layout", "1", () => this.board?.setEditing(true));
+    // An explicit refresh first writes the change log's open batches and waits for their words.
+    this.statsRefresh = kit.iconButton(bar.end, { icon: "refresh-cw", label: t("Refresh"), onClick: () => { void this.board?.read({ refresh: true }); } });
+    Object.assign(this.statsRefresh.dataset, { action: "refresh", fold: "1" });
+    this.addButton = quiet(t("Add widget"), "plus", "add-widget", "", () => this.board?.openGallery(this.addButton));
+    this.addButton.setAttribute("aria-haspopup", "dialog");
+    this.resetButton = quiet(t("Restore default"), "rotate-ccw", "reset-layout", "1", () => this.board?.reset());
+    this.doneButton = quiet(t("Done editing"), undefined, "done", "", () => this.board?.setEditing(false), "primary");
+    this.statsControls = { start: [this.statsRange.el], end: [this.layoutButton, this.statsRefresh], editing: [this.addButton, this.resetButton, this.doneButton] };
     this.sub = kit.toolbar(head, { sub: true });
     this.body = kit.el(root, "div", "orbit-notify-activity-body");
+    this.statsHost = kit.el(root, "div", "orbit-notify-activity-stats");
+    this.body.hidden = this.mode === "stats"; this.statsHost.hidden = this.mode !== "stats";
+    this.controls();
     this.labels();
+  }
+  // Shows the toolbar controls of the mode (and of the dashboard's edit mode); the others leave the row.
+  controls() {
+    const stats = this.mode === "stats", editing = stats && Boolean(this.board?.editing), listSet = this.listControls, statsSet = this.statsControls;
+    const start = stats ? statsSet.start : listSet.start, end = stats ? (editing ? statsSet.editing : statsSet.end) : listSet.end, wanted = new Set([...start, ...end]);
+    for (const node of [...listSet.start, ...listSet.end, ...statsSet.start, ...statsSet.end, ...statsSet.editing]) if (!wanted.has(node)) node.remove();
+    // Placed again only when they are not in order yet (a move would drop the focus of a control).
+    for (const [row, list] of [[this.bar.start, start], [this.bar.end, end]]) {
+      const shown = [...row.children].filter(node => list.includes(node));
+      if (shown.length !== list.length || shown.some((node, index) => node !== list[index])) for (const node of list) row.appendChild(node);
+    }
+    this.statsEditing = editing;
+    this.bar.fit();
+  }
+  // Switches between the list and the dashboard; the device keeps the choice. The visit clock runs only in the list.
+  setMode(mode) {
+    if ((mode !== "feed" && mode !== "stats") || mode === this.mode) return;
+    this.mode = mode;
+    this.plugin.saveActivityState({ view: mode });
+    this.track(this.app.workspace.activeLeaf);
+    this.contentEl.classList.toggle("is-stats", mode === "stats");
+    this.viewSwitch.set(mode);
+    if (mode === "stats") this.showStats(); else this.showList();
+  }
+  showList() {
+    if (this.board?.editing) this.board.setEditing(false);
+    this.statsHost.hidden = true; this.body.hidden = false;
+    this.controls(); this.chips(); this.labels();
+    if (!this.listRead) void this.read(); else this.times();
+  }
+  // The dashboard, made on its first showing; every showing reads again (a read takes milliseconds). There is no history
+  // to fill in here: the statistics estimate the days before their first run themselves.
+  showStats() {
+    this.body.hidden = true; this.statsHost.hidden = false;
+    this.board ||= createStatsBoard({
+      host: this.statsHost, model: ownModel(), state: this.state().stats, logger: this.plugin.logger,
+      load: ({ days, refresh }) => this.plugin.statsData({ days, fresh: refresh === true }),
+      saveState: stats => this.plugin.saveActivityState({ stats }),
+      onState: () => this.statsLabels(),
+      openFolder: path => this.revealFolder(path),
+      notify: text => new Notice(text),
+    });
+    this.listen();
+    this.controls(); this.statsLabels();
+    this.stale = false;
+    void this.board.read();
+  }
+  // The statistics' news (changed days, at most every 10 seconds; and the end of their first reading of the notes): the
+  // dashboard reads again, quietly, while it is shown; a tab in the background reads when it comes to the front. The
+  // listener goes when the view closes. A dashboard restored at start opens before the statistics exist: it listens once
+  // Notify's start has made them.
+  listen() {
+    const stats = this.plugin.changeStats;
+    if (this.unlisten) return;
+    if (typeof stats?.onChange !== "function") {
+      if (!this.waitingForStats && this.plugin.active) {
+        this.waitingForStats = true;
+        void this.plugin.logStart?.then(() => { this.waitingForStats = false; if (this.board && typeof this.plugin.changeStats?.onChange === "function") this.listen(); });
+      }
+      return;
+    }
+    this.unlisten = stats.onChange(() => {
+      if (this.mode !== "stats" || !this.board) return;
+      if (this.contentEl.isShown?.() === false) { this.stale = true; return; }
+      this.stale = false;
+      void this.board.read({ quiet: true });
+    });
+  }
+  // The dashboard's toolbar as the board stands: the range, the edit mode's controls, the refresh's spinner and the focused
+  // day in row 2. A dashboard that opened before the statistics started listens once they have.
+  statsLabels() {
+    const board = this.board;
+    if (this.mode !== "stats" || !board || !this.statsRange) return;
+    this.listen();
+    this.statsRange.set(String(board.range));
+    this.statsRefresh.classList.toggle("is-loading", board.busy);
+    if (board.busy) this.statsRefresh.setAttribute("aria-busy", "true"); else this.statsRefresh.removeAttribute("aria-busy");
+    if (Boolean(board.editing) !== Boolean(this.statsEditing)) this.controls();
+    const { start } = this.sub;
+    start.replaceChildren();
+    if (board.day) {
+      const chip = kit.valueChip(start, { icon: "calendar", value: dateText(board.day, "day"), title: t("Focused day"), onRemove: () => this.board?.setDay(null) });
+      chip.dataset.action = "day"; chip.dataset.day = board.day;
+    }
+    this.bar.fit();
+  }
+  // A folder of the dashboard in the file explorer (with Split View on, in the section that holds it: Split View wraps the
+  // explorer's revealInFolder).
+  revealFolder(path) {
+    const folder = this.app.vault.getAbstractFileByPath(path), explorer = this.app.workspace.getLeavesOfType("file-explorer")[0];
+    if (!folder || typeof explorer?.view?.revealInFolder !== "function") return false;
+    explorer.view.revealInFolder(folder);
+    void this.app.workspace.revealLeaf?.(explorer);
+    return true;
   }
   // The range button names the range; the filter buttons count what they hold; the fold button says what it does next.
   labels() {
@@ -147,6 +295,7 @@ class ActivityView extends ItemView {
   // calls the view's Component load, which must stay Obsidian's, or the events registered in onOpen are never released.
   async read() {
     const generation = ++this.generation;
+    this.listRead = true;
     this.drawing++; this.end?.disconnect(); this.end = null; this.data = null; this.expanded.clear();
     this.labels();
     this.body.replaceChildren();
@@ -459,7 +608,7 @@ class ActivityView extends ItemView {
   }
   // Row 2: one chip per active filter, then Clear; the kit hides the row while it is empty.
   chips() {
-    if (!this.sub) return;
+    if (!this.sub || this.mode !== "feed") return;
     const { start } = this.sub, state = this.state();
     start.replaceChildren();
     const few = names => (names.length > 2 ? `${names.slice(0, 2).join("、")} +${names.length - 2}` : names.join("、"));
@@ -475,19 +624,20 @@ class ActivityView extends ItemView {
 
 // The view as plugin methods (mixed into the plugin like its other parts).
 class Activity {
-  // The view's device state: grouping, chosen sources, hidden types and folded groups.
+  // The view's device state: grouping, chosen sources, hidden types, folded groups, the mode and the dashboard's choices.
   activityState() { return this.device?.activity || activityState(null); }
   saveActivityState(patch) { this.saveDevice({ activity: activityState({ ...this.activityState(), ...patch }) }, { quiet: true }); }
-  // What the view shows for a range: { at (when it was read), since, more, events }. The change log is read now; the
-  // titles of tasks come from the record service, and a task that no longer exists is left out.
+  // What the view shows for a range: { at (when it was read), since, more, events }. The change log is read now (once it
+  // has started: startedLog waits for that); the titles of tasks come from the record service, and a task that no longer
+  // exists is left out.
   async activityData(range) {
-    if (!this.changeLog) throw new Error(this.changeLogError?.message || t("The change log starts once Obsidian has loaded the vault."));
+    const log = await this.startedLog();
     await this.ensureStore();
     const at = Date.now();
     let since = range === "today" ? new Date(new Date(at).setHours(0, 0, 0, 0)).getTime() : at - (range === "month" ? 30 : 7) * DAY;
     if (range === "visit") { const visit = this.store().get("visit:at"); if (Number.isSafeInteger(visit) && visit > 0) since = visit; }
     const span = this.logger?.span?.("notify.activity");
-    const { entries, more } = await this.changeLog.read({ since, limit: MAX_ENTRIES });
+    const { entries, more } = await log.read({ since, limit: MAX_ENTRIES });
     const vault = this.app.vault, exists = path => Boolean(vault.getAbstractFileByPath(path));
     // Notes and files the view shows: not hidden, not among Obsidian's excluded files, not Orbit's own.
     const shown = path => typeof path === "string" && safePath(path, "") && !protectedPath(path) && !archivedPath(path, this.app) && !inStore(path) && !isPersonalTaskPath(path, this.app);
@@ -533,7 +683,7 @@ class Activity {
     const workspace = this.app.workspace;
     let leaf = workspace.getLeavesOfType(ACTIVITY).find(item => item.getRoot?.() === workspace.rootSplit);
     const open = leaf?.view instanceof ActivityView ? leaf.view : null;
-    if (open && focus) void open.read();
+    if (open && focus) void (open.mode === "stats" ? open.board?.read() : open.read());
     if (!leaf) {
       const previous = workspace.getMostRecentLeaf?.(workspace.rootSplit) || null;
       leaf = workspace.getLeaf("tab");
@@ -572,13 +722,16 @@ class Activity {
 }
 
 // The view's device state, as read from local storage or a patch: grouping (day, source or folder), chosen sources (none:
-// both), hidden types (moves by default), and folded groups (key → false; the newest FOLDS_MAX kept).
+// both), hidden types (moves by default), folded groups (key → false; the newest FOLDS_MAX kept), the view (the list,
+// "feed", or the dashboard, "stats") and the dashboard's choices (stats-view.js boardState: range, layout, hidden tiles,
+// each tile's metric and table twin, the layout's version).
 function activityState(value) {
   const list = (items, test, max) => (Array.isArray(items) ? [...new Set(items.filter(test))].slice(0, max) : null);
   const folds = value?.folds && typeof value.folds === "object" && !Array.isArray(value.folds)
     ? Object.fromEntries(Object.entries(value.folds).filter(([key, open]) => typeof key === "string" && key.length <= 300 && open === false).slice(-FOLDS_MAX)) : {};
   return { grouping: GROUPINGS.includes(value?.grouping) ? value.grouping : "day", sources: list(value?.sources, id => SOURCES.includes(id), SOURCES.length) || [],
-    hidden: list(value?.hidden, id => rows.TYPE_IDS.includes(id), rows.TYPE_IDS.length) || [...rows.HIDDEN_TYPES], folds };
+    hidden: list(value?.hidden, id => rows.TYPE_IDS.includes(id), rows.TYPE_IDS.length) || [...rows.HIDDEN_TYPES], folds,
+    view: value?.view === "stats" ? "stats" : "feed", stats: boardState(value?.stats) };
 }
 
 module.exports = { ActivityView, Activity, ACTIVITY, activityState };
