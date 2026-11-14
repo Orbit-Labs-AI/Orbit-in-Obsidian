@@ -14,9 +14,14 @@ My activity gets a second view: a statistics board of your vault, counted on you
 - **Word counts by line.** Orbit Notify now counts the words that each change added and removed, on the visible text of a note's lines before and after it. For the notes open in an editor and the 64 changed or opened last it counts the words that changed (one word changed is one word; bold, links, ticked boxes and renumbered lists count nothing); other notes count whole changed lines; drawings count no words. The counts are kept per day beside the activity log (`stats/<YYYY-MM>.json`, the current month and the 13 before it), with each day's 400 most frequent words and their counts, never the text.
 - The agent request `notify.stats` returns the statistics of 7, 30, 90 or 365 days.
 
+### Fixed
+
+- **My activity at start.** A My activity tab that was in front when Obsidian started showed "The change log starts once Obsidian has loaded the vault." and stayed so until you clicked Refresh (0.0.3 too). It now shows that it is loading and then its list or board, and the board follows new numbers from then on.
+- **Quitting right after typing.** With Orbit Notify on, quitting Obsidian before an editor had saved what you just typed closed the window but left Obsidian running on macOS (0.0.3 too). Obsidian now quits at once, and those last words still count as yours in My activity and the statistics.
+
 ### Notes
 
-- The numbers are per device and are not added up across your devices. The score counts only days with real word counts, from the statistics' first run on a device. Earlier days have no word counts: they come from the activity log where it has entries, and before that from the notes' file times, which alone carry ≈ in the daily table; the heatmap shows them by pages changed.
+- The numbers are per device and are not added up across your devices. The score counts only days with real word counts, from the statistics' first run on a device. Earlier days have no word counts: they come from the activity log where it has entries, and before that from the notes' file times, which alone carry ≈ in the daily table; the heatmap shows them by pages changed. Days estimated from file times count in no figure, no comparison with the period before, and none of active folders, active hours, related folders and keywords.
 - The board and its tiles are the same code as the statistics dashboard of Orbit Collab, with Orbit Personal's own model: no ranking and nothing to narrow to.
 
 ## 0.0.3 — 2026-11-13
