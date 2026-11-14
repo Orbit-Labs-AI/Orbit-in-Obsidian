@@ -1,91 +1,90 @@
 #!/usr/bin/env node
-import { readFile, writeFile, lstat, mkdir, copyFile, readdir } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const license = await readFile(path.join(root, '../LICENSE'), 'utf8');
-const args = process.argv.slice(2), check = args.includes('--check');
-// --out <dir> writes development bundles to <dir>/<plugin>/ (main.js, manifest.json, styles.css) for an isolated
-// test vault; it never rewrites the repository bundles or the native mirror.
-const outIndex = args.indexOf('--out'), out = outIndex >= 0 ? args[outIndex + 1] : null;
-if (outIndex >= 0 && (!out || check)) throw new Error('Usage: node build.mjs [--check | --out <dir>]');
-if (args.some((arg, index) => arg !== '--check' && arg !== '--out' && index !== outIndex + 1)) throw new Error('Usage: node build.mjs [--check | --out <dir>]');
-// The native notification implementation has one source in pi-notify. Keep a
-// generated Obsidian-local mirror so installed bundles remain self-contained.
-const nativeTarget = path.join(root, 'orbit-collab-core/native-notification.js');
-const nativeSource = '// Generated from Pi/pi-notify/shared/notification.js. Do not edit.\n' + await readFile(path.join(root, '../Pi/pi-notify/shared/notification.js'), 'utf8');
+"use strict";
+
+import { lstat, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { computeSuiteBuild, runSuiteBuild } from "../orbit-core/build/bundler.mjs";
+
+const coreDir = path.dirname(fileURLToPath(import.meta.url));
+const obsidianRoot = path.resolve(coreDir, "..");
+const repoRoot = path.resolve(obsidianRoot, "..");
+
+const args = process.argv.slice(2);
+const check = args.includes("--check");
+const outIndex = args.indexOf("--out");
+const out = outIndex >= 0 ? args[outIndex + 1] : null;
+if (outIndex >= 0 && (!out || check)) throw new Error("Usage: node build.mjs [--check | --out <dir>]");
+if (args.some((arg, index) => arg !== "--check" && arg !== "--out" && index !== outIndex + 1)) {
+  throw new Error("Usage: node build.mjs [--check | --out <dir>]");
+}
+
+// Keep the Obsidian-local mirror of Pi's notification formatter synchronized.
+const nativeTarget = path.join(coreDir, "native-notification.js");
+const nativeSource = "// Generated from Pi/pi-notify/shared/notification.js. Do not edit.\n"
+  + await readFile(path.join(repoRoot, "Pi/pi-notify/shared/notification.js"), "utf8");
+
 if (out) {
-  if (await readFile(nativeTarget, 'utf8') !== nativeSource) throw new Error('Stale native notification mirror; run node build.mjs first');
+  if (await readFile(nativeTarget, "utf8") !== nativeSource) {
+    throw new Error("Stale native notification mirror; run node build.mjs first");
+  }
 } else if (check) {
-  if (await readFile(nativeTarget, 'utf8') !== nativeSource) throw new Error('Stale native notification mirror');
+  if (await readFile(nativeTarget, "utf8") !== nativeSource) {
+    throw new Error("Stale native notification mirror");
+  }
 } else {
-  try { if ((await lstat(nativeTarget)).isSymbolicLink()) throw new Error('Refusing symlinked native notification mirror'); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  try {
+    if ((await lstat(nativeTarget)).isSymbolicLink()) {
+      throw new Error("Refusing symlinked native notification mirror");
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   await writeFile(nativeTarget, nativeSource);
 }
-// The bundled plugins, by source folder. A folder joins the build once it has src/plugin.js: Orbit Projects (0.1.0) is
-// new, and Orbit Cards (the folder tweet-card, plugin id orbit-tweet-card) moved from a hand-written main.js into
-// modules in 0.1.0. A development bundle (--out) goes to a folder named after the plugin's id, which is what Obsidian
-// loads it by.
-const exists = async file => { try { await lstat(file); return true; } catch (error) { if (error.code !== 'ENOENT') throw error; return false; } };
-const folders = [];
-for (const name of ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'tweet-card']) {
-  if (await exists(path.join(root, name, 'src/plugin.js'))) folders.push(name);
+
+const exists = async file => {
+  try { await lstat(file); return true; }
+  catch (error) { if (error.code === "ENOENT") return false; throw error; }
+};
+
+const ALL_PLUGINS = [
+  "orbit-identity",
+  "orbit-board",
+  "orbit-decisions",
+  "orbit-comments",
+  "orbit-notify",
+  "orbit-sync",
+  "orbit-projects",
+  "tweet-card",
+  "split-explorer",
+  "diagrams",
+];
+
+const sourcePlugins = [];
+const prebuiltPlugins = [];
+for (const name of ALL_PLUGINS) {
+  if (await exists(path.join(obsidianRoot, name, "src/plugin.js"))) sourcePlugins.push(name);
+  else if (await exists(path.join(obsidianRoot, name, "main.js"))) prebuiltPlugins.push(name);
 }
-for (const name of folders) {
-  const modules = new Map();
-  async function collect(file) {
-    const key = path.relative(root, file).split(path.sep).join('/');
-    if (key.startsWith('../')) throw new Error('Bundle path escaped Obsidian source root');
-    if (modules.has(key)) return key;
-    modules.set(key, '');
-    const source = await readFile(file, 'utf8');
-    const imports = [...source.matchAll(/require\((["'])(\.[^"']+)\1\)/g)];
-    let code = source;
-    for (const match of imports.reverse()) {
-      let resolved = path.resolve(path.dirname(file), match[2]);
-      if (!path.extname(resolved)) resolved += '.js';
-      try { await lstat(resolved); }
-      catch (error) {
-        if (match[2] !== './core' || error.code !== 'ENOENT') throw error;
-        resolved = path.join(root, 'orbit-collab-core/core.js');
-      }
-      const dependency = await collect(resolved);
-      code = code.slice(0, match.index) + `__orbitUse(${JSON.stringify(dependency)})` + code.slice(match.index + match[0].length);
-    }
-    modules.set(key, code); return key;
-  }
-  const entry = await collect(path.join(root, name, 'src/plugin.js'));
-  const definitions = [...modules].map(([id, code]) => `${JSON.stringify(id)}: (module, exports) => {\n${code}\n}`).join(',\n');
-  const bundle = `// Generated by orbit-collab-core/build.mjs. Do not edit this installed copy.\n/*\n${license.trim()}\n*/\n"use strict";\nconst __orbitModules = {\n${definitions}\n};\nconst __orbitCache = new Map();\nfunction __orbitUse(id) {\n  if (__orbitCache.has(id)) return __orbitCache.get(id).exports;\n  const instance = { exports: {} }; __orbitCache.set(id, instance);\n  __orbitModules[id](instance, instance.exports); return instance.exports;\n}\nmodule.exports = __orbitUse(${JSON.stringify(entry)});\n`;
-  const target = path.join(root, name, 'main.js');
-  // A plugin with a styles/ folder gets styles.css generated from its parts in file-name order; others keep a hand-written styles.css.
-  const partsFolder = path.join(root, name, 'styles');
-  let parts = null;
-  try { parts = (await readdir(partsFolder)).filter(file => file.endsWith('.css')).sort(); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const stylesheet = parts && `/* Generated by orbit-collab-core/build.mjs from ${name}/styles/*.css. Edit those files, not this one. */\n`
-    + (await Promise.all(parts.map(async file => `\n/* --- styles/${file} --- */\n${(await readFile(path.join(partsFolder, file), 'utf8')).trimEnd()}\n`))).join('');
-  const styleTarget = path.join(root, name, 'styles.css');
-  if (out) {
-    const folder = path.resolve(out, JSON.parse(await readFile(path.join(root, name, 'manifest.json'), 'utf8')).id);
-    await mkdir(folder, { recursive: true });
-    await writeFile(path.join(folder, 'main.js'), bundle);
-    await copyFile(path.join(root, name, 'manifest.json'), path.join(folder, 'manifest.json'));
-    if (stylesheet) await writeFile(path.join(folder, 'styles.css'), stylesheet);
-    else await copyFile(styleTarget, path.join(folder, 'styles.css'));
-    console.log(`Built ${name} into ${folder}`);
-    continue;
-  }
-  if (check) {
-    if (await readFile(target, 'utf8') !== bundle) throw new Error(`Stale generated bundle: ${name}/main.js`);
-    if (stylesheet && await readFile(styleTarget, 'utf8') !== stylesheet) throw new Error(`Stale generated stylesheet: ${name}/styles.css`);
-  } else {
-    for (const [file, content] of [[target, bundle], ...(stylesheet ? [[styleTarget, stylesheet]] : [])]) {
-      try { if ((await lstat(file)).isSymbolicLink()) throw new Error(`Refusing symlink ${file}`); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
-      await writeFile(file, content);
-    }
-  }
-  console.log(`${check ? 'Verified' : 'Built'} ${name}/main.js${stylesheet ? ' and styles.css' : ''}`);
-}
+
+const suite = JSON.parse(await readFile(path.join(coreDir, "suite.json"), "utf8"));
+const suiteBuild = computeSuiteBuild({
+  repoRoot,
+  suiteVersion: suite.version,
+  suiteDate: suite.date,
+});
+
+await runSuiteBuild({
+  obsidianRoot,
+  repoRoot,
+  coreStylesRoot: path.join(obsidianRoot, "orbit-core/styles"),
+  sourcePlugins,
+  prebuiltPlugins,
+  banner: "// Generated by orbit-collab-core/build.mjs. Do not edit this installed copy.",
+  styleBanner: name => `/* Generated by orbit-collab-core/build.mjs from ${name}/styles/*.css. Edit those files, not this one. */`,
+  fallbackResolve: specifier => (specifier === "./core" ? path.join(coreDir, "core.js") : null),
+  suiteBuild,
+  args,
+});

@@ -1,0 +1,96 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const md = require("../collab/markdown.js");
+const fm = require("../markdown/frontmatter.js");
+
+const members = [
+  { id: "alice", label: "Alice" },
+  { id: "bob", label: "Bob" },
+];
+
+describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)", () => {
+  it("parses frontmatter and checks bodyEquivalence across BOM/CRLF/trailing lines", () => {
+    const a = "\uFEFF---\r\nupdated: 2026-11-14\r\n---\r\n# Hello\r\n\r\nBody\r\n\r\n";
+    const b = "---\nupdated: 2026-11-15\n---\n# Hello\n\nBody\n";
+    assert.equal(fm.bodyEquivalent(a, b), true);
+  });
+
+  it("sets paragraph anchorLine unconditionally to ownEnd (V3-16)", () => {
+    const raw = "# Unlisted\n\nLine one\nLine two @bob\nLine three\n";
+    const records = md.scanMarkdown("Notes/p.md", raw, null, members);
+    const para = records.find(r => r.source.structure === "paragraph");
+    assert.ok(para, "expected standalone paragraph item for @bob");
+    assert.equal(para.source.anchorLine, para.source.endLine);
+
+    const patched = md.patchBlock(raw, para, { title: "Line one" }, false, members);
+    const patchedLines = patched.split("\n");
+    assert.match(patchedLines[para.source.endLine], new RegExp(`\\^orbit-${para.id}$`));
+  });
+
+  it("handles GFM table cells and avoids attaching block anchors to pipe rows or fences (S4-01)", () => {
+    const tableRaw = [
+      "| Task | Owner |",
+      "| --- | --- |",
+      "| Ship release | @alice |",
+      "",
+      "After table",
+    ].join("\n");
+    const records = md.scanMarkdown("Notes/table.md", tableRaw, null, members);
+    assert.equal(records.length, 1);
+    assert.equal(records[0].source.structure, "table");
+    assert.deepEqual(records[0].assignees, ["alice"]);
+
+    const patchedTable = md.patchBlock(tableRaw, records[0], {}, false, members);
+    const outLines = patchedTable.split("\n");
+    assert.ok(!outLines[2].includes("^orbit-"), "must not corrupt GFM table cell syntax");
+    assert.ok(outLines.includes(`^orbit-${records[0].id}`));
+
+    // Fence opener inside paragraph must never receive trailing ^orbit anchor
+    const fencedPara = "Intro @alice\n```js\nconsole.log(1);\n```\n";
+    const fenceRecords = md.scanMarkdown("Notes/fence.md", fencedPara, null, members);
+    assert.equal(fenceRecords.length, 1);
+    const patchedFence = md.patchBlock(fencedPara, fenceRecords[0], { title: "Intro @alice" }, false, members);
+    assert.ok(!patchedFence.includes("```js ^orbit-"));
+  });
+
+  it("preserves callout [!type][+-]? markers and avoids placing block ID on callout header (S4-01, V3-30)", () => {
+    const raw = "> [!warning]+ Check deploy @alice\n> Verify rollback plan\n";
+    const records = md.scanMarkdown("Notes/callout.md", raw, null, members);
+    assert.equal(records.length, 1);
+    assert.equal(records[0].source.structure, "blockquote");
+
+    const updated = md.patchBlock(raw, records[0], {}, false, members);
+    const lines = updated.split("\n");
+    assert.match(lines[0], /^> \[!warning\]\+ Check deploy @alice$/);
+    assert.ok(!lines[0].includes("orbit-container-id:"), "container id belongs on callout body quote line");
+    assert.match(lines[1], new RegExp(`^> Verify rollback plan <!-- orbit-container-id:${records[0].id} -->$`));
+
+    // Also verify patchBlock title updates preserve > [!type][+-]? marker prefix (V3-30)
+    const quotedTaskRaw = "> [!tip]- Prepare\n> - [ ] Verify steps @alice\n";
+    const taskRecords = md.scanMarkdown("Notes/callout-task.md", quotedTaskRaw, null, members);
+    const taskRec = taskRecords.find(r => r.nativeKind === "todo");
+    assert.ok(taskRec);
+    const updatedTask = md.patchBlock(quotedTaskRaw, taskRec, { title: "Verify updated steps" }, false, members);
+    assert.match(updatedTask, /^> \[!tip\]- Prepare\n> - \[ \] Verify updated steps/m);
+
+    const syntheticCalloutLine = "> [!note]+ Original @alice\n";
+    const digest = md.digest(syntheticCalloutLine);
+    const patchedPrefix = md.patchBlock(syntheticCalloutLine, {
+      id: "11111111-1111-4111-8111-111111111111",
+      source: {
+        line: 0,
+        endLine: 0,
+        primaryLine: 0,
+        anchorLine: 0,
+        structure: "paragraph",
+        text: "> [!note]+ Original @alice",
+        hash: md.digest("> [!note]+ Original @alice"),
+        documentHash: digest,
+      },
+    }, { title: "Edited" }, false, members);
+    assert.match(patchedPrefix, /^> \[!note\]\+ Edited/);
+  });
+});

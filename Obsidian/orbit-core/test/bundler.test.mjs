@@ -1,0 +1,211 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+
+import {
+  bundleCommonJs,
+  collectCoreStyles,
+  computeSuiteBuild,
+  lexicalScanRequires,
+  runSuiteBuild,
+  stripCoreStyleBlock,
+  styleLayersForModules,
+} from "../build/bundler.mjs";
+
+describe("orbit-core bundler lexical scanner", () => {
+  it("ignores require calls inside comments, strings, regexes, and property accesses", () => {
+    const src = `
+      // require("./commented-single")
+      /*
+        require("./commented-block")
+      */
+      const s1 = 'require("./single-quoted")';
+      const s2 = "require(\\"./double-quoted\\")";
+      const s3 = \`require("./plain-template")\`;
+      const r1 = /require("\\.\\/regex")/;
+      const div = 10 / 2;
+      const afterDiv = a / require("./real-after-div");
+      const prop = obj.require("./method-call");
+      const optProp = obj?.require("./optional-method");
+      function require(x) { return x; }
+      const nested = \`prefix \${\`inner \${require("./in-nested-tpl")}\`} suffix \${require("./in-tpl-2")}\`;
+      const json = require('./data.json');
+    `;
+    const found = lexicalScanRequires(src).map(r => r.specifier);
+    assert.deepEqual(found, [
+      "./real-after-div",
+      "./in-nested-tpl",
+      "./in-tpl-2",
+      "./data.json",
+    ]);
+  });
+
+  it("handles escaped quotes and regex character classes before real requires", () => {
+    const src = `
+      const re = /[\\/require("./not-a-require")]/g;
+      const esc = "foo\\\\";
+      const ok = require("./after-escape");
+    `;
+    const found = lexicalScanRequires(src).map(r => r.specifier);
+    assert.deepEqual(found, ["./after-escape"]);
+  });
+});
+
+describe("orbit-core bundler", () => {
+  it("bundles relative CJS, .json, dedupes symlink/duplicate modules, injects SUITE_BUILD, and rejects disallowed imports", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-bundler-"));
+    try {
+      const obsidianRoot = path.join(tmp, "Obsidian");
+      const pluginDir = path.join(obsidianRoot, "sample-plugin", "src");
+      const sharedDir = path.join(obsidianRoot, "orbit-core", "shared");
+      await mkdir(pluginDir, { recursive: true });
+      await mkdir(sharedDir, { recursive: true });
+
+      await writeFile(path.join(sharedDir, "meta.json"), JSON.stringify({ name: "Orbit", count: 2 }));
+      await writeFile(path.join(sharedDir, "counter.js"), `
+        let hits = 0;
+        const meta = require("./meta.json");
+        exports.bump = () => (++hits) + ":" + meta.count;
+      `);
+      await symlink(path.join(sharedDir, "counter.js"), path.join(sharedDir, "counter-alias.js"));
+      await writeFile(path.join(pluginDir, "helper.js"), `
+        const counter = require("../../orbit-core/shared/counter-alias");
+        exports.help = () => counter.bump();
+      `);
+      await writeFile(path.join(pluginDir, "plugin.js"), `
+        const obsidian = require("obsidian");
+        const c1 = require("../../orbit-core/shared/counter");
+        const helper = require("./helper");
+        const ignored = "require('./nope')";
+        module.exports = { obsidian, a: c1.bump(), b: helper.help(), build: __ORBIT_SUITE_BUILD__, ignored };
+      `);
+
+      const out = await bundleCommonJs({
+        entryFile: path.join(pluginDir, "plugin.js"),
+        sourceRoot: obsidianRoot,
+        suiteBuild: "0.1.0+2026.11.14.abc1234",
+      });
+
+      assert.equal(out.modules.length, 4);
+      const sandboxModule = { exports: {} };
+      const fn = vm.runInNewContext(
+        `(function(require, module, exports){ ${out.bundle} })`,
+        {},
+        { filename: "bundle.js" },
+      );
+      fn((id) => ({ id }), sandboxModule, sandboxModule.exports);
+      assert.equal(sandboxModule.exports.a, "1:2");
+      assert.equal(sandboxModule.exports.b, "2:2");
+      assert.equal(sandboxModule.exports.build, "0.1.0+2026.11.14.abc1234");
+      assert.equal(sandboxModule.exports.ignored, "require('./nope')");
+
+      // Rejects child_process when forbidChildProcess is set.
+      await writeFile(path.join(sharedDir, "bad-cp.js"), `module.exports = require("child_process");`);
+      await assert.rejects(
+        bundleCommonJs({
+          entryFile: path.join(sharedDir, "bad-cp.js"),
+          sourceRoot: obsidianRoot,
+          forbidChildProcess: true,
+        }),
+        /Disallowed external require|child_process/,
+      );
+
+      // Rejects banned content inside personal-like builds.
+      await writeFile(path.join(sharedDir, "bad-term.js"), `module.exports = { label: "team" };`);
+      await assert.rejects(
+        bundleCommonJs({
+          entryFile: path.join(sharedDir, "bad-term.js"),
+          sourceRoot: obsidianRoot,
+          bannedPattern: /\bteam\b/i,
+        }),
+        /banned-content/,
+      );
+
+      // Rejects escapes outside allowed source roots.
+      const outside = path.join(tmp, "outside.js");
+      await writeFile(outside, `module.exports = 42;`);
+      await writeFile(path.join(pluginDir, "escape.js"), `module.exports = require("../../../outside");`);
+      await assert.rejects(
+        bundleCommonJs({
+          entryFile: path.join(pluginDir, "escape.js"),
+          sourceRoot: obsidianRoot,
+          allowedRoots: [obsidianRoot],
+        }),
+        /escaped allowed source roots/,
+      );
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("collects and strips shared CSS layers and supports runSuiteBuild --out and --check", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "orbit-suite-build-"));
+    try {
+      const obsidianRoot = path.join(tmp, "Obsidian");
+      const stylesDir = path.join(obsidianRoot, "orbit-core", "styles");
+      const uiDir = path.join(obsidianRoot, "orbit-core", "ui");
+      const pluginDir = path.join(obsidianRoot, "alpha-plugin", "src");
+      const outDir = path.join(tmp, "dist");
+      await mkdir(stylesDir, { recursive: true });
+      await mkdir(uiDir, { recursive: true });
+      await mkdir(pluginDir, { recursive: true });
+
+      for (const file of ["tokens.css", "panel.css", "modals.css", "cards.css", "markdown.css"]) {
+        await writeFile(path.join(stylesDir, file), `.${file.replace(".", "-")}{color:red;}`);
+      }
+      await writeFile(path.join(uiDir, "ui-kit.js"), `exports.tag = "kit";`);
+      await writeFile(path.join(pluginDir, "plugin.js"), `const kit = require("../../orbit-core/ui/ui-kit"); module.exports = kit;`);
+      await writeFile(path.join(obsidianRoot, "alpha-plugin", "manifest.json"), JSON.stringify({ id: "alpha-plugin", version: "1.0.0" }));
+      await writeFile(path.join(obsidianRoot, "alpha-plugin", "styles.css"), ".alpha-own{margin:0;}\n");
+
+      const layers = styleLayersForModules(["orbit-core/ui/ui-kit.js"]);
+      assert.deepEqual(layers, ["tokens.css", "panel.css", "modals.css", "cards.css", "markdown.css"]);
+      const collected = await collectCoreStyles(stylesDir, layers);
+      assert.ok(collected.includes(".tokens-css{color:red;}"));
+      assert.equal(stripCoreStyleBlock(`${collected}.alpha-own{margin:0;}\n`), ".alpha-own{margin:0;}\n");
+
+      await runSuiteBuild({
+        obsidianRoot,
+        repoRoot: tmp,
+        sourcePlugins: ["alpha-plugin"],
+        suiteBuild: computeSuiteBuild({ suiteVersion: "1.0.0", suiteDate: "2026-11-14" }),
+        args: [],
+      });
+      await runSuiteBuild({
+        obsidianRoot,
+        repoRoot: tmp,
+        sourcePlugins: ["alpha-plugin"],
+        suiteBuild: computeSuiteBuild({ suiteVersion: "1.0.0", suiteDate: "2026-11-14" }),
+        args: ["--check"],
+      });
+
+      const builtCss = await readFile(path.join(obsidianRoot, "alpha-plugin", "styles.css"), "utf8");
+      assert.ok(builtCss.includes("orbit-core-styles:begin"));
+      assert.ok(builtCss.endsWith(".alpha-own{margin:0;}\n"));
+
+      await runSuiteBuild({
+        obsidianRoot,
+        repoRoot: tmp,
+        sourcePlugins: ["alpha-plugin"],
+        suiteBuild: computeSuiteBuild({ suiteVersion: "1.0.0", suiteDate: "2026-11-14" }),
+        args: ["--out", outDir],
+      });
+      const outMain = await readFile(path.join(outDir, "alpha-plugin", "main.js"), "utf8");
+      assert.ok(outMain.includes("1.0.0+2026.11.14"));
+
+      // Path-aware CSS selection: shared orbit-core/ui/* never injects collab-people.css, while orbit-core/collab/* does.
+      assert.ok(!styleLayersForModules(["orbit-core/ui/ui-kit.js"]).includes("collab-people.css"));
+      assert.ok(!styleLayersForModules(["orbit-core/ui/pickers.js"]).includes("collab-people.css"));
+      assert.ok(!styleLayersForModules(["orbit-core/ui/trajectory.js"]).includes("collab-people.css"));
+      assert.ok(styleLayersForModules(["orbit-core/collab/ui-kit.js"]).includes("collab-people.css"));
+      assert.ok(styleLayersForModules(["orbit-core/collab/pickers.js"]).includes("collab-people.css"));
+      assert.ok(styleLayersForModules(["orbit-core/collab/trajectory.js"]).includes("collab-people.css"));
+      assert.ok(styleLayersForModules(["orbit-core/collab/changes.js"]).includes("collab-people.css"));
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
