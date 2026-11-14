@@ -3,7 +3,7 @@
 // member's profile and a document's priority and permission.
 const { Modal, TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
 const { renderPerson, pickMembers, validateAlias, mentionToken, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { splitFrontmatter, digest } = require("../../orbit-collab-core/markdown");
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy } = require("../../orbit-collab-core/permissions");

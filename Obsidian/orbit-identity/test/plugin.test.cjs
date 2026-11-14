@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
@@ -139,22 +140,27 @@ function fixture(options = {}) {
     safeNotePath: (notePath) => notePath !== "core-denied.md",
   };
   const module = { exports: {} };
-  const sandbox = vm.createContext({ window, console });
+  const sandbox = vm.createContext({ window, console, setTimeout, clearTimeout });
   const factory = new vm.Script(`(function(require, module, exports) { ${source}\n})`, { filename: "plugin.js" }).runInContext(sandbox);
   // One translation catalog for the plugin and the modules it loads, as in the bundle (the dialogs moved into their own
   // modules in 0.1.0-dev.5 and translate with the plugin's language).
-  const i18n = loadLocal(path.resolve(__dirname, "../../orbit-collab-core/i18n.js"), obsidian);
+  const i18n = loadLocal(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"), obsidian);
+  const realVaultPaths = loadLocal(path.resolve(__dirname, "../../orbit-core/storage/vault-paths.js"), obsidian, { core });
+  const vaultPathsOverride = { ...realVaultPaths, safeNotePath: core.safeNotePath };
   const overrides = {
     "../../orbit-collab-core/i18n": i18n,
     "../orbit-collab-core/i18n": i18n,
     "./i18n": i18n,
     "../../orbit-core/runtime/i18n": i18n,
     "../runtime/i18n": i18n,
+    "../../orbit-core/collab/journal": core,
+    "../../orbit-core/storage/vault-paths": vaultPathsOverride,
   };
   factory((name) => {
     if (name === "obsidian") return obsidian;
-    if (name === "./core") return core;
-    if (name === "../../orbit-collab-core/i18n") return i18n;
+    if (name === "./core" || name === "../../orbit-core/collab/journal") return core;
+    if (overrides[name]) return overrides[name];
+    if (name.startsWith("node:")) return require(name);
     // Identity's own modules (src/*.js, 0.1.0-dev.5) and orbit-core helpers load like the shared core's.
     if (name.startsWith("../../orbit-collab-core/") || name.startsWith("../../orbit-core/") || /^\.\/[a-z-]+$/.test(name)) {
       return loadLocal(path.resolve(__dirname, "../src", `${name}.js`), obsidian, { core, overrides });
@@ -523,4 +529,91 @@ test("merged roster distinguishes registry suggestions from actual self-join rec
   assert.equal(members.find(m => m.id === "octocat").joined, true);
   assert.equal(members.find(m => m.id === "bob").joined, false);
   assert.equal(state.writes.length, 0);
+});
+
+test("V2-ARCH-08 (#92.2): writePerf writes perf locally to .git/orbit-sync/diagnostics while warn/error go to place(diagnostics)", async (t) => {
+  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-identity-perf-"));
+  t.after(() => fs.rmSync(tmpVault, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(tmpVault, ".git"));
+
+  const obsidian = { Notice: class {}, Modal: class {}, EditorSuggest: class {}, setIcon() {} };
+  const i18n = loadLocal(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"), obsidian);
+  const storeLayout = loadLocal(path.resolve(__dirname, "../../orbit-collab-core/store-layout.js"), obsidian);
+  storeLayout.setStoreRoot("Collaboration");
+  storeLayout.setLayout(2);
+
+  const diagnostics = loadLocal(path.resolve(__dirname, "../../orbit-core/runtime/diagnostics.js"), obsidian);
+  const overrides = {
+    "../../orbit-core/runtime/i18n": i18n,
+    "../../orbit-core/runtime/diagnostics": diagnostics,
+    "../../orbit-collab-core/store-layout": storeLayout,
+    "../../orbit-collab-core/i18n": i18n,
+  };
+  const { configureDiagnosticsSink } = loadLocal(path.resolve(__dirname, "../src/store-ops.js"), obsidian, { overrides });
+
+  const trackedFiles = new Map();
+  const app = {
+    vault: {
+      adapter: {
+        getBasePath: () => tmpVault,
+        exists: async p => trackedFiles.has(p),
+        read: async p => trackedFiles.get(p) ?? "",
+        write: async (p, content) => { trackedFiles.set(p, content); },
+        append: async (p, content) => { trackedFiles.set(p, (trackedFiles.get(p) ?? "") + content); },
+        mkdir: async () => {},
+      },
+    },
+  };
+  const plugin = {
+    app,
+    disposed: false,
+    storeMoving: false,
+    layoutStarted: true,
+    getActor: () => "octocat",
+    isAdmin: () => false,
+    deviceId: () => "11111111-1111-4111-8111-111111111111",
+    ensureFolders: async () => {},
+    logger: diagnostics.createLogger(app, { plugin: "orbit-identity", build: "0.0.9+test" }),
+  };
+
+  configureDiagnosticsSink(plugin);
+  const logger = diagnostics.createLogger(app, { plugin: "orbit-identity", build: "0.0.9+test" });
+  logger.perf("startup.phase", 42, { phase: "boot" });
+  logger.perf("startup.slow", 300, { phase: "boot" });
+  logger.warn("diag.warning", { detail: "check" });
+  logger.error("diag.error", new Error("failed"));
+  await diagnostics.sinkOf(app).flush();
+
+  const sharedEntries = [...trackedFiles.entries()];
+  assert.ok(sharedEntries.length > 0, "warn/error must flush to place('diagnostics')");
+  for (const [trackedPath, raw] of sharedEntries) {
+    assert.ok(trackedPath.startsWith("Collaboration/log/diagnostics/"));
+    assert.match(raw, /diag\.warning/);
+    assert.match(raw, /diag\.error/);
+    assert.doesNotMatch(raw, /startup\.phase/);
+    assert.doesNotMatch(raw, /startup\.slow/);
+    assert.doesNotMatch(raw, /perf\.summary/);
+  }
+
+  const localDir = path.join(tmpVault, ".git", "orbit-sync", "diagnostics");
+  const localFiles = fs.readdirSync(localDir);
+  assert.ok(localFiles.some(name => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)));
+  const todayFile = path.join(localDir, localFiles.find(name => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)));
+  const localLines = fs.readFileSync(todayFile, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.ok(localLines.some(entry => entry.level === "perf" && entry.event === "startup.slow"));
+  assert.ok(localLines.some(entry => entry.level === "perf" && entry.event === "perf.summary" && entry.data?.["startup.phase"]?.n === 1));
+  assert.equal(localLines.some(entry => entry.level === "warn" || entry.level === "error"), false);
+
+  // Symlink guard: refuse symlinked local log files safely.
+  const escapeTarget = path.join(tmpVault, "escape.jsonl");
+  fs.writeFileSync(escapeTarget, "sentinel\n", "utf8");
+  fs.unlinkSync(todayFile);
+  fs.symlinkSync(escapeTarget, todayFile);
+  logger.perf("startup.phase.blocked", 99);
+  await diagnostics.sinkOf(app).flush();
+  assert.equal(fs.readFileSync(escapeTarget, "utf8"), "sentinel\n");
+
+  await logger.dispose();
+  await plugin.logger.dispose();
+  diagnostics.sinkOf(app).configure({});
 });

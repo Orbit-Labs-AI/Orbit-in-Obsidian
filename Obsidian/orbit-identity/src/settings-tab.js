@@ -3,7 +3,7 @@
 const { PluginSettingTab, Setting } = require("obsidian");
 const { LEGACY_ROOT, rootOf, place } = require("../../orbit-collab-core/store-layout");
 const { pickMember } = require("../../orbit-collab-core/people");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { DEFAULT_LAYOUT } = require("../../orbit-collab-core/member-folders");
 const textWidth = require("../../orbit-collab-core/text-width");
 const { teamSettings, messageOf, button, chip, banner, personTag } = require("./ui");

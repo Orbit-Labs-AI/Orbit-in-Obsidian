@@ -1,14 +1,35 @@
 "use strict";
 
 const { Plugin, Notice, TFolder, setIcon } = require("obsidian");
-const { Journal, readIdentity, validLogin, safeNotePath, newId, validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("./core");
+const { Journal, readIdentity } = require("../../orbit-core/collab/journal");
+const { validLogin } = require("../../orbit-core/runtime/login");
+const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
+const { newId } = require("../../orbit-core/runtime/ids");
+const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("../../orbit-core/collab/core-constants");
 const { inStore, place, currentLayout, setLayout, layoutOf, watchLayout, inLayout } = require("../../orbit-collab-core/store-layout");
-const { WorkspaceService, localDate } = require("../../orbit-collab-core/workspace");
+const { WorkspaceService } = require("../../orbit-collab-core/workspace");
+const { todayIso: localDate } = require("../../orbit-core/runtime/dates");
 const { IdentityExtension } = require("../../orbit-collab-core/identity-extension");
 const { ReminderService, LATE_CATEGORIES } = require("../../orbit-collab-core/reminders");
 const { ReviewService } = require("../../orbit-collab-core/review");
 const { renderPerson, pickMember, pickMembers, validateAlias, personColor } = require("../../orbit-collab-core/people");
-const { t, configureI18n } = require("../../orbit-collab-core/i18n");
+const { t, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+
+registerCatalogs([
+  require("../../orbit-core/locales/collab/common"),
+  require("../../orbit-core/locales/collab/identity"),
+  require("../../orbit-core/locales/collab/storage"),
+  require("../../orbit-core/locales/collab/properties"),
+  require("../../orbit-core/locales/collab/reviews"),
+  require("../../orbit-core/locales/collab/notify"),
+  require("../../orbit-core/locales/collab/changes"),
+  require("../../orbit-core/locales/collab/store"),
+  require("../../orbit-core/locales/collab/board-panels"),
+  require("../../orbit-core/locales/collab/board-posts"),
+  require("../../orbit-core/locales/collab/decisions"),
+  require("../../orbit-core/locales/collab/discussion"),
+  require("../../orbit-core/locales/collab/ui-dialogs"),
+]);
 const { assertPhysicalPath, forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PERMISSIONS, configurePermissions } = require("../../orbit-collab-core/permissions");
@@ -959,8 +980,38 @@ class OrbitIdentityPlugin extends Plugin {
       return commentsProvider(this).react(commentId, patch.value, options);
     }
     if (kind === "task" && this.workspaceService && (this.workspaceService.get(id) || !this.journal.get(kind, id))) {
-      if (this.workspaceService.get(id)) return this.workspaceService.updateTask(id, patch, options);
-      if (options?.expectedHeads?.length) throw new Error(t("The source task disappeared. A guarded update never creates a replacement."));
+      const existing = this.workspaceService.get(id);
+      if (!existing && options?.expectedHeads?.length) throw new Error(t("The source task disappeared. A guarded update never creates a replacement."));
+      if (this.access) {
+        await this.access.ready?.();
+        this.assertActive();
+        const guardPath = (action, targetPath) => {
+          if (typeof targetPath !== "string" || !targetPath) return;
+          this.access.assert(action, targetPath);
+        };
+        if (existing) {
+          guardPath("edit", existing.source?.path);
+          guardPath("edit", patch?.note || (!existing.source?.path ? existing.values?.note : ""));
+        } else {
+          if (typeof patch?.path === "string" && patch.path) {
+            const exists = Boolean(this.app.vault.getAbstractFileByPath(patch.path)) || Boolean(await this.app.vault.adapter?.exists?.(patch.path));
+            guardPath(exists ? "edit" : "create", patch.path);
+          } else if (patch?.parentId) {
+            const parent = this.workspaceService.get(patch.parentId);
+            guardPath("edit", parent?.source?.path);
+          } else {
+            const targetActor = (Array.isArray(patch?.assignees) && patch.assignees[0]) || patch?.assignee || this.getActor();
+            const taskFile = this.memberTaskFile?.(targetActor);
+            const targetPath = taskFile?.path || (targetActor ? this.extension?.memberFolders?.folderPaths?.(targetActor)?.tasksPath : "");
+            if (targetPath) {
+              const exists = Boolean(this.app.vault.getAbstractFileByPath(targetPath)) || Boolean(await this.app.vault.adapter?.exists?.(targetPath));
+              guardPath(exists ? "edit" : "create", targetPath);
+            }
+          }
+          guardPath("edit", patch?.note);
+        }
+      }
+      if (existing) return this.workspaceService.updateTask(id, patch, options);
       return this.workspaceService.createTask(patch, id);
     }
     const previous = this.journal.get(kind, id);
@@ -1262,8 +1313,17 @@ class OrbitIdentityPlugin extends Plugin {
       this.validateNotePath(path);
       if (this.getActor() !== actor) throw new Error(t("Your Git identity changed. Review it and try again."));
       const added = localDate();
-      // Never inject Author/orbit_owner into Agent folders (V2-COMP-03 / V3-29).
-      const isAgentSection = vaultPaths.agentFolderOf(path) !== null || this.extension?.sectionOf?.(path) === "agent";
+      // Never inject Author/orbit_owner into Agent folders or while Split Explorer classification is unresolved (V2-COMP-03 / V3-29).
+      let section = vaultPaths.agentFolderOf(path) !== null ? "agent" : this.extension?.sectionOf?.(path);
+      if (section === null) {
+        section = await this.waitForSplitExplorerSection(path, stillRequested);
+        this.assertActive();
+        if (!stillRequested()) return null;
+        if (vault.getAbstractFileByPath(path) || await vault.adapter.exists(path)) {
+          throw new Error(t("A file or folder already exists at this path. Nothing was overwritten; choose a new path."));
+        }
+      }
+      const isAgentSection = section === "agent" || section === null;
       const payload = isAgentSection
         ? { added, updated: added }
         : { added, updated: added, Author: [actor], orbit_owner: actor };
@@ -1272,6 +1332,35 @@ class OrbitIdentityPlugin extends Plugin {
     } finally {
       this.noteCreationPending = false;
     }
+  }
+
+  async waitForSplitExplorerSection(path, stillRequested = () => true) {
+    const deadline = Date.now() + (Number.isFinite(this.splitExplorerReadyTimeoutMs) ? this.splitExplorerReadyTimeoutMs : 500);
+    const read = () => this.extension?.sectionOf?.(path);
+    let current = read();
+    while (current === null && !this.disposed && stillRequested() && Date.now() < deadline) {
+      await new Promise(resolve => {
+        let done = false;
+        const refs = [];
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          for (const ref of refs) this.app.workspace?.offref?.(ref);
+          resolve();
+        };
+        const timer = setTimeout(finish, 20);
+        timer?.unref?.();
+        if (typeof this.app.workspace?.on === "function") {
+          for (const event of ["orbit-split-explorer:changed", "orbit-split-explorer:loaded", "layout-ready"]) {
+            const ref = this.app.workspace.on(event, () => { if (read() !== null) finish(); });
+            if (ref) refs.push(ref);
+          }
+        }
+      });
+      current = read();
+    }
+    return current;
   }
 
   async savePreferences(draft) {

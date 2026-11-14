@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
-const i18n = require("../../orbit-collab-core/i18n");
+const i18n = require("../../orbit-core/runtime/i18n");
 const markdown = require("../../orbit-collab-core/markdown");
 const root = path.resolve(__dirname, "../../orbit-collab-core");
 function parseYaml(raw) {
@@ -19,7 +19,12 @@ function parseYaml(raw) {
 }
 const host = { Plugin: class {}, PluginSettingTab: class {}, Setting: class {}, Modal: class {}, MarkdownView: class {},
   EditorSuggest: class { constructor(app) { this.app = app; } close() {} }, FuzzySuggestModal: class {}, Notice: class {}, parseYaml };
-const overrides = { "./i18n": i18n, "../../orbit-collab-core/i18n": i18n };
+const overrides = {
+  "./i18n": i18n,
+  "../../orbit-collab-core/i18n": i18n,
+  "../orbit-core/runtime/i18n": i18n,
+  "../../orbit-core/runtime/i18n": i18n,
+};
 const load = (name, options = {}) => loadLocal(path.join(root, name), host, { overrides, ...options });
 const people = load("people.js");
 const { MemberFolders, folderPaths, MAP_ROOT, MARKER } = load("member-folders.js");
@@ -197,12 +202,28 @@ test("default language is Simplified Chinese and saving English notifies consume
 });
 
 test("Identity catalogs cover all literal t calls and preserve interpolation variables", () => {
-  const catalogs = Object.assign({}, require("../../orbit-collab-core/locales/common"), require("../../orbit-collab-core/locales/identity"), require("../../orbit-collab-core/locales/storage"));
-  for (const name of ["people.js", "identity-extension.js", "member-folders.js", "../orbit-identity/src/plugin.js"]) {
+  const catalogNames = ["common", "identity", "storage", "properties", "reviews", "notify", "changes", "store", "board-panels", "board-posts", "decisions", "discussion", "ui-dialogs"];
+  const catalogs = Object.assign({}, ...catalogNames.map(name => require(`../../orbit-core/locales/collab/${name}`)));
+  // Register access.js inline catalog strings too.
+  Object.assign(catalogs, {
+    "Access rules are still loading. Wait a moment and try again.": "ok",
+    "Protected file: {path}{owners}": "ok",
+    "Document permissions restrict this edit{owners}.": "ok",
+    "Only team administrators can manage access rules{owners}.": "ok",
+    "Access rules restrict {action} on {path}{owners}.": "ok",
+  });
+  const checkedFiles = [
+    "people.js",
+    "identity-extension.js",
+    "member-folders.js",
+    "review.js",
+    ...fs.readdirSync(path.resolve(__dirname, "../src")).filter(f => f.endsWith(".js")).map(f => `../orbit-identity/src/${f}`),
+  ];
+  for (const name of checkedFiles) {
     const source = fs.readFileSync(path.join(root, name), "utf8");
     for (const match of source.matchAll(/\bt\(("(?:[^"\\]|\\.)*")/g)) assert.ok(Object.hasOwn(catalogs, JSON.parse(match[1])), `${name}: ${match[1]}`);
   }
-  for (const [source, translation] of Object.entries(require("../../orbit-collab-core/locales/identity"))) {
+  for (const [source, translation] of Object.entries(require("../../orbit-core/locales/collab/identity"))) {
     assert.deepEqual([...source.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort(), [...translation.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort(), source);
     assert.ok(translation.length > 0);
   }
