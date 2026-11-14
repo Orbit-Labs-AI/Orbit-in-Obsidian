@@ -15999,11 +15999,12 @@ function topTerms(counts, max = 40) { return [...(counts instanceof Map ? counts
 // work: it is left out, unless a page's name holds it.
 const MIN_PAGES = 3;
 const pathKey = path => { let hash = 0x811c9dc5; for (let i = 0; i < path.length; i++) { hash ^= path.charCodeAt(i); hash = Math.imul(hash, 0x01000193); } return (hash >>> 0).toString(36); };
-// The terms of a page's name. Obsidian's name for a note that has none yet ("Untitled 2", "未命名") says nothing about it.
-const UNNAMED = /^(?:untitled|未命名|无标题|無標題)(?:[ _-]?\d+)?$/iu;
+// The terms of a page's name. Obsidian's name for a note that has none yet ("Untitled 2", "未命名") says nothing about
+// it, and neither does that word at the start of a plugin's default name ("Untitled Kanban" gives "kanban").
+const UNNAMED = /^(?:untitled|未命名|无标题|無標題)(?:[ _-]?\d+)?$/iu, UNNAMED_START = /^(?:untitled|未命名|无标题|無標題)(?=[\s_-]|$)/iu;
 function nameTermsOf(name, { locale = "zh" } = {}) {
   const value = String(name ?? "").trim();
-  return value && !UNNAMED.test(value) ? termCounts(value, { locale }) : new Map();
+  return value && !UNNAMED.test(value) ? termCounts(value.replace(UNNAMED_START, " "), { locale }) : new Map();
 }
 const byPages = (a, b) => b[1].pages - a[1].pages || b[1].named - a[1].named || b[1].times - a[1].times || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 // One series' terms of one day. `pages`: Map of page path → Map of term → times (termCounts of that page's new text);
@@ -16032,7 +16033,7 @@ function dayTerms(pages, { locale = "zh", max = 40, nameOf = null } = {}) {
 function rankTerms(lists, { max = 60, exclude = null } = {}) {
   const terms = new Map();
   for (const list of lists || []) for (const entry of list || []) {
-    if (!Array.isArray(entry) || typeof entry[0] !== "string" || !(entry[1] > 0) || exclude?.has(entry[0])) continue;
+    if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "number" || !(entry[1] > 0) || exclude?.has(entry[0])) continue;
     let item = terms.get(entry[0]);
     if (!item) terms.set(entry[0], item = { value: 0, named: false, many: false, pages: new Set() });
     item.value += entry[1];
