@@ -1,13 +1,13 @@
 # Diagrams
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en-US/orbit-collab/navigation-and-content.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 [![Obsidian](https://img.shields.io/badge/Obsidian-%3E%3D1.14.0-7C3AED?logo=obsidian&logoColor=white)](#requirements)
 
 **Mermaid diagrams in calm colours from your theme, sized to the space they have.**
 
-Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block itself: up to 1.14 with the Mermaid build it bundles (Mermaid 11.13.0 in Obsidian 1.14.5), from 1.15 with Pele, its own renderer of Mermaid syntax (Pele 1.8.0 in Obsidian 1.15.0). Diagrams keeps that renderer and changes what is around it: the colours, the size of each diagram, a full-size view, and one diagram type that Mermaid lacks, the heatmap. It has no dependencies and no build step: `main.js` is the source. From suite 0.0.5 on (Diagrams 0.0.2) it is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
+Diagrams is an Obsidian plugin. Obsidian draws every ` ```mermaid ` block itself: up to 1.14 with the Mermaid build it bundles (Mermaid 11.13.0 in Obsidian 1.14.5), from 1.15 with Pele, its own renderer of Mermaid syntax (Pele 1.8.0 in Obsidian 1.15.0). Diagrams keeps that renderer and changes what is around it: the colours, the size of each diagram, a full-size view, and one diagram type that Mermaid lacks, the heatmap. It is bundled from `src/` by `Obsidian/orbit-collab-core/build.mjs` with standalone `orbit-core-styles` CSS layers. From suite 0.0.5 on (Diagrams 0.0.2) it is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
 
 - [What it does](#what-it-does)
 - [With Obsidian 1.15 and Pele](#with-obsidian-115-and-pele)
@@ -61,12 +61,13 @@ Obsidian 1.15 replaced Mermaid with Pele. Pele reads Mermaid syntax (that of Mer
 
 In a team vault that runs the Orbit collaboration suite, such as TeamHub, the suite installs Diagrams: it is installed and updated with the other suite plugins ([build, install and distribution](../orbit-collab-core/README.md#build-install-and-distribution)), and Orbit Sync shares its build with every member. In other vaults, install it on its own.
 
-Copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/orbit-diagrams/`, or let the script do it:
+Build from the repository root and copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/orbit-diagrams/`, or let the script do it:
 
 ```sh
 git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
-cd orbit-tools/Obsidian/diagrams
-./install.sh /path/to/vault
+cd orbit-tools
+node Obsidian/orbit-collab-core/build.mjs
+./Obsidian/diagrams/install.sh /path/to/vault
 ```
 
 Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Diagrams**. Open notes are drawn again straight away. Updating works the same way; the script never touches the vault's `data.json`. Restart Obsidian, or turn the plugin off and on, to load a new version. Mermaid keeps the heatmap type it loaded first until Obsidian quits; from 0.0.1 on, that type always draws with the plugin that runs, but after an update from a build older than 0.0.1, heatmaps use the new code only once Obsidian restarts.
@@ -202,7 +203,7 @@ obsidian vault=<name> eval code="JSON.stringify(window.orbitDiagramsCheck)"
 
 ## Development and tests
 
-Diagrams has no dependencies and no build step: `main.js` is the source. Node.js 22.19 or newer runs the checks:
+Diagrams is bundled from `src/` into `main.js` and `styles.css` by `node Obsidian/orbit-collab-core/build.mjs`. Node.js 22.19 or newer runs the checks:
 
 ```sh
 cd Obsidian/diagrams

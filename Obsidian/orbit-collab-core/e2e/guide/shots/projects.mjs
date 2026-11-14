@@ -8,6 +8,7 @@ const S = {
   folder: { fn: `$ => $.textRect($.row('产品与研发/轻舟日程', $.pane('middle'))?.querySelector('.nav-folder-title-content'))`, describe: 'the folder name 轻舟日程' },
   openItem: { fn: `$ => $.menuItem('打开项目工作区')`, describe: 'the menu item 打开项目工作区' },
   connect: '.modal.orbit-projects-connect',
+  autoConnect: '.modal.orbit-projects-connect [data-auto-connect="true"]',
   setting: name => ({ fn: `$ => $.field(${JSON.stringify(name)}, $.q('.modal.orbit-projects-connect'))`, describe: `the row ${name} of the connect dialog` }),
   tokenButton: { fn: `$ => $.field('粘贴令牌', $.q('.modal.orbit-projects-connect'))?.querySelector('button')`, describe: 'the 连接 button of 粘贴令牌' },
   view: $ => $.viewEl('orbit-projects'),
@@ -75,10 +76,11 @@ export default [
       await waitFor(host, S.connect, { label: 'the connect dialog' });
     },
     steps: [
-      { target: S.setting('粘贴令牌'), text: '选一种方式连接，必须是你自己的 GitHub 账号。第一种是粘贴一个令牌，' },
-      { target: S.tokenButton, text: '再点它旁边的“连接”。令牌只留在这台电脑上，不要写进任何笔记。' },
-      { target: S.setting('使用 GitHub CLI'), text: '电脑上用 gh auth login 登录过 GitHub CLI 时，可以直接用它。' },
-      { target: S.setting('使用 Git 凭据'), text: '也可以用同步这个库时 Git 已经保存的 github.com 凭据，不会弹出密码框。' },
+      { target: S.autoConnect, text: '优先点“自动使用当前同步的 GitHub 身份（推荐）”旁的连接按钮，直接复用本机已有的同步凭据一键关联你的账号。' },
+      { target: S.setting('粘贴令牌'), text: '也可以手动粘贴一个细粒度个人令牌，' },
+      { target: S.tokenButton, text: '再点它旁边的“连接”。令牌按账号隔离保存在这台电脑的密钥存储里，不要写进任何笔记。' },
+      { target: S.setting('使用 GitHub CLI'), text: '电脑上登录过 GitHub CLI 时，可以直接按你的账号匹配连接。' },
+      { target: S.setting('使用 Git 凭据'), text: '也可以直接读取同步这个库时 Git 已经保存的 github.com 凭据，不会弹出密码框。' },
     ],
     clip: S.connect, alone: true,
   },

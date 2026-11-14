@@ -125,11 +125,16 @@ class TweetCardPlugin extends Plugin {
     void this.probeManagedVault();
     this.restyle();
     for (const doc of this.documents()) listen(this, doc);
-    this.registerEvent(this.app.workspace.on('window-open', (_, win) => {
-      applyStyle(win.document, this.settings);
-      listen(this, win.document);
+    this.registerEvent(this.app.workspace.on('window-open', (win, windowObj) => {
+      const doc = windowObj?.document || win?.doc || win?.document;
+      if (!doc) return;
+      applyStyle(doc, this.settings);
+      listen(this, doc);
     }));
-    this.registerEvent(this.app.workspace.on('window-close', (_, win) => this.windowClosed(win)));
+    this.registerEvent(this.app.workspace.on('window-close', (win, windowObj) => {
+      const targetWin = windowObj || win?.win || win;
+      if (targetWin) this.windowClosed(targetWin);
+    }));
 
     this.registerEditorExtension(editorExtension(this));
     this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
@@ -143,7 +148,17 @@ class TweetCardPlugin extends Plugin {
     for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
       this.registerEvent(this.app.workspace.on(name, () => this.suiteChanged()));
     }
-    this.registerEvent(this.app.workspace.on('orbit-projects:changed', () => this.refreshViews('content', 'github')));
+    this.registerEvent(this.app.workspace.on('orbit-projects:changed', () => {
+      if (this.store) {
+        for (const id of [...this.store.failures.keys()]) {
+          if (id.startsWith('github:')) this.store.failures.delete(id);
+        }
+        for (const [id, entry] of this.store.entries) {
+          if (id.startsWith('github:') && entry) entry.fetched = 0;
+        }
+      }
+      this.refreshViews('content', 'github');
+    }));
     this.registerEvent(this.app.workspace.on('orbit-access:changed', () => this.refreshViews('content')));
   }
 
@@ -329,7 +344,8 @@ class TweetCardPlugin extends Plugin {
       addControls(this, host);
       if (onChange) onChange();
     };
-    const known = force ? null : (this.store.peek(ref) || provider.local?.(ref, this.app) || (this.offline ? { state: 'offline' } : null));
+    const localHit = !force ? provider.local?.(ref, this.app) : null;
+    const known = force ? null : (localHit || this.store.peek(ref) || (this.offline ? { state: 'offline' } : null));
     show(known);
     if (!force && known && !known.stale) return;
     const load = () => {
@@ -739,7 +755,12 @@ async function editLine(plugin, host, accept, edit) {
         if (!change) return text;
         const index = found[0];
         lines[index] = lines[index].slice(0, change.from) + change.insert + lines[index].slice(change.to);
-        return lines.join('\n');
+        const nextText = lines.join('\n');
+        if (savedSection && current) {
+          if (typeof savedSection.text === 'string') savedSection.text = nextText;
+          if (typeof savedSection.digest === 'string') savedSection.digest = sectionDigest(lf(nextText));
+        }
+        return nextText;
       }).catch(() => { change = null; });
     }
   }
@@ -960,9 +981,15 @@ function setCardWidth(host, width, min) {
 // narrower) to the width of the note's text column, and the width it has now. Read once per drag or menu, never per
 // pointer move.
 function widthRange(host) {
-  const parent = host.parentElement, style = host.ownerDocument.defaultView.getComputedStyle(parent);
-  const max = Math.floor(parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
-  return { min: Math.min(host.orbitCard.ref.provider.minWidth, max), max, now: Math.round(host.getBoundingClientRect().width) };
+  const minWidth = host.orbitCard?.ref?.provider?.minWidth || 240;
+  const parent = host.parentElement;
+  const win = host.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+  const style = parent && win?.getComputedStyle ? win.getComputedStyle(parent) : null;
+  const pad = (parseFloat(style?.paddingLeft) || 0) + (parseFloat(style?.paddingRight) || 0);
+  const rawMax = parent ? Math.floor((parent.clientWidth || 0) - pad) : 0;
+  const measuredNow = Math.round(host.getBoundingClientRect?.().width || 0) || host.orbitCard?.width || minWidth;
+  const max = rawMax > 0 ? rawMax : Math.max(minWidth, measuredNow);
+  return { min: Math.min(minWidth, max), max, now: measuredNow };
 }
 
 // Card size, alignment, colours and density are CSS variables and classes on
@@ -1226,12 +1253,25 @@ async function fetchPage(ref) {
   // Not a page (a PDF, an image): the card keeps the short text.
   if (!/text\/html|application\/xhtml\+xml/i.test(type)) return { state: 'ok', data: { v: DATA, site: host, title: '', text: '' } };
   const html = decode(new Uint8Array(response.arrayBuffer).subarray(0, MAX_BYTES), type);
-  const end = html.search(/<\/head\s*>/i);
-  const doc = new DOMParser().parseFromString(end >= 0 ? html.slice(0, end) : html, 'text/html');
+  const bodyStart = html.search(/<body[\s>]/i);
+  const headEnd = html.search(/<\/head\s*>/i);
+  const cut = bodyStart >= 0 ? bodyStart : headEnd;
+  const doc = new DOMParser().parseFromString(cut >= 0 ? html.slice(0, cut) : html, 'text/html');
+  const metaValues = new Map();
+  for (const el of doc.querySelectorAll('meta')) {
+    const content = el.getAttribute('content');
+    if (!content || !content.trim()) continue;
+    for (const attr of ['property', 'name', 'itemprop']) {
+      const rawKey = el.getAttribute(attr);
+      if (!rawKey) continue;
+      const key = rawKey.trim().toLowerCase();
+      if (key && !metaValues.has(key)) metaValues.set(key, content);
+    }
+  }
   const meta = (...names) => {
     for (const name of names) {
-      const value = doc.querySelector(`meta[property="${name}"], meta[name="${name}"]`)?.getAttribute('content');
-      if (value && value.trim()) return value;
+      const value = metaValues.get(name.toLowerCase());
+      if (value) return value;
     }
     return '';
   };
@@ -1729,7 +1769,12 @@ function fromProjects(hit, t) {
     return { v: DATA, kind: 'commit', repo, sha: String(hit.sha || t.sha).slice(0, 40), title: cleanText(hit.title, 200), author: cleanText(hit.author, 60), updated: String(hit.updated || '') };
   }
   const kind = /pull|pr/i.test(String(hit.kind)) ? 'pr' : t.kind;
-  const state = hit.draft && hit.state === 'open' ? 'draft' : String(hit.state || '').toLowerCase();
+  const rawState = String(hit.state || '').toLowerCase();
+  const state = hit.merged === true || rawState === 'merged'
+    ? 'merged'
+    : hit.draft && rawState === 'open'
+      ? 'draft'
+      : rawState;
   return {
     v: DATA, kind, repo, number: Number(hit.number) || t.number || null,
     title: cleanText(hit.title, 200), state, author: cleanText(hit.author, 60), updated: String(hit.updated || ''),
@@ -1864,9 +1909,14 @@ module.exports = { provider, target, match, shortText, fromProjects, fromApi, li
 const { lang } = __orbitUse("tweet-card/src/strings.js");
 const { safeUrl, postIdOf } = __orbitUse("tweet-card/src/links.js");
 const { request, jsonOf } = __orbitUse("tweet-card/src/fetch.js");
-const { icon, link, image, formatCount, formatTime } = __orbitUse("tweet-card/src/render.js");
+const { icon, link, image, formatCount, formatTime, cleanText } = __orbitUse("tweet-card/src/render.js");
 
 const SCHEMA = 2;                  // bump when the cached post shape changes
+const HANDLE_RE = /^[A-Za-z0-9_]{1,30}$/;
+const cleanHandle = (value) => {
+  const s = String(value || '').trim().replace(/^@/, '');
+  return HANDLE_RE.test(s) ? s : '';
+};
 
 const statusUrl = (id, handle) => `https://x.com/${handle || 'i'}/status/${id}`;
 const profileUrl = (handle) => `https://x.com/${handle}`;
@@ -1904,18 +1954,18 @@ async function fetchOEmbed(id) {
   if (!paragraph) return null;
   paragraph.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
   // Media links cannot be shown without the syndication data.
-  paragraph.querySelectorAll('a').forEach((a) => { if (/^pic\.(twitter|x)\.com\//.test(a.textContent)) a.remove(); });
+  paragraph.querySelectorAll('a').forEach((a) => { if (/^pic\.(twitter|x)\.com\//i.test(a.textContent.trim())) a.remove(); });
   const links = doc.querySelectorAll('blockquote > a');
   const date = links.length ? new Date(links[links.length - 1].textContent) : null;
-  const handle = /\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1] || '';
+  const handle = cleanHandle(/\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1]);
   const post = emptyPost(id, safeUrl(data.url, X_HOSTS) || statusUrl(id));
   post.lang = paragraph.getAttribute('lang') || '';
   // oEmbed only gives a calendar date, kept as YYYY-MM-DD so no time is invented.
   post.created = date && !isNaN(date)
     ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
     : '';
-  post.user = { name: String(data.author_name || handle), handle, avatar: '', square: false, badge: '' };
-  post.segments = [{ text: paragraph.textContent.trim() }];
+  post.user = { name: cleanText(data.author_name || handle, 100), handle, avatar: '', square: false, badge: '' };
+  post.segments = [{ text: paragraph.textContent.replace(/[ \t]+\n/g, '\n').trim() }];
   // Text only: a cached full post is never replaced by this (CardStore keeps it and retries later).
   return { state: 'ok', post, partial: true };
 }
@@ -2063,7 +2113,7 @@ function pruneCard(card, urls) {
     for (let i = 1; i <= Number(poll[1]); i += 1) {
       const image = imageOf(`choice${i}_image`);
       choices.push({
-        label: text(`choice${i}_label`),
+        label: cleanText(text(`choice${i}_label`), 120),
         votes: Number(text(`choice${i}_count`)) || 0,
         image: (image && safeUrl(image.url, IMAGE_HOSTS)) || '',
       });
@@ -2088,19 +2138,21 @@ function pruneCard(card, urls) {
     image: safeUrl(image.url, IMAGE_HOSTS) || '',
     w: image.width || 0,
     h: image.height || 0,
-    domain: text('vanity_url') || text('domain'),
-    title: text('title'),
-    description: text('description'),
+    domain: cleanText(text('vanity_url') || text('domain'), 120),
+    title: cleanText(text('title'), 240),
+    description: cleanText(text('description'), 500),
   };
 }
 
 function pruneArticle(article) {
   if (!article || !article.title) return null;
   const info = article.cover_media?.media_info || {};
+  const title = cleanText(article.title, 240);
+  if (!title) return null;
   return {
     id: /^\d+$/.test(String(article.rest_id)) ? String(article.rest_id) : '',
-    title: String(article.title).trim(),
-    text: String(article.preview_text || '').trim(),
+    title,
+    text: cleanText(article.preview_text || '', 500),
     image: safeUrl(info.original_img_url, IMAGE_HOSTS) || '',
     w: info.original_img_width || 0,
     h: info.original_img_height || 0,
@@ -2133,7 +2185,7 @@ function pruneCommunityNote(pivot) {
   const segments = splitAtMarks(marks, 0, text.length, (from, to) => text.slice(from, to),
     (mark) => ({ text: text.slice(mark.from, mark.to), href: mark.href }));
   return {
-    title: String(pivot.shorttitle || pivot.title || ''),
+    title: cleanText(pivot.shorttitle || pivot.title || '', 160),
     href: safeUrl(pivot.destinationUrl, X_HOSTS),
     segments,
   };
@@ -2142,7 +2194,7 @@ function pruneCommunityNote(pivot) {
 function prunePost(raw, quoted) {
   const user = raw.user || {};
   const entities = raw.entities || {};
-  const handle = String(user.screen_name || '');
+  const handle = cleanHandle(user.screen_name);
   const post = emptyPost(raw.id_str, statusUrl(raw.id_str, handle));
   const quotedRaw = !quoted && unwrap(raw.quoted_tweet);
   post.quote = quotedRaw ? (quotedRaw.user && quotedRaw.id_str ? prunePost(quotedRaw, true) : { unavailable: true }) : null;
@@ -2160,12 +2212,16 @@ function prunePost(raw, quoted) {
   const start = Array.isArray(raw.display_text_range) ? raw.display_text_range[0] : 0;
   post.replyTo = (entities.user_mentions || [])
     .filter((m) => m.indices?.[1] <= start)
-    .map((m) => m.screen_name);
-  if (!post.replyTo.length && raw.in_reply_to_screen_name && start > 0) post.replyTo.push(raw.in_reply_to_screen_name);
+    .map((m) => cleanHandle(m.screen_name))
+    .filter(Boolean);
+  if (!post.replyTo.length && raw.in_reply_to_screen_name && start > 0) {
+    const replyHandle = cleanHandle(raw.in_reply_to_screen_name);
+    if (replyHandle) post.replyTo.push(replyHandle);
+  }
   post.lang = raw.lang || '';
   post.created = raw.created_at || '';
   post.user = {
-    name: String(user.name || handle),
+    name: cleanText(user.name || handle, 100),
     handle,
     avatar: safeUrl(user.profile_image_url_https, IMAGE_HOSTS) || '',
     square: user.profile_image_shape === 'Square',
@@ -2520,7 +2576,7 @@ function shortText(key, url) {
   let parts;
   try { parts = new URL(url).pathname.split('/').filter(Boolean); } catch (_) { return ''; }
   const index = parts.findIndex((part) => /^status(es)?$/i.test(part));
-  const handle = index > 0 ? parts[index - 1] : '';
+  const handle = cleanHandle(index > 0 ? parts[index - 1] : '');
   return handle && !/^(i|web)$/i.test(handle) ? `X @${handle}` : '';
 }
 
@@ -2702,11 +2758,26 @@ function isCard(link, named) {
   return link.title === 'card' || Boolean(link.id && (link.bare || named));
 }
 
+const MATCH_CACHE = new Map();
+const MATCH_CACHE_LIMIT = 512;
+
 // The card link alone on this line, or null.
 function matchLinkLine(text, named) {
+  if (typeof text !== 'string' || text.length < 12) return null;
+  if (text.indexOf('http') === -1 && (text.indexOf('://') === -1 || !/https?:\/\//i.test(text))) return null;
   if (!CARD_HINT.test(text)) return null;
+  const cacheKey = text.length <= 512 ? `${named ? 1 : 0}\0${text}` : '';
+  if (cacheKey) {
+    const cached = MATCH_CACHE.get(cacheKey);
+    if (cached !== undefined) return cached ? { ...cached } : null;
+  }
   const link = parseLinkLine(text);
-  return isCard(link, named) ? link : null;
+  const hit = isCard(link, named) ? link : null;
+  if (cacheKey) {
+    if (MATCH_CACHE.size >= MATCH_CACHE_LIMIT) MATCH_CACHE.delete(MATCH_CACHE.keys().next().value);
+    MATCH_CACHE.set(cacheKey, hit || false);
+  }
+  return hit ? { ...hit } : null;
 }
 
 // Markdown link text: brackets, backslashes, backticks, asterisks and pipes are escaped (a pipe would read as a width).
@@ -2971,6 +3042,59 @@ const { setCardWidth } = __orbitUse("tweet-card/src/render.js");
 
 const refreshCards = StateEffect.define();
 const CODE_NODE = /codeblock|inline-code|math|comment|frontmatter/i;
+const DOC_CACHE = new WeakMap();
+
+function mayMatchCardLine(lineText) {
+  const len = lineText.length;
+  if (len < 12 || lineText.indexOf('://') === -1) return false;
+  for (let i = 0; i < len; i += 1) {
+    const c = lineText.charCodeAt(i);
+    if (c === 32 || c === 9) continue;
+    if (c < 0x80) {
+      return (
+        c === 104 || c === 72 || c === 91 || c === 60 ||
+        c === 62 || c === 45 || c === 42 || c === 43 ||
+        (c >= 48 && c <= 57) || (c >= 11 && c <= 13)
+      );
+    }
+    if (
+      c === 0x00a0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) ||
+      c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f ||
+      c === 0x3000 || c === 0xfeff
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return false;
+}
+
+function hasFenceMarker(text) {
+  return text.indexOf('`') !== -1 || text.indexOf('~') !== -1 || text.indexOf('$') !== -1 || text.indexOf('---') !== -1;
+}
+
+function hasLineFence(text) {
+  return text.indexOf('`') !== -1 || text.indexOf('~') !== -1 || text.indexOf('$') !== -1 || text.startsWith('---');
+}
+
+function docModeCache(doc, named) {
+  if (!doc || typeof doc !== 'object') return null;
+  let pair = DOC_CACHE.get(doc);
+  if (!pair) {
+    pair = [null, null];
+    DOC_CACHE.set(doc, pair);
+  }
+  const slot = named ? 1 : 0;
+  let cache = pair[slot];
+  if (!cache) {
+    const count = doc.lines;
+    cache = Number.isInteger(count) && count > 0 && count <= 200000
+      ? { state: new Int8Array(count + 1), cards: new Map(), byFrom: null }
+      : { state: null, cards: null, byFrom: new Map() };
+    pair[slot] = cache;
+  }
+  return cache;
+}
 
 function insideCode(tree, pos) {
   for (let node = tree.resolveInner(pos, 1); node; node = node.parent) {
@@ -3035,11 +3159,32 @@ class CardWidget extends WidgetType {
   }
 }
 
+function isSafeNonAsciiProseInsert(ins) {
+  const len = ins.length;
+  if (!len) return false;
+  let hasNonSpace = false;
+  for (let i = 0; i < len; i += 1) {
+    const c = ins.charCodeAt(i);
+    if (c === 10 || c === 13) return false;
+    if (c >= 0x21 && c <= 0x7e) return false;
+    if (c >= 0x80) hasNonSpace = true;
+  }
+  return hasNonSpace;
+}
+
 // Which of the card lines the selection touches, as a key: a cursor move that changes none of them keeps the
 // decorations as they are.
 function editingKey(state, lines) {
+  const n = lines.length;
+  if (n === 0) return '';
+  const ranges = state.selection.ranges;
+  const r0 = ranges.length === 1 ? ranges[0] : null;
   let key = '';
-  for (const [from, to] of lines) if (state.selection.ranges.some((r) => r.from <= to && r.to >= from)) key += `${from},`;
+  for (let i = 0; i < n; i += 1) {
+    const line = lines[i], from = line[0], to = line[1];
+    const hit = r0 ? (r0.from <= to && r0.to >= from) : ranges.some((r) => r.from <= to && r.to >= from);
+    if (hit) key += `${from},`;
+  }
   return key;
 }
 
@@ -3047,35 +3192,129 @@ function editingKey(state, lines) {
 // beyond the part of the note the parser had reached (its code test may change as parsing goes on).
 function cardDecorations(plugin, view) {
   const { state } = view;
-  const none = { decorations: Decoration.none, lines: [], pending: false };
-  if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) return none;
-  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) return none;
-  const builder = new RangeSetBuilder();
+  if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) {
+    return { decorations: Decoration.none, lines: [], pending: false };
+  }
+  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) {
+    return { decorations: Decoration.none, lines: [], pending: false };
+  }
+  let builder = null, cardLineDeco = null, hideLinkDeco = null;
   const lines = [];
-  let tree = null, pending = false;
+  const named = plugin.settings.namedLinks;
+  const doc = state.doc;
+  const hasIter = typeof doc.iterLines === 'function' && typeof doc.lineAt === 'function';
+  const modeCache = docModeCache(doc, named);
+  const lineStates = modeCache?.state || null;
+  const lineCards = modeCache?.cards || null;
+  const byFrom = modeCache?.byFrom || null;
+  const selRanges = state.selection.ranges;
+  const sel0 = selRanges.length === 1 ? selRanges[0] : null;
+  let tree = null, pending = false, nextPos = 0;
+
+  const emitCard = (entry) => {
+    const { lineFrom, lineTo, start, end, width, ref } = entry;
+    tree ??= syntaxTree(state);
+    if (lineTo > tree.length) pending = true;
+    if (insideCode(tree, lineFrom + start)) return;
+    builder ??= new RangeSetBuilder();
+    lines.push([lineFrom, lineTo]);
+    const editing = sel0 ? (sel0.from <= lineTo && sel0.to >= lineFrom) : selRanges.some((r) => r.from <= lineTo && r.to >= lineFrom);
+    // Off the cursor line the link text is hidden; the card itself stays put either way. Obsidian draws a link's
+    // external-link icon as a widget of its own, which outranks the hidden range, so the line's class hides it
+    // (styles.css) and the card starts at the column's edge.
+    if (!editing) {
+      cardLineDeco ??= Decoration.line({ class: 'tweet-card-line' });
+      hideLinkDeco ??= Decoration.replace({});
+      builder.add(lineFrom, lineFrom, cardLineDeco);
+      builder.add(lineFrom + start, lineFrom + end, hideLinkDeco);
+    }
+    const epoch = plugin.epochs[ref.provider.id];
+    if (entry.plugin !== plugin || entry.epoch !== epoch) {
+      entry.plugin = plugin;
+      entry.epoch = epoch;
+      entry.widgetDeco = Decoration.widget({ widget: new CardWidget(plugin, ref, width), side: 1 });
+    }
+    builder.add(lineTo, lineTo, entry.widgetDeco);
+  };
+
+  const scanLine = (lineText, lineFrom, lineTo) => {
+    if (!mayMatchCardLine(lineText)) return null;
+    const match = matchLinkLine(lineText, named);
+    const ref = match && resolve(match.url, match.title === 'card');
+    if (!ref) return null;
+    return { lineFrom, lineTo, start: match.start, end: match.end, width: match.width, ref, plugin: null, epoch: -1, widgetDeco: null };
+  };
+
   for (const { from, to } of view.visibleRanges) {
-    for (let pos = from; pos <= to;) {
-      const line = state.doc.lineAt(pos);
-      pos = line.to + 1;
-      const match = matchLinkLine(line.text, plugin.settings.namedLinks);
-      const ref = match && resolve(match.url, match.title === 'card');
-      if (!ref) continue;
-      tree ??= syntaxTree(state);
-      if (line.to > tree.length) pending = true;
-      if (insideCode(tree, line.from + match.start)) continue;
-      lines.push([line.from, line.to]);
-      const editing = state.selection.ranges.some((r) => r.from <= line.to && r.to >= line.from);
-      // Off the cursor line the link text is hidden; the card itself stays put either way. Obsidian draws a link's
-      // external-link icon as a widget of its own, which outranks the hidden range, so the line's class hides it
-      // (styles.css) and the card starts at the column's edge.
-      if (!editing) {
-        builder.add(line.from, line.from, Decoration.line({ class: 'tweet-card-line' }));
-        builder.add(line.from + match.start, line.from + match.end, Decoration.replace({}));
+    const startPos = Math.max(from, nextPos);
+    if (startPos > to) continue;
+    if (hasIter) {
+      const firstLine = doc.lineAt(startPos);
+      const lastLine = to <= firstLine.to ? firstLine : doc.lineAt(to);
+      const firstNum = firstLine.number;
+      const lastNum = lastLine.number;
+      if (lineStates && lastNum < lineStates.length) {
+        let allCached = true;
+        for (let ln = firstNum; ln <= lastNum; ln += 1) {
+          if (lineStates[ln] === 0) { allCached = false; break; }
+        }
+        if (allCached) {
+          for (let ln = firstNum; ln <= lastNum; ln += 1) {
+            if (lineStates[ln] === 1) emitCard(lineCards.get(ln));
+          }
+          nextPos = lastLine.to + 1;
+          continue;
+        }
+        let lineFrom = firstLine.from;
+        let ln = firstNum;
+        const iter = doc.iterLines(firstNum, lastNum + 1);
+        while (!iter.next().done) {
+          const lineText = iter.value;
+          const lineTo = lineFrom + lineText.length;
+          const cachedState = lineStates[ln];
+          if (cachedState === 0) {
+            const entry = scanLine(lineText, lineFrom, lineTo);
+            if (entry) {
+              lineStates[ln] = 1;
+              lineCards.set(ln, entry);
+              emitCard(entry);
+            } else {
+              lineStates[ln] = -1;
+            }
+          } else if (cachedState === 1) {
+            emitCard(lineCards.get(ln));
+          }
+          lineFrom = lineTo + 1;
+          ln += 1;
+        }
+        nextPos = lastLine.to + 1;
+        continue;
       }
-      builder.add(line.to, line.to, Decoration.widget({ widget: new CardWidget(plugin, ref, match.width), side: 1 }));
+      let lineFrom = firstLine.from;
+      const iter = doc.iterLines(firstNum, lastNum + 1);
+      while (!iter.next().done) {
+        const lineText = iter.value;
+        const lineTo = lineFrom + lineText.length;
+        const entry = scanLine(lineText, lineFrom, lineTo);
+        if (entry) emitCard(entry);
+        lineFrom = lineTo + 1;
+      }
+      nextPos = lastLine.to + 1;
+    } else {
+      for (let pos = startPos; pos <= to;) {
+        const line = doc.lineAt(pos);
+        pos = line.to + 1;
+        let entry = byFrom ? byFrom.get(line.from) : undefined;
+        if (entry === undefined) {
+          entry = scanLine(line.text, line.from, line.to);
+          if (byFrom) byFrom.set(line.from, entry);
+        }
+        if (entry) emitCard(entry);
+        nextPos = pos;
+      }
     }
   }
-  return { decorations: builder.finish(), lines, pending };
+  return { decorations: builder ? builder.finish() : Decoration.none, lines, pending };
 }
 
 function editorExtension(plugin) {
@@ -3092,13 +3331,69 @@ function editorExtension(plugin) {
       this.editing = editingKey(view.state, lines);
     }
 
+    canMapDocChange(update) {
+      const changes = update.changes;
+      if (!changes || typeof changes.iterChanges !== 'function' || typeof this.decorations?.map !== 'function') return false;
+      const doc = update.state.doc;
+      if (typeof doc?.lineAt !== 'function') return false;
+      const startDoc = update.startState?.doc;
+      const hasStartSlice = typeof startDoc?.sliceString === 'function';
+      const named = plugin.settings.namedLinks;
+      let dirty = false;
+      changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
+        if (dirty) return;
+        for (let i = 0; i < this.lines.length; i += 1) {
+          const [lf, lt] = this.lines[i];
+          if (fromA <= lt && toA >= lf) { dirty = true; return; }
+        }
+        if (toA - fromA > 256) { dirty = true; return; }
+        if (toA > fromA && hasStartSlice) {
+          const removed = startDoc.sliceString(fromA, toA);
+          if (hasFenceMarker(removed)) { dirty = true; return; }
+        }
+        const ins = !inserted || inserted.length === 0 ? '' : (typeof inserted === 'string' ? inserted : String(inserted));
+        if (ins) {
+          if (toA === fromA && isSafeNonAsciiProseInsert(ins)) return;
+          if (hasFenceMarker(ins)) { dirty = true; return; }
+        }
+        const first = doc.lineAt(fromB);
+        const last = toB <= first.to ? first : doc.lineAt(Math.min(toB, doc.length));
+        for (let pos = first.from; pos <= last.to;) {
+          const line = pos === first.from ? first : doc.lineAt(pos);
+          pos = line.to + 1;
+          if (hasLineFence(line.text) || (mayMatchCardLine(line.text) && matchLinkLine(line.text, named))) {
+            dirty = true;
+            return;
+          }
+        }
+      });
+      if (dirty) return false;
+      if (this.lines.length === 0) {
+        if (this.editing !== '') return false;
+        this.decorations = this.decorations.map(changes);
+        return true;
+      }
+      const nextLines = new Array(this.lines.length);
+      for (let i = 0; i < this.lines.length; i += 1) {
+        const pair = this.lines[i];
+        nextLines[i] = [changes.mapPos(pair[0], 1), changes.mapPos(pair[1], -1)];
+      }
+      const nextEditing = editingKey(update.state, nextLines);
+      if (nextEditing !== this.editing) return false;
+      this.decorations = this.decorations.map(changes);
+      this.lines = nextLines;
+      return true;
+    }
+
     update(update) {
       const modeChanged = update.startState.field(editorLivePreviewField, false) !== update.state.field(editorLivePreviewField, false);
       const refreshed = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(refreshCards)));
       // A parse step alone matters only while a card line lay beyond the parsed part of the note.
       const parsed = this.pending && syntaxTree(update.startState) !== syntaxTree(update.state);
-      if (update.docChanged || update.viewportChanged || modeChanged || refreshed || parsed) {
+      if (update.viewportChanged || modeChanged || refreshed || parsed) {
         this.build(update.view);
+      } else if (update.docChanged) {
+        if (!this.canMapDocChange(update)) this.build(update.view);
       } else if (update.selectionSet && editingKey(update.state, this.lines) !== this.editing) {
         // Only a cursor move: the decorations change when it enters or leaves a card line.
         this.build(update.view);

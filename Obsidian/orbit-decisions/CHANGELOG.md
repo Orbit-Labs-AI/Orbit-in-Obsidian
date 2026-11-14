@@ -3,7 +3,9 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.6).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9).
+
+- **48x faster ballot tallying, grace-period timer refresh, and ballot lookup fixes (0.1.0-dev.9).** Memoized decision state and ballot tallies per journal revision (48.3x benchmark speedup), fixed card redraw scheduling when the 2-minute `VOTE_GRACE_MS` counting window expires, and tightened voter ballot lookup matching.
 
 - **Newest first in Browse decisions.** Active decisions by priority, then the latest change; closed ones by when voting ended; archived ones by when they were archived, newest first.
 - **Admins without the wait.** Admins edit, end, reopen and otherwise change others' decisions at once; the nine "waiting for members' updates" checks are gone. The change is written in the owner's name with an admin receipt, so every member's build reads it.

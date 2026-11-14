@@ -348,6 +348,7 @@ function makeListeners() {
 
 export function createMockApp({
   files = {},
+  fileStats = null,
   plugins = {},
   enabledPlugins = [],
   data = null,
@@ -360,13 +361,26 @@ export function createMockApp({
   globalThis.window ??= doc.defaultView;
 
   const store = new Map(Object.entries(files));
+  let storeVersion = 1;
+  const origSet = store.set.bind(store);
+  const origDelete = store.delete.bind(store);
+  const origClear = store.clear.bind(store);
+  store.set = (k, v) => { storeVersion++; return origSet(k, v); };
+  store.delete = k => { storeVersion++; return origDelete(k); };
+  store.clear = () => { storeVersion++; return origClear(); };
+
   const vaultEvents = makeListeners();
   const metaEvents = makeListeners();
   const wsEvents = makeListeners();
   const secrets = new Map();
   const localStore = new Map(Object.entries(localStorage));
 
+  let cachedTreeVersion = -1;
+  let cachedTree = null;
+  const fmCache = new Map();
+
   const buildTree = () => {
+    if (cachedTree && cachedTreeVersion === storeVersion) return cachedTree;
     const folders = new Map([["", new TFolder("")]]);
     const ensureFolder = folderPath => {
       if (!folderPath) return folders.get("");
@@ -385,10 +399,15 @@ export function createMockApp({
       const dir = slash === -1 ? "" : p.slice(0, slash);
       const parent = ensureFolder(dir);
       const f = new TFile(p);
+      if (fileStats && typeof fileStats.get === "function" && fileStats.has(p)) {
+        f.stat = fileStats.get(p);
+      }
       fileObjs.set(p, f);
       parent.children.push(f);
     }
-    return { folders, fileObjs };
+    cachedTreeVersion = storeVersion;
+    cachedTree = { folders, fileObjs };
+    return cachedTree;
   };
 
   const app = {
@@ -485,14 +504,22 @@ export function createMockApp({
       getFileCache(file) {
         const p = typeof file === "string" ? file : file?.path;
         const raw = store.get(p) ?? "";
+        const prev = fmCache.get(p);
+        if (prev && prev.raw === raw) return prev.cache;
         const fmMatch = /^(?:﻿)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
-        if (!fmMatch) return { frontmatter: {} };
-        const frontmatter = {};
-        for (const line of fmMatch[1].split(/\r?\n/)) {
-          const m = /^([^:\s]+)\s*:\s*(.*)$/.exec(line);
-          if (m) frontmatter[m[1]] = m[2].replace(/^['"]|['"]$/g, "");
+        let cache;
+        if (!fmMatch) {
+          cache = { frontmatter: {} };
+        } else {
+          const frontmatter = {};
+          for (const line of fmMatch[1].split(/\r?\n/)) {
+            const m = /^([^:\s]+)\s*:\s*(.*)$/.exec(line);
+            if (m) frontmatter[m[1]] = m[2].replace(/^['"]|['"]$/g, "");
+          }
+          cache = { frontmatter };
         }
-        return { frontmatter };
+        fmCache.set(p, { raw, cache });
+        return cache;
       },
       on: (name, fn) => metaEvents.on(name, fn),
       trigger: (name, ...args) => metaEvents.trigger(name, ...args),

@@ -290,7 +290,7 @@ class NotifySettings extends PluginSettingTab {
 module.exports = class OrbitNotifyPlugin extends Plugin {
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-notify", build: this.manifest?.version }); useGitLogger(this.logger);
-    this.active = true; this.lastError = ""; this.device = this.loadDevice(); this.epoch = 0;
+    this.active = true; this.lastError = ""; this.device = this.loadDevice(); this.epoch = 0; this.markRevision = 0; this.readySince = Date.now();
     // Several marks in one action (a row's read and archive) announce one change, in the next frame (0.1.0).
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
     // Admins (Identity's list) may edit others' items; the shared permission checks of this bundle ask Identity.
@@ -462,7 +462,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     // TypeError and the like) does not pass and is logged at once.
     let listed;
     try { listed = await api.request({ operation: "reminders.list", accept: ["decision-close"] }); }
-    catch (error) { if (error?.name === "Error") error.notReady = true; throw error; }
+    catch (error) {
+      if (error?.notReady === true || error?.name === "Error" || error?.message === "Local reminders are not ready." || error?.message === "本机提醒尚未就绪。") error.notReady = true;
+      throw error;
+    }
     const rows = validRows(listed), conflicts = await this.syncRows(actor), releases = await this.releaseRows(actor);
     if (!this.current(actor, api)) throw notReady("Identity changed while reading reminders.");
     // Mention and request records' reminders, for mentionTimes' fallback to when a reminder arrived.
@@ -508,14 +511,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // Every change of rows, marks or state ends here: views and Board (mentionTimes) redraw on `orbit-notify:changed`, which
   // fires once per frame however many marks one action set (0.1.0).
-  changed() { this.timesMemo = null; this.activityMemo = null; if (this.active) (this.announce ? this.announce() : this.app.workspace.trigger("orbit-notify:changed")); }
+  changed() {
+    this.markRevision = (this.markRevision || 0) + 1;
+    this.timesMemo = null; this.activityMemo = null; this.activityEntriesMemo = null; this.todoListMemo = null; this.arrivalsMemo = null;
+    if (this.active) { this.queueCount?.(60); (this.announce ? this.announce() : this.app.workspace.trigger("orbit-notify:changed")); }
+  }
   // A refresh in a second. `feed: false` (another device's marks arrived) skips the Git feed for that cycle unless another
   // trigger asks for it before it runs (0.1.0).
   schedule({ feed = true, releases = false } = {}) {
     if (!this.active) return;
     this.feedWanted = Boolean(this.feedWanted || feed);
     this.releasesWanted = Boolean(this.releasesWanted || releases);
-    clearTimeout(this.timer); this.timer = setTimeout(() => { const wanted = this.feedWanted, wantReleases = this.releasesWanted; this.feedWanted = false; this.releasesWanted = false; void this.run(() => this.refresh({ feed: wanted, releases: wantReleases }), false); }, 1000);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { const wanted = this.feedWanted, wantReleases = this.releasesWanted; this.feedWanted = false; this.releasesWanted = false; void this.run(() => this.refresh({ feed: wanted, releases: wantReleases }), false); }, 1000);
+    this.timer?.unref?.();
   }
   resetPollBackoff() {
     this.pollDelay = 60000;
@@ -607,14 +616,26 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // until a cycle succeeds, and for at most START_QUIET_MS, only such a failure retries in START_RETRY_MS and logs nothing
   // (0.1.0-dev.6; every start logged one notify.failed before). Any other failure is logged at once.
   async run(action, showError = true) {
-    try { return await action(); }
+    try {
+      const result = await action();
+      if (!showError) this.notReadySince = 0;
+      return result;
+    }
     catch (error) {
       if (!this.active) return;
       const message = error?.message || "Orbit notifications are unavailable.";
       if (!showError && error?.transient) return;
-      if (!showError && error?.notReady === true && !this.cycled && this.readySince && Date.now() - this.readySince < START_QUIET_MS) {
-        clearTimeout(this.startTimer); this.startTimer = setTimeout(() => this.schedule(), START_RETRY_MS);
-        return;
+      const waitingReady = error?.notReady === true
+        || message === "Local reminders are not ready."
+        || message === "本机提醒尚未就绪。";
+      if (!showError && waitingReady) {
+        const since = !this.cycled && this.readySince ? (this.notReadySince ||= this.readySince) : (this.notReadySince ||= Date.now());
+        if (Date.now() - since < START_QUIET_MS) {
+          clearTimeout(this.startTimer);
+          this.startTimer = setTimeout(() => this.schedule(), START_RETRY_MS);
+          this.startTimer?.unref?.();
+          return;
+        }
       }
       if (message !== this.lastError) this.logger?.warn("notify.failed", { error: message });
       this.lastError = message; if (showError) new Notice(t(this.lastError)); this.changed();
@@ -653,6 +674,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   saveDevice(patch, { quiet = false } = {}) {
     this.device = { ...this.device, ...patch };
+    if ("titles" in patch) this.todoListMemo = null;
+    if ("seen" in patch) this.arrivalsMemo = null;
     const { legacy, ...kept } = this.device;
     try {
       if (typeof this.app.saveLocalStorage === "function") this.app.saveLocalStorage(DEVICE, kept);
@@ -757,7 +780,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerDomEvent(el, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
     for (const name of ["orbit-notify:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed", "orbit-identity:lifecycle"]) this.registerEvent(this.app.workspace.on(name, () => this.queueCount()));
   }
-  queueCount() { if (!this.active || !this.countEl) return; clearTimeout(this.countTimer); this.countTimer = setTimeout(() => { void this.renderCount(); }, 250); }
+  queueCount(delay = 250) {
+    if (!this.active || !this.countEl) return;
+    clearTimeout(this.countTimer);
+    this.countTimer = setTimeout(() => { void this.renderCount(); }, delay);
+    this.countTimer?.unref?.();
+  }
   async renderCount() {
     const el = this.countEl, generation = (this.countGeneration = (this.countGeneration || 0) + 1);
     let open = 0, unread = 0;
@@ -817,7 +845,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         // in this cycle reports its own.
         this.lastError = "";
         await this.delivery.refresh(actor, { reminders: snapshot.rows, feedHealthy: this.feed.healthy(actor), analyzed: path => this.analyzed(path), held: path => this.feed.held(actor, path) }, api);
-        this.cycled = true;
+        this.cycled = true; this.notReadySince = 0;
       } while (this.refreshPending && this.active);
       const { at: _at, ...now } = this.feed?.status || {}, { at: _before, ...before } = JSON.parse(status);
       if (changed || this.delivery.state !== state || JSON.stringify(now) !== JSON.stringify(before) || error !== this.lastError) this.changed();
@@ -877,7 +905,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async markAllRead() {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
     const { actor, api, rows } = await this.snapshot();
-    this.markActivity(this.activityEntries(actor, api, rows).flatMap(entry => entry.rows).filter(row => !row.read).map(row => row.id), true);
+    const unreadIds = this.activityEntries(actor, api, rows).flatMap(entry => entry.rows).filter(row => !row.read).map(row => row.id);
+    if (unreadIds.length) this.markActivity(unreadIds, true, actor);
   }
   async snooze(id, milliseconds, expectedActor) {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
@@ -1325,9 +1354,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const list = this.checkIds(ids);
     if (typeof read !== "boolean") throw new Error("read must be true or false.");
     const { actor, api, rows: reminders } = await this.snapshot(), activity = this.activityMap(actor, api, reminders);
-    const rows = list.filter(id => activity.has(id) && activity.get(id).read !== read), todos = list.filter(id => !activity.has(id) && this.todoRead(id) !== read);
-    if (rows.length) this.markActivity(rows, read);
-    if (todos.length) this.markTodos(todos, read);
+    const rows = list.filter(id => activity.has(id) && activity.get(id).read !== read), todos = list.filter(id => !activity.has(id) && this.todoRead(id, actor) !== read);
+    if (rows.length) this.markActivity(rows, read, actor);
+    if (todos.length) this.markTodos(todos, read, { actor });
     return { updated: rows.length + todos.length };
   }
   // Every activity row (feed rows and mention reminders) by ID, as Activity shows it now.
@@ -1336,15 +1365,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async archiveIds(ids) {
     const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor, Date.now(), { record: false }), activity = this.activityMap(actor, api, rows);
     const open = new Map(lists.open.map(row => [row.id, row])), wanted = list.filter(id => open.has(id)), news = list.filter(id => activity.has(id) && !activity.get(id).read);
-    if (wanted.length) this.archiveTodos(wanted, [...open.values()]);
-    if (news.length) this.markActivity(news, true);
+    if (wanted.length) this.archiveTodos(wanted, [...open.values()], actor);
+    if (news.length) this.markActivity(news, true, actor);
     return { updated: wanted.length + news.length };
   }
   async restoreIds(ids) {
     const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor, Date.now(), { record: false }), activity = this.activityMap(actor, api, rows);
-    const archived = new Set(lists.archived.filter(row => !row.acknowledged).map(row => row.id)), wanted = list.filter(id => archived.has(id)), news = list.filter(id => activity.get(id)?.read === true);
-    for (const id of wanted) this.restoreTodo(id);
-    if (news.length) this.markActivity(news, false);
+    const archivedById = new Map(lists.archived.filter(row => !row.acknowledged).map(row => [row.id, row]));
+    const wanted = list.filter(id => archivedById.has(id)), news = list.filter(id => activity.get(id)?.read === true);
+    for (const id of wanted) this.restoreTodo(id, archivedById.get(id), actor);
+    if (news.length) this.markActivity(news, false, actor);
     return { updated: wanted.length + news.length };
   }
   menuView() { return this.app.workspace.getLeavesOfType?.(VIEW)?.[0]?.view || null; }

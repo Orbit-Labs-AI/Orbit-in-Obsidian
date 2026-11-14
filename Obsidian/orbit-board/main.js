@@ -61,6 +61,7 @@ const {
   recordEntries, hierarchy, emptyFilters, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING,
   commentsApi, retireComments, followPath, followTasks, MENTION_KINDS, relations, memberIndex,
   MEMBER_ROOT, docPolicyOf, noteAccessRefusal, assertNoteAccess, taskCreateTargetPath,
+  taskIndexOf, compileTaskFilter,
 } = __orbitUse("orbit-board/src/ui.js");
 const { TaskEditorModal, TaskDetailModal, openConvertTask } = __orbitUse("orbit-board/src/task-modals.js");
 const { tasksPanel } = __orbitUse("orbit-board/src/tasks-panel.js");
@@ -115,6 +116,7 @@ class OrbitBoardView extends ItemView {
     this.memberByTab = new Map(); this.uid = `orbit-board-${++viewSerial}`;
     // Rows drawn per list (windowed-list.js) and the end markers of the lists on screen.
     this.pages = new Map(); this.sentinels = [];
+    this.taskLists = new Map(); this.boardLanesByField = new Map(); this.panelLists = new Map();
     // In-place edits not written yet: the row shows them until the task's revision changes (tasks-panel.js).
     this.optimistic = new Map();
   }
@@ -198,7 +200,7 @@ class OrbitBoardView extends ItemView {
   }
 
   // The next notify redraws everything (a Comments instance came or left, so every thread must mount again).
-  invalidate() { this.headerKey = this.bodyKey = this.layoutKey = this.frame = null; }
+  invalidate() { this.disposeCachedPanels(); this.headerKey = this.bodyKey = this.layoutKey = this.frame = null; }
 
   exportCanvas() {
     if (!["tasks", "mentions"].includes(this.mode)) throw new Error("Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.");
@@ -273,6 +275,30 @@ class OrbitBoardView extends ItemView {
     this.renderData();
   }
 
+  disposeCachedPanels() {
+    this.taskList?.dispose(); this.taskList = null;
+    for (const list of this.taskLists?.values() || []) list.dispose();
+    this.taskLists?.clear();
+    this.boardLanes?.dispose?.(); this.boardLanes = null;
+    for (const lanes of this.boardLanesByField?.values() || []) lanes.dispose?.();
+    this.boardLanesByField?.clear();
+    this.panelList?.dispose?.(); this.panelList = null;
+    for (const panel of this.panelLists?.values() || []) panel.dispose?.();
+    this.panelLists?.clear();
+    if (this.cardsOwner) { this.removeChild(this.cardsOwner); this.cardsOwner = null; }
+  }
+
+  retainedRoots() {
+    const roots = new Set();
+    if (this.board) roots.add(this.board);
+    for (const list of this.taskLists?.values() || []) if (list.root) roots.add(list.root);
+    for (const board of this.boardLanesByField?.values() || []) {
+      for (const entry of board.lanes.values()) if (entry.el) roots.add(entry.el);
+    }
+    for (const panel of this.panelLists?.values() || []) if (panel.list) roots.add(panel.list);
+    return roots;
+  }
+
   onClose() {
     clearTimeout(this.statusTimer); clearTimeout(this.decisionTimer);
     // Whiteboard moves not saved yet are written when the view closes.
@@ -280,12 +306,9 @@ class OrbitBoardView extends ItemView {
     clearTimeout(this.wbTimer);
     this.wbDispose?.();
     this.dropSentinels();
-    this.taskList?.dispose(); this.taskList = null;
-    this.boardLanes?.dispose?.(); this.boardLanes = null;
-    this.panelList?.dispose?.(); this.panelList = null;
+    this.disposeCachedPanels();
     this.unsubscribe?.();
     this.disposeDiscussions();
-    if (this.cardsOwner) this.removeChild(this.cardsOwner);
     this.contentEl.replaceChildren();
   }
 
@@ -320,7 +343,7 @@ class OrbitBoardView extends ItemView {
 
   // Tasks or mentions as listed for a member filter (default: the active one). The filters are the tab's (view options);
   // `display` false ignores Show done and Show canceled (the progress counts every task the filters keep).
-  visibleTasks(snapshot, mode = this.mode, member = this.state.filters.assignee, { display = true } = {}) {
+  visibleTasks(snapshot, mode = this.mode, member = this.state.filters.assignee, { display = true, sorted = true } = {}) {
     const mentionMode = mode === "mentions", query = this.state.filters.query.trim().toLocaleLowerCase(), own = this.filtersOf(mode);
     // Mentions search their complete source block and document/heading context, not only the first line; only the
     // priority filter applies to them.
@@ -328,14 +351,39 @@ class OrbitBoardView extends ItemView {
       : { assignee: member, status: own.status || [], priority: own.priority || [], label: own.labels || [], project: own.project || [], assignees: own.assignees || [],
         due: own.due || [], cycle: this.state.filters.cycle || "", query: this.state.filters.query };
     const statuses = filters.status || [], tasksMode = mode === "tasks" && display;
-    const hidden = new Set([...(tasksMode && !this.opt("showDone", "tasks") && !statuses.includes("done") ? ["done"] : []),
-      ...(tasksMode && !this.opt("showCanceled", "tasks") && !statuses.includes("canceled") ? ["canceled"] : [])]);
+    const hideDone = Boolean(tasksMode && !this.opt("showDone", "tasks") && !statuses.includes("done"));
+    const hideCanceled = Boolean(tasksMode && !this.opt("showCanceled", "tasks") && !statuses.includes("canceled"));
+    const sortBy = mode === "tasks" ? this.state.sortBy : "rank";
+    const dir = mode === "tasks" ? this.direction() : "";
+    const broadcast = this.includeBroadcast === true;
+    const idx = sortBy !== "updated" ? taskIndexOf(snapshot.tasks) : null;
+    let cacheKey = "";
+    if (idx) {
+      cacheKey = JSON.stringify([mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled, sortBy, dir, sortBy === "title" ? language() : "", filters, query]);
+      const cached = idx.visibleCache.get(cacheKey);
+      if (cached) return cached.slice();
+    }
     // A converted or linked mention lives in Tasks: Mentions neither lists nor counts it, under any member filter.
-    const context = { ...relations(snapshot), broadcast: this.includeBroadcast === true };
-    return snapshot.tasks.filter(task => (mentionMode ? MENTION_KINDS.includes(task.nativeKind) && !context.converted.has(task.id) : !MENTION_KINDS.includes(task.nativeKind))
-      && matches(task, { filters }, snapshot.actor, context) && (!mentionMode || !query || mentionText(task).includes(query))
-      && (task.values.archived || !hidden.has(task.values.status)))
-      .sort(this.taskOrder(mode));
+    const context = { ...relations(snapshot), broadcast };
+    const matchFn = compileTaskFilter({ filters }, snapshot.actor, context);
+    const list = snapshot.tasks;
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const task = list[i];
+      const isMent = task.nativeKind === "mention" || task.nativeKind === "request";
+      if (mentionMode ? (!isMent || context.converted.has(task.id)) : isMent) continue;
+      if (!task.values.archived && ((hideDone && task.values.status === "done") || (hideCanceled && task.values.status === "canceled"))) continue;
+      if (!matchFn(task)) continue;
+      if (mentionMode && query && !mentionText(task).includes(query)) continue;
+      out.push(task);
+    }
+    if (sorted && out.length > 1) out.sort(this.taskOrder(mode));
+    if (idx) {
+      if (idx.visibleCache.size >= 32) idx.visibleCache.delete(idx.visibleCache.keys().next().value);
+      idx.visibleCache.set(cacheKey, out);
+      return out.slice();
+    }
+    return out;
   }
 
   // Mentions keep document order inside their groups; Tasks follow the Tasks sort and its direction.
@@ -373,12 +421,32 @@ class OrbitBoardView extends ItemView {
   // wait for the reader) and discussion topics. Computed again only when the data or those inputs changed.
   renderCounts(snapshot, revisions) {
     const query = this.state.filters.query.trim().toLocaleLowerCase();
-    const key = JSON.stringify([revisions, this.state.filters, TABS.map(([tab]) => this.tabMember(tab)), this.device().tabs, this.plugin.teamPrefs, snapshot.actor, snapshot.available]);
+    const effectiveRevs = revisions ?? (typeof this.plugin.revisions === "function" ? this.plugin.revisions() : null);
+    const countRevs = effectiveRevs ? { ...effectiveRevs, boardLayout: undefined } : snapshot?.revision ?? null;
+    const postsFilters = this.filtersOf("posts");
+    const tabCountInputs = TABS.map(([tab]) => [
+      tab,
+      this.tabMember(tab),
+      tab === "posts" ? postsFilters : this.filtersOf(tab),
+      tab === "tasks" ? [Boolean(this.opt("showDone", "tasks")), Boolean(this.opt("showCanceled", "tasks"))]
+        : tab === "mentions" ? this.includeBroadcast === true
+        : tab === "posts" ? [this.opt("state", "posts"), postsFilters.here?.length ? this.plugin.lastNote || "" : ""]
+        : null,
+    ]);
+    const sharedFilters = {
+      status: this.state.filters.status,
+      priority: this.state.filters.priority,
+      label: this.state.filters.label,
+      project: this.state.filters.project,
+      cycle: this.state.filters.cycle,
+      query: this.state.filters.query,
+    };
+    const key = JSON.stringify([countRevs, sharedFilters, tabCountInputs, snapshot.actor, snapshot.available, snapshot.tasks?.length || 0, snapshot.decisions?.length || 0]);
     if (key === this.countsKey) return;
     this.countsKey = key;
     const counts = {
-      tasks: () => this.visibleTasks(snapshot, "tasks", this.tabMember("tasks")).filter(task => !["done", "canceled"].includes(task.values.status) && !task.values.archived).length,
-      mentions: () => this.visibleTasks(snapshot, "mentions", this.tabMember("mentions")).length,
+      tasks: () => this.visibleTasks(snapshot, "tasks", this.tabMember("tasks"), { sorted: false }).filter(task => !["done", "canceled"].includes(task.values.status) && !task.values.archived).length,
+      mentions: () => this.visibleTasks(snapshot, "mentions", this.tabMember("mentions"), { sorted: false }).length,
       // Reviews waiting for the reader, whatever the member filter shows.
       reviews: () => this.reviewCount(snapshot),
       // Drafts and votes still running by the computed state: a vote past its effective deadline has ended, written or not.
@@ -402,13 +470,30 @@ class OrbitBoardView extends ItemView {
   // Ballots, the team's vote settings, members and every decision's computed state, once per snapshot: lists and counts
   // ask for them many times.
   decisionContext(snapshot) {
-    if (this.decisionCache?.snapshot === snapshot) return this.decisionCache;
+    const now = Date.now();
+    if (this.decisionCache?.snapshot === snapshot && Math.abs(now - this.decisionCache.now) < 1000) return this.decisionCache;
     let ballots = [], team = null;
     try { ballots = this.plugin.provider()?.list("ballot") || []; } catch { ballots = []; }
     try { team = this.plugin.provider()?.team?.() || null; } catch { team = null; }
-    const now = Date.now(), name = login => this.memberLabel?.(login) || `@${login}`;
+    const revs = typeof this.plugin.revisions === "function" ? this.plugin.revisions() : null;
+    const dataKey = revs
+      ? `${revs.provider}:${revs.journal}:${revs.lifecycle}:${revs.reviews}:${snapshot.decisions?.length || 0}:${ballots.length}:${team?.decisionFormat || 1}:${team?.tieBreaker || ""}:${Math.floor(now / 1000)}`
+      : null;
+    if (dataKey && this.decisionCache?.dataKey === dataKey && this.decisionCache.decisionsRef === snapshot.decisions) {
+      return this.decisionCache;
+    }
+    const ballotsByDecision = new Map();
+    for (let i = 0; i < ballots.length; i++) {
+      const item = ballots[i];
+      const did = item?.values?.decisionId || (typeof item?.id === "string" && item.id.includes("--") ? item.id.slice(0, item.id.indexOf("--")) : "");
+      if (!did) continue;
+      let list = ballotsByDecision.get(did);
+      if (!list) { list = []; ballotsByDecision.set(did, list); }
+      list.push(item);
+    }
+    const name = login => this.memberLabel?.(login) || `@${login}`;
     const states = new Map(snapshot.decisions.map(record => [record.id, decisionState(record, ballots, { team, now, name })]));
-    this.decisionCache = { snapshot, ballots, team, now, states, members: snapshot.members || [] };
+    this.decisionCache = { snapshot, dataKey, decisionsRef: snapshot.decisions, ballots, ballotsByDecision, team, now, states, members: snapshot.members || [] };
     return this.decisionCache;
   }
 
@@ -501,21 +586,29 @@ class OrbitBoardView extends ItemView {
 
   // Mounted threads follow their own changes; a refresh that redraws nothing still lets them check (they compare first).
   refreshThreads() {
-    for (const entry of this.discussions.values()) entry.cleanup.refresh?.();
+    const board = this.board;
+    if (!board) return;
+    for (const entry of this.discussions.values()) {
+      for (let p = entry.host; p; p = p.parentNode) {
+        if (p === board) { entry.cleanup.refresh?.(); break; }
+      }
+    }
   }
 
   // The list of the active tab. Returns false when the draw waits (a drag in progress, an IME composition in a thread),
   // so the next refresh draws it. A Tasks list or table within the same frame keeps its rows and updates only the rows
   // whose data changed (tasks-panel.js); everything else is drawn again.
   renderBody(snapshot, tasks) {
-    const mode = this.mode;
+    const mode = this.mode, board = this.board;
+    const inside = (node, root) => { for (let p = node; p; p = p.parentNode) if (p === root) return true; return false; };
     // Keep the native drag source mounted until drop/dragend; actions still revalidate the live provider.
     if (this.plugin.dragged) return false;
     // Moving a discussion editor cancels an IME composition; compositionend renders the deferred refresh.
-    this.renderDeferred = [...this.discussions.values()].some(entry => entry.cleanup.composing);
+    this.renderDeferred = [...this.discussions.values()].some(entry => entry.cleanup.composing && inside(entry.host, board));
     if (this.renderDeferred) return false;
     const document = this.contentEl.ownerDocument, active = document.activeElement;
-    const focusedKey = this.board.contains(active) ? active.dataset.focusKey :
+    const activeInBoard = Boolean(active && active !== document.body && active !== document.documentElement && inside(active, board));
+    const focusedKey = activeInBoard ? active.dataset.focusKey :
       !active || active === document.body || active === document.documentElement ? this.pendingFocusKey : null;
     this.pendingFocusKey = null;
     // Lists draw far enough to include the focused control and the item an opener asked for.
@@ -527,41 +620,46 @@ class OrbitBoardView extends ItemView {
       (mode === "tasks" && this.layout === "board" && Boolean(this.boardLanes?.el?.isConnected && this.boardLanes.field === this.state.groupBy)) ||
       (["mentions", "reviews", "decisions", "posts"].includes(mode) && Boolean(this.panelList?.el?.isConnected && this.panelList.mode === mode))
     );
-    const retainedFocus = [...this.discussions.values()].some(entry => entry.host.contains(active)) ? active : null;
+    const retainedFocus = activeInBoard && [...this.discussions.values()].some(entry => inside(active, entry.host)) ? active : null;
     const selection = retainedFocus?.tagName === "TEXTAREA" ? [retainedFocus.selectionStart, retainedFocus.selectionEnd, retainedFocus.selectionDirection] : null;
     // Lanes scroll on their own; remember each lane body's offset by its group (or position) so a refresh does not jump.
-    const scrollLeft = this.board.scrollLeft, scrollTop = this.board.scrollTop;
-    const laneBodies = () => [...this.board.querySelectorAll(".orbit-board-lane")].map((lane, index) => [lane.dataset.group ?? String(index),
-      [...lane.children].find(node => node.classList?.contains("orbit-board-lane-body"))]);
+    const scrollLeft = board.scrollLeft, scrollTop = board.scrollTop;
+    const laneBodies = () => board.classList.contains("is-lanes")
+      ? [...board.children].filter(node => node.classList?.contains("orbit-board-lane")).map((lane, index) => [lane.dataset.group ?? String(index),
+          [...lane.children].find(node => node.classList?.contains("orbit-board-lane-body"))])
+      : [];
     const laneScroll = keep ? new Map() : new Map(laneBodies().map(([key, body]) => [key, body?.scrollTop || 0]));
     if (!keep) {
-      for (const entry of this.discussions.values()) entry.host.remove();
       this.wbDispose?.();
       this.dropSentinels();
-      this.taskList?.dispose(); this.taskList = null;
-      this.boardLanes?.dispose?.(); this.boardLanes = null;
-      this.panelList?.dispose?.(); this.panelList = null;
-      if (this.cardsOwner) this.removeChild(this.cardsOwner);
-      this.cardsOwner = new Component(); this.addChild(this.cardsOwner);
-      this.board.replaceChildren();
-      this.board.className = "orbit-board-columns is-scroll";
+      this.taskList = null;
+      this.boardLanes = null;
+      this.panelList = null;
+      if (!this.cardsOwner) { this.cardsOwner = new Component(); this.addChild(this.cardsOwner); }
+      board.replaceChildren();
+      board.className = "orbit-board-columns is-scroll";
     }
     this.frame = frame;
-    this.board.dataset.mode = mode;
-    this.board.classList.toggle("is-compact", this.opt("density") === "compact");
+    board.dataset.mode = mode;
+    board.classList.toggle("is-compact", this.opt("density") === "compact");
     const finish = () => {
-      // A thread whose row left the list is disposed; its draft stays in the plugin.
-      for (const [key, entry] of this.discussions) if (!this.board.contains(entry.host)) { entry.cleanup(); this.discussions.delete(key); }
+      // A thread whose row left the list and cached panels is disposed; its draft stays in the plugin.
+      const roots = this.retainedRoots();
+      for (const [key, entry] of this.discussions) {
+        let kept = false;
+        for (let p = entry.host; p; p = p.parentNode) if (roots.has(p)) { kept = true; break; }
+        if (!kept) { entry.cleanup(); this.discussions.delete(key); }
+      }
       if (!keep) {
-        this.board.scrollLeft = scrollLeft; this.board.scrollTop = scrollTop;
+        board.scrollLeft = scrollLeft; board.scrollTop = scrollTop;
         for (const [key, body] of laneBodies()) if (body && laneScroll.get(key)) body.scrollTop = laneScroll.get(key);
       }
-      if (retainedFocus && this.board.contains(retainedFocus) && document.activeElement !== retainedFocus) { retainedFocus.focus({ preventScroll: true }); if (selection) retainedFocus.setSelectionRange(...selection); }
-      // Rows kept from the last draw keep their threads, which check for their own changes.
-      if (keep) this.refreshThreads();
+      if (retainedFocus && inside(retainedFocus, board) && document.activeElement !== retainedFocus) { retainedFocus.focus({ preventScroll: true }); if (selection) retainedFocus.setSelectionRange(...selection); }
+      this.refreshThreads();
       this.focusTargets = [];
     };
     if (!snapshot.available) {
+      this.disposeCachedPanels();
       kit.empty(this.board, { icon: "plug-zap", text: t("Enable Orbit Identity and refresh your Git identity to join the workspace.") });
       finish(); return true;
     }
@@ -836,7 +934,14 @@ class OrbitBoardPlugin extends Plugin {
   liveDecisions(records) {
     const lifecycle = documentLifecycle(this.app);
     if (!lifecycle) return records;
-    return records.map(record => record?.archived ? record : documentArchived(record, boundDecision(this.app, record, lifecycle)));
+    let changed = false;
+    const out = records.map(record => {
+      if (record?.archived) return record;
+      const next = documentArchived(record, boundDecision(this.app, record, lifecycle));
+      if (next !== record) changed = true;
+      return next;
+    });
+    return changed ? out : records;
   }
 
   // Identity's stores, refreshed before an action. A refresh that finds something new fires its own change events, so
@@ -2345,6 +2450,8 @@ const PHYSICAL_TTL = 2000;
 const PHYSICAL_BACKSTOP = 600000;
 const PHYSICAL_MAX = 20000;
 const physicalChecks = new Map();
+const baseRealpaths = new Map();
+const dirRealpaths = new Map();
 
 function normalizePath(value) {
   return String(value ?? "").replace(/\\/g, "/");
@@ -2385,6 +2492,33 @@ function safePath(path, extension = "md") {
 
 function forgetPhysicalPaths() {
   physicalChecks.clear();
+  baseRealpaths.clear();
+  dirRealpaths.clear();
+}
+
+function resolveBaseRealpath(fs, base, now) {
+  const cached = baseRealpaths.get(base);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
+  if (!fs.existsSync(base)) return null;
+  const root = fs.realpathSync(base);
+  if (baseRealpaths.size >= 256) baseRealpaths.clear();
+  baseRealpaths.set(base, { at: now, root });
+  return root;
+}
+
+function resolveDirEntry(fs, paths, base, root, relDir, now) {
+  const key = `${base}\0${relDir}`;
+  const cached = dirRealpaths.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
+  const dirTarget = fs.realpathSync(paths.join(base, relDir));
+  const resolved = paths.relative(root, dirTarget);
+  const visible = resolved.split(paths.sep).join("/");
+  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || Boolean(resolved && !safePath(`${visible}/probe.md`));
+  const entry = { at: now, visible, outside };
+  if (dirRealpaths.size >= 4096) dirRealpaths.clear();
+  dirRealpaths.set(key, entry);
+  return entry;
 }
 
 function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
@@ -2396,9 +2530,36 @@ function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
   } catch {
     return;
   }
-  if (!base || !fs.existsSync(base)) return;
-  const root = fs.realpathSync(base);
+  if (!base) return;
+  const now = Date.now();
+  const root = resolveBaseRealpath(fs, base, now);
+  if (!root) return;
   let candidate = paths.join(base, relative);
+  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (!stat.isSymbolicLink()) {
+        const slash = relative.lastIndexOf("/");
+        if (slash < 0) {
+          if (!safePath(`${relative}/probe.md`)) {
+            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+          }
+          return;
+        }
+        const relDir = relative.slice(0, slash);
+        const leaf = relative.slice(slash + 1);
+        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
+        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
+        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
+          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+        }
+        return;
+      }
+    } catch (error) {
+      if (error?.physical === true) throw error;
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
   while (true) {
     try {
       fs.lstatSync(candidate);
@@ -3667,6 +3828,13 @@ const KINDS = Object.freeze({
 // (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
 // page carries no status (other values, such as review or draft, stay).
 const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
+const ORDER_SET = new Set(ORDER);
+const SET_KEY_SET = new Set(SET_KEYS);
+const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
+const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
+const PARSE_LRU_MAX = 512;
+const PARSE_LRU = new Map();
 // Value rules of the canonical form, by key.
 const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
 const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
@@ -3684,7 +3852,7 @@ function login(value) {
   return LOGIN.test(id) ? id : null;
 }
 // The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
-const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
 // A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
 function ordered(frontmatter) {
   const keys = Object.keys(frontmatter || {});
@@ -3792,10 +3960,10 @@ function textListValue(value, key) {
 // The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
 // (the value stays as written).
 function canonicalValue(key, value) {
-  if (value === null || value === undefined || value === "") return SET_KEYS.includes(key) ? [] : null;
+  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
   if (DATE_KEYS.has(key)) return dateValue(value);
   if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
-  if (SET_KEYS.includes(key)) return textListValue(value, key);
+  if (SET_KEY_SET.has(key)) return textListValue(value, key);
   if (LOGIN_VALUES.has(key)) return typeof value === "string" ? login(value) || undefined : undefined;
   if (NUMBER_KEYS.has(key)) {
     const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
@@ -3811,7 +3979,7 @@ function canonicalValue(key, value) {
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
-    if (!ORDER.includes(key)) continue;
+    if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
     if (next === undefined) { kept.push(key); continue; }
     const empty = next === null || (Array.isArray(next) && !next.length);
@@ -3935,32 +4103,66 @@ function valueOf(inline, more) {
 // file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
 // read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
 // comment on a standard or legacy key) or "syntax" (a line that starts no entry).
+function cloneParsedResult(cached) {
+  const fm = {};
+  for (const key of Object.keys(cached.frontmatter)) {
+    const val = cached.frontmatter[key];
+    fm[key] = Array.isArray(val) ? val.slice() : val;
+  }
+  return {
+    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
+    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
+    frontmatter: fm,
+    refused: cached.refused,
+  };
+}
+
 function parse(text) {
+  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
+    return { span: null, entries: [], frontmatter: {}, refused: "" };
+  }
   const block = span(text), result = { span: block, entries: [], frontmatter: {}, refused: "" };
   if (!block) return result;
+  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
+  if (fmSlice) {
+    const cached = PARSE_LRU.get(fmSlice);
+    if (cached) {
+      PARSE_LRU.delete(fmSlice);
+      PARSE_LRU.set(fmSlice, cached);
+      return cloneParsedResult(cached);
+    }
+  }
+  const cacheAndReturn = () => {
+    if (fmSlice) {
+      if (PARSE_LRU.size >= PARSE_LRU_MAX) PARSE_LRU.delete(PARSE_LRU.keys().next().value);
+      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
+    }
+    return result;
+  };
   let blank = [];
   for (const line of block.lines) {
     if (!line.trim()) { blank.push(line); continue; }
     const entry = result.entries.at(-1);
     if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
-      if (!entry) { result.refused = "syntax"; return result; }
+      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
       // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
       entry.lines.push(...blank, line); blank = [];
       continue;
     }
     blank = [];
-    if (line.startsWith("#")) { result.refused = "comment"; return result; }
+    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
     // A key starts with an ordinary character: linear scan up to ":" avoids quadratic regex backtracking (`PERF-04`).
-    const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
-    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return result; }
+    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
     const colon = line.indexOf(":");
-    if (colon <= 0) { result.refused = "syntax"; return result; }
+    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
     const key = line.slice(0, colon).replace(/[ \t]+$/, "");
-    if (!key) { result.refused = "syntax"; return result; }
+    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
     const afterColon = line.slice(colon + 1);
     let inline = "";
     if (afterColon.length > 0) {
-      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return result; }
+      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
       let pos = 1;
       while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
       inline = afterColon.slice(pos);
@@ -3969,15 +4171,15 @@ function parse(text) {
   }
   const seen = new Set();
   for (const entry of result.entries) {
-    if (seen.has(entry.key)) { result.refused = "duplicate"; return result; }
+    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
     seen.add(entry.key);
     const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
     delete entry.inline;
-    if (read.comment && (ORDER.includes(entry.key) || LEGACY_KEYS.includes(entry.key))) { result.refused = "comment"; return result; }
+    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
     entry.known = has(read, "value");
     if (entry.known) result.frontmatter[entry.key] = read.value;
   }
-  return result;
+  return cacheAndReturn();
 }
 // Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
 // and no single quote).
@@ -5428,10 +5630,10 @@ function fillPanelGroup(view, entry, bodyEl = entry.body) {
 // DOM work inside collapsed groups until they are opened (`PERF-10`).
 function syncPanelGroups(view, { mode, cols, compact = false, className = "", detailCol = "", groups = [], empty = null, older = null }) {
   const board = view.board;
-  let state = view.panelList;
+  let state = view.panelLists?.get(mode) || view.panelList;
   if (!state || state.mode !== mode || state.el !== board) {
-    state?.dispose?.();
-    state = view.panelList = {
+    if (state && state.mode === mode) state.dispose?.();
+    state = {
       mode,
       el: board,
       list: null,
@@ -5452,21 +5654,24 @@ function syncPanelGroups(view, { mode, cols, compact = false, className = "", de
         this.olderHost?.remove(); this.olderHost = null; this.olderSig = "";
       },
     };
+    view.panelLists?.set(mode, state);
   }
+  view.panelList = state;
   const olderSig = older ? String(older.sig ?? older.key ?? "") : "";
   if (groups.length) {
     state.empty?.remove(); state.empty = null; state.emptySig = "";
     const listSig = JSON.stringify([cols, Boolean(compact), className, detailCol]);
-    if (!state.list || state.list.parentNode !== board || state.listSig !== listSig) {
+    if (!state.list || state.listSig !== listSig) {
       state.disposeGroups();
       state.list?.remove();
       state.list = rowList(board, { cols, compact, className });
       if (detailCol) state.list.style.setProperty("--orbit-ui-detail-col", detailCol);
       state.listSig = listSig;
     } else {
+      if (state.list.parentNode !== board) board.appendChild(state.list);
       state.list.classList.toggle("mod-compact", Boolean(compact));
     }
-    if (state.olderHost && state.list.nextSibling !== state.olderHost) board.insertBefore(state.list, state.olderHost);
+    if (state.olderHost && state.olderHost.parentNode === board && state.list.nextSibling !== state.olderHost) board.insertBefore(state.list, state.olderHost);
     const wanted = new Set(groups.map(g => g.key));
     for (const [k, entry] of state.groups) {
       if (!wanted.has(k)) { entry.end?.disconnect(); entry.el.remove(); state.groups.delete(k); }
@@ -5518,19 +5723,21 @@ function syncPanelGroups(view, { mode, cols, compact = false, className = "", de
     state.list?.remove(); state.list = null; state.listSig = "";
     if (empty) {
       const emptySig = JSON.stringify([empty.icon, empty.text]);
-      if (!state.empty || state.empty.parentNode !== board || state.emptySig !== emptySig) {
+      if (!state.empty || state.emptySig !== emptySig) {
         state.empty?.remove();
         state.empty = kit.empty(board, empty);
         state.emptySig = emptySig;
+      } else if (state.empty.parentNode !== board) {
+        board.appendChild(state.empty);
       }
-      if (state.olderHost && state.empty.nextSibling !== state.olderHost) board.insertBefore(state.empty, state.olderHost);
+      if (state.olderHost && state.olderHost.parentNode === board && state.empty.nextSibling !== state.olderHost) board.insertBefore(state.empty, state.olderHost);
     } else {
       state.empty?.remove(); state.empty = null; state.emptySig = "";
     }
   }
   if (!older) {
     state.olderHost?.remove(); state.olderHost = null; state.olderSig = "";
-  } else if (!state.olderHost || state.olderHost.parentNode !== board || state.olderSig !== olderSig) {
+  } else if (!state.olderHost || state.olderSig !== olderSig) {
     state.olderHost?.remove();
     const host = state.olderHost = board.ownerDocument.createElement("div");
     host.className = "orbit-board-older-row";
@@ -5770,7 +5977,10 @@ function titleCase(value) {
 }
 
 function conflicted(record) {
-  return Object.keys(record?.conflicts || {}).length > 0;
+  const c = record?.conflicts;
+  if (!c) return false;
+  for (const key in c) if (Object.prototype.hasOwnProperty.call(c, key)) return true;
+  return false;
 }
 
 function same(a, b) {
@@ -5809,8 +6019,11 @@ function taskTitle(record) {
 }
 
 // Never use journal IDs, document hashes or generated filenames as UI labels.
+const FRIENDLY_ID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi;
 function friendly(value) {
-  return String(value ?? "").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi, t("Reference"));
+  const str = String(value ?? "");
+  if (str.length < 36) return str;
+  return str.replace(FRIENDLY_ID_RE, t("Reference"));
 }
 function sourceLabel(record) {
   return record?.source?.managed ? taskTitle(record) : friendly(record?.source?.path || record?.values?.note || "");
@@ -6184,25 +6397,81 @@ function emptyFilters() {
   return Object.fromEntries(FILTER_FIELDS.map((field) => [field, ""]));
 }
 
-// Members by login, sorted, once per snapshot (snapshots are cached per data revision): every card's people line asks.
+function mixTaskStr(h, s) {
+  if (typeof s !== "string" || !s.length) return (Math.imul(h ^ 23, 16777619)) >>> 0;
+  const n = s.length;
+  h = Math.imul(h ^ n, 16777619);
+  h = Math.imul(h ^ s.charCodeAt(0), 16777619);
+  h = Math.imul(h ^ s.charCodeAt(n - 1), 16777619);
+  return (Math.imul(h ^ s.charCodeAt(n >> 1), 16777619)) >>> 0;
+}
+
+function membersStamp(members) {
+  let h = 2166136261;
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    h = mixTaskStr(h, m?.id);
+    h = mixTaskStr(h, m?.values?.label);
+    if (conflicted(m)) h = Math.imul(h ^ 7, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+// Members by login, sorted, once per snapshot (or underlying members array + actor): every card's people line asks.
 const memberCache = new WeakMap();
-function memberEntries(snapshot) {
-  if (memberCache.has(snapshot)) return memberCache.get(snapshot);
+const memberArrayCache = new WeakMap();
+const memberRawLabelMaps = new WeakMap();
+
+function computeMemberData(snapshot) {
   const members = new Map();
-  for (const member of snapshot.members) {
-    if (!conflicted(member)) members.set(member.id, member.values.label || member.id);
+  for (const member of snapshot.members || []) {
+    if (!conflicted(member)) members.set(member.id, member.values?.label || member.id);
   }
   // Source mentions are not membership records.
   if (snapshot.actor && !members.has(snapshot.actor)) members.set(snapshot.actor, snapshot.actor);
   const entries = [...members].sort(([a], [b]) => a.localeCompare(b)).map(([id, label]) => [id, label === id ? `@${id}` : `${label} · @${id}`]);
-  memberCache.set(snapshot, entries);
-  return entries;
+  const index = new Map(entries);
+  return { entries, index, rawLabels: members };
+}
+
+function memberData(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") return { entries: [], index: new Map(), rawLabels: new Map() };
+  const hit = memberCache.get(snapshot);
+  if (hit) return hit;
+  const list = snapshot.members;
+  if (Array.isArray(list)) {
+    const actor = snapshot.actor || "";
+    const stamp = membersStamp(list);
+    let byActor = memberArrayCache.get(list);
+    const arrHit = byActor?.get(actor);
+    if (arrHit && arrHit.len === list.length && arrHit.stamp === stamp) {
+      memberCache.set(snapshot, arrHit.data);
+      return arrHit.data;
+    }
+    const data = computeMemberData(snapshot);
+    if (!byActor) { byActor = new Map(); memberArrayCache.set(list, byActor); }
+    byActor.set(actor, { len: list.length, stamp, data });
+    memberCache.set(snapshot, data);
+    return data;
+  }
+  const data = computeMemberData(snapshot);
+  memberCache.set(snapshot, data);
+  return data;
+}
+
+function memberEntries(snapshot) {
+  return memberData(snapshot).entries;
 }
 // The same members as a Map from login to label, once per snapshot.
-const memberMaps = new WeakMap();
 function memberIndex(snapshot) {
-  if (!memberMaps.has(snapshot)) memberMaps.set(snapshot, new Map(memberEntries(snapshot)));
-  return memberMaps.get(snapshot);
+  return memberData(snapshot).index;
+}
+function memberLabelMap(snapshot) {
+  const hit = memberRawLabelMaps.get(snapshot);
+  if (hit) return hit;
+  const raw = memberData(snapshot).rawLabels;
+  if (snapshot && typeof snapshot === "object") memberRawLabelMaps.set(snapshot, raw);
+  return raw;
 }
 
 function assigneesOf(task) {
@@ -6214,17 +6483,104 @@ function hasOnlyUnregisteredAssignees(task, members) {
   return assigned.length > 0 && !assigned.some(id => members.has(id));
 }
 
-// What a snapshot knows about relations (relevance.js), built once per snapshot: the mentions a task converted or
-// linked, and the documents assigned to each member.
+function tasksStamp(tasks) {
+  let h = 2166136261;
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i];
+    if (!t) { h = Math.imul(h ^ 11, 16777619) >>> 0; continue; }
+    const v = t.values || {};
+    h = mixTaskStr(h, t.id);
+    h = mixTaskStr(h, t.heads?.[0]);
+    h = mixTaskStr(h, t.nativeKind);
+    h = mixTaskStr(h, v.status);
+    h = mixTaskStr(h, v.priority);
+    h = mixTaskStr(h, v.parentId);
+    h = mixTaskStr(h, v.due);
+    h = mixTaskStr(h, v.project);
+    h = mixTaskStr(h, v.title);
+    h = mixTaskStr(h, v.sourceId);
+    const flags = (v.archived ? 1 : 0) | (conflicted(t) ? 2 : 0) | ((t.assignees?.length || (v.assignee ? 1 : 0)) << 2)
+      | ((v.blockedBy?.length || 0) << 6) | ((v.related?.length || 0) << 10) | ((v.mentions?.length || 0) << 14) | ((v.labels?.length || 0) << 18);
+    h = Math.imul(h ^ flags, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+const taskIndexCache = new WeakMap();
+
+function taskIndexOf(tasks) {
+  if (!Array.isArray(tasks)) return null;
+  const stamp = tasksStamp(tasks);
+  const hit = taskIndexCache.get(tasks);
+  if (hit && hit.len === tasks.length && hit.stamp === stamp) return hit;
+  const byId = new Map();
+  const progressById = new Map();
+  const reverseRelatedById = new Map();
+  for (let i = 0; i < tasks.length; i++) {
+    const record = tasks[i];
+    if (!record?.id) continue;
+    byId.set(record.id, record);
+    const v = record.values;
+    if (!v) continue;
+    const isMent = record.nativeKind === "mention" || record.nativeKind === "request";
+    const parentId = v.parentId;
+    if (parentId && parentId !== record.id && !isMent && v.status !== "canceled" && !v.archived) {
+      let prog = progressById.get(parentId);
+      if (!prog) { prog = { done: 0, total: 0 }; progressById.set(parentId, prog); }
+      prog.total++;
+      if (v.status === "done") prog.done++;
+    }
+    const rel = v.related;
+    if (Array.isArray(rel) && rel.length) {
+      for (let j = 0; j < rel.length; j++) {
+        const target = rel[j];
+        if (!target || target === record.id) continue;
+        let arr = reverseRelatedById.get(target);
+        if (!arr) { arr = []; reverseRelatedById.set(target, arr); }
+        arr.push(record.id);
+      }
+    }
+  }
+  const assigned = new Map();
+  const converted = relevance.convertedMentions(tasks);
+  const relationCtx = {
+    converted,
+    assigned: login => {
+      let set = assigned.get(login);
+      if (!set) { set = relevance.assignedDocuments(tasks, login); assigned.set(login, set); }
+      return set;
+    },
+  };
+  const entry = {
+    len: tasks.length,
+    stamp,
+    byId,
+    progressById,
+    reverseRelatedById,
+    relationCtx,
+    visibleCache: new Map(),
+  };
+  taskIndexCache.set(tasks, entry);
+  return entry;
+}
+
+// What a snapshot knows about relations (relevance.js), built once per snapshot/tasks list: the mentions a task converted
+// or linked, and the documents assigned to each member.
 const relationCache = new WeakMap();
 function relations(snapshot) {
   let context = relationCache.get(snapshot);
   if (!context) {
-    const tasks = snapshot.tasks || [], assigned = new Map();
-    context = { converted: relevance.convertedMentions(tasks), assigned: login => {
-      if (!assigned.has(login)) assigned.set(login, relevance.assignedDocuments(tasks, login));
-      return assigned.get(login);
-    } };
+    const tasks = snapshot.tasks || [];
+    const idx = taskIndexOf(tasks);
+    if (idx) {
+      context = idx.relationCtx;
+    } else {
+      const assigned = new Map();
+      context = { converted: relevance.convertedMentions(tasks), assigned: login => {
+        if (!assigned.has(login)) assigned.set(login, relevance.assignedDocuments(tasks, login));
+        return assigned.get(login);
+      } };
+    }
     relationCache.set(snapshot, context);
   }
   return context;
@@ -6239,46 +6595,115 @@ function memberMatch(task, member, actor, context) {
   if (member.startsWith("@") && member !== "@me") return true;
   const login = member === "@me" ? actor : member;
   if (!login) return false;
-  if (MENTION_KINDS.includes(task.nativeKind)) {
+  if (task.nativeKind === "mention" || task.nativeKind === "request") {
     return relevance.mentionRelated(task, login, { converted: context.converted, assignedDocuments: context.assigned(login), broadcast: context.broadcast === true });
   }
-  return member === "@me" ? relevance.taskRelated(task, login) : assigneesOf(task).includes(login);
+  if (member === "@me") {
+    if (task.values.archived) return relevance.taskRelated({ ...task, values: { ...task.values, archived: false } }, login);
+    return relevance.taskRelated(task, login);
+  }
+  return assigneesOf(task).includes(login);
 }
 
 // A filter's values: a list (the Board's filters, 0.1.0-dev.6), or one text in which a saved view joins several values
 // with line breaks (journal views hold one text per field).
 const filterList = value => Array.isArray(value) ? value : value ? String(value).split("\n").filter(Boolean) : [];
 // Due date filters: overdue (open tasks only), due today, due within the next 7 days, no due date.
+function dueBounds() {
+  const now = new Date();
+  const today = localDay(now);
+  const soon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+  return { today, week: localDay(soon) };
+}
+function dueMatchWithBounds(value, kinds, today, week) {
+  const due = value.due || "";
+  for (let i = 0; i < kinds.length; i++) {
+    const kind = kinds[i];
+    if (kind === "none" ? !due
+      : kind === "overdue" ? (Boolean(due) && due < today && value.status !== "done" && value.status !== "canceled")
+      : kind === "today" ? due === today
+      : kind === "week" ? (Boolean(due) && due >= today && due <= week)
+      : false) return true;
+  }
+  return false;
+}
 function dueMatch(value, kinds) {
-  const today = localDay(), soon = new Date(); soon.setDate(soon.getDate() + 7);
-  const due = value.due || "", week = localDay(soon);
-  return kinds.some(kind => kind === "none" ? !due : kind === "overdue" ? isOverdue(value) : kind === "today" ? due === today : kind === "week" ? Boolean(due) && due >= today && due <= week : false);
+  const { today, week } = dueBounds();
+  return dueMatchWithBounds(value, kinds, today, week);
+}
+
+const haystackCache = new WeakMap();
+function taskSearchHaystack(task) {
+  const value = task.values;
+  const path = task.source?.path || "";
+  const labelsKey = Array.isArray(value.labels) && value.labels.length ? value.labels.join("\u0001") : "";
+  const hit = value && typeof value === "object" ? haystackCache.get(value) : null;
+  if (hit && hit.id === task.id && hit.path === path && hit.title === value.title && hit.desc === value.description
+    && hit.assignee === value.assignee && hit.project === value.project && hit.cycle === value.cycle && hit.note === value.note && hit.labelsKey === labelsKey) {
+    return hit.text;
+  }
+  const text = [task.id, value.title, value.description, value.assignee, value.project, value.cycle, path, value.note, ...(value.labels || [])]
+    .filter(Boolean)
+    .join("\n")
+    .toLocaleLowerCase();
+  if (value && typeof value === "object") {
+    haystackCache.set(value, { id: task.id, path, title: value.title, desc: value.description, assignee: value.assignee, project: value.project, cycle: value.cycle, note: value.note, labelsKey, text });
+  }
+  return text;
+}
+
+function compileTaskFilter(state, actor, context = {}) {
+  const f = state.filters;
+  const statuses = filterList(f.status);
+  const statusSet = statuses.length ? new Set(statuses) : null;
+  const showArchived = statusSet ? statusSet.has("archived") : false;
+  const priorities = filterList(f.priority);
+  const prioritySet = priorities.length ? new Set(priorities) : null;
+  const projects = filterList(f.project);
+  const projectSet = projects.length ? new Set(projects) : null;
+  const cycles = filterList(f.cycle);
+  const cycleSet = cycles.length ? new Set(cycles) : null;
+  const labels = filterList(f.label);
+  const labelSet = labels.length ? new Set(labels) : null;
+  const people = filterList(f.assignees);
+  const peopleUnassigned = people.includes("@unassigned");
+  const peopleSet = people.length ? new Set(people.filter(p => p !== "@unassigned")) : null;
+  const dueKinds = filterList(f.due);
+  const bounds = dueKinds.length ? dueBounds() : null;
+  const query = String(f.query || "").trim().toLocaleLowerCase();
+  const member = f.assignee;
+
+  return task => {
+    if (conflicted(task)) return false;
+    const value = task.values;
+    if (value.archived ? !showArchived : statusSet && !statusSet.has(value.status)) return false;
+    if (!memberMatch(task, member, actor, context)) return false;
+    if (prioritySet && !prioritySet.has(value.priority || "none")) return false;
+    if (projectSet && !projectSet.has(value.project || "")) return false;
+    if (cycleSet && !cycleSet.has(value.cycle || "")) return false;
+    if (labelSet) {
+      const taskLabels = value.labels;
+      if (!Array.isArray(taskLabels) || !taskLabels.length) return false;
+      let hit = false;
+      for (let i = 0; i < taskLabels.length; i++) if (labelSet.has(taskLabels[i])) { hit = true; break; }
+      if (!hit) return false;
+    }
+    if (people.length) {
+      const assigned = assigneesOf(task);
+      let ok = peopleUnassigned && assigned.length === 0;
+      if (!ok && peopleSet && peopleSet.size) {
+        for (let i = 0; i < assigned.length; i++) if (peopleSet.has(assigned[i])) { ok = true; break; }
+      }
+      if (!ok) return false;
+    }
+    if (bounds && !dueMatchWithBounds(value, dueKinds, bounds.today, bounds.week)) return false;
+    if (query && !taskSearchHaystack(task).includes(query)) return false;
+    return true;
+  };
 }
 
 function matches(task, state, actor, context = {}) {
-  const value = task.values;
-  const f = state.filters;
-  // Archived is a status: the status filter's Archived lists archived tasks, and every view without it hides them.
-  // Under Archived, "Related to me" asks whether the task was related before it was archived.
-  if (conflicted(task)) return false;
-  const statuses = filterList(f.status), archived = statuses.includes("archived");
-  if (value.archived ? !archived : statuses.length && !statuses.includes(value.status)) return false;
-  if (!memberMatch(value.archived ? { ...task, values: { ...value, archived: false } } : task, f.assignee, actor, context)) return false;
-  for (const key of ["priority", "project", "cycle"]) {
-    const list = filterList(f[key]);
-    if (list.length && !list.includes(key === "priority" ? value.priority || "none" : value[key] || "")) return false;
-  }
-  const labels = filterList(f.label);
-  if (labels.length && !(value.labels || []).some(label => labels.includes(label))) return false;
-  // The Filter popover's assignees (several members, or @unassigned): any of them.
-  const people = filterList(f.assignees);
-  if (people.length && !people.some(login => login === "@unassigned" ? !assigneesOf(task).length : assigneesOf(task).includes(login))) return false;
-  const due = filterList(f.due);
-  if (due.length && !dueMatch(value, due)) return false;
-  const query = String(f.query || "").trim().toLocaleLowerCase();
-  // The source path is searchable too, so a document's name or path finds the tasks written in it.
-  return !query || [task.id, value.title, value.description, value.assignee, value.project, value.cycle, task.source?.path, value.note, ...(value.labels || [])]
-    .some((part) => String(part || "").toLocaleLowerCase().includes(query));
+  return compileTaskFilter(state, actor, context)(task);
 }
 
 // Tasks reachable from `id` through `linked(task)` (the IDs a task points at), at any depth, without `id` itself:
@@ -6310,15 +6735,31 @@ function rank(record) {
 // When a task was created, for "Newest first": its `createdAt` (from 0.1.0), else a rank that is a timestamp (the
 // bridge's default rank was Date.now() and is −Date.now() from 0.1.0), else nothing. [known, value]: tasks with a time
 // come first, newest first; the others follow by rank, the highest (the latest added before 0.1.0) first.
+const createdKeyCache = new WeakMap();
+const PRIORITY_RANK = Object.freeze(Object.fromEntries(PRIORITIES.map((id, idx) => [id, idx])));
+
 function createdKey(record) {
-  const at = Date.parse(record.values?.createdAt || "");
-  if (Number.isFinite(at)) return [0, at];
+  const values = record.values;
+  if (values && typeof values === "object") {
+    const rawAt = values.createdAt || "";
+    const r = rank(record);
+    const hit = createdKeyCache.get(values);
+    if (hit && hit.rawAt === rawAt && hit.rank === r) return hit;
+    const at = rawAt ? Date.parse(rawAt) : NaN;
+    const entry = Number.isFinite(at) ? { rawAt, rank: r, known: 0, val: at }
+      : Math.abs(r) >= 1e11 ? { rawAt, rank: r, known: 0, val: Math.abs(r) }
+      : { rawAt, rank: r, known: 1, val: r };
+    createdKeyCache.set(values, entry);
+    return entry;
+  }
+  const at = Date.parse(values?.createdAt || "");
+  if (Number.isFinite(at)) return { known: 0, val: at };
   const value = rank(record);
-  return Math.abs(value) >= 1e11 ? [0, Math.abs(value)] : [1, value];
+  return Math.abs(value) >= 1e11 ? { known: 0, val: Math.abs(value) } : { known: 1, val: value };
 }
 function newerFirst(a, b) {
-  const [ka, va] = createdKey(a), [kb, vb] = createdKey(b);
-  return ka - kb || vb - va;
+  const ca = createdKey(a), cb = createdKey(b);
+  return ca.known - cb.known || cb.val - ca.val;
 }
 
 // rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI
@@ -6331,15 +6772,21 @@ function compareTasks(sortBy, updatedAt, direction) {
   return (a, b) => {
     let order = 0;
     if (sortBy === "priority") {
-      const pa = PRIORITIES.indexOf(a.values.priority), pb = PRIORITIES.indexOf(b.values.priority);
+      const pa = PRIORITY_RANK[a.values.priority] ?? -1, pb = PRIORITY_RANK[b.values.priority] ?? -1;
       order = Number(pa <= 0) - Number(pb <= 0) || sign * (pb - pa);
+    } else if (sortBy === "due") {
+      const da = a.values.due || "", db = b.values.due || "";
+      order = Number(!da) - Number(!db) || (da === db ? 0 : sign * (da < db ? -1 : 1));
+    } else if (sortBy === "updated" && updatedAt) {
+      order = sign * (updatedAt(b) - updatedAt(a));
+    } else if (sortBy === "rank") {
+      order = rank(a) - rank(b);
+    } else if (titles) {
+      order = sign * titles.compare(friendly(a.values.title), friendly(b.values.title));
+    } else if (sortBy === "created") {
+      order = sign * newerFirst(a, b);
     }
-    if (sortBy === "due") order = Number(!a.values.due) - Number(!b.values.due) || sign * String(a.values.due || "").localeCompare(String(b.values.due || ""));
-    if (sortBy === "updated" && updatedAt) order = sign * (updatedAt(b) - updatedAt(a));
-    if (sortBy === "rank") order = rank(a) - rank(b);
-    if (titles) order = sign * titles.compare(friendly(a.values.title), friendly(b.values.title));
-    if (sortBy === "created") order = sign * newerFirst(a, b);
-    return order || newerFirst(a, b) || rank(a) - rank(b) || a.id.localeCompare(b.id);
+    return order || newerFirst(a, b) || rank(a) - rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   };
 }
 // Names sort the way the UI language reads them (pinyin order in Chinese), with numbers in numeric order.
@@ -6430,9 +6877,15 @@ function dueLabel(value) {
   try { return date.toLocaleDateString(language() === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }); }
   catch { return value; }
 }
+const ZERO_PROGRESS = Object.freeze({ done: 0, total: 0 });
 // Prefer the store's progress; the fallback also counts task-like children that are neither canceled nor archived.
-function subtaskProgress(task, tasks = []) {
+function subtaskProgress(task, tasks = [], idx) {
   if (Number.isFinite(task.progress?.total) && Number.isFinite(task.progress?.done)) return { done: task.progress.done, total: task.progress.total };
+  const resolved = idx !== undefined ? idx : taskIndexOf(tasks);
+  if (resolved) {
+    const found = resolved.progressById.get(task.id);
+    return found ? { done: found.done, total: found.total } : ZERO_PROGRESS;
+  }
   const children = tasks.filter(record => record.id !== task.id && record.values.parentId === task.id && !MENTION_KINDS.includes(record.nativeKind)
     && record.values.status !== "canceled" && !record.values.archived);
   return { done: children.filter(record => record.values.status === "done").length, total: children.length };
@@ -6536,12 +6989,16 @@ function followPath(api, path) {
 // Journal tasks (older builds) keep their related note in the journal; the Board shows it at its current path. Indexed
 // tasks already come followed from the workspace.
 function followTasks(api, tasks) {
-  return tasks.map(task => {
+  let changed = false;
+  const mapped = tasks.map(task => {
     const note = task?.values?.note;
     if (task?.source || typeof note !== "string" || !note) return task;
     const next = followPath(api, note);
-    return next === note ? task : { ...task, values: { ...task.values, note: next } };
+    if (next === note) return task;
+    changed = true;
+    return { ...task, values: { ...task.values, note: next } };
   });
+  return changed ? mapped : tasks;
 }
 Object.assign(module.exports, { followPath, followTasks });
 
@@ -6812,14 +7269,20 @@ async function removeRelation(plugin, kind, from, to) {
 }
 // The tasks related to `record` in either direction: what it stores, its `relatedIds` (the workspace's union, from
 // 0.1.0-dev.5) and, without them, the tasks that store it.
-function relatedTasks(snapshot, record) {
+function relatedTasks(snapshot, record, idx) {
   const own = graph.relatedOf(record);
-  const stored = Array.isArray(record?.relatedIds) ? [] : snapshot.tasks.filter(task => task.id !== record.id && (task.values?.related || []).includes(record.id)).map(task => task.id);
+  if (Array.isArray(record?.relatedIds)) return own;
+  const resolved = idx !== undefined ? idx : taskIndexOf(snapshot?.tasks);
+  const stored = resolved ? (resolved.reverseRelatedById.get(record.id) || [])
+    : (snapshot?.tasks || []).filter(task => task.id !== record.id && (task.values?.related || []).includes(record.id)).map(task => task.id);
+  if (!stored.length) return own;
+  if (!own.length) return [...new Set(stored)];
   return [...new Set([...own, ...stored])];
 }
 Object.assign(module.exports, {
   MEMBER_ROOT, docPolicyOf, isAccessBlocked, noteAccessRefusal, assertNoteAccess, memberTaskNotePath, taskCreateTargetPath,
   isQuarantinedTask, relationSideState, relatedLinkState, relatedTasks, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf,
+  taskIndexOf, compileTaskFilter, memberLabelMap,
 });
 
 },
@@ -6847,102 +7310,270 @@ const REASONS = Object.freeze({
   family: "A task cannot wait for its own parent or subtask.",
 });
 
-const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
+function conflicted(record) {
+  const c = record?.conflicts;
+  if (!c) return false;
+  for (const key in c) if (Object.prototype.hasOwnProperty.call(c, key)) return true;
+  return false;
+}
 const formal = record => Boolean(record?.values) && !MENTIONS.includes(record.nativeKind);
 // An inline to-do takes its parent from the note; a task patch cannot set it.
 const inline = record => Boolean(record?.source && !record.source.managed && !record.source.documentTask && !record.source.personal);
-const list = value => Array.isArray(value) ? value.filter(id => typeof id === "string" && id) : [];
+const list = value => {
+  if (!Array.isArray(value) || !value.length) return [];
+  for (let i = 0; i < value.length; i++) {
+    if (typeof value[i] !== "string" || !value[i]) return value.filter(id => typeof id === "string" && id);
+  }
+  return value;
+};
 
-function byId(records) {
+function mixId(h, s) {
+  if (typeof s !== "string" || !s.length) return (Math.imul(h ^ 17, 16777619)) >>> 0;
+  const n = s.length;
+  const sig = (n << 24) ^ s.charCodeAt(0) ^ (s.charCodeAt(n - 1) << 8) ^ (s.charCodeAt(n >> 1) << 16)
+    ^ (s.charCodeAt(n >> 2) << 4) ^ (s.charCodeAt((n * 3) >> 2) << 12);
+  return Math.imul(h ^ sig, 16777619) >>> 0;
+}
+
+function mixArr(h, arr) {
+  if (!Array.isArray(arr) || !arr.length) return (Math.imul(h ^ 31, 16777619)) >>> 0;
+  h = Math.imul(h ^ arr.length, 16777619);
+  for (let i = 0; i < arr.length; i++) h = mixId(h, arr[i]);
+  return h >>> 0;
+}
+
+function depStamp(records) {
+  let h = (2166136261 ^ records.length) >>> 0;
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i];
+    if (!r || !r.id) { h = Math.imul(h ^ 7, 16777619) >>> 0; continue; }
+    h = mixId(h, r.id);
+    const v = r.values;
+    const kind = r.nativeKind;
+    if (!v || kind === "mention" || kind === "request") {
+      h = Math.imul(h ^ 13, 16777619) >>> 0;
+      continue;
+    }
+    if (v.parentId) h = mixId(h, v.parentId);
+    const b = v.blockedBy;
+    if (Array.isArray(b) && b.length) h = mixArr(h, b);
+  }
+  return h >>> 0;
+}
+
+function relatedStamp(map) {
+  let h = (2166136261 ^ map.size) >>> 0;
+  for (const record of map.values()) {
+    const rel = record.values?.related;
+    if (Array.isArray(rel) && rel.length) h = mixArr(mixId(h, record.id), rel);
+    const relIds = record.relatedIds;
+    if (Array.isArray(relIds) && relIds.length) h = mixArr(mixId(h, record.id), relIds);
+  }
+  return h >>> 0;
+}
+
+const graphCache = new WeakMap();
+
+function graphOf(records) {
+  if (!Array.isArray(records)) return buildGraph(records || []);
+  const stamp = depStamp(records);
+  const hit = graphCache.get(records);
+  if (hit && hit.len === records.length && hit.stamp === stamp) return hit;
+  const built = buildGraph(records);
+  built.len = records.length;
+  built.stamp = stamp;
+  graphCache.set(records, built);
+  return built;
+}
+
+function buildGraph(records) {
   const map = new Map();
-  for (const record of records || []) if (record?.id && formal(record)) map.set(record.id, record);
-  return map;
-}
-// What a task depends on: its parent and its prerequisites (the graph whose cycles the checks refuse).
-function dependsOn(map, id) {
-  const value = map.get(id)?.values || {};
-  return [value.parentId, ...list(value.blockedBy)].filter(other => other && other !== id && map.has(other));
-}
-// Whether `goal` is reachable from `start` through `next(id)`.
-function reaches(next, start, goal) {
-  const seen = new Set([start]), pending = [start];
-  while (pending.length) {
-    const id = pending.pop();
-    for (const other of next(id)) {
-      if (other === goal) return true;
-      if (!seen.has(other)) { seen.add(other); pending.push(other); }
+  const nonFormalIds = new Set();
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i];
+    if (!record?.id) continue;
+    if (formal(record)) map.set(record.id, record);
+    else nonFormalIds.add(record.id);
+  }
+  const deps = new Map();
+  const reverseDeps = new Map();
+  const children = new Map();
+  const blockedByMap = new Map();
+  for (const [id, record] of map) {
+    const value = record.values || {};
+    const parent = value.parentId;
+    const blockers = list(value.blockedBy);
+    blockedByMap.set(id, blockers);
+    const d = [];
+    if (parent && parent !== id && map.has(parent)) {
+      d.push(parent);
+      let ch = children.get(parent);
+      if (!ch) { ch = []; children.set(parent, ch); }
+      ch.push(id);
+    }
+    for (let i = 0; i < blockers.length; i++) {
+      const other = blockers[i];
+      if (other && other !== id && map.has(other)) d.push(other);
+    }
+    deps.set(id, d);
+    for (let i = 0; i < d.length; i++) {
+      const dep = d[i];
+      let rev = reverseDeps.get(dep);
+      if (!rev) { rev = []; reverseDeps.set(dep, rev); }
+      rev.push(id);
     }
   }
-  return false;
+  return {
+    map,
+    nonFormalIds,
+    deps,
+    reverseDeps,
+    children,
+    blockedByMap,
+    ancestorsCache: new Map(),
+    descendantsCache: new Map(),
+    reverseReachCache: new Map(),
+    edges: null,
+    cycles: null,
+    len: 0,
+    stamp: 0,
+  };
 }
+
 // A task's ancestors through parentId, nearest first.
-function ancestors(map, id) {
-  const found = [], seen = new Set([id]);
+function ancestorsFromGraph(graph, id) {
+  let found = graph.ancestorsCache.get(id);
+  if (found) return found;
+  found = [];
+  const seen = new Set([id]), map = graph.map;
   for (let parent = map.get(id)?.values?.parentId; parent && map.has(parent) && !seen.has(parent); parent = map.get(parent).values.parentId) {
-    seen.add(parent); found.push(parent);
+    seen.add(parent);
+    found.push(parent);
   }
+  graph.ancestorsCache.set(id, found);
   return found;
 }
+
 // A task's subtasks at any depth.
-function descendants(map, id) {
-  const children = new Map();
-  for (const record of map.values()) {
-    const parent = record.values.parentId;
-    if (parent && parent !== record.id) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record.id); }
+function descendantsFromGraph(graph, id) {
+  let found = graph.descendantsCache.get(id);
+  if (found) return found;
+  found = new Set();
+  const pending = [id], children = graph.children;
+  while (pending.length) {
+    const kids = children.get(pending.pop());
+    if (!kids) continue;
+    for (let i = 0; i < kids.length; i++) {
+      const child = kids[i];
+      if (child !== id && !found.has(child)) {
+        found.add(child);
+        pending.push(child);
+      }
+    }
   }
-  const found = new Set(), pending = [id];
-  while (pending.length) for (const child of children.get(pending.pop()) || []) if (child !== id && !found.has(child)) { found.add(child); pending.push(child); }
+  graph.descendantsCache.set(id, found);
   return found;
 }
+
+// Set of nodes `start` from which `goal` is reachable through `dependsOn` (excluding `goal` unless on a cycle).
+function nodesReachingGoal(graph, goal) {
+  let seen = graph.reverseReachCache.get(goal);
+  if (seen) return seen;
+  seen = new Set();
+  const pending = [goal], reverseDeps = graph.reverseDeps;
+  while (pending.length) {
+    const prevs = reverseDeps.get(pending.pop());
+    if (!prevs) continue;
+    for (let i = 0; i < prevs.length; i++) {
+      const prev = prevs[i];
+      if (!seen.has(prev)) {
+        seen.add(prev);
+        pending.push(prev);
+      }
+    }
+  }
+  graph.reverseReachCache.set(goal, seen);
+  return seen;
+}
+
 // The tasks a record is related to, both directions.
 function relatedOf(record) {
-  return [...new Set([...list(record?.values?.related), ...list(record?.relatedIds)])].filter(id => id !== record?.id);
+  const a = list(record?.values?.related), b = list(record?.relatedIds);
+  if (!a.length && !b.length) return [];
+  const self = record?.id, seen = new Set(), out = [];
+  for (let i = 0; i < a.length; i++) { const id = a[i]; if (id !== self && !seen.has(id)) { seen.add(id); out.push(id); } }
+  for (let i = 0; i < b.length; i++) { const id = b[i]; if (id !== self && !seen.has(id)) { seen.add(id); out.push(id); } }
+  return out;
+}
+
+function computeEdges(graph) {
+  const relStamp = relatedStamp(graph.map);
+  if (graph.edges && graph.edgesRelStamp === relStamp) return graph.edges;
+  const map = graph.map, edges = [], seen = new Set();
+  const add = (kind, from, to) => {
+    if (!from || !to || from === to || !map.has(from) || !map.has(to)) return;
+    const key = kind === "related" ? `related:${from < to ? `${from}:${to}` : `${to}:${from}`}` : `${kind}:${from}:${to}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    edges.push({ kind, from, to, key });
+  };
+  for (const record of map.values()) {
+    add("parent", record.values.parentId, record.id);
+    const blockers = graph.blockedByMap.get(record.id) || [];
+    for (let i = 0; i < blockers.length; i++) add("blocks", blockers[i], record.id);
+    const rel = list(record.values.related);
+    for (let i = 0; i < rel.length; i++) add("related", record.id, rel[i]);
+  }
+  // Edges stored on a task that is not among the records still show from the side that is.
+  for (const record of map.values()) {
+    const relIds = list(record.relatedIds);
+    for (let i = 0; i < relIds.length; i++) add("related", relIds[i], record.id);
+  }
+  graph.edges = edges;
+  graph.edgesRelStamp = relStamp;
+  graph.cycles = null;
+  return edges;
 }
 
 // Every edge between the given records: { kind, from, to, key }. A related pair is listed once.
 function edgesOf(records) {
-  const map = byId(records), edges = [], seen = new Set();
-  const add = (kind, from, to) => {
-    if (!from || !to || from === to || !map.has(from) || !map.has(to)) return;
-    const key = kind === "related" ? `related:${[from, to].sort().join(":")}` : `${kind}:${from}:${to}`;
-    if (seen.has(key)) return;
-    seen.add(key); edges.push({ kind, from, to, key });
-  };
-  for (const record of map.values()) {
-    add("parent", record.values.parentId, record.id);
-    for (const blocker of list(record.values.blockedBy)) add("blocks", blocker, record.id);
-    for (const other of list(record.values.related)) add("related", record.id, other);
-  }
-  // Edges stored on a task that is not among the records still show from the side that is.
-  for (const record of map.values()) for (const other of list(record.relatedIds)) add("related", other, record.id);
-  return edges;
+  return computeEdges(graphOf(records)).slice();
 }
 
 // Why the edge `kind` from `from` to `to` cannot be added, or "" when it can: `parent` makes `to` a subtask of `from`,
 // `blocks` makes `to` wait for `from`, `related` relates the two. Permissions are the caller's (they need the actor).
 function refusal(records, kind, from, to) {
-  const map = byId(records), source = map.get(from), target = map.get(to);
   if (from === to) return REASONS.self;
-  if (!source || !target) return (records || []).some(record => [from, to].includes(record?.id) && !formal(record)) ? REASONS.notTask : REASONS.missing;
+  const graph = graphOf(records), map = graph.map, source = map.get(from), target = map.get(to);
+  if (!source || !target) return (graph.nonFormalIds.has(from) || graph.nonFormalIds.has(to)) ? REASONS.notTask : REASONS.missing;
   if (conflicted(source) || conflicted(target)) return REASONS.conflicted;
   if (kind === "related") return "";
   if (kind === "parent") {
     if (target.values.parentId === from) return "";
     if (inline(target)) return REASONS.inline;
     // The subtask then depends on the parent: a path back from the parent to the subtask closes a cycle.
-    if (reaches(id => dependsOn(map, id), from, to)) return REASONS.cycle;
-    const above = new Set([from, ...ancestors(map, from)]), below = new Set([to, ...descendants(map, to)]);
-    for (const id of [...above, ...below]) {
-      const own = above.has(id) ? below : above;
-      if (list(map.get(id)?.values?.blockedBy).some(other => own.has(other))) return REASONS.family;
+    if (nodesReachingGoal(graph, to).has(from)) return REASONS.cycle;
+    const anc = ancestorsFromGraph(graph, from), desc = descendantsFromGraph(graph, to);
+    const above = new Set([from, ...anc]);
+    for (const id of above) {
+      const bl = graph.blockedByMap.get(id);
+      if (bl) for (let i = 0; i < bl.length; i++) if (bl[i] === to || desc.has(bl[i])) return REASONS.family;
     }
+    const checkBelow = id => {
+      const bl = graph.blockedByMap.get(id);
+      if (bl) for (let i = 0; i < bl.length; i++) if (above.has(bl[i])) return true;
+      return false;
+    };
+    if (!above.has(to) && checkBelow(to)) return REASONS.family;
+    for (const id of desc) if (!above.has(id) && checkBelow(id)) return REASONS.family;
     return "";
   }
   if (kind === "blocks") {
-    if (list(target.values.blockedBy).includes(from)) return "";
+    const targetBlockers = graph.blockedByMap.get(to) || [];
+    if (targetBlockers.includes(from)) return "";
     if (inline(target)) return REASONS.inline;
-    if (ancestors(map, to).includes(from) || ancestors(map, from).includes(to)) return REASONS.family;
-    if (reaches(id => dependsOn(map, id), from, to)) return REASONS.cycle;
+    if (ancestorsFromGraph(graph, to).includes(from) || ancestorsFromGraph(graph, from).includes(to)) return REASONS.family;
+    if (nodesReachingGoal(graph, to).has(from)) return REASONS.cycle;
     return "";
   }
   return REASONS.missing;
@@ -6951,14 +7582,16 @@ function refusal(records, kind, from, to) {
 // The keys of parent and blocks edges that lie on a cycle (strongly connected components of the dependency graph,
 // found without recursion), for drawing them as an error.
 function cycleKeys(records) {
-  const map = byId(records), index = new Map(), low = new Map(), onStack = new Set(), stack = [], component = new Map();
+  const graph = graphOf(records);
+  if (graph.cycles) return new Set(graph.cycles);
+  const map = graph.map, deps = graph.deps, index = new Map(), low = new Map(), onStack = new Set(), stack = [], component = new Map();
   let counter = 0, group = 0;
   for (const root of map.keys()) {
     if (index.has(root)) continue;
     const work = [[root, 0]];
     index.set(root, counter); low.set(root, counter); counter++; stack.push(root); onStack.add(root);
     while (work.length) {
-      const frame = work[work.length - 1], [id] = frame, next = dependsOn(map, id);
+      const frame = work[work.length - 1], id = frame[0], next = deps.get(id) || [];
       if (frame[1] < next.length) {
         const other = next[frame[1]++];
         if (!index.has(other)) { index.set(other, counter); low.set(other, counter); counter++; stack.push(other); onStack.add(other); work.push([other, 0]); }
@@ -6976,54 +7609,76 @@ function cycleKeys(records) {
   }
   const keys = new Set(), size = new Map();
   for (const value of component.values()) size.set(value, (size.get(value) || 0) + 1);
-  for (const edge of edgesOf(records)) {
+  const edges = computeEdges(graph);
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i];
     if (edge.kind === "related") continue;
     const a = component.get(edge.from), b = component.get(edge.to);
     if (a !== undefined && a === b && size.get(a) > 1) keys.add(edge.key);
   }
-  return keys;
+  graph.cycles = keys;
+  return new Set(keys);
 }
 
 // Automatic positions for tasks that have none: columns by depth (roots on the left; a subtask or a waiting task one
 // column right of its parent and its prerequisites), rows in the given order within a column. A cycle is cut at the
 // edge that would revisit a task. `ids` is the order of the visible tasks; returns Map id → { x, y }.
 function layered(records, ids, { width = 240, height = 96, gapX = 80, gapY = 24, grid = 8, heights = null } = {}) {
-  const map = byId(records), shown = new Set(ids), depth = new Map(), visiting = new Set();
-  const before = id => dependsOn(map, id).filter(other => shown.has(other));
+  const graph = graphOf(records), map = graph.map, deps = graph.deps, shown = new Set(ids), depth = new Map(), visiting = new Set();
+  const predsById = new Map();
   const hasDirected = new Set();
-  for (const id of ids) {
-    for (const other of before(id)) { hasDirected.add(id); hasDirected.add(other); }
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i], raw = deps.get(id);
+    if (!raw || !raw.length) { predsById.set(id, []); continue; }
+    const preds = [];
+    for (let j = 0; j < raw.length; j++) {
+      const other = raw[j];
+      if (shown.has(other)) { preds.push(other); hasDirected.add(id); hasDirected.add(other); }
+    }
+    predsById.set(id, preds);
   }
-  for (const start of ids) {
+  for (let s = 0; s < ids.length; s++) {
+    const start = ids[s];
     if (depth.has(start)) continue;
     const work = [[start, 0]];
     visiting.add(start);
     while (work.length) {
-      const frame = work[work.length - 1], [id] = frame, preds = before(id);
+      const frame = work[work.length - 1], id = frame[0], preds = predsById.get(id) || [];
       if (frame[1] < preds.length) {
         const other = preds[frame[1]++];
         if (!depth.has(other) && !visiting.has(other)) { visiting.add(other); work.push([other, 0]); }
         continue;
       }
       work.pop(); visiting.delete(id);
-      depth.set(id, Math.max(0, ...preds.filter(other => depth.has(other)).map(other => depth.get(other) + 1)));
+      let maxDepth = 0;
+      for (let j = 0; j < preds.length; j++) {
+        const d = depth.get(preds[j]);
+        if (d !== undefined && d + 1 > maxDepth) maxDepth = d + 1;
+      }
+      depth.set(id, maxDepth);
     }
   }
   // Spread pure `related`-only components (no parent/blocks edges among `ids`) across columns by BFS depth so they do
   // not all pile up at x = 0.
   const relatedVisited = new Set();
-  for (const start of ids) {
+  for (let s = 0; s < ids.length; s++) {
+    const start = ids[s];
     if (hasDirected.has(start) || relatedVisited.has(start)) continue;
     const neighbors = relatedOf(map.get(start)).filter(other => shown.has(other) && !hasDirected.has(other));
     if (!neighbors.length) continue;
     relatedVisited.add(start);
     const queue = [start];
-    while (queue.length) {
-      const id = queue.shift(), nextDepth = (depth.get(id) || 0) + 1;
-      for (const other of relatedOf(map.get(id)).filter(peer => shown.has(peer) && !hasDirected.has(peer) && !relatedVisited.has(peer))) {
-        relatedVisited.add(other);
-        depth.set(other, nextDepth);
-        queue.push(other);
+    let qHead = 0;
+    while (qHead < queue.length) {
+      const id = queue[qHead++], nextDepth = (depth.get(id) || 0) + 1;
+      const peers = relatedOf(map.get(id));
+      for (let j = 0; j < peers.length; j++) {
+        const other = peers[j];
+        if (shown.has(other) && !hasDirected.has(other) && !relatedVisited.has(other)) {
+          relatedVisited.add(other);
+          depth.set(other, nextDepth);
+          queue.push(other);
+        }
       }
     }
   }
@@ -7032,15 +7687,24 @@ function layered(records, ids, { width = 240, height = 96, gapX = 80, gapY = 24,
     return Number.isFinite(h) && h > 0 ? h : height;
   };
   const colY = new Map(), positions = new Map(), snap = value => Math.round(value / grid) * grid;
-  for (const id of ids) {
-    const column = depth.get(id) || 0, y = snap(colY.get(column) || 0);
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i], column = depth.get(id) || 0, y = snap(colY.get(column) || 0);
     positions.set(id, { x: snap(column * (width + gapX)), y });
     colY.set(column, y + heightOf(id) + gapY);
   }
   return positions;
 }
 
-module.exports = { REASONS, edgesOf, refusal, cycleKeys, layered, relatedOf, ancestors: (records, id) => ancestors(byId(records), id), descendants: (records, id) => descendants(byId(records), id) };
+module.exports = {
+  REASONS,
+  edgesOf,
+  refusal,
+  cycleKeys,
+  layered,
+  relatedOf,
+  ancestors: (records, id) => [...ancestorsFromGraph(graphOf(records), id)],
+  descendants: (records, id) => new Set(descendantsFromGraph(graphOf(records), id)),
+};
 
 },
 "orbit-core/collab/core-constants.js": (module, exports) => {
@@ -7464,8 +8128,28 @@ const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
 const { safePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
+const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
+  ? text
+  : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+
+let nextAnchorId = 1;
+const validatedAnchors = new WeakMap();
+
+function getValidatedMeta(anchor) {
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return null;
+  const cached = validatedAnchors.get(anchor);
+  if (cached && cached.keyCount === Object.keys(anchor).length
+    && cached.kind === anchor.kind && cached.path === anchor.path
+    && cached.documentKey === anchor.documentKey && cached.documentHash === anchor.documentHash
+    && cached.textHash === anchor.textHash && cached.from === anchor.from && cached.to === anchor.to
+    && cached.quote === anchor.quote && cached.prefix === anchor.prefix && cached.suffix === anchor.suffix) {
+    return cached;
+  }
+  return null;
+}
+
 function validateAnchor(anchor) {
+  if (getValidatedMeta(anchor)) return anchor;
   if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
     || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
     || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
@@ -7475,6 +8159,21 @@ function validateAnchor(anchor) {
     || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
   if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
     : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
+  validatedAnchors.set(anchor, {
+    id: nextAnchorId++,
+    keyCount: 10,
+    kind: anchor.kind,
+    path: anchor.path,
+    documentKey: anchor.documentKey,
+    documentHash: anchor.documentHash,
+    textHash: anchor.textHash,
+    from: anchor.from,
+    to: anchor.to,
+    quote: anchor.quote,
+    prefix: anchor.prefix,
+    suffix: anchor.suffix,
+    hash: "",
+  });
   return anchor;
 }
 function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
@@ -7500,8 +8199,20 @@ const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
 function weightedLength(text) {
+  const str = String(text || "");
   let score = 0;
-  for (const ch of String(text || "")) score += CJK_CHAR.test(ch) ? 3 : 1;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x2e80) {
+      score++;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const pair = str.slice(i, i + 2);
+      score += CJK_CHAR.test(pair) ? 3 : 1;
+      i++;
+    } else {
+      score += CJK_CHAR.test(str[i]) ? 3 : 1;
+    }
+  }
   return score;
 }
 function cjkSimilarity(a, b) {
@@ -7521,16 +8232,89 @@ function cjkSimilarity(a, b) {
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
 // Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
 const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
-// One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
-let cache = { raw: null, text: "", hash: "" };
+const DOC_CACHE_MAX = 32;
+const DOC_CACHE_MAX_LEN = 262144;
+const ANCHOR_RES_CACHE_MAX = 512;
+const docCache = new Map();
+let largeDocEntry = null;
+const lineStartsCache = new Map();
+
+function buildLineStartsArray(text) {
+  let count = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
+  const arr = new Int32Array(count);
+  let idx = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) arr[idx++] = at + 1;
+  return arr;
+}
+
+function getLineStartsFor(text) {
+  if (text.length <= DOC_CACHE_MAX_LEN) {
+    const hit = lineStartsCache.get(text);
+    if (hit) {
+      lineStartsCache.delete(text);
+      lineStartsCache.set(text, hit);
+      return hit;
+    }
+    const built = buildLineStartsArray(text);
+    lineStartsCache.set(text, built);
+    if (lineStartsCache.size > DOC_CACHE_MAX) {
+      const oldest = lineStartsCache.keys().next().value;
+      if (oldest !== undefined) lineStartsCache.delete(oldest);
+    }
+    return built;
+  }
+  return buildLineStartsArray(text);
+}
+
+function docOf(raw) {
+  if (raw.length <= DOC_CACHE_MAX_LEN) {
+    const hit = docCache.get(raw);
+    if (hit) {
+      docCache.delete(raw);
+      docCache.set(raw, hit);
+      return hit;
+    }
+    const text = normalized(raw);
+    const entry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+    docCache.set(raw, entry);
+    if (docCache.size > DOC_CACHE_MAX) {
+      const oldest = docCache.keys().next().value;
+      if (oldest !== undefined) docCache.delete(oldest);
+    }
+    return entry;
+  }
+  if (largeDocEntry && largeDocEntry.raw === raw) return largeDocEntry;
+  const text = normalized(raw);
+  largeDocEntry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+  return largeDocEntry;
+}
+
 function textOf(raw) {
-  if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
-  return cache;
+  return docOf(raw);
 }
 const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 // Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
-const anchorHash = anchor => digest(JSON.stringify(canonical(anchor)));
-function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
+function anchorHash(anchor) {
+  const meta = getValidatedMeta(anchor);
+  if (meta) {
+    if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
+    return meta.hash;
+  }
+  return digest(JSON.stringify(canonical(anchor)));
+}
+function lineAt(text, offset) {
+  if (offset <= 0 || !text) return 0;
+  const starts = getLineStartsFor(text);
+  if (offset >= text.length) return starts.length - 1;
+  let lo = 0, hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] <= offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
 function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
 function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
 // The end of front matter, so a recovered passage never spans the properties and the body.
@@ -7685,7 +8469,9 @@ function approximate(text, basis, quote, edge, forward) {
 function locateBasis(text, basis, matterEnd, memo) {
   // Hints of one thread mostly share their quote and context: each search runs once per resolve.
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  let quoteBag = null;
+  const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
+  const candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
   const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   let overflow = false;
   const offer = (from, to, score, strong, exact = false) => {
@@ -7695,6 +8481,22 @@ function locateBasis(text, basis, matterEnd, memo) {
   };
   if (basis.quote) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
+      const at = found.hits[0], end = at + basis.quote.length;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length)
+        && text.startsWith(basis.suffix, end)
+        && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
+        const pTail = basis.prefix.slice(basis.prefix.length - TAILS[0]);
+        const sHead = basis.suffix.slice(0, TAILS[0]);
+        const pPos = at - TAILS[0];
+        if (text.indexOf(pTail) === pPos && text.indexOf(pTail, pPos + 1) === -1
+          && text.indexOf(sHead) === end && text.indexOf(sHead, end + 1) === -1) {
+          const context = weightedLength(basis.prefix) + weightedLength(basis.suffix);
+          return { found: { from: at, to: end, score: context + LIKENESS, strong: context >= 2 * STRONG, exact: true } };
+        }
+      }
+    }
     for (const at of found.hits) {
       const end = at + basis.quote.length;
       const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
@@ -7723,21 +8525,22 @@ function locateBasis(text, basis, matterEnd, memo) {
       const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
       const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
       const gap = text.slice(from, to);
-      let like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      let like = basis.quote ? likeness(getQuoteBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
       if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
       offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
     }
   }
   // Only one side survived: match the quote approximately next to it.
   if (!candidates.size && basis.quote) {
+    const qBag = getQuoteBag();
     for (const end of ends.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, end.at, true);
+      const found = approximate(text, basis, qBag, end.at, true);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
     }
     for (const start of starts.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, start.at, false);
+      const found = approximate(text, basis, qBag, start.at, false);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
@@ -7798,10 +8601,29 @@ function afterChoice(text, hash, hints, chosen, order) {
 // { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
 // place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
 // `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
+function hintsCacheKey(hints) {
+  if (!Array.isArray(hints) || !hints.length) return "";
+  let out = "";
+  for (let i = 0; i < hints.length; i++) {
+    const h = hints[i];
+    if (!h || typeof h !== "object") { out += "?;"; continue; }
+    out += `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0};`;
+  }
+  return out;
+}
+
 function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   validateAnchor(anchor);
-  const { text, hash } = textOf(raw);
+  const docEntry = docOf(raw);
+  const { text, hash, matterEnd, resolutions } = docEntry;
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const meta = getValidatedMeta(anchor);
+  const hKey = hintsCacheKey(hints);
+  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
+  if (resKey) {
+    const hit = resolutions.get(resKey);
+    if (hit) return { ...hit };
+  }
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
   let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
@@ -7810,9 +8632,25 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
   if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
   const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
-  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
-  if (strict) return strictly(text, bases);
-  const matterEnd = frontMatterEnd(text), memo = new Map();
+  for (const basis of bases) {
+    if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
+      const exactRes = attached(text, basis.from, basis.to, true);
+      if (resKey) {
+        if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+        resolutions.set(resKey, exactRes);
+      }
+      return { ...exactRes };
+    }
+  }
+  if (strict) {
+    const strictRes = strictly(text, bases);
+    if (resKey) {
+      if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+      resolutions.set(resKey, strictRes);
+    }
+    return { ...strictRes };
+  }
+  const memo = new Map();
   let ambiguous = false, best = null, verbatim = null;
   for (const basis of bases) {
     const found = locateBasis(text, basis, matterEnd, memo);
@@ -7827,7 +8665,12 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
   // found verbatim elsewhere: the paragraph moved.
   if (best && best.from === best.to && verbatim) best = verbatim;
-  return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  const computed = best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  if (resKey) {
+    if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+    resolutions.set(resKey, computed);
+  }
+  return { ...computed };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
@@ -9066,6 +9909,32 @@ const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", 
 const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
 const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(/i;
+const PLAIN_TEXT_DISALLOWED = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
+const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
+
+function getObsidianModule() {
+  try {
+    return require("obsidian");
+  } catch {
+    return null;
+  }
+}
+
+function splitPlainTextParagraphs(source) {
+  if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
+  const normalized = source.includes("\r") ? source.replace(/\r\n/g, "\n") : source;
+  const trimmed = normalized.trim();
+  if (!trimmed) return null;
+  if (!normalized.includes("\n")) {
+    return PLAIN_LINE_BLOCK_TRIGGER.test(normalized) ? null : [normalized];
+  }
+  const paragraphs = trimmed.split(/\n{2,}/);
+  for (let i = 0; i < paragraphs.length; i++) {
+    const para = paragraphs[i];
+    if (!para || para.includes("\n") || PLAIN_LINE_BLOCK_TRIGGER.test(para)) return null;
+  }
+  return paragraphs;
+}
 
 function safeUrl(value, attrName = "", tagName = "") {
   const raw = String(value ?? "").trim();
@@ -9087,6 +9956,8 @@ function safeUrl(value, attrName = "", tagName = "") {
 }
 
 function escapeInlineParagraph(text) {
+  if (!text.includes("<")) return text;
+  if (!text.includes("`")) return text.replaceAll("<", "&lt;");
   let out = "";
   let i = 0;
   while (i < text.length) {
@@ -9136,6 +10007,7 @@ function escapeInlineParagraph(text) {
 function escapeHtmlOutsideCode(markdown) {
   const text = String(markdown ?? "");
   if (!text.includes("<")) return text;
+  if (!text.includes("`") && !text.includes("~")) return text.replaceAll("<", "&lt;");
   const parts = text.split(/(\r?\n)/);
   const out = [];
   let fence = null;
@@ -9183,8 +10055,9 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
     ? new Set([...BLOCKED_TAGS, ...extraBlockedTags.map(t => String(t).toUpperCase())])
     : BLOCKED_TAGS;
 
-  const nodes = Array.from(root.querySelectorAll("*"));
-  for (const node of nodes) {
+  const nodes = root.querySelectorAll("*");
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
     if (!node || !node.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
     if (blocked.has(tag)) {
@@ -9192,7 +10065,12 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
       continue;
     }
 
-    const attrs = Array.from(node.attributes || []);
+    const rawAttrs = node.attributes;
+    if (!rawAttrs) continue;
+    const attrCount = typeof rawAttrs.length === "number" ? rawAttrs.length : rawAttrs.size;
+    if (attrCount === 0) continue;
+    const attrs = Array.from(rawAttrs);
+    if (!attrs.length) continue;
     for (const attr of attrs) {
       const name = String(attr.name || "").toLowerCase();
       const val = String(attr.value || "");
@@ -9224,10 +10102,33 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
  */
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
   const source = String(markdown ?? "");
+  if (!component
+    && !options?.extraBlockedTags?.length
+    && container?.ownerDocument
+    && typeof container.ownerDocument.createElement === "function"
+    && typeof container.replaceChildren === "function") {
+    const plainParagraphs = splitPlainTextParagraphs(source);
+    if (plainParagraphs) {
+      if (plainParagraphs.length === 1) {
+        const p = container.ownerDocument.createElement("p");
+        p.textContent = plainParagraphs[0];
+        container.replaceChildren(p);
+      } else {
+        const nodes = new Array(plainParagraphs.length);
+        for (let i = 0; i < plainParagraphs.length; i++) {
+          const p = container.ownerDocument.createElement("p");
+          p.textContent = plainParagraphs[i];
+          nodes[i] = p;
+        }
+        container.replaceChildren(...nodes);
+      }
+      return container;
+    }
+  }
   const escapedSource = escapeHtmlOutsideCode(source);
   let rendered = false;
   try {
-    const obsidian = require("obsidian");
+    const obsidian = getObsidianModule();
     if (typeof obsidian?.MarkdownRenderer?.render === "function") {
       await obsidian.MarkdownRenderer.render(app, escapedSource, container, String(sourcePath || ""), component);
       rendered = true;
@@ -9334,27 +10235,41 @@ module.exports = {
 // and to everybody through @all only when the caller asks for broadcasts. Closed tasks stay related; lists page them
 // and counts leave them out.
 const MENTION_KINDS = Object.freeze(["mention", "request"]);
-const isMention = record => MENTION_KINDS.includes(record?.nativeKind);
+const isMention = record => record?.nativeKind === "mention" || record?.nativeKind === "request";
+function hasConflicts(record) {
+  const c = record?.conflicts;
+  if (!c) return false;
+  for (const key in c) if (Object.prototype.hasOwnProperty.call(c, key)) return true;
+  return false;
+}
 // Workspace records carry `assignees`; journal tasks only `values.assignee`.
 function assigneesOf(record) {
   if (Array.isArray(record?.assignees)) return record.assignees;
   return typeof record?.values?.assignee === "string" && record.values.assignee ? [record.values.assignee] : [];
 }
+function hasAssignee(record, actor) {
+  if (Array.isArray(record?.assignees)) return record.assignees.includes(actor);
+  return typeof record?.values?.assignee === "string" && record.values.assignee === actor;
+}
+function hasAnyAssignee(record) {
+  if (Array.isArray(record?.assignees)) return record.assignees.length > 0;
+  return typeof record?.values?.assignee === "string" && record.values.assignee.length > 0;
+}
 // A formal task or an inline to-do.
 function taskRelated(record, actor) {
   if (!actor || !record?.values || isMention(record)) return false;
-  const assigned = assigneesOf(record), values = record.values;
-  if (record.nativeKind === "todo") return assigned.includes(actor);
-  if (values.archived || Object.keys(record.conflicts || {}).length) return false;
-  if (assigned.includes(actor)) return true;
-  return (values.owner === actor || values.createdBy === actor) && (values.status === "in-review" || !assigned.length);
+  if (record.nativeKind === "todo") return hasAssignee(record, actor);
+  const values = record.values;
+  if (values.archived || hasConflicts(record)) return false;
+  if (hasAssignee(record, actor)) return true;
+  return (values.owner === actor || values.createdBy === actor) && (values.status === "in-review" || !hasAnyAssignee(record));
 }
 // A mention or a request. `converted` (convertedMentions) and `assignedDocuments` (assignedDocuments) are Sets;
 // `broadcast` also lists records that name everybody (@all, @所有人, @everyone). Records of builds that did not store
 // `ownMentions` fall back to `assignees`.
 function mentionRelated(record, actor, { converted = null, assignedDocuments = null, broadcast = false } = {}) {
   if (!actor || !record || !isMention(record)) return false;
-  const named = (Array.isArray(record.ownMentions) ? record.ownMentions : assigneesOf(record)).includes(actor);
+  const named = Array.isArray(record.ownMentions) ? record.ownMentions.includes(actor) : hasAssignee(record, actor);
   if (!named && !(record.broadcast === true && broadcast)) return false;
   if (converted?.has(record.id)) return false;
   // Inside a document that is assigned to the actor, a block that does not name the actor repeats that assignment.
@@ -9363,8 +10278,72 @@ function mentionRelated(record, actor, { converted = null, assignedDocuments = n
 function relatedTo(record, actor, context = {}) {
   return isMention(record) ? mentionRelated(record, actor, context) : taskRelated(record, actor);
 }
+
+function mixStr(h, s) {
+  if (typeof s !== "string" || !s.length) return (Math.imul(h ^ 19, 16777619)) >>> 0;
+  const n = s.length;
+  h = Math.imul(h ^ n, 16777619);
+  h = Math.imul(h ^ s.charCodeAt(0), 16777619);
+  h = Math.imul(h ^ s.charCodeAt(n - 1), 16777619);
+  return (Math.imul(h ^ s.charCodeAt(n >> 1), 16777619)) >>> 0;
+}
+
+const relevanceCache = new WeakMap();
+
+function relevanceIndex(records) {
+  if (!Array.isArray(records)) return null;
+  let h = 2166136261;
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i], v = r?.values;
+    if (v && !isMention(r)) {
+      if (v.sourceId) h = mixStr(h, v.sourceId);
+      if (Array.isArray(v.mentions) && v.mentions.length) {
+        h = Math.imul(h ^ v.mentions.length, 16777619) >>> 0;
+        for (let j = 0; j < v.mentions.length; j++) h = mixStr(h, v.mentions[j]);
+      }
+    }
+    if (r?.source?.structure === "document" && typeof r.source.path === "string") {
+      h = mixStr(h, r.source.path);
+      const a = assigneesOf(r);
+      for (let j = 0; j < a.length; j++) h = mixStr(h, a[j]);
+    }
+  }
+  const stamp = h >>> 0;
+  const hit = relevanceCache.get(records);
+  if (hit && hit.len === records.length && hit.stamp === stamp) return hit;
+  const converted = new Set();
+  const docPathsByActor = new Map();
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i];
+    const values = record?.values;
+    if (values && !isMention(record)) {
+      if (typeof values.sourceId === "string" && values.sourceId) converted.add(values.sourceId);
+      if (Array.isArray(values.mentions)) {
+        for (let j = 0; j < values.mentions.length; j++) {
+          const id = values.mentions[j];
+          if (typeof id === "string" && id) converted.add(id);
+        }
+      }
+    }
+    if (record?.source?.structure === "document" && typeof record.source.path === "string") {
+      const assigned = assigneesOf(record);
+      for (let j = 0; j < assigned.length; j++) {
+        const login = assigned[j];
+        let set = docPathsByActor.get(login);
+        if (!set) { set = new Set(); docPathsByActor.set(login, set); }
+        set.add(record.source.path);
+      }
+    }
+  }
+  const entry = { len: records.length, stamp, converted, docPathsByActor };
+  relevanceCache.set(records, entry);
+  return entry;
+}
+
 // The mentions and requests that a task stands for: converted into it (`sourceId`) or linked to it (`mentions`).
 function convertedMentions(records) {
+  const indexed = relevanceIndex(records);
+  if (indexed) return new Set(indexed.converted);
   const ids = new Set();
   for (const record of records || []) {
     const values = record?.values;
@@ -9376,8 +10355,13 @@ function convertedMentions(records) {
 }
 // The paths of document cards and document tasks assigned to `actor`.
 function assignedDocuments(records, actor) {
+  if (!actor) return new Set();
+  const indexed = relevanceIndex(records);
+  if (indexed) {
+    const set = indexed.docPathsByActor.get(actor);
+    return set ? new Set(set) : new Set();
+  }
   const paths = new Set();
-  if (!actor) return paths;
   for (const record of records || []) if (record?.source?.structure === "document" && typeof record.source.path === "string" && assigneesOf(record).includes(actor)) paths.add(record.source.path);
   return paths;
 }
@@ -10719,10 +11703,28 @@ function validateBallot(decision, ballot, actor, at, deadline = decision.values.
   ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
 }
 
+const historyChangeCache = new WeakMap();
+function fieldsKey(fields) {
+  if (fields === RECHECK_FIELDS) return "R";
+  if (fields === TALLY_FIELDS) return "T";
+  if (fields === DEFINITION) return "D";
+  return fields.join(",");
+}
+
 function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
-  const events = decision?.history || [], states = new Map(), CONFLICT = {};
+  const events = decision?.history || [];
+  if (events.length < 2) return "";
+  const lastEv = events[events.length - 1];
+  const fKey = fieldsKey(fields);
+  let hBucket = historyChangeCache.get(events);
+  if (hBucket && hBucket.len === events.length && hBucket.lastId === lastEv?.id && hBucket.lastAt === lastEv?.at) {
+    if (hBucket.map.has(fKey)) return hBucket.map.get(fKey);
+  } else {
+    hBucket = { len: events.length, lastId: lastEv?.id, lastAt: lastEv?.at, map: new Map() };
+    historyChangeCache.set(events, hBucket);
+  }
+  const states = new Map(), CONFLICT = {};
   let latest = "";
-  if (events.length < 2) return latest;
   for (const event of causalOrder(events)) {
     const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
     let changed = false;
@@ -10734,8 +11736,150 @@ function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
     states.set(event.id, state);
     if (changed && event.at > latest) latest = event.at;
   }
+  hBucket.map.set(fKey, latest);
   return latest;
 }
+
+const ballotsIndexCache = new WeakMap();
+const validBallotValuesCache = new WeakMap();
+
+function getBallotsForDecision(ballots, decisionId) {
+  if (!Array.isArray(ballots) || !ballots.length) return [];
+  const len = ballots.length;
+  let cached = ballotsIndexCache.get(ballots);
+  let valid = false;
+  if (cached && cached.len === len && cached.r0 === ballots[0] && cached.rMid === ballots[len >> 1] && cached.rLast === ballots[len - 1]) {
+    if (len <= 64) {
+      valid = true;
+      for (let i = 0; i < len; i++) {
+        if (cached.refs[i] !== ballots[i]) { valid = false; break; }
+      }
+    } else {
+      valid = true;
+    }
+  }
+  if (!valid) {
+    const byDecision = new Map();
+    for (let i = 0; i < len; i++) {
+      const b = ballots[i];
+      if (!b) continue;
+      const dId = b.values?.decisionId || (typeof b.id === "string" && b.id.includes("--") ? b.id.slice(0, b.id.indexOf("--")) : "");
+      if (!dId) continue;
+      let list = byDecision.get(dId);
+      if (!list) { list = []; byDecision.set(dId, list); }
+      list.push(b);
+      if (typeof b.id === "string" && b.id.includes("--")) {
+        const prefixId = b.id.slice(0, b.id.indexOf("--"));
+        if (prefixId && prefixId !== dId) {
+          let alt = byDecision.get(prefixId);
+          if (!alt) { alt = []; byDecision.set(prefixId, alt); }
+          alt.push(b);
+        }
+      }
+    }
+    cached = {
+      len,
+      r0: ballots[0],
+      rMid: ballots[len >> 1],
+      rLast: ballots[len - 1],
+      refs: len <= 64 ? ballots.slice() : null,
+      byDecision,
+    };
+    ballotsIndexCache.set(ballots, cached);
+  }
+  return cached.byDecision.get(decisionId) || [];
+}
+
+function checkBallotFieldsCached(values) {
+  if (!values || typeof values !== "object") {
+    validateFields("ballot", values, true);
+    return;
+  }
+  const hit = validBallotValuesCache.get(values);
+  const choices = values.choices;
+  if (hit && hit.decisionId === values.decisionId && hit.owner === values.owner
+    && hit.withdrawn === values.withdrawn && hit.otherText === values.otherText
+    && hit.choicesRef === choices && Array.isArray(choices) && hit.choicesStr === choices.join("\0")
+    && hit.keyCount === Object.keys(values).length) {
+    return;
+  }
+  validateFields("ballot", values, true);
+  validBallotValuesCache.set(values, {
+    decisionId: values.decisionId,
+    owner: values.owner,
+    withdrawn: values.withdrawn,
+    otherText: values.otherText,
+    choicesRef: choices,
+    choicesStr: Array.isArray(choices) ? choices.join("\0") : "",
+    keyCount: Object.keys(values).length,
+  });
+}
+
+function latestBallotAt(history) {
+  if (!Array.isArray(history) || !history.length) return "";
+  let latest = "";
+  for (let i = 0; i < history.length; i++) {
+    const at = history[i].at;
+    if (at > latest) latest = at;
+  }
+  return latest;
+}
+
+function decisionSignatureKey(decision) {
+  const v = decision.values || {};
+  const conflictKeys = decision.conflicts ? Object.keys(decision.conflicts) : [];
+  const hist = decision.history || [];
+  const lastEv = hist.length ? hist[hist.length - 1] : null;
+  let optsSig = "";
+  if (Array.isArray(v.options)) {
+    for (let i = 0; i < v.options.length; i++) optsSig += `${v.options[i]?.id || ""}:${v.options[i]?.label || ""},`;
+  }
+  const eligSig = Array.isArray(v.eligible) ? v.eligible.join(",") : "";
+  const tb = decision.tiebreak ? `${decision.tiebreak.choice}:${decision.tiebreak.actor}:${decision.tiebreak.at}:${decision.tiebreak.flag}` : "";
+  const ext = decision.extension ? `${decision.extension.extensions}:${decision.extension.deadline}:${decision.extension.since}:${decision.extension.reason}` : "";
+  return `${decision.id}|${(decision.heads || []).join(",")}|${conflictKeys.join(",")}|${hist.length}:${lastEv?.id || ""}:${lastEv?.at || ""}|${v.status || ""}|${v.outcome || ""}|${v.mode || ""}|${v.allowOther ? 1 : 0}|${v.quorum ?? ""}|${v.closesAt || ""}|${v.owner || ""}|${optsSig}|${eligSig}|${tb}|${ext}`;
+}
+
+function ballotBucketSignature(bucket) {
+  if (!bucket.length) return "0";
+  let out = `${bucket.length}:`;
+  for (let i = 0; i < bucket.length; i++) {
+    const b = bucket[i];
+    const v = b.values || {};
+    const hist = b.history || [];
+    const cLen = b.conflicts ? Object.keys(b.conflicts).length : 0;
+    out += `${b.id}|${(b.heads || []).join(",")}|${cLen}|${v.owner || ""}|${v.decisionId || ""}|${v.withdrawn ? 1 : 0}|${Array.isArray(v.choices) ? v.choices.join(",") : ""}|${v.otherText || ""}|${hist.length}:${latestBallotAt(hist)};`;
+  }
+  return out;
+}
+
+function cloneTally(t) {
+  return {
+    counts: { ...t.counts },
+    voters: t.voters,
+    quorumMet: t.quorumMet,
+    ballots: t.ballots.map(b => ({ ...b, choices: [...b.choices] })),
+    excluded: t.excluded,
+    closed: t.closed,
+    void: t.void.map(v => ({ ...v, choices: [...v.choices] })),
+    editedAt: t.editedAt,
+    result: { ...t.result, ...(t.result.tied ? { tied: [...t.result.tied] } : {}) },
+  };
+}
+
+function cloneDecisionState(s) {
+  const tally = s.tally ? cloneTally(s.tally) : null;
+  return {
+    ...s,
+    tally,
+    result: tally ? tally.result : null,
+  };
+}
+
+const tallyCache = new Map();
+const stateCache = new Map();
+const TALLY_CACHE_MAX = 256;
+const STATE_CACHE_MAX = 256;
 
 function voidReason(values, actor, choices, at, deadline = values.closesAt) {
   if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
@@ -10747,32 +11891,62 @@ function voidReason(values, actor, choices, at, deadline = values.closesAt) {
   return "";
 }
 
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, _bucket = null, _decSig = "", _balSig = "" } = {}) {
   const values = decision.values;
+  const ends = deadline === undefined ? values?.closesAt : deadline;
+  const endsMs = ends ? Date.parse(ends) : NaN;
+  const nowNum = now instanceof Date ? now.getTime() : Number(now);
+  const deadlinePassed = Boolean(ends && Number.isFinite(endsMs) && nowNum >= endsMs);
+  const closedFlag = values?.status !== "open" || deadlinePassed;
+
+  const bucket = _bucket || getBallotsForDecision(ballots, decision.id);
+  const canCache = !ends || Number.isFinite(endsMs);
+  const cacheKey = canCache
+    ? `${_decSig || decisionSignatureKey(decision)}||${_balSig || ballotBucketSignature(bucket)}||${ends || ""}||${closedFlag ? 1 : 0}||${format}`
+    : "";
+  if (cacheKey) {
+    const hit = tallyCache.get(cacheKey);
+    if (hit) {
+      tallyCache.delete(cacheKey);
+      tallyCache.set(cacheKey, hit);
+      return cloneTally(hit);
+    }
+  }
+
   const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
     result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
   if (Object.keys(decision.conflicts).length) return tally;
-  const ends = deadline === undefined ? values.closesAt : deadline;
-  for (const item of values.options) tally.counts[item.id] = 0;
+  const allowedSet = new Set();
+  for (const item of values.options) {
+    tally.counts[item.id] = 0;
+    allowedSet.add(item.id);
+  }
   if (values.allowOther) tally.counts.other = 0;
-  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
+  tally.closed = closedFlag;
   tally.editedAt = definitionChangedAt(decision);
+  const eligibleSet = values.eligible.length ? new Set(values.eligible) : null;
   const seen = new Set();
-  for (const ballot of ballots) {
+  for (let i = 0; i < bucket.length; i++) {
+    const ballot = bucket[i];
     if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
     let actor, at;
     try {
       ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
       actor = ballot.values.owner;
       ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
-      validateFields("ballot", ballot.values, true);
+      checkBallotFieldsCached(ballot.values);
       ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
-      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+      at = latestBallotAt(ballot.history);
     } catch { tally.excluded++; continue; }
     seen.add(actor);
     const { choices, otherText, withdrawn } = ballot.values;
     if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
-    const reason = voidReason(values, actor, choices, at, ends);
+    let reason = "";
+    if (eligibleSet && !eligibleSet.has(actor)) reason = "eligibility";
+    else if (ends && Date.parse(at) > endsMs) reason = "deadline";
+    else if (choices.some((choice) => choice !== "other" && !allowedSet.has(choice))) reason = "option-removed";
+    else if (choices.includes("other") && !values.allowOther) reason = "other-disabled";
+    else if (values.mode !== "multiple" && choices.length > 1) reason = "mode";
     if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
     tally.voters++;
     for (const choice of choices) tally.counts[choice]++;
@@ -10797,6 +11971,11 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     } else if (leaders.length === 1) result.winner = leaders[0];
     else result.tied = leaders;
   }
+  if (cacheKey) {
+    tallyCache.set(cacheKey, tally);
+    if (tallyCache.size > TALLY_CACHE_MAX) tallyCache.delete(tallyCache.keys().next().value);
+    return cloneTally(tally);
+  }
   return tally;
 }
 
@@ -10818,10 +11997,11 @@ function extensionOf(record, flags = []) {
   return best;
 }
 
-function voteDeadline(record, ballots, format, now) {
+function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "") {
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
-  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
+  const bucket = _bucket || getBallotsForDecision(ballots, record.id);
+  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
   const startAt = Date.parse(closesAt);
   let at = startAt, extensions = 0, unanswered = "", counted = 0;
@@ -10848,6 +12028,57 @@ function voteDeadline(record, ballots, format, now) {
   return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
 }
 
+function f2PhaseBucket(record, format, tMs) {
+  const closesAt = record.values?.closesAt;
+  if (!closesAt) return "none";
+  const startAt = Date.parse(closesAt);
+  if (!Number.isFinite(startAt)) return null;
+  if (format < DECISION_FORMAT) return tMs >= startAt ? "f1:1" : "f1:0";
+  const length = EXTENSION_DAYS * DAY;
+  let mask = 0, bit = 1;
+  for (let k = 0; k <= MAX_EXTENSIONS; k++) {
+    const base = startAt + k * length;
+    if (tMs >= base) mask |= bit;
+    bit <<= 1;
+    if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
+    bit <<= 1;
+  }
+  const pAt = record.extension?.deadline ? Date.parse(record.extension.deadline) : NaN;
+  if (Number.isFinite(pAt)) {
+    for (let j = 0; j <= MAX_EXTENSIONS; j++) {
+      const base = pAt + j * length;
+      if (tMs >= base) mask |= bit;
+      bit <<= 1;
+      if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
+      bit <<= 1;
+    }
+  }
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS));
+  if (Number.isFinite(changed)) {
+    if (tMs >= changed) mask |= bit;
+    bit <<= 1;
+    if (tMs >= changed + VOTE_GRACE_MS) mask |= bit;
+  }
+  return `f2:${mask}`;
+}
+
+function stateTimeBucket(record, settings, time) {
+  if (!Number.isFinite(time)) return null;
+  const values = record.values || {};
+  if (Object.keys(record.conflicts || {}).length > 0 || values.status === "draft") {
+    if (!values.closesAt) return "cd:none";
+    const endsMs = Date.parse(values.closesAt);
+    return Number.isFinite(endsMs) ? (time >= endsMs ? "cd:1" : "cd:0") : null;
+  }
+  if (values.status === "closed") {
+    const closedAt = Date.parse(latestWith(record.history, "status")?.at || "");
+    if (Number.isFinite(closedAt) && closedAt < time) return "closed:after";
+    const sub = f2PhaseBucket(record, settings.decisionFormat, time);
+    return sub === null ? null : `closed:${sub}`;
+  }
+  return f2PhaseBucket(record, settings.decisionFormat, time);
+}
+
 function latestWith(history, field) {
   const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
   for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
@@ -10862,19 +12093,38 @@ function latestWith(history, field) {
 
 function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
   const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const bucket = getBallotsForDecision(ballots, record.id);
+  const tBucket = stateTimeBucket(record, settings, time);
+  const decSig = decisionSignatureKey(record);
+  const balSig = ballotBucketSignature(bucket);
+  const cacheKey = tBucket !== null ? `${decSig}||${balSig}||${settings.decisionFormat}:${settings.tieBreaker || ""}||${tBucket}` : "";
+  if (cacheKey) {
+    const hit = stateCache.get(cacheKey);
+    if (hit) {
+      stateCache.delete(cacheKey);
+      stateCache.set(cacheKey, hit);
+      return cloneDecisionState(hit);
+    }
+  }
+
   const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
     outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
   if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
+    state.tally = tallyDecision(record, bucket, time, { _bucket: bucket, _decSig: decSig, _balSig: balSig }); state.result = state.tally.result;
     if (values.status === "draft") state.phase = "draft";
     else if (values.status === "closed") state.phase = "closed";
     else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
     if (state.conflicted) state.waiting = "owner";
+    if (cacheKey) {
+      stateCache.set(cacheKey, state);
+      if (stateCache.size > STATE_CACHE_MAX) stateCache.delete(stateCache.keys().next().value);
+      return cloneDecisionState(state);
+    }
     return state;
   }
   const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
-  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
-  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
+  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig));
+  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, _bucket: bucket, _decSig: decSig, _balSig: balSig });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
@@ -10886,6 +12136,11 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
     else if (result.other) state.waiting = "owner";
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
+  }
+  if (cacheKey) {
+    stateCache.set(cacheKey, state);
+    if (stateCache.size > STATE_CACHE_MAX) stateCache.delete(stateCache.keys().next().value);
+    return cloneDecisionState(state);
   }
   return state;
 }
@@ -11884,13 +13139,24 @@ class TaskDetailModal extends BoardModal {
     if (this.focusCommentId) this.focusComment(this.focusCommentId);
   }
 
+  onClose() {
+    clearTimeout(this.copyLinkTimer);
+    clearTimeout(this.focusCommentTimer);
+    this.copyLinkTimer = null;
+    this.focusCommentTimer = null;
+    this.discussion?.();
+    this.discussion = null;
+    super.onClose();
+  }
+
   // Scrolls the discussion to one comment and flashes it. Discussion modules before 2026-10-22 have no comment focus
   // (their focus() takes no ID); the whole section flashes instead.
   focusComment(commentId) {
     const handle = this.discussion;
     if (typeof handle?.focus === "function" && handle.focus.length >= 1) { handle.focus(commentId); return; }
     handle?.open?.({ focus: false, scroll: true });
-    setTimeout(() => { if (!this.disposed) flashElement(this.discussionSection, { block: "start" }); }, 60);
+    clearTimeout(this.focusCommentTimer);
+    this.focusCommentTimer = setTimeout(() => { if (!this.disposed) flashElement(this.discussionSection, { block: "start" }); }, 60);
   }
 
   // Orbit Comments renders the thread; without it the dialog shows one muted line. Another instance remounts it.
@@ -12454,7 +13720,14 @@ class TaskDetailModal extends BoardModal {
     if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
     await globalThis.navigator.clipboard.writeText(link);
     const label = control.querySelector?.(".orbit-ui-btn-label");
-    if (label) { label.textContent = t("Copied"); setTimeout(() => { label.textContent = t("Copy link"); }, 1600); }
+    if (label) {
+      label.textContent = t("Copied");
+      clearTimeout(this.copyLinkTimer);
+      this.copyLinkTimer = setTimeout(() => {
+        this.copyLinkTimer = null;
+        if (!this.disposed && label.isConnected !== false) label.textContent = t("Copy link");
+      }, 1600);
+    }
   }
 
   // Read lazily when History opens. Each load has a generation: only the newest one of an open dialog draws.
@@ -14171,30 +15444,46 @@ const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
 const hash = text => createHash("sha256").update(text).digest("hex");
 const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
 const commentHash = text => hash(String(text || "").replace(/\r\n?/g, "\n"));
+const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 function maskCodeFences(raw) {
-  let out = "", fence = null, pos = 0;
+  if (!raw.includes("```") && !raw.includes("~~~")) return raw;
+  const chunks = [];
+  let fence = null, pos = 0, copyStart = 0;
   while (pos <= raw.length) {
     const nl = raw.indexOf("\n", pos);
     const lineEnd = nl === -1 ? raw.length : nl;
-    const hasCr = lineEnd > pos && raw[lineEnd - 1] === "\r";
+    const hasCr = lineEnd > pos && raw.charCodeAt(lineEnd - 1) === 13;
     const bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
-    const line = raw.slice(pos, bodyEnd);
-    const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
     let masked = false;
     if (fence) {
       masked = true;
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
-      masked = true;
-      fence = marker[1];
+      if (raw.indexOf(fence, pos) !== -1 && raw.indexOf(fence, pos) < bodyEnd) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      }
+    } else {
+      const bt = raw.indexOf("```", pos), tl = raw.indexOf("~~~", pos);
+      if ((bt !== -1 && bt < bodyEnd) || (tl !== -1 && tl < bodyEnd)) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+          masked = true;
+          fence = marker[1];
+        }
+      }
     }
-    out += masked ? " ".repeat(line.length) : line;
-    if (hasCr) out += "\r";
+    if (masked) {
+      if (pos > copyStart) chunks.push(raw.slice(copyStart, pos));
+      chunks.push(" ".repeat(bodyEnd - pos));
+      if (hasCr) chunks.push("\r");
+      if (nl !== -1) chunks.push("\n");
+      copyStart = nl === -1 ? raw.length : nl + 1;
+    }
     if (nl === -1) break;
-    out += "\n";
     pos = nl + 1;
   }
-  return out;
+  if (!chunks.length) return raw;
+  if (copyStart < raw.length) chunks.push(raw.slice(copyStart));
+  return chunks.join("");
 }
 const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
@@ -14300,11 +15589,35 @@ function validateMetadata(data) {
 }
 function uniqueLine(raw, text, required = true, masked = null) {
   const source = masked ?? maskCodeFences(raw);
-  const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  const tLen = text.length, sLen = source.length;
+  let hitStart = -1;
+  if (tLen === 0) {
+    const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
+    if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    if (!hits[0]) return null;
+    const end = hits[0].index;
+    return { start: end, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  }
+  let from = 0;
+  while (from <= sLen - tLen) {
+    const idx = source.indexOf(text, from);
+    if (idx === -1) break;
+    const atLineStart = idx === 0 || source.charCodeAt(idx - 1) === 10;
+    const after = idx + tLen;
+    const nlPos = after < sLen && source.charCodeAt(after) === 13 ? after + 1 : after;
+    const atLineEnd = nlPos === sLen || source.charCodeAt(nlPos) === 10;
+    if (atLineStart && atLineEnd) {
+      if (hitStart !== -1) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+      hitStart = idx;
+    }
+    from = idx + 1;
+  }
+  if (hitStart === -1) {
+    if (required) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    return null;
+  }
+  const end = hitStart + tLen;
+  return { start: hitStart, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
 }
 function contentRange(block, masked = null) {
   const source = masked ?? maskCodeFences(block);
@@ -14323,10 +15636,41 @@ function commentRange(block, id, masked = null) {
   if (from > end.start || (commentHash(slice) !== match[2] && hash(slice) !== match[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
   return { start, end: end.end, from, to: end.start };
 }
+const parsedPersonalCache = new Map();
+const PARSED_PERSONAL_CACHE_MAX = 16;
+function cloneTaskData(data) {
+  const out = { ...data };
+  for (const key of ["assignees", "editors", "labels", "blockedBy", "links", "mentions", "related"]) {
+    if (Array.isArray(data[key])) out[key] = data[key].slice();
+  }
+  return out;
+}
+function cloneParsedPersonal(parsed) {
+  if (!parsed) return null;
+  return {
+    begin: { ...parsed.begin },
+    end: { ...parsed.end },
+    headings: parsed.headings.map(h => ({ ...h })),
+    tasks: parsed.tasks.map(t => ({ ...t, data: cloneTaskData(t.data) })),
+  };
+}
 function parsePersonalTasks(raw) {
+  const cacheable = typeof raw === "string" && raw.length <= 262144;
+  if (cacheable && parsedPersonalCache.has(raw)) {
+    const cached = parsedPersonalCache.get(raw);
+    parsedPersonalCache.delete(raw);
+    parsedPersonalCache.set(raw, cached);
+    return cloneParsedPersonal(cached);
+  }
   const masked = maskCodeFences(raw);
   const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
-  if (!begin && !end) return null;
+  if (!begin && !end) {
+    if (cacheable) {
+      if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+      parsedPersonalCache.set(raw, null);
+    }
+    return null;
+  }
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
   const regionMasked = masked.slice(begin.end, end.start);
   const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
@@ -14334,29 +15678,69 @@ function parsePersonalTasks(raw) {
   const tasks = [], ids = new Set();
   const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
   if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end ([^\r\n]+) -->\r?$/gm)];
+  const outsideEnd = masked.indexOf("<!-- orbit-task:end ") !== -1 && (masked.indexOf("<!-- orbit-task:end ") < begin.end || masked.lastIndexOf("<!-- orbit-task:end ") >= end.start);
+  const closeById = new Map();
+  if (!outsideEnd) {
+    for (let i = 0; i < endings.length; i++) {
+      const m = endings[i], id = m[1];
+      if (closeById.has(id)) { closeById.set(id, null); continue; }
+      const cStart = begin.end + m.index;
+      const lineLen = m[0].endsWith("\r") ? m[0].length - 1 : m[0].length;
+      const cTextEnd = cStart + lineLen;
+      closeById.set(id, { start: cStart, end: cTextEnd + (raw.startsWith("\r\n", cTextEnd) ? 2 : raw[cTextEnd] === "\n" ? 1 : 0) });
+    }
+  }
+  let secIdx = 0;
   for (const match of markers) {
     const data = JSON.parse(match[1]); validateMetadata(data);
     if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
     const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
+    const close = closeById.get(data.id) || uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
     if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
-    const section = headings.findLast(heading => heading.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
+    while (secIdx + 1 < headings.length && headings[secIdx + 1].start < start) secIdx++;
+    const section = headings[secIdx]?.start < start ? headings[secIdx] : headings.findLast(heading => heading.start < start);
+    const sectionIndex = section === headings[secIdx] ? secIdx : headings.indexOf(section);
+    if (!section || close.end > (headings[sectionIndex + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
     const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
-    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
-    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    const anchorToken = `^orbit-${data.id}`;
+    let anchorLineStart = -1, anchorLineEnd = -1, searchPos = 0;
+    while (searchPos < innerMasked.length) {
+      const hit = innerMasked.indexOf(anchorToken, searchPos);
+      if (hit === -1) break;
+      const tailPos = hit + anchorToken.length;
+      let p = tailPos;
+      while (p < innerMasked.length && (innerMasked.charCodeAt(p) === 32 || innerMasked.charCodeAt(p) === 9 || innerMasked.charCodeAt(p) === 13)) p++;
+      if (p === innerMasked.length || innerMasked.charCodeAt(p) === 10) {
+        if (anchorLineStart !== -1) throw new Error("Task has multiple primary anchors.");
+        const prevNl = innerMasked.lastIndexOf("\n", hit - 1);
+        anchorLineStart = prevNl === -1 ? 0 : prevNl + 1;
+        anchorLineEnd = p;
+        searchPos = p + 1;
+      } else {
+        searchPos = hit + 1;
+      }
+    }
+    if (anchorLineStart === -1) throw new Error("Task is missing its primary checkbox anchor.");
+    const anchorLine = innerMasked.slice(anchorLineStart, anchorLineEnd);
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchorLine);
     if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(raw.slice(metadataEnd, close.start), anchors[0][0].split(/\r?\n/)[0], true, innerMasked); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
+    const rawAnchorLine = raw.slice(metadataEnd + anchorLineStart, metadataEnd + anchorLineEnd).replace(/\r$/, "");
+    if (rawAnchorLine !== anchorLine.replace(/\r$/, "")) throw new Error(`Missing or ambiguous managed delimiter: ${anchorLine.replace(/\r$/, "")}`);
+    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchorLineStart - start;
     if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
     tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+      primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length,
       checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
   }
-  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
-  return { begin, end, headings, tasks };
+  const result = { begin, end, headings, tasks };
+  if (cacheable) {
+    if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+    parsedPersonalCache.set(raw, result);
+    return cloneParsedPersonal(result);
+  }
+  return result;
 }
 function emptyRegion(eol = "\n") {
   return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
@@ -14567,7 +15951,7 @@ const { openTrajectory, reviewsByDecision, stateChip, REVIEW_STATES } = __orbitU
 const { PRIORITIES, VOTE_GRACE_MS = 2 * 60 * 1000 } = __orbitUse("orbit-core/collab/core-constants.js");
 const { tallyDecision, decisionState: computedState } = __orbitUse("orbit-core/collab/decisions-tally.js");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
-const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip } = __orbitUse("orbit-board/src/ui.js");
+const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip, memberLabelMap } = __orbitUse("orbit-board/src/ui.js");
 const { itemRow, kindIcon, threadLast, syncPanelGroups } = __orbitUse("orbit-board/src/rows.js");
 const { BoardModal, kitButton } = __orbitUse("orbit-board/src/modals.js");
 const { PRIORITY_TONES } = __orbitUse("orbit-collab-core/pickers.js");
@@ -14732,13 +16116,24 @@ function decisionWaits(record, actor, state, { team = null, members = [] } = {})
   const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
   return everyone.length > 0 && everyone.every(login => voted.has(login));
 }
+function ballotBelongsToActor(item, decisionId, actor) {
+  if (!item || conflicted(item) || item.values?.withdrawn) return false;
+  if (item.id === `${decisionId}--${actor}`) return true;
+  if (item.values?.decisionId !== decisionId) return false;
+  const voter = item.values?.owner || item.history?.[0]?.actor || "";
+  return voter === actor;
+}
+
 // "Related to me" for a decision (relevance.md): a draft I own; a running vote I may vote in and have not; a vote that
 // waits for me; a closed vote I owned or voted in. Comments are not a relation. `state` is decisionState's.
-function decisionRelated(record, actor, { ballots = [], state, team = null, members = [] } = {}) {
+function decisionRelated(record, actor, { ballots = [], ballotsByDecision = null, state, team = null, members = [] } = {}) {
   if (!actor || !state || conflicted(record)) return false;
   const value = record.values, own = value.owner === actor;
-  const ballot = ballots.find(item => item.id === `${record.id}--${actor}`);
-  const voted = Boolean(ballot && !conflicted(ballot) && !ballot.values?.withdrawn);
+  const candidates = ballotsByDecision ? (ballotsByDecision.get(record.id) || []) : ballots;
+  let voted = false;
+  for (let i = 0; i < candidates.length; i++) {
+    if (ballotBelongsToActor(candidates[i], record.id, actor)) { voted = true; break; }
+  }
   if (state.key === "draft") return own;
   if (decisionWaits(record, actor, state, { team, members })) return true;
   if (state.key === "open") return (!value.eligible?.length || value.eligible.includes(actor)) && !voted;
@@ -14964,7 +16359,7 @@ const decisionsPanel = {
   // Display name of a member for short phrases such as who archived a decision.
   memberLabel(login) {
     if (!login) return t("Unknown");
-    try { return this.plugin.snapshot().members.find(member => member.id === login)?.values?.label || login; } catch { return login; }
+    try { return memberLabelMap(this.plugin.snapshot()).get(login) || login; } catch { return login; }
   },
 
   // The decision's own note (its generated reference), else a note that embeds its block, else the linked task's source;
@@ -15434,8 +16829,24 @@ function notifyTimes(app, ids) {
     return times instanceof Map ? times : null;
   } catch { return null; }
 }
+const mentionTextCache = new WeakMap();
 function mentionText(record) {
-  return [record.values?.title, record.source?.text, record.source?.path, ...headingTrail(record), ...assigneesOf(record)].join("\n").toLocaleLowerCase();
+  const title = record.values?.title || "";
+  const srcText = record.source?.text || "";
+  const path = record.source?.path || "";
+  const assigned = assigneesOf(record);
+  const aKey = assigned.length ? assigned.join("\u0001") : "";
+  if (record && typeof record === "object") {
+    const hit = mentionTextCache.get(record);
+    if (hit && hit.title === title && hit.srcText === srcText && hit.path === path && hit.aKey === aKey && hit.headingsRef === record.source?.headings) {
+      return hit.text;
+    }
+  }
+  const text = [title, srcText, path, ...headingTrail(record), ...assigned].join("\n").toLocaleLowerCase();
+  if (record && typeof record === "object") {
+    mentionTextCache.set(record, { title, srcText, path, aKey, headingsRef: record.source?.headings, text });
+  }
+  return text;
 }
 
 // Top-level entries (with the rows nested under them: children and deeper list items) newest first by their latest
@@ -15459,9 +16870,25 @@ const mentionsPanel = {
     }
     const byTitle = (this.sortFor?.("mentions") || "activity") === "title", names = collator();
     const timeOf = this.mentionClock(tasks.map(record => record.id), byTitle);
+    let commentLatestByTask = null;
+    const ensureCommentTimes = () => {
+      if (commentLatestByTask) return commentLatestByTask;
+      commentLatestByTask = new Map();
+      for (const comment of snapshot.comments || []) {
+        const tid = comment.values?.taskId;
+        if (!tid) continue;
+        const tMs = Date.parse(comment.history?.at(-1)?.at || "") || 0;
+        if (tMs > (commentLatestByTask.get(tid) || 0)) commentLatestByTask.set(tid, tMs);
+      }
+      return commentLatestByTask;
+    };
     const ordered = [...groups].map(([path, records]) => {
-      const notified = Math.max(0, ...records.map(record => timeOf(record.id)));
-      return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot) };
+      let notified = 0;
+      for (let i = 0; i < records.length; i++) {
+        const tm = timeOf(records[i].id);
+        if (tm > notified) notified = tm;
+      }
+      return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot, ensureCommentTimes()) };
     }).sort((a, b) => (byTitle ? datedFirst(fileName(a.path), fileName(b.path)) || names.compare(fileName(a.path), fileName(b.path))
       : Number(!a.notified) - Number(!b.notified) || b.notified - a.notified || b.activity - a.activity) || a.path.localeCompare(b.path));
     const compact = this.opt("density", "mentions") === "compact", lang = language();
@@ -15475,6 +16902,7 @@ const mentionsPanel = {
         if (p) docTaskCounts.set(p, (docTaskCounts.get(p) || 0) + 1);
       }
     }
+    const sharedLinkRefusal = tasks.length ? this.mentionSharedLinkAccess(snapshot) : undefined;
     // Kind | heading trail and text | people | when; convert, link and the menu show on hover.
     const groupSpecs = !tasks.length ? [] : ordered.map(({ path, records }) => {
       const first = records[0], folder = path.split("/").slice(0, -1).join("/");
@@ -15499,7 +16927,7 @@ const mentionsPanel = {
         },
         rowKey: ({ record }) => record.id,
         rowSig: ({ record, depth }) => {
-          const assignees = assigneesOf(record), access = this.mentionActionAccess(record, snapshot);
+          const assignees = assigneesOf(record), access = this.mentionActionAccess(record, snapshot, sharedLinkRefusal);
           return JSON.stringify([
             record.heads, record.values?.title, record.nativeKind, record.source,
             Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id),
@@ -15509,7 +16937,7 @@ const mentionsPanel = {
             this.mentionErrors?.get(record.id)?.text || "", compact, lang,
           ]);
         },
-        renderRow: (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id)),
+        renderRow: (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id), docTaskCounts, sharedLinkRefusal),
       };
     });
     syncPanelGroups(this, {
@@ -15537,38 +16965,52 @@ const mentionsPanel = {
   },
 
   // Most recent activity: the source file's modification time or the latest comment on one of its mentions.
-  mentionActivity(records, snapshot) {
-    const path = records[0].source?.path || "", ids = new Set(records.map(record => record.id));
+  mentionActivity(records, snapshot, commentLatestByTask = null) {
+    const path = records[0].source?.path || "";
     let latest = Number(this.app.vault?.getAbstractFileByPath?.(path)?.stat?.mtime) || 0;
+    if (commentLatestByTask) {
+      for (let i = 0; i < records.length; i++) {
+        const tm = commentLatestByTask.get(records[i].id) || 0;
+        if (tm > latest) latest = tm;
+      }
+      return latest;
+    }
+    const ids = new Set(records.map(record => record.id));
     for (const comment of snapshot.comments || []) {
       if (ids.has(comment.values?.taskId)) latest = Math.max(latest, Date.parse(comment.history?.at(-1)?.at || "") || 0);
     }
     return latest;
   },
 
-  mentionActionAccess(record, snapshot) {
+  mentionSharedLinkAccess(snapshot) {
+    if (!snapshot.canWrite) return null;
+    const api = this.plugin.provider?.() || null;
+    if (!api?.access || typeof api.access.can !== "function") return null;
+    const app = this.app || this.plugin.app;
+    const candidates = (snapshot.tasks || []).filter(task => !MENTION_KINDS.includes(task.nativeKind) && !conflicted(task) && task.source?.personal && canEdit(task, snapshot.actor));
+    if (candidates.length) {
+      const anyAllowed = candidates.some(task => !noteAccessRefusal(app, api, task.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(task) }));
+      return anyAllowed ? null : noteAccessRefusal(app, api, candidates[0].source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(candidates[0]) });
+    }
+    const probeTarget = taskCreateTargetPath(app, api, snapshot, {}, {}) || `${MEMBER_ROOT}/`;
+    const probe = noteAccessRefusal(app, api, probeTarget, { action: "edit", actor: snapshot.actor });
+    return probe && ["loading", "unknown", "protected", "folder"].includes(probe.verdict?.reason) ? probe : null;
+  },
+
+  mentionActionAccess(record, snapshot, precomputedLink = undefined) {
     if (!snapshot.canWrite || conflicted(record)) return { convert: null, link: null };
     const api = this.plugin.provider?.() || null;
     if (!api?.access || typeof api.access.can !== "function") return { convert: null, link: null };
     const app = this.app || this.plugin.app;
     const promoteTarget = taskCreateTargetPath(app, api, snapshot, { assignees: record.assignees || [] }, { candidate: record }) || `${MEMBER_ROOT}/`;
     const convert = noteAccessRefusal(app, api, promoteTarget, { action: "edit", actor: snapshot.actor });
-    const candidates = (snapshot.tasks || []).filter(task => !MENTION_KINDS.includes(task.nativeKind) && !conflicted(task) && task.source?.personal && canEdit(task, snapshot.actor));
-    let link = null;
-    if (candidates.length) {
-      const anyAllowed = candidates.some(task => !noteAccessRefusal(app, api, task.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(task) }));
-      if (!anyAllowed) link = noteAccessRefusal(app, api, candidates[0].source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(candidates[0]) });
-    } else {
-      const probeTarget = taskCreateTargetPath(app, api, snapshot, {}, {}) || `${MEMBER_ROOT}/`;
-      const probe = noteAccessRefusal(app, api, probeTarget, { action: "edit", actor: snapshot.actor });
-      if (probe && ["loading", "unknown", "protected", "folder"].includes(probe.verdict?.reason)) link = probe;
-    }
+    const link = precomputedLink !== undefined ? precomputedLink : this.mentionSharedLinkAccess(snapshot);
     return { convert, link };
   },
 
   // A mention: its kind, the heading trail and its first line (the rest on a second line), whom it names, when Notify
   // told the reader; convert and link on hover. A document card (the whole note assigned) names how many tasks it holds.
-  renderMentionRow(body, record, snapshot, depth, notified) {
+  renderMentionRow(body, record, snapshot, depth, notified, docTaskCounts = null, precomputedLink = undefined) {
     const [kind, label, icon] = granularity(record), lines = textLines(record), trail = breadcrumb(record).join(" › ");
     const row = itemRow(body, { focusKey: `${record.id}-row`, className: "orbit-board-mention", onOpen: () => this.openMention(record) });
     row.dataset.kind = kind; row.style.setProperty("--orbit-board-depth", String(depth));
@@ -15579,7 +17021,9 @@ const mentionsPanel = {
     kit.el(title, "span", "orbit-board-title", text).title = lines.join("\n") || text;
     const marks = kit.el(title, "span", "orbit-board-marks");
     if (kind === "document") {
-      const count = snapshot.tasks.filter(item => !MENTION_KINDS.includes(item.nativeKind) && (item.parentId || item.values.parentId) === record.id).length;
+      const count = docTaskCounts
+        ? (docTaskCounts.get(record.id) || 0)
+        : snapshot.tasks.filter(item => !MENTION_KINDS.includes(item.nativeKind) && (item.parentId || item.values.parentId) === record.id).length;
       if (count) {
         const show = kit.button(marks, { label: t("Contains {count} tasks", { count }), icon: "list-checks", variant: "quiet", size: "small", tooltip: t("Show this document's tasks"),
           onClick: event => { event.stopPropagation(); this.showDocumentTasks(record.source?.path || ""); } });
@@ -15590,7 +17034,7 @@ const mentionsPanel = {
     this.renderPeople(kit.cell(row, "mod-icon orbit-board-cell is-people"), assigneesOf(record), snapshot, { max: 3 });
     timeCell(row, notified);
     const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions"), blocked = !snapshot.canWrite || conflicted(record);
-    const access = this.mentionActionAccess(record, snapshot);
+    const access = this.mentionActionAccess(record, snapshot, precomputedLink);
     const convert = kit.iconButton(actions, { icon: "list-plus", label: t("Convert to task"), size: "small", onClick: () => this.attemptMention(record.id, "Convert to task", () => this.plugin.promote(record)) });
     convert.disabled = blocked || Boolean(access.convert); convert.dataset.focusKey = `${record.id}-promote`;
     if (access.convert) convert.title = access.convert.text;
@@ -17868,7 +19312,7 @@ const { docPolicyOf, noteAccessRefusal, assertNoteAccess, isQuarantinedTask } = 
 const {
   DRAG_TYPE, OTHER_ASSIGNEES, element, titleCase, conflicted, same, copy, plainTitleOf, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees,
   between, isOverdue, dueLabel, hierarchy, subtaskProgress, taskLocation, openTaskLocation, openMenu, selectionWithin, fieldValue, rank, nextRank,
-  MENTION_KINDS, descendantsOf, documentLinks, noteName, relationRefusal, relatedTasks, friendly,
+  MENTION_KINDS, descendantsOf, documentLinks, noteName, relationRefusal, relatedTasks, friendly, taskIndexOf,
 } = __orbitUse("orbit-board/src/ui.js");
 const { TaskEditorModal } = __orbitUse("orbit-board/src/task-modals.js");
 const { pickTasks, taskItem } = __orbitUse("orbit-collab-core/pickers.js");
@@ -17896,6 +19340,19 @@ const inlineTask = task => Boolean(task?.source && !task.source.managed && !task
 // Tasks kept in a member task document live in their member's folder: the member's own are theirs by design.
 const ownTaskFile = (path, actor) => Boolean(actor) && String(path || "").toLowerCase().includes(`(@${String(actor).toLowerCase()})/`);
 const holder = doc => doc.createElement("span");
+const boardDropEpochs = new WeakMap();
+function getBoardDropState(board) {
+  if (!board) return null;
+  let state = boardDropEpochs.get(board);
+  if (!state) {
+    state = { epoch: 0 };
+    const bump = () => { state.epoch++; };
+    board.addEventListener("scroll", bump, { passive: true });
+    board.addEventListener("dragend", bump);
+    boardDropEpochs.set(board, state);
+  }
+  return state;
+}
 
 // Group membership as rendered: a member group lists every task that names the member; other groups compare one field.
 function inGroup(task, field, key) {
@@ -17971,7 +19428,8 @@ const tasksPanel = {
   // follow a parent in the same group; a folded parent hides its subtree.
   taskGroups(tasks, snapshot, flat = false) {
     const field = flat ? "none" : this.state.groupBy, members = new Set(memberEntries(snapshot).map(([id]) => id));
-    const all = new Map(snapshot.tasks.map(record => [record.id, record])), now = Date.now();
+    const idx = taskIndexOf(snapshot.tasks);
+    const all = idx ? idx.byId : new Map(snapshot.tasks.map(record => [record.id, record])), now = Date.now();
     // Edits not settled yet stay across sibling revision bumps while queued/in-flight tokens remain (`S4-02`).
     for (const [id, edit] of this.optimistic) {
       const live = all.get(id);
@@ -17984,20 +19442,53 @@ const tasksPanel = {
       const baseline = edit.postHeads || edit.heads;
       if (!same(live.heads, baseline) || now - (edit.settledAt || edit.at) > 5000 || now - edit.at > 15000) this.optimistic.delete(id);
     }
-    const shown = tasks.map(record => {
-      const edit = this.optimistic.get(record.id);
-      return edit ? { ...record, values: { ...record.values, ...edit.values }, ...(edit.assignees ? { assignees: edit.assignees } : {}) } : record;
-    });
+    const shown = this.optimistic.size
+      ? tasks.map(record => {
+          const edit = this.optimistic.get(record.id);
+          return edit ? { ...record, values: { ...record.values, ...edit.values }, ...(edit.assignees ? { assignees: edit.assignees } : {}) } : record;
+        })
+      : tasks;
     const entries = flat ? [["", "", null]] : this.groupEntries(snapshot, true, shown);
+    const buckets = new Map();
+    for (let i = 0; i < entries.length; i++) buckets.set(entries[i][0], []);
+    for (let i = 0; i < shown.length; i++) {
+      const task = shown[i];
+      if (flat || field === "none") {
+        buckets.get("")?.push(task);
+      } else if (field === "status") {
+        const k = task.values.archived ? "archived" : (task.values.status || "");
+        buckets.get(k)?.push(task);
+      } else if (field === "priority") {
+        buckets.get(task.values.priority || "none")?.push(task);
+      } else if (field === "assignee") {
+        const assigned = assigneesOf(task);
+        if (!assigned.length) {
+          buckets.get("")?.push(task);
+        } else {
+          let anyKnown = false;
+          for (let j = 0; j < assigned.length; j++) {
+            const login = assigned[j];
+            if (members.has(login)) anyKnown = true;
+            buckets.get(login)?.push(task);
+          }
+          if (!anyKnown) buckets.get(OTHER_ASSIGNEES)?.push(task);
+        }
+      } else {
+        buckets.get(task.values[field] || "")?.push(task);
+      }
+    }
     return entries.map(([key, label, icon]) => {
       const other = !flat && field === "assignee" && key === OTHER_ASSIGNEES;
-      const records = shown.filter(task => other ? hasOnlyUnregisteredAssignees(task, members) : inGroup(task, field, key));
-      const ids = new Set(records.map(record => record.id)), childCount = new Map(), siblings = new Map();
-      for (const record of records) {
+      const records = buckets.get(key) || [];
+      const ids = new Set(), childCount = new Map(), siblings = new Map();
+      for (let i = 0; i < records.length; i++) ids.add(records[i].id);
+      for (let i = 0; i < records.length; i++) {
+        const record = records[i];
         const parentId = drawnParent(record, ids);
         if (parentId) childCount.set(parentId, (childCount.get(parentId) || 0) + 1);
-        if (!siblings.has(parentId)) siblings.set(parentId, []);
-        siblings.get(parentId).push(record);
+        let sibs = siblings.get(parentId);
+        if (!sibs) { sibs = []; siblings.set(parentId, sibs); }
+        sibs.push(record);
       }
       const items = [];
       let hiddenBelow = Infinity;
@@ -18022,17 +19513,24 @@ const tasksPanel = {
 
   renderTaskRows(groups, snapshot, layout) {
     const table = layout === "table", columns = this.columns(layout), widths = table ? TABLE_WIDTHS : WIDTHS;
-    let list = this.taskList;
+    const listKey = `${layout}:${this.state.groupBy}:${columns.join(",")}:${Boolean(snapshot.canWrite)}:${language()}`;
+    let list = this.taskLists?.get(listKey) || (this.taskList?.key === listKey ? this.taskList : null);
     if (!list) {
       const root = kit.rows(this.board, { cols: columns.map(id => `var(--orbit-board-w-${id}, ${widths[id]})`).join(" ") });
       root.classList.add("orbit-board-rows", `is-${layout}`);
       root.classList.toggle("mod-compact", this.opt("density", "tasks") === "compact");
       if (table) root.classList.add("orbit-ui-table");
-      list = this.taskList = { root, head: null, groups: new Map(), columns, layout, empty: null,
-        dispose() { for (const entry of this.groups.values()) entry.end.disconnect(); this.groups.clear(); } };
+      list = { key: listKey, root, head: null, groups: new Map(), columns, layout, empty: null, emptyLine: null,
+        dispose() { for (const entry of this.groups.values()) entry.end.disconnect(); this.groups.clear(); this.emptyLine?.remove(); this.empty?.remove(); this.root?.remove(); } };
+      this.taskLists?.set(listKey, list);
+    } else {
+      if (list.root.parentNode !== this.board) this.board.appendChild(list.root);
+      list.root.classList.toggle("mod-compact", this.opt("density", "tasks") === "compact");
     }
+    this.taskList = list;
     if (table) this.tableHead(list, columns);
-    const ctx = { list, columns, layout, snapshot, writable: snapshot.canWrite };
+    const taskIndex = taskIndexOf(snapshot.tasks);
+    const ctx = { list, columns, layout, snapshot, writable: snapshot.canWrite, taskIndex };
     const shown = groups.filter(group => group.items.length);
     // Groups in order; each keeps its section and its rows.
     const wanted = new Set(shown.map(group => group.key));
@@ -18042,6 +19540,8 @@ const tasksPanel = {
       const entry = list.groups.get(group.key) || this.taskGroup(list, group, ctx);
       entry.group = group;
       if (entry.header) {
+        const folded = this.isFolded(`${this.state.groupBy}:${group.key}`, "tasks");
+        if (entry.folded !== folded) { entry.folded = folded; entry.handle.setOpen(!folded); }
         entry.handle.setCount(group.count);
         const title = entry.header.querySelector(".orbit-ui-group-title");
         if (title && title.textContent !== group.name) title.textContent = group.name;
@@ -18094,13 +19594,13 @@ const tasksPanel = {
       entry.folded = this.isFolded(foldKey, "tasks");
       entry.handle = kit.group(list.root, { key: group.key, title: group.name, icon, count: group.count, open: !entry.folded,
         actions: group.other || group.key === "archived" || !ctx.writable ? [] : [{ icon: "plus", label, onClick: () => this.openEditor(null, this.groupDefaults(group.key)) }],
-        onToggle: open => { entry.folded = !open; this.setFolded(foldKey, !open, "tasks"); if (open) this.fillGroup(entry, { ...ctx, snapshot: this.plugin.snapshot() }); } });
+        onToggle: open => { entry.folded = !open; this.setFolded(foldKey, !open, "tasks"); if (open) { const snap = this.plugin.snapshot(); this.fillGroup(entry, { ...ctx, snapshot: snap, taskIndex: taskIndexOf(snap.tasks) }); } } });
       entry.el = entry.handle.el; entry.header = entry.handle.header; entry.body = entry.handle.body;
       entry.el.dataset.group = group.key;
       entry.header.querySelector(".orbit-ui-group-toggle").dataset.focusKey = `group:${foldKey}`;
       entry.body.setAttribute("role", "list");
     }
-    entry.end = sentinel(entry.body, { root: this.board, more: () => { entry.drawn = nextCount(entry.drawn, entry.group.items.length); this.fillGroup(entry, { ...ctx, snapshot: this.plugin.snapshot() }); },
+    entry.end = sentinel(entry.body, { root: this.board, more: () => { entry.drawn = nextCount(entry.drawn, entry.group.items.length); const snap = this.plugin.snapshot(); this.fillGroup(entry, { ...ctx, snapshot: snap, taskIndex: taskIndexOf(snap.tasks) }); },
       label: left => t("Show {count} more", { count: left }) });
     entry.pageKey = `tasks:${foldKey}`;
     this.acceptDrops(entry.el, entry.body, group.key, group.other);
@@ -18134,17 +19634,27 @@ const tasksPanel = {
 
   // Everything a row shows, so an unchanged row is left alone.
   rowSignature(item, ctx) {
-    const record = item.record, value = record.values, lock = this.taskLock(record, ctx.snapshot);
+    const record = item.record, value = record.values, lock = this.taskLock(record, ctx.snapshot), idx = ctx.taskIndex;
     return JSON.stringify([record.heads, value.title, value.status, value.archived, value.priority, value.labels, value.project, value.due, isOverdue(value),
-      assigneesOf(record), subtaskProgress(record, ctx.snapshot.tasks), this.blockers(record, ctx.snapshot).length, relatedTasks(ctx.snapshot, record).length,
+      assigneesOf(record), subtaskProgress(record, ctx.snapshot.tasks, idx), this.blockers(record, ctx.snapshot, idx).length, relatedTasks(ctx.snapshot, record, idx).length,
       documentLinks(record).length, item.parent?.values?.title || "", item.depth, item.children, item.folded, lock?.text || "", ctx.columns, language(),
       ctx.columns.includes("created") ? value.createdAt : "", ctx.columns.includes("updated") ? this.updatedAt(record) : 0]);
   },
 
   // The open prerequisites of a task (a done or canceled one no longer blocks).
-  blockers(record, snapshot) {
-    const ids = record.values.blockedBy || [];
-    return ids.length ? snapshot.tasks.filter(task => ids.includes(task.id) && !["done", "canceled"].includes(task.values.status)) : [];
+  blockers(record, snapshot, idx) {
+    const ids = record.values.blockedBy;
+    if (!Array.isArray(ids) || !ids.length) return [];
+    const resolved = idx !== undefined ? idx : taskIndexOf(snapshot.tasks);
+    if (resolved) {
+      const out = [];
+      for (let i = 0; i < ids.length; i++) {
+        const task = resolved.byId.get(ids[i]);
+        if (task && task.values.status !== "done" && task.values.status !== "canceled") out.push(task);
+      }
+      return out;
+    }
+    return snapshot.tasks.filter(task => ids.includes(task.id) && !["done", "canceled"].includes(task.values.status));
   },
 
   // A row's frame: its cells and edit controls are made once, so a popover anchored to one stays open while the row
@@ -18266,12 +19776,13 @@ const tasksPanel = {
       node.setAttribute("aria-label", tip);
       return node;
     };
-    const progress = subtaskProgress(record, snapshot.tasks);
+    const idx = ctx.taskIndex;
+    const progress = subtaskProgress(record, snapshot.tasks, idx);
     if (progress.total) mark("list-tree", `${progress.done}/${progress.total}`, t("{done} of {total} subtasks done", progress)).classList.toggle("is-done", progress.done === progress.total);
     if (item.parent) mark("corner-left-up", "", t("Subtask of {title}", { title: plainTitleOf(item.parent) }), () => { void this.runTask("Open source", () => this.openCard(item.parent)); });
-    const blockers = this.blockers(record, snapshot);
+    const blockers = this.blockers(record, snapshot, idx);
     if (blockers.length) mark("ban", String(blockers.length), t("Blocked by {count}: {titles}", { count: blockers.length, titles: blockers.map(plainTitleOf).join(language() === "en" ? ", " : "、") })).classList.add("is-blocked");
-    const related = relatedTasks(snapshot, record);
+    const related = relatedTasks(snapshot, record, idx);
     if (related.length) mark("link-2", String(related.length), t("{count} related tasks", { count: related.length }));
     const documents = documentLinks(record);
     if (documents.length) {
@@ -18280,7 +19791,7 @@ const tasksPanel = {
         return { title: "Open linked note", label: noteName(path) + (gone ? ` · ${t("Deleted")}` : ""), icon: gone ? "file-x" : "file-text", disabled: Boolean(gone), action: () => this.plugin.openNote(path) };
       }), event, node, this));
     }
-    this.discussion(cell.parentNode, record, "task", item.groupKey, marks);
+    this.discussion(cell.parentNode, record, "task", `${ctx.layout}:${item.groupKey}`, marks);
     const toggle = marks.querySelector(".orbit-discussion-toggle");
     if (toggle) marks.appendChild(toggle);
   },
@@ -18537,10 +20048,11 @@ const tasksPanel = {
   renderLanes(groups, snapshot) {
     this.board.classList.remove("is-scroll", "is-whiteboard"); this.board.classList.add("is-lanes");
     const field = this.state.groupBy, doc = this.contentEl.ownerDocument, lang = language();
-    let board = this.boardLanes;
+    const taskIndex = taskIndexOf(snapshot.tasks);
+    let board = this.boardLanesByField?.get(field) || (this.boardLanes?.field === field ? this.boardLanes : null);
     if (!board || board.el !== this.board || board.field !== field) {
-      board?.dispose?.();
-      board = this.boardLanes = {
+      if (board && board.field === field) board.dispose?.();
+      board = {
         el: this.board,
         field,
         lanes: new Map(),
@@ -18549,7 +20061,9 @@ const tasksPanel = {
           this.lanes.clear();
         },
       };
+      this.boardLanesByField?.set(field, board);
     }
+    this.boardLanes = board;
     const shown = groups.filter(group => !(group.other && !group.items.length));
     const wanted = new Set(shown.map(group => group.key));
     for (const [key, entry] of board.lanes) {
@@ -18562,7 +20076,7 @@ const tasksPanel = {
         : typeof group.icon === "string" ? group.icon : "el";
       const staticKey = JSON.stringify([group.other, group.key === "archived", snapshot.canWrite, iconKey]);
       let entry = board.lanes.get(group.key);
-      if (entry && (entry.staticKey !== staticKey || !entry.el.isConnected)) {
+      if (entry && entry.staticKey !== staticKey) {
         entry.end?.disconnect(); entry.el.remove(); board.lanes.delete(group.key); entry = null;
       }
       if (!entry) {
@@ -18590,7 +20104,7 @@ const tasksPanel = {
         entry.emptyEl = element(body, "div", "orbit-board-drop-zone", "Drop here");
         entry.end = sentinel(body, {
           root: this.board,
-          more: () => { entry.drawn = nextCount(entry.drawn, entry.group.items.length); this.fillLane(entry, entry.snapshot); },
+          more: () => { entry.drawn = nextCount(entry.drawn, entry.group.items.length); this.fillLane(entry, entry.snapshot, language(), taskIndexOf(entry.snapshot.tasks)); },
           label: left => t("Show {count} more", { count: left }),
         });
         body.nextHidden = () => entry.group.items[entry.drawn]?.record.id || null;
@@ -18604,13 +20118,14 @@ const tasksPanel = {
       if (entry.title.textContent !== laneName) entry.title.textContent = laneName;
       const countText = String(group.count);
       if (entry.countEl.textContent !== countText) entry.countEl.textContent = countText;
-      if (entry.el !== anchor) this.board.insertBefore(entry.el, anchor || null);
+      if (entry.el.parentNode !== this.board || entry.el !== anchor) this.board.insertBefore(entry.el, anchor || null);
       anchor = entry.el.nextSibling;
-      this.fillLane(entry, snapshot, lang);
+      this.fillLane(entry, snapshot, lang, taskIndex);
     }
   },
 
-  fillLane(entry, snapshot, lang = language()) {
+  fillLane(entry, snapshot, lang = language(), taskIndex) {
+    const idx = taskIndex !== undefined ? taskIndex : taskIndexOf(snapshot.tasks);
     const items = entry.group.items, targets = this.focusTargets || [];
     const wanted = targets.length ? items.findIndex(item => targets.some(target => target.includes(item.record.id))) : -1;
     const count = Math.min(items.length, Math.max(PAGE, entry.drawn, wanted + 1));
@@ -18623,10 +20138,10 @@ const tasksPanel = {
     }
     let index = 0;
     for (const item of shown) {
-      const sig = this.cardSignature(item, snapshot, lang);
+      const sig = this.cardSignature(item, snapshot, lang, idx);
       let card = entry.cards.get(item.record.id);
       if (!card) { card = this.makeCard(entry.body, item); entry.cards.set(item.record.id, card); }
-      if (card.dataset.sig !== sig) this.fillCard(card, item, snapshot, sig);
+      if (card.dataset.sig !== sig) this.fillCard(card, item, snapshot, sig, idx);
       card.orbitItem = item;
       const at = entry.body.children[index];
       if (at !== card) entry.body.insertBefore(card, at || entry.emptyEl || entry.end.el);
@@ -18638,13 +20153,13 @@ const tasksPanel = {
     entry.end.update(items.length - count);
   },
 
-  cardSignature(item, snapshot, lang = language()) {
+  cardSignature(item, snapshot, lang = language(), idx) {
     const task = item.record, value = task.values, fields = this.opt("fields", "tasks");
     const lock = this.taskLock(task, snapshot), assignees = assigneesOf(task);
     return JSON.stringify([
       task.heads, value.title, value.status, value.archived, value.priority, value.due, isOverdue(value),
       value.labels, value.project, assignees, assignees.map(id => this.memberLabel(id)),
-      subtaskProgress(task, snapshot.tasks), item.depth, item.groupKey,
+      subtaskProgress(task, snapshot.tasks, idx), item.depth, item.groupKey,
       lock?.text || "", inlineTask(task), fields, this.state.groupBy, snapshot.canWrite, lang,
     ]);
   },
@@ -18672,7 +20187,7 @@ const tasksPanel = {
     return card;
   },
 
-  fillCard(card, item, snapshot, sig = "") {
+  fillCard(card, item, snapshot, sig = "", idx) {
     const task = item.record, value = task.values, field = this.state.groupBy, fields = this.opt("fields", "tasks");
     card.dataset.sig = sig;
     card.dataset.priority = value.priority || "none"; card.dataset.status = value.status || "";
@@ -18696,14 +20211,14 @@ const tasksPanel = {
       const due = kit.el(card.meta, "span", "orbit-board-card-due", dueText(value.due));
       due.classList.toggle("is-overdue", isOverdue(value)); due.title = t("Due {date}", { date: value.due });
     }
-    const progress = subtaskProgress(task, snapshot.tasks);
+    const progress = subtaskProgress(task, snapshot.tasks, idx);
     if (progress.total) { const node = kit.el(card.meta, "span", "orbit-board-mark"); setIcon(kit.el(node, "span", "orbit-board-mark-icon"), "list-tree"); kit.el(node, "span", "", `${progress.done}/${progress.total}`); node.title = t("{done} of {total} subtasks done", progress); }
     if (fields.includes("labels")) for (const label of (value.labels || []).slice(0, 1)) kit.el(card.meta, "span", "orbit-ui-chip", friendly(label));
     if (fields.includes("project") && field !== "project" && value.project) kit.el(card.meta, "span", "orbit-board-card-project", friendly(value.project)).title = friendly(value.project);
     // The discussion mark and the people end the line together, also when a narrow card wraps them to a second line.
     const end = kit.el(card.meta, "span", "orbit-board-card-end");
     const comment = kit.el(end, "span", "orbit-board-marks");
-    this.discussion(card, task, "task", item.groupKey, comment);
+    this.discussion(card, task, "task", `board:${item.groupKey}`, comment);
     if (fields.includes("assignees") && assigneesOf(task).length) this.renderPeople(end, assigneesOf(task), snapshot, { max: 3 });
     return card;
   },
@@ -18829,13 +20344,12 @@ const tasksPanel = {
     let cache = null;
     const clearCache = () => { cache = null; };
     body?.addEventListener("scroll", clearCache, { passive: true });
-    this.board?.addEventListener("scroll", clearCache, { passive: true });
-    this.board?.addEventListener("dragend", clearCache);
+    const boardState = getBoardDropState(this.board);
     const itemsOf = () => body ? [...body.children].filter(node => node.dataset?.taskId && node.dataset.taskId !== this.plugin.dragged) : [];
     const measure = () => {
-      const dragId = this.plugin.dragged;
+      const dragId = this.plugin.dragged, boardEpoch = boardState ? boardState.epoch : 0;
       const bodyTop = body?.scrollTop || 0, boardTop = this.board?.scrollTop || 0, boardLeft = this.board?.scrollLeft || 0;
-      if (cache && cache.dragId === dragId && cache.bodyTop === bodyTop && cache.boardTop === boardTop && cache.boardLeft === boardLeft) return cache;
+      if (cache && cache.epoch === boardEpoch && cache.dragId === dragId && cache.bodyTop === bodyTop && cache.boardTop === boardTop && cache.boardLeft === boardLeft) return cache;
       const doc = body?.ownerDocument;
       const nodes = itemsOf();
       const rects = nodes.map(node => {
@@ -18848,7 +20362,7 @@ const tasksPanel = {
       });
       const gap = body ? parseFloat(doc?.defaultView?.getComputedStyle?.(body).rowGap) || 0 : 0;
       const lastBottom = rects.at(-1)?.bottom;
-      cache = { dragId, bodyTop, boardTop, boardLeft, nodes, rects, gap, lastBottom };
+      cache = { epoch: boardEpoch, dragId, bodyTop, boardTop, boardLeft, nodes, rects, gap, lastBottom };
       return cache;
     };
     const slot = event => {

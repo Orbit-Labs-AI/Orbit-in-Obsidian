@@ -54,6 +54,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "comment.react": return commentsProvider(plugin).react(args.id, args.value, args);
     case "comment.reactions": return commentsProvider(plugin).reactions(args.id);
     case "reminders.list": {
+      if (!plugin.reminderService.started && plugin.remindersReady && !plugin.disposed) await plugin.remindersReady;
       const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);
       const rows = plugin.reminderService.list();
       plugin.reminderService.keepAlive?.(rows);
@@ -99,8 +100,11 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "diagnostics.flush": return { written: await sinkOf(plugin.app).flush() };
     case "store.catalog": return catalogOf(currentLayout());
     case "store.migrate": return plugin.migrateStore(args);
-    case "reminders.ack": return plugin.reminderService.acknowledge(args.id);
+    case "reminders.ack":
+      if (!plugin.reminderService.started && plugin.remindersReady && !plugin.disposed) await plugin.remindersReady;
+      return plugin.reminderService.acknowledge(args.id);
     case "reminders.open": {
+      if (!plugin.reminderService.started && plugin.remindersReady && !plugin.disposed) await plugin.remindersReady;
       const row = plugin.reminderService.list().find(item => item.id === args.id);
       if (!row) throw new Error("Reminder changed or disappeared; refresh before opening it.");
       const comments = liveComments(plugin);

@@ -5,9 +5,11 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 All notable changes to Diagrams, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.6). Obsidian 1.15 draws diagrams with its own renderer, Pele, instead of Mermaid; Diagrams now gives Pele's diagrams the look of the Mermaid version, and Pele's zoom buttons show only when wanted.
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9). Obsidian 1.15 draws diagrams with its own renderer, Pele, instead of Mermaid; Diagrams now gives Pele's diagrams the look of the Mermaid version, and Pele's zoom buttons show only when wanted.
 
 ### Added
+
+- **Non-configurable Pele wrapper fix and 6.5x faster diagram parsing/checks (0.1.0-dev.9).** Fixed `pele.js` and `check.js` when Obsidian 1.15 exposes `globalThis.pele` as a non-configurable getter or frozen namespace, and added bounded LRU caches for heatmap parsing and `api.check` runs (6.5x benchmark speedup).
 
 - **Folder maps.** A ` ```orbit-folders ` block draws the vault's folders (or one subtree: `root:`, `depth:`, `agent: top|none|all`) as a left-to-right flowchart through the same renderer as ` ```mermaid ` blocks, grouped by Orbit Split View's panes when it runs, and draws it again in place when folders change or the panes change.
 - **Obsidian 1.15 and Pele.** The plugin finds out which renderer Obsidian uses. With Mermaid (Obsidian 1.14) nothing changes. With Pele it wraps Pele's `mount`, which Obsidian calls for every diagram it shows, and restores it when the plugin unloads.

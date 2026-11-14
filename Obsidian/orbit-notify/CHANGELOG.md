@@ -3,7 +3,9 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.7).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9).
+
+- **8x to 67x faster inbox, activity feed, and statistics interactions, plus startup readiness fixes (0.1.0-dev.9).** Cached row digests and pooled DOM rows in `ReminderView` (10.4x) and `BulletinView` (8.2x), accelerated CJK/Latin `termCounts` in `orbit-core/stats/stats.js` (4.8x), and pooled `scopedChart` instances with in-place row/table patching in `stats-widgets.js` so 365-day heatmap day clicks drop to 0.16 ms (67.1x) and member switches drop to 0.38 ms (27.9x). Extended startup readiness retry across `remindersReady` so fresh sessions log zero false `notify.failed` warnings.
 
 - **Two details of the statistics (after the 0.1.0-dev.7 incremental build, not in an installed build yet).** The count column of the active-hours table reads 次数 in Chinese again: the incremental build showed the English "Times". Obsidian's names for a note that has no name yet, such as Untitled or 未命名, give no keywords.
 - **Keywords count pages, not occurrences (0.1.0-dev.7 incremental build).** A word counted every time a text held it, so one member's bulk import of one day led a month's cloud. A word now counts once for a page and day, however often the page repeats it, and its number is this count of pages. A word stays only when a page's name holds it or the text of at least three different pages holds it in the period: a word of one article and its draft is those pages' own subject, not a subject of the team's work. Bulk changes and the agents' own folders (rules, memory, tools, templates) give no keywords. Members' names, more words of any subject, version numbers such as `v0.0.7` and codes from file names such as `h264` are left out. The cache keeps up to 60 keywords per member and day. Its version is now 2, so the first opening after the update counts the days again from Git, which takes a few seconds.

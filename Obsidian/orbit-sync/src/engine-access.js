@@ -114,8 +114,9 @@ class AccessPart {
     // TYPING_LIST_MS, in its own list); a rule that refuses the same change still shows as a rule hold.
     for (const path of stage) if (pending.has(path)) held.set(path, { path, action: actionOf(path), owners: [], reason: pending.get(path).kind === "editor" ? "typing" : "merge", mixed: false });
     if (guard?.rules) {
+      if (this._lastRulesObj !== guard.rules) { this._lastRulesObj = guard.rules; this._rulesRev = (this._rulesRev || 0) + 1; }
       const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
-      const context = { rules: guard.rules, enforce: true, protection: null, admins };
+      const context = { rules: guard.rules, rulesRevision: this._rulesRev, enforce: true, protection: null, admins };
       const refused = this.pathRefusals(stage, actionOf, guard, held);
       if (refused.size) {
         // Renames staged by hand (git mv) count like the ones Obsidian reported (noteRenames).

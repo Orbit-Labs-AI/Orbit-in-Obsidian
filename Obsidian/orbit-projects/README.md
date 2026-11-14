@@ -1,8 +1,8 @@
 # Orbit Projects
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en-US/orbit-collab/projects-and-github.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md)
 
-> **Development build.** Orbit Projects 0.0.1 is new in Orbit Collab 0.1.0. The end-to-end scenario `projects` runs it in real Obsidian against the suite's local stand-in for the GitHub API, not against GitHub itself.
+> **Suite release.** Orbit Projects 0.0.1 ships with Orbit Collab 0.0.9 (expanded in the 0.1.0-dev.9 development builds toward 0.1.0). The end-to-end scenario `projects` runs it in real Obsidian against the suite's local stand-in for the GitHub API, not against GitHub itself.
 
 Binds a project folder of the team vault to a GitHub repository, so the vault works like a development tracker. Members see the repository's issues and pull requests in the project's view inside Obsidian, rendered from GitHub's own HTML, review a pull request with their own GitHub account, and publish a final page from the vault to the repository as a pull request. Working documents and the process stay in the vault.
 
@@ -24,19 +24,25 @@ The bindings are the team's file `Tools/obsidian/projects.json` (any letter case
 ```
 
 - A project id has 1 to 40 lowercase letters, digits and hyphens; `name` 1 to 60 characters; `folder` a vault folder without a trailing slash, never in `Archive/`, a hidden folder or the collaboration store; `repo` `owner/name`; `docs` (optional) the repository folder for published pages. Without `docs` a page goes where the team's repositories keep pages for people: `docs/human/zh-CN/` when its text is mostly Chinese, `docs/human/en-US/` otherwise. At most 50 projects and 16 KiB. An invalid file binds nothing, says why in the settings tab and raises one `projects.invalid` warning in diagnostics.
-- Maintainers add and remove bindings in **Settings → Orbit Projects → Projects**, or agents send `projects.set`. The file is written with sorted ids, so two edits merge key by key.
+- Maintainers add, edit and remove bindings in **Settings → Orbit Projects → Projects**, by right-clicking any vault folder (including folder switcher icons in Orbit Split View) and choosing **Bind GitHub repository…** / **Edit repository binding…**, or through the agent request `projects.set`. Bound folders also offer **Open project workspace** in the folder menu. The file is written with sorted ids, so two edits merge key by key.
 - On a maintainer's device, renaming or moving a bound folder rewrites its binding. A binding whose folder is missing shows as broken in the settings tab and the view.
-- The **GitHub API address** is the team's setting (`https://api.github.com` by default; a GitHub Enterprise server has its own).
+- The **GitHub API address** (`https://api.github.com` by default, or a GitHub Enterprise endpoint) is stored strictly in **device-local storage** (`orbit-projects:apiBase`), never in shared `data.json`, so a synced file cannot redirect another member's token to an untrusted host. A custom host requires explicit local confirmation (`confirmApiHost`) before any request is sent.
 
 ## Connecting GitHub (each member)
 
-**Connect GitHub…** (settings tab, the view, or the command) offers three ways:
+By default (`source: "auto"`), Orbit Projects connects automatically using the GitHub credential that matches your Git-synced TeamHub identity (`getActor()`), probing in order within a bounded 3-second timeout:
 
-- **Paste a token**: kept in Obsidian's secret storage on this device, bound to the API address it was pasted for. Without secret storage it lasts for the session. A fine-grained token needs read access to issues, pull requests and contents, and write access to pull requests and contents for publishing.
-- **Use the GitHub CLI**: the account that `gh auth login` signed in on this computer.
-- **Use the Git credential**: the `github.com` credential that Git keeps for syncing the vault (`git credential fill`, prompts off).
+1. Per-actor secret storage on this device (`orbit-projects-github:<actor>`, Obsidian 1.11+).
+2. GitHub CLI account matching `@<actor>` (`gh auth token --hostname github.com --user <actor>`, falling back to the active `gh` login).
+3. Non-interactive Git credential helper (`git credential fill` with `GIT_TERMINAL_PROMPT=0`).
 
-The CLI and the Git credential work only with `https://api.github.com`; another server needs a pasted token. Each session first checks that GitHub names the member's own login; a token of another account is refused with both names shown. `data.json` keeps only the choice (`source`), never the token, and no token reaches a log, a diagnostics record or an error message.
+If automatic resolution finds no matching token or you want a specific method on this computer, **Connect GitHub…** (settings tab, the view, or the command) stores a **per-actor device-local override** (`orbit-projects:device:<actor>`):
+
+- **Automatic (recommended)**: follow the Git-synced identity lookup above.
+- **Paste a token**: kept in Obsidian's secret storage per actor on this device, bound to the API address it was pasted for (session-only if secret storage is unavailable). A fine-grained token needs read access to issues, pull requests and contents, and write access to pull requests and contents for publishing.
+- **Use the GitHub CLI** or **Use the Git credential**: pin this device to `gh` or `git credential fill` (`https://api.github.com` only; Enterprise servers use a pasted token).
+
+Every API request sends `User-Agent: Orbit-Projects/0.1.0` and maps HTTP `403` responses to specific causes (rate limit, SAML SSO authorization required, fine-grained token scope or resource restriction, or lack of repository access) without locking out retries on transient network failures. When the authenticated GitHub login differs from your TeamHub `@actor` (for example, reviewing with a personal GitHub handle), Orbit Projects pauses and asks whether to allow that account on this device (`allowAccountMismatch`), displaying both identities (`TeamHub @actor · GitHub @viewer`) in the header and settings. Shared `data.json` keeps only safe defaults (`source: "auto"`), never tokens, `apiBase`, or another member's local override; no token ever reaches a log, diagnostics record, or error message.
 
 ## The projects view
 
@@ -64,4 +70,4 @@ The **Published** tab lists the project's pages that carry `orbit_published`: in
 
 ## Settings and data
 
-`data.json`: `{ apiBase, source, openIn, lastProject }`. Only `apiBase` is a team setting; TeamHub's `sync.json` entry is `"orbit-projects": { "policy": "shared", "local": ["source", "openIn", "lastProject"] }`. The cache `cache.json` in the plugin folder holds at most 300 answers and 3 MiB (a commit without its changed files), is written at most every 30 seconds and on unload, and **Clear the GitHub cache** deletes it. Diagnostics: `projects.fetch` (timing), `projects.invalid` and `projects.fetch-failed` (the error code only).
+`data.json` holds safe defaults (`{ source: "auto", openIn, lastProject }`), while custom `apiBase` (`orbit-projects:apiBase`) and per-member connection preferences or mismatch approvals (`orbit-projects:device:<actor>`) stay strictly in Obsidian's device-local storage so multi-member vaults never overwrite each other's auth state. TeamHub's `sync.json` entry is `"orbit-projects": { "policy": "shared", "local": ["source", "openIn", "lastProject"] }`. List rows precompute normalized search keys on ingest, and the **Published** tab memoizes SHA-256 content checks by `(path, mtime, size)`. The cache `cache.json` in the plugin folder holds at most 300 ETag-backed answers and 3 MiB (a commit without its changed files), is written at most every 30 seconds and on unload, and **Clear the GitHub cache** deletes it. Diagnostics: `projects.fetch` (timing), `projects.invalid` and `projects.fetch-failed` (the error code only).

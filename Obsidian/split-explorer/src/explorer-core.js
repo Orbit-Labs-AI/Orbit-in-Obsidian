@@ -131,6 +131,7 @@ const {
   CORE_PROPERTY_ORDER,
   Classifier,
   describe,
+  describeFast,
   isNote,
   isRoot,
   kindOf,
@@ -143,7 +144,6 @@ const {
 } = require('./classifier');
 const {
   adapterSupported,
-  applyExplorerFilter,
   attachIconicPlugin,
   expandAllNonBlocking,
   folderPicker,
@@ -157,7 +157,6 @@ const {
   reconcileHiddenOnAdapter,
   removeEmptyFolderOnDisk,
   restoreHiddenOnUnload,
-  syncInlineFilterBar,
   watchFileManagerCreation,
   watchPluginEnable,
   watchTreeSearch,
@@ -168,11 +167,13 @@ const { SplitExplorerSettingTab } = require('./settings-tab');
 
 function targetElement(target) {
   if (!target) return null;
+  if (typeof target.closest === 'function') return target;
+  if (typeof target.parentElement?.closest === 'function') return target.parentElement;
   if (typeof Element !== 'undefined') {
     if (target instanceof Element) return target;
     return target.parentElement instanceof Element ? target.parentElement : null;
   }
-  return typeof target.closest === 'function' ? target : (typeof target.parentElement?.closest === 'function' ? target.parentElement : null);
+  return null;
 }
 
 class SplitExplorerCorePlugin extends Plugin {
@@ -202,7 +203,9 @@ class SplitExplorerCorePlugin extends Plugin {
     this.historyTime = 0;
     this.markedPaneGroups = new Set();
     this.foldedPaneGroups = new Set();
-    this.filterBars = new WeakMap();
+    this.sortVersion = 0;
+    this._hiddenExtSig = null;
+    this._hiddenExtSet = null;
     this.agentViews = new WeakSet();
     this.middleViews = new WeakSet();
     this.dropContainers = new WeakSet();
@@ -248,7 +251,10 @@ class SplitExplorerCorePlugin extends Plugin {
         && (this.app.viewRegistry.isExtensionRegistered(file.extension) || Boolean(this.app.vault.getConfig('showUnsupportedFiles'))),
       hiddenDefault: (item) => this.hiddenDefaultSection(item.path),
       readTagKind: (file) => tagKindOf(this.app.metadataCache.getFileCache(file)?.frontmatter),
-      isStoreRoot: (path) => Boolean(this.historyStore) && String(path).toLowerCase() === String(this.historyStore).toLowerCase(),
+      isStoreRoot: (path) => {
+        const hs = this.historyStore;
+        return Boolean(hs) && path.length === hs.length && String(path).toLowerCase() === String(hs).toLowerCase();
+      },
     });
     this.vaultText = await this.readVaultRules();
     this.persistedVaultText = this.vaultText;
@@ -485,6 +491,7 @@ class SplitExplorerCorePlugin extends Plugin {
     this.registerEvent(vault.on('create', (file) => this.onVaultChange(file, 'create')));
     this.registerEvent(vault.on('delete', (file) => this.onVaultChange(file, 'delete')));
     this.registerEvent(vault.on('rename', (file, oldPath) => this.onRename(file, oldPath)));
+    this.registerEvent(vault.on('modify', () => { this.sortVersion = (this.sortVersion ?? 0) + 1; }));
     this.registerEvent(vault.on('raw', (path) => {
       if (path === VAULT_RULES_FILE) this.reloadVaultRules();
       else if (path === HISTORY_DIR || path.startsWith(`${HISTORY_DIR}/`) || this.isHistoryPath(path)) {
@@ -512,11 +519,11 @@ class SplitExplorerCorePlugin extends Plugin {
       if (!this.splitActive) return;
       for (const view of this.explorerViews()) if (this.earlyViews?.has(view)) view.onFileOpen(file);
     }));
-    this.registerEvent(workspace.on('file-menu', (menu, file, source) => {
-      if (this.menuSources().has(source)) this.addMenuItems(menu, [file], source);
+    this.registerEvent(workspace.on('file-menu', (menu, file, source, leaf) => {
+      if (this.menuSources().has(source)) this.addMenuItems(menu, [file], source, leaf);
     }));
-    this.registerEvent(workspace.on('files-menu', (menu, files, source) => {
-      if (this.menuSources().has(source)) this.addMenuItems(menu, files, source);
+    this.registerEvent(workspace.on('files-menu', (menu, files, source, leaf) => {
+      if (this.menuSources().has(source)) this.addMenuItems(menu, files, source, leaf);
     }));
     if (typeof document !== 'undefined') this.registerDomEvent(document, 'dragend', () => this.endDrag(), true);
     this.suite?.attachEvents?.();
@@ -865,6 +872,25 @@ class SplitExplorerCorePlugin extends Plugin {
         this.iconicWatches.delete(view);
       }
     }
+    if (this.rowObservers) {
+      for (const view of [...this.rowObservers.keys()]) {
+        if (!views.includes(view)) this.unwatchRowResize(view);
+      }
+    }
+    if (this.rows) {
+      for (const [view, row] of [...this.rows.entries()]) {
+        if (!views.includes(view)) {
+          this.unwatchRowResize(view);
+          row?.remove?.();
+          this.rows.delete(view);
+        }
+      }
+    }
+    if (this.modeButtons) {
+      for (const view of [...this.modeButtons.keys()]) {
+        if (!views.includes(view)) this.removeModeButtons(view);
+      }
+    }
     this.suite?.pruneViews?.(views);
     if (this.isPanes() && !this.splitOff && !this.ensuring
       && (this.agentLeaves().length !== 1 || this.middleLeaves().length !== (this.paneFolders('middle').length ? 1 : 0))) this.repairPanes();
@@ -1144,47 +1170,13 @@ class SplitExplorerCorePlugin extends Plugin {
     this.suite?.teardownSpecialList?.(view) ?? this.suite?.closeSpecialList?.(view);
     this.removeRow(view);
     this.removeModeButtons(view);
-    const bar = this.filterBars?.get(view);
-    if (bar) {
-      if (bar.input.value) applyExplorerFilter(view, '');
-      bar.wrap.remove();
-      this.filterBars.delete(view);
-    }
     const container = view.navFileContainerEl?.parentElement;
     if (!container) return;
+    container._orbitEmpty = undefined;
+    container._orbitPane = false;
     container.querySelector(':scope > .split-explorer-label')?.remove();
     container.querySelector(':scope > .split-explorer-empty')?.remove();
     container.removeClass('split-explorer-is-empty', 'split-explorer-drop-target');
-  }
-
-  toggleFilter(view) {
-    const container = this.containerOf(view);
-    const row = this.rows.get(view);
-    if (!container) return;
-    const bar = syncInlineFilterBar(container, view, this.filterBars, {
-      onClose: () => {
-        bar.open = false;
-        this.paintRow(view);
-      },
-    });
-    if (!bar) return;
-    const opening = bar.wrap.parentElement !== container || bar.wrap.hasClass?.('is-hidden');
-    if (opening) {
-      if (bar.wrap.parentElement !== container) {
-        const anchor = row?.parentElement === container ? row.nextSibling : container.firstChild;
-        container.insertBefore(bar.wrap, anchor);
-      }
-      bar.wrap.removeClass('is-hidden');
-      bar.open = true;
-      scheduleTimeout(() => bar.input?.focus?.(), 0);
-    } else {
-      bar.input.value = '';
-      bar.clearBtn?.addClass?.('is-hidden');
-      applyExplorerFilter(view, '');
-      bar.wrap.addClass('is-hidden');
-      bar.open = false;
-    }
-    this.paintRow(view);
   }
 
   createLabel(container = null) {
@@ -1267,7 +1259,7 @@ class SplitExplorerCorePlugin extends Plugin {
       if (!this.viewSection(view) || event.defaultPrevented) return;
       const target = targetElement(event.target);
       if (!target) return;
-      if (target.closest?.('[data-action="new"], .nav-folder-title, .nav-file-title, .tree-item-self, .split-explorer-review-row, input, textarea, [contenteditable]')) return;
+      if (target.closest?.('[data-action="new"], .split-explorer-switch, .nav-folder-title, .nav-file-title, .tree-item-self, .split-explorer-review-row, input, textarea, [contenteditable]')) return;
       event.preventDefault();
       event.stopPropagation();
       this.moreMenu(view, event);
@@ -1656,8 +1648,10 @@ class SplitExplorerCorePlugin extends Plugin {
   mayList(view, folder, section, scope = this.scopeFolder(view)) {
     if (scope) {
       if (!inside(folder.path, scope.path)) return false;
-    } else if (this.isPanes() && this.paneOf(view) !== AGENT && !this.paneTops(this.paneOf(view)).has(folder.path.split('/')[0])) {
-      return false;
+    } else if (this.isPanes() && this.paneOf(view) !== AGENT) {
+      const slash = folder.path.indexOf('/');
+      const top = slash < 0 ? folder.path : folder.path.slice(0, slash);
+      if (!this.paneTops(this.paneOf(view)).has(top)) return false;
     }
     return (this.classifier.maskOf(folder) & BIT[section]) !== 0;
   }
@@ -1722,25 +1716,66 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   listed(view, item, section = this.viewSection(view), scope = undefined) {
-    if (!section || !item || !this.inPane(view, item, scope)) return false;
-    if (view.tree?.filter || (this.isPanes() && this.paneOf(view) === AGENT)) return this.classifier.shows(item, section);
-    if (this.classifier.visible(item, section)) return true;
-    const kinds = KINDS.filter((kind) => this.classifier.visible(item, section, kind));
-    if (kinds.length === 0) return false;
-    const shown = this.modeOf(view);
-    if (kinds.some((kind) => shown[kind])) return true;
+    if (!section || !item) return false;
+    const desc = describeFast(item);
+    const folder = desc.folder;
+    if (!folder && this.classifier.sectionOf(item) !== section) return false;
+    const panes = this.settings.layout === 'panes';
+    let pane = null;
+    if (panes) {
+      pane = this.agentViews.has(view) ? AGENT : this.middleViews.has(view) ? 'middle' : 'upper';
+      if (pane !== AGENT) {
+        if (scope === undefined) scope = this.scopeFolder(view);
+        if (scope) {
+          if (item === scope) return false;
+          const sd = describeFast(scope);
+          const lp = desc.lowerPath;
+          if (lp !== sd.lowerPath && !lp.startsWith(sd.lowerPrefix)) return false;
+        } else if (!desc.isRoot) {
+          if (desc.slash < 0 && !folder) {
+            if (pane !== 'upper') return false;
+          } else if (!this.paneTops(pane).has(desc.top)) {
+            return false;
+          }
+        }
+      } else {
+        return folder ? (this.classifier.maskOf(item) & BIT[section]) !== 0 : true;
+      }
+    }
+    if (!folder) {
+      const kind = this.classifier.kindOf(item);
+      if (!kind) return true;
+      const shown = this.modes[panes ? pane : this.agentViews.has(view) ? AGENT : 'upper'];
+      if (shown && shown[kind]) return true;
+      if (this.reveals.size === 0) return false;
+      return this.reveals.has(`${kind}:${this.homeOf(item, section)}`);
+    }
+    const masks = this.classifier.masksOf(item);
+    const bit = BIT[section];
+    if (masks.none & bit) return true;
+    const rec = (masks.record & bit) !== 0;
+    const aud = (masks.audit & bit) !== 0;
+    if (!rec && !aud) return false;
+    const shown = this.modes[panes ? pane : this.agentViews.has(view) ? AGENT : 'upper'];
+    if (shown && ((rec && shown.record) || (aud && shown.audit))) return true;
+    if (this.reveals.size === 0) return false;
     const home = this.homeOf(item, section);
-    return kinds.some((kind) => this.reveals.has(`${kind}:${home}`));
+    return (rec && this.reveals.has(`record:${home}`)) || (aud && this.reveals.has(`audit:${home}`));
   }
 
   inPane(view, item, scope = undefined) {
     const pane = this.paneOf(view);
     if (!this.isPanes() || pane === AGENT) return true;
     if (scope === undefined) scope = this.scopeFolder(view);
-    if (scope) return item !== scope && inside(item.path, scope.path);
-    if (isRoot(item)) return true;
-    const atRoot = !item.path.includes('/') && !(item instanceof TFolder);
-    return (atRoot && pane === 'upper') || this.paneTops(pane).has(item.path.split('/')[0]);
+    const desc = describeFast(item);
+    if (scope) {
+      if (item === scope) return false;
+      const sd = describeFast(scope);
+      return desc.lowerPath === sd.lowerPath || desc.lowerPath.startsWith(sd.lowerPrefix);
+    }
+    if (desc.isRoot) return true;
+    if (desc.slash < 0 && !desc.folder) return pane === 'upper';
+    return this.paneTops(pane).has(desc.top);
   }
 
   setScope(view, path, { toggle = false } = {}) {
@@ -1773,7 +1808,10 @@ class SplitExplorerCorePlugin extends Plugin {
     const container = this.containerOf(view);
     if (!container) return;
     const pane = this.paneOf(view);
-    container.addClass('split-explorer-pane');
+    if (!container._orbitPane) {
+      container._orbitPane = true;
+      container.addClass('split-explorer-pane');
+    }
     let row = this.rows.get(view);
     if (!row || row.parentElement !== container) {
       this.unwatchRowResize(view);
@@ -1785,7 +1823,7 @@ class SplitExplorerCorePlugin extends Plugin {
       this.rows.set(view, row);
     }
     const folders = this.paneFolders(pane);
-    const key = JSON.stringify([pane, folders.map(({ folder, icon }) => [folder.path, icon]), t.section[AGENT], t.actionNew, t.actionFilter, t.switcherPrev, t.switcherNext]);
+    const key = JSON.stringify([pane, folders.map(({ folder, icon }) => [folder.path, icon]), t.section[AGENT], t.actionNew, t.switcherPrev, t.switcherNext]);
     if (row.dataset.key !== key) {
       this.unwatchRowResize(view);
       row.dataset.key = key;
@@ -1793,6 +1831,11 @@ class SplitExplorerCorePlugin extends Plugin {
       const wrap = row.createDiv({ cls: 'split-explorer-switcher-wrap' });
       const showNav = pane !== AGENT && folders.length > 0;
       let left = null;
+      let prevBtn = null;
+      let nextBtn = null;
+      let markEl = null;
+      const switches = [];
+      const modeButtons = [];
       const stepSwitcher = (delta) => {
         if (!left) return;
         if (typeof left.scrollBy === 'function') {
@@ -1804,10 +1847,11 @@ class SplitExplorerCorePlugin extends Plugin {
         this.syncSwitcherOverflow(view);
       };
       if (showNav) {
-        const prevBtn = wrap.createDiv({
+        prevBtn = wrap.createDiv({
           cls: 'clickable-icon split-explorer-switcher-nav is-prev is-hidden',
           attr: { role: 'button', tabindex: '0', 'aria-label': t.switcherPrev, 'aria-hidden': 'true' },
         });
+        prevBtn._orbitHidden = true;
         setIcon(prevBtn, 'chevron-left');
         prevBtn.addEventListener('click', () => stepSwitcher(-84));
         prevBtn.addEventListener('keydown', (event) => {
@@ -1827,10 +1871,10 @@ class SplitExplorerCorePlugin extends Plugin {
         this.syncSwitcherOverflow(view);
       }, { passive: false });
       if (pane === AGENT) {
-        const mark = left.createDiv({ cls: 'clickable-icon split-explorer-pane-mark', attr: { role: 'button', tabindex: '0' } });
-        setIcon(mark, ICONS[AGENT]);
-        mark.addEventListener('click', () => this.setAgentFolded(!this.agentFolded));
-        mark.addEventListener('keydown', (event) => {
+        markEl = left.createDiv({ cls: 'clickable-icon split-explorer-pane-mark', attr: { role: 'button', tabindex: '0' } });
+        setIcon(markEl, ICONS[AGENT]);
+        markEl.addEventListener('click', () => this.setAgentFolded(!this.agentFolded));
+        markEl.addEventListener('keydown', (event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
           event.preventDefault();
           this.setAgentFolded(!this.agentFolded);
@@ -1850,13 +1894,18 @@ class SplitExplorerCorePlugin extends Plugin {
           event.preventDefault();
           this.setScope(view, path, { toggle: true });
         });
+        el.addEventListener('contextmenu', (event) => {
+          this.folderMenu(view, this.vaultItem(path) ?? folder, event);
+        });
         this.dropTarget(el, (items, over) => this.dropOnFolderIcon(items, path, over));
+        switches.push(el);
       }
       if (showNav) {
-        const nextBtn = wrap.createDiv({
+        nextBtn = wrap.createDiv({
           cls: 'clickable-icon split-explorer-switcher-nav is-next is-hidden',
           attr: { role: 'button', tabindex: '0', 'aria-label': t.switcherNext, 'aria-hidden': 'true' },
         });
+        nextBtn._orbitHidden = true;
         setIcon(nextBtn, 'chevron-right');
         nextBtn.addEventListener('click', () => stepSwitcher(84));
         nextBtn.addEventListener('keydown', (event) => {
@@ -1864,13 +1913,6 @@ class SplitExplorerCorePlugin extends Plugin {
           event.preventDefault();
           stepSwitcher(84);
         });
-      }
-      if (typeof ResizeObserver === 'function') {
-        const observer = new ResizeObserver(() => this.syncSwitcherOverflow(view));
-        observer.observe(row);
-        observer.observe(left);
-        this.rowObservers = this.rowObservers ?? new Map();
-        this.rowObservers.set(view, observer);
       }
       const right = row.createDiv({ cls: 'split-explorer-actions' });
       const action = (icon, label, onClick, cls = '') => {
@@ -1898,17 +1940,29 @@ class SplitExplorerCorePlugin extends Plugin {
           const el = action(KIND_ICONS[kind], t.modeButton[kind], () => this.setMode(view, kind, !this.modeOf(view)[kind]), 'split-explorer-mode-button');
           el.dataset.kind = kind;
           if (!el.querySelector('svg')) setIcon(el, kind === 'audit' ? 'file-search' : 'history');
+          modeButtons.push(el);
         }
       }
-      // Split-mode search/filter trigger (`SLICE7-05`).
-      const filterEl = action('search', t.actionFilter, () => this.toggleFilter(view), 'split-explorer-filter-button');
-      filterEl.dataset.action = 'filter';
+      row._refs = { wrap, left, prevBtn, nextBtn, mark: markEl, switches, modeButtons };
     }
-    const mark = row.querySelector('.split-explorer-pane-mark');
+    const refs = row._refs;
+    const leftEl = refs?.left ?? row.querySelector?.('.split-explorer-switcher');
+    if (typeof ResizeObserver === 'function' && leftEl && !this.rowObservers?.has(view)) {
+      const observer = new ResizeObserver(() => this.syncSwitcherOverflow(view));
+      observer.observe(row);
+      observer.observe(leftEl);
+      this.rowObservers = this.rowObservers ?? new Map();
+      this.rowObservers.set(view, observer);
+    }
+    const mark = refs ? refs.mark : row.querySelector('.split-explorer-pane-mark');
     if (mark) {
-      const tip = t.agentFold[this.agentFolded ? 'unfold' : 'fold'];
-      mark.toggleClass('is-active', this.agentFolded);
-      mark.setAttribute('aria-pressed', String(this.agentFolded));
+      const folded = Boolean(this.agentFolded);
+      if (mark._orbitFolded !== folded) {
+        mark._orbitFolded = folded;
+        mark.toggleClass('is-active', folded);
+        mark.setAttribute('aria-pressed', String(folded));
+      }
+      const tip = t.agentFold[folded ? 'unfold' : 'fold'];
       if (mark.dataset.tip !== tip) {
         mark.dataset.tip = tip;
         mark.setAttribute('aria-label', tip);
@@ -1917,31 +1971,37 @@ class SplitExplorerCorePlugin extends Plugin {
     }
     const current = this.scopeFolder(view)?.path ?? '';
     const prevScope = row.dataset.activeScope;
-    row.dataset.activeScope = current;
+    if (prevScope !== current) row.dataset.activeScope = current;
     let activeEl = null;
-    for (const el of row.querySelectorAll('.split-explorer-switch')) {
+    const switchEls = refs?.switches ?? row.querySelectorAll('.split-explorer-switch');
+    for (const el of switchEls) {
       const active = Boolean(current) && el.dataset.scope === current;
       if (active) activeEl = el;
-      el.toggleClass('is-active', active);
-      el.setAttribute('aria-pressed', String(active));
+      if (el._orbitActive !== active) {
+        el._orbitActive = active;
+        el.toggleClass('is-active', active);
+        el.setAttribute('aria-pressed', String(active));
+      }
     }
     if (activeEl && prevScope !== current) {
       activeEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }
     const special = this.isSpecialListOpen(view);
-    for (const el of row.querySelectorAll('.split-explorer-mode-button')) {
-      const active = Boolean(this.modeOf(view)[el.dataset.kind]);
+    const modeState = this.modeOf(view);
+    const modeEls = refs?.modeButtons ?? row.querySelectorAll('.split-explorer-mode-button');
+    for (const el of modeEls) {
+      const active = Boolean(modeState[el.dataset.kind]);
       const off = special && el.dataset.kind !== 'review';
-      el.toggleClass('is-active', active);
-      el.setAttribute('aria-pressed', String(active));
-      el.toggleClass('is-disabled', off);
-      el.setAttribute('aria-disabled', String(off));
-    }
-    const filterBtn = row.querySelector('.split-explorer-filter-button');
-    if (filterBtn) {
-      const activeFilter = Boolean(this.filterBars?.get(view)?.open || view.tree?.filter);
-      filterBtn.toggleClass('is-active', activeFilter);
-      filterBtn.setAttribute('aria-pressed', String(activeFilter));
+      if (el._orbitActive !== active) {
+        el._orbitActive = active;
+        el.toggleClass('is-active', active);
+        el.setAttribute('aria-pressed', String(active));
+      }
+      if (el._orbitOff !== off) {
+        el._orbitOff = off;
+        el.toggleClass('is-disabled', off);
+        el.setAttribute('aria-disabled', String(off));
+      }
     }
     this.suite?.updateRowActions?.(view, row);
     this.syncSwitcherOverflow(view);
@@ -1958,30 +2018,42 @@ class SplitExplorerCorePlugin extends Plugin {
   syncSwitcherOverflow(view) {
     const row = this.rows?.get(view);
     if (!row) return;
-    const wrap = row.querySelector?.('.split-explorer-switcher-wrap');
-    const left = row.querySelector?.('.split-explorer-switcher');
+    const refs = row._refs;
+    const wrap = refs?.wrap ?? row.querySelector?.('.split-explorer-switcher-wrap');
+    const left = refs?.left ?? row.querySelector?.('.split-explorer-switcher');
     if (!left) return;
-    const navs = [...(wrap?.querySelectorAll?.('.split-explorer-switcher-nav') ?? row.querySelectorAll?.('.split-explorer-switcher-nav') ?? [])];
-    const hasCls = (el, name) => Boolean(el?.hasClass?.(name) || el?.classList?.contains?.(name));
-    const prevBtn = navs.find((el) => hasCls(el, 'is-prev')) ?? null;
-    const nextBtn = navs.find((el) => hasCls(el, 'is-next')) ?? null;
+    let prevBtn = refs?.prevBtn;
+    let nextBtn = refs?.nextBtn;
+    if (prevBtn === undefined || nextBtn === undefined) {
+      const navs = [...(wrap?.querySelectorAll?.('.split-explorer-switcher-nav') ?? row.querySelectorAll?.('.split-explorer-switcher-nav') ?? [])];
+      const hasCls = (el, name) => Boolean(el?.hasClass?.(name) || el?.classList?.contains?.(name));
+      prevBtn = navs.find((el) => hasCls(el, 'is-prev')) ?? null;
+      nextBtn = navs.find((el) => hasCls(el, 'is-next')) ?? null;
+    }
     const scrollWidth = Number(left.scrollWidth) || 0;
     const clientWidth = Number(left.clientWidth) || 0;
     const scrollLeft = Number(left.scrollLeft) || 0;
     const overflow = scrollWidth > clientWidth + 1;
     const overflowLeft = overflow && scrollLeft > 1;
     const overflowRight = overflow && scrollLeft + clientWidth < scrollWidth - 1;
-    left.toggleClass?.('has-overflow-left', overflowLeft);
-    left.toggleClass?.('has-overflow-right', overflowRight);
-    wrap?.toggleClass?.('has-overflow-left', overflowLeft);
-    wrap?.toggleClass?.('has-overflow-right', overflowRight);
+    if (left._orbitOvLeft !== overflowLeft) {
+      left._orbitOvLeft = overflowLeft;
+      left.toggleClass?.('has-overflow-left', overflowLeft);
+      wrap?.toggleClass?.('has-overflow-left', overflowLeft);
+    }
+    if (left._orbitOvRight !== overflowRight) {
+      left._orbitOvRight = overflowRight;
+      left.toggleClass?.('has-overflow-right', overflowRight);
+      wrap?.toggleClass?.('has-overflow-right', overflowRight);
+    }
     const t = getT();
-    const lRect = left.getBoundingClientRect?.();
-    const useRect = Boolean(lRect && Number.isFinite(lRect.left) && Number.isFinite(lRect.right) && Number(lRect.width) > 0);
     const hiddenLeft = [];
     const hiddenRight = [];
     if (overflow) {
-      for (const el of left.querySelectorAll?.('.split-explorer-switch') ?? []) {
+      const lRect = left.getBoundingClientRect?.();
+      const useRect = Boolean(lRect && Number.isFinite(lRect.left) && Number.isFinite(lRect.right) && Number(lRect.width) > 0);
+      const switchEls = refs?.switches ?? left.querySelectorAll?.('.split-explorer-switch') ?? [];
+      for (const el of switchEls) {
         const name = el.dataset?.name || el.getAttribute?.('aria-label') || el.dataset?.scope || '';
         if (!name) continue;
         const r = useRect ? el.getBoundingClientRect?.() : null;
@@ -1995,8 +2067,12 @@ class SplitExplorerCorePlugin extends Plugin {
       }
     }
     if (prevBtn) {
-      prevBtn.toggleClass?.('is-hidden', !overflowLeft);
-      prevBtn.setAttribute?.('aria-hidden', String(!overflowLeft));
+      const hidePrev = !overflowLeft;
+      if (prevBtn._orbitHidden !== hidePrev) {
+        prevBtn._orbitHidden = hidePrev;
+        prevBtn.toggleClass?.('is-hidden', hidePrev);
+        prevBtn.setAttribute?.('aria-hidden', String(hidePrev));
+      }
       const tip = hiddenLeft.length ? t.switcherPrevFolders(hiddenLeft) : t.switcherPrev;
       if (prevBtn.dataset?.tip !== tip) {
         if (prevBtn.dataset) prevBtn.dataset.tip = tip;
@@ -2005,8 +2081,12 @@ class SplitExplorerCorePlugin extends Plugin {
       }
     }
     if (nextBtn) {
-      nextBtn.toggleClass?.('is-hidden', !overflowRight);
-      nextBtn.setAttribute?.('aria-hidden', String(!overflowRight));
+      const hideNext = !overflowRight;
+      if (nextBtn._orbitHidden !== hideNext) {
+        nextBtn._orbitHidden = hideNext;
+        nextBtn.toggleClass?.('is-hidden', hideNext);
+        nextBtn.setAttribute?.('aria-hidden', String(hideNext));
+      }
       const countText = overflowRight && hiddenRight.length ? `+${hiddenRight.length}` : '';
       if (nextBtn.dataset && nextBtn.dataset.count !== countText) {
         nextBtn.dataset.count = countText;
@@ -2131,7 +2211,11 @@ class SplitExplorerCorePlugin extends Plugin {
     this.unwatchRowResize(view);
     this.rows.get(view)?.remove();
     this.rows.delete(view);
-    this.containerOf(view)?.removeClass('split-explorer-pane');
+    const container = this.containerOf(view);
+    if (container) {
+      container._orbitPane = false;
+      container.removeClass('split-explorer-pane');
+    }
   }
 
   createItem(view, kind, event) {
@@ -2300,32 +2384,68 @@ class SplitExplorerCorePlugin extends Plugin {
     menu.showAtMouseEvent(event);
   }
 
+  folderMenu(view, folder, event) {
+    if (typeof Menu !== 'function' || !view || !(folder instanceof TFolder)) return;
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    this.setTarget(view, folder);
+    if (this.splitActive) {
+      cancelTimeout(this.contextTimer);
+      this.contextView = view;
+      this.contextTimer = scheduleTimeout(() => {
+        if (this.contextView === view) this.contextView = null;
+      }, 0);
+    }
+    const t = getT();
+    const own = (menuItem) => { menuItem.splitExplorerOwn = true; return menuItem; };
+    const menu = new Menu();
+    menu.addItem((menuItem) => own(menuItem).setSection('action-primary').setTitle(t.newNoteHere).setIcon('square-pen')
+      .onClick(() => view.createAbstractFile?.('file', folder, false)));
+    menu.addItem((menuItem) => own(menuItem).setSection('action-primary').setTitle(t.newFolderHere).setIcon('folder-plus')
+      .onClick(() => view.createAbstractFile?.('folder', folder, false)));
+    this.app.workspace?.trigger?.('file-menu', menu, folder, 'file-explorer-context-menu', view.leaf ?? null);
+    if (!menu._splitExplorerHandled) {
+      this.addMenuItems(menu, [folder], 'file-explorer-context-menu', view.leaf ?? null);
+    }
+    menu.showAtMouseEvent?.(event);
+  }
+
   dropOnFolderIcon(items, path, over) {
     const folder = this.vaultItem(path);
     if (!(folder instanceof TFolder) || !this.splitActive || this.isUnified()) return null;
     items = items.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
     if (items.length === 0 || items.some((item) => item instanceof TFolder && inside(path, item.path))) return null;
-    const moves = items.filter((item) => parentOf(item.path).toLowerCase() !== path.toLowerCase());
+    const archive = this.isArchiveDrop(items, path);
+    const moves = items.filter((item) => archive || parentOf(item.path).toLowerCase() !== path.toLowerCase());
+    const targetSection = archive ? this.sectionOfPath(path) : HUMAN;
     const from = this.dragSection && this.dragSection !== 'all' ? this.dragSection : null;
-    const cross = from ? from !== HUMAN : items.some((item) => this.classifier.sectionOf(item) !== HUMAN);
+    const cross = !archive && (from ? from !== targetSection : items.some((item) => this.classifier.sectionOf(item) !== targetSection));
     if (moves.length === 0 && !cross) return null;
-    const refusal = this.moveRefusal(moves, path, this.isArchiveDrop(items, path), { quiet: over });
+    const refusal = this.moveRefusal(moves, path, archive, { quiet: over });
     if (refusal) {
       if (!over) this.noticeRefusal(refusal);
       return null;
     }
     if (!over) {
-      const archive = this.isArchiveDrop(items, path);
       this.endDrag();
-      this.dropItems(items, path, { section: HUMAN, archive, notify: cross || archive });
+      this.dropItems(items, path, { section: targetSection, archive, notify: cross || archive });
     }
-    return getT().dropInto(folder.name);
+    return archive ? getT().archiveMenu : getT().dropInto(folder.name);
   }
 
   hidesExtension(file) {
     if (!(file instanceof TFile)) return false;
     const list = this.settings?.hiddenExtensions;
-    return (Boolean(list?.length) && list.includes(String(file.extension).toLowerCase())) || this.isHistoryPath(file.path);
+    if (list?.length) {
+      const sig = list.length === 1 ? list[0] : list.join('\0');
+      if (this._hiddenExtSig !== sig || !this._hiddenExtSet) {
+        this._hiddenExtSig = sig;
+        this._hiddenExtSet = new Set(list.map((ext) => String(ext).toLowerCase()));
+      }
+      const ext = file.extension;
+      if (this._hiddenExtSet.has(ext) || (typeof ext === 'string' && this._hiddenExtSet.has(ext.toLowerCase()))) return true;
+    }
+    return this.isHistoryPath(file.path);
   }
 
   apiPaneFolders() {
@@ -2344,10 +2464,29 @@ class SplitExplorerCorePlugin extends Plugin {
   markKind(item, section) {
     const el = item?.el;
     if (!el?.toggleClass) return;
-    const ordinary = this.classifier.visible(item.file, section);
-    const kind = ordinary ? null : KINDS.find((each) => this.classifier.visible(item.file, section, each)) ?? null;
-    el.toggleClass('split-explorer-record', kind === 'record');
-    el.toggleClass('split-explorer-audit', kind === 'audit');
+    const file = item.file;
+    const gen = this.classifier.generation;
+    if (el._orbitKindGen === gen && el._orbitKindSection === section && el._orbitKindFile === file) return;
+    el._orbitKindGen = gen;
+    el._orbitKindSection = section;
+    el._orbitKindFile = file;
+    let next = '';
+    if (section && file) {
+      const desc = describeFast(file);
+      if (desc.folder) {
+        const masks = this.classifier.masksOf(file);
+        const bit = BIT[section];
+        if (!(masks.none & bit)) {
+          next = (masks.record & bit) ? 'record' : (masks.audit & bit) ? 'audit' : '';
+        }
+      } else if (this.classifier.sectionOf(file) === section) {
+        next = this.classifier.kindOf(file) ?? '';
+      }
+    }
+    if (el._orbitKind === next) return;
+    el._orbitKind = next;
+    el.toggleClass('split-explorer-record', next === 'record');
+    el.toggleClass('split-explorer-audit', next === 'audit');
   }
 
   newestFirst(items) {
@@ -2604,9 +2743,12 @@ class SplitExplorerCorePlugin extends Plugin {
 
   hiddenDefaultSection(path) {
     if (!this.settings.showHidden) return null;
-    const name = String(path).split('/').pop();
-    if (!name.startsWith('.') || isHiddenPath(parentOf(path))) return null;
-    if (ruleSection(this.showRules ?? [], { path, name, folder: true }) === AGENT) return null;
+    const s = String(path);
+    const slash = s.lastIndexOf('/');
+    if (s.charCodeAt(slash + 1) !== 46) return null;
+    if (slash > 0 && isHiddenPath(s.slice(0, slash))) return null;
+    const name = slash < 0 ? s : s.slice(slash + 1);
+    if (ruleSection(this.showRules ?? [], { path: s, name, folder: true }) === AGENT) return null;
     return this.settings.hiddenSection;
   }
 
@@ -2698,7 +2840,8 @@ class SplitExplorerCorePlugin extends Plugin {
 
   /* ----- Moving between sections ----- */
 
-  addMenuItems(menu, files, source = null) {
+  addMenuItems(menu, files, source = null, leaf = null) {
+    if (menu && typeof menu === 'object') menu._splitExplorerHandled = true;
     const t = getT();
     const items = files.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
     const own = (menuItem) => { menuItem.splitExplorerOwn = true; return menuItem; };
@@ -2706,6 +2849,7 @@ class SplitExplorerCorePlugin extends Plugin {
     const views = source === 'file-explorer-context-menu' ? this.explorerViews() : [];
     const view = source === 'file-explorer-context-menu'
       ? ((this.contextView && views.includes(this.contextView) ? this.contextView : null)
+        ?? (leaf?.view && views.includes(leaf.view) ? leaf.view : null)
         ?? (views.includes(this.app.workspace.activeLeaf?.view) ? this.app.workspace.activeLeaf.view : null))
       : null;
     if (items.length === 1 && items[0] instanceof TFile && items[0].parent && view) {
@@ -3750,7 +3894,7 @@ class SplitExplorerCorePlugin extends Plugin {
     });
     if (plan.skipped.length) new Notice(t.notMoved(formatList(plan.skipped.map((item) => item.path), 5)), 8e3);
     if (kept.length) new Notice(t.keptFolders(formatList(kept, 5)), 8e3);
-    const moved = change.paths.filter((op) => op.kind === 'path').length;
+    const moved = change.paths.filter((op) => op.kind === 'path' || (archive && op.kind === 'rmdir')).length;
     if (notify && moved) this.noticeUndo(archive ? t.archivedDone(moved) : t.dropped(moved, target || t.vaultRoot), recorded);
     return recorded;
   }

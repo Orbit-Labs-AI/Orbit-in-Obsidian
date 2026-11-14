@@ -11,6 +11,7 @@
 const { t } = require("../../orbit-core/runtime/i18n");
 
 const DEFAULT_BASE = "https://api.github.com";
+const USER_AGENT = "Orbit-Projects/0.1.0";
 const API_VERSION = "2022-11-28";
 const JSON_TYPE = "application/vnd.github+json";
 // Items and comments with `body_html`: GitHub's own rendering, which safe-html.js reduces to an allow-list.
@@ -21,12 +22,25 @@ const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
+function errorMessage(code) {
+  switch (code) {
+    case "auth": return t("GitHub did not accept the token.");
+    case "rate": return t("GitHub's rate limit is reached.");
+    case "sso": return t("GitHub requires single sign-on (SSO) authorization for this organization. Authorize your token or GitHub CLI for SSO first.");
+    case "permissions": return t("This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions.");
+    case "access": return t("The repository is private or does not exist for this account.");
+    case "invalid": return t("GitHub refused the request.");
+    case "offline": return t("GitHub could not be reached.");
+    default: return t("GitHub answered with an error.");
+  }
+}
+
 class GitHubError extends Error {
-  // code: auth (401), rate (no quota left; `reset` in ms), access (403, 404 or 410), invalid (422 or a request this
-  // client refuses to send), offline (no answer), failed (any other status).
+  // code: auth (401), rate (no quota left; `reset` in ms), sso (403 SAML SSO required), permissions (403 token scope /
+  // administrative restriction), access (403, 404 or 410 repo access), invalid (422 or a request this client refuses to
+  // send), offline (no answer), failed (any other status). Never echoes raw headers, URLs or tokens.
   constructor(code, status = 0, reset = 0) {
-    super(t({ auth: "GitHub did not accept the token.", rate: "GitHub's rate limit is reached.", access: "The repository is private or does not exist for this account.",
-      invalid: "GitHub refused the request.", offline: "GitHub could not be reached.", failed: "GitHub answered with an error." }[code] || "GitHub answered with an error."));
+    super(errorMessage(code));
     this.name = "GitHubError"; this.code = code; this.status = status; if (reset) this.reset = reset;
   }
 }
@@ -110,13 +124,15 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
       reject(new Error("Refusing private IP target")); return;
     }
     const mod = parsed.protocol === "http:" ? require("http") : require("https");
+    const hasUserAgent = Object.keys(headers || {}).some(k => k.toLowerCase() === "user-agent" && String(headers[k] || "").trim());
+    const reqHeaders = hasUserAgent ? headers : { "User-Agent": USER_AGENT, ...headers };
     let settled = false;
     const finish = (err, res) => {
       if (settled) return;
       settled = true;
       if (err) reject(err); else resolve(res);
     };
-    const req = mod.request(parsed, { method, headers, timeout: timeoutMs }, res => {
+    const req = mod.request(parsed, { method, headers: reqHeaders, timeout: timeoutMs }, res => {
       const status = Number(res.statusCode) || 0;
       const resHeaders = lower(res.headers);
       if (status >= 300 && status < 400 && status !== 304) {
@@ -183,16 +199,30 @@ function utf8Bytes(text) {
 // cache.json to disk or invalidating derived in-memory indexes.
 function createCache(entries = null, onChange = null) {
   const map = new Map();
-  let bytes = 0;
+  let bytes = 0, version = 0, rebuilds = 1;
+  const journal = [];
   const sizeOf = entry => utf8Bytes(JSON.stringify(entry));
-  const drop = key => { const entry = map.get(key); if (entry) { bytes -= entry.size; map.delete(key); } };
+  const drop = key => { const entry = map.get(key); if (!entry) return false; bytes -= entry.size; map.delete(key); return true; };
   const put = (key, value) => {
-    drop(key);
+    const existed = drop(key);
     const entry = { etag: String(value.etag || ""), body: value.body, at: Number(value.at) || Date.now() };
     const size = sizeOf(entry) + utf8Bytes(key);
-    if (size > CACHE_BYTES) return false;
-    map.set(key, { ...entry, size }); bytes += size;
-    while (map.size > CACHE_ENTRIES || bytes > CACHE_BYTES) drop(map.keys().next().value);
+    if (size > CACHE_BYTES) {
+      if (existed) { rebuilds++; journal.length = 0; }
+      return false;
+    }
+    const stored = { ...entry, size };
+    map.set(key, stored); bytes += size;
+    let evicted = false;
+    while (map.size > CACHE_ENTRIES || bytes > CACHE_BYTES) {
+      if (drop(map.keys().next().value)) evicted = true;
+    }
+    if (existed || evicted) {
+      rebuilds++;
+      journal.length = 0;
+    } else if (map.has(key)) {
+      journal.push([key, stored]);
+    }
     return true;
   };
   if (entries && typeof entries === "object" && !Array.isArray(entries)) {
@@ -200,19 +230,24 @@ function createCache(entries = null, onChange = null) {
     const saved = Object.entries(entries).filter(([key, value]) => typeof key === "string" && value && typeof value === "object" && typeof value.etag === "string");
     saved.sort((a, b) => (Number(a[1].at) || 0) - (Number(b[1].at) || 0));
     for (const [key, value] of saved) put(key, value);
+    rebuilds = 1;
+    journal.length = 0;
   }
-  let version = 0;
   return {
     get(key) { const entry = map.get(key); return entry ? { etag: entry.etag, body: entry.body, at: entry.at } : null; },
     set(key, value) { if (put(key, value)) { version++; onChange?.(); } },
     // A 304 refreshes the entry's age and moves it to the end without flushing the full cache back to disk.
     touch(key) { const entry = map.get(key); if (!entry) return; map.delete(key); entry.at = Date.now(); map.set(key, entry); },
-    clear() { map.clear(); bytes = 0; version++; onChange?.(); },
+    clear() { map.clear(); bytes = 0; version++; rebuilds++; journal.length = 0; onChange?.(); },
     entries() { return [...map].map(([key, entry]) => [key, { etag: entry.etag, body: entry.body, at: entry.at }]); },
+    forEach(fn) { for (const [key, entry] of map) fn(entry, key); },
+    forEachSince(offset, fn) { for (let i = offset; i < journal.length; i++) fn(journal[i][1], journal[i][0]); },
     toJSON() { const out = {}; for (const [key, entry] of map) out[key] = { etag: entry.etag, body: entry.body, at: entry.at }; return out; },
     get size() { return map.size; },
     get bytes() { return bytes; },
     get version() { return version; },
+    get rebuilds() { return rebuilds; },
+    get journalLength() { return journal.length; },
     // The time of the oldest entry, or 0 when empty.
     oldest() { let min = 0; for (const entry of map.values()) if (!min || entry.at < min) min = entry.at; return min; },
   };
@@ -287,7 +322,13 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
   const { origin, pathname } = new URL(base), prefix = pathname.replace(/\/$/, "");
   // Whether an URL is on the base's origin and under its path (GitHub Enterprise serves the API under /api/v3).
   const own = url => { try { const parsed = new URL(url); return parsed.origin === origin && (!prefix || parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`)); } catch { return false; } };
-  const headersFor = (accept, etag) => ({ Accept: accept, "X-GitHub-Api-Version": API_VERSION, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(etag ? { "If-None-Match": etag } : {}) });
+  const headersFor = (accept, etag) => ({
+    Accept: accept,
+    "User-Agent": USER_AGENT,
+    "X-GitHub-Api-Version": API_VERSION,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(etag ? { "If-None-Match": etag } : {}),
+  });
 
   // One request to an URL on the base's origin. GET answers come from or go to the cache unless `fresh`. `pick` reduces
   // an answer to the part that is used before it is kept (the ETag still stands for the whole answer, so a 304 keeps
@@ -320,11 +361,36 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
       try { onAuthError?.({ status: 401, url, base }); } catch { /* Best-effort session invalidation. */ }
       throw new GitHubError("auth", status);
     }
-    if ((status === 403 || status === 429) && (headers["x-ratelimit-remaining"] === "0" || status === 429)) {
-      const reset = Number(headers["x-ratelimit-reset"]) * 1000 || (Number(headers["retry-after"]) * 1000 + Date.now()) || 0;
+    if (status === 403 && headers["x-github-sso"]) {
+      throw new GitHubError("sso", status);
+    }
+    let errorBodyMsg = "";
+    if (status === 403 && answer?.text) {
+      try {
+        const parsedErr = JSON.parse(answer.text);
+        if (typeof parsedErr?.message === "string") errorBodyMsg = parsedErr.message;
+      } catch { /* Non-JSON error body. */ }
+    }
+    const retryAfterSec = Number(headers["retry-after"]);
+    const rateLimited = status === 429
+      || (status === 403 && (headers["x-ratelimit-remaining"] === "0"
+        || (Number.isFinite(retryAfterSec) && retryAfterSec > 0)
+        || /secondary rate limit|abuse detection/i.test(errorBodyMsg)));
+    if (rateLimited) {
+      const reset = (Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 + Date.now() : 0)
+        || Number(headers["x-ratelimit-reset"]) * 1000
+        || 0;
       throw new GitHubError("rate", status, reset);
     }
-    if (status === 403 || status === 404 || status === 410) throw new GitHubError("access", status);
+    if (status === 403) {
+      let isUserPath = false;
+      try { isUserPath = new URL(url).pathname === `${prefix}/user`; } catch { isUserPath = false; }
+      if (headers["x-accepted-github-permissions"] || isUserPath || /resource not accessible|insufficient|scope|administrative rules/i.test(errorBodyMsg)) {
+        throw new GitHubError("permissions", status);
+      }
+      throw new GitHubError("access", status);
+    }
+    if (status === 404 || status === 410) throw new GitHubError("access", status);
     if (status === 422) throw new GitHubError("invalid", status);
     throw new GitHubError(status ? "failed" : "offline", status);
   }
@@ -401,6 +467,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
   };
 }
 
-module.exports = { DEFAULT_BASE, JSON_TYPE, FULL_TYPE, MAX_PAGES, MAX_FILTER_PAGES, CACHE_ENTRIES, CACHE_BYTES, GitHubError,
+module.exports = { DEFAULT_BASE, USER_AGENT, JSON_TYPE, FULL_TYPE, MAX_PAGES, MAX_FILTER_PAGES, CACHE_ENTRIES, CACHE_BYTES, GitHubError,
   loopbackHttpAllowed, isLoopbackHost, normalizeBase, isGitHubCom, isCardBaseCompatible, createTransport, splitRepo,
   createCache, createClient, summary, parseCardUrl, cardKey, cardSummary, reviewState, checksState };

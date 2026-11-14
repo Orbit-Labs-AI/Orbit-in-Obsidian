@@ -1,8 +1,8 @@
 # Orbit Projects
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 · [产品指南](../../docs/human/zh-CN/orbit-collab/projects-and-github.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md)
 
-> **开发构建。** Orbit Projects 0.0.1 是 Orbit Collab 0.1.0 新增的插件。端到端场景 `projects` 在真实的 Obsidian 中运行它，对接的是套件自带的本地 GitHub API 模拟服务，而不是 GitHub 本身。
+> **套件版本。** Orbit Projects 0.0.1 随 Orbit Collab 0.0.9 发布（并在面向 0.1.0 的 0.1.0-dev.9 开发构建中全面升级）。端到端场景 `projects` 在真实的 Obsidian 中运行它，对接的是套件自带的本地 GitHub API 模拟服务，而不是 GitHub 本身。
 
 把团队库中的项目文件夹绑定到 GitHub 仓库，让库像开发跟踪工具一样使用：成员在 Obsidian 的项目视图中查看仓库的议题和拉取请求（按 GitHub 自己的渲染结果显示），用自己的 GitHub 账号审阅拉取请求，并把库中的最终页面以拉取请求的形式发布到仓库。工作文档和流程仍留在库中。
 
@@ -24,19 +24,25 @@ Orbit Projects 是套件中唯一与 GitHub 通信的插件。**从 GitHub 读�
 ```
 
 - 项目标识为 1 到 40 个小写字母、数字或连字符；`name` 为 1 到 60 个字符；`folder` 是库中的文件夹，末尾不带斜杠，不能在 `Archive/`、隐藏文件夹或协作存储中；`repo` 为 `owner/name`；`docs`（可选）是发布页面所在的仓库文件夹。没有 `docs` 时，页面放到团队仓库存放给人看的页面的位置：正文以中文为主时放在 `docs/human/zh-CN/`，否则放在 `docs/human/en-US/`。最多 50 个项目、16 KiB。无效的文件不绑定任何项目，在设置页说明原因，并在诊断中记录一条 `projects.invalid` 警告。
-- 维护者在 **设置 → Orbit Projects → 项目** 中添加和移除绑定，智能体可发送 `projects.set`。文件按标识排序写入，两处修改可以按键合并。
+- 维护者可在 **设置 → Orbit Projects → 项目** 中添加、编辑和移除绑定，也可在任意库内文件夹（包括 Orbit Split View 的文件夹切换图标）上右键选择 **绑定 GitHub 仓库…** / **编辑仓库绑定…**，或由智能体发送 `projects.set`。已绑定的文件夹在右键菜单中还提供 **打开项目工作区**。文件按标识排序写入，两处修改可以按键合并。
 - 在维护者的设备上，重命名或移动已绑定的文件夹会同步更新绑定。文件夹不存在的绑定在设置页和视图中显示为失效。
-- **GitHub API 地址** 是团队设置（默认 `https://api.github.com`；GitHub Enterprise 服务器使用自己的地址）。
+- **GitHub API 地址**（默认 `https://api.github.com`，或 GitHub Enterprise 地址）严格保存在**本机存储**（`orbit-projects:apiBase`）中，从不写入共享的 `data.json`，防止同步配置把成员令牌发往不受信任的主机；使用自定义主机前须在本机显式确认（`confirmApiHost`）。
 
 ## 连接 GitHub（每位成员）
 
-**连接 GitHub…**（设置页、项目视图或命令）提供三种方式：
+默认模式（`source: "auto"`）下，Orbit Projects 自动匹配与你 Git 同步的 TeamHub 身份（`getActor()`）对应的 GitHub 凭据，在 3 秒超时内按顺序探测：
 
-- **粘贴令牌**：保存在本设备 Obsidian 的密钥存储中，并与粘贴时的 API 地址绑定。没有密钥存储时只在本次运行中有效。细粒度令牌需要议题、拉取请求和内容的读取权限；如需发布，还需要拉取请求和内容的写入权限。
-- **使用 GitHub CLI**：这台电脑上 `gh auth login` 登录的账号。
-- **使用 Git 凭据**：Git 为同步本库保存的 `github.com` 凭据（`git credential fill`，不弹出任何输入框）。
+1. 本机按成员隔离的系统密钥存储（`orbit-projects-github:<actor>`，Obsidian 1.11+）。
+2. 与 `@<actor>` 匹配的 GitHub CLI 登录账号（`gh auth token --hostname github.com --user <actor>`，未命中时回退当前激活的 `gh` 账号）。
+3. 静默 Git 凭据助手（`git credential fill`，`GIT_TERMINAL_PROMPT=0` 不弹窗）。
 
-GitHub CLI 和 Git 凭据只用于 `https://api.github.com`；其他服务器需要粘贴令牌。每次运行时先核对 GitHub 返回的账号就是成员本人；其他账号的令牌会被拒绝，并同时显示两个账号名。`data.json` 只记录连接方式（`source`），从不保存令牌；令牌也不会出现在日志、诊断记录或错误信息中。
+若自动探测未找到可用令牌，或你想在这台电脑上指定方式，可通过 **连接 GitHub…**（设置页、项目视图或命令）保存**按成员隔离的本机配置**（`orbit-projects:device:<actor>`）：
+
+- **自动连接（推荐）**：按上述 Git 同步身份顺序自动探测。
+- **粘贴令牌**：按成员保存在本机 Obsidian 密钥存储中，并与粘贴时的 API 地址绑定（无密钥存储时仅本次会话有效）。细粒度令牌需要议题、拉取请求和内容的读取权限；如需发布，还需要拉取请求和内容的写入权限。
+- **使用 GitHub CLI** 或 **使用 Git 凭据**：在本机固定使用 `gh` 或 `git credential fill`（仅支持 `https://api.github.com`；Enterprise 服务器请粘贴令牌）。
+
+所有 API 请求均携带标准 `User-Agent: Orbit-Projects/0.1.0`，并将 HTTP `403` 细分为速率限制、需授权组织 SAML SSO、细粒度令牌权限不足或无仓库访问权限，遇到临时网络错误不会锁死重试。若当前 GitHub 登录名与你的 TeamHub `@账号` 不一致（例如使用个人 GitHub 账号审阅），插件会提示是否允许在本机跨账号连接（`allowAccountMismatch`），开启后在顶栏与设置页同时标明双身份（`TeamHub @actor · GitHub @viewer`）。共享 `data.json` 仅保留安全默认值（`source: "auto"`），绝不保存令牌、`apiBase` 或其他成员的本机覆盖；令牌也绝不进入日志、诊断记录或错误信息。
 
 ## 项目视图
 
@@ -64,4 +70,4 @@ GitHub CLI 和 Git 凭据只用于 `https://api.github.com`；其他服务器需
 
 ## 设置与数据
 
-`data.json`：`{ apiBase, source, openIn, lastProject }`。只有 `apiBase` 是团队设置；TeamHub 的 `sync.json` 条目为 `"orbit-projects": { "policy": "shared", "local": ["source", "openIn", "lastProject"] }`。插件文件夹中的缓存 `cache.json` 最多保存 300 条回答、3 MiB（提交不含改动的文件列表），最多每 30 秒写入一次并在卸载时写入；**清除 GitHub 缓存** 会删除它。诊断：`projects.fetch`（耗时）、`projects.invalid` 和 `projects.fetch-failed`（只记录错误代码）。
+`data.json` 仅保存安全默认项（`{ source: "auto", openIn, lastProject }`），而自定义 `apiBase`（`orbit-projects:apiBase`）以及按成员区分的连接偏好与跨账号授权（`orbit-projects:device:<actor>`）严格保存在 Obsidian 本机存储中，确保多人共用库时互不覆盖认证状态。TeamHub 的 `sync.json` 条目为 `"orbit-projects": { "policy": "shared", "local": ["source", "openIn", "lastProject"] }`。列表条目在入库时预计算标准化检索索引，**已发布** 标签按 `(path, mtime, size)` 缓存 SHA-256 哈希比对结果。插件文件夹中的缓存 `cache.json` 最多保存 300 条带 ETag 的回答、3 MiB（提交不含改动文件列表），最多每 30 秒写入一次并在卸载时落盘；**清除 GitHub 缓存** 会删除它。诊断：`projects.fetch`（耗时）、`projects.invalid` 和 `projects.fetch-failed`（只记录错误代码）。

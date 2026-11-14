@@ -39,6 +39,8 @@ const ENDED = "Voting has ended: open it to see the result";
 const OTHER = "Other leads at the deadline: decide the outcome";
 const EDITED = "Edited after your vote: review it and vote again", VOIDED = "Your vote no longer counts after an edit: vote again";
 
+function notReadyError() { return Object.assign(new Error(t("Local reminders are not ready.")), { notReady: true }); }
+
 // Deterministic local inbox. Never sends watched note text to a network service.
 // Reminder IDs are stable per subject (one per task assignment, vote, comment mention or review page), so a status,
 // due-date or co-assignee change never repeats a banner. Task deadline keys renew daily on purpose; a vote's end, tie,
@@ -48,6 +50,22 @@ const EDITED = "Edited after your vote: review it and vote again", VOIDED = "You
 function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
   if (!actor) return [];
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
+  const soonKey = dateKey(soon);
+  // Pre-index records by ID and ballots by decision so large collaboration stores run in O(N) instead of O(N*M).
+  const tasksById = new Map(), decisionsById = new Map(), ballotsById = new Map(), ballotsByDecision = new Map();
+  for (const r of tasks) if (r?.id) tasksById.set(r.id, r);
+  for (const r of decisions) if (r?.id) decisionsById.set(r.id, r);
+  for (const r of ballots) {
+    if (!r?.id) continue;
+    ballotsById.set(r.id, r);
+    const decId = r.values?.decisionId || String(r.id).split("--")[0];
+    if (decId) {
+      let bucket = ballotsByDecision.get(decId);
+      if (!bucket) { bucket = []; ballotsByDecision.set(decId, bucket); }
+      bucket.push(r);
+    }
+  }
+  const memberIds = members.map(member => member?.id).filter(Boolean);
   // Whether an item concerns the actor follows the suite's one definition (relevance.js); the reminder rules below then
   // pick what the actor has to do about it.
   const rows = [], assignedDocuments = assignedDocumentsOf(tasks, actor);
@@ -86,7 +104,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const assignment = [record.id, "assignment"];
     if (candidate) add("task", record, record.nativeKind === "request" ? "Decision requested" : "Mentioned or assigned", assignment, record.nativeKind === "request" ? "decision-request-candidate" : "mention-candidate");
     else if (!record.values.due) add("task", record, "Deadline needs confirmation", assignment, "assignment");
-    else if (record.values.due <= dateKey(soon)) { const reason = record.values.due < today ? "Overdue" : "Due soon"; add("task", record, reason, [record.id, reason, record.values.due, today], "deadline"); }
+    else if (record.values.due <= soonKey) { const reason = record.values.due < today ? "Overdue" : "Due soon"; add("task", record, reason, [record.id, reason, record.values.due, today], "deadline"); }
     else add("task", record, "Assigned to you", assignment, "assignment");
   }
   for (const record of decisions) {
@@ -96,7 +114,8 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
     if (value.status !== "open") continue;
     // The tie-breaker is team.json's, else the owner; `due` is when voting ends (the effective deadline).
-    const state = decisionState(record, ballots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
+    const decisionBallots = ballotsByDecision.get(record.id) || [];
+    const state = decisionState(record, decisionBallots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
     const eligible = !value.eligible?.length || value.eligible.includes(actor);
     if (state.phase === "ended") {
       // One reminder per member and end (a new end after an edit is announced again).
@@ -116,11 +135,11 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (!state.counting && state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
     if (value.owner === actor && !due && state.phase === "voting") {
       const voted = new Set(state.tally.ballots.filter(item => !item.preEdit).map(item => item.actor));
-      const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
+      const everyone = value.eligible?.length ? value.eligible : memberIds;
       if (everyone.length && everyone.every(login => voted.has(login))) add("decision", record, ALL_VOTED, [record.id, "close", state.tally.editedAt || ""], "decision-close", value.title);
     }
     if (!eligible) continue;
-    const ballot = ballots.find(r => r.id === `${record.id}--${actor}`);
+    const ballot = ballotsById.get(`${record.id}--${actor}`);
     if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
     // A ballot that an edit of the definition made void, or that predates the latest edit, asks for a new look and vote:
     // one reminder per edit.
@@ -129,8 +148,10 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
       { due, ...(value.owner !== actor ? { sender: value.owner } : {}) });
   }
   for (const record of comments) {
-    if (!clean(record) || record.values.deleted || record.values.owner === actor || !mentions(record.values.text || "", members).includes(actor)) continue;
-    const decision = decisions.find(r => r.id === record.values.decisionId), task = tasks.find(r => r.id === record.values.taskId);
+    const text = record?.values?.text || "";
+    if (!clean(record) || record.values.deleted || record.values.owner === actor || text.indexOf("@") === -1 || !mentions(text, members).includes(actor)) continue;
+    const decision = record.values.decisionId ? decisionsById.get(record.values.decisionId) : undefined;
+    const task = record.values.taskId ? tasksById.get(record.values.taskId) : undefined;
     const document = record.values.documentId ? documentTopic(record) : null;
     const topic = decision || task || document;
     if (!clean(topic) || (decision && bound(decision))) continue;
@@ -142,8 +163,8 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   // A reviewer who owns the decision asked for the review only when the decision existed before their first verdict: a
   // verdict on a page without one creates it together with that ballot (review.js decisionFor), owned by the reviewer.
   const requester = info => {
-    const record = info.decisionId ? decisions.find(r => r.id === info.decisionId) : null;
-    return clean(record) ? reviewRequester(info, record, ballots.find(r => r.id === `${record.id}--${record.values.owner}`)) : "";
+    const record = info.decisionId ? decisionsById.get(info.decisionId) || null : null;
+    return clean(record) ? reviewRequester(info, record, ballotsById.get(`${record.id}--${record.values.owner}`)) : "";
   };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
@@ -294,7 +315,7 @@ class ReminderService {
     if (this.status.hidden !== hidden) this.status.hidden = hidden;
   }
   assertAvailable() {
-    if (this.disposed || !this.started) throw new Error(t("Local reminders are not ready."));
+    if (this.disposed || !this.started) throw notReadyError();
     if (this.plugin.settingsTrusted === false || this.plugin.workspaceService.scopeError || this.plugin.workspaceService.diagnostics.length || this.plugin.journal.errors().length) throw new Error(t("Resolve collaboration diagnostics before reading reminders."));
   }
   list() {
@@ -417,7 +438,7 @@ class ReminderService {
       const pending = this.store;
       await pending.load();
       store = this.store === pending && this.storeReady ? pending : this.accountStore();
-      if (store === PENDING) throw new Error(t("Local reminders are not ready."));
+      if (store === PENDING) throw notReadyError();
     }
     const time = Date.now();
     if (store) {
@@ -486,7 +507,7 @@ class ReminderService {
   }
   async show() {
     // Diagnostics render inside the inbox instead of a toast; only an unloaded service refuses.
-    if (this.disposed || !this.started) throw new Error(t("Local reminders are not ready."));
+    if (this.disposed || !this.started) throw notReadyError();
     // Orbit Notify's sidebar inbox replaces the modal when it is enabled.
     const notify = this.app.plugins?.plugins?.["orbit-notify"]?.api;
     if (notify?.version === 1 && typeof notify.open === "function") { await notify.open(); return; }

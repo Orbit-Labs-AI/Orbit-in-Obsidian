@@ -33,6 +33,32 @@ const RETIRED_MS = 30 * 864e5, DAY = 864e5;
 // Device records are `<login>--<device UUID>.json`; a hint names a device by the first 8 hex digits of that UUID.
 const DEVICE_RECORD = /^([a-z0-9-]{1,39})--([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
 const published = cached => { const { anchor, key, ...result } = cached; return clone(result); };
+const anchorJsonCache = new WeakMap();
+function anchorSignature(anchor) {
+  if (!anchor || typeof anchor !== "object") return JSON.stringify(anchor);
+  const hit = anchorJsonCache.get(anchor);
+  if (hit && hit.from === anchor.from && hit.to === anchor.to && hit.documentHash === anchor.documentHash
+    && hit.textHash === anchor.textHash && hit.path === anchor.path && hit.quote === anchor.quote
+    && hit.prefix === anchor.prefix && hit.suffix === anchor.suffix && hit.documentKey === anchor.documentKey
+    && hit.kind === anchor.kind) {
+    return hit.json;
+  }
+  const json = JSON.stringify(anchor);
+  anchorJsonCache.set(anchor, {
+    from: anchor.from, to: anchor.to, documentHash: anchor.documentHash, textHash: anchor.textHash,
+    path: anchor.path, quote: anchor.quote, prefix: anchor.prefix, suffix: anchor.suffix,
+    documentKey: anchor.documentKey, kind: anchor.kind, json,
+  });
+  return json;
+}
+function samePublishedLocation(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.status === b.status && a.path === b.path && a.documentHash === b.documentHash
+    && a.from === b.from && a.to === b.to && a.line === b.line && a.lastLine === b.lastLine
+    && a.exact === b.exact && a.strong === b.strong && a.deleted === b.deleted
+    && a.quote === b.quote && a.at === b.at && a.by === b.by;
+}
 
 // One journal; this service owns only disposable source bindings/resolution caches.
 // A document topic UUID is its first comment ID, never a path-derived ID.
@@ -137,19 +163,44 @@ class CommentsService {
   // The document threads the last refresh bound to note `path` (attached, lost or still being checked).
   topicsOn(path) { return [...(this.pathTopics.get(path) || [])]; }
   healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
-  locate(id, anchor) {
+  buildDocLookup() {
+    const wsRev = typeof this.workspace?.revision === "number" ? this.workspace.revision : null;
+    const docsMap = this.workspace.documents;
+    if (wsRev !== null && this._docLookup && this._docLookup.revision === wsRev && this._docLookup.docsMap === docsMap && this._docLookup.size === docsMap.size) {
+      return this._docLookup;
+    }
+    const byKey = new Map(), byFile = new Map();
+    for (const doc of docsMap.values()) {
+      if (doc.file) byFile.set(doc.file, doc);
+      if (doc.documentKey) {
+        let arr = byKey.get(doc.documentKey);
+        if (!arr) { arr = []; byKey.set(doc.documentKey, arr); }
+        arr.push(doc);
+      }
+    }
+    const lookup = { revision: wsRev, docsMap, size: docsMap.size, byKey, byFile };
+    if (wsRev !== null) this._docLookup = lookup;
+    return lookup;
+  }
+  clearConfirmation(id) {
+    const prev = this.confirmations.get(id);
+    if (prev?.timer) clearTimeout(prev.timer);
+    this.confirmations.delete(id);
+  }
+  locate(id, anchor, docLookup = null) {
     if (!this.healthy() || !anchor) return { status: "detached" };
-    const signature = JSON.stringify(anchor), binding = this.bindings.get(id);
-    const docs = [...this.workspace.documents.values()];
+    const signature = anchorSignature(anchor), binding = this.bindings.get(id);
     if (anchor.documentKey) {
-      const matches = docs.filter(doc => doc.documentKey === anchor.documentKey);
+      const lookup = docLookup || this.buildDocLookup();
+      const matches = lookup.byKey.get(anchor.documentKey) || [];
       if (matches.length > 1) return { status: "ambiguous" };
       if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
         const doc = matches[0];
         if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc }; }
       }
     } else if (binding?.signature === signature) {
-      const doc = docs.find(doc => doc.file === binding.file);
+      const byPath = binding.path ? this.workspace.documents.get(binding.path) : null;
+      const doc = byPath?.file === binding.file ? byPath : (docLookup || this.buildDocLookup()).byFile.get(binding.file);
       if (doc && this.validDocument(doc)) return { status: "located", doc };
       // A rename that Obsidian saw as a new file (a Git pull) is followed only along a proven move away from the bound
       // path; identity never transfers to a replacement, even when the path is reused.
@@ -197,15 +248,21 @@ class CommentsService {
       return deleted ? { status: "deleted", path: deleted.path, at: deleted.at, by: deleted.by } : { status: found.status };
     }
     const cached = this.locations.get(id);
-    if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
+    if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== anchorSignature(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
     return published(cached);
   }
   // Valid hints for a thread on its located document: for the same document identity, written by a member who may
   // edit the document. resolveAnchor drops hints of another anchor revision (`anchorHash`).
-  hintsFor(root, doc) {
-    const key = root.values.anchor?.documentKey || "", members = this.plugin.getMembers?.() || [];
-    return this.hints.get(root.id).filter(hint => (!key || !hint.documentKey || hint.documentKey === key)
-      && (!members.length || members.some(member => member?.id === hint.writer)) && canEdit(doc, hint.writer));
+  hintsFor(root, doc, memberSet = null) {
+    const rawHints = this.hints.get(root.id);
+    if (!rawHints.length) return rawHints;
+    const key = root.values.anchor?.documentKey || "";
+    const allowedMembers = memberSet || (() => {
+      const list = this.plugin.getMembers?.() || [];
+      return list.length ? new Set(list.map(member => member?.id)) : null;
+    })();
+    return rawHints.filter(hint => (!key || !hint.documentKey || hint.documentKey === key)
+      && (!allowedMembers || allowedMembers.has(hint.writer)) && canEdit(doc, hint.writer));
   }
   // This device's ID in hint file names: hint files are per device, so two devices of one member never write the same
   // file. It is the first 8 hex digits of Identity's device ID, so the device records (`<store>/state/devices/`) name it
@@ -236,34 +293,44 @@ class CommentsService {
         if (!this.healthy()) return;
         // A thread is resolved again only when its note's text, its anchor, its hints or the roster changed; each note
         // that needs it is read and hashed once per refresh, whatever its number of threads.
-        const { roots } = this.index(), members = (this.plugin.getMembers?.() || []).map(member => member?.id).join(","), started = Date.now();
+        const { roots } = this.index();
+        const memberList = this.plugin.getMembers?.() || [];
+        const members = memberList.map(member => member?.id).join(",");
+        const memberSet = memberList.length ? new Set(memberList.map(member => member?.id)) : null;
+        const docLookup = this.buildDocLookup();
+        const started = Date.now();
         const next = new Map(), texts = new Map(), paths = new Map();
         let read = 0;
         for (const root of roots) {
           if (this.disposed) return;
-          const found = this.locate(root.id, root.values.anchor);
+          const found = this.locate(root.id, root.values.anchor, docLookup);
           if (!found.doc) continue;
           const doc = found.doc, path = doc.source.path, hash = doc.source.documentHash, anchor = root.values.anchor;
           if (paths.has(path)) paths.get(path).push(root.id); else paths.set(path, [root.id]);
-          const key = `${this.hints.revision(root.id)}:${members}`, anchorText = JSON.stringify(anchor), cached = this.locations.get(root.id);
+          const key = `${this.hints.revision(root.id)}:${members}`, anchorText = anchorSignature(anchor), cached = this.locations.get(root.id);
           if (cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorText && cached.key === key) {
             next.set(root.id, cached);
-            if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash);
+            if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash, memberSet);
             continue;
           }
           if (!texts.has(doc.file)) {
             let raw = await this.read(doc.file);
+            let actualHash = digest(raw);
             // The cache may lag a write by a moment: the disk decides.
-            if (digest(raw) !== hash) raw = await this.app.vault.read(doc.file);
-            read++; texts.set(doc.file, { raw, hash: digest(raw) });
+            if (actualHash !== hash) {
+              raw = await this.app.vault.read(doc.file);
+              actualHash = digest(raw);
+            }
+            read++; texts.set(doc.file, { raw, norm: normalized(raw), hash: actualHash });
           }
-          const { raw, hash: actual } = texts.get(doc.file);
+          const { raw, norm, hash: actual } = texts.get(doc.file);
           if (!this.healthy() || !this.validDocument(doc) || actual !== doc.source.documentHash) continue;
-          const result = resolveAnchor(anchor, raw, this.hintsFor(root, doc));
+          const hints = this.hintsFor(root, doc, memberSet);
+          const result = resolveAnchor(anchor, raw, hints);
           if (result.status === "attached") this.lastLines.set(root.id, result.line);
           // A thread that lost its passage opens where it was last seen, else where its anchor once started.
-          else result.lastLine = this.lastLines.get(root.id) ?? lineAt(normalized(raw), anchor.from);
-          this.confirm(root, result, doc, actual);
+          else result.lastLine = this.lastLines.get(root.id) ?? lineAt(norm, anchor.from);
+          this.confirm(root, result, doc, actual, memberSet, hints);
           next.set(root.id, { ...result, path, documentHash: actual, anchor: anchorText, key });
         }
         if (this.disposed) return;
@@ -271,11 +338,12 @@ class CommentsService {
         for (const [id, entry] of next) {
           if (changed) break;
           const old = this.locations.get(id);
-          changed = !old || (old !== entry && JSON.stringify(published(old)) !== JSON.stringify(published(entry)));
+          changed = !old || !samePublishedLocation(old, entry);
         }
         this.locations = next; this.pathTopics = paths;
         // Per-thread state of threads that are gone.
-        for (const map of [this.lastLines, this.confirmations, this.hintWritten, this.chosen]) for (const id of [...map.keys()]) if (!next.has(id)) map.delete(id);
+        for (const id of [...this.confirmations.keys()]) if (!next.has(id)) this.clearConfirmation(id);
+        for (const map of [this.lastLines, this.hintWritten, this.chosen]) for (const id of [...map.keys()]) if (!next.has(id)) map.delete(id);
         if (read > 0) { const ms = Date.now() - started; if (ms >= 250) this.log().perf("comments.refresh", ms, { threads: roots.length, read }); }
         if (changed) { this.locationsVersion++; this.app.workspace.trigger("orbit-comments:changed"); }
         void this.cleanHints().catch(error => this.log().error("comments.hints-clean-failed", error));
@@ -350,15 +418,24 @@ class CommentsService {
   // The owner's device persists a passage that was found again by content once two refreshes agree on it, so drift
   // never accumulates on top of an old anchor. Only strong matches (both contexts, or a well-anchored quote) of unresolved
   // threads count, and never while another device's hint is fresh: an editor that followed the text knows better.
-  confirm(root, result, doc, hash) {
-    const device = this.deviceId(), recent = this.hints.get(root.id).some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
+  confirm(root, result, doc, hash, memberSet = null, precomputedHints = null) {
+    const device = this.deviceId(), rawHints = this.hints.get(root.id);
+    const recent = rawHints.length > 0 && rawHints.some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
     if (result.status !== "attached" || result.exact || !result.strong || recent || root.values.resolved || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()
-      || this.reproducible(root, doc, result)) { this.confirmations.delete(root.id); return; }
+      || this.reproducible(root, doc, result, precomputedHints || this.hintsFor(root, doc, memberSet))) { this.clearConfirmation(root.id); return; }
     const key = `${hash}:${result.from}:${result.to}`, seen = this.confirmations.get(root.id);
     if (seen?.key !== key) {
-      this.confirmations.set(root.id, { key, count: 1 });
-      setTimeout(() => this.schedule(), CONFIRM_MS);
-    } else if (++seen.count === 2) this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to, source: "confirmed" }, 0);
+      if (seen?.timer) clearTimeout(seen.timer);
+      const timer = setTimeout(() => {
+        const cur = this.confirmations.get(root.id);
+        if (cur && cur.timer === timer) cur.timer = null;
+        this.schedule();
+      }, CONFIRM_MS);
+      this.confirmations.set(root.id, { key, count: 1, timer });
+    } else if (++seen.count === 2) {
+      if (seen.timer) { clearTimeout(seen.timer); seen.timer = null; }
+      this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to, source: "confirmed" }, 0);
+    }
   }
   // A place the stored bases find again on their own: one of them quotes exactly this text (it only moved), so recording
   // it adds nothing.
@@ -638,7 +715,7 @@ class CommentsService {
     for (const key of Array.isArray(keys) ? keys : []) {
       if (!String(key).startsWith("comment/")) continue;
       const removed = String(key).slice("comment/".length), located = this.locations.delete(removed);
-      this.bindings.delete(removed); moved ||= located;
+      this.bindings.delete(removed); this.clearConfirmation(removed); moved ||= located;
     }
     if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
     this.schedule();
@@ -697,7 +774,7 @@ class CommentsService {
     if (!doc || !this.healthy() || !this.validDocument(doc) || doc.source.path !== anchor.path) throw new Error("Select the new passage in the thread's document.");
     if (!canEdit(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
     // A queued position hint of the old range must never land after the choice (also one queued while this runs).
-    clearTimeout(this.hintQueue.get(id)?.timer); this.hintQueue.delete(id); this.confirmations.delete(id); this.chosen.set(id, Date.now());
+    clearTimeout(this.hintQueue.get(id)?.timer); this.hintQueue.delete(id); this.clearConfirmation(id); this.chosen.set(id, Date.now());
     if (root.values.owner === actor || adminAccess(this.plugin.api, actor).admin) {
       const result = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewedOptions(options) });
       this.chosen.set(id, Date.now());
@@ -783,6 +860,7 @@ class CommentsService {
     for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
     for (const ref of this.fileRefs || []) this.app.vault.offref?.(ref);
     for (const { timer } of this.hintQueue.values()) clearTimeout(timer);
+    for (const { timer } of this.confirmations.values()) if (timer) clearTimeout(timer);
     this.hintQueue.clear(); this.confirmations.clear(); this.hints.dispose();
     this.bindings.clear(); this.locations.clear();
   }

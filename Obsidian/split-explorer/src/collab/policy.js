@@ -116,17 +116,17 @@ class PolicyController {
     if (cap) return cap;
     const enabled = this.app?.plugins?.enabledPlugins;
     if (enabled && typeof enabled.has === 'function' && !enabled.has(IDENTITY_PLUGIN)) return null;
-    return this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN)?.api ?? null;
+    return (this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? this.app?.plugins?.plugins?.[IDENTITY_PLUGIN])?.api ?? null;
   }
 
   identityPlugin() {
     const enabled = this.app?.plugins?.enabledPlugins;
     if (enabled && typeof enabled.has === 'function' && !enabled.has(IDENTITY_PLUGIN)) return null;
-    return this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? null;
+    return this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? this.app?.plugins?.plugins?.[IDENTITY_PLUGIN] ?? null;
   }
 
   syncPlugin() {
-    return this.app?.plugins?.getPlugin?.(SYNC_PLUGIN) ?? null;
+    return this.app?.plugins?.getPlugin?.(SYNC_PLUGIN) ?? this.app?.plugins?.plugins?.[SYNC_PLUGIN] ?? null;
   }
 
   syncApi() {
@@ -137,7 +137,7 @@ class PolicyController {
 
   projectsApi() {
     return orbitOf(this.app).capability('projects')
-      ?? this.app?.plugins?.getPlugin?.(PROJECTS_PLUGIN)?.api
+      ?? (this.app?.plugins?.getPlugin?.(PROJECTS_PLUGIN) ?? this.app?.plugins?.plugins?.[PROJECTS_PLUGIN])?.api
       ?? null;
   }
 
@@ -414,12 +414,19 @@ class PolicyController {
   }
 
   moveRefusal(items, target, archive = false, options = {}) {
-    if (!target || isRoot(target)) {
-      if (!this.isMaintainer() && !archive) return { kind: 'top' };
-    }
+    const base = !target
+      ? ''
+      : typeof target === 'string'
+        ? (target === '/' ? '' : target)
+        : isRoot(target)
+          ? ''
+          : (target.path ?? '');
+    if (!base && !this.isMaintainer() && !archive) return { kind: 'top' };
+    const archiveRoot = archive
+      ? (typeof archive === 'string' ? archive : (this.plugin.archivePath?.() || this.plugin.settings?.archive || ''))
+      : '';
     return this.refusalOf(archive ? 'archive' : 'drop', items, (item) => {
-      if (archive && !inside(item.path, archive)) return `${archive}/${item.path}`;
-      const base = !target || isRoot(target) ? '' : target.path;
+      if (archiveRoot && !inside(item.path, archiveRoot)) return `${archiveRoot}/${item.path}`;
       return base ? `${base}/${item.name}` : item.name;
     }, options);
   }
@@ -616,7 +623,10 @@ class PolicyController {
       } catch {
         project = null;
       }
-      if (project && typeof project.folder === 'string' && project.folder.toLowerCase() === item.path.toLowerCase()) {
+      const boundFolder = project && typeof project.folder === 'string'
+        ? project.folder.replace(/^\/+|\/+$/g, '')
+        : '';
+      if (boundFolder && boundFolder.toLowerCase() === item.path.toLowerCase()) {
         menu.addItem((menuItem) => own(menuItem)
           .setSection('action')
           .setTitle(t.projectMenu)
@@ -638,7 +648,6 @@ class PolicyController {
   guardMenu(menu, items) {
     const refusal = this.refusalOf('delete', items, undefined, { quiet: true });
     if (!refusal) return;
-    menu.onHideCallback?.();
     const list = menu.items;
     if (!Array.isArray(list)) return;
     for (const menuItem of list) {

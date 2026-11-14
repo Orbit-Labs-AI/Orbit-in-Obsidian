@@ -121,6 +121,76 @@ function syncFacts(holder, state, items) {
 // that period is unknown, a grey dash when it held nothing) and the model's detail (detail(metrics, ctx)); at the foot
 // the daily shape as a sparkline. With a focused day, that day's value and detail. Two cells wide, the sparkline takes
 // the right half at the tile's full height.
+const sliceMemo = (ctx, key, compute) => (typeof ctx.memo === "function" ? ctx.memo(key, compute) : compute());
+const STATS_MEMO = new WeakMap();
+function statsMemo(stats, key, compute) {
+  if (!stats || typeof stats !== "object") return compute();
+  let map = STATS_MEMO.get(stats);
+  if (!map) { map = new Map(); STATS_MEMO.set(stats, map); }
+  if (map.has(key)) return map.get(key);
+  const value = compute();
+  map.set(key, value);
+  return value;
+}
+const PLAIN_CACHE = new Map();
+function fastPlain(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "–";
+  const lang = language();
+  let table = PLAIN_CACHE.get(lang);
+  if (!table) { table = new Map(); PLAIN_CACHE.set(lang, table); }
+  let text = table.get(value);
+  if (text === undefined) {
+    if (table.size >= 4096) table.clear();
+    text = plain(value);
+    table.set(value, text);
+  }
+  return text;
+}
+const deltaKeyOf = change => (change ? `${change.value ?? "null"}\u0000${change.good || ""}\u0000${change.against || ""}\u0000${language()}` : "");
+
+function scopedChart(ctx, { parent = ctx.body, slotKey, renderKey, create, spec }) {
+  let statsRef = ctx.stats, sizeKey = `${ctx.width()}x${ctx.height()}:${language()}`;
+  const firstSlot = slotKey(ctx), firstRender = renderKey(ctx);
+  let active = { chart: ctx.chart(create(parent, spec(ctx))), renderKey: firstRender };
+  const pool = new Map([[firstSlot, active]]);
+  return next => {
+    const nextSize = `${next.width()}x${next.height()}:${language()}`;
+    const sKey = slotKey(next), rKey = renderKey(next);
+    if (next.stats !== statsRef || nextSize !== sizeKey) {
+      for (const entry of pool.values()) if (entry !== active) entry.chart.destroy?.();
+      pool.clear();
+      statsRef = next.stats;
+      sizeKey = nextSize;
+      active.chart.update(spec(next));
+      active.renderKey = rKey;
+      pool.set(sKey, active);
+      return;
+    }
+    let entry = pool.get(sKey);
+    if (entry) {
+      if (entry !== active) {
+        active.chart.el.replaceWith(entry.chart.el);
+        active = entry;
+      }
+      if (entry.renderKey !== rKey) {
+        entry.chart.update(spec(next));
+        entry.renderKey = rKey;
+      }
+      return;
+    }
+    if (pool.size >= 16) {
+      for (const [k, old] of pool) {
+        if (old !== active) { old.chart.destroy?.(); pool.delete(k); break; }
+      }
+    }
+    const chart = next.chart(create(parent, spec(next)));
+    active.chart.el.replaceWith(chart.el);
+    entry = { chart, renderKey: rKey };
+    pool.set(sKey, entry);
+    active = entry;
+  };
+}
+
 function figureSpec(ctx) {
   const { def } = ctx, id = def.metric, about = ctx.model.metrics?.[id] || {}, metrics = ctx.metrics(ctx.day), value = num(metrics[id]), wide = ctx.wide >= 2;
   let change;
@@ -129,31 +199,46 @@ function figureSpec(ctx) {
     if (before) { const old = num(before[id]); change = { value: old > 0 ? value / old - 1 : null, good: def.good || about.good || "up", against: ctx.against() }; }
   }
   const detail = def.detail?.(metrics, ctx) || "", days = ctx.stats.days || [];
-  return { id, about, value, wide, change, detail, days };
+  const xDays = statsMemo(ctx.stats, `fig-x:${language()}`, () => days.map(item => ctx.date(item.day, "day")));
+  return { id, about, value, wide, change, detail, days, xDays };
 }
 function figure(ctx) {
-  const { id, about, value, wide, change, detail, days } = figureSpec(ctx);
+  let cur = figureSpec(ctx);
+  const { id, wide } = cur;
+  let prevValue = cur.value, prevUnit = cur.about.unit;
   const box = kit.el(ctx.body, "div", `orbit-notify-stats-figure${wide ? " mod-wide" : ""}`), lead = kit.el(box, "div", "orbit-notify-stats-figure-lead");
-  const figureStat = w.stat(lead, { value, unit: about.unit, size: wide ? "l" : "m" });
+  const figureStat = w.stat(lead, { value: prevValue, unit: prevUnit, size: wide ? "l" : "m" });
   figureStat.el.dataset.metric = id;
   const line = kit.el(lead, "div", "orbit-notify-stats-figure-line");
-  let deltaEl = change ? w.delta(line, change) : null, detailEl = null;
-  if (detail) { detailEl = kit.el(line, "span", "orbit-notify-stats-figure-detail", detail); detailEl.title = detail; }
-  const spark = ctx.chart(charts.sparkline(wide ? box : ctx.body, { values: ctx.values(id), x: days.map(item => ctx.date(item.day, "day")), color: ctx.color(), seriesLabel: about.label || "", format: plain,
-    height: wide ? null : 28, label: t("{name} per day", { name: about.label || ctx.def.title }) }));
+  let deltaEl = cur.change ? w.delta(line, cur.change) : null, prevDeltaKey = deltaKeyOf(cur.change), detailEl = null;
+  if (cur.detail) { detailEl = kit.el(line, "span", "orbit-notify-stats-figure-detail", cur.detail); detailEl.title = cur.detail; }
+  const syncSpark = scopedChart(ctx, {
+    parent: wide ? box : ctx.body,
+    slotKey: c => `${c.scope || ""}\u0000${id}`,
+    renderKey: c => `${c.scope || ""}\u0000${id}\u0000${wide ? 1 : 0}\u0000${c.color()}`,
+    create: (parent, s) => charts.sparkline(parent, s),
+    spec: c => ({ values: c.values(id), x: cur.xDays, color: c.color(), seriesLabel: cur.about.label || "", format: plain,
+      height: wide ? null : 28, label: t("{name} per day", { name: cur.about.label || c.def.title }) }),
+  });
   ctx.onUpdate?.(next => {
-    const n = figureSpec(next);
-    if (n.wide !== wide || n.id !== id) return false;
-    figureStat.set({ value: n.value, unit: n.about.unit });
-    if (deltaEl) { deltaEl.remove(); deltaEl = null; }
-    if (n.change) { deltaEl = w.delta(line, n.change); if (detailEl) line.insertBefore(deltaEl, detailEl); }
-    if (n.detail) {
-      if (!detailEl) detailEl = kit.el(line, "span", "orbit-notify-stats-figure-detail", n.detail);
-      else detailEl.textContent = n.detail;
-      detailEl.title = n.detail;
+    cur = figureSpec(next);
+    if (cur.wide !== wide || cur.id !== id) return false;
+    if (cur.value !== prevValue || cur.about.unit !== prevUnit) {
+      prevValue = cur.value; prevUnit = cur.about.unit;
+      figureStat.set({ value: prevValue, unit: prevUnit });
+    }
+    const nextDeltaKey = deltaKeyOf(cur.change);
+    if (nextDeltaKey !== prevDeltaKey) {
+      prevDeltaKey = nextDeltaKey;
+      if (deltaEl) { deltaEl.remove(); deltaEl = null; }
+      if (cur.change) { deltaEl = w.delta(line, cur.change); if (detailEl) line.insertBefore(deltaEl, detailEl); }
+    }
+    if (cur.detail) {
+      if (!detailEl) detailEl = kit.el(line, "span", "orbit-notify-stats-figure-detail", cur.detail);
+      else if (detailEl.textContent !== cur.detail) detailEl.textContent = cur.detail;
+      detailEl.title = cur.detail;
     } else if (detailEl) { detailEl.remove(); detailEl = null; }
-    spark.update({ values: next.values(n.id), x: n.days.map(item => next.date(item.day, "day")), color: next.color(), seriesLabel: n.about.label || "", format: plain,
-      height: n.wide ? null : 28, label: t("{name} per day", { name: n.about.label || next.def.title }) });
+    syncSpark(next);
     return true;
   });
 }
@@ -279,49 +364,59 @@ function runs(days) {
   return { longest, current };
 }
 function heatSpec(ctx) {
-  const options = metricChoices(ctx, ctx.def.metrics || ["score"]), metric = chosen(ctx, options), days = heatValues(ctx, metric);
-  const inRange = new Set((ctx.stats.days || []).map(item => item.day)), within = days.filter(item => inRange.has(item.day));
-  const label = options.find(option => option.id === metric)?.label || "";
-  const comparable = (metric === "score" ? within.filter(item => item.basis === "score") : within).filter(item => ctx.estimated?.(item.day) !== true);
-  const best = comparable.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
-  const daysText = count => plural(count, "{count} day", "{count} days");
-  const factItems = [
-    { label: t("Active days"), value: `${within.filter(item => item.active).length} / ${inRange.size}`, metric: "active" },
-    { label: t("Longest run"), value: daysText(longest), metric: "longest" },
-    { label: t("Current run"), value: daysText(current), metric: "current" },
-    ...(best ? [{ label: t("Busiest day"), value: ctx.date(best.day, "day"), caption: `${label} ${valueOf(ctx, metric, best.value)}`, metric: "best" }] : []),
-  ];
-  const groups = new Map();
-  for (const item of days) { if (!groups.has(item.basis)) groups.set(item.basis, []); groups.get(item.basis).push(item.value); }
-  const limits = new Map([...groups].map(([basis, values]) => [basis, levelsOf(values)])), byDay = new Map(days.map(item => [item.day, item]));
-  const metricsOf = new Map((ctx.stats.days || []).map(item => [item.day, pick(item, ctx.scope)]));
-  return { metric, label, factItems, byDay, metricsOf, chartDays: days.map(item => ({ day: item.day, value: levelOf(item.value, limits.get(item.basis)) })), side: ctx.width() >= 1180 };
+  const options = metricChoices(ctx, ctx.def.metrics || ["score"]), metric = chosen(ctx, options);
+  const base = sliceMemo(ctx, `heat:${metric}:${language()}`, () => {
+    const days = heatValues(ctx, metric);
+    const inRange = new Set((ctx.stats.days || []).map(item => item.day)), within = days.filter(item => inRange.has(item.day));
+    const label = options.find(option => option.id === metric)?.label || "";
+    const comparable = (metric === "score" ? within.filter(item => item.basis === "score") : within).filter(item => ctx.estimated?.(item.day) !== true);
+    const best = comparable.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
+    const daysText = count => plural(count, "{count} day", "{count} days");
+    const factItems = [
+      { label: t("Active days"), value: `${within.filter(item => item.active).length} / ${inRange.size}`, metric: "active" },
+      { label: t("Longest run"), value: daysText(longest), metric: "longest" },
+      { label: t("Current run"), value: daysText(current), metric: "current" },
+      ...(best ? [{ label: t("Busiest day"), value: ctx.date(best.day, "day"), caption: `${label} ${valueOf(ctx, metric, best.value)}`, metric: "best" }] : []),
+    ];
+    const groups = new Map();
+    for (const item of days) { if (!groups.has(item.basis)) groups.set(item.basis, []); groups.get(item.basis).push(item.value); }
+    const limits = new Map([...groups].map(([basis, values]) => [basis, levelsOf(values)])), byDay = new Map(days.map(item => [item.day, item]));
+    const metricsOf = new Map((ctx.stats.days || []).map(item => [item.day, pick(item, ctx.scope)]));
+    return { metric, label, factItems, byDay, metricsOf, chartDays: days.map(item => ({ day: item.day, value: levelOf(item.value, limits.get(item.basis)) })) };
+  });
+  return { ...base, side: ctx.width() >= 1180 };
 }
 function heatmap(ctx) {
-  const s = heatSpec(ctx), { side } = s;
-  let state = { ctx, metric: s.metric, label: s.label, byDay: s.byDay, metricsOf: s.metricsOf };
+  let cur = heatSpec(ctx);
+  const { side } = cur;
+  let state = { ctx, metric: cur.metric, label: cur.label, byDay: cur.byDay, metricsOf: cur.metricsOf };
   const holder = kit.el(ctx.body, "div", `orbit-notify-stats-heat${side ? " mod-side" : ""}`);
-  let factState = factList(holder, s.factItems);
-  const chart = ctx.chart(charts.calendarHeatmap(holder, {
-    days: s.chartDays, thresholds: [1.5, 2.5, 3.5], end: ctx.stats.range?.to, weeks: "fill", cell: 18,
-    color: ctx.scope ? ctx.color() : undefined, selected: ctx.day || undefined, onPick: day => state.ctx.setDay(day), label: ctx.def.title,
-    // What the cell shows (by its basis, in the model's words), then the day's other metrics when the range holds it.
-    tip: day => {
-      const item = state.byDay.get(day);
-      if (!item) return [];
-      const rows = [{ label: item.basis === "pages" ? state.ctx.text("heatPages") || t("Pages changed") : item.basis === "score" ? state.ctx.text("heatScore") || state.ctx.text("score") : state.label, value: valueOf(state.ctx, state.metric, item.value) }];
-      const metrics = state.metricsOf.get(day);
-      if (metrics) for (const id of (state.ctx.def.metrics || []).filter(entry => entry !== "score" && entry !== state.metric)) rows.push({ label: state.ctx.model.metrics?.[id]?.label || id, value: plain(num(metrics[id])) });
-      return rows;
-    },
-  }));
+  let factState = factList(holder, cur.factItems), prevFactItems = cur.factItems;
+  const tipFn = day => {
+    const item = state.byDay.get(day);
+    if (!item) return [];
+    const rows = [{ label: item.basis === "pages" ? state.ctx.text("heatPages") || t("Pages changed") : item.basis === "score" ? state.ctx.text("heatScore") || state.ctx.text("score") : state.label, value: valueOf(state.ctx, state.metric, item.value) }];
+    const metrics = state.metricsOf.get(day);
+    if (metrics) for (const id of (state.ctx.def.metrics || []).filter(entry => entry !== "score" && entry !== state.metric)) rows.push({ label: state.ctx.model.metrics?.[id]?.label || id, value: plain(num(metrics[id])) });
+    return rows;
+  };
+  const syncHeat = scopedChart(ctx, {
+    parent: holder,
+    slotKey: c => `${c.scope || ""}\u0000${cur.metric}`,
+    renderKey: c => `${c.scope || ""}\u0000${cur.metric}\u0000${c.day || ""}\u0000${c.scope ? c.color() : ""}`,
+    create: (parent, s) => charts.calendarHeatmap(parent, s),
+    spec: c => ({ days: cur.chartDays, thresholds: [1.5, 2.5, 3.5], end: c.stats.range?.to, weeks: "fill", cell: 18,
+      color: c.scope ? c.color() : undefined, selected: c.day || undefined, onPick: day => state.ctx.setDay(day), label: c.def.title, tip: tipFn }),
+  });
   ctx.onUpdate?.(next => {
-    const n = heatSpec(next);
-    if (n.side !== side) return false;
-    factState = syncFacts(holder, factState, n.factItems);
-    state = { ctx: next, metric: n.metric, label: n.label, byDay: n.byDay, metricsOf: n.metricsOf };
-    chart.update({ days: n.chartDays, thresholds: [1.5, 2.5, 3.5], end: next.stats.range?.to, weeks: "fill", cell: 18,
-      color: next.scope ? next.color() : undefined, selected: next.day || undefined, label: next.def.title });
+    cur = heatSpec(next);
+    if (cur.side !== side) return false;
+    if (cur.factItems !== prevFactItems) {
+      factState = syncFacts(holder, factState, cur.factItems);
+      prevFactItems = cur.factItems;
+    }
+    state = { ctx: next, metric: cur.metric, label: cur.label, byDay: cur.byDay, metricsOf: cur.metricsOf };
+    syncHeat(next);
     return true;
   });
 }
@@ -361,27 +456,58 @@ function meanLine(ctx, metric) {
   if (!counted.length) return null;
   return (ctx.stats.days || []).map(item => (ctx.estimated?.(item.day) === true ? null : sum(counted.map(series => item.series?.[series.id]?.[metric])) / counted.length));
 }
-function trendSpec(ctx) {
-  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), skip = firstScored(ctx, metric), days = (ctx.stats.days || []).slice(skip), doc = docOf(ctx.body);
-  const cut = list => list.slice(skip);
+function trendBase(ctx, metric) {
+  return sliceMemo(ctx, `trend:${metric}:${language()}`, () => {
+    const lang = language();
+    const { skip, days, x } = statsMemo(ctx.stats, `trend-x:${metric}:${lang}`, () => {
+      const s = firstScored(ctx, metric), list = (ctx.stats.days || []).slice(s);
+      return { skip: s, days: list, x: list.map(item => ctx.date(item.day, "short")) };
+    });
+    const cut = list => list.slice(skip);
+    let rawSeries;
+    if (ctx.scope) {
+      const entry = ctx.entry(ctx.scope);
+      rawSeries = [{ id: ctx.scope, label: entry?.label || ctx.scope, color: ctx.color(), values: cut(trendValues(ctx, metric, ctx.scope)) }];
+      const meanValues = statsMemo(ctx.stats, `trend-mean:${metric}:${skip}`, () => {
+        const mean = meanLine(ctx, metric);
+        return mean ? cut(mean).map(round1) : null;
+      });
+      if (meanValues) rawSeries.push({ id: "", label: ctx.text("average") || t("Average"), color: "var(--orbit-ui-data-muted)", values: meanValues, dashed: true });
+    } else {
+      rawSeries = ctx.series().map(item => ({ id: item.id, label: item.label, color: item.color, iconFn: item.icon, values: cut(trendValues(ctx, metric, item.id)) })).filter(item => item.values.some(value => value > 0));
+      if (!rawSeries.length) rawSeries = [{ id: "", label: ctx.text("total") || t("Total"), color: "var(--orbit-ui-data-accent)", values: cut(trendValues(ctx, metric, null)) }];
+    }
+    return { skip, days, x, rawSeries, area: rawSeries.length === 1, legend: rawSeries.length >= 2 };
+  });
+}
+function materializeTrendSeries(base, doc) {
+  return base.rawSeries.map(item => (item.iconFn ? { id: item.id, label: item.label, color: item.color, icon: made(item.iconFn, doc), values: item.values, dashed: item.dashed } : item));
+}
+function trendSpec(ctx, cache = null, liveRef = null) {
+  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), doc = docOf(ctx.body);
+  const base = trendBase(ctx, metric);
   let series;
-  if (ctx.scope) {
-    const entry = ctx.entry(ctx.scope);
-    series = [{ id: ctx.scope, label: entry?.label || ctx.scope, color: ctx.color(), values: cut(trendValues(ctx, metric, ctx.scope)) }];
-    const mean = meanLine(ctx, metric);
-    if (mean) series.push({ id: "", label: ctx.text("average") || t("Average"), color: "var(--orbit-ui-data-muted)", values: cut(mean).map(round1), dashed: true });
+  if (cache && cache.base === base) {
+    series = cache.series;
   } else {
-    series = ctx.series().map(item => ({ id: item.id, label: item.label, color: item.color, icon: made(item.icon, doc), values: cut(trendValues(ctx, metric, item.id)) })).filter(item => item.values.some(value => value > 0));
-    if (!series.length) series = [{ id: "", label: ctx.text("total") || t("Total"), color: "var(--orbit-ui-data-accent)", values: cut(trendValues(ctx, metric, null)) }];
+    series = materializeTrendSeries(base, doc);
+    if (cache) { cache.base = base; cache.series = series; }
   }
-  const focused = ctx.dayIndex() - skip;
-  return { x: days.map(item => ctx.date(item.day, "short")), series, area: series.length === 1, legend: series.length >= 2,
-    selected: ctx.dayIndex() >= 0 && focused >= 0 ? focused : undefined, onPick: index => ctx.setDay(days[index]?.day || null), tipTitle: index => ctx.date(days[index]?.day, "long"),
-    format: value => valueOf(ctx, metric, value), label: ctx.def.title };
+  const focused = ctx.dayIndex() - base.skip, target = () => (liveRef ? liveRef.ctx : ctx);
+  return { x: base.x, series, area: base.area, legend: base.legend,
+    selected: ctx.dayIndex() >= 0 && focused >= 0 ? focused : undefined, onPick: index => target().setDay(base.days[index]?.day || null), tipTitle: index => target().date(base.days[index]?.day, "long"),
+    format: value => valueOf(target(), metric, value), label: ctx.def.title };
 }
 function trend(ctx) {
-  const chart = ctx.chart(charts.lineChart(ctx.body, trendSpec(ctx)));
-  ctx.onUpdate?.(next => { chart.update(trendSpec(next)); return true; });
+  const cache = { base: null, series: null }, liveRef = { ctx };
+  const metricOf = c => chosen(c, metricChoices(c, c.def.metrics));
+  const syncTrend = scopedChart(ctx, {
+    slotKey: c => `${c.scope || ""}\u0000${metricOf(c)}`,
+    renderKey: c => `${c.scope || ""}\u0000${metricOf(c)}\u0000${c.day || ""}\u0000${c.scope ? c.color() : ""}`,
+    create: (parent, s) => charts.lineChart(parent, s),
+    spec: c => trendSpec(c, cache, liveRef),
+  });
+  ctx.onUpdate?.(next => { liveRef.ctx = next; syncTrend(next); return true; });
 }
 function trendCaption(ctx) {
   const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), name = options.find(option => option.id === metric)?.label || "";
@@ -401,40 +527,96 @@ function trendTable(ctx) {
 // the model's sources (the same colours as the sources tile), as long as its share of the busiest folder. A row opens
 // the folder in the file explorer when the host can.
 function folderRows(ctx) {
-  const list = (ctx.scope ? ctx.stats.folders?.series?.[ctx.scope] : ctx.stats.folders?.total) || [], sources = ctx.model.sources || [];
-  return list.map(item => {
-    const parts = sources.map(source => ({ id: source.id, label: source.label, value: num(item[source.words]), color: source.color }));
-    return { item, parts, total: sum(parts.map(part => part.value)) };
-  }).sort((a, b) => b.total - a.total || num(b.item.pages) - num(a.item.pages) || String(a.item.path).localeCompare(String(b.item.path)));
+  return sliceMemo(ctx, `folders:${language()}`, () => {
+    const list = (ctx.scope ? ctx.stats.folders?.series?.[ctx.scope] : ctx.stats.folders?.total) || [], sources = ctx.model.sources || [];
+    return list.map(item => {
+      const parts = sources.map(source => ({ id: source.id, label: source.label, value: num(item[source.words]), color: source.color }));
+      return { item, parts, total: sum(parts.map(part => part.value)) };
+    }).sort((a, b) => b.total - a.total || num(b.item.pages) - num(a.item.pages) || String(a.item.path).localeCompare(String(b.item.path)));
+  });
 }
 const folderName = (ctx, path) => (path ? String(path) : ctx.text("root") || t("Vault root"));
 function folders(ctx) {
   const rows = folderRows(ctx);
   if (!rows.length) { ctx.tile.setEmpty(t("No data")); return; }
-  const top = Math.max(1, ...rows.map(row => row.total)), opens = ctx.canOpen(), sources = ctx.model.sources || [];
+  let live = ctx, prevStats = ctx.stats, prevScope = ctx.scope, prevHeight = ctx.height();
+  const opens = ctx.canOpen(), sources = ctx.model.sources || [];
   const list = kit.rows(ctx.body, { cols: "minmax(0, 1fr) auto" });
   list.classList.add("mod-compact", "orbit-notify-stats-bars");
-  const drawn = [];
-  for (const row of rows) {
-    const path = String(row.item.path || ""), line = kit.row(list, opens && path ? { onOpen: () => ctx.openFolder(path) } : {});
-    line.dataset.path = path; line.title = `${folderName(ctx, path)}\n${row.parts.filter(part => part.value).map(part => `${part.label} ${plain(part.value)}`).join(" · ") || plural(num(row.item.pages), "{count} page", "{count} pages")}`;
-    const name = kit.cell(line, "mod-title");
-    const cut = path.lastIndexOf("/");
-    if (cut > 0) kit.el(name, "span", "orbit-notify-stats-path", path.slice(0, cut + 1));
-    kit.el(name, "span", "", cut > 0 ? path.slice(cut + 1) : folderName(ctx, path));
-    kit.cell(line, "mod-num", row.total ? fmt(row.total) : plural(num(row.item.pages), "{count} page", "{count} pages"));
-    const detail = kit.cell(line, "mod-detail");
-    if (row.total > 0) {
-      const bar = ctx.chart(w.segmentBar(detail, { parts: row.parts, focusable: false, label: folderName(ctx, path) }));
-      bar.el.style.width = `${Math.max(2, (row.total / top) * 100)}%`;
-    }
-    drawn.push(line);
-  }
   const key = sources.length > 1 ? w.legend(ctx.body, { items: sources.map(source => ({ id: source.id, label: source.label, color: source.color, shape: "square" })) }).el : null;
   key?.classList.add("orbit-notify-stats-legend");
-  // As many rows as fit above the legend (8 px apart, the body's gap), at least three; the table twin lists them all.
-  const rowHeight = drawn[0]?.offsetHeight || 34, fit = Math.max(3, Math.floor((ctx.height() - (key ? key.offsetHeight + 8 : 0) + 2) / rowHeight));
-  for (const line of drawn.splice(fit)) line.remove();
+  const pool = [];
+  function syncSlot(slot, row, top) {
+    const path = String(row.item.path || "");
+    slot.path = path;
+    if (opens && path) { slot.line.tabIndex = 0; slot.line.classList.add("is-action"); }
+    else { slot.line.removeAttribute("tabindex"); slot.line.classList.remove("is-action"); }
+    slot.line.dataset.path = path;
+    slot.line.title = `${folderName(live, path)}\n${row.parts.filter(part => part.value).map(part => `${part.label} ${fastPlain(part.value)}`).join(" · ") || plural(num(row.item.pages), "{count} page", "{count} pages")}`;
+    const cut = path.lastIndexOf("/");
+    if (cut > 0) {
+      if (!slot.prefixEl) {
+        slot.prefixEl = docOf(slot.nameCell).createElement("span");
+        slot.prefixEl.className = "orbit-notify-stats-path";
+        slot.nameCell.insertBefore(slot.prefixEl, slot.leafEl);
+      }
+      slot.prefixEl.textContent = path.slice(0, cut + 1);
+      slot.leafEl.textContent = path.slice(cut + 1);
+    } else {
+      if (slot.prefixEl) { slot.prefixEl.remove(); slot.prefixEl = null; }
+      slot.leafEl.textContent = folderName(live, path);
+    }
+    slot.countCell.textContent = row.total ? fmt(row.total) : plural(num(row.item.pages), "{count} page", "{count} pages");
+    if (row.total > 0) {
+      const label = folderName(live, path);
+      if (slot.bar) {
+        slot.bar.el.setAttribute("aria-label", label);
+        slot.bar.set(row.parts);
+      } else {
+        slot.bar = live.chart(w.segmentBar(slot.detailCell, { parts: row.parts, focusable: false, label }));
+      }
+      slot.bar.el.style.width = `${Math.max(2, (row.total / top) * 100)}%`;
+    } else if (slot.bar) {
+      slot.bar.destroy();
+      slot.bar.el.remove();
+      slot.bar = null;
+    }
+  }
+  function ensureSlot(index, row, top) {
+    let slot = pool[index];
+    if (!slot) {
+      const slotRef = { path: "", line: null, nameCell: null, prefixEl: null, leafEl: null, countCell: null, detailCell: null, bar: null };
+      slotRef.line = kit.row(list, opens ? { onOpen: () => { if (slotRef.path) live.openFolder(slotRef.path); } } : {});
+      slotRef.nameCell = kit.cell(slotRef.line, "mod-title");
+      slotRef.leafEl = kit.el(slotRef.nameCell, "span", "");
+      slotRef.countCell = kit.cell(slotRef.line, "mod-num");
+      slotRef.detailCell = kit.cell(slotRef.line, "mod-detail");
+      slot = slotRef;
+      pool.push(slot);
+    }
+    syncSlot(slot, row, top);
+  }
+  function renderRows(targetRows, height) {
+    const top = Math.max(1, targetRows[0]?.total || 0);
+    // Measure row 0 first so we only build the visible `fit` rows instead of all folders.
+    ensureSlot(0, targetRows[0], top);
+    const rowHeight = pool[0]?.line.offsetHeight || 34;
+    const fit = Math.max(3, Math.floor((height - (key ? key.offsetHeight + 8 : 0) + 2) / rowHeight));
+    const count = Math.min(targetRows.length, fit);
+    for (let i = 1; i < count; i++) ensureSlot(i, targetRows[i], top);
+    for (const removed of pool.splice(count)) { removed.bar?.destroy(); removed.line.remove(); }
+  }
+  renderRows(rows, prevHeight);
+  ctx.onUpdate?.(next => {
+    const nextHeight = next.height();
+    if (next.stats === prevStats && next.scope === prevScope && nextHeight === prevHeight) return true;
+    if (next.canOpen() !== opens) return false;
+    const nextRows = folderRows(next);
+    if (!nextRows.length) return false;
+    live = next; prevStats = next.stats; prevScope = next.scope; prevHeight = nextHeight;
+    renderRows(nextRows, nextHeight);
+    return true;
+  });
 }
 function folderTable(ctx) {
   const sources = ctx.model.sources || [];
@@ -448,13 +630,19 @@ function keywordList(ctx) {
   return ((ctx.scope ? source?.series?.[ctx.scope] : source?.total) || []).filter(entry => Array.isArray(entry) && entry[1] > 0);
 }
 function keywords(ctx) {
-  const list = keywordList(ctx), wide4 = ctx.wide >= 4;
-  if (!list.length) { ctx.tile.setEmpty(ctx.day ? t("No words on this day.") : t("No data")); return; }
-  const chart = ctx.chart(charts.wordCloud(ctx.body, { words: list.map(([text, value]) => ({ text, value })), color: ctx.color(), max: 60, minSize: wide4 ? 13 : 12, maxSize: wide4 ? 38 : 30, label: ctx.def.title }));
+  let curList = keywordList(ctx);
+  const wide4 = ctx.wide >= 4;
+  if (!curList.length) { ctx.tile.setEmpty(ctx.day ? t("No words on this day.") : t("No data")); return; }
+  const syncCloud = scopedChart(ctx, {
+    slotKey: c => (c.day ? "__day__" : `${c.scope || ""}`),
+    renderKey: c => `${c.scope || ""}\u0000${c.day || ""}\u0000${c.color()}\u0000${wide4 ? 1 : 0}`,
+    create: (parent, s) => charts.wordCloud(parent, s),
+    spec: c => ({ words: curList.map(([text, value]) => ({ text, value })), color: c.color(), max: 60, minSize: wide4 ? 13 : 12, maxSize: wide4 ? 38 : 30, label: c.def.title }),
+  });
   ctx.onUpdate?.(next => {
-    const nextList = keywordList(next);
-    if (!nextList.length || (next.wide >= 4) !== wide4) return false;
-    chart.update({ words: nextList.map(([text, value]) => ({ text, value })), color: next.color(), max: 60, minSize: wide4 ? 13 : 12, maxSize: wide4 ? 38 : 30, label: next.def.title });
+    curList = keywordList(next);
+    if (!curList.length || (next.wide >= 4) !== wide4) return false;
+    syncCloud(next);
     return true;
   });
 }
@@ -462,16 +650,36 @@ const keywordCaption = ctx => (ctx.day ? ctx.date(ctx.day, "day") : ctx.range())
 const keywordTable = ctx => ({ columns: [{ id: "text", label: t("Word"), width: "minmax(0, 2fr)" }, { id: "value", label: t("Pages written on") }], rows: keywordList(ctx).map(([text, value]) => ({ text, value })), sort: { id: "value", dir: "desc" } });
 
 function hourMatrix(ctx) { return (ctx.scope ? ctx.stats.hours?.series?.[ctx.scope] : ctx.stats.hours?.total) || []; }
+const hasAnyHour = matrix => matrix.some(row => Array.isArray(row) && row.some(value => value > 0));
 // Monday first, as the result's hours are.
-function weekdayName(index) { return new Intl.DateTimeFormat(language(), { weekday: "short" }).format(new Date(2024, 0, 1 + index, 12)); }
+const WEEKDAY_DATES = [0, 1, 2, 3, 4, 5, 6].map(i => new Date(2024, 0, 1 + i, 12));
+const WEEKDAY_FORMATTERS = new Map();
+const WEEKDAY_NAMES = new Map();
+function weekdayName(index) {
+  const lang = language(), key = `${lang}:${index}`;
+  let name = WEEKDAY_NAMES.get(key);
+  if (name === undefined) {
+    let formatter = WEEKDAY_FORMATTERS.get(lang);
+    if (!formatter) { formatter = new Intl.DateTimeFormat(lang, { weekday: "short" }); WEEKDAY_FORMATTERS.set(lang, formatter); }
+    name = formatter.format(WEEKDAY_DATES[index] || new Date(2024, 0, 1 + index, 12));
+    if (WEEKDAY_NAMES.size >= 128) WEEKDAY_NAMES.clear();
+    WEEKDAY_NAMES.set(key, name);
+  }
+  return name;
+}
 function hours(ctx) {
-  const matrix = hourMatrix(ctx);
-  if (!matrix.flat().some(value => value > 0)) { ctx.tile.setEmpty(t("No data")); return; }
-  const chart = ctx.chart(charts.punchCard(ctx.body, { matrix, color: ctx.color(), labels: { hours: hour => String(hour) }, format: plain, label: ctx.def.title }));
+  let curMatrix = hourMatrix(ctx);
+  if (!hasAnyHour(curMatrix)) { ctx.tile.setEmpty(t("No data")); return; }
+  const syncHours = scopedChart(ctx, {
+    slotKey: c => `${c.scope || ""}`,
+    renderKey: c => `${c.scope || ""}\u0000${c.color()}`,
+    create: (parent, s) => charts.punchCard(parent, s),
+    spec: c => ({ matrix: curMatrix, color: c.color(), labels: { hours: hour => String(hour) }, format: plain, label: c.def.title }),
+  });
   ctx.onUpdate?.(next => {
-    const nextMatrix = hourMatrix(next);
-    if (!nextMatrix.flat().some(value => value > 0)) return false;
-    chart.update({ matrix: nextMatrix, color: next.color(), labels: { hours: hour => String(hour) }, format: plain, label: next.def.title });
+    curMatrix = hourMatrix(next);
+    if (!hasAnyHour(curMatrix)) return false;
+    syncHours(next);
     return true;
   });
 }
@@ -495,14 +703,26 @@ function sourceSeries(ctx) {
   const totals = ctx.metrics();
   return (ctx.model.sources || []).map(source => ({ id: source.id, label: source.label, color: source.color, values: ctx.values(source.words), value: fmt(num(totals[source.words])) }));
 }
-function sourcesSpec(ctx) {
-  const days = ctx.stats.days || [], series = sourceSeries(ctx);
-  return { x: days.map(item => ctx.date(item.day, "short")), series, stacked: true, legend: true, selected: ctx.dayIndex() >= 0 ? ctx.dayIndex() : undefined,
-    onPick: index => ctx.setDay(days[index]?.day || null), tipTitle: index => ctx.date(days[index]?.day, "long"), format: plain, label: ctx.def.title };
+function sourcesSpec(ctx, liveRef = null) {
+  const lang = language();
+  const base = sliceMemo(ctx, `sources:${lang}`, () => {
+    const days = ctx.stats.days || [], series = sourceSeries(ctx);
+    const x = statsMemo(ctx.stats, `short-x:${lang}`, () => days.map(item => ctx.date(item.day, "short")));
+    return { days, x, series };
+  });
+  const target = () => (liveRef ? liveRef.ctx : ctx);
+  return { x: base.x, series: base.series, stacked: true, legend: true, selected: ctx.dayIndex() >= 0 ? ctx.dayIndex() : undefined,
+    onPick: index => target().setDay(base.days[index]?.day || null), tipTitle: index => target().date(base.days[index]?.day, "long"), format: plain, label: ctx.def.title };
 }
 function sources(ctx) {
-  const chart = ctx.chart(charts.columnChart(ctx.body, sourcesSpec(ctx)));
-  ctx.onUpdate?.(next => { chart.update(sourcesSpec(next)); return true; });
+  const liveRef = { ctx };
+  const syncSources = scopedChart(ctx, {
+    slotKey: c => `${c.scope || ""}`,
+    renderKey: c => `${c.scope || ""}\u0000${c.day || ""}`,
+    create: (parent, s) => charts.columnChart(parent, s),
+    spec: c => sourcesSpec(c, liveRef),
+  });
+  ctx.onUpdate?.(next => { liveRef.ctx = next; syncSources(next); return true; });
 }
 function sourcesCaption(ctx) {
   const list = ctx.model.sources || [], totals = ctx.metrics(), all = sum(list.map(source => totals[source.words]));
@@ -631,31 +851,80 @@ function matrixRows(ctx, parts) {
   });
 }
 function breakdown(ctx) {
-  const matrix = !ctx.scope && !ctx.stats.scores?.own && (ctx.series().length > 0), width = ctx.width();
-  const formulaEl = kit.el(ctx.body, "p", "orbit-notify-stats-formula", formulaText(ctx));
-  if (matrix) { breakdownMatrix(ctx, formulaEl, width); return; }
-  const rows = breakdownRows(ctx), titled = text => { const span = docOf(ctx.body).createElement("span"); span.textContent = text; span.title = text; return span; };
-  const capText = cap => (cap === null ? "–" : small(cap));
-  // In a narrow tile "what counts" gives way first, then the weekly reference and the daily cap, then the weekly rate and
-  // the weight; a row's tooltip holds what its line leaves out. The part, this period's amount and the points always show.
-  const all = [
-    { id: "label", label: t("Dimension"), width: "minmax(72px, 0.9fr)", min: 72, format: (label, row) => keyed(ctx, label, row.color) },
-    { id: "weight", label: t("Weight"), width: "52px", min: 52, drop: 5, tip: row => String(row.weight) },
-    { id: "counts", label: t("What counts"), width: "minmax(0, 1.9fr)", min: 120, drop: 1, format: titled, tip: row => row.counts },
-    { id: "reference", label: t("Weekly reference"), width: "minmax(56px, 0.8fr)", min: 56, drop: 2, format: small, tip: row => small(row.reference) },
-    { id: "cap", label: t("Daily cap"), width: "minmax(52px, 0.7fr)", min: 52, drop: 3, align: "end", format: capText, tip: row => capText(row.cap) },
-    { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", min: 84, format: (quantity, row) => titled(row.raw > quantity + 0.5 ? cappedText(row.raw, quantity) : small(quantity)) },
-    { id: "rate", label: t("Per week"), width: "minmax(52px, 0.7fr)", min: 52, drop: 4, format: small, tip: row => small(row.rate) },
-    { id: "points", label: t("Points"), width: "minmax(62px, 0.8fr)", min: 62, format: (points, row) => `${fmt(points, { compact: false })} / ${row.weight}` },
-  ];
-  const columns = fitColumns(all, width), left = all.filter(column => !columns.includes(column));
-  const table = w.dataTable(ctx.body, { sticky: false, rows, columns,
-    decorate: left.length ? (node, row) => { node.title = left.map(column => `${column.label}: ${column.tip(row)}`).join("\n"); } : undefined });
+  let live = ctx, activeMatrix = !ctx.scope && !ctx.stats.scores?.own && (ctx.series().length > 0);
+  const width = ctx.width(), initLang = language();
+  let prevFormula = formulaText(ctx);
+  const formulaEl = kit.el(ctx.body, "p", "orbit-notify-stats-formula", prevFormula);
+  let matrixState = null, scopeState = null;
+
+  function buildScopeState(target) {
+    const doc = docOf(target.body), titled = text => { const span = doc.createElement("span"); span.textContent = text; span.title = text; return span; };
+    const capText = cap => (cap === null ? "–" : small(cap));
+    // In a narrow tile "what counts" gives way first, then the weekly reference and the daily cap, then the weekly rate and
+    // the weight; a row's tooltip holds what its line leaves out. The part, this period's amount and the points always show.
+    const all = [
+      { id: "label", label: t("Dimension"), width: "minmax(72px, 0.9fr)", min: 72, format: (label, row) => keyed(live, label, row.color) },
+      { id: "weight", label: t("Weight"), width: "52px", min: 52, drop: 5, tip: row => String(row.weight) },
+      { id: "counts", label: t("What counts"), width: "minmax(0, 1.9fr)", min: 120, drop: 1, format: titled, tip: row => row.counts },
+      { id: "reference", label: t("Weekly reference"), width: "minmax(56px, 0.8fr)", min: 56, drop: 2, format: small, tip: row => small(row.reference) },
+      { id: "cap", label: t("Daily cap"), width: "minmax(52px, 0.7fr)", min: 52, drop: 3, align: "end", format: capText, tip: row => capText(row.cap) },
+      { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", min: 84, format: (quantity, row) => titled(row.raw > quantity + 0.5 ? cappedText(row.raw, quantity) : small(quantity)) },
+      { id: "rate", label: t("Per week"), width: "minmax(52px, 0.7fr)", min: 52, drop: 4, format: small, tip: row => small(row.rate) },
+      { id: "points", label: t("Points"), width: "minmax(62px, 0.8fr)", min: 62, format: (points, row) => `${fmt(points, { compact: false })} / ${row.weight}` },
+    ];
+    const columns = fitColumns(all, width), left = all.filter(column => !columns.includes(column));
+    const rows = sliceMemo(target, `breakdown:${initLang}`, () => breakdownRows(target));
+    const table = w.dataTable(ctx.body, { sticky: false, rows, columns,
+      decorate: left.length ? (node, row) => { node.title = left.map(column => `${column.label}: ${column.tip(row)}`).join("\n"); } : undefined });
+    return { table, stats: target.stats, scope: target.scope };
+  }
+
+  function buildMatrixState(target) {
+    const parts = partsOf(target, null), rows = matrixRows(target, parts);
+    // A part's column takes what the name and the total leave, between 36 and 44 px, so a narrow tile still shows the total.
+    const each = Math.max(36, Math.min(44, Math.floor((width - 16 - 8 * (parts.length + 1) - 72 - 44) / Math.max(1, parts.length))));
+    const table = w.dataTable(ctx.body, { sticky: true, rows, sort: { id: "total", dir: "desc" }, onRow: row => live.setScope(row.id || null),
+      decorate: (node, row) => { node.dataset.series = row.id; node.classList.toggle("is-muted", !row.counted); },
+      columns: [{ id: "label", label: target.text("seriesName") || t("Name"), width: "minmax(72px, 1.6fr)", format: (label, row) => keyed(live, label, row.color) },
+        ...parts.map(part => ({ id: part.id, label: `${part.label} ${part.weight}`, width: `minmax(${each}px, 1fr)`, format: points => fmt(points, { compact: false }) })),
+        { id: "total", label: target.text("score") || t("Total"), width: "minmax(44px, 0.9fr)" }] });
+    return { table, parts, stats: target.stats };
+  }
+
+  if (activeMatrix) matrixState = buildMatrixState(ctx);
+  else scopeState = buildScopeState(ctx);
+
   ctx.onUpdate?.(next => {
+    if (next.width() !== width || language() !== initLang) return false;
+    live = next;
+    const nextFormula = formulaText(next);
+    if (nextFormula !== prevFormula) { prevFormula = nextFormula; formulaEl.textContent = nextFormula; }
     const nextMatrix = !next.scope && !next.stats.scores?.own && (next.series().length > 0);
-    if (nextMatrix || next.width() !== width) return false;
-    formulaEl.textContent = formulaText(next);
-    table.set(breakdownRows(next));
+    if (nextMatrix) {
+      const nextParts = partsOf(next, null);
+      if (matrixState) {
+        if (nextParts.length !== matrixState.parts.length || nextParts.some((p, i) => p.id !== matrixState.parts[i].id || p.weight !== matrixState.parts[i].weight)) return false;
+        if (!activeMatrix) { scopeState?.table.el.remove(); ctx.body.appendChild(matrixState.table.el); activeMatrix = true; }
+        if (matrixState.stats !== next.stats) { matrixState.stats = next.stats; matrixState.table.set(matrixRows(next, nextParts)); }
+      } else {
+        scopeState?.table.el.remove();
+        matrixState = buildMatrixState(next);
+        activeMatrix = true;
+      }
+      return true;
+    }
+    if (scopeState) {
+      if (activeMatrix) { matrixState?.table.el.remove(); ctx.body.appendChild(scopeState.table.el); activeMatrix = false; }
+      if (scopeState.stats !== next.stats || scopeState.scope !== next.scope) {
+        scopeState.stats = next.stats;
+        scopeState.scope = next.scope;
+        scopeState.table.set(sliceMemo(next, `breakdown:${initLang}`, () => breakdownRows(next)));
+      }
+    } else {
+      matrixState?.table.el.remove();
+      scopeState = buildScopeState(next);
+      activeMatrix = false;
+    }
     return true;
   });
 }
@@ -667,60 +936,113 @@ function keyed(ctx, label, color) {
   kit.el(span, "span", "", label);
   return span;
 }
-function breakdownMatrix(ctx, formulaEl, width) {
-  const parts = partsOf(ctx, null), rows = matrixRows(ctx, parts);
-  let live = ctx;
-  // A part's column takes what the name and the total leave, between 36 and 44 px, so a narrow tile still shows the total.
-  const each = Math.max(36, Math.min(44, Math.floor((width - 16 - 8 * (parts.length + 1) - 72 - 44) / Math.max(1, parts.length))));
-  const table = w.dataTable(ctx.body, { sticky: true, rows, sort: { id: "total", dir: "desc" }, onRow: row => live.setScope(row.id || null), decorate: (node, row) => { node.dataset.series = row.id; node.classList.toggle("is-muted", !row.counted); },
-    columns: [{ id: "label", label: ctx.text("seriesName") || t("Name"), width: "minmax(72px, 1.6fr)", format: (label, row) => keyed(ctx, label, row.color) },
-      ...parts.map(part => ({ id: part.id, label: `${part.label} ${part.weight}`, width: `minmax(${each}px, 1fr)`, format: points => fmt(points, { compact: false }) })),
-      { id: "total", label: ctx.text("score") || t("Total"), width: "minmax(44px, 0.9fr)" }] });
-  ctx.onUpdate?.(next => {
-    const nextMatrix = !next.scope && !next.stats.scores?.own && (next.series().length > 0);
-    if (!nextMatrix || next.width() !== width) return false;
-    const nextParts = partsOf(next, null);
-    if (nextParts.length !== parts.length || nextParts.some((p, i) => p.id !== parts[i].id || p.weight !== parts[i].weight)) return false;
-    live = next;
-    formulaEl.textContent = formulaText(next);
-    table.set(matrixRows(next, nextParts));
-    return true;
-  });
-}
 
 // ---- Daily table --------------------------------------------------------------------------------------------------------
 // The range's days, newest first: the score of the day and the model's columns, as many as the width holds (the CSV has
 // them all). The focused day is marked, a row focuses its day, a day the result calls estimated wears "≈", and a day
 // before the first scored day has no score ("–", empty in the CSV).
 function dailyColumns(ctx) {
-  return (ctx.def.metrics || []).map(id => (id === "score" ? { id, label: ctx.text("score"), format: value => (Number.isFinite(value) ? fmt(value, { compact: false }) : "–") }
-    : { id, label: ctx.model.metrics?.[id]?.short || ctx.model.metrics?.[id]?.label || id }));
+  return (ctx.def.metrics || []).map(id => (id === "score" ? { id, label: ctx.text("score"), format: value => (Number.isFinite(value) ? fastPlain(value) : "–") }
+    : { id, label: ctx.model.metrics?.[id]?.short || ctx.model.metrics?.[id]?.label || id, format: fastPlain }));
 }
 function dailyRows(ctx) {
-  const days = ctx.stats.days || [], daily = ctx.scope ? ctx.stats.scores?.daily?.series?.[ctx.scope] : ctx.stats.scores?.daily?.total, from = scoredFrom(ctx);
-  return days.map((item, index) => {
-    const metrics = pick(item, ctx.scope), row = { day: item.day };
-    for (const column of ctx.def.metrics || []) row[column] = column !== "score" ? num(metrics[column]) : from && item.day < from ? null : num(daily?.[index]);
-    return row;
+  return sliceMemo(ctx, `daily:${(ctx.def.metrics || []).join(",")}`, () => {
+    const days = ctx.stats.days || [], dailyScores = ctx.scope ? ctx.stats.scores?.daily?.series?.[ctx.scope] : ctx.stats.scores?.daily?.total, from = scoredFrom(ctx);
+    return days.map((item, index) => {
+      const metrics = pick(item, ctx.scope), row = { day: item.day };
+      for (const column of ctx.def.metrics || []) row[column] = column !== "score" ? num(metrics[column]) : from && item.day < from ? null : num(dailyScores?.[index]);
+      return row;
+    });
   });
 }
 function daily(ctx) {
-  const columns = dailyColumns(ctx), doc = docOf(ctx.body), room = Math.max(1, Math.floor((ctx.width() - 112) / 66));
-  let live = ctx, estimated = new Set(ctx.stats.coverage?.estimated || []);
-  const table = w.dataTable(ctx.body, { rows: dailyRows(ctx), sort: { id: "day", dir: "desc" }, onRow: row => live.setDay(row.day),
-    decorate: (node, row) => { node.dataset.day = row.day; if (row.day === live.day) { node.classList.add("is-selected"); node.setAttribute("aria-current", "true"); } },
-    columns: [{ id: "day", label: t("Day"), width: "minmax(96px, 1.4fr)", format: day => {
-      const span = doc.createElement("span");
-      if (estimated.has(day)) { const mark = kit.el(span, "span", "orbit-notify-stats-estimate", "≈"); mark.title = live.text("estimated") || ""; }
-      kit.el(span, "span", "", live.date(day, "long"));
-      return span;
-    } }, ...columns.slice(0, room)] });
+  const columns = dailyColumns(ctx), visibleCols = columns.slice(0, Math.max(1, Math.floor((ctx.width() - 112) / 66)));
+  const room = visibleCols.length, colIds = visibleCols.map(col => col.id), doc = docOf(ctx.body), initLang = language();
+  let live = ctx, prevStats = ctx.stats, prevScope = ctx.scope, prevDay = ctx.day || null, customSorted = false;
+  const estimated = new Set(ctx.stats.coverage?.estimated || []);
+  const rowMap = new Map();
+  let liveRows = dailyRows(ctx).map(row => ({ ...row }));
+  const longDates = () => statsMemo(live.stats, `long-dates:${language()}`, () => new Map());
+  const formatDay = day => {
+    const cache = longDates();
+    let label = cache.get(day);
+    if (label === undefined) { label = live.date(day, "long"); cache.set(day, label); }
+    const span = doc.createElement("span");
+    if (estimated.has(day)) { const mark = kit.el(span, "span", "orbit-notify-stats-estimate", "≈"); mark.title = live.text("estimated") || ""; }
+    kit.el(span, "span", "", label);
+    return span;
+  };
+  const table = w.dataTable(ctx.body, { rows: liveRows, sort: { id: "day", dir: "desc" }, onSort: () => { customSorted = true; }, onRow: row => live.setDay(row.day),
+    decorate: (node, row) => {
+      node.dataset.day = row.day;
+      rowMap.set(row.day, node);
+      if (row.day === live.day) { node.classList.add("is-selected"); node.setAttribute("aria-current", "true"); }
+    },
+    columns: [{ id: "day", label: t("Day"), width: "minmax(96px, 1.4fr)", format: formatDay }, ...visibleCols] });
+  let rowCells = null;
+  function rebuildFastCells() {
+    const cells = new Array(liveRows.length);
+    for (let i = 0; i < liveRows.length; i++) {
+      const node = rowMap.get(liveRows[i].day);
+      if (!node) { rowCells = null; return; }
+      cells[i] = [...node.children].slice(1, 1 + room);
+    }
+    rowCells = cells;
+  }
+  rebuildFastCells();
+  function syncSelectedDay(nextDay) {
+    if (nextDay === prevDay) return;
+    if (prevDay) {
+      const oldEl = rowMap.get(prevDay);
+      if (oldEl) { oldEl.classList.remove("is-selected"); oldEl.removeAttribute("aria-current"); }
+    }
+    if (nextDay) {
+      const newEl = rowMap.get(nextDay);
+      if (newEl) { newEl.classList.add("is-selected"); newEl.setAttribute("aria-current", "true"); }
+    }
+    prevDay = nextDay;
+  }
   ctx.onUpdate?.(next => {
     const nextRoom = Math.max(1, Math.floor((next.width() - 112) / 66));
-    if (nextRoom !== room) return false;
+    if (nextRoom !== room || language() !== initLang) return false;
     live = next;
-    estimated = new Set(next.stats.coverage?.estimated || []);
-    table.set(dailyRows(next));
+    const nextDay = next.day || null;
+    if (next.stats === prevStats) {
+      syncSelectedDay(nextDay);
+      if (next.scope === prevScope) return true;
+      prevScope = next.scope;
+      const nextRows = dailyRows(next);
+      if (!customSorted && rowCells && nextRows.length === liveRows.length) {
+        for (let i = 0; i < liveRows.length; i++) {
+          const dst = liveRows[i], src = nextRows[i], cells = rowCells[i];
+          for (let c = 0; c < room; c++) {
+            const id = colIds[c], v = src[id], prev = dst[id];
+            if (v !== prev) {
+              dst[id] = v;
+              const cell = cells[c];
+              cell.textContent = fastPlain(v);
+              if ((v === 0) !== (prev === 0)) cell.classList.toggle("is-zero", v === 0);
+            }
+          }
+        }
+        return true;
+      }
+      liveRows = nextRows.map(row => ({ ...row }));
+      rowMap.clear();
+      table.set(liveRows);
+      if (!customSorted) rebuildFastCells();
+      return true;
+    }
+    const nextEstimated = new Set(next.stats.coverage?.estimated || []);
+    const sameEstimated = nextEstimated.size === estimated.size && [...nextEstimated].every(d => estimated.has(d));
+    if (!sameEstimated) return false;
+    prevStats = next.stats;
+    prevScope = next.scope;
+    prevDay = nextDay;
+    liveRows = dailyRows(next).map(row => ({ ...row }));
+    rowMap.clear();
+    table.set(liveRows);
+    if (!customSorted) rebuildFastCells();
     return true;
   });
 }
@@ -743,13 +1065,20 @@ function copyCsv(ctx) {
 // names the strongest link.
 function graphOf(ctx) { try { return ctx.model.graph?.(ctx.stats, ctx.scope) || null; } catch { return null; } }
 function network(ctx) {
-  const graph = graphOf(ctx);
-  if (!graph?.nodes?.length) { ctx.tile.setEmpty(t("No data")); return; }
-  const chart = ctx.chart(charts.network(ctx.body, { nodes: graph.nodes, links: graph.links || [], selected: ctx.scope ?? undefined, onPick: id => ctx.model.pick?.(id, ctx), format: plain, label: ctx.def.title }));
+  let curGraph = graphOf(ctx);
+  if (!curGraph?.nodes?.length) { ctx.tile.setEmpty(t("No data")); return; }
+  const liveRef = { ctx };
+  const syncNetwork = scopedChart(ctx, {
+    slotKey: c => `${c.scope || ""}`,
+    renderKey: c => `${c.scope || ""}`,
+    create: (parent, s) => charts.network(parent, s),
+    spec: c => ({ nodes: curGraph.nodes, links: curGraph.links || [], selected: c.scope ?? undefined, onPick: id => liveRef.ctx.model.pick?.(id, liveRef.ctx), format: plain, label: c.def.title }),
+  });
   ctx.onUpdate?.(next => {
-    const nextGraph = graphOf(next);
-    if (!nextGraph?.nodes?.length) return false;
-    chart.update({ nodes: nextGraph.nodes, links: nextGraph.links || [], selected: next.scope ?? undefined, onPick: id => next.model.pick?.(id, next), format: plain, label: next.def.title });
+    curGraph = graphOf(next);
+    if (!curGraph?.nodes?.length) return false;
+    liveRef.ctx = next;
+    syncNetwork(next);
     return true;
   });
 }

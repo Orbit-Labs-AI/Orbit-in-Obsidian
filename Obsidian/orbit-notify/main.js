@@ -318,7 +318,7 @@ class NotifySettings extends PluginSettingTab {
 module.exports = class OrbitNotifyPlugin extends Plugin {
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-notify", build: this.manifest?.version }); useGitLogger(this.logger);
-    this.active = true; this.lastError = ""; this.device = this.loadDevice(); this.epoch = 0;
+    this.active = true; this.lastError = ""; this.device = this.loadDevice(); this.epoch = 0; this.markRevision = 0; this.readySince = Date.now();
     // Several marks in one action (a row's read and archive) announce one change, in the next frame (0.1.0).
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
     // Admins (Identity's list) may edit others' items; the shared permission checks of this bundle ask Identity.
@@ -490,7 +490,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     // TypeError and the like) does not pass and is logged at once.
     let listed;
     try { listed = await api.request({ operation: "reminders.list", accept: ["decision-close"] }); }
-    catch (error) { if (error?.name === "Error") error.notReady = true; throw error; }
+    catch (error) {
+      if (error?.notReady === true || error?.name === "Error" || error?.message === "Local reminders are not ready." || error?.message === "本机提醒尚未就绪。") error.notReady = true;
+      throw error;
+    }
     const rows = validRows(listed), conflicts = await this.syncRows(actor), releases = await this.releaseRows(actor);
     if (!this.current(actor, api)) throw notReady("Identity changed while reading reminders.");
     // Mention and request records' reminders, for mentionTimes' fallback to when a reminder arrived.
@@ -536,14 +539,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // Every change of rows, marks or state ends here: views and Board (mentionTimes) redraw on `orbit-notify:changed`, which
   // fires once per frame however many marks one action set (0.1.0).
-  changed() { this.timesMemo = null; this.activityMemo = null; if (this.active) (this.announce ? this.announce() : this.app.workspace.trigger("orbit-notify:changed")); }
+  changed() {
+    this.markRevision = (this.markRevision || 0) + 1;
+    this.timesMemo = null; this.activityMemo = null; this.activityEntriesMemo = null; this.todoListMemo = null; this.arrivalsMemo = null;
+    if (this.active) { this.queueCount?.(60); (this.announce ? this.announce() : this.app.workspace.trigger("orbit-notify:changed")); }
+  }
   // A refresh in a second. `feed: false` (another device's marks arrived) skips the Git feed for that cycle unless another
   // trigger asks for it before it runs (0.1.0).
   schedule({ feed = true, releases = false } = {}) {
     if (!this.active) return;
     this.feedWanted = Boolean(this.feedWanted || feed);
     this.releasesWanted = Boolean(this.releasesWanted || releases);
-    clearTimeout(this.timer); this.timer = setTimeout(() => { const wanted = this.feedWanted, wantReleases = this.releasesWanted; this.feedWanted = false; this.releasesWanted = false; void this.run(() => this.refresh({ feed: wanted, releases: wantReleases }), false); }, 1000);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { const wanted = this.feedWanted, wantReleases = this.releasesWanted; this.feedWanted = false; this.releasesWanted = false; void this.run(() => this.refresh({ feed: wanted, releases: wantReleases }), false); }, 1000);
+    this.timer?.unref?.();
   }
   resetPollBackoff() {
     this.pollDelay = 60000;
@@ -635,14 +644,26 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // until a cycle succeeds, and for at most START_QUIET_MS, only such a failure retries in START_RETRY_MS and logs nothing
   // (0.1.0-dev.6; every start logged one notify.failed before). Any other failure is logged at once.
   async run(action, showError = true) {
-    try { return await action(); }
+    try {
+      const result = await action();
+      if (!showError) this.notReadySince = 0;
+      return result;
+    }
     catch (error) {
       if (!this.active) return;
       const message = error?.message || "Orbit notifications are unavailable.";
       if (!showError && error?.transient) return;
-      if (!showError && error?.notReady === true && !this.cycled && this.readySince && Date.now() - this.readySince < START_QUIET_MS) {
-        clearTimeout(this.startTimer); this.startTimer = setTimeout(() => this.schedule(), START_RETRY_MS);
-        return;
+      const waitingReady = error?.notReady === true
+        || message === "Local reminders are not ready."
+        || message === "本机提醒尚未就绪。";
+      if (!showError && waitingReady) {
+        const since = !this.cycled && this.readySince ? (this.notReadySince ||= this.readySince) : (this.notReadySince ||= Date.now());
+        if (Date.now() - since < START_QUIET_MS) {
+          clearTimeout(this.startTimer);
+          this.startTimer = setTimeout(() => this.schedule(), START_RETRY_MS);
+          this.startTimer?.unref?.();
+          return;
+        }
       }
       if (message !== this.lastError) this.logger?.warn("notify.failed", { error: message });
       this.lastError = message; if (showError) new Notice(t(this.lastError)); this.changed();
@@ -681,6 +702,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   saveDevice(patch, { quiet = false } = {}) {
     this.device = { ...this.device, ...patch };
+    if ("titles" in patch) this.todoListMemo = null;
+    if ("seen" in patch) this.arrivalsMemo = null;
     const { legacy, ...kept } = this.device;
     try {
       if (typeof this.app.saveLocalStorage === "function") this.app.saveLocalStorage(DEVICE, kept);
@@ -785,7 +808,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerDomEvent(el, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
     for (const name of ["orbit-notify:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed", "orbit-identity:lifecycle"]) this.registerEvent(this.app.workspace.on(name, () => this.queueCount()));
   }
-  queueCount() { if (!this.active || !this.countEl) return; clearTimeout(this.countTimer); this.countTimer = setTimeout(() => { void this.renderCount(); }, 250); }
+  queueCount(delay = 250) {
+    if (!this.active || !this.countEl) return;
+    clearTimeout(this.countTimer);
+    this.countTimer = setTimeout(() => { void this.renderCount(); }, delay);
+    this.countTimer?.unref?.();
+  }
   async renderCount() {
     const el = this.countEl, generation = (this.countGeneration = (this.countGeneration || 0) + 1);
     let open = 0, unread = 0;
@@ -845,7 +873,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         // in this cycle reports its own.
         this.lastError = "";
         await this.delivery.refresh(actor, { reminders: snapshot.rows, feedHealthy: this.feed.healthy(actor), analyzed: path => this.analyzed(path), held: path => this.feed.held(actor, path) }, api);
-        this.cycled = true;
+        this.cycled = true; this.notReadySince = 0;
       } while (this.refreshPending && this.active);
       const { at: _at, ...now } = this.feed?.status || {}, { at: _before, ...before } = JSON.parse(status);
       if (changed || this.delivery.state !== state || JSON.stringify(now) !== JSON.stringify(before) || error !== this.lastError) this.changed();
@@ -905,7 +933,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async markAllRead() {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
     const { actor, api, rows } = await this.snapshot();
-    this.markActivity(this.activityEntries(actor, api, rows).flatMap(entry => entry.rows).filter(row => !row.read).map(row => row.id), true);
+    const unreadIds = this.activityEntries(actor, api, rows).flatMap(entry => entry.rows).filter(row => !row.read).map(row => row.id);
+    if (unreadIds.length) this.markActivity(unreadIds, true, actor);
   }
   async snooze(id, milliseconds, expectedActor) {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
@@ -1353,9 +1382,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const list = this.checkIds(ids);
     if (typeof read !== "boolean") throw new Error("read must be true or false.");
     const { actor, api, rows: reminders } = await this.snapshot(), activity = this.activityMap(actor, api, reminders);
-    const rows = list.filter(id => activity.has(id) && activity.get(id).read !== read), todos = list.filter(id => !activity.has(id) && this.todoRead(id) !== read);
-    if (rows.length) this.markActivity(rows, read);
-    if (todos.length) this.markTodos(todos, read);
+    const rows = list.filter(id => activity.has(id) && activity.get(id).read !== read), todos = list.filter(id => !activity.has(id) && this.todoRead(id, actor) !== read);
+    if (rows.length) this.markActivity(rows, read, actor);
+    if (todos.length) this.markTodos(todos, read, { actor });
     return { updated: rows.length + todos.length };
   }
   // Every activity row (feed rows and mention reminders) by ID, as Activity shows it now.
@@ -1364,15 +1393,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async archiveIds(ids) {
     const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor, Date.now(), { record: false }), activity = this.activityMap(actor, api, rows);
     const open = new Map(lists.open.map(row => [row.id, row])), wanted = list.filter(id => open.has(id)), news = list.filter(id => activity.has(id) && !activity.get(id).read);
-    if (wanted.length) this.archiveTodos(wanted, [...open.values()]);
-    if (news.length) this.markActivity(news, true);
+    if (wanted.length) this.archiveTodos(wanted, [...open.values()], actor);
+    if (news.length) this.markActivity(news, true, actor);
     return { updated: wanted.length + news.length };
   }
   async restoreIds(ids) {
     const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor, Date.now(), { record: false }), activity = this.activityMap(actor, api, rows);
-    const archived = new Set(lists.archived.filter(row => !row.acknowledged).map(row => row.id)), wanted = list.filter(id => archived.has(id)), news = list.filter(id => activity.get(id)?.read === true);
-    for (const id of wanted) this.restoreTodo(id);
-    if (news.length) this.markActivity(news, false);
+    const archivedById = new Map(lists.archived.filter(row => !row.acknowledged).map(row => [row.id, row]));
+    const wanted = list.filter(id => archivedById.has(id)), news = list.filter(id => activity.get(id)?.read === true);
+    for (const id of wanted) this.restoreTodo(id, archivedById.get(id), actor);
+    if (news.length) this.markActivity(news, false, actor);
     return { updated: wanted.length + news.length };
   }
   menuView() { return this.app.workspace.getLeavesOfType?.(VIEW)?.[0]?.view || null; }
@@ -3413,7 +3443,7 @@ module.exports = __orbitUse("orbit-core/collab/changes.js");
 // Further helpers: listChanges(app, path) reads a note's changes from Git (read-only), lastSeen/markSeen keep when the
 // member last looked at a note's changes (device-local, per account), and readChange(app, change) reads both versions.
 const { normalize } = __orbitUse("orbit-core/collab/excerpt.js");
-const { lineDiff, diffKeys, hunkWords } = __orbitUse("orbit-core/ui/diff.js");
+const { lineDiff, diffKeys, hunkWords, trimTrailingSpace, MAX_EDITS } = __orbitUse("orbit-core/ui/diff.js");
 const { GitHistory, gitBinary, watchHead } = __orbitUse("orbit-core/node/git-history.js");
 const { parseTrailers } = __orbitUse("orbit-core/collab/editing.js");
 const { revealInNote, flashChanges, flashSections, CHANGE_MS } = __orbitUse("orbit-core/collab/reveal.js");
@@ -3634,8 +3664,10 @@ async function changeSizes(app, changes) {
     const specs = valid.flatMap(change => [change.base && change.oldPath ? `${change.base}:${change.oldPath}` : "", `${change.head}:${change.path}`]).filter(Boolean);
     const blobs = await git.blobs(specs);
     for (const change of valid) {
-      const before = change.base && change.oldPath ? blobText(blobs, `${change.base}:${change.oldPath}`) : "", after = blobText(blobs, `${change.head}:${change.path}`);
-      if (before !== null && after !== null) result.set(change, sizes(lineDiff(before, after)));
+      const specA = change.base && change.oldPath ? `${change.base}:${change.oldPath}` : "";
+      const specB = `${change.head}:${change.path}`;
+      const before = specA ? blobText(blobs, specA) : "", after = blobText(blobs, specB);
+      if (before !== null && after !== null) result.set(change, sizes(lineDiff(before, after, { words: false, oidA: specA || "EMPTY", oidB: specB })));
     }
     return result;
   });
@@ -3655,9 +3687,15 @@ function frontmatterEnd(lines) {
   for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
   return -1;
 }
+const headMarksCache = new WeakMap();
 // What head added or changed, in head's lines: { lines: [line], marks: [{ line, from, to }] } (words of lines that were
 // replaced one for one, whole lines otherwise), and where a pure deletion happened (`gaps`).
 function headMarks(diff) {
+  const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null;
+  if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length
+    && cached.wordsReady === (diff.hunks.length === 0 || diff.hunks[0].words !== null)) {
+    return cached.value;
+  }
   const lines = new Set(), marks = [], gaps = [], skip = frontmatterEnd(diff.b);
   for (const h of diff.hunks) {
     if (h.b1 === h.b0) { gaps.push(h.b0); continue; }
@@ -3669,19 +3707,37 @@ function headMarks(diff) {
       else if (!pair || pair.added.length || pair.removed.length) lines.add(j);
     }
   }
-  return { lines: [...lines], marks, gaps: gaps.filter(line => line > skip) };
+  const value = { lines: [...lines], marks, gaps: gaps.filter(line => line > skip) };
+  if (diff?.hunks) {
+    headMarksCache.set(diff.hunks, {
+      aLen: diff.a.length,
+      bLen: diff.b.length,
+      hunksLen: diff.hunks.length,
+      wordsReady: diff.hunks.length === 0 || diff.hunks[0].words !== null,
+      value,
+    });
+  }
+  return value;
 }
 // Head's lines in the current text (a second diff when the note changed since head): line → current line, for the
 // lines that are still the same.
 function lineMap(head, current) {
   const map = new Map();
-  if (head.length === current.length && head.every((line, index) => line === current[index])) { head.forEach((_, index) => map.set(index, index)); return map; }
-  const key = line => line.replace(/\s+$/, "");
-  let a = 0, b = 0;
-  for (const h of [...diffKeys(head.map(key), current.map(key)), { a0: head.length, a1: head.length, b0: current.length, b1: current.length }]) {
+  const hLen = head.length, cLen = current.length;
+  let prefix = 0;
+  while (prefix < hLen && prefix < cLen && head[prefix] === current[prefix]) {
+    map.set(prefix, prefix);
+    prefix++;
+  }
+  if (prefix === hLen && prefix === cLen) return map;
+  const hunks = diffKeys(head, current, MAX_EDITS, trimTrailingSpace);
+  let a = prefix, b = prefix;
+  for (let idx = 0; idx < hunks.length; idx++) {
+    const h = hunks[idx];
     while (a < h.a0 && b < h.b0) map.set(a++, b++);
     a = h.a1; b = h.b1;
   }
+  while (a < hLen && b < cLen) map.set(a++, b++);
   return map;
 }
 
@@ -3825,25 +3881,25 @@ function trailAt(headings, line) {
 // lines aside, as Maps from the line (trailing white space removed) to the login; a later step wins. Content, not
 // positions, so steps on parallel branches that a merge joined still count.
 function lineOwners(steps) {
-  const added = new Map(), removed = new Map(), key = line => line.replace(/\s+$/, "");
+  const added = new Map(), removed = new Map();
   for (const step of steps) {
     const a = String(step.before ?? "").split("\n"), b = String(step.after ?? "").split("\n");
-    for (const h of diffKeys(a.map(key), b.map(key))) {
-      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(key(a[i]), step.editor || "");
-      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(key(b[j]), step.editor || "");
+    for (const h of diffKeys(a, b, MAX_EDITS, trimTrailingSpace)) {
+      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(trimTrailingSpace(a[i]), step.editor || "");
+      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(trimTrailingSpace(b[j]), step.editor || "");
     }
   }
   return { added, removed };
 }
 async function lineOwnersAsync(steps, { budgetMs = 14, shouldStop = () => false } = {}) {
-  const added = new Map(), removed = new Map(), key = line => line.replace(/\s+$/, "");
+  const added = new Map(), removed = new Map();
   let sliceStart = Date.now();
   for (const step of steps) {
     if (shouldStop()) return null;
     const a = String(step.before ?? "").split("\n"), b = String(step.after ?? "").split("\n");
-    for (const h of diffKeys(a.map(key), b.map(key))) {
-      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(key(a[i]), step.editor || "");
-      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(key(b[j]), step.editor || "");
+    for (const h of diffKeys(a, b, MAX_EDITS, trimTrailingSpace)) {
+      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(trimTrailingSpace(a[i]), step.editor || "");
+      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(trimTrailingSpace(b[j]), step.editor || "");
     }
     if (Date.now() - sliceStart >= budgetMs) {
       await yieldTurn();
@@ -3855,11 +3911,24 @@ async function lineOwnersAsync(steps, { budgetMs = 14, shouldStop = () => false 
 }
 // The members whose steps made a hunk of the net diff (none for a hunk nobody's steps explain, such as blank lines).
 function hunkOwners(diff, h, owners) {
-  const found = new Set(), key = line => line.replace(/\s+$/, "");
-  for (let i = h.a0; i < h.a1; i++) if (diff.a[i].trim() && owners.removed.has(key(diff.a[i]))) found.add(owners.removed.get(key(diff.a[i])));
-  for (let j = h.b0; j < h.b1; j++) if (diff.b[j].trim() && owners.added.has(key(diff.b[j]))) found.add(owners.added.get(key(diff.b[j])));
+  const found = new Set();
+  for (let i = h.a0; i < h.a1; i++) {
+    if (!diff.a[i].trim()) continue;
+    const k = trimTrailingSpace(diff.a[i]);
+    if (owners.removed.has(k)) found.add(owners.removed.get(k));
+  }
+  for (let j = h.b0; j < h.b1; j++) {
+    if (!diff.b[j].trim()) continue;
+    const k = trimTrailingSpace(diff.b[j]);
+    if (owners.added.has(k)) found.add(owners.added.get(k));
+  }
   return [...found];
 }
+
+const diffModelWeakCache = new WeakMap();
+const diffModelOidCache = new Map();
+const DIFF_MODEL_CACHE_MAX = 128;
+
 // The rows of a net diff, as the view shows them: segments in order, each a block ({ type: "block", trail, hunks, rows })
 // or a fold of unchanged new lines ({ type: "fold", from, to, leading, trailing }). A block's rows are context rows
 // ({ kind: "context", a, b }) and changes ({ kind: "change", removed: [a], added: [b] }); `a` is -1 for a line whose old
@@ -3868,35 +3937,77 @@ function hunkOwners(diff, h, owners) {
 // `props`, front matter lines are left out (the view shows them as property chips); the empty last line of a text that
 // ends with a line break is never shown. `trail` names the headings above the block's first change; `old` maps each new line
 // to its old line (-1 for a changed one).
-function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT, minFold = MIN_FOLD } = {}) {
+function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT, minFold = MIN_FOLD, oidA = "", oidB = "" } = {}) {
+  const fullHunks = hunks === diff.hunks;
+  const optKey = `${props ? 1 : 0}:${context}:${minFold}`;
+  const oidKey = fullHunks && oidA && oidB ? `${oidA}\0${oidB}\0${optKey}` : "";
+  if (oidKey) {
+    const byOid = diffModelOidCache.get(oidKey);
+    if (byOid && byOid.aLen === diff.a.length && byOid.bLen === diff.b.length && byOid.hunksLen === diff.hunks.length) {
+      diffModelOidCache.delete(oidKey);
+      diffModelOidCache.set(oidKey, byOid);
+      return byOid.result;
+    }
+  }
+  if (fullHunks && diff?.hunks) {
+    const bucket = diffModelWeakCache.get(diff.hunks);
+    const entry = bucket?.get(optKey);
+    if (entry && entry.aLen === diff.a.length && entry.bLen === diff.b.length && entry.hunksLen === diff.hunks.length
+      && entry.firstB === diff.b[0] && entry.lastB === diff.b[diff.b.length - 1]) {
+      return entry.result;
+    }
+  }
+
   const skipA = props ? -1 : frontmatterEnd(diff.a), skipB = props ? -1 : frontmatterEnd(diff.b);
-  const endB = diff.b.length - (diff.b.length > 1 && diff.b.at(-1) === "" ? 1 : 0), start = skipB + 1;
+  const endB = diff.b.length - (diff.b.length > 1 && diff.b[diff.b.length - 1] === "" ? 1 : 0), start = skipB + 1;
   const old = new Int32Array(diff.b.length).fill(-1);
   let a = 0, b = 0;
-  for (const h of [...diff.hunks, { a0: diff.a.length, a1: diff.a.length, b0: diff.b.length, b1: diff.b.length }]) { while (a < h.a0 && b < h.b0) old[b++] = a++; a = h.a1; b = h.b1; }
+  for (let i = 0; i < diff.hunks.length; i++) {
+    const h = diff.hunks[i];
+    while (a < h.a0 && b < h.b0) old[b++] = a++;
+    a = h.a1; b = h.b1;
+  }
+  while (a < diff.a.length && b < diff.b.length) old[b++] = a++;
+
   const shown = [];
   for (const h of hunks) {
     const a0 = Math.max(h.a0, skipA + 1), b0 = Math.max(h.b0, start), a1 = Math.max(a0, h.a1), b1 = Math.max(b0, Math.min(h.b1, endB));
     if (a1 > a0 || b1 > b0) shown.push({ h, a0, a1, b0, b1 });
   }
   const segments = [], headings = headingsOf(diff.b, skipB);
-  if (!shown.length) return { segments, headings, old };
-  let block = null;
-  const open = line => { block = { type: "block", trail: trailAt(headings, line), hunks: [], rows: [] }; segments.push(block); };
-  const same = (from, to) => { for (let j = from; j < to; j++) block.rows.push({ kind: "context", a: old[j], b: j }); };
-  for (let k = 0; k <= shown.length; k++) {
-    const prev = shown[k - 1], next = shown[k], g0 = prev ? prev.b1 : start, g1 = Math.max(g0, next ? next.b0 : endB);
-    const head = prev ? Math.min(g1, g0 + context) : g0, tail = next ? Math.max(head, g1 - context) : g1;
-    if (prev) same(g0, head);
-    if (tail - head >= minFold) { segments.push({ type: "fold", from: head, to: tail, leading: !prev, trailing: !next }); block = null; }
-    else if (tail > head) { if (!block) open(next ? next.b0 : head); same(head, tail); }
-    if (!next) break;
-    if (!block) open(next.b0);
-    same(tail, g1);
-    block.rows.push({ kind: "change", removed: Array.from({ length: next.a1 - next.a0 }, (_, i) => next.a0 + i), added: Array.from({ length: next.b1 - next.b0 }, (_, j) => next.b0 + j) });
-    block.hunks.push(next.h);
+  const result = { segments, headings, old };
+  if (shown.length) {
+    let block = null;
+    const open = line => { block = { type: "block", trail: trailAt(headings, line), hunks: [], rows: [] }; segments.push(block); };
+    const same = (from, to) => { for (let j = from; j < to; j++) block.rows.push({ kind: "context", a: old[j], b: j }); };
+    for (let k = 0; k <= shown.length; k++) {
+      const prev = shown[k - 1], next = shown[k], g0 = prev ? prev.b1 : start, g1 = Math.max(g0, next ? next.b0 : endB);
+      const head = prev ? Math.min(g1, g0 + context) : g0, tail = next ? Math.max(head, g1 - context) : g1;
+      if (prev) same(g0, head);
+      if (tail - head >= minFold) { segments.push({ type: "fold", from: head, to: tail, leading: !prev, trailing: !next }); block = null; }
+      else if (tail > head) { if (!block) open(next ? next.b0 : head); same(head, tail); }
+      if (!next) break;
+      if (!block) open(next.b0);
+      same(tail, g1);
+      block.rows.push({ kind: "change", removed: Array.from({ length: next.a1 - next.a0 }, (_, i) => next.a0 + i), added: Array.from({ length: next.b1 - next.b0 }, (_, j) => next.b0 + j) });
+      block.hunks.push(next.h);
+    }
   }
-  return { segments, headings, old };
+
+  if (fullHunks && diff?.hunks) {
+    let bucket = diffModelWeakCache.get(diff.hunks);
+    if (!bucket) { bucket = new Map(); diffModelWeakCache.set(diff.hunks, bucket); }
+    const meta = { aLen: diff.a.length, bLen: diff.b.length, hunksLen: diff.hunks.length, firstB: diff.b[0], lastB: diff.b[diff.b.length - 1], result };
+    bucket.set(optKey, meta);
+    if (oidKey) {
+      diffModelOidCache.set(oidKey, meta);
+      if (diffModelOidCache.size > DIFF_MODEL_CACHE_MAX) {
+        const oldest = diffModelOidCache.keys().next().value;
+        if (oldest !== undefined) diffModelOidCache.delete(oldest);
+      }
+    }
+  }
+  return result;
 }
 
 // ----- Seen marks: when the member last looked at a note's changes, on this device, per account. -----
@@ -4522,7 +4633,9 @@ function viewClass() {
       let count = 0;
       for (const [change, pair] of texts) {
         if (stale()) return;
-        const key = keyOf(change), diff = lineDiff(pair.before, pair.after, { words: false }), facts = { ...sizes(diff), summary: changeSummary(diff, change) };
+        const specA = change.base && (change.oldPath ?? change.path) ? `${change.base}:${change.oldPath ?? change.path}` : "EMPTY";
+        const specB = `${change.head}:${change.path}`;
+        const key = keyOf(change), diff = lineDiff(pair.before, pair.after, { words: false, oidA: specA, oidB: specB }), facts = { ...sizes(diff), summary: changeSummary(diff, change) };
         this.facts.set(key, facts);
         const row = this.rowOf(change === this.sinceChange ? "since" : key), num = row?.querySelector(".mod-num"), detail = row?.querySelector(".mod-detail");
         if (num) { num.replaceChildren(); stats(num, facts); }
@@ -4614,12 +4727,20 @@ function viewClass() {
         return;
       }
       if (serial !== this.diffSerial || this.closed) return;
-      const diff = lineDiff(texts.before, texts.after, { words: false });
-      this.model = { chosen, diff, owners, size: sizes(diff) };
+      const specA = chosen.change.base && (chosen.change.oldPath ?? chosen.change.path) ? `${chosen.change.base}:${chosen.change.oldPath ?? chosen.change.path}` : "EMPTY";
+      const specB = `${chosen.change.head}:${chosen.change.path}`;
+      const diff = lineDiff(texts.before, texts.after, { words: false, oidA: specA, oidB: specB });
+      this.model = { chosen, diff, owners, size: sizes(diff), oidA: specA, oidB: specB, hunkOwnersCache: new WeakMap() };
       report(this.app, "perf", "changes.diff", { ms: Date.now() - started, data: { lines: diff.b.length, hunks: diff.hunks.length, changes: chosen.steps.length } });
       this.renderDiff({ top: true });
     }
-    ownersOf(h) { const { owners, diff } = this.model; return owners.only !== undefined ? [owners.only] : hunkOwners(diff, h, owners); }
+    ownersOf(h) {
+      const { owners, diff, hunkOwnersCache } = this.model;
+      if (owners.only !== undefined) return [owners.only];
+      let cached = hunkOwnersCache?.get(h);
+      if (!cached) { cached = hunkOwners(diff, h, owners); hunkOwnersCache?.set(h, cached); }
+      return cached;
+    }
     // The caption, the property chips (unless 含属性 is on), then blocks of changes and folds of unchanged lines; blocks
     // after the first screen are placeholders until they come near the viewport.
     renderDiff({ top = false } = {}) {
@@ -4636,7 +4757,7 @@ function viewClass() {
           if (before && after) this.properties(propertyChanges(before, after)); else props = true;
         }
       }
-      const model = diffModel(diff, { hunks, props });
+      const model = diffModel(diff, { hunks, props, oidA: this.model.oidA || "", oidB: this.model.oidB || "" });
       this.old = model.old;
       if (!diff.hunks.length) kit.empty(this.pane, { icon: "git-compare", text: t("No difference: the text is as it was before this change.") });
       else if (!model.segments.length) kit.empty(this.pane, this.filter.size && !hunks.length ? { icon: "users", text: t("No changes by the chosen members here.") } : { icon: "file-text", text: t("Only properties changed; the text is the same.") });
@@ -6452,8 +6573,50 @@ module.exports = {
 // Inputs are arrays of keys; the result is hunks of half-open ranges { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1).
 // Past MAX_EDITS edits, the region between the common prefix and suffix becomes one hunk.
 const MAX_EDITS = 1000;
+const LINE_DIFF_CACHE_MAX = 96;
+const MAX_CACHE_CHARS = 524288;
 
-function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget) {
+let scratchA = new Int32Array(256);
+let scratchB = new Int32Array(256);
+let scratchVf = new Int32Array(512);
+let scratchVb = new Int32Array(512);
+const scratchSnake = new Int32Array(6);
+let scratchBusy = false;
+let nextDiffCacheId = 1;
+const lineDiffByKey = new Map();
+
+function trimTrailingSpace(line) {
+  const len = line.length;
+  if (!len) return line;
+  const last = line.charCodeAt(len - 1);
+  if (last > 32 && last < 160) return line;
+  let end = len;
+  while (end > 0) {
+    const code = line.charCodeAt(end - 1);
+    if (code === 32 || (code >= 9 && code <= 13) || (code >= 160 && /\s/.test(line[end - 1]))) end--;
+    else break;
+  }
+  return end === len ? line : line.slice(0, end);
+}
+
+function fastTextHash(str) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const len = str.length;
+  const step = len > 4096 ? Math.max(1, (len / 2048) | 0) : 1;
+  for (let i = 0; i < len; i += step) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  if (step > 1 && len > 0) {
+    const tail = str.charCodeAt(len - 1);
+    h1 = Math.imul(h1 ^ tail, 0x01000193);
+  }
+  return `${h1 >>> 0}:${h2 >>> 0}`;
+}
+
+function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake) {
   const n = a1 - a0;
   const m = b1 - b0;
   const delta = n - m;
@@ -6480,8 +6643,14 @@ function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget) {
         const c = delta - k;
         if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[offset + c]) {
           const total = 2 * d - 1;
-          if (total > budget) return null;
-          return { x0: a0 + xs0, y0: b0 + ys0, x1: a0 + x, y1: b0 + y, leftBudget: d, rightBudget: d - 1 };
+          if (total > budget) return false;
+          outSnake[0] = a0 + xs0;
+          outSnake[1] = b0 + ys0;
+          outSnake[2] = a0 + x;
+          outSnake[3] = b0 + y;
+          outSnake[4] = d;
+          outSnake[5] = d - 1;
+          return true;
         }
       }
     }
@@ -6503,17 +6672,23 @@ function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget) {
       if (!odd) {
         const k = delta - c;
         if (k >= -d && k <= d && vf[offset + k] >= n - u) {
-          return { x0: a0 + n - u, y0: b0 + m - v, x1: a0 + n - us0, y1: b0 + m - vs0, leftBudget: d, rightBudget: d };
+          outSnake[0] = a0 + n - u;
+          outSnake[1] = b0 + m - v;
+          outSnake[2] = a0 + n - us0;
+          outSnake[3] = b0 + m - vs0;
+          outSnake[4] = d;
+          outSnake[5] = d;
+          return true;
         }
       }
     }
   }
-  return null;
+  return false;
 }
 
 function pushHunk(out, a0, a1, b0, b1) {
   if (a0 === a1 && b0 === b1) return;
-  const last = out.at(-1);
+  const last = out.length ? out[out.length - 1] : null;
   if (last && last.a1 === a0 && last.b1 === b0) {
     last.a1 = a1;
     last.b1 = b1;
@@ -6522,7 +6697,7 @@ function pushHunk(out, a0, a1, b0, b1) {
   }
 }
 
-function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out) {
+function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out, outSnake, shiftA, shiftB) {
   while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
   while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
   const n = a1 - a0;
@@ -6530,44 +6705,104 @@ function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out) {
   if (!n && !m) return true;
   if (!n || !m) {
     if (n + m > budget) return false;
-    pushHunk(out, a0, a1, b0, b1);
+    pushHunk(out, a0 + shiftA, a1 + shiftA, b0 + shiftB, b1 + shiftB);
     return true;
   }
-  const snake = findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget);
-  if (!snake) return false;
-  if (!bisect(A, B, a0, snake.x0, b0, snake.y0, vf, vb, offset, snake.leftBudget, out)) return false;
-  return bisect(A, B, snake.x1, a1, snake.y1, b1, vf, vb, offset, snake.rightBudget, out);
+  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake)) return false;
+  const x0 = outSnake[0], y0 = outSnake[1], x1 = outSnake[2], y1 = outSnake[3];
+  const leftBudget = outSnake[4], rightBudget = outSnake[5];
+  if (!bisect(A, B, a0, x0, b0, y0, vf, vb, offset, leftBudget, out, outSnake, shiftA, shiftB)) return false;
+  return bisect(A, B, x1, a1, y1, b1, vf, vb, offset, rightBudget, out, outSnake, shiftA, shiftB);
 }
 
-function diffKeys(a, b, maxEdits = MAX_EDITS) {
-  const ids = new Map();
-  const intern = key => {
-    let id = ids.get(key);
-    if (id === undefined) { id = ids.size; ids.set(key, id); }
-    return id;
-  };
-  const A = Int32Array.from(a, intern);
-  const B = Int32Array.from(b, intern);
+function ensureInt32Capacity(buf, needed) {
+  if (buf.length >= needed) return buf;
+  let size = buf.length || 256;
+  while (size < needed) size *= 2;
+  return new Int32Array(size);
+}
+
+function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
   let start = 0;
-  let endA = A.length;
-  let endB = B.length;
-  while (start < endA && start < endB && A[start] === B[start]) start++;
-  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
+  let endA = a.length;
+  let endB = b.length;
+  if (!keyOf) {
+    while (start < endA && start < endB && a[start] === b[start]) start++;
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  } else {
+    while (start < endA && start < endB && (a[start] === b[start] || keyOf(a[start]) === keyOf(b[start]))) start++;
+    while (endA > start && endB > start && (a[endA - 1] === b[endB - 1] || keyOf(a[endA - 1]) === keyOf(b[endB - 1]))) { endA--; endB--; }
+  }
+
   const n = endA - start;
   const m = endB - start;
-  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
   if (!n && !m) return [];
-  if (!n || !m) return n + m <= maxEdits ? whole : whole;
-  if (maxEdits <= 0) return whole;
+  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n || !m || maxEdits <= 0) return whole;
 
   const limit = Math.min(n + m, maxEdits);
   const half = Math.ceil(limit / 2);
   const offset = half + 1;
-  const vf = new Int32Array(2 * offset + 3);
-  const vb = new Int32Array(2 * offset + 3);
-  const out = [];
-  if (!bisect(A, B, start, endA, start, endB, vf, vb, offset, limit, out)) return whole;
-  return out;
+  const vLen = 2 * offset + 3;
+
+  const useScratch = !scratchBusy;
+  if (useScratch) scratchBusy = true;
+  try {
+    let A, B, vf, vb, snake;
+    if (useScratch) {
+      scratchA = ensureInt32Capacity(scratchA, n);
+      scratchB = ensureInt32Capacity(scratchB, m);
+      scratchVf = ensureInt32Capacity(scratchVf, vLen);
+      scratchVb = ensureInt32Capacity(scratchVb, vLen);
+      A = scratchA;
+      B = scratchB;
+      vf = scratchVf;
+      vb = scratchVb;
+      snake = scratchSnake;
+    } else {
+      A = new Int32Array(n);
+      B = new Int32Array(m);
+      vf = new Int32Array(vLen);
+      vb = new Int32Array(vLen);
+      snake = new Int32Array(6);
+    }
+
+    const ids = new Map();
+    let nextId = 0;
+    if (!keyOf) {
+      for (let i = 0; i < n; i++) {
+        const k = a[start + i];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        A[i] = id;
+      }
+      for (let j = 0; j < m; j++) {
+        const k = b[start + j];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        B[j] = id;
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const k = keyOf(a[start + i]);
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        A[i] = id;
+      }
+      for (let j = 0; j < m; j++) {
+        const k = keyOf(b[start + j]);
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        B[j] = id;
+      }
+    }
+
+    const out = [];
+    if (!bisect(A, B, 0, n, 0, m, vf, vb, offset, limit, out, snake, start, start)) return whole;
+    return out;
+  } finally {
+    if (useScratch) scratchBusy = false;
+  }
 }
 
 // Words for word-level highlights: runs of letters or digits, single CJK characters, runs of
@@ -6577,9 +6812,13 @@ function words(text) { return String(text ?? "").match(WORD) || []; }
 
 // The changed character ranges of two lines (or blocks): { removed: [[from, to]] in a, added: [[from, to]] in b }.
 function wordRanges(a, b, maxEdits = 400) {
-  const left = words(a), right = words(b), removed = [], added = [];
-  const offsets = list => { const starts = [0]; for (const word of list) starts.push(starts.at(-1) + word.length); return starts; };
-  const sa = offsets(left), sb = offsets(right);
+  const sA = String(a ?? ""), sB = String(b ?? "");
+  if (sA === sB) return { removed: [], added: [] };
+  const left = words(sA), right = words(sB), removed = [], added = [];
+  const sa = new Int32Array(left.length + 1);
+  for (let i = 0; i < left.length; i++) sa[i + 1] = sa[i] + left[i].length;
+  const sb = new Int32Array(right.length + 1);
+  for (let i = 0; i < right.length; i++) sb[i + 1] = sb[i] + right[i].length;
   const push = (list, starts, tokens, from, to) => {
     while (from < to && !tokens[from].trim()) from++;
     while (to > from && !tokens[to - 1].trim()) to--;
@@ -6603,20 +6842,58 @@ function hunkWords(diff, h) {
   return pairs;
 }
 
+function splitNormalizedLines(raw) {
+  const str = String(raw ?? "");
+  return (str.indexOf("\r") >= 0 ? str.replace(/\r\n?/g, "\n") : str).split("\n");
+}
+
 // A line diff for display: hunks over raw lines. Pass `{ words: false }` to defer wordRanges until render (`PERF-06`).
-function lineDiff(before, after, { words: computeWords = true } = {}) {
-  const a = String(before ?? "").replace(/\r\n?/g, "\n").split("\n"), b = String(after ?? "").replace(/\r\n?/g, "\n").split("\n");
-  const key = line => line.replace(/\s+$/, "");
-  const list = diffKeys(a.map(key), b.map(key));
-  const diff = { a, b, hunks: list };
+function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "" } = {}) {
+  const sA = String(before ?? ""), sB = String(after ?? "");
+  const canCache = sA.length + sB.length <= MAX_CACHE_CHARS;
+  const cacheKey = canCache
+    ? (oidA && oidB ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
+    : "";
+  if (cacheKey) {
+    const hit = lineDiffByKey.get(cacheKey);
+    if (hit && ((oidA && oidB) || (hit.rawA === sA && hit.rawB === sB))) {
+      lineDiffByKey.delete(cacheKey);
+      lineDiffByKey.set(cacheKey, hit);
+      if (computeWords && !hit.wordsComputed) {
+        for (const h of hit.hunks) hunkWords(hit, h);
+        hit.wordsComputed = true;
+      }
+      return { a: hit.a, b: hit.b, hunks: hit.hunks, _cacheId: hit._cacheId };
+    }
+  }
+
+  const a = splitNormalizedLines(sA), b = splitNormalizedLines(sB);
+  const list = diffKeys(a, b, MAX_EDITS, trimTrailingSpace);
+  const diff = { a, b, hunks: list, _cacheId: nextDiffCacheId++ };
   for (const h of list) {
     h.words = null;
     if (computeWords) hunkWords(diff, h);
   }
+
+  if (cacheKey) {
+    lineDiffByKey.set(cacheKey, {
+      rawA: oidA && oidB ? "" : sA,
+      rawB: oidA && oidB ? "" : sB,
+      a,
+      b,
+      hunks: list,
+      wordsComputed: Boolean(computeWords),
+      _cacheId: diff._cacheId,
+    });
+    if (lineDiffByKey.size > LINE_DIFF_CACHE_MAX) {
+      const oldest = lineDiffByKey.keys().next().value;
+      if (oldest !== undefined) lineDiffByKey.delete(oldest);
+    }
+  }
   return diff;
 }
 
-module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, MAX_EDITS };
+module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, trimTrailingSpace, MAX_EDITS };
 
 },
 "orbit-notify/src/excerpts.js": (module, exports) => {
@@ -8690,6 +8967,8 @@ const PHYSICAL_TTL = 2000;
 const PHYSICAL_BACKSTOP = 600000;
 const PHYSICAL_MAX = 20000;
 const physicalChecks = new Map();
+const baseRealpaths = new Map();
+const dirRealpaths = new Map();
 
 function normalizePath(value) {
   return String(value ?? "").replace(/\\/g, "/");
@@ -8730,6 +9009,33 @@ function safePath(path, extension = "md") {
 
 function forgetPhysicalPaths() {
   physicalChecks.clear();
+  baseRealpaths.clear();
+  dirRealpaths.clear();
+}
+
+function resolveBaseRealpath(fs, base, now) {
+  const cached = baseRealpaths.get(base);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
+  if (!fs.existsSync(base)) return null;
+  const root = fs.realpathSync(base);
+  if (baseRealpaths.size >= 256) baseRealpaths.clear();
+  baseRealpaths.set(base, { at: now, root });
+  return root;
+}
+
+function resolveDirEntry(fs, paths, base, root, relDir, now) {
+  const key = `${base}\0${relDir}`;
+  const cached = dirRealpaths.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
+  const dirTarget = fs.realpathSync(paths.join(base, relDir));
+  const resolved = paths.relative(root, dirTarget);
+  const visible = resolved.split(paths.sep).join("/");
+  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || Boolean(resolved && !safePath(`${visible}/probe.md`));
+  const entry = { at: now, visible, outside };
+  if (dirRealpaths.size >= 4096) dirRealpaths.clear();
+  dirRealpaths.set(key, entry);
+  return entry;
 }
 
 function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
@@ -8741,9 +9047,36 @@ function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
   } catch {
     return;
   }
-  if (!base || !fs.existsSync(base)) return;
-  const root = fs.realpathSync(base);
+  if (!base) return;
+  const now = Date.now();
+  const root = resolveBaseRealpath(fs, base, now);
+  if (!root) return;
   let candidate = paths.join(base, relative);
+  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (!stat.isSymbolicLink()) {
+        const slash = relative.lastIndexOf("/");
+        if (slash < 0) {
+          if (!safePath(`${relative}/probe.md`)) {
+            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+          }
+          return;
+        }
+        const relDir = relative.slice(0, slash);
+        const leaf = relative.slice(slash + 1);
+        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
+        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
+        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
+          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+        }
+        return;
+      }
+    } catch (error) {
+      if (error?.physical === true) throw error;
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
   while (true) {
     try {
       fs.lstatSync(candidate);
@@ -9834,6 +10167,13 @@ const KINDS = Object.freeze({
 // (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
 // page carries no status (other values, such as review or draft, stay).
 const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
+const ORDER_SET = new Set(ORDER);
+const SET_KEY_SET = new Set(SET_KEYS);
+const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
+const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
+const PARSE_LRU_MAX = 512;
+const PARSE_LRU = new Map();
 // Value rules of the canonical form, by key.
 const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
 const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
@@ -9851,7 +10191,7 @@ function login(value) {
   return LOGIN.test(id) ? id : null;
 }
 // The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
-const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
 // A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
 function ordered(frontmatter) {
   const keys = Object.keys(frontmatter || {});
@@ -9959,10 +10299,10 @@ function textListValue(value, key) {
 // The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
 // (the value stays as written).
 function canonicalValue(key, value) {
-  if (value === null || value === undefined || value === "") return SET_KEYS.includes(key) ? [] : null;
+  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
   if (DATE_KEYS.has(key)) return dateValue(value);
   if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
-  if (SET_KEYS.includes(key)) return textListValue(value, key);
+  if (SET_KEY_SET.has(key)) return textListValue(value, key);
   if (LOGIN_VALUES.has(key)) return typeof value === "string" ? login(value) || undefined : undefined;
   if (NUMBER_KEYS.has(key)) {
     const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
@@ -9978,7 +10318,7 @@ function canonicalValue(key, value) {
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
-    if (!ORDER.includes(key)) continue;
+    if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
     if (next === undefined) { kept.push(key); continue; }
     const empty = next === null || (Array.isArray(next) && !next.length);
@@ -10102,32 +10442,66 @@ function valueOf(inline, more) {
 // file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
 // read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
 // comment on a standard or legacy key) or "syntax" (a line that starts no entry).
+function cloneParsedResult(cached) {
+  const fm = {};
+  for (const key of Object.keys(cached.frontmatter)) {
+    const val = cached.frontmatter[key];
+    fm[key] = Array.isArray(val) ? val.slice() : val;
+  }
+  return {
+    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
+    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
+    frontmatter: fm,
+    refused: cached.refused,
+  };
+}
+
 function parse(text) {
+  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
+    return { span: null, entries: [], frontmatter: {}, refused: "" };
+  }
   const block = span(text), result = { span: block, entries: [], frontmatter: {}, refused: "" };
   if (!block) return result;
+  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
+  if (fmSlice) {
+    const cached = PARSE_LRU.get(fmSlice);
+    if (cached) {
+      PARSE_LRU.delete(fmSlice);
+      PARSE_LRU.set(fmSlice, cached);
+      return cloneParsedResult(cached);
+    }
+  }
+  const cacheAndReturn = () => {
+    if (fmSlice) {
+      if (PARSE_LRU.size >= PARSE_LRU_MAX) PARSE_LRU.delete(PARSE_LRU.keys().next().value);
+      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
+    }
+    return result;
+  };
   let blank = [];
   for (const line of block.lines) {
     if (!line.trim()) { blank.push(line); continue; }
     const entry = result.entries.at(-1);
     if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
-      if (!entry) { result.refused = "syntax"; return result; }
+      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
       // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
       entry.lines.push(...blank, line); blank = [];
       continue;
     }
     blank = [];
-    if (line.startsWith("#")) { result.refused = "comment"; return result; }
+    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
     // A key starts with an ordinary character: linear scan up to ":" avoids quadratic regex backtracking (`PERF-04`).
-    const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
-    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return result; }
+    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
     const colon = line.indexOf(":");
-    if (colon <= 0) { result.refused = "syntax"; return result; }
+    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
     const key = line.slice(0, colon).replace(/[ \t]+$/, "");
-    if (!key) { result.refused = "syntax"; return result; }
+    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
     const afterColon = line.slice(colon + 1);
     let inline = "";
     if (afterColon.length > 0) {
-      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return result; }
+      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
       let pos = 1;
       while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
       inline = afterColon.slice(pos);
@@ -10136,15 +10510,15 @@ function parse(text) {
   }
   const seen = new Set();
   for (const entry of result.entries) {
-    if (seen.has(entry.key)) { result.refused = "duplicate"; return result; }
+    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
     seen.add(entry.key);
     const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
     delete entry.inline;
-    if (read.comment && (ORDER.includes(entry.key) || LEGACY_KEYS.includes(entry.key))) { result.refused = "comment"; return result; }
+    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
     entry.known = has(read, "value");
     if (entry.known) result.frontmatter[entry.key] = read.value;
   }
-  return result;
+  return cacheAndReturn();
 }
 // Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
 // and no single quote).
@@ -10544,30 +10918,46 @@ const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
 const hash = text => createHash("sha256").update(text).digest("hex");
 const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
 const commentHash = text => hash(String(text || "").replace(/\r\n?/g, "\n"));
+const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 function maskCodeFences(raw) {
-  let out = "", fence = null, pos = 0;
+  if (!raw.includes("```") && !raw.includes("~~~")) return raw;
+  const chunks = [];
+  let fence = null, pos = 0, copyStart = 0;
   while (pos <= raw.length) {
     const nl = raw.indexOf("\n", pos);
     const lineEnd = nl === -1 ? raw.length : nl;
-    const hasCr = lineEnd > pos && raw[lineEnd - 1] === "\r";
+    const hasCr = lineEnd > pos && raw.charCodeAt(lineEnd - 1) === 13;
     const bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
-    const line = raw.slice(pos, bodyEnd);
-    const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
     let masked = false;
     if (fence) {
       masked = true;
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
-      masked = true;
-      fence = marker[1];
+      if (raw.indexOf(fence, pos) !== -1 && raw.indexOf(fence, pos) < bodyEnd) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      }
+    } else {
+      const bt = raw.indexOf("```", pos), tl = raw.indexOf("~~~", pos);
+      if ((bt !== -1 && bt < bodyEnd) || (tl !== -1 && tl < bodyEnd)) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+          masked = true;
+          fence = marker[1];
+        }
+      }
     }
-    out += masked ? " ".repeat(line.length) : line;
-    if (hasCr) out += "\r";
+    if (masked) {
+      if (pos > copyStart) chunks.push(raw.slice(copyStart, pos));
+      chunks.push(" ".repeat(bodyEnd - pos));
+      if (hasCr) chunks.push("\r");
+      if (nl !== -1) chunks.push("\n");
+      copyStart = nl === -1 ? raw.length : nl + 1;
+    }
     if (nl === -1) break;
-    out += "\n";
     pos = nl + 1;
   }
-  return out;
+  if (!chunks.length) return raw;
+  if (copyStart < raw.length) chunks.push(raw.slice(copyStart));
+  return chunks.join("");
 }
 const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
@@ -10673,11 +11063,35 @@ function validateMetadata(data) {
 }
 function uniqueLine(raw, text, required = true, masked = null) {
   const source = masked ?? maskCodeFences(raw);
-  const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  const tLen = text.length, sLen = source.length;
+  let hitStart = -1;
+  if (tLen === 0) {
+    const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
+    if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    if (!hits[0]) return null;
+    const end = hits[0].index;
+    return { start: end, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  }
+  let from = 0;
+  while (from <= sLen - tLen) {
+    const idx = source.indexOf(text, from);
+    if (idx === -1) break;
+    const atLineStart = idx === 0 || source.charCodeAt(idx - 1) === 10;
+    const after = idx + tLen;
+    const nlPos = after < sLen && source.charCodeAt(after) === 13 ? after + 1 : after;
+    const atLineEnd = nlPos === sLen || source.charCodeAt(nlPos) === 10;
+    if (atLineStart && atLineEnd) {
+      if (hitStart !== -1) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+      hitStart = idx;
+    }
+    from = idx + 1;
+  }
+  if (hitStart === -1) {
+    if (required) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    return null;
+  }
+  const end = hitStart + tLen;
+  return { start: hitStart, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
 }
 function contentRange(block, masked = null) {
   const source = masked ?? maskCodeFences(block);
@@ -10696,10 +11110,41 @@ function commentRange(block, id, masked = null) {
   if (from > end.start || (commentHash(slice) !== match[2] && hash(slice) !== match[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
   return { start, end: end.end, from, to: end.start };
 }
+const parsedPersonalCache = new Map();
+const PARSED_PERSONAL_CACHE_MAX = 16;
+function cloneTaskData(data) {
+  const out = { ...data };
+  for (const key of ["assignees", "editors", "labels", "blockedBy", "links", "mentions", "related"]) {
+    if (Array.isArray(data[key])) out[key] = data[key].slice();
+  }
+  return out;
+}
+function cloneParsedPersonal(parsed) {
+  if (!parsed) return null;
+  return {
+    begin: { ...parsed.begin },
+    end: { ...parsed.end },
+    headings: parsed.headings.map(h => ({ ...h })),
+    tasks: parsed.tasks.map(t => ({ ...t, data: cloneTaskData(t.data) })),
+  };
+}
 function parsePersonalTasks(raw) {
+  const cacheable = typeof raw === "string" && raw.length <= 262144;
+  if (cacheable && parsedPersonalCache.has(raw)) {
+    const cached = parsedPersonalCache.get(raw);
+    parsedPersonalCache.delete(raw);
+    parsedPersonalCache.set(raw, cached);
+    return cloneParsedPersonal(cached);
+  }
   const masked = maskCodeFences(raw);
   const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
-  if (!begin && !end) return null;
+  if (!begin && !end) {
+    if (cacheable) {
+      if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+      parsedPersonalCache.set(raw, null);
+    }
+    return null;
+  }
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
   const regionMasked = masked.slice(begin.end, end.start);
   const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
@@ -10707,29 +11152,69 @@ function parsePersonalTasks(raw) {
   const tasks = [], ids = new Set();
   const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
   if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end ([^\r\n]+) -->\r?$/gm)];
+  const outsideEnd = masked.indexOf("<!-- orbit-task:end ") !== -1 && (masked.indexOf("<!-- orbit-task:end ") < begin.end || masked.lastIndexOf("<!-- orbit-task:end ") >= end.start);
+  const closeById = new Map();
+  if (!outsideEnd) {
+    for (let i = 0; i < endings.length; i++) {
+      const m = endings[i], id = m[1];
+      if (closeById.has(id)) { closeById.set(id, null); continue; }
+      const cStart = begin.end + m.index;
+      const lineLen = m[0].endsWith("\r") ? m[0].length - 1 : m[0].length;
+      const cTextEnd = cStart + lineLen;
+      closeById.set(id, { start: cStart, end: cTextEnd + (raw.startsWith("\r\n", cTextEnd) ? 2 : raw[cTextEnd] === "\n" ? 1 : 0) });
+    }
+  }
+  let secIdx = 0;
   for (const match of markers) {
     const data = JSON.parse(match[1]); validateMetadata(data);
     if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
     const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
+    const close = closeById.get(data.id) || uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
     if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
-    const section = headings.findLast(heading => heading.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
+    while (secIdx + 1 < headings.length && headings[secIdx + 1].start < start) secIdx++;
+    const section = headings[secIdx]?.start < start ? headings[secIdx] : headings.findLast(heading => heading.start < start);
+    const sectionIndex = section === headings[secIdx] ? secIdx : headings.indexOf(section);
+    if (!section || close.end > (headings[sectionIndex + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
     const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
-    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
-    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    const anchorToken = `^orbit-${data.id}`;
+    let anchorLineStart = -1, anchorLineEnd = -1, searchPos = 0;
+    while (searchPos < innerMasked.length) {
+      const hit = innerMasked.indexOf(anchorToken, searchPos);
+      if (hit === -1) break;
+      const tailPos = hit + anchorToken.length;
+      let p = tailPos;
+      while (p < innerMasked.length && (innerMasked.charCodeAt(p) === 32 || innerMasked.charCodeAt(p) === 9 || innerMasked.charCodeAt(p) === 13)) p++;
+      if (p === innerMasked.length || innerMasked.charCodeAt(p) === 10) {
+        if (anchorLineStart !== -1) throw new Error("Task has multiple primary anchors.");
+        const prevNl = innerMasked.lastIndexOf("\n", hit - 1);
+        anchorLineStart = prevNl === -1 ? 0 : prevNl + 1;
+        anchorLineEnd = p;
+        searchPos = p + 1;
+      } else {
+        searchPos = hit + 1;
+      }
+    }
+    if (anchorLineStart === -1) throw new Error("Task is missing its primary checkbox anchor.");
+    const anchorLine = innerMasked.slice(anchorLineStart, anchorLineEnd);
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchorLine);
     if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(raw.slice(metadataEnd, close.start), anchors[0][0].split(/\r?\n/)[0], true, innerMasked); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
+    const rawAnchorLine = raw.slice(metadataEnd + anchorLineStart, metadataEnd + anchorLineEnd).replace(/\r$/, "");
+    if (rawAnchorLine !== anchorLine.replace(/\r$/, "")) throw new Error(`Missing or ambiguous managed delimiter: ${anchorLine.replace(/\r$/, "")}`);
+    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchorLineStart - start;
     if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
     tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+      primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length,
       checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
   }
-  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
-  return { begin, end, headings, tasks };
+  const result = { begin, end, headings, tasks };
+  if (cacheable) {
+    if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+    parsedPersonalCache.set(raw, result);
+    return cloneParsedPersonal(result);
+  }
+  return result;
 }
 function emptyRegion(eol = "\n") {
   return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
@@ -10885,8 +11370,28 @@ const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
 const { safePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
+const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
+  ? text
+  : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+
+let nextAnchorId = 1;
+const validatedAnchors = new WeakMap();
+
+function getValidatedMeta(anchor) {
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return null;
+  const cached = validatedAnchors.get(anchor);
+  if (cached && cached.keyCount === Object.keys(anchor).length
+    && cached.kind === anchor.kind && cached.path === anchor.path
+    && cached.documentKey === anchor.documentKey && cached.documentHash === anchor.documentHash
+    && cached.textHash === anchor.textHash && cached.from === anchor.from && cached.to === anchor.to
+    && cached.quote === anchor.quote && cached.prefix === anchor.prefix && cached.suffix === anchor.suffix) {
+    return cached;
+  }
+  return null;
+}
+
 function validateAnchor(anchor) {
+  if (getValidatedMeta(anchor)) return anchor;
   if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
     || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
     || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
@@ -10896,6 +11401,21 @@ function validateAnchor(anchor) {
     || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
   if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
     : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
+  validatedAnchors.set(anchor, {
+    id: nextAnchorId++,
+    keyCount: 10,
+    kind: anchor.kind,
+    path: anchor.path,
+    documentKey: anchor.documentKey,
+    documentHash: anchor.documentHash,
+    textHash: anchor.textHash,
+    from: anchor.from,
+    to: anchor.to,
+    quote: anchor.quote,
+    prefix: anchor.prefix,
+    suffix: anchor.suffix,
+    hash: "",
+  });
   return anchor;
 }
 function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
@@ -10921,8 +11441,20 @@ const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
 function weightedLength(text) {
+  const str = String(text || "");
   let score = 0;
-  for (const ch of String(text || "")) score += CJK_CHAR.test(ch) ? 3 : 1;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x2e80) {
+      score++;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const pair = str.slice(i, i + 2);
+      score += CJK_CHAR.test(pair) ? 3 : 1;
+      i++;
+    } else {
+      score += CJK_CHAR.test(str[i]) ? 3 : 1;
+    }
+  }
   return score;
 }
 function cjkSimilarity(a, b) {
@@ -10942,16 +11474,89 @@ function cjkSimilarity(a, b) {
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
 // Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
 const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
-// One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
-let cache = { raw: null, text: "", hash: "" };
+const DOC_CACHE_MAX = 32;
+const DOC_CACHE_MAX_LEN = 262144;
+const ANCHOR_RES_CACHE_MAX = 512;
+const docCache = new Map();
+let largeDocEntry = null;
+const lineStartsCache = new Map();
+
+function buildLineStartsArray(text) {
+  let count = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
+  const arr = new Int32Array(count);
+  let idx = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) arr[idx++] = at + 1;
+  return arr;
+}
+
+function getLineStartsFor(text) {
+  if (text.length <= DOC_CACHE_MAX_LEN) {
+    const hit = lineStartsCache.get(text);
+    if (hit) {
+      lineStartsCache.delete(text);
+      lineStartsCache.set(text, hit);
+      return hit;
+    }
+    const built = buildLineStartsArray(text);
+    lineStartsCache.set(text, built);
+    if (lineStartsCache.size > DOC_CACHE_MAX) {
+      const oldest = lineStartsCache.keys().next().value;
+      if (oldest !== undefined) lineStartsCache.delete(oldest);
+    }
+    return built;
+  }
+  return buildLineStartsArray(text);
+}
+
+function docOf(raw) {
+  if (raw.length <= DOC_CACHE_MAX_LEN) {
+    const hit = docCache.get(raw);
+    if (hit) {
+      docCache.delete(raw);
+      docCache.set(raw, hit);
+      return hit;
+    }
+    const text = normalized(raw);
+    const entry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+    docCache.set(raw, entry);
+    if (docCache.size > DOC_CACHE_MAX) {
+      const oldest = docCache.keys().next().value;
+      if (oldest !== undefined) docCache.delete(oldest);
+    }
+    return entry;
+  }
+  if (largeDocEntry && largeDocEntry.raw === raw) return largeDocEntry;
+  const text = normalized(raw);
+  largeDocEntry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+  return largeDocEntry;
+}
+
 function textOf(raw) {
-  if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
-  return cache;
+  return docOf(raw);
 }
 const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 // Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
-const anchorHash = anchor => digest(JSON.stringify(canonical(anchor)));
-function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
+function anchorHash(anchor) {
+  const meta = getValidatedMeta(anchor);
+  if (meta) {
+    if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
+    return meta.hash;
+  }
+  return digest(JSON.stringify(canonical(anchor)));
+}
+function lineAt(text, offset) {
+  if (offset <= 0 || !text) return 0;
+  const starts = getLineStartsFor(text);
+  if (offset >= text.length) return starts.length - 1;
+  let lo = 0, hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] <= offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
 function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
 function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
 // The end of front matter, so a recovered passage never spans the properties and the body.
@@ -11106,7 +11711,9 @@ function approximate(text, basis, quote, edge, forward) {
 function locateBasis(text, basis, matterEnd, memo) {
   // Hints of one thread mostly share their quote and context: each search runs once per resolve.
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  let quoteBag = null;
+  const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
+  const candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
   const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   let overflow = false;
   const offer = (from, to, score, strong, exact = false) => {
@@ -11116,6 +11723,22 @@ function locateBasis(text, basis, matterEnd, memo) {
   };
   if (basis.quote) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
+      const at = found.hits[0], end = at + basis.quote.length;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length)
+        && text.startsWith(basis.suffix, end)
+        && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
+        const pTail = basis.prefix.slice(basis.prefix.length - TAILS[0]);
+        const sHead = basis.suffix.slice(0, TAILS[0]);
+        const pPos = at - TAILS[0];
+        if (text.indexOf(pTail) === pPos && text.indexOf(pTail, pPos + 1) === -1
+          && text.indexOf(sHead) === end && text.indexOf(sHead, end + 1) === -1) {
+          const context = weightedLength(basis.prefix) + weightedLength(basis.suffix);
+          return { found: { from: at, to: end, score: context + LIKENESS, strong: context >= 2 * STRONG, exact: true } };
+        }
+      }
+    }
     for (const at of found.hits) {
       const end = at + basis.quote.length;
       const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
@@ -11144,21 +11767,22 @@ function locateBasis(text, basis, matterEnd, memo) {
       const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
       const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
       const gap = text.slice(from, to);
-      let like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      let like = basis.quote ? likeness(getQuoteBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
       if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
       offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
     }
   }
   // Only one side survived: match the quote approximately next to it.
   if (!candidates.size && basis.quote) {
+    const qBag = getQuoteBag();
     for (const end of ends.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, end.at, true);
+      const found = approximate(text, basis, qBag, end.at, true);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
     }
     for (const start of starts.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, start.at, false);
+      const found = approximate(text, basis, qBag, start.at, false);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
@@ -11219,10 +11843,29 @@ function afterChoice(text, hash, hints, chosen, order) {
 // { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
 // place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
 // `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
+function hintsCacheKey(hints) {
+  if (!Array.isArray(hints) || !hints.length) return "";
+  let out = "";
+  for (let i = 0; i < hints.length; i++) {
+    const h = hints[i];
+    if (!h || typeof h !== "object") { out += "?;"; continue; }
+    out += `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0};`;
+  }
+  return out;
+}
+
 function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   validateAnchor(anchor);
-  const { text, hash } = textOf(raw);
+  const docEntry = docOf(raw);
+  const { text, hash, matterEnd, resolutions } = docEntry;
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const meta = getValidatedMeta(anchor);
+  const hKey = hintsCacheKey(hints);
+  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
+  if (resKey) {
+    const hit = resolutions.get(resKey);
+    if (hit) return { ...hit };
+  }
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
   let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
@@ -11231,9 +11874,25 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
   if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
   const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
-  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
-  if (strict) return strictly(text, bases);
-  const matterEnd = frontMatterEnd(text), memo = new Map();
+  for (const basis of bases) {
+    if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
+      const exactRes = attached(text, basis.from, basis.to, true);
+      if (resKey) {
+        if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+        resolutions.set(resKey, exactRes);
+      }
+      return { ...exactRes };
+    }
+  }
+  if (strict) {
+    const strictRes = strictly(text, bases);
+    if (resKey) {
+      if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+      resolutions.set(resKey, strictRes);
+    }
+    return { ...strictRes };
+  }
+  const memo = new Map();
   let ambiguous = false, best = null, verbatim = null;
   for (const basis of bases) {
     const found = locateBasis(text, basis, matterEnd, memo);
@@ -11248,7 +11907,12 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
   // found verbatim elsewhere: the paragraph moved.
   if (best && best.from === best.to && verbatim) best = verbatim;
-  return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  const computed = best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  if (resKey) {
+    if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+    resolutions.set(resKey, computed);
+  }
+  return { ...computed };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
@@ -14042,6 +14706,7 @@ class Stats {
     if (cache?.dirty && cache.writable) this.writeStatsCache(cache, { sync: true });
     this.statsCache = null;
     this.statsLoad = null;
+    this.statsMemo?.clear?.();
     this.statsMemo = null;
     this.statsIndexMemo = null;
     this.statsPending?.clear();
@@ -14078,8 +14743,11 @@ class Stats {
       days, head, today, this.epoch || 0, this.statsVersion || 0,
       cache.tz, cache.epoch || 0, cache.rules || "", Boolean(api), journalRev, String(api?.build || ""),
     ]);
-    if (!refresh && this.statsMemo?.key === memoKey) {
-      return this.statsMemo.result;
+    if (!refresh && this.statsMemo instanceof Map && this.statsMemo.has(memoKey)) {
+      const hit = this.statsMemo.get(memoKey);
+      this.statsMemo.delete(memoKey);
+      this.statsMemo.set(memoKey, hit);
+      return hit;
     }
 
     const from = addDays(today, -(days - 1));
@@ -14161,7 +14829,11 @@ class Stats {
         days, head, today, this.epoch || 0, this.statsVersion || 0,
         cache.tz, cache.epoch || 0, cache.rules || "", Boolean(api), journalRev, String(api?.build || ""),
       ]);
-      this.statsMemo = { key: updatedMemoKey, result };
+      if (!(this.statsMemo instanceof Map)) this.statsMemo = new Map();
+      if (this.statsMemo.size >= 8 && !this.statsMemo.has(updatedMemoKey)) {
+        this.statsMemo.delete(this.statsMemo.keys().next().value);
+      }
+      this.statsMemo.set(updatedMemoKey, result);
     }
     span?.end?.({
       days, computed, stale: stale.length, cached: cache.days.size,
@@ -16024,17 +16696,125 @@ const { levelsOf, levelOf } = __orbitUse("orbit-core/stats/levels.js");
 
 const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}";
 const LETTER = `(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}])`;
-const WORD = new RegExp(`[${CJK}]|${LETTER}+(?:['’_\\-]${LETTER}+)*`, "gu");
 const CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+const LETTER_WORD_CHAR = new RegExp(`^${LETTER}$`, "u");
+const UNICODE_LETTER_CHAR = /^\p{L}$/u;
+const UNICODE_NUMBER_CHAR = /^\p{N}$/u;
 const URLS = /\b(?:https?|ftp|file|obsidian):\/\/[^\s<>()[\]"'`]+|\bwww\.[^\s<>()[\]"'`]+/giu;
 const LIST = /^[ \t]*(?:>[ \t]?)*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\](?:[ \t]+|$))?/gmu;
+
+// Per-code-point character classification table (initialized lazily for BMP, Map for supplementary planes):
+// bit 0 (1): CJK script; bit 1 (2): non-CJK word char (\p{L}|\p{N}|\p{M}); bit 2 (4): word connector (' ’ _ -);
+// bit 3 (8): \p{L}; bit 4 (16): \p{N}; bit 7 (128): initialized.
+const BMP_FLAGS = new Uint8Array(0x10000);
+const ASTRAL_FLAGS = new Map();
+for (let c = 0; c < 0x80; c++) {
+  let flags = 128;
+  if (c >= 48 && c <= 57) flags |= 2 | 16;
+  else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) flags |= 2 | 8;
+  else if (c === 39 || c === 95 || c === 45) flags |= 4;
+  BMP_FLAGS[c] = flags;
+}
+BMP_FLAGS[0x2019] = 128 | 4;
+
+function computeCharFlags(ch) {
+  let flags = 128;
+  if (CJK_CHAR.test(ch)) {
+    flags |= 1;
+    if (UNICODE_LETTER_CHAR.test(ch)) flags |= 8;
+    else if (UNICODE_NUMBER_CHAR.test(ch)) flags |= 16;
+  } else if (LETTER_WORD_CHAR.test(ch)) {
+    flags |= 2;
+    if (UNICODE_LETTER_CHAR.test(ch)) flags |= 8;
+    else if (UNICODE_NUMBER_CHAR.test(ch)) flags |= 16;
+  }
+  return flags;
+}
+
+function codePointFlags(cp) {
+  if (cp < 0x10000) {
+    let flags = BMP_FLAGS[cp];
+    if (flags) return flags;
+    if (cp >= 0x4e00 && cp <= 0x9fff) flags = 128 | 1 | 8;
+    else if (cp >= 0x3400 && cp <= 0x4dbf) flags = 128 | 1 | 8;
+    else if (cp >= 0xac00 && cp <= 0xd7a3) flags = 128 | 1 | 8;
+    else flags = computeCharFlags(String.fromCharCode(cp));
+    BMP_FLAGS[cp] = flags;
+    return flags;
+  }
+  let flags = ASTRAL_FLAGS.get(cp);
+  if (flags === undefined) {
+    flags = computeCharFlags(String.fromCodePoint(cp));
+    if (ASTRAL_FLAGS.size > 4096) ASTRAL_FLAGS.clear();
+    ASTRAL_FLAGS.set(cp, flags);
+  }
+  return flags;
+}
+
+function hasUrlHint(value) {
+  if (value.indexOf("://") >= 0) return true;
+  const low = value.indexOf("www.");
+  if (low >= 0) return true;
+  return /www\./i.test(value);
+}
+
+function hasListHint(value) {
+  for (let i = 0, len = value.length; i < len;) {
+    let p = i;
+    while (p < len && (value.charCodeAt(p) === 32 || value.charCodeAt(p) === 9 || value.charCodeAt(p) === 62)) p++;
+    if (p < len) {
+      const c = value.charCodeAt(p);
+      if (c === 45 || c === 42 || c === 43 || (c >= 48 && c <= 57)) return true;
+    }
+    const nl = value.indexOf("\n", i);
+    if (nl < 0) break;
+    i = nl + 1;
+  }
+  return false;
+}
 
 function countWords(text) {
   if (!text) return 0;
   let count = 0;
-  const value = String(text).replace(URLS, () => { count++; return " "; }).replace(LIST, " ");
-  WORD.lastIndex = 0;
-  while (WORD.exec(value)) count++;
+  let value = String(text);
+  if (hasUrlHint(value)) value = value.replace(URLS, () => { count++; return " "; });
+  if (hasListHint(value)) value = value.replace(LIST, " ");
+  const len = value.length;
+  let inLetter = false;
+  for (let i = 0; i < len;) {
+    const cu = value.charCodeAt(i);
+    let flags;
+    let step = 1;
+    if (cu < 0x80) {
+      flags = BMP_FLAGS[cu];
+    } else if (cu < 0xd800 || cu > 0xdfff) {
+      flags = BMP_FLAGS[cu] || codePointFlags(cu);
+    } else {
+      const cp = value.codePointAt(i);
+      step = cp > 0xffff ? 2 : 1;
+      flags = codePointFlags(cp);
+    }
+    if (flags & 1) {
+      count++;
+      inLetter = false;
+    } else if (flags & 2) {
+      if (!inLetter) {
+        count++;
+        inLetter = true;
+      }
+    } else if (inLetter && (flags & 4) && i + step < len) {
+      const nextCu = value.charCodeAt(i + step);
+      const nextFlags = nextCu < 0x80
+        ? BMP_FLAGS[nextCu]
+        : (nextCu < 0xd800 || nextCu > 0xdfff)
+          ? (BMP_FLAGS[nextCu] || codePointFlags(nextCu))
+          : codePointFlags(value.codePointAt(i + step));
+      if (!(nextFlags & 2)) inLetter = false;
+    } else {
+      inLetter = false;
+    }
+    i += step;
+  }
   return count;
 }
 
@@ -16262,43 +17042,251 @@ function segmenter(locale) {
   return segmenters.get(locale);
 }
 
+const KEEP_CACHE = new Map();
+const KEEP_CACHE_MAX = 8192;
+const SEGMENT_RUN_CACHE = new WeakMap();
+const SEGMENT_RUN_CACHE_MAX = 4096;
+const EMPTY_TERMS = Object.freeze([]);
+
+// 1 = guaranteed UAX #29 word-breaker in ASCII; 0 = word or interior joiner ([0-9A-Za-z_',.:;]).
+const ASCII_BREAKER = (() => {
+  const table = new Uint8Array(128);
+  table.fill(1);
+  for (let c = 48; c <= 57; c++) table[c] = 0;
+  for (let c = 65; c <= 90; c++) table[c] = 0;
+  for (let c = 97; c <= 122; c++) table[c] = 0;
+  table[39] = 0; // '
+  table[44] = 0; // ,
+  table[46] = 0; // .
+  table[58] = 0; // :
+  table[59] = 0; // ;
+  table[95] = 0; // _
+  return table;
+})();
+
+function isHardBreaker(cu) {
+  if (cu < 0x80) return ASCII_BREAKER[cu] === 1;
+  if (cu >= 0x3000 && cu <= 0x301f) return cu <= 0x3002 || cu >= 0x3008;
+  return (
+    cu === 0xff0c ||
+    cu === 0xff01 ||
+    cu === 0xff1f ||
+    cu === 0xff1b ||
+    cu === 0xff08 ||
+    cu === 0xff09 ||
+    cu === 0x2014 ||
+    cu === 0x201c ||
+    cu === 0x201d ||
+    cu === 0x2026
+  );
+}
+
+function addSegmentedRun(words, chunk, into) {
+  if (chunk.length <= 96) {
+    let cache = SEGMENT_RUN_CACHE.get(words);
+    if (!cache) {
+      cache = new Map();
+      SEGMENT_RUN_CACHE.set(words, cache);
+    }
+    let terms = cache.get(chunk);
+    if (terms === undefined) {
+      const list = [];
+      for (const part of words.segment(chunk)) {
+        if (!part.isWordLike) continue;
+        const term = part.segment.toLowerCase();
+        if (keep(term)) list.push(term);
+      }
+      terms = list.length ? list : EMPTY_TERMS;
+      if (cache.size >= SEGMENT_RUN_CACHE_MAX) cache.clear();
+      cache.set(chunk, terms);
+    }
+    for (let i = 0; i < terms.length; i++) {
+      const term = terms[i];
+      into.set(term, (into.get(term) || 0) + 1);
+    }
+    return;
+  }
+  for (const part of words.segment(chunk)) {
+    if (!part.isWordLike) continue;
+    const term = part.segment.toLowerCase();
+    if (keep(term)) into.set(term, (into.get(term) || 0) + 1);
+  }
+}
+
 function keywordText(text, handles = false) {
-  const value = String(text || "")
-    .replace(FRONT_MATTER, "\n")
-    .replace(FENCES, "$1")
-    .replace(CODE, " ")
-    .replace(HIDDEN, " ")
-    .replace(URLS, " ")
-    .replace(EMBEDS, " ")
-    .replace(WIKILINKS, (_, target, alias) => ` ${alias !== undefined ? alias : leaf(target)} `)
-    .replace(LINKS, " $1 ");
-  return (handles ? value.replace(HANDLES, "$1 ") : value)
-    .replace(TAGS, " ")
-    .replace(CALLOUTS, " ")
-    .replace(ANCHORS, "$1");
+  let value = String(text || "");
+  if (!value) return "";
+  if (value.startsWith("---") || value.startsWith("\uFEFF---")) value = value.replace(FRONT_MATTER, "\n");
+  if (value.indexOf("```") >= 0 || value.indexOf("~~~") >= 0) value = value.replace(FENCES, "$1");
+  if (value.indexOf("`") >= 0 || value.indexOf("$") >= 0) value = value.replace(CODE, " ");
+  if (value.indexOf("<!--") >= 0 || value.indexOf("%%") >= 0) value = value.replace(HIDDEN, " ");
+  if (hasUrlHint(value)) value = value.replace(URLS, " ");
+  if (value.indexOf("[[") >= 0) {
+    if (value.indexOf("![[") >= 0) value = value.replace(EMBEDS, " ");
+    value = value.replace(WIKILINKS, (_, target, alias) => ` ${alias !== undefined ? alias : leaf(target)} `);
+  }
+  if (value.indexOf("[") >= 0) value = value.replace(LINKS, " $1 ");
+  if (handles && value.indexOf("@") >= 0) value = value.replace(HANDLES, "$1 ");
+  if (value.indexOf("<") >= 0) value = value.replace(TAGS, " ");
+  if (value.indexOf("[!") >= 0) value = value.replace(CALLOUTS, " ");
+  if (value.indexOf("^") >= 0) value = value.replace(ANCHORS, "$1");
+  return value;
+}
+
+function isVersionLike(term) {
+  const len = term.length;
+  if (!len) return false;
+  let idx = 0;
+  const c0 = term.charCodeAt(0);
+  if (c0 === 118) idx = 1;
+  if (idx >= len) return false;
+  const first = term.charCodeAt(idx);
+  if (first < 48 || first > 57) return false;
+  for (let i = idx + 1; i < len; i++) {
+    const c = term.charCodeAt(i);
+    if (!((c >= 48 && c <= 57) || c === 46 || c === 95)) return false;
+  }
+  return true;
 }
 
 function keep(term) {
-  const length = [...term].length;
-  if (length > 32 || NUMBER.test(term) || HEX.test(term) || VERSION.test(term) || STOP_WORDS.has(term)) return false;
-  const digits = term.match(/\d/g)?.length || 0;
-  if (digits && (term.includes("_") || digits * 2 >= length)) return false;
-  if (CJK_CHAR.test(term)) return length > 1;
-  return length >= 3 && /\p{L}/u.test(term);
+  const rawLen = term.length;
+  if (!rawLen || rawLen > 64 || STOP_WORDS.has(term)) return false;
+  const cached = KEEP_CACHE.get(term);
+  if (cached !== undefined) return cached;
+  let length = 0;
+  let asciiDigits = 0;
+  let allUnicodeDigits = true;
+  let allHex = true;
+  let hasUnderscore = false;
+  let hasCjk = false;
+  let hasLetter = false;
+  for (let i = 0; i < rawLen;) {
+    const cu = term.charCodeAt(i);
+    let step = 1;
+    let flags;
+    if (cu < 0x80) {
+      flags = BMP_FLAGS[cu];
+      if (cu >= 48 && cu <= 57) asciiDigits++;
+      else if (!(cu >= 97 && cu <= 102)) allHex = false;
+      if (cu === 95) hasUnderscore = true;
+    } else {
+      allHex = false;
+      if (cu < 0xd800 || cu > 0xdfff) {
+        flags = BMP_FLAGS[cu] || codePointFlags(cu);
+      } else {
+        const cp = term.codePointAt(i);
+        step = cp > 0xffff ? 2 : 1;
+        flags = codePointFlags(cp);
+      }
+    }
+    length++;
+    if (length > 32) {
+      if (KEEP_CACHE.size >= KEEP_CACHE_MAX) KEEP_CACHE.clear();
+      KEEP_CACHE.set(term, false);
+      return false;
+    }
+    if (!(flags & 16)) allUnicodeDigits = false;
+    if (flags & 1) hasCjk = true;
+    if (flags & 8) hasLetter = true;
+    i += step;
+  }
+  let ok = true;
+  if (allUnicodeDigits || (length >= 7 && asciiDigits > 0 && allHex) || isVersionLike(term)) ok = false;
+  else if (asciiDigits && (hasUnderscore || asciiDigits * 2 >= length)) ok = false;
+  else if (hasCjk) ok = length > 1;
+  else ok = length >= 3 && hasLetter;
+  if (KEEP_CACHE.size >= KEEP_CACHE_MAX) KEEP_CACHE.clear();
+  KEEP_CACHE.set(term, ok);
+  return ok;
 }
 
 function termCounts(text, { locale = "zh", into = new Map(), handles = false } = {}) {
   const clean = keywordText(text, handles);
-  if (!clean.trim()) return into;
-  const add = raw => {
-    const term = raw.toLowerCase();
-    if (keep(term)) into.set(term, (into.get(term) || 0) + 1);
-  };
+  const len = clean.length;
+  if (!len) return into;
   const words = segmenter(locale);
-  if (words) {
-    for (const part of words.segment(clean)) if (part.isWordLike) add(part.segment);
-  } else {
-    for (const match of clean.matchAll(FALLBACK)) add(match[0].replace(/^['’_\-]+|['’_\-]+$/g, ""));
+  if (!words) {
+    if (!clean.trim()) return into;
+    for (const match of clean.matchAll(FALLBACK)) {
+      const term = match[0].replace(/^['’_\-]+|['’_\-]+$/g, "").toLowerCase();
+      if (keep(term)) into.set(term, (into.get(term) || 0) + 1);
+    }
+    return into;
+  }
+  let i = 0;
+  while (i < len) {
+    if (isHardBreaker(clean.charCodeAt(i))) {
+      i++;
+      continue;
+    }
+    const start = i;
+    let simpleSpan = true;
+    while (i < len) {
+      const cu = clean.charCodeAt(i);
+      if (isHardBreaker(cu)) break;
+      if (cu >= 0x80 && !((cu >= 0x4e00 && cu <= 0x9fff) || (cu >= 0x3400 && cu <= 0x4dbf))) {
+        simpleSpan = false;
+      }
+      i++;
+    }
+    if (!simpleSpan) {
+      addSegmentedRun(words, clean.slice(start, i), into);
+      continue;
+    }
+    let p = start;
+    while (p < i) {
+      const first = clean.charCodeAt(p);
+      if (first >= 0x80) {
+        const hStart = p;
+        p++;
+        while (p < i && clean.charCodeAt(p) >= 0x80) p++;
+        if (p - hStart >= 2) addSegmentedRun(words, clean.slice(hStart, p), into);
+      } else {
+        const aStart = p;
+        let hasJoiner = false;
+        let letters = 0;
+        let digits = 0;
+        let underscores = 0;
+        let hasUpper = false;
+        let allHex = true;
+        while (p < i) {
+          const c = clean.charCodeAt(p);
+          if (c >= 0x80) break;
+          if (c >= 97 && c <= 122) {
+            letters++;
+            if (c > 102) allHex = false;
+          } else if (c >= 65 && c <= 90) {
+            letters++;
+            hasUpper = true;
+            if (c > 70) allHex = false;
+          } else if (c >= 48 && c <= 57) {
+            digits++;
+          } else if (c === 95) {
+            underscores++;
+            allHex = false;
+          } else {
+            hasJoiner = true;
+          }
+          p++;
+        }
+        const aLen = p - aStart;
+        if (hasJoiner) {
+          if (aLen >= 3) addSegmentedRun(words, clean.slice(aStart, p), into);
+        } else if (
+          aLen >= 3 &&
+          aLen <= 32 &&
+          letters > 0 &&
+          !(digits > 0 && (underscores > 0 || digits * 2 >= aLen || (aLen >= 7 && allHex)))
+        ) {
+          const raw = clean.slice(aStart, p);
+          const term = hasUpper ? raw.toLowerCase() : raw;
+          if (!STOP_WORDS.has(term) && !(digits > 0 && isVersionLike(term))) {
+            into.set(term, (into.get(term) || 0) + 1);
+          }
+        }
+      }
+    }
   }
   return into;
 }
@@ -16331,29 +17319,79 @@ function nameTermsOf(name, { locale = "zh" } = {}) {
 
 const byPages = (a, b) => b[1].pages - a[1].pages || b[1].named - a[1].named || b[1].times - a[1].times || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 
-function dayTerms(pages, { locale = "zh", max = 40, nameOf = null, keyOf = null } = {}) {
-  const terms = new Map();
-  for (const [path, counts] of pages instanceof Map ? pages : new Map(pages || [])) {
-    const named = typeof nameOf === "function" ? nameTermsOf(nameOf(path), { locale }) : new Map();
-    const key = typeof keyOf === "function" ? String(keyOf(path)) : pathKey(String(path));
-    for (const term of new Set([...(counts instanceof Map ? counts.keys() : []), ...named.keys()])) {
-      let entry = terms.get(term);
-      if (!entry) terms.set(term, entry = { pages: 0, times: 0, named: 0, keys: new Set() });
-      if (key && !entry.keys.has(key)) {
-        entry.keys.add(key);
-        entry.pages = entry.keys.size;
-      } else if (!key) {
+function recordPageTerm(terms, term, key, times, isNamed) {
+  let entry = terms.get(term);
+  if (!entry) {
+    terms.set(term, {
+      pages: 1,
+      times,
+      named: isNamed ? 1 : 0,
+      firstKey: key,
+      keysStr: key || "",
+      keySet: null,
+    });
+    return;
+  }
+  if (key) {
+    if (!entry.firstKey) {
+      entry.firstKey = key;
+      entry.keysStr = key;
+      entry.pages++;
+    } else if (entry.keySet) {
+      if (!entry.keySet.has(key)) {
+        entry.keySet.add(key);
+        entry.keysStr += ` ${key}`;
         entry.pages++;
       }
-      entry.times += (counts instanceof Map && counts.get(term)) || 0;
-      if (named.has(term)) entry.named = 1;
+    } else if (entry.firstKey !== key) {
+      entry.keySet = new Set([entry.firstKey, key]);
+      entry.keysStr += ` ${key}`;
+      entry.pages++;
+    }
+  } else {
+    entry.pages++;
+  }
+  entry.times += times;
+  if (isNamed) entry.named = 1;
+}
+
+function dayTerms(pages, { locale = "zh", max = 40, nameOf = null, keyOf = null } = {}) {
+  const terms = new Map();
+  const hasNameOf = typeof nameOf === "function";
+  const hasKeyOf = typeof keyOf === "function";
+  for (const [path, counts] of pages instanceof Map ? pages : new Map(pages || [])) {
+    const named = hasNameOf ? nameTermsOf(nameOf(path), { locale }) : null;
+    const key = hasKeyOf ? String(keyOf(path)) : pathKey(String(path));
+    const isMap = counts instanceof Map;
+    if (isMap) {
+      for (const [term, count] of counts) {
+        recordPageTerm(terms, term, key, count || 0, Boolean(named && named.has(term)));
+      }
+    }
+    if (named && named.size) {
+      for (const term of named.keys()) {
+        if (isMap && counts.has(term)) continue;
+        recordPageTerm(terms, term, key, 0, true);
+      }
     }
   }
   const limit = max == null ? Infinity : Math.max(0, max);
   return [...terms]
     .sort(byPages)
     .slice(0, limit)
-    .map(([term, entry]) => [term, entry.pages, entry.named, [...entry.keys].join(" ")]);
+    .map(([term, entry]) => [term, entry.pages, entry.named, entry.keysStr]);
+}
+
+function addResolvedPageKey(item, rk) {
+  if (!rk) return;
+  if (item.set) {
+    item.set.add(rk);
+  } else if (!item.k1) {
+    item.k1 = rk;
+  } else if (item.k1 !== rk) {
+    if (!item.k2) item.k2 = rk;
+    else if (item.k2 !== rk) item.set = new Set([item.k1, item.k2, rk]);
+  }
 }
 
 function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed = false } = {}) {
@@ -16362,17 +17400,33 @@ function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed 
     ? key => keyMap.get(key) || key
     : keyMap && typeof keyMap === "object"
       ? key => keyMap[key] || key
-      : key => key;
+      : null;
   for (const list of lists || []) {
     for (const entry of list || []) {
       if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "number" || !(entry[1] > 0) || exclude?.has(entry[0])) continue;
       let item = terms.get(entry[0]);
-      if (!item) terms.set(entry[0], item = { pages: new Set(), unkeyed: 0, named: false });
+      if (!item) terms.set(entry[0], item = { k1: "", k2: "", set: null, unkeyed: 0, named: false });
       if (entry[2]) item.named = true;
-      const rawKeys = typeof entry[3] === "string" ? entry[3].trim() : "";
-      if (rawKeys) {
-        for (const key of rawKeys.split(" ")) {
-          if (key) item.pages.add(resolveKey(key));
+      const raw = typeof entry[3] === "string" ? entry[3] : "";
+      const len = raw.length;
+      if (len) {
+        const firstSpace = raw.indexOf(" ");
+        if (firstSpace < 0) {
+          addResolvedPageKey(item, resolveKey ? resolveKey(raw) : raw);
+        } else {
+          let addedAny = false;
+          let pos = 0;
+          while (pos < len) {
+            while (pos < len && raw.charCodeAt(pos) === 32) pos++;
+            if (pos >= len) break;
+            let end = raw.indexOf(" ", pos);
+            if (end < 0) end = len;
+            const tok = raw.slice(pos, end);
+            addResolvedPageKey(item, resolveKey ? resolveKey(tok) : tok);
+            addedAny = true;
+            pos = end + 1;
+          }
+          if (!addedAny) item.unkeyed += entry[1];
         }
       } else {
         // Fallback only for unkeyed callers or legacy inputs without page hashes.
@@ -16382,7 +17436,8 @@ function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed 
   }
   const ranked = [];
   for (const [term, item] of terms) {
-    const pages = item.pages.size + item.unkeyed;
+    const keyed = item.set ? item.set.size : item.k2 ? 2 : item.k1 ? 1 : 0;
+    const pages = keyed + item.unkeyed;
     if (pages >= MIN_PAGES || (allowNamed && item.named)) ranked.push([term, pages]);
   }
   return topTerms(ranked, max);
@@ -16576,10 +17631,28 @@ function validateBallot(decision, ballot, actor, at, deadline = decision.values.
   ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
 }
 
+const historyChangeCache = new WeakMap();
+function fieldsKey(fields) {
+  if (fields === RECHECK_FIELDS) return "R";
+  if (fields === TALLY_FIELDS) return "T";
+  if (fields === DEFINITION) return "D";
+  return fields.join(",");
+}
+
 function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
-  const events = decision?.history || [], states = new Map(), CONFLICT = {};
+  const events = decision?.history || [];
+  if (events.length < 2) return "";
+  const lastEv = events[events.length - 1];
+  const fKey = fieldsKey(fields);
+  let hBucket = historyChangeCache.get(events);
+  if (hBucket && hBucket.len === events.length && hBucket.lastId === lastEv?.id && hBucket.lastAt === lastEv?.at) {
+    if (hBucket.map.has(fKey)) return hBucket.map.get(fKey);
+  } else {
+    hBucket = { len: events.length, lastId: lastEv?.id, lastAt: lastEv?.at, map: new Map() };
+    historyChangeCache.set(events, hBucket);
+  }
+  const states = new Map(), CONFLICT = {};
   let latest = "";
-  if (events.length < 2) return latest;
   for (const event of causalOrder(events)) {
     const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
     let changed = false;
@@ -16591,8 +17664,150 @@ function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
     states.set(event.id, state);
     if (changed && event.at > latest) latest = event.at;
   }
+  hBucket.map.set(fKey, latest);
   return latest;
 }
+
+const ballotsIndexCache = new WeakMap();
+const validBallotValuesCache = new WeakMap();
+
+function getBallotsForDecision(ballots, decisionId) {
+  if (!Array.isArray(ballots) || !ballots.length) return [];
+  const len = ballots.length;
+  let cached = ballotsIndexCache.get(ballots);
+  let valid = false;
+  if (cached && cached.len === len && cached.r0 === ballots[0] && cached.rMid === ballots[len >> 1] && cached.rLast === ballots[len - 1]) {
+    if (len <= 64) {
+      valid = true;
+      for (let i = 0; i < len; i++) {
+        if (cached.refs[i] !== ballots[i]) { valid = false; break; }
+      }
+    } else {
+      valid = true;
+    }
+  }
+  if (!valid) {
+    const byDecision = new Map();
+    for (let i = 0; i < len; i++) {
+      const b = ballots[i];
+      if (!b) continue;
+      const dId = b.values?.decisionId || (typeof b.id === "string" && b.id.includes("--") ? b.id.slice(0, b.id.indexOf("--")) : "");
+      if (!dId) continue;
+      let list = byDecision.get(dId);
+      if (!list) { list = []; byDecision.set(dId, list); }
+      list.push(b);
+      if (typeof b.id === "string" && b.id.includes("--")) {
+        const prefixId = b.id.slice(0, b.id.indexOf("--"));
+        if (prefixId && prefixId !== dId) {
+          let alt = byDecision.get(prefixId);
+          if (!alt) { alt = []; byDecision.set(prefixId, alt); }
+          alt.push(b);
+        }
+      }
+    }
+    cached = {
+      len,
+      r0: ballots[0],
+      rMid: ballots[len >> 1],
+      rLast: ballots[len - 1],
+      refs: len <= 64 ? ballots.slice() : null,
+      byDecision,
+    };
+    ballotsIndexCache.set(ballots, cached);
+  }
+  return cached.byDecision.get(decisionId) || [];
+}
+
+function checkBallotFieldsCached(values) {
+  if (!values || typeof values !== "object") {
+    validateFields("ballot", values, true);
+    return;
+  }
+  const hit = validBallotValuesCache.get(values);
+  const choices = values.choices;
+  if (hit && hit.decisionId === values.decisionId && hit.owner === values.owner
+    && hit.withdrawn === values.withdrawn && hit.otherText === values.otherText
+    && hit.choicesRef === choices && Array.isArray(choices) && hit.choicesStr === choices.join("\0")
+    && hit.keyCount === Object.keys(values).length) {
+    return;
+  }
+  validateFields("ballot", values, true);
+  validBallotValuesCache.set(values, {
+    decisionId: values.decisionId,
+    owner: values.owner,
+    withdrawn: values.withdrawn,
+    otherText: values.otherText,
+    choicesRef: choices,
+    choicesStr: Array.isArray(choices) ? choices.join("\0") : "",
+    keyCount: Object.keys(values).length,
+  });
+}
+
+function latestBallotAt(history) {
+  if (!Array.isArray(history) || !history.length) return "";
+  let latest = "";
+  for (let i = 0; i < history.length; i++) {
+    const at = history[i].at;
+    if (at > latest) latest = at;
+  }
+  return latest;
+}
+
+function decisionSignatureKey(decision) {
+  const v = decision.values || {};
+  const conflictKeys = decision.conflicts ? Object.keys(decision.conflicts) : [];
+  const hist = decision.history || [];
+  const lastEv = hist.length ? hist[hist.length - 1] : null;
+  let optsSig = "";
+  if (Array.isArray(v.options)) {
+    for (let i = 0; i < v.options.length; i++) optsSig += `${v.options[i]?.id || ""}:${v.options[i]?.label || ""},`;
+  }
+  const eligSig = Array.isArray(v.eligible) ? v.eligible.join(",") : "";
+  const tb = decision.tiebreak ? `${decision.tiebreak.choice}:${decision.tiebreak.actor}:${decision.tiebreak.at}:${decision.tiebreak.flag}` : "";
+  const ext = decision.extension ? `${decision.extension.extensions}:${decision.extension.deadline}:${decision.extension.since}:${decision.extension.reason}` : "";
+  return `${decision.id}|${(decision.heads || []).join(",")}|${conflictKeys.join(",")}|${hist.length}:${lastEv?.id || ""}:${lastEv?.at || ""}|${v.status || ""}|${v.outcome || ""}|${v.mode || ""}|${v.allowOther ? 1 : 0}|${v.quorum ?? ""}|${v.closesAt || ""}|${v.owner || ""}|${optsSig}|${eligSig}|${tb}|${ext}`;
+}
+
+function ballotBucketSignature(bucket) {
+  if (!bucket.length) return "0";
+  let out = `${bucket.length}:`;
+  for (let i = 0; i < bucket.length; i++) {
+    const b = bucket[i];
+    const v = b.values || {};
+    const hist = b.history || [];
+    const cLen = b.conflicts ? Object.keys(b.conflicts).length : 0;
+    out += `${b.id}|${(b.heads || []).join(",")}|${cLen}|${v.owner || ""}|${v.decisionId || ""}|${v.withdrawn ? 1 : 0}|${Array.isArray(v.choices) ? v.choices.join(",") : ""}|${v.otherText || ""}|${hist.length}:${latestBallotAt(hist)};`;
+  }
+  return out;
+}
+
+function cloneTally(t) {
+  return {
+    counts: { ...t.counts },
+    voters: t.voters,
+    quorumMet: t.quorumMet,
+    ballots: t.ballots.map(b => ({ ...b, choices: [...b.choices] })),
+    excluded: t.excluded,
+    closed: t.closed,
+    void: t.void.map(v => ({ ...v, choices: [...v.choices] })),
+    editedAt: t.editedAt,
+    result: { ...t.result, ...(t.result.tied ? { tied: [...t.result.tied] } : {}) },
+  };
+}
+
+function cloneDecisionState(s) {
+  const tally = s.tally ? cloneTally(s.tally) : null;
+  return {
+    ...s,
+    tally,
+    result: tally ? tally.result : null,
+  };
+}
+
+const tallyCache = new Map();
+const stateCache = new Map();
+const TALLY_CACHE_MAX = 256;
+const STATE_CACHE_MAX = 256;
 
 function voidReason(values, actor, choices, at, deadline = values.closesAt) {
   if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
@@ -16604,32 +17819,62 @@ function voidReason(values, actor, choices, at, deadline = values.closesAt) {
   return "";
 }
 
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, _bucket = null, _decSig = "", _balSig = "" } = {}) {
   const values = decision.values;
+  const ends = deadline === undefined ? values?.closesAt : deadline;
+  const endsMs = ends ? Date.parse(ends) : NaN;
+  const nowNum = now instanceof Date ? now.getTime() : Number(now);
+  const deadlinePassed = Boolean(ends && Number.isFinite(endsMs) && nowNum >= endsMs);
+  const closedFlag = values?.status !== "open" || deadlinePassed;
+
+  const bucket = _bucket || getBallotsForDecision(ballots, decision.id);
+  const canCache = !ends || Number.isFinite(endsMs);
+  const cacheKey = canCache
+    ? `${_decSig || decisionSignatureKey(decision)}||${_balSig || ballotBucketSignature(bucket)}||${ends || ""}||${closedFlag ? 1 : 0}||${format}`
+    : "";
+  if (cacheKey) {
+    const hit = tallyCache.get(cacheKey);
+    if (hit) {
+      tallyCache.delete(cacheKey);
+      tallyCache.set(cacheKey, hit);
+      return cloneTally(hit);
+    }
+  }
+
   const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
     result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
   if (Object.keys(decision.conflicts).length) return tally;
-  const ends = deadline === undefined ? values.closesAt : deadline;
-  for (const item of values.options) tally.counts[item.id] = 0;
+  const allowedSet = new Set();
+  for (const item of values.options) {
+    tally.counts[item.id] = 0;
+    allowedSet.add(item.id);
+  }
   if (values.allowOther) tally.counts.other = 0;
-  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
+  tally.closed = closedFlag;
   tally.editedAt = definitionChangedAt(decision);
+  const eligibleSet = values.eligible.length ? new Set(values.eligible) : null;
   const seen = new Set();
-  for (const ballot of ballots) {
+  for (let i = 0; i < bucket.length; i++) {
+    const ballot = bucket[i];
     if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
     let actor, at;
     try {
       ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
       actor = ballot.values.owner;
       ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
-      validateFields("ballot", ballot.values, true);
+      checkBallotFieldsCached(ballot.values);
       ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
-      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+      at = latestBallotAt(ballot.history);
     } catch { tally.excluded++; continue; }
     seen.add(actor);
     const { choices, otherText, withdrawn } = ballot.values;
     if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
-    const reason = voidReason(values, actor, choices, at, ends);
+    let reason = "";
+    if (eligibleSet && !eligibleSet.has(actor)) reason = "eligibility";
+    else if (ends && Date.parse(at) > endsMs) reason = "deadline";
+    else if (choices.some((choice) => choice !== "other" && !allowedSet.has(choice))) reason = "option-removed";
+    else if (choices.includes("other") && !values.allowOther) reason = "other-disabled";
+    else if (values.mode !== "multiple" && choices.length > 1) reason = "mode";
     if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
     tally.voters++;
     for (const choice of choices) tally.counts[choice]++;
@@ -16654,6 +17899,11 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     } else if (leaders.length === 1) result.winner = leaders[0];
     else result.tied = leaders;
   }
+  if (cacheKey) {
+    tallyCache.set(cacheKey, tally);
+    if (tallyCache.size > TALLY_CACHE_MAX) tallyCache.delete(tallyCache.keys().next().value);
+    return cloneTally(tally);
+  }
   return tally;
 }
 
@@ -16675,10 +17925,11 @@ function extensionOf(record, flags = []) {
   return best;
 }
 
-function voteDeadline(record, ballots, format, now) {
+function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "") {
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
-  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
+  const bucket = _bucket || getBallotsForDecision(ballots, record.id);
+  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
   const startAt = Date.parse(closesAt);
   let at = startAt, extensions = 0, unanswered = "", counted = 0;
@@ -16705,6 +17956,57 @@ function voteDeadline(record, ballots, format, now) {
   return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
 }
 
+function f2PhaseBucket(record, format, tMs) {
+  const closesAt = record.values?.closesAt;
+  if (!closesAt) return "none";
+  const startAt = Date.parse(closesAt);
+  if (!Number.isFinite(startAt)) return null;
+  if (format < DECISION_FORMAT) return tMs >= startAt ? "f1:1" : "f1:0";
+  const length = EXTENSION_DAYS * DAY;
+  let mask = 0, bit = 1;
+  for (let k = 0; k <= MAX_EXTENSIONS; k++) {
+    const base = startAt + k * length;
+    if (tMs >= base) mask |= bit;
+    bit <<= 1;
+    if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
+    bit <<= 1;
+  }
+  const pAt = record.extension?.deadline ? Date.parse(record.extension.deadline) : NaN;
+  if (Number.isFinite(pAt)) {
+    for (let j = 0; j <= MAX_EXTENSIONS; j++) {
+      const base = pAt + j * length;
+      if (tMs >= base) mask |= bit;
+      bit <<= 1;
+      if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
+      bit <<= 1;
+    }
+  }
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS));
+  if (Number.isFinite(changed)) {
+    if (tMs >= changed) mask |= bit;
+    bit <<= 1;
+    if (tMs >= changed + VOTE_GRACE_MS) mask |= bit;
+  }
+  return `f2:${mask}`;
+}
+
+function stateTimeBucket(record, settings, time) {
+  if (!Number.isFinite(time)) return null;
+  const values = record.values || {};
+  if (Object.keys(record.conflicts || {}).length > 0 || values.status === "draft") {
+    if (!values.closesAt) return "cd:none";
+    const endsMs = Date.parse(values.closesAt);
+    return Number.isFinite(endsMs) ? (time >= endsMs ? "cd:1" : "cd:0") : null;
+  }
+  if (values.status === "closed") {
+    const closedAt = Date.parse(latestWith(record.history, "status")?.at || "");
+    if (Number.isFinite(closedAt) && closedAt < time) return "closed:after";
+    const sub = f2PhaseBucket(record, settings.decisionFormat, time);
+    return sub === null ? null : `closed:${sub}`;
+  }
+  return f2PhaseBucket(record, settings.decisionFormat, time);
+}
+
 function latestWith(history, field) {
   const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
   for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
@@ -16719,19 +18021,38 @@ function latestWith(history, field) {
 
 function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
   const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const bucket = getBallotsForDecision(ballots, record.id);
+  const tBucket = stateTimeBucket(record, settings, time);
+  const decSig = decisionSignatureKey(record);
+  const balSig = ballotBucketSignature(bucket);
+  const cacheKey = tBucket !== null ? `${decSig}||${balSig}||${settings.decisionFormat}:${settings.tieBreaker || ""}||${tBucket}` : "";
+  if (cacheKey) {
+    const hit = stateCache.get(cacheKey);
+    if (hit) {
+      stateCache.delete(cacheKey);
+      stateCache.set(cacheKey, hit);
+      return cloneDecisionState(hit);
+    }
+  }
+
   const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
     outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
   if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
+    state.tally = tallyDecision(record, bucket, time, { _bucket: bucket, _decSig: decSig, _balSig: balSig }); state.result = state.tally.result;
     if (values.status === "draft") state.phase = "draft";
     else if (values.status === "closed") state.phase = "closed";
     else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
     if (state.conflicted) state.waiting = "owner";
+    if (cacheKey) {
+      stateCache.set(cacheKey, state);
+      if (stateCache.size > STATE_CACHE_MAX) stateCache.delete(stateCache.keys().next().value);
+      return cloneDecisionState(state);
+    }
     return state;
   }
   const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
-  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
-  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
+  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig));
+  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, _bucket: bucket, _decSig: decSig, _balSig: balSig });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
@@ -16743,6 +18064,11 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
     else if (result.other) state.waiting = "owner";
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
+  }
+  if (cacheKey) {
+    stateCache.set(cacheKey, state);
+    if (stateCache.size > STATE_CACHE_MAX) stateCache.delete(stateCache.keys().next().value);
+    return cloneDecisionState(state);
   }
   return state;
 }
@@ -16888,6 +18214,8 @@ const VERBS = { created: "created {item}", edited: "edited {item}", moved: "move
   task: "created the task {item}", assigned: "assigned {item} to {name}", completed: "completed {item}", review: "asked for a review of {item}",
   approved: "approved {item}", changes: "requested changes to {item}", release: "released {item}" };
 const editKey = row => (row.type === "edited" && row.base ? `e\u0000${row.base}:${row.start}\u0000${row.last}:${row.gitPath}` : row.type === "created" && row.last ? `c\u0000${row.last}:${row.gitPath}` : "");
+const SEARCH_TEXTS = new WeakMap();
+const FEED_MEMO_MAX = 12;
 
 class BulletinView extends ItemView {
   constructor(leaf, plugin) {
@@ -16895,8 +18223,9 @@ class BulletinView extends ItemView {
     this.activeSince = 0; this.activeMs = 0; this.shownHead = ""; this.data = null;
     // The view's mode ("feed" or "stats", from the device's state on open) and the dashboard, made on its first showing.
     this.mode = "feed"; this.board = null; this.feedRead = false;
-    // Body checks of this read (by the two versions they compared) and the aggregate rows unfolded to their files.
+    // Body checks of this read (by the two versions they compared), memoized feed slices and keyed DOM rows.
     this.checks = new Map(); this.expanded = new Set();
+    this.feedMemo = new Map(); this.countsMemo = new Map(); this.rowNodes = new Map();
   }
   getViewType() { return BULLETIN; }
   getDisplayText() { return t("Team activity"); }
@@ -16921,6 +18250,7 @@ class BulletinView extends ItemView {
   }
   async onClose() {
     this.track(null); this.generation++; this.drawing++; this.end?.disconnect(); this.resizer?.disconnect();
+    this.feedMemo.clear(); this.countsMemo.clear(); this.rowNodes.clear();
     this.board?.destroy(); this.board = null;
     // Only the member's own close of a tab they looked at is a visit: on 自上次查看, after it was the active tab for
     // VISIT_MS. A reload or an unload of the plugin closes the view as well, before the plugin's onunload: the plugin's
@@ -17103,6 +18433,7 @@ class BulletinView extends ItemView {
     const generation = ++this.generation;
     this.feedRead = true;
     this.drawing++; this.end?.disconnect(); this.end = null; this.data = null; this.checks.clear(); this.expanded.clear();
+    this.feedMemo.clear(); this.countsMemo.clear(); this.rowNodes.clear();
     this.labels();
     this.body.replaceChildren();
     const loading = kit.el(this.body, "div", "orbit-notify-bulletin-loading");
@@ -17120,16 +18451,44 @@ class BulletinView extends ItemView {
     this.data = data; this.shownHead = data.head;
     this.render();
   }
+  filterKey(state = this.state()) {
+    const members = state.members.length > 1 ? [...state.members].sort().join(",") : state.members[0] || "";
+    const hidden = state.hidden.length > 1 ? [...state.hidden].sort().join(",") : state.hidden[0] || "";
+    return `${this.data?.actor || ""}\u0000${state.own ? 1 : 0}\u0000${members}\u0000${hidden}\u0000${String(this.query || "").trim().toLocaleLowerCase()}`;
+  }
+  feedModel(state = this.state()) {
+    const data = this.data, fKey = this.filterKey(state);
+    let entry = this.feedMemo.get(fKey);
+    if (!entry || entry.data !== data) {
+      const needle = String(this.query || "").trim().toLocaleLowerCase();
+      const memberSet = state.members.length ? new Set(state.members) : null;
+      const hiddenSet = new Set(state.hidden);
+      const events = data.events.filter(event => feed.passes(event, { actor: data.actor, own: state.own, members: state.members, memberSet, hidden: state.hidden, hiddenSet, query: this.query, needle, lowerText: item => this.lowerSearchText(item) }));
+      const rows = feed.aggregate(events), repeated = feed.repeatedNames(rows);
+      entry = { data, fKey, rows, repeated, grouped: new Map() };
+      if (this.feedMemo.size >= FEED_MEMO_MAX) this.feedMemo.delete(this.feedMemo.keys().next().value);
+      this.feedMemo.set(fKey, entry);
+    } else {
+      this.feedMemo.delete(fKey);
+      this.feedMemo.set(fKey, entry);
+    }
+    let grouped = entry.grouped.get(state.grouping);
+    if (!grouped) {
+      grouped = feed.groupRows(entry.rows, state.grouping);
+      entry.grouped.set(state.grouping, grouped);
+    }
+    return { fKey, rows: entry.rows, repeated: entry.repeated, grouped };
+  }
   // Filters and groups what was read and draws the first page; no Git read. Body checks already made are kept.
   render() {
     const drawing = ++this.drawing;
     this.end?.disconnect(); this.end = null;
     this.labels(); this.chips();
     if (!this.data || !this.body) return;
-    const state = this.state(), data = this.data;
-    const events = data.events.filter(event => feed.passes(event, { actor: data.actor, own: state.own, members: state.members, hidden: state.hidden, query: this.query, text: event => this.searchText(event) }));
-    this.rows = feed.aggregate(events); this.repeated = feed.repeatedNames(this.rows);
-    this.groups = feed.groupRows(this.rows, state.grouping).map(group => ({ ...group, count: group.rows.length, ui: null, skipped: [], shown: 0 }));
+    const state = this.state(), model = this.feedModel(state);
+    this.activeFilterKey = model.fKey;
+    this.rows = model.rows; this.repeated = model.repeated;
+    this.groups = model.grouped.map(group => ({ ...group, count: group.rows.length, ui: null, skipped: [], shown: 0, unfolding: null }));
     this.queue = this.groups.flatMap(group => group.rows.map(row => ({ group, row })));
     this.cursor = 0; this.drawnRows = 0;
     this.body.replaceChildren();
@@ -17157,6 +18516,16 @@ class BulletinView extends ItemView {
   searchText(event) {
     const title = event.path ? `${feed.basename(event.path)} ${event.path}` : "";
     return [title, event.title || "", event.topic?.title || "", event.folder || ""].join(" ");
+  }
+  lowerSearchText(event) {
+    if (event && typeof event === "object") {
+      const hit = SEARCH_TEXTS.get(event);
+      if (hit !== undefined) return hit;
+      const value = this.searchText(event).toLocaleLowerCase();
+      SEARCH_TEXTS.set(event, value);
+      return value;
+    }
+    return this.searchText(event).toLocaleLowerCase();
   }
   folded(key) { return this.state().folds[key] === false; }
 
@@ -17225,22 +18594,28 @@ class BulletinView extends ItemView {
   }
   // A folded group that the cursor passed draws its rows when it opens, a page at a time.
   async unfold(group) {
-    const drawing = this.drawing, rows = group.skipped.splice(0, PAGE);
-    if (!rows.length) return;
-    await this.plugin.checkBulletinRows(this.plugin.bulletinPending(rows, this.checks), this.checks);
-    if (drawing !== this.drawing || !group.ui) return;
-    group.ui.body.querySelector(":scope > .orbit-notify-feed-more")?.remove();
-    for (const row of rows) {
-      const shown = this.plugin.settleBulletinRow(row, this.checks, this.state().hidden);
-      for (const item of shown?.split ? shown.members : shown ? [shown] : []) { this.drawRow(group.ui.body, item); group.shown++; }
-      if (shown?.split) { group.count += shown.members.length - 1; group.ui.setCount(group.count); }
-      if (!shown) this.drop(group);
-    }
-    if (group.skipped.length) {
-      const more = kit.button(group.ui.body, { label: t("Show {count} older", { count: group.skipped.length }), variant: "quiet", size: "small", onClick: () => { void this.unfold(group); } });
-      more.classList.add("orbit-notify-feed-more");
-    }
-    this.times();
+    if (group.unfolding) return group.unfolding;
+    const run = (async () => {
+      const drawing = this.drawing, rows = group.skipped.splice(0, PAGE);
+      if (!rows.length) return;
+      await this.plugin.checkBulletinRows(this.plugin.bulletinPending(rows, this.checks), this.checks);
+      if (drawing !== this.drawing || !group.ui) return;
+      if (this.folded(group.key)) { group.skipped.unshift(...rows); return; }
+      group.ui.body.querySelector(":scope > .orbit-notify-feed-more")?.remove();
+      for (const row of rows) {
+        const shown = this.plugin.settleBulletinRow(row, this.checks, this.state().hidden);
+        for (const item of shown?.split ? shown.members : shown ? [shown] : []) { this.drawRow(group.ui.body, item); group.shown++; }
+        if (shown?.split) { group.count += shown.members.length - 1; group.ui.setCount(group.count); }
+        if (!shown) this.drop(group);
+      }
+      if (group.skipped.length) {
+        const more = kit.button(group.ui.body, { label: t("Show {count} older", { count: group.skipped.length }), variant: "quiet", size: "small", onClick: () => { void this.unfold(group); } });
+        more.classList.add("orbit-notify-feed-more");
+      }
+      this.times();
+    })();
+    group.unfolding = run;
+    try { await run; } finally { if (group.unfolding === run) group.unfolding = null; }
   }
   foldAll() {
     const groups = this.groups || [], fold = !groups.every(group => this.folded(group.key)), folds = { ...this.state().folds };
@@ -17346,13 +18721,32 @@ class BulletinView extends ItemView {
   // One row on the grid: avatar, kind icon, the sentence (actor, verb, item, stats), folder and time; the actions take the
   // time's place on hover or focus; the second line says what changed. Aggregate rows unfold to their files.
   drawRow(parent, row, { sub = false } = {}) {
+    const unitsNow = this.folderUnits || 22;
+    const cacheKey = !sub && row.key
+      ? `${this.activeFilterKey || ""}\u0000${language()}\u0000${row.key}\u0000${row.type}:${row.at}:${row.count || 0}:${row.added || 0}:${row.removed || 0}:${row.sentence || ""}:${row.removedSentence || ""}:${row.members?.length || 0}`
+      : "";
+    if (cacheKey) {
+      const cached = this.rowNodes.get(cacheKey);
+      if (cached && !cached.isConnected) {
+        if (cached.dataset.units !== String(unitsNow)) {
+          cached.dataset.units = String(unitsNow);
+          const folderCell = cached.querySelector(".orbit-notify-feed-folder[data-folder]");
+          if (folderCell) folderCell.textContent = feed.folderLabel(folderCell.dataset.folder, unitsNow);
+        }
+        const toggleable = cached.hasAttribute("aria-expanded");
+        if (toggleable) cached.setAttribute("aria-expanded", String(this.expanded.has(row.key)));
+        parent.appendChild(cached);
+        if (toggleable && this.expanded.has(row.key)) this.subRows(cached, row);
+        return cached;
+      }
+    }
     const said = this.describe(row), roster = this.data?.roster || [], api = this.plugin.provider();
     const opens = said.open === true ? event => this.activate(row, event) : said.open === "toggle" ? () => this.toggle(row, node) : null;
     const node = kit.row(parent, opens ? { onOpen: opens } : {});
     node.classList.add("orbit-notify-feed-row"); if (sub) node.classList.add("is-sub");
     // Stable hooks for agents, tests and the members' guide: the kind of activity (a type of team-feed.js, or "files"),
     // the page's vault path on a row that stands for a page, the record's ID, the actor and the time.
-    Object.assign(node.dataset, { kind: row.type, at: String(row.at), login: row.login || "", key: row.key || "" });
+    Object.assign(node.dataset, { kind: row.type, at: String(row.at), login: row.login || "", key: row.key || "", units: String(unitsNow) });
     if (row.path && row.type !== "release") node.dataset.path = row.path;
     if (row.id) node.dataset.id = row.id;
     if (said.open === "toggle") node.setAttribute("aria-expanded", String(this.expanded.has(row.key)));
@@ -17377,7 +18771,7 @@ class BulletinView extends ItemView {
       if (said.stats) kit.el(sentence, "span", "orbit-notify-feed-stats", said.stats);
       if (said.open === "toggle") { const chevron = kit.el(sentence, "span", "orbit-notify-feed-toggle"); chevron.setAttribute("aria-hidden", "true"); try { setIcon(chevron, "chevron-right"); } catch { /* Decoration. */ } }
     }
-    const folder = kit.cell(node, "mod-meta orbit-notify-feed-folder", feed.folderLabel(said.folder, this.folderUnits || 22));
+    const folder = kit.cell(node, "mod-meta orbit-notify-feed-folder", feed.folderLabel(said.folder, unitsNow));
     if (said.folder) { folder.title = said.folder; folder.dataset.folder = said.folder; }
     const time = kit.cell(node, "mod-num orbit-notify-feed-time", kit.relativeTime(row.at));
     time.dataset.at = String(row.at); time.title = new Date(row.at).toLocaleString(language());
@@ -17392,6 +18786,7 @@ class BulletinView extends ItemView {
       }
     }
     if (said.detail) kit.cell(node, "mod-detail orbit-notify-feed-detail", said.detail);
+    if (cacheKey) this.rowNodes.set(cacheKey, node);
     if (said.open === "toggle" && this.expanded.has(row.key)) this.subRows(node, row);
     return node;
   }
@@ -17438,13 +18833,24 @@ class BulletinView extends ItemView {
   // How many rows each member or kind would show with the other filters as they are (rows as aggregated, before their
   // body checks), for the popovers' hints.
   counts(field) {
-    const state = this.state(), data = this.data, counts = new Map();
-    if (!data) return counts;
-    const filters = { actor: data.actor, own: state.own, members: field === "login" ? [] : state.members, hidden: field === "type" ? [] : state.hidden, query: this.query, text: event => this.searchText(event) };
+    const state = this.state(), data = this.data;
+    if (!data) return new Map();
+    const members = field === "login" ? [] : state.members;
+    const hidden = field === "type" ? [] : state.hidden;
+    const needle = String(this.query || "").trim().toLocaleLowerCase();
+    const key = `${field}\u0000${data.actor || ""}\u0000${state.own ? 1 : 0}\u0000${members.length > 1 ? [...members].sort().join(",") : members[0] || ""}\u0000${hidden.length > 1 ? [...hidden].sort().join(",") : hidden[0] || ""}\u0000${needle}`;
+    const hit = this.countsMemo.get(key);
+    if (hit && hit.data === data) return hit.counts;
+    const counts = new Map();
+    const memberSet = members.length ? new Set(members) : null;
+    const hiddenSet = new Set(hidden);
+    const filters = { actor: data.actor, own: state.own, members, memberSet, hidden, hiddenSet, query: this.query, needle, lowerText: event => this.lowerSearchText(event) };
     for (const row of feed.aggregate(data.events.filter(event => feed.passes(event, filters)))) {
-      const key = field === "type" ? (row.type === "files" ? row.action : row.type) : row.login;
-      if (key) counts.set(key, (counts.get(key) || 0) + 1);
+      const k = field === "type" ? (row.type === "files" ? row.action : row.type) : row.login;
+      if (k) counts.set(k, (counts.get(k) || 0) + 1);
     }
+    if (this.countsMemo.size >= FEED_MEMO_MAX) this.countsMemo.delete(this.countsMemo.keys().next().value);
+    this.countsMemo.set(key, { data, counts });
     return counts;
   }
   // Members: everyone in the roster and everyone in what was read, but not the reader (own activity is the switch).
@@ -17799,6 +19205,8 @@ const ENDED = "Voting has ended: open it to see the result";
 const OTHER = "Other leads at the deadline: decide the outcome";
 const EDITED = "Edited after your vote: review it and vote again", VOIDED = "Your vote no longer counts after an edit: vote again";
 
+function notReadyError() { return Object.assign(new Error(t("Local reminders are not ready.")), { notReady: true }); }
+
 // Deterministic local inbox. Never sends watched note text to a network service.
 // Reminder IDs are stable per subject (one per task assignment, vote, comment mention or review page), so a status,
 // due-date or co-assignee change never repeats a banner. Task deadline keys renew daily on purpose; a vote's end, tie,
@@ -17808,6 +19216,22 @@ const EDITED = "Edited after your vote: review it and vote again", VOIDED = "You
 function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
   if (!actor) return [];
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
+  const soonKey = dateKey(soon);
+  // Pre-index records by ID and ballots by decision so large collaboration stores run in O(N) instead of O(N*M).
+  const tasksById = new Map(), decisionsById = new Map(), ballotsById = new Map(), ballotsByDecision = new Map();
+  for (const r of tasks) if (r?.id) tasksById.set(r.id, r);
+  for (const r of decisions) if (r?.id) decisionsById.set(r.id, r);
+  for (const r of ballots) {
+    if (!r?.id) continue;
+    ballotsById.set(r.id, r);
+    const decId = r.values?.decisionId || String(r.id).split("--")[0];
+    if (decId) {
+      let bucket = ballotsByDecision.get(decId);
+      if (!bucket) { bucket = []; ballotsByDecision.set(decId, bucket); }
+      bucket.push(r);
+    }
+  }
+  const memberIds = members.map(member => member?.id).filter(Boolean);
   // Whether an item concerns the actor follows the suite's one definition (relevance.js); the reminder rules below then
   // pick what the actor has to do about it.
   const rows = [], assignedDocuments = assignedDocumentsOf(tasks, actor);
@@ -17846,7 +19270,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const assignment = [record.id, "assignment"];
     if (candidate) add("task", record, record.nativeKind === "request" ? "Decision requested" : "Mentioned or assigned", assignment, record.nativeKind === "request" ? "decision-request-candidate" : "mention-candidate");
     else if (!record.values.due) add("task", record, "Deadline needs confirmation", assignment, "assignment");
-    else if (record.values.due <= dateKey(soon)) { const reason = record.values.due < today ? "Overdue" : "Due soon"; add("task", record, reason, [record.id, reason, record.values.due, today], "deadline"); }
+    else if (record.values.due <= soonKey) { const reason = record.values.due < today ? "Overdue" : "Due soon"; add("task", record, reason, [record.id, reason, record.values.due, today], "deadline"); }
     else add("task", record, "Assigned to you", assignment, "assignment");
   }
   for (const record of decisions) {
@@ -17856,7 +19280,8 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
     if (value.status !== "open") continue;
     // The tie-breaker is team.json's, else the owner; `due` is when voting ends (the effective deadline).
-    const state = decisionState(record, ballots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
+    const decisionBallots = ballotsByDecision.get(record.id) || [];
+    const state = decisionState(record, decisionBallots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
     const eligible = !value.eligible?.length || value.eligible.includes(actor);
     if (state.phase === "ended") {
       // One reminder per member and end (a new end after an edit is announced again).
@@ -17876,11 +19301,11 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (!state.counting && state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
     if (value.owner === actor && !due && state.phase === "voting") {
       const voted = new Set(state.tally.ballots.filter(item => !item.preEdit).map(item => item.actor));
-      const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
+      const everyone = value.eligible?.length ? value.eligible : memberIds;
       if (everyone.length && everyone.every(login => voted.has(login))) add("decision", record, ALL_VOTED, [record.id, "close", state.tally.editedAt || ""], "decision-close", value.title);
     }
     if (!eligible) continue;
-    const ballot = ballots.find(r => r.id === `${record.id}--${actor}`);
+    const ballot = ballotsById.get(`${record.id}--${actor}`);
     if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
     // A ballot that an edit of the definition made void, or that predates the latest edit, asks for a new look and vote:
     // one reminder per edit.
@@ -17889,8 +19314,10 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
       { due, ...(value.owner !== actor ? { sender: value.owner } : {}) });
   }
   for (const record of comments) {
-    if (!clean(record) || record.values.deleted || record.values.owner === actor || !mentions(record.values.text || "", members).includes(actor)) continue;
-    const decision = decisions.find(r => r.id === record.values.decisionId), task = tasks.find(r => r.id === record.values.taskId);
+    const text = record?.values?.text || "";
+    if (!clean(record) || record.values.deleted || record.values.owner === actor || text.indexOf("@") === -1 || !mentions(text, members).includes(actor)) continue;
+    const decision = record.values.decisionId ? decisionsById.get(record.values.decisionId) : undefined;
+    const task = record.values.taskId ? tasksById.get(record.values.taskId) : undefined;
     const document = record.values.documentId ? documentTopic(record) : null;
     const topic = decision || task || document;
     if (!clean(topic) || (decision && bound(decision))) continue;
@@ -17902,8 +19329,8 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   // A reviewer who owns the decision asked for the review only when the decision existed before their first verdict: a
   // verdict on a page without one creates it together with that ballot (review.js decisionFor), owned by the reviewer.
   const requester = info => {
-    const record = info.decisionId ? decisions.find(r => r.id === info.decisionId) : null;
-    return clean(record) ? reviewRequester(info, record, ballots.find(r => r.id === `${record.id}--${record.values.owner}`)) : "";
+    const record = info.decisionId ? decisionsById.get(info.decisionId) || null : null;
+    return clean(record) ? reviewRequester(info, record, ballotsById.get(`${record.id}--${record.values.owner}`)) : "";
   };
   for (const { page, info } of reviews) {
     const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
@@ -18054,7 +19481,7 @@ class ReminderService {
     if (this.status.hidden !== hidden) this.status.hidden = hidden;
   }
   assertAvailable() {
-    if (this.disposed || !this.started) throw new Error(t("Local reminders are not ready."));
+    if (this.disposed || !this.started) throw notReadyError();
     if (this.plugin.settingsTrusted === false || this.plugin.workspaceService.scopeError || this.plugin.workspaceService.diagnostics.length || this.plugin.journal.errors().length) throw new Error(t("Resolve collaboration diagnostics before reading reminders."));
   }
   list() {
@@ -18177,7 +19604,7 @@ class ReminderService {
       const pending = this.store;
       await pending.load();
       store = this.store === pending && this.storeReady ? pending : this.accountStore();
-      if (store === PENDING) throw new Error(t("Local reminders are not ready."));
+      if (store === PENDING) throw notReadyError();
     }
     const time = Date.now();
     if (store) {
@@ -18246,7 +19673,7 @@ class ReminderService {
   }
   async show() {
     // Diagnostics render inside the inbox instead of a toast; only an unloaded service refuses.
-    if (this.disposed || !this.started) throw new Error(t("Local reminders are not ready."));
+    if (this.disposed || !this.started) throw notReadyError();
     // Orbit Notify's sidebar inbox replaces the modal when it is enabled.
     const notify = this.app.plugins?.plugins?.["orbit-notify"]?.api;
     if (notify?.version === 1 && typeof notify.open === "function") { await notify.open(); return; }
@@ -18309,27 +19736,41 @@ module.exports = { ReminderService, collectReminders, openReminderTarget, reveal
 // and to everybody through @all only when the caller asks for broadcasts. Closed tasks stay related; lists page them
 // and counts leave them out.
 const MENTION_KINDS = Object.freeze(["mention", "request"]);
-const isMention = record => MENTION_KINDS.includes(record?.nativeKind);
+const isMention = record => record?.nativeKind === "mention" || record?.nativeKind === "request";
+function hasConflicts(record) {
+  const c = record?.conflicts;
+  if (!c) return false;
+  for (const key in c) if (Object.prototype.hasOwnProperty.call(c, key)) return true;
+  return false;
+}
 // Workspace records carry `assignees`; journal tasks only `values.assignee`.
 function assigneesOf(record) {
   if (Array.isArray(record?.assignees)) return record.assignees;
   return typeof record?.values?.assignee === "string" && record.values.assignee ? [record.values.assignee] : [];
 }
+function hasAssignee(record, actor) {
+  if (Array.isArray(record?.assignees)) return record.assignees.includes(actor);
+  return typeof record?.values?.assignee === "string" && record.values.assignee === actor;
+}
+function hasAnyAssignee(record) {
+  if (Array.isArray(record?.assignees)) return record.assignees.length > 0;
+  return typeof record?.values?.assignee === "string" && record.values.assignee.length > 0;
+}
 // A formal task or an inline to-do.
 function taskRelated(record, actor) {
   if (!actor || !record?.values || isMention(record)) return false;
-  const assigned = assigneesOf(record), values = record.values;
-  if (record.nativeKind === "todo") return assigned.includes(actor);
-  if (values.archived || Object.keys(record.conflicts || {}).length) return false;
-  if (assigned.includes(actor)) return true;
-  return (values.owner === actor || values.createdBy === actor) && (values.status === "in-review" || !assigned.length);
+  if (record.nativeKind === "todo") return hasAssignee(record, actor);
+  const values = record.values;
+  if (values.archived || hasConflicts(record)) return false;
+  if (hasAssignee(record, actor)) return true;
+  return (values.owner === actor || values.createdBy === actor) && (values.status === "in-review" || !hasAnyAssignee(record));
 }
 // A mention or a request. `converted` (convertedMentions) and `assignedDocuments` (assignedDocuments) are Sets;
 // `broadcast` also lists records that name everybody (@all, @所有人, @everyone). Records of builds that did not store
 // `ownMentions` fall back to `assignees`.
 function mentionRelated(record, actor, { converted = null, assignedDocuments = null, broadcast = false } = {}) {
   if (!actor || !record || !isMention(record)) return false;
-  const named = (Array.isArray(record.ownMentions) ? record.ownMentions : assigneesOf(record)).includes(actor);
+  const named = Array.isArray(record.ownMentions) ? record.ownMentions.includes(actor) : hasAssignee(record, actor);
   if (!named && !(record.broadcast === true && broadcast)) return false;
   if (converted?.has(record.id)) return false;
   // Inside a document that is assigned to the actor, a block that does not name the actor repeats that assignment.
@@ -18338,8 +19779,72 @@ function mentionRelated(record, actor, { converted = null, assignedDocuments = n
 function relatedTo(record, actor, context = {}) {
   return isMention(record) ? mentionRelated(record, actor, context) : taskRelated(record, actor);
 }
+
+function mixStr(h, s) {
+  if (typeof s !== "string" || !s.length) return (Math.imul(h ^ 19, 16777619)) >>> 0;
+  const n = s.length;
+  h = Math.imul(h ^ n, 16777619);
+  h = Math.imul(h ^ s.charCodeAt(0), 16777619);
+  h = Math.imul(h ^ s.charCodeAt(n - 1), 16777619);
+  return (Math.imul(h ^ s.charCodeAt(n >> 1), 16777619)) >>> 0;
+}
+
+const relevanceCache = new WeakMap();
+
+function relevanceIndex(records) {
+  if (!Array.isArray(records)) return null;
+  let h = 2166136261;
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i], v = r?.values;
+    if (v && !isMention(r)) {
+      if (v.sourceId) h = mixStr(h, v.sourceId);
+      if (Array.isArray(v.mentions) && v.mentions.length) {
+        h = Math.imul(h ^ v.mentions.length, 16777619) >>> 0;
+        for (let j = 0; j < v.mentions.length; j++) h = mixStr(h, v.mentions[j]);
+      }
+    }
+    if (r?.source?.structure === "document" && typeof r.source.path === "string") {
+      h = mixStr(h, r.source.path);
+      const a = assigneesOf(r);
+      for (let j = 0; j < a.length; j++) h = mixStr(h, a[j]);
+    }
+  }
+  const stamp = h >>> 0;
+  const hit = relevanceCache.get(records);
+  if (hit && hit.len === records.length && hit.stamp === stamp) return hit;
+  const converted = new Set();
+  const docPathsByActor = new Map();
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i];
+    const values = record?.values;
+    if (values && !isMention(record)) {
+      if (typeof values.sourceId === "string" && values.sourceId) converted.add(values.sourceId);
+      if (Array.isArray(values.mentions)) {
+        for (let j = 0; j < values.mentions.length; j++) {
+          const id = values.mentions[j];
+          if (typeof id === "string" && id) converted.add(id);
+        }
+      }
+    }
+    if (record?.source?.structure === "document" && typeof record.source.path === "string") {
+      const assigned = assigneesOf(record);
+      for (let j = 0; j < assigned.length; j++) {
+        const login = assigned[j];
+        let set = docPathsByActor.get(login);
+        if (!set) { set = new Set(); docPathsByActor.set(login, set); }
+        set.add(record.source.path);
+      }
+    }
+  }
+  const entry = { len: records.length, stamp, converted, docPathsByActor };
+  relevanceCache.set(records, entry);
+  return entry;
+}
+
 // The mentions and requests that a task stands for: converted into it (`sourceId`) or linked to it (`mentions`).
 function convertedMentions(records) {
+  const indexed = relevanceIndex(records);
+  if (indexed) return new Set(indexed.converted);
   const ids = new Set();
   for (const record of records || []) {
     const values = record?.values;
@@ -18351,8 +19856,13 @@ function convertedMentions(records) {
 }
 // The paths of document cards and document tasks assigned to `actor`.
 function assignedDocuments(records, actor) {
+  if (!actor) return new Set();
+  const indexed = relevanceIndex(records);
+  if (indexed) {
+    const set = indexed.docPathsByActor.get(actor);
+    return set ? new Set(set) : new Set();
+  }
   const paths = new Set();
-  if (!actor) return paths;
   for (const record of records || []) if (record?.source?.structure === "document" && typeof record.source.path === "string" && assigneesOf(record).includes(actor)) paths.add(record.source.path);
   return paths;
 }
@@ -19533,7 +21043,168 @@ module.exports = { teamModel, hueColor };
 "orbit-collab-core/ui-widgets.js": (module, exports) => {
 "use strict";
 
-module.exports = __orbitUse("orbit-core/ui/ui-widgets.js");
+const coreWidgets = __orbitUse("orbit-core/ui/ui-widgets.js");
+const { el, rows: kitRows, row: kitRow, cell: kitCell } = __orbitUse("orbit-core/ui/ui-kit.js");
+const { language } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort, onSort, decorate } = {}) {
+  const doc = parent?.doc || parent?.ownerDocument || globalThis.activeDocument || globalThis.document;
+  const tracks = columns.map((column, index) => (typeof column.width === "number" ? `${column.width}px` : column.width) || (index ? "minmax(52px, 1fr)" : "minmax(0, 1.6fr)"));
+  const list = kitRows(parent, { cols: tracks.join(" ") });
+  list.classList.add("orbit-ui-table", "orbit-ui-data-table", "mod-compact");
+  list.classList.toggle("mod-static", !sticky);
+  list.setAttribute("role", "table");
+  const head = el(list, "div", "orbit-ui-thead");
+  head.setAttribute("role", "row");
+  let data = [];
+  let order = sort?.id !== undefined ? { id: sort.id, dir: /^asc/.test(sort.dir) ? "asc" : "desc" } : null;
+  const numeric = column => (column.align ? column.align === "end" : data.some(row => typeof row[column.id] === "number"));
+  const headers = new Map();
+  for (const column of columns) {
+    const cell = el(head, "div", "orbit-ui-th-cell");
+    cell.setAttribute("role", "columnheader");
+    const th = el(cell, "button", "orbit-ui-th");
+    el(th, "span", "orbit-ui-th-label", column.label ?? "");
+    th.type = "button";
+    th.dataset.column = String(column.id);
+    th.addEventListener("click", () => {
+      const dir = order?.id === column.id ? (order.dir === "asc" ? "desc" : "asc") : numeric(column) ? "desc" : "asc";
+      order = { id: column.id, dir };
+      render();
+      onSort?.(column.id, dir);
+    });
+    headers.set(column.id, { cell, th });
+  }
+
+  let collatorLang = "";
+  let cachedCollator = null;
+  const getCollator = () => {
+    const lang = language();
+    if (lang !== collatorLang || !cachedCollator) {
+      collatorLang = lang;
+      cachedCollator = new Intl.Collator(lang, { numeric: true, sensitivity: "base" });
+    }
+    return cachedCollator;
+  };
+
+  function sorted() {
+    if (!order || data.length <= 1) return data;
+    const sign = order.dir === "asc" ? 1 : -1;
+    const id = order.id;
+    let allIso = true;
+    let allNum = true;
+    for (let i = 0; i < data.length; i++) {
+      const v = data[i][id];
+      if (v === undefined || v === null || v === "") continue;
+      if (typeof v === "number") { allIso = false; }
+      else if (typeof v === "string" && v.length === 10 && ISO_DAY.test(v)) { allNum = false; }
+      else { allIso = false; allNum = false; break; }
+    }
+    if (allIso) {
+      let alreadySorted = true;
+      for (let i = 1; i < data.length; i++) {
+        const a = data[i - 1][id], b = data[i][id];
+        const ae = a === undefined || a === null || a === "", be = b === undefined || b === null || b === "";
+        const ok = (ae || be) ? (!ae || be) : (sign > 0 ? a <= b : a >= b);
+        if (!ok) { alreadySorted = false; break; }
+      }
+      if (alreadySorted) return data;
+    }
+    const compare = (!allNum && !allIso) ? getCollator() : null;
+    return data.map((row, index) => ({ row, index })).sort((a, b) => {
+      const x = a.row[id], y = b.row[id];
+      const xe = x === undefined || x === null || x === "", ye = y === undefined || y === null || y === "";
+      if (xe || ye) return xe === ye ? a.index - b.index : xe ? 1 : -1;
+      let result;
+      if (typeof x === "number" && typeof y === "number") result = x - y;
+      else if (allIso) result = x < y ? -1 : x > y ? 1 : 0;
+      else result = compare.compare(String(x), String(y));
+      return result ? result * sign : a.index - b.index;
+    }).map(item => item.row);
+  }
+
+  const pool = [];
+  const SENTINEL = Symbol("unset");
+
+  function render() {
+    const curLang = language();
+    const numbers = columns.map(column => numeric(column));
+    for (let c = 0; c < columns.length; c++) {
+      const column = columns[c];
+      const { cell, th } = headers.get(column.id);
+      cell.classList.toggle("mod-num", numbers[c]);
+      th.classList.toggle("mod-num", numbers[c]);
+      if (order?.id === column.id) cell.setAttribute("aria-sort", order.dir === "asc" ? "ascending" : "descending");
+      else cell.removeAttribute("aria-sort");
+    }
+    const items = sorted();
+    const frag = items.length > pool.length && typeof doc?.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      let rec = pool[i];
+      if (!rec) {
+        rec = { item, line: null, baseClass: "", cells: [], prevValues: new Array(columns.length).fill(SENTINEL), prevNum: new Array(columns.length).fill(null), lang: "" };
+        const host = frag || list;
+        const line = kitRow(host, { onOpen: onRow ? () => onRow(rec.item) : undefined });
+        line.setAttribute("role", "row");
+        rec.line = line;
+        rec.baseClass = line.className;
+        for (let c = 0; c < columns.length; c++) {
+          const cell = kitCell(line, numbers[c] ? "mod-num" : c === 0 ? "mod-title" : "");
+          cell.setAttribute("role", "cell");
+          rec.cells.push(cell);
+          rec.prevNum[c] = numbers[c];
+        }
+        pool.push(rec);
+      } else {
+        rec.item = item;
+        if (rec.line.className !== rec.baseClass) rec.line.className = rec.baseClass;
+        rec.line.removeAttribute("aria-current");
+        if (!rec.line.parentNode) list.appendChild(rec.line);
+      }
+      for (let c = 0; c < columns.length; c++) {
+        const column = columns[c];
+        const cell = rec.cells[c];
+        if (rec.prevNum[c] !== numbers[c]) {
+          cell.classList.toggle("mod-num", numbers[c]);
+          rec.prevNum[c] = numbers[c];
+        }
+        const value = item[column.id];
+        const pureFormat = !column.format || column.format.length <= 1;
+        if (pureFormat && rec.prevValues[c] === value && rec.lang === curLang) continue;
+        rec.prevValues[c] = value;
+        const shown = column.format
+          ? column.format(value, item)
+          : typeof value === "number"
+            ? coreWidgets.formatNumber(value, { compact: false })
+            : value;
+        const isNode = Boolean(shown && (shown.nodeType || typeof shown.tagName === "string"));
+        if (isNode) {
+          cell.replaceChildren(shown);
+        } else {
+          const str = String(shown ?? "");
+          if (cell.firstChild && (cell.firstChild.nodeType === 1 || typeof cell.firstChild.tagName === "string")) cell.replaceChildren();
+          if (cell.textContent !== str) cell.textContent = str;
+        }
+        cell.classList.toggle("is-zero", value === 0);
+      }
+      rec.lang = curLang;
+      decorate?.(rec.line, item);
+    }
+    if (frag) list.appendChild(frag);
+    for (let i = items.length; i < pool.length; i++) {
+      if (pool[i].line.parentNode) pool[i].line.remove();
+    }
+  }
+
+  const set = next => { data = Array.isArray(next) ? next : []; render(); };
+  set(rows);
+  return { el: list, set };
+}
+
+module.exports = { ...coreWidgets, dataTable };
 
 },
 "orbit-core/ui/ui-widgets.js": (module, exports) => {
@@ -20477,14 +22148,31 @@ function boardState(value) {
 // ---- Dates --------------------------------------------------------------------------------------------------------------
 // "short" 11/13 (axes), "day" 11月13日 (chips, captions), "long" with the weekday, and the year when it is not this one
 // or when `year` asks for it (both ends of a span across two years).
-const dateFormats = new Map();
+const dateFormats = new Map(), dateTextCache = new Map(), DATE_TEXT_MAX = 4096;
 function dateText(key, form = "day", year = false) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ""));
-  if (!match) return "";
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12), lang = language(), other = year || date.getFullYear() !== new Date().getFullYear();
-  const options = form === "short" ? { month: "numeric", day: "numeric" } : { month: lang === "en" ? "short" : "long", day: "numeric", ...(form === "long" ? { weekday: "short" } : {}), ...(other && form !== "short" ? { year: "numeric" } : {}) };
-  const id = `${lang}:${JSON.stringify(options)}`;
-  try { if (!dateFormats.has(id)) dateFormats.set(id, new Intl.DateTimeFormat(lang, options)); return dateFormats.get(id).format(date); } catch { return String(key); }
+  const raw = String(key || "");
+  if (raw.length !== 10 || raw.charCodeAt(4) !== 45 || raw.charCodeAt(7) !== 45) return "";
+  const y = Number(raw.slice(0, 4)), m = Number(raw.slice(5, 7)), d = Number(raw.slice(8, 10));
+  if (!(y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return "";
+  const lang = language(), nowYear = new Date().getFullYear(), other = Boolean(year || y !== nowYear);
+  const cacheKey = `${lang}:${form}:${other ? 1 : 0}:${raw}`;
+  const cached = dateTextCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const date = new Date(y, m - 1, d, 12);
+  const id = `${lang}:${form}:${other ? 1 : 0}`;
+  let out = raw;
+  try {
+    if (!dateFormats.has(id)) {
+      const options = form === "short"
+        ? { month: "numeric", day: "numeric" }
+        : { month: lang === "en" ? "short" : "long", day: "numeric", ...(form === "long" ? { weekday: "short" } : {}), ...(other ? { year: "numeric" } : {}) };
+      dateFormats.set(id, new Intl.DateTimeFormat(lang, options));
+    }
+    out = dateFormats.get(id).format(date);
+  } catch { out = raw; }
+  if (dateTextCache.size >= DATE_TEXT_MAX) dateTextCache.clear();
+  dateTextCache.set(cacheKey, out);
+  return out;
 }
 const rangeName = days => (days === 365 ? t("1 year") : t("{count} days", { count: days }));
 // A few days in a line: consecutive days as one span ("11月2日–11月5日"), at most four spans.
@@ -20499,7 +22187,7 @@ function dayList(days) {
 function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, notify, logger } = {}) {
   const doc = docOf(host), defs = new Map(catalog(model).map(def => [def.id, def])), version = Number.isSafeInteger(model?.version) ? model.version : 0;
   let choices = boardState(state), stats = null, day = null, editing = false, reading = 0, ended = false, filled = false, busy = false, filling = null;
-  let cache = { stats: null, series: [], scopes: [], estimated: new Set() }, columns = "";
+  let cache = { stats: null, series: [], scopes: [], estimated: new Set(), dayMap: new Map(), byId: new Map(), scopeIds: new Set(), slices: new Map() }, columns = "";
   const root = kit.el(host, "div", "orbit-notify-stats");
   const status = kit.el(root, "div", "orbit-notify-stats-status");
   const frame = kit.el(root, "div", "orbit-notify-stats-frame");
@@ -20540,16 +22228,29 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       try { series = stats ? model.series?.(stats) || [] : []; } catch { series = []; }
       try { scopes = stats ? model.scopes?.(stats) || [] : []; } catch { scopes = []; }
       const estimated = new Set(Array.isArray(stats?.coverage?.estimated) ? stats.coverage.estimated : []);
-      cache = { stats, series, scopes, estimated };
+      const dayMap = new Map();
+      const daysList = Array.isArray(stats?.days) ? stats.days : [];
+      for (let i = 0; i < daysList.length; i++) if (daysList[i]?.day) dayMap.set(daysList[i].day, { item: daysList[i], index: i });
+      const byId = new Map();
+      for (const item of scopes) if (item && !byId.has(item.id)) byId.set(item.id, item);
+      for (const item of series) if (item && !byId.has(item.id)) byId.set(item.id, item);
+      const scopeIds = new Set(scopes.map(item => item.id));
+      cache = { stats, series, scopes, estimated, dayMap, byId, scopeIds, slices: new Map() };
     }
     return cache;
   }
-  const entryOf = id => lists().series.find(item => item.id === id) || lists().scopes.find(item => item.id === id) || null;
+  function scopeSlice(scope) {
+    const c = lists(), key = scope || "";
+    let slice = c.slices.get(key);
+    if (!slice) { slice = { values: new Map(), bag: new Map() }; c.slices.set(key, slice); }
+    return slice;
+  }
+  const entryOf = id => lists().byId.get(id) || null;
   // The scope on screen: the stored one while the result knows it, else everything.
-  const scopeOf = () => (choices.scope && lists().scopes.some(item => item.id === choices.scope) ? choices.scope : null);
+  const scopeOf = () => (choices.scope && lists().scopeIds.has(choices.scope) ? choices.scope : null);
 
   // ---- Reading ----
-  async function read({ refresh = false, quiet = false } = {}) {
+  async function read({ refresh = false, quiet = false, keepDay = null } = {}) {
     if (ended) return null;
     const generation = ++reading, days = choices.range;
     busy = true;
@@ -20570,9 +22271,17 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     }
     if (generation !== reading || ended) return null;
     busy = false; root.classList.remove("is-reloading");
+    const prevStats = stats;
     stats = result && typeof result === "object" ? result : null;
-    if (day && !(stats?.days || []).some(item => item.day === day)) day = null;
-    render(); changed();
+    if (typeof keepDay === "string" && keepDay) day = keepDay;
+    if (day && !(stats && lists().dayMap.has(day))) day = null;
+    if (!refresh && !keepDay && stats && stats === prevStats && entries.size > 0 && !frame.hidden) {
+      grid.fit();
+      columns = grid.el.style.getPropertyValue("--orbit-ui-widget-cols");
+      changed();
+    } else {
+      render(); changed();
+    }
     if (!filled && typeof backfill === "function" && stats) fillIn();
     return stats;
   }
@@ -20789,18 +22498,31 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   }
   function context(entry, extra = {}) {
     const def = entry.def, tile = extra.tile || entry.tile, body = extra.body || tile?.body, size = extra.size || tile?.size || def.size, [wide, high] = sizeOf(size), scope = scopeOf();
-    const estimate = sizeOf(size), cell = 166, row = 148;
+    const estimate = sizeOf(size), cell = 166, row = 148, c = lists(), slice = scopeSlice(scope);
     return {
       stats, model, def, tile, body, scope, day, size, wide, high, choice: choices.choices[def.id] || EMPTY,
-      metrics: at => (at ? pick((stats?.days || []).find(item => item.day === at), scope) : pick(stats?.totals, scope)),
+      metrics: at => (at ? pick(c.dayMap.get(at)?.item, scope) : pick(stats?.totals, scope)),
       previous: () => (stats?.previous ? pick(stats.previous, scope) : null),
       // A day the result estimates (coverage.estimated) counts in no figure, so its line has no value there (null).
-      values: metric => (stats?.days || []).map(item => (lists().estimated.has(item.day) ? null : num(pick(item, scope)[metric]))),
-      estimated: at => lists().estimated.has(at),
+      values: metric => {
+        let arr = slice.values.get(metric);
+        if (!arr) {
+          arr = (stats?.days || []).map(item => (c.estimated.has(item.day) ? null : num(pick(item, scope)[metric])));
+          slice.values.set(metric, arr);
+        }
+        return arr;
+      },
+      memo: (key, compute) => {
+        if (slice.bag.has(key)) return slice.bag.get(key);
+        const value = compute();
+        slice.bag.set(key, value);
+        return value;
+      },
+      estimated: at => c.estimated.has(at),
       color: () => (scope ? entryOf(scope)?.color : null) || "var(--orbit-ui-data-accent)",
-      series: () => lists().series,
+      series: () => c.series,
       entry: id => entryOf(id),
-      dayIndex: () => (day ? (stats?.days || []).findIndex(item => item.day === day) : -1),
+      dayIndex: () => (day ? (c.dayMap.get(day)?.index ?? -1) : -1),
       date: (key, form) => dateText(key, form),
       range: () => t("Last {range}", { range: rangeName(choices.range) }),
       against: () => t("vs the {range} before", { range: rangeName(choices.range) }),
@@ -20828,15 +22550,23 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     const target = entries.get(id);
     if (target) draw(target);
   }
-  function setRange(days, { keepDay = false } = {}) {
-    if (!RANGES.includes(days) || (days === choices.range && !keepDay)) return;
+  function setRange(days, { keepDay = null } = {}) {
+    if (!RANGES.includes(days)) return;
+    if (days === choices.range && !keepDay) {
+      if (day !== null) {
+        day = null;
+        if (stats && !frame.hidden) redraw(def => def.days);
+        changed();
+      }
+      return;
+    }
     choices = { ...choices, range: days };
     if (!keepDay) day = null;
     save();
-    void read();
+    void read({ keepDay });
   }
   function setScope(id) {
-    const next = id && lists().scopes.some(item => item.id === id) ? id : null;
+    const next = id && lists().scopeIds.has(id) ? id : null;
     if (next === scopeOf()) return;
     choices = { ...choices, scope: next };
     save();
@@ -20847,13 +22577,12 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   // A day of the range is focused (again: unfocused); a day before the range widens the range to the shortest that holds it.
   function setDay(value) {
     if (!value || !stats) { if (day === null) return; day = null; redraw(def => def.days); changed(); return; }
-    if ((stats.days || []).some(item => item.day === value)) { day = day === value ? null : value; redraw(def => def.days); changed(); return; }
+    if (lists().dayMap.has(value)) { day = day === value ? null : value; redraw(def => def.days); changed(); return; }
     const to = stats.range?.to || "";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value)) || value > to) return;
     const back = Math.round((new Date(`${to}T12:00:00`) - new Date(`${value}T12:00:00`)) / 86400000) + 1, wider = RANGES.find(span => span >= back);
     if (!wider) return;
-    day = value;
-    setRange(wider, { keepDay: true });
+    setRange(wider, { keepDay: value });
     changed();
   }
 
@@ -21078,6 +22807,76 @@ function syncFacts(holder, state, items) {
 // that period is unknown, a grey dash when it held nothing) and the model's detail (detail(metrics, ctx)); at the foot
 // the daily shape as a sparkline. With a focused day, that day's value and detail. Two cells wide, the sparkline takes
 // the right half at the tile's full height.
+const sliceMemo = (ctx, key, compute) => (typeof ctx.memo === "function" ? ctx.memo(key, compute) : compute());
+const STATS_MEMO = new WeakMap();
+function statsMemo(stats, key, compute) {
+  if (!stats || typeof stats !== "object") return compute();
+  let map = STATS_MEMO.get(stats);
+  if (!map) { map = new Map(); STATS_MEMO.set(stats, map); }
+  if (map.has(key)) return map.get(key);
+  const value = compute();
+  map.set(key, value);
+  return value;
+}
+const PLAIN_CACHE = new Map();
+function fastPlain(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "–";
+  const lang = language();
+  let table = PLAIN_CACHE.get(lang);
+  if (!table) { table = new Map(); PLAIN_CACHE.set(lang, table); }
+  let text = table.get(value);
+  if (text === undefined) {
+    if (table.size >= 4096) table.clear();
+    text = plain(value);
+    table.set(value, text);
+  }
+  return text;
+}
+const deltaKeyOf = change => (change ? `${change.value ?? "null"}\u0000${change.good || ""}\u0000${change.against || ""}\u0000${language()}` : "");
+
+function scopedChart(ctx, { parent = ctx.body, slotKey, renderKey, create, spec }) {
+  let statsRef = ctx.stats, sizeKey = `${ctx.width()}x${ctx.height()}:${language()}`;
+  const firstSlot = slotKey(ctx), firstRender = renderKey(ctx);
+  let active = { chart: ctx.chart(create(parent, spec(ctx))), renderKey: firstRender };
+  const pool = new Map([[firstSlot, active]]);
+  return next => {
+    const nextSize = `${next.width()}x${next.height()}:${language()}`;
+    const sKey = slotKey(next), rKey = renderKey(next);
+    if (next.stats !== statsRef || nextSize !== sizeKey) {
+      for (const entry of pool.values()) if (entry !== active) entry.chart.destroy?.();
+      pool.clear();
+      statsRef = next.stats;
+      sizeKey = nextSize;
+      active.chart.update(spec(next));
+      active.renderKey = rKey;
+      pool.set(sKey, active);
+      return;
+    }
+    let entry = pool.get(sKey);
+    if (entry) {
+      if (entry !== active) {
+        active.chart.el.replaceWith(entry.chart.el);
+        active = entry;
+      }
+      if (entry.renderKey !== rKey) {
+        entry.chart.update(spec(next));
+        entry.renderKey = rKey;
+      }
+      return;
+    }
+    if (pool.size >= 16) {
+      for (const [k, old] of pool) {
+        if (old !== active) { old.chart.destroy?.(); pool.delete(k); break; }
+      }
+    }
+    const chart = next.chart(create(parent, spec(next)));
+    active.chart.el.replaceWith(chart.el);
+    entry = { chart, renderKey: rKey };
+    pool.set(sKey, entry);
+    active = entry;
+  };
+}
+
 function figureSpec(ctx) {
   const { def } = ctx, id = def.metric, about = ctx.model.metrics?.[id] || {}, metrics = ctx.metrics(ctx.day), value = num(metrics[id]), wide = ctx.wide >= 2;
   let change;
@@ -21086,31 +22885,46 @@ function figureSpec(ctx) {
     if (before) { const old = num(before[id]); change = { value: old > 0 ? value / old - 1 : null, good: def.good || about.good || "up", against: ctx.against() }; }
   }
   const detail = def.detail?.(metrics, ctx) || "", days = ctx.stats.days || [];
-  return { id, about, value, wide, change, detail, days };
+  const xDays = statsMemo(ctx.stats, `fig-x:${language()}`, () => days.map(item => ctx.date(item.day, "day")));
+  return { id, about, value, wide, change, detail, days, xDays };
 }
 function figure(ctx) {
-  const { id, about, value, wide, change, detail, days } = figureSpec(ctx);
+  let cur = figureSpec(ctx);
+  const { id, wide } = cur;
+  let prevValue = cur.value, prevUnit = cur.about.unit;
   const box = kit.el(ctx.body, "div", `orbit-notify-stats-figure${wide ? " mod-wide" : ""}`), lead = kit.el(box, "div", "orbit-notify-stats-figure-lead");
-  const figureStat = w.stat(lead, { value, unit: about.unit, size: wide ? "l" : "m" });
+  const figureStat = w.stat(lead, { value: prevValue, unit: prevUnit, size: wide ? "l" : "m" });
   figureStat.el.dataset.metric = id;
   const line = kit.el(lead, "div", "orbit-notify-stats-figure-line");
-  let deltaEl = change ? w.delta(line, change) : null, detailEl = null;
-  if (detail) { detailEl = kit.el(line, "span", "orbit-notify-stats-figure-detail", detail); detailEl.title = detail; }
-  const spark = ctx.chart(charts.sparkline(wide ? box : ctx.body, { values: ctx.values(id), x: days.map(item => ctx.date(item.day, "day")), color: ctx.color(), seriesLabel: about.label || "", format: plain,
-    height: wide ? null : 28, label: t("{name} per day", { name: about.label || ctx.def.title }) }));
+  let deltaEl = cur.change ? w.delta(line, cur.change) : null, prevDeltaKey = deltaKeyOf(cur.change), detailEl = null;
+  if (cur.detail) { detailEl = kit.el(line, "span", "orbit-notify-stats-figure-detail", cur.detail); detailEl.title = cur.detail; }
+  const syncSpark = scopedChart(ctx, {
+    parent: wide ? box : ctx.body,
+    slotKey: c => `${c.scope || ""}\u0000${id}`,
+    renderKey: c => `${c.scope || ""}\u0000${id}\u0000${wide ? 1 : 0}\u0000${c.color()}`,
+    create: (parent, s) => charts.sparkline(parent, s),
+    spec: c => ({ values: c.values(id), x: cur.xDays, color: c.color(), seriesLabel: cur.about.label || "", format: plain,
+      height: wide ? null : 28, label: t("{name} per day", { name: cur.about.label || c.def.title }) }),
+  });
   ctx.onUpdate?.(next => {
-    const n = figureSpec(next);
-    if (n.wide !== wide || n.id !== id) return false;
-    figureStat.set({ value: n.value, unit: n.about.unit });
-    if (deltaEl) { deltaEl.remove(); deltaEl = null; }
-    if (n.change) { deltaEl = w.delta(line, n.change); if (detailEl) line.insertBefore(deltaEl, detailEl); }
-    if (n.detail) {
-      if (!detailEl) detailEl = kit.el(line, "span", "orbit-notify-stats-figure-detail", n.detail);
-      else detailEl.textContent = n.detail;
-      detailEl.title = n.detail;
+    cur = figureSpec(next);
+    if (cur.wide !== wide || cur.id !== id) return false;
+    if (cur.value !== prevValue || cur.about.unit !== prevUnit) {
+      prevValue = cur.value; prevUnit = cur.about.unit;
+      figureStat.set({ value: prevValue, unit: prevUnit });
+    }
+    const nextDeltaKey = deltaKeyOf(cur.change);
+    if (nextDeltaKey !== prevDeltaKey) {
+      prevDeltaKey = nextDeltaKey;
+      if (deltaEl) { deltaEl.remove(); deltaEl = null; }
+      if (cur.change) { deltaEl = w.delta(line, cur.change); if (detailEl) line.insertBefore(deltaEl, detailEl); }
+    }
+    if (cur.detail) {
+      if (!detailEl) detailEl = kit.el(line, "span", "orbit-notify-stats-figure-detail", cur.detail);
+      else if (detailEl.textContent !== cur.detail) detailEl.textContent = cur.detail;
+      detailEl.title = cur.detail;
     } else if (detailEl) { detailEl.remove(); detailEl = null; }
-    spark.update({ values: next.values(n.id), x: n.days.map(item => next.date(item.day, "day")), color: next.color(), seriesLabel: n.about.label || "", format: plain,
-      height: n.wide ? null : 28, label: t("{name} per day", { name: n.about.label || next.def.title }) });
+    syncSpark(next);
     return true;
   });
 }
@@ -21236,49 +23050,59 @@ function runs(days) {
   return { longest, current };
 }
 function heatSpec(ctx) {
-  const options = metricChoices(ctx, ctx.def.metrics || ["score"]), metric = chosen(ctx, options), days = heatValues(ctx, metric);
-  const inRange = new Set((ctx.stats.days || []).map(item => item.day)), within = days.filter(item => inRange.has(item.day));
-  const label = options.find(option => option.id === metric)?.label || "";
-  const comparable = (metric === "score" ? within.filter(item => item.basis === "score") : within).filter(item => ctx.estimated?.(item.day) !== true);
-  const best = comparable.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
-  const daysText = count => plural(count, "{count} day", "{count} days");
-  const factItems = [
-    { label: t("Active days"), value: `${within.filter(item => item.active).length} / ${inRange.size}`, metric: "active" },
-    { label: t("Longest run"), value: daysText(longest), metric: "longest" },
-    { label: t("Current run"), value: daysText(current), metric: "current" },
-    ...(best ? [{ label: t("Busiest day"), value: ctx.date(best.day, "day"), caption: `${label} ${valueOf(ctx, metric, best.value)}`, metric: "best" }] : []),
-  ];
-  const groups = new Map();
-  for (const item of days) { if (!groups.has(item.basis)) groups.set(item.basis, []); groups.get(item.basis).push(item.value); }
-  const limits = new Map([...groups].map(([basis, values]) => [basis, levelsOf(values)])), byDay = new Map(days.map(item => [item.day, item]));
-  const metricsOf = new Map((ctx.stats.days || []).map(item => [item.day, pick(item, ctx.scope)]));
-  return { metric, label, factItems, byDay, metricsOf, chartDays: days.map(item => ({ day: item.day, value: levelOf(item.value, limits.get(item.basis)) })), side: ctx.width() >= 1180 };
+  const options = metricChoices(ctx, ctx.def.metrics || ["score"]), metric = chosen(ctx, options);
+  const base = sliceMemo(ctx, `heat:${metric}:${language()}`, () => {
+    const days = heatValues(ctx, metric);
+    const inRange = new Set((ctx.stats.days || []).map(item => item.day)), within = days.filter(item => inRange.has(item.day));
+    const label = options.find(option => option.id === metric)?.label || "";
+    const comparable = (metric === "score" ? within.filter(item => item.basis === "score") : within).filter(item => ctx.estimated?.(item.day) !== true);
+    const best = comparable.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
+    const daysText = count => plural(count, "{count} day", "{count} days");
+    const factItems = [
+      { label: t("Active days"), value: `${within.filter(item => item.active).length} / ${inRange.size}`, metric: "active" },
+      { label: t("Longest run"), value: daysText(longest), metric: "longest" },
+      { label: t("Current run"), value: daysText(current), metric: "current" },
+      ...(best ? [{ label: t("Busiest day"), value: ctx.date(best.day, "day"), caption: `${label} ${valueOf(ctx, metric, best.value)}`, metric: "best" }] : []),
+    ];
+    const groups = new Map();
+    for (const item of days) { if (!groups.has(item.basis)) groups.set(item.basis, []); groups.get(item.basis).push(item.value); }
+    const limits = new Map([...groups].map(([basis, values]) => [basis, levelsOf(values)])), byDay = new Map(days.map(item => [item.day, item]));
+    const metricsOf = new Map((ctx.stats.days || []).map(item => [item.day, pick(item, ctx.scope)]));
+    return { metric, label, factItems, byDay, metricsOf, chartDays: days.map(item => ({ day: item.day, value: levelOf(item.value, limits.get(item.basis)) })) };
+  });
+  return { ...base, side: ctx.width() >= 1180 };
 }
 function heatmap(ctx) {
-  const s = heatSpec(ctx), { side } = s;
-  let state = { ctx, metric: s.metric, label: s.label, byDay: s.byDay, metricsOf: s.metricsOf };
+  let cur = heatSpec(ctx);
+  const { side } = cur;
+  let state = { ctx, metric: cur.metric, label: cur.label, byDay: cur.byDay, metricsOf: cur.metricsOf };
   const holder = kit.el(ctx.body, "div", `orbit-notify-stats-heat${side ? " mod-side" : ""}`);
-  let factState = factList(holder, s.factItems);
-  const chart = ctx.chart(charts.calendarHeatmap(holder, {
-    days: s.chartDays, thresholds: [1.5, 2.5, 3.5], end: ctx.stats.range?.to, weeks: "fill", cell: 18,
-    color: ctx.scope ? ctx.color() : undefined, selected: ctx.day || undefined, onPick: day => state.ctx.setDay(day), label: ctx.def.title,
-    // What the cell shows (by its basis, in the model's words), then the day's other metrics when the range holds it.
-    tip: day => {
-      const item = state.byDay.get(day);
-      if (!item) return [];
-      const rows = [{ label: item.basis === "pages" ? state.ctx.text("heatPages") || t("Pages changed") : item.basis === "score" ? state.ctx.text("heatScore") || state.ctx.text("score") : state.label, value: valueOf(state.ctx, state.metric, item.value) }];
-      const metrics = state.metricsOf.get(day);
-      if (metrics) for (const id of (state.ctx.def.metrics || []).filter(entry => entry !== "score" && entry !== state.metric)) rows.push({ label: state.ctx.model.metrics?.[id]?.label || id, value: plain(num(metrics[id])) });
-      return rows;
-    },
-  }));
+  let factState = factList(holder, cur.factItems), prevFactItems = cur.factItems;
+  const tipFn = day => {
+    const item = state.byDay.get(day);
+    if (!item) return [];
+    const rows = [{ label: item.basis === "pages" ? state.ctx.text("heatPages") || t("Pages changed") : item.basis === "score" ? state.ctx.text("heatScore") || state.ctx.text("score") : state.label, value: valueOf(state.ctx, state.metric, item.value) }];
+    const metrics = state.metricsOf.get(day);
+    if (metrics) for (const id of (state.ctx.def.metrics || []).filter(entry => entry !== "score" && entry !== state.metric)) rows.push({ label: state.ctx.model.metrics?.[id]?.label || id, value: plain(num(metrics[id])) });
+    return rows;
+  };
+  const syncHeat = scopedChart(ctx, {
+    parent: holder,
+    slotKey: c => `${c.scope || ""}\u0000${cur.metric}`,
+    renderKey: c => `${c.scope || ""}\u0000${cur.metric}\u0000${c.day || ""}\u0000${c.scope ? c.color() : ""}`,
+    create: (parent, s) => charts.calendarHeatmap(parent, s),
+    spec: c => ({ days: cur.chartDays, thresholds: [1.5, 2.5, 3.5], end: c.stats.range?.to, weeks: "fill", cell: 18,
+      color: c.scope ? c.color() : undefined, selected: c.day || undefined, onPick: day => state.ctx.setDay(day), label: c.def.title, tip: tipFn }),
+  });
   ctx.onUpdate?.(next => {
-    const n = heatSpec(next);
-    if (n.side !== side) return false;
-    factState = syncFacts(holder, factState, n.factItems);
-    state = { ctx: next, metric: n.metric, label: n.label, byDay: n.byDay, metricsOf: n.metricsOf };
-    chart.update({ days: n.chartDays, thresholds: [1.5, 2.5, 3.5], end: next.stats.range?.to, weeks: "fill", cell: 18,
-      color: next.scope ? next.color() : undefined, selected: next.day || undefined, label: next.def.title });
+    cur = heatSpec(next);
+    if (cur.side !== side) return false;
+    if (cur.factItems !== prevFactItems) {
+      factState = syncFacts(holder, factState, cur.factItems);
+      prevFactItems = cur.factItems;
+    }
+    state = { ctx: next, metric: cur.metric, label: cur.label, byDay: cur.byDay, metricsOf: cur.metricsOf };
+    syncHeat(next);
     return true;
   });
 }
@@ -21318,27 +23142,58 @@ function meanLine(ctx, metric) {
   if (!counted.length) return null;
   return (ctx.stats.days || []).map(item => (ctx.estimated?.(item.day) === true ? null : sum(counted.map(series => item.series?.[series.id]?.[metric])) / counted.length));
 }
-function trendSpec(ctx) {
-  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), skip = firstScored(ctx, metric), days = (ctx.stats.days || []).slice(skip), doc = docOf(ctx.body);
-  const cut = list => list.slice(skip);
+function trendBase(ctx, metric) {
+  return sliceMemo(ctx, `trend:${metric}:${language()}`, () => {
+    const lang = language();
+    const { skip, days, x } = statsMemo(ctx.stats, `trend-x:${metric}:${lang}`, () => {
+      const s = firstScored(ctx, metric), list = (ctx.stats.days || []).slice(s);
+      return { skip: s, days: list, x: list.map(item => ctx.date(item.day, "short")) };
+    });
+    const cut = list => list.slice(skip);
+    let rawSeries;
+    if (ctx.scope) {
+      const entry = ctx.entry(ctx.scope);
+      rawSeries = [{ id: ctx.scope, label: entry?.label || ctx.scope, color: ctx.color(), values: cut(trendValues(ctx, metric, ctx.scope)) }];
+      const meanValues = statsMemo(ctx.stats, `trend-mean:${metric}:${skip}`, () => {
+        const mean = meanLine(ctx, metric);
+        return mean ? cut(mean).map(round1) : null;
+      });
+      if (meanValues) rawSeries.push({ id: "", label: ctx.text("average") || t("Average"), color: "var(--orbit-ui-data-muted)", values: meanValues, dashed: true });
+    } else {
+      rawSeries = ctx.series().map(item => ({ id: item.id, label: item.label, color: item.color, iconFn: item.icon, values: cut(trendValues(ctx, metric, item.id)) })).filter(item => item.values.some(value => value > 0));
+      if (!rawSeries.length) rawSeries = [{ id: "", label: ctx.text("total") || t("Total"), color: "var(--orbit-ui-data-accent)", values: cut(trendValues(ctx, metric, null)) }];
+    }
+    return { skip, days, x, rawSeries, area: rawSeries.length === 1, legend: rawSeries.length >= 2 };
+  });
+}
+function materializeTrendSeries(base, doc) {
+  return base.rawSeries.map(item => (item.iconFn ? { id: item.id, label: item.label, color: item.color, icon: made(item.iconFn, doc), values: item.values, dashed: item.dashed } : item));
+}
+function trendSpec(ctx, cache = null, liveRef = null) {
+  const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), doc = docOf(ctx.body);
+  const base = trendBase(ctx, metric);
   let series;
-  if (ctx.scope) {
-    const entry = ctx.entry(ctx.scope);
-    series = [{ id: ctx.scope, label: entry?.label || ctx.scope, color: ctx.color(), values: cut(trendValues(ctx, metric, ctx.scope)) }];
-    const mean = meanLine(ctx, metric);
-    if (mean) series.push({ id: "", label: ctx.text("average") || t("Average"), color: "var(--orbit-ui-data-muted)", values: cut(mean).map(round1), dashed: true });
+  if (cache && cache.base === base) {
+    series = cache.series;
   } else {
-    series = ctx.series().map(item => ({ id: item.id, label: item.label, color: item.color, icon: made(item.icon, doc), values: cut(trendValues(ctx, metric, item.id)) })).filter(item => item.values.some(value => value > 0));
-    if (!series.length) series = [{ id: "", label: ctx.text("total") || t("Total"), color: "var(--orbit-ui-data-accent)", values: cut(trendValues(ctx, metric, null)) }];
+    series = materializeTrendSeries(base, doc);
+    if (cache) { cache.base = base; cache.series = series; }
   }
-  const focused = ctx.dayIndex() - skip;
-  return { x: days.map(item => ctx.date(item.day, "short")), series, area: series.length === 1, legend: series.length >= 2,
-    selected: ctx.dayIndex() >= 0 && focused >= 0 ? focused : undefined, onPick: index => ctx.setDay(days[index]?.day || null), tipTitle: index => ctx.date(days[index]?.day, "long"),
-    format: value => valueOf(ctx, metric, value), label: ctx.def.title };
+  const focused = ctx.dayIndex() - base.skip, target = () => (liveRef ? liveRef.ctx : ctx);
+  return { x: base.x, series, area: base.area, legend: base.legend,
+    selected: ctx.dayIndex() >= 0 && focused >= 0 ? focused : undefined, onPick: index => target().setDay(base.days[index]?.day || null), tipTitle: index => target().date(base.days[index]?.day, "long"),
+    format: value => valueOf(target(), metric, value), label: ctx.def.title };
 }
 function trend(ctx) {
-  const chart = ctx.chart(charts.lineChart(ctx.body, trendSpec(ctx)));
-  ctx.onUpdate?.(next => { chart.update(trendSpec(next)); return true; });
+  const cache = { base: null, series: null }, liveRef = { ctx };
+  const metricOf = c => chosen(c, metricChoices(c, c.def.metrics));
+  const syncTrend = scopedChart(ctx, {
+    slotKey: c => `${c.scope || ""}\u0000${metricOf(c)}`,
+    renderKey: c => `${c.scope || ""}\u0000${metricOf(c)}\u0000${c.day || ""}\u0000${c.scope ? c.color() : ""}`,
+    create: (parent, s) => charts.lineChart(parent, s),
+    spec: c => trendSpec(c, cache, liveRef),
+  });
+  ctx.onUpdate?.(next => { liveRef.ctx = next; syncTrend(next); return true; });
 }
 function trendCaption(ctx) {
   const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), name = options.find(option => option.id === metric)?.label || "";
@@ -21358,40 +23213,96 @@ function trendTable(ctx) {
 // the model's sources (the same colours as the sources tile), as long as its share of the busiest folder. A row opens
 // the folder in the file explorer when the host can.
 function folderRows(ctx) {
-  const list = (ctx.scope ? ctx.stats.folders?.series?.[ctx.scope] : ctx.stats.folders?.total) || [], sources = ctx.model.sources || [];
-  return list.map(item => {
-    const parts = sources.map(source => ({ id: source.id, label: source.label, value: num(item[source.words]), color: source.color }));
-    return { item, parts, total: sum(parts.map(part => part.value)) };
-  }).sort((a, b) => b.total - a.total || num(b.item.pages) - num(a.item.pages) || String(a.item.path).localeCompare(String(b.item.path)));
+  return sliceMemo(ctx, `folders:${language()}`, () => {
+    const list = (ctx.scope ? ctx.stats.folders?.series?.[ctx.scope] : ctx.stats.folders?.total) || [], sources = ctx.model.sources || [];
+    return list.map(item => {
+      const parts = sources.map(source => ({ id: source.id, label: source.label, value: num(item[source.words]), color: source.color }));
+      return { item, parts, total: sum(parts.map(part => part.value)) };
+    }).sort((a, b) => b.total - a.total || num(b.item.pages) - num(a.item.pages) || String(a.item.path).localeCompare(String(b.item.path)));
+  });
 }
 const folderName = (ctx, path) => (path ? String(path) : ctx.text("root") || t("Vault root"));
 function folders(ctx) {
   const rows = folderRows(ctx);
   if (!rows.length) { ctx.tile.setEmpty(t("No data")); return; }
-  const top = Math.max(1, ...rows.map(row => row.total)), opens = ctx.canOpen(), sources = ctx.model.sources || [];
+  let live = ctx, prevStats = ctx.stats, prevScope = ctx.scope, prevHeight = ctx.height();
+  const opens = ctx.canOpen(), sources = ctx.model.sources || [];
   const list = kit.rows(ctx.body, { cols: "minmax(0, 1fr) auto" });
   list.classList.add("mod-compact", "orbit-notify-stats-bars");
-  const drawn = [];
-  for (const row of rows) {
-    const path = String(row.item.path || ""), line = kit.row(list, opens && path ? { onOpen: () => ctx.openFolder(path) } : {});
-    line.dataset.path = path; line.title = `${folderName(ctx, path)}\n${row.parts.filter(part => part.value).map(part => `${part.label} ${plain(part.value)}`).join(" · ") || plural(num(row.item.pages), "{count} page", "{count} pages")}`;
-    const name = kit.cell(line, "mod-title");
-    const cut = path.lastIndexOf("/");
-    if (cut > 0) kit.el(name, "span", "orbit-notify-stats-path", path.slice(0, cut + 1));
-    kit.el(name, "span", "", cut > 0 ? path.slice(cut + 1) : folderName(ctx, path));
-    kit.cell(line, "mod-num", row.total ? fmt(row.total) : plural(num(row.item.pages), "{count} page", "{count} pages"));
-    const detail = kit.cell(line, "mod-detail");
-    if (row.total > 0) {
-      const bar = ctx.chart(w.segmentBar(detail, { parts: row.parts, focusable: false, label: folderName(ctx, path) }));
-      bar.el.style.width = `${Math.max(2, (row.total / top) * 100)}%`;
-    }
-    drawn.push(line);
-  }
   const key = sources.length > 1 ? w.legend(ctx.body, { items: sources.map(source => ({ id: source.id, label: source.label, color: source.color, shape: "square" })) }).el : null;
   key?.classList.add("orbit-notify-stats-legend");
-  // As many rows as fit above the legend (8 px apart, the body's gap), at least three; the table twin lists them all.
-  const rowHeight = drawn[0]?.offsetHeight || 34, fit = Math.max(3, Math.floor((ctx.height() - (key ? key.offsetHeight + 8 : 0) + 2) / rowHeight));
-  for (const line of drawn.splice(fit)) line.remove();
+  const pool = [];
+  function syncSlot(slot, row, top) {
+    const path = String(row.item.path || "");
+    slot.path = path;
+    if (opens && path) { slot.line.tabIndex = 0; slot.line.classList.add("is-action"); }
+    else { slot.line.removeAttribute("tabindex"); slot.line.classList.remove("is-action"); }
+    slot.line.dataset.path = path;
+    slot.line.title = `${folderName(live, path)}\n${row.parts.filter(part => part.value).map(part => `${part.label} ${fastPlain(part.value)}`).join(" · ") || plural(num(row.item.pages), "{count} page", "{count} pages")}`;
+    const cut = path.lastIndexOf("/");
+    if (cut > 0) {
+      if (!slot.prefixEl) {
+        slot.prefixEl = docOf(slot.nameCell).createElement("span");
+        slot.prefixEl.className = "orbit-notify-stats-path";
+        slot.nameCell.insertBefore(slot.prefixEl, slot.leafEl);
+      }
+      slot.prefixEl.textContent = path.slice(0, cut + 1);
+      slot.leafEl.textContent = path.slice(cut + 1);
+    } else {
+      if (slot.prefixEl) { slot.prefixEl.remove(); slot.prefixEl = null; }
+      slot.leafEl.textContent = folderName(live, path);
+    }
+    slot.countCell.textContent = row.total ? fmt(row.total) : plural(num(row.item.pages), "{count} page", "{count} pages");
+    if (row.total > 0) {
+      const label = folderName(live, path);
+      if (slot.bar) {
+        slot.bar.el.setAttribute("aria-label", label);
+        slot.bar.set(row.parts);
+      } else {
+        slot.bar = live.chart(w.segmentBar(slot.detailCell, { parts: row.parts, focusable: false, label }));
+      }
+      slot.bar.el.style.width = `${Math.max(2, (row.total / top) * 100)}%`;
+    } else if (slot.bar) {
+      slot.bar.destroy();
+      slot.bar.el.remove();
+      slot.bar = null;
+    }
+  }
+  function ensureSlot(index, row, top) {
+    let slot = pool[index];
+    if (!slot) {
+      const slotRef = { path: "", line: null, nameCell: null, prefixEl: null, leafEl: null, countCell: null, detailCell: null, bar: null };
+      slotRef.line = kit.row(list, opens ? { onOpen: () => { if (slotRef.path) live.openFolder(slotRef.path); } } : {});
+      slotRef.nameCell = kit.cell(slotRef.line, "mod-title");
+      slotRef.leafEl = kit.el(slotRef.nameCell, "span", "");
+      slotRef.countCell = kit.cell(slotRef.line, "mod-num");
+      slotRef.detailCell = kit.cell(slotRef.line, "mod-detail");
+      slot = slotRef;
+      pool.push(slot);
+    }
+    syncSlot(slot, row, top);
+  }
+  function renderRows(targetRows, height) {
+    const top = Math.max(1, targetRows[0]?.total || 0);
+    // Measure row 0 first so we only build the visible `fit` rows instead of all folders.
+    ensureSlot(0, targetRows[0], top);
+    const rowHeight = pool[0]?.line.offsetHeight || 34;
+    const fit = Math.max(3, Math.floor((height - (key ? key.offsetHeight + 8 : 0) + 2) / rowHeight));
+    const count = Math.min(targetRows.length, fit);
+    for (let i = 1; i < count; i++) ensureSlot(i, targetRows[i], top);
+    for (const removed of pool.splice(count)) { removed.bar?.destroy(); removed.line.remove(); }
+  }
+  renderRows(rows, prevHeight);
+  ctx.onUpdate?.(next => {
+    const nextHeight = next.height();
+    if (next.stats === prevStats && next.scope === prevScope && nextHeight === prevHeight) return true;
+    if (next.canOpen() !== opens) return false;
+    const nextRows = folderRows(next);
+    if (!nextRows.length) return false;
+    live = next; prevStats = next.stats; prevScope = next.scope; prevHeight = nextHeight;
+    renderRows(nextRows, nextHeight);
+    return true;
+  });
 }
 function folderTable(ctx) {
   const sources = ctx.model.sources || [];
@@ -21405,13 +23316,19 @@ function keywordList(ctx) {
   return ((ctx.scope ? source?.series?.[ctx.scope] : source?.total) || []).filter(entry => Array.isArray(entry) && entry[1] > 0);
 }
 function keywords(ctx) {
-  const list = keywordList(ctx), wide4 = ctx.wide >= 4;
-  if (!list.length) { ctx.tile.setEmpty(ctx.day ? t("No words on this day.") : t("No data")); return; }
-  const chart = ctx.chart(charts.wordCloud(ctx.body, { words: list.map(([text, value]) => ({ text, value })), color: ctx.color(), max: 60, minSize: wide4 ? 13 : 12, maxSize: wide4 ? 38 : 30, label: ctx.def.title }));
+  let curList = keywordList(ctx);
+  const wide4 = ctx.wide >= 4;
+  if (!curList.length) { ctx.tile.setEmpty(ctx.day ? t("No words on this day.") : t("No data")); return; }
+  const syncCloud = scopedChart(ctx, {
+    slotKey: c => (c.day ? "__day__" : `${c.scope || ""}`),
+    renderKey: c => `${c.scope || ""}\u0000${c.day || ""}\u0000${c.color()}\u0000${wide4 ? 1 : 0}`,
+    create: (parent, s) => charts.wordCloud(parent, s),
+    spec: c => ({ words: curList.map(([text, value]) => ({ text, value })), color: c.color(), max: 60, minSize: wide4 ? 13 : 12, maxSize: wide4 ? 38 : 30, label: c.def.title }),
+  });
   ctx.onUpdate?.(next => {
-    const nextList = keywordList(next);
-    if (!nextList.length || (next.wide >= 4) !== wide4) return false;
-    chart.update({ words: nextList.map(([text, value]) => ({ text, value })), color: next.color(), max: 60, minSize: wide4 ? 13 : 12, maxSize: wide4 ? 38 : 30, label: next.def.title });
+    curList = keywordList(next);
+    if (!curList.length || (next.wide >= 4) !== wide4) return false;
+    syncCloud(next);
     return true;
   });
 }
@@ -21419,16 +23336,36 @@ const keywordCaption = ctx => (ctx.day ? ctx.date(ctx.day, "day") : ctx.range())
 const keywordTable = ctx => ({ columns: [{ id: "text", label: t("Word"), width: "minmax(0, 2fr)" }, { id: "value", label: t("Pages written on") }], rows: keywordList(ctx).map(([text, value]) => ({ text, value })), sort: { id: "value", dir: "desc" } });
 
 function hourMatrix(ctx) { return (ctx.scope ? ctx.stats.hours?.series?.[ctx.scope] : ctx.stats.hours?.total) || []; }
+const hasAnyHour = matrix => matrix.some(row => Array.isArray(row) && row.some(value => value > 0));
 // Monday first, as the result's hours are.
-function weekdayName(index) { return new Intl.DateTimeFormat(language(), { weekday: "short" }).format(new Date(2024, 0, 1 + index, 12)); }
+const WEEKDAY_DATES = [0, 1, 2, 3, 4, 5, 6].map(i => new Date(2024, 0, 1 + i, 12));
+const WEEKDAY_FORMATTERS = new Map();
+const WEEKDAY_NAMES = new Map();
+function weekdayName(index) {
+  const lang = language(), key = `${lang}:${index}`;
+  let name = WEEKDAY_NAMES.get(key);
+  if (name === undefined) {
+    let formatter = WEEKDAY_FORMATTERS.get(lang);
+    if (!formatter) { formatter = new Intl.DateTimeFormat(lang, { weekday: "short" }); WEEKDAY_FORMATTERS.set(lang, formatter); }
+    name = formatter.format(WEEKDAY_DATES[index] || new Date(2024, 0, 1 + index, 12));
+    if (WEEKDAY_NAMES.size >= 128) WEEKDAY_NAMES.clear();
+    WEEKDAY_NAMES.set(key, name);
+  }
+  return name;
+}
 function hours(ctx) {
-  const matrix = hourMatrix(ctx);
-  if (!matrix.flat().some(value => value > 0)) { ctx.tile.setEmpty(t("No data")); return; }
-  const chart = ctx.chart(charts.punchCard(ctx.body, { matrix, color: ctx.color(), labels: { hours: hour => String(hour) }, format: plain, label: ctx.def.title }));
+  let curMatrix = hourMatrix(ctx);
+  if (!hasAnyHour(curMatrix)) { ctx.tile.setEmpty(t("No data")); return; }
+  const syncHours = scopedChart(ctx, {
+    slotKey: c => `${c.scope || ""}`,
+    renderKey: c => `${c.scope || ""}\u0000${c.color()}`,
+    create: (parent, s) => charts.punchCard(parent, s),
+    spec: c => ({ matrix: curMatrix, color: c.color(), labels: { hours: hour => String(hour) }, format: plain, label: c.def.title }),
+  });
   ctx.onUpdate?.(next => {
-    const nextMatrix = hourMatrix(next);
-    if (!nextMatrix.flat().some(value => value > 0)) return false;
-    chart.update({ matrix: nextMatrix, color: next.color(), labels: { hours: hour => String(hour) }, format: plain, label: next.def.title });
+    curMatrix = hourMatrix(next);
+    if (!hasAnyHour(curMatrix)) return false;
+    syncHours(next);
     return true;
   });
 }
@@ -21452,14 +23389,26 @@ function sourceSeries(ctx) {
   const totals = ctx.metrics();
   return (ctx.model.sources || []).map(source => ({ id: source.id, label: source.label, color: source.color, values: ctx.values(source.words), value: fmt(num(totals[source.words])) }));
 }
-function sourcesSpec(ctx) {
-  const days = ctx.stats.days || [], series = sourceSeries(ctx);
-  return { x: days.map(item => ctx.date(item.day, "short")), series, stacked: true, legend: true, selected: ctx.dayIndex() >= 0 ? ctx.dayIndex() : undefined,
-    onPick: index => ctx.setDay(days[index]?.day || null), tipTitle: index => ctx.date(days[index]?.day, "long"), format: plain, label: ctx.def.title };
+function sourcesSpec(ctx, liveRef = null) {
+  const lang = language();
+  const base = sliceMemo(ctx, `sources:${lang}`, () => {
+    const days = ctx.stats.days || [], series = sourceSeries(ctx);
+    const x = statsMemo(ctx.stats, `short-x:${lang}`, () => days.map(item => ctx.date(item.day, "short")));
+    return { days, x, series };
+  });
+  const target = () => (liveRef ? liveRef.ctx : ctx);
+  return { x: base.x, series: base.series, stacked: true, legend: true, selected: ctx.dayIndex() >= 0 ? ctx.dayIndex() : undefined,
+    onPick: index => target().setDay(base.days[index]?.day || null), tipTitle: index => target().date(base.days[index]?.day, "long"), format: plain, label: ctx.def.title };
 }
 function sources(ctx) {
-  const chart = ctx.chart(charts.columnChart(ctx.body, sourcesSpec(ctx)));
-  ctx.onUpdate?.(next => { chart.update(sourcesSpec(next)); return true; });
+  const liveRef = { ctx };
+  const syncSources = scopedChart(ctx, {
+    slotKey: c => `${c.scope || ""}`,
+    renderKey: c => `${c.scope || ""}\u0000${c.day || ""}`,
+    create: (parent, s) => charts.columnChart(parent, s),
+    spec: c => sourcesSpec(c, liveRef),
+  });
+  ctx.onUpdate?.(next => { liveRef.ctx = next; syncSources(next); return true; });
 }
 function sourcesCaption(ctx) {
   const list = ctx.model.sources || [], totals = ctx.metrics(), all = sum(list.map(source => totals[source.words]));
@@ -21588,31 +23537,80 @@ function matrixRows(ctx, parts) {
   });
 }
 function breakdown(ctx) {
-  const matrix = !ctx.scope && !ctx.stats.scores?.own && (ctx.series().length > 0), width = ctx.width();
-  const formulaEl = kit.el(ctx.body, "p", "orbit-notify-stats-formula", formulaText(ctx));
-  if (matrix) { breakdownMatrix(ctx, formulaEl, width); return; }
-  const rows = breakdownRows(ctx), titled = text => { const span = docOf(ctx.body).createElement("span"); span.textContent = text; span.title = text; return span; };
-  const capText = cap => (cap === null ? "–" : small(cap));
-  // In a narrow tile "what counts" gives way first, then the weekly reference and the daily cap, then the weekly rate and
-  // the weight; a row's tooltip holds what its line leaves out. The part, this period's amount and the points always show.
-  const all = [
-    { id: "label", label: t("Dimension"), width: "minmax(72px, 0.9fr)", min: 72, format: (label, row) => keyed(ctx, label, row.color) },
-    { id: "weight", label: t("Weight"), width: "52px", min: 52, drop: 5, tip: row => String(row.weight) },
-    { id: "counts", label: t("What counts"), width: "minmax(0, 1.9fr)", min: 120, drop: 1, format: titled, tip: row => row.counts },
-    { id: "reference", label: t("Weekly reference"), width: "minmax(56px, 0.8fr)", min: 56, drop: 2, format: small, tip: row => small(row.reference) },
-    { id: "cap", label: t("Daily cap"), width: "minmax(52px, 0.7fr)", min: 52, drop: 3, align: "end", format: capText, tip: row => capText(row.cap) },
-    { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", min: 84, format: (quantity, row) => titled(row.raw > quantity + 0.5 ? cappedText(row.raw, quantity) : small(quantity)) },
-    { id: "rate", label: t("Per week"), width: "minmax(52px, 0.7fr)", min: 52, drop: 4, format: small, tip: row => small(row.rate) },
-    { id: "points", label: t("Points"), width: "minmax(62px, 0.8fr)", min: 62, format: (points, row) => `${fmt(points, { compact: false })} / ${row.weight}` },
-  ];
-  const columns = fitColumns(all, width), left = all.filter(column => !columns.includes(column));
-  const table = w.dataTable(ctx.body, { sticky: false, rows, columns,
-    decorate: left.length ? (node, row) => { node.title = left.map(column => `${column.label}: ${column.tip(row)}`).join("\n"); } : undefined });
+  let live = ctx, activeMatrix = !ctx.scope && !ctx.stats.scores?.own && (ctx.series().length > 0);
+  const width = ctx.width(), initLang = language();
+  let prevFormula = formulaText(ctx);
+  const formulaEl = kit.el(ctx.body, "p", "orbit-notify-stats-formula", prevFormula);
+  let matrixState = null, scopeState = null;
+
+  function buildScopeState(target) {
+    const doc = docOf(target.body), titled = text => { const span = doc.createElement("span"); span.textContent = text; span.title = text; return span; };
+    const capText = cap => (cap === null ? "–" : small(cap));
+    // In a narrow tile "what counts" gives way first, then the weekly reference and the daily cap, then the weekly rate and
+    // the weight; a row's tooltip holds what its line leaves out. The part, this period's amount and the points always show.
+    const all = [
+      { id: "label", label: t("Dimension"), width: "minmax(72px, 0.9fr)", min: 72, format: (label, row) => keyed(live, label, row.color) },
+      { id: "weight", label: t("Weight"), width: "52px", min: 52, drop: 5, tip: row => String(row.weight) },
+      { id: "counts", label: t("What counts"), width: "minmax(0, 1.9fr)", min: 120, drop: 1, format: titled, tip: row => row.counts },
+      { id: "reference", label: t("Weekly reference"), width: "minmax(56px, 0.8fr)", min: 56, drop: 2, format: small, tip: row => small(row.reference) },
+      { id: "cap", label: t("Daily cap"), width: "minmax(52px, 0.7fr)", min: 52, drop: 3, align: "end", format: capText, tip: row => capText(row.cap) },
+      { id: "quantity", label: t("This period (counted)"), width: "minmax(84px, 1.9fr)", min: 84, format: (quantity, row) => titled(row.raw > quantity + 0.5 ? cappedText(row.raw, quantity) : small(quantity)) },
+      { id: "rate", label: t("Per week"), width: "minmax(52px, 0.7fr)", min: 52, drop: 4, format: small, tip: row => small(row.rate) },
+      { id: "points", label: t("Points"), width: "minmax(62px, 0.8fr)", min: 62, format: (points, row) => `${fmt(points, { compact: false })} / ${row.weight}` },
+    ];
+    const columns = fitColumns(all, width), left = all.filter(column => !columns.includes(column));
+    const rows = sliceMemo(target, `breakdown:${initLang}`, () => breakdownRows(target));
+    const table = w.dataTable(ctx.body, { sticky: false, rows, columns,
+      decorate: left.length ? (node, row) => { node.title = left.map(column => `${column.label}: ${column.tip(row)}`).join("\n"); } : undefined });
+    return { table, stats: target.stats, scope: target.scope };
+  }
+
+  function buildMatrixState(target) {
+    const parts = partsOf(target, null), rows = matrixRows(target, parts);
+    // A part's column takes what the name and the total leave, between 36 and 44 px, so a narrow tile still shows the total.
+    const each = Math.max(36, Math.min(44, Math.floor((width - 16 - 8 * (parts.length + 1) - 72 - 44) / Math.max(1, parts.length))));
+    const table = w.dataTable(ctx.body, { sticky: true, rows, sort: { id: "total", dir: "desc" }, onRow: row => live.setScope(row.id || null),
+      decorate: (node, row) => { node.dataset.series = row.id; node.classList.toggle("is-muted", !row.counted); },
+      columns: [{ id: "label", label: target.text("seriesName") || t("Name"), width: "minmax(72px, 1.6fr)", format: (label, row) => keyed(live, label, row.color) },
+        ...parts.map(part => ({ id: part.id, label: `${part.label} ${part.weight}`, width: `minmax(${each}px, 1fr)`, format: points => fmt(points, { compact: false }) })),
+        { id: "total", label: target.text("score") || t("Total"), width: "minmax(44px, 0.9fr)" }] });
+    return { table, parts, stats: target.stats };
+  }
+
+  if (activeMatrix) matrixState = buildMatrixState(ctx);
+  else scopeState = buildScopeState(ctx);
+
   ctx.onUpdate?.(next => {
+    if (next.width() !== width || language() !== initLang) return false;
+    live = next;
+    const nextFormula = formulaText(next);
+    if (nextFormula !== prevFormula) { prevFormula = nextFormula; formulaEl.textContent = nextFormula; }
     const nextMatrix = !next.scope && !next.stats.scores?.own && (next.series().length > 0);
-    if (nextMatrix || next.width() !== width) return false;
-    formulaEl.textContent = formulaText(next);
-    table.set(breakdownRows(next));
+    if (nextMatrix) {
+      const nextParts = partsOf(next, null);
+      if (matrixState) {
+        if (nextParts.length !== matrixState.parts.length || nextParts.some((p, i) => p.id !== matrixState.parts[i].id || p.weight !== matrixState.parts[i].weight)) return false;
+        if (!activeMatrix) { scopeState?.table.el.remove(); ctx.body.appendChild(matrixState.table.el); activeMatrix = true; }
+        if (matrixState.stats !== next.stats) { matrixState.stats = next.stats; matrixState.table.set(matrixRows(next, nextParts)); }
+      } else {
+        scopeState?.table.el.remove();
+        matrixState = buildMatrixState(next);
+        activeMatrix = true;
+      }
+      return true;
+    }
+    if (scopeState) {
+      if (activeMatrix) { matrixState?.table.el.remove(); ctx.body.appendChild(scopeState.table.el); activeMatrix = false; }
+      if (scopeState.stats !== next.stats || scopeState.scope !== next.scope) {
+        scopeState.stats = next.stats;
+        scopeState.scope = next.scope;
+        scopeState.table.set(sliceMemo(next, `breakdown:${initLang}`, () => breakdownRows(next)));
+      }
+    } else {
+      matrixState?.table.el.remove();
+      scopeState = buildScopeState(next);
+      activeMatrix = false;
+    }
     return true;
   });
 }
@@ -21624,60 +23622,113 @@ function keyed(ctx, label, color) {
   kit.el(span, "span", "", label);
   return span;
 }
-function breakdownMatrix(ctx, formulaEl, width) {
-  const parts = partsOf(ctx, null), rows = matrixRows(ctx, parts);
-  let live = ctx;
-  // A part's column takes what the name and the total leave, between 36 and 44 px, so a narrow tile still shows the total.
-  const each = Math.max(36, Math.min(44, Math.floor((width - 16 - 8 * (parts.length + 1) - 72 - 44) / Math.max(1, parts.length))));
-  const table = w.dataTable(ctx.body, { sticky: true, rows, sort: { id: "total", dir: "desc" }, onRow: row => live.setScope(row.id || null), decorate: (node, row) => { node.dataset.series = row.id; node.classList.toggle("is-muted", !row.counted); },
-    columns: [{ id: "label", label: ctx.text("seriesName") || t("Name"), width: "minmax(72px, 1.6fr)", format: (label, row) => keyed(ctx, label, row.color) },
-      ...parts.map(part => ({ id: part.id, label: `${part.label} ${part.weight}`, width: `minmax(${each}px, 1fr)`, format: points => fmt(points, { compact: false }) })),
-      { id: "total", label: ctx.text("score") || t("Total"), width: "minmax(44px, 0.9fr)" }] });
-  ctx.onUpdate?.(next => {
-    const nextMatrix = !next.scope && !next.stats.scores?.own && (next.series().length > 0);
-    if (!nextMatrix || next.width() !== width) return false;
-    const nextParts = partsOf(next, null);
-    if (nextParts.length !== parts.length || nextParts.some((p, i) => p.id !== parts[i].id || p.weight !== parts[i].weight)) return false;
-    live = next;
-    formulaEl.textContent = formulaText(next);
-    table.set(matrixRows(next, nextParts));
-    return true;
-  });
-}
 
 // ---- Daily table --------------------------------------------------------------------------------------------------------
 // The range's days, newest first: the score of the day and the model's columns, as many as the width holds (the CSV has
 // them all). The focused day is marked, a row focuses its day, a day the result calls estimated wears "≈", and a day
 // before the first scored day has no score ("–", empty in the CSV).
 function dailyColumns(ctx) {
-  return (ctx.def.metrics || []).map(id => (id === "score" ? { id, label: ctx.text("score"), format: value => (Number.isFinite(value) ? fmt(value, { compact: false }) : "–") }
-    : { id, label: ctx.model.metrics?.[id]?.short || ctx.model.metrics?.[id]?.label || id }));
+  return (ctx.def.metrics || []).map(id => (id === "score" ? { id, label: ctx.text("score"), format: value => (Number.isFinite(value) ? fastPlain(value) : "–") }
+    : { id, label: ctx.model.metrics?.[id]?.short || ctx.model.metrics?.[id]?.label || id, format: fastPlain }));
 }
 function dailyRows(ctx) {
-  const days = ctx.stats.days || [], daily = ctx.scope ? ctx.stats.scores?.daily?.series?.[ctx.scope] : ctx.stats.scores?.daily?.total, from = scoredFrom(ctx);
-  return days.map((item, index) => {
-    const metrics = pick(item, ctx.scope), row = { day: item.day };
-    for (const column of ctx.def.metrics || []) row[column] = column !== "score" ? num(metrics[column]) : from && item.day < from ? null : num(daily?.[index]);
-    return row;
+  return sliceMemo(ctx, `daily:${(ctx.def.metrics || []).join(",")}`, () => {
+    const days = ctx.stats.days || [], dailyScores = ctx.scope ? ctx.stats.scores?.daily?.series?.[ctx.scope] : ctx.stats.scores?.daily?.total, from = scoredFrom(ctx);
+    return days.map((item, index) => {
+      const metrics = pick(item, ctx.scope), row = { day: item.day };
+      for (const column of ctx.def.metrics || []) row[column] = column !== "score" ? num(metrics[column]) : from && item.day < from ? null : num(dailyScores?.[index]);
+      return row;
+    });
   });
 }
 function daily(ctx) {
-  const columns = dailyColumns(ctx), doc = docOf(ctx.body), room = Math.max(1, Math.floor((ctx.width() - 112) / 66));
-  let live = ctx, estimated = new Set(ctx.stats.coverage?.estimated || []);
-  const table = w.dataTable(ctx.body, { rows: dailyRows(ctx), sort: { id: "day", dir: "desc" }, onRow: row => live.setDay(row.day),
-    decorate: (node, row) => { node.dataset.day = row.day; if (row.day === live.day) { node.classList.add("is-selected"); node.setAttribute("aria-current", "true"); } },
-    columns: [{ id: "day", label: t("Day"), width: "minmax(96px, 1.4fr)", format: day => {
-      const span = doc.createElement("span");
-      if (estimated.has(day)) { const mark = kit.el(span, "span", "orbit-notify-stats-estimate", "≈"); mark.title = live.text("estimated") || ""; }
-      kit.el(span, "span", "", live.date(day, "long"));
-      return span;
-    } }, ...columns.slice(0, room)] });
+  const columns = dailyColumns(ctx), visibleCols = columns.slice(0, Math.max(1, Math.floor((ctx.width() - 112) / 66)));
+  const room = visibleCols.length, colIds = visibleCols.map(col => col.id), doc = docOf(ctx.body), initLang = language();
+  let live = ctx, prevStats = ctx.stats, prevScope = ctx.scope, prevDay = ctx.day || null, customSorted = false;
+  const estimated = new Set(ctx.stats.coverage?.estimated || []);
+  const rowMap = new Map();
+  let liveRows = dailyRows(ctx).map(row => ({ ...row }));
+  const longDates = () => statsMemo(live.stats, `long-dates:${language()}`, () => new Map());
+  const formatDay = day => {
+    const cache = longDates();
+    let label = cache.get(day);
+    if (label === undefined) { label = live.date(day, "long"); cache.set(day, label); }
+    const span = doc.createElement("span");
+    if (estimated.has(day)) { const mark = kit.el(span, "span", "orbit-notify-stats-estimate", "≈"); mark.title = live.text("estimated") || ""; }
+    kit.el(span, "span", "", label);
+    return span;
+  };
+  const table = w.dataTable(ctx.body, { rows: liveRows, sort: { id: "day", dir: "desc" }, onSort: () => { customSorted = true; }, onRow: row => live.setDay(row.day),
+    decorate: (node, row) => {
+      node.dataset.day = row.day;
+      rowMap.set(row.day, node);
+      if (row.day === live.day) { node.classList.add("is-selected"); node.setAttribute("aria-current", "true"); }
+    },
+    columns: [{ id: "day", label: t("Day"), width: "minmax(96px, 1.4fr)", format: formatDay }, ...visibleCols] });
+  let rowCells = null;
+  function rebuildFastCells() {
+    const cells = new Array(liveRows.length);
+    for (let i = 0; i < liveRows.length; i++) {
+      const node = rowMap.get(liveRows[i].day);
+      if (!node) { rowCells = null; return; }
+      cells[i] = [...node.children].slice(1, 1 + room);
+    }
+    rowCells = cells;
+  }
+  rebuildFastCells();
+  function syncSelectedDay(nextDay) {
+    if (nextDay === prevDay) return;
+    if (prevDay) {
+      const oldEl = rowMap.get(prevDay);
+      if (oldEl) { oldEl.classList.remove("is-selected"); oldEl.removeAttribute("aria-current"); }
+    }
+    if (nextDay) {
+      const newEl = rowMap.get(nextDay);
+      if (newEl) { newEl.classList.add("is-selected"); newEl.setAttribute("aria-current", "true"); }
+    }
+    prevDay = nextDay;
+  }
   ctx.onUpdate?.(next => {
     const nextRoom = Math.max(1, Math.floor((next.width() - 112) / 66));
-    if (nextRoom !== room) return false;
+    if (nextRoom !== room || language() !== initLang) return false;
     live = next;
-    estimated = new Set(next.stats.coverage?.estimated || []);
-    table.set(dailyRows(next));
+    const nextDay = next.day || null;
+    if (next.stats === prevStats) {
+      syncSelectedDay(nextDay);
+      if (next.scope === prevScope) return true;
+      prevScope = next.scope;
+      const nextRows = dailyRows(next);
+      if (!customSorted && rowCells && nextRows.length === liveRows.length) {
+        for (let i = 0; i < liveRows.length; i++) {
+          const dst = liveRows[i], src = nextRows[i], cells = rowCells[i];
+          for (let c = 0; c < room; c++) {
+            const id = colIds[c], v = src[id], prev = dst[id];
+            if (v !== prev) {
+              dst[id] = v;
+              const cell = cells[c];
+              cell.textContent = fastPlain(v);
+              if ((v === 0) !== (prev === 0)) cell.classList.toggle("is-zero", v === 0);
+            }
+          }
+        }
+        return true;
+      }
+      liveRows = nextRows.map(row => ({ ...row }));
+      rowMap.clear();
+      table.set(liveRows);
+      if (!customSorted) rebuildFastCells();
+      return true;
+    }
+    const nextEstimated = new Set(next.stats.coverage?.estimated || []);
+    const sameEstimated = nextEstimated.size === estimated.size && [...nextEstimated].every(d => estimated.has(d));
+    if (!sameEstimated) return false;
+    prevStats = next.stats;
+    prevScope = next.scope;
+    prevDay = nextDay;
+    liveRows = dailyRows(next).map(row => ({ ...row }));
+    rowMap.clear();
+    table.set(liveRows);
+    if (!customSorted) rebuildFastCells();
     return true;
   });
 }
@@ -21700,13 +23751,20 @@ function copyCsv(ctx) {
 // names the strongest link.
 function graphOf(ctx) { try { return ctx.model.graph?.(ctx.stats, ctx.scope) || null; } catch { return null; } }
 function network(ctx) {
-  const graph = graphOf(ctx);
-  if (!graph?.nodes?.length) { ctx.tile.setEmpty(t("No data")); return; }
-  const chart = ctx.chart(charts.network(ctx.body, { nodes: graph.nodes, links: graph.links || [], selected: ctx.scope ?? undefined, onPick: id => ctx.model.pick?.(id, ctx), format: plain, label: ctx.def.title }));
+  let curGraph = graphOf(ctx);
+  if (!curGraph?.nodes?.length) { ctx.tile.setEmpty(t("No data")); return; }
+  const liveRef = { ctx };
+  const syncNetwork = scopedChart(ctx, {
+    slotKey: c => `${c.scope || ""}`,
+    renderKey: c => `${c.scope || ""}`,
+    create: (parent, s) => charts.network(parent, s),
+    spec: c => ({ nodes: curGraph.nodes, links: curGraph.links || [], selected: c.scope ?? undefined, onPick: id => liveRef.ctx.model.pick?.(id, liveRef.ctx), format: plain, label: c.def.title }),
+  });
   ctx.onUpdate?.(next => {
-    const nextGraph = graphOf(next);
-    if (!nextGraph?.nodes?.length) return false;
-    chart.update({ nodes: nextGraph.nodes, links: nextGraph.links || [], selected: next.scope ?? undefined, onPick: id => next.model.pick?.(id, next), format: plain, label: next.def.title });
+    curGraph = graphOf(next);
+    if (!curGraph?.nodes?.length) return false;
+    liveRef.ctx = next;
+    syncNetwork(next);
     return true;
   });
 }
@@ -21764,7 +23822,673 @@ module.exports = { catalog, scoreOf, previousScore, countedSeries, partsOf, KIND
 "orbit-collab-core/ui-charts.js": (module, exports) => {
 "use strict";
 
-module.exports = __orbitUse("orbit-core/ui/ui-charts.js");
+const coreCharts = __orbitUse("orbit-core/ui/ui-charts.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
+const { el } = __orbitUse("orbit-core/ui/ui-kit.js");
+const { chartTip, tipRow, tipTitle, formatNumber, legend } = __orbitUse("orbit-core/ui/ui-widgets.js");
+const { uiState } = __orbitUse("orbit-core/ui/state.js");
+const { levelsOf, levelOf } = __orbitUse("orbit-core/stats/levels.js");
+
+const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
+const winOf = node => node?.win || docOf(node).defaultView || globalThis;
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const num = value => { const number = Number(value); return Number.isFinite(number) ? number : 0; };
+const round = value => Math.round(value * 10) / 10;
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svgNode(doc, tag, attributes = {}, className = "") {
+  const node = doc.createElementNS(SVG_NS, tag);
+  if (className) node.setAttribute("class", className);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value !== undefined && value !== null) node.setAttribute(name, typeof value === "number" ? String(round(value)) : String(value));
+  }
+  return node;
+}
+
+const contexts = new WeakMap(), MEASURED = 4000;
+function measurer(root) {
+  const doc = docOf(root), family = winOf(root).getComputedStyle(root).fontFamily || "sans-serif";
+  let state = contexts.get(doc);
+  if (!state) { state = { context: doc.createElement("canvas").getContext?.("2d") || null, widths: new Map(), font: "" }; contexts.set(doc, state); }
+  return (content, size = 11, weight = 400) => {
+    const text = String(content ?? ""), key = `${weight}\u0000${family}\u0000${text}`;
+    let width = state.widths.get(key);
+    if (width === undefined) {
+      if (state.context) {
+        const font = `${weight} 100px ${family}`;
+        if (state.font !== font) { state.context.font = font; state.font = font; }
+        width = state.context.measureText(text).width;
+      } else {
+        width = text.length * 56;
+      }
+      if (state.widths.size >= MEASURED) state.widths.clear();
+      state.widths.set(key, width);
+    }
+    return (width * size) / 100;
+  };
+}
+
+function curve(points) {
+  const n = points.length;
+  if (!n) return "";
+  if (n < 3) return points.map(([x, y], index) => `${index ? "L" : "M"}${round(x)},${round(y)}`).join("");
+  const sign = value => (value < 0 ? -1 : 1);
+  const slope3 = ([x0, y0], [x1, y1], [x2, y2]) => {
+    const h0 = x1 - x0, h1 = x2 - x1, s0 = (y1 - y0) / (h0 || (h1 < 0 && -0)), s1 = (y2 - y1) / (h1 || (h0 < 0 && -0)), p = (s0 * h1 + s1 * h0) / (h0 + h1);
+    return (sign(s0) + sign(s1)) * Math.min(Math.abs(s0), Math.abs(s1), 0.5 * Math.abs(p)) || 0;
+  };
+  const slope2 = ([x0, y0], [x1, y1], tangent) => { const h = x1 - x0; return h ? ((3 * (y1 - y0)) / h - tangent) / 2 : tangent; };
+  const tangents = new Array(n);
+  tangents[0] = 0; tangents[n - 1] = 0;
+  for (let i = 1; i < n - 1; i++) tangents[i] = slope3(points[i - 1], points[i], points[i + 1]);
+  tangents[0] = slope2(points[0], points[1], tangents[1]);
+  tangents[n - 1] = slope2(points[n - 2], points[n - 1], tangents[n - 2]);
+  const parts = [`M${round(points[0][0])},${round(points[0][1])}`];
+  for (let i = 1; i < n; i++) {
+    const [x0, y0] = points[i - 1], [x1, y1] = points[i], dx = (x1 - x0) / 3;
+    parts.push(`C${round(x0 + dx)},${round(y0 + dx * tangents[i - 1])},${round(x1 - dx)},${round(y1 - dx * tangents[i])},${round(x1)},${round(y1)}`);
+  }
+  return parts.join("");
+}
+
+function niceScale(min, max, count, whole) {
+  const low0 = Math.min(0, min), high0 = Math.max(0, max) === Math.min(0, min) ? Math.min(0, min) + 1 : Math.max(0, max);
+  const raw = (high0 - low0) / Math.max(1, count), power = 10 ** Math.floor(Math.log10(raw)), unit = raw / power;
+  let step = (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
+  if (whole) step = Math.max(1, Math.round(step));
+  const bottom = low0 < 0 ? Math.floor(low0 / step + 1e-9) * step : 0;
+  const top = high0 > 0 ? Math.max(step, Math.ceil(high0 / step - 1e-9) * step) : 0;
+  const ticks = [];
+  for (let value = bottom; value <= top + step / 2; value += step) ticks.push(Math.round(value * 1e6) / 1e6);
+  return { bottom, top, ticks };
+}
+
+function sparkline(parent, options = {}) {
+  const doc = docOf(parent);
+  const root = el(parent, "div", "orbit-ui-chart mod-spark");
+  root.setAttribute("role", "group");
+  const plot = el(root, "div", "orbit-ui-chart-plot");
+  const tip = chartTip(root);
+  const uid = ++uiState(doc).chartSerial;
+  const win = winOf(root);
+  const o = { area: true, height: 32, highlightLast: true, ...options };
+  let width = 0, height = 0, observer = null, done = false, live = null, shown = -1;
+
+  const dress = () => {
+    if (o.label) { root.setAttribute("aria-label", o.label); plot.setAttribute("aria-label", o.label); }
+    else { root.removeAttribute("aria-label"); plot.removeAttribute("aria-label"); }
+    plot.setAttribute("role", "img");
+    if (num(o.height) > 0) { root.style.height = `${num(o.height)}px`; root.classList.add("has-height"); }
+  };
+
+  function computePoints(values, w, h) {
+    const n = values.length, pad = o.highlightLast ? 6 : 2;
+    let high = 0, low = 0;
+    for (let i = 0; i < n; i++) { if (values[i] > high) high = values[i]; if (values[i] < low) low = values[i]; }
+    const spanY = high - low || 1, spanX = w - 2 * pad, innerH = h - 2 * pad;
+    const pts = new Array(n);
+    for (let i = 0; i < n; i++) pts[i] = [pad + (i * spanX) / (n - 1), h - pad - ((values[i] - low) / spanY) * innerH];
+    return { pts, pad };
+  }
+
+  function applyGeometry(values) {
+    const { pts, pad } = computePoints(values, width, height);
+    const n = values.length, color = o.color || "var(--orbit-ui-data-accent)", d = curve(pts);
+    live.values = values; live.points = pts; live.pad = pad; live.color = color; shown = -1;
+    live.linePath.setAttribute("d", d);
+    live.linePath.style.stroke = color;
+    if (live.areaPath) {
+      live.areaPath.setAttribute("d", `${d}L${round(pts[n - 1][0])},${height}L${round(pts[0][0])},${height}Z`);
+      live.stop0.style.cssText = `stop-color: ${color}; stop-opacity: .22`;
+      live.stop1.style.cssText = `stop-color: ${color}; stop-opacity: 0`;
+    }
+    if (live.endDot) {
+      live.endDot.setAttribute("cx", String(round(pts[n - 1][0])));
+      live.endDot.setAttribute("cy", String(round(pts[n - 1][1])));
+      live.endDot.style.fill = color;
+    }
+    live.hoverDot.style.fill = color;
+    live.hoverDot.classList.remove("is-shown");
+  }
+
+  function draw() {
+    const values = (o.values || []).map(num), n = values.length;
+    if (live && n >= 2 && live.area === Boolean(o.area) && live.highlightLast === Boolean(o.highlightLast) && live.w === width && live.h === height && live.layer.parentNode === plot) {
+      applyGeometry(values);
+      return;
+    }
+    plot.replaceChildren();
+    live = null;
+    const layer = svgNode(doc, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
+    if (n < 2) { plot.appendChild(layer); return; }
+    const frag = typeof doc.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
+    const dst = frag || layer;
+    let areaPath = null, stop0 = null, stop1 = null, endDot = null;
+    if (o.area) {
+      const id = `orbit-ui-chart-${uid}-wash`, defs = svgNode(doc, "defs"), grad = svgNode(doc, "linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+      stop0 = svgNode(doc, "stop", { offset: 0 }); stop1 = svgNode(doc, "stop", { offset: 1 });
+      grad.appendChild(stop0); grad.appendChild(stop1); defs.appendChild(grad); dst.appendChild(defs);
+      areaPath = svgNode(doc, "path", { fill: `url(#${id})` }, "orbit-ui-chart-area");
+      dst.appendChild(areaPath);
+    }
+    const linePath = svgNode(doc, "path", {}, "orbit-ui-chart-line");
+    dst.appendChild(linePath);
+    if (o.highlightLast) {
+      endDot = svgNode(doc, "circle", { r: 4 }, "orbit-ui-chart-dot mod-spark");
+      dst.appendChild(endDot);
+    }
+    const hoverDot = svgNode(doc, "circle", { cx: 0, cy: 0, r: 4 }, "orbit-ui-chart-dot mod-spark is-hover");
+    const hit = svgNode(doc, "rect", { x: 0, y: 0, width, height }, "orbit-ui-chart-hit");
+    dst.appendChild(hoverDot);
+    dst.appendChild(hit);
+    if (frag) layer.appendChild(frag);
+    plot.appendChild(layer);
+    live = { layer, areaPath, stop0, stop1, linePath, endDot, hoverDot, area: Boolean(o.area), highlightLast: Boolean(o.highlightLast), w: width, h: height, values: [], points: [], pad: 6, color: "" };
+    applyGeometry(values);
+    hit.addEventListener("pointermove", event => {
+      if (!live || live.values.length < 2) return;
+      const box = plot.getBoundingClientRect(), px = event.clientX - box.left, len = live.values.length;
+      const index = clamp(Math.round(((px - live.pad) / Math.max(1, width - 2 * live.pad)) * (len - 1)), 0, len - 1);
+      live.hoverDot.setAttribute("cx", String(round(live.points[index][0])));
+      live.hoverDot.setAttribute("cy", String(round(live.points[index][1])));
+      live.hoverDot.classList.add("is-shown");
+      tip.show(event.clientX, event.clientY, index === shown ? null : panel => {
+        if (o.x?.[index] !== undefined) tipTitle(panel, String(o.x[index]));
+        tipRow(panel, { color: live.color, label: o.seriesLabel ?? "", value: (o.format || (v => formatNumber(v, { compact: false })))(live.values[index]) });
+      });
+      shown = index;
+    });
+    hit.addEventListener("pointerleave", () => { if (live) live.hoverDot.classList.remove("is-shown"); tip.hide(); shown = -1; });
+  }
+
+  function redraw(force) {
+    const w = plot.clientWidth;
+    let h = plot.clientHeight;
+    if (w && !h && !root.classList.contains("has-height") && !root.style.height) { root.style.height = "32px"; h = 32; }
+    if (!force && w === width && h === height) return;
+    width = w; height = h;
+    if (width > 0 && height > 0) draw();
+  }
+  const scheduleRedraw = frameBatched(() => { if (!root.isConnected) { pause(); return; } redraw(false); }, () => win);
+  const arm = () => { if (!observer && !done && win.ResizeObserver) { observer = new win.ResizeObserver(() => scheduleRedraw()); observer.observe(plot); } };
+  const pause = () => { scheduleRedraw.cancel(); observer?.disconnect(); observer = null; tip.hide(); };
+  dress(); arm();
+  const api = {
+    el: root,
+    update(next = {}) {
+      const sameValues = next.values !== undefined && next.values === o.values;
+      const sameColor = (next.color ?? o.color) === o.color;
+      const sameHeight = (next.height ?? o.height) === o.height;
+      const sameArea = (next.area ?? o.area) === o.area && (next.highlightLast ?? o.highlightLast) === o.highlightLast;
+      Object.assign(o, next);
+      dress(); arm();
+      if (sameValues && sameColor && sameHeight && sameArea && live && plot.clientWidth === width && plot.clientHeight === height) return api;
+      redraw(true);
+      return api;
+    },
+    destroy() { done = true; pause(); root.remove(); },
+  };
+  return api;
+}
+
+function columnChart(parent, options = {}) {
+  const doc = docOf(parent), root = el(parent, "div", "orbit-ui-chart mod-columns");
+  root.setAttribute("role", "group"); root.tabIndex = 0;
+  const plot = el(root, "div", "orbit-ui-chart-plot"), tip = chartTip(root), win = winOf(root);
+  const o = { stacked: true, ...options };
+  let width = 0, height = 0, observer = null, done = false, active = null, layout = null;
+  const hidden = new Set();
+  let keys = null;
+
+  const syncKeys = () => {
+    const list = o.series || [], want = o.legend ?? list.length >= 2;
+    if (!want) { keys?.el.remove(); keys = null; return; }
+    if (!keys) {
+      keys = legend(root, { items: [], onToggle: (id, on) => { if (on) hidden.delete(id); else hidden.add(id); redraw(true); } });
+      root.insertBefore(keys.el, plot);
+    }
+    keys.set(list.map(item => ({ id: item.id, label: item.label, color: item.color, shape: item.dashed ? "dash" : "square", icon: item.icon, value: item.value, on: !hidden.has(item.id) })));
+  };
+  const dress = () => {
+    if (o.label) { root.setAttribute("aria-label", o.label); plot.setAttribute("aria-label", o.label); }
+    else { root.removeAttribute("aria-label"); plot.removeAttribute("aria-label"); }
+    plot.setAttribute("role", "img");
+    if (num(o.height) > 0) { root.style.height = `${num(o.height)}px`; root.classList.add("has-height"); }
+  };
+  syncKeys();
+
+  const valueText = value => (o.format || o.yFormat || (v => formatNumber(v, { compact: false })))(value);
+  const colPath = (x, y, w, h, r) => {
+    const rad = Math.min(r, w / 2, h);
+    return `M${round(x)},${round(y + h)}V${round(y + rad)}Q${round(x)},${round(y)} ${round(x + rad)},${round(y)}H${round(x + w - rad)}Q${round(x + w)},${round(y)} ${round(x + w)},${round(y + rad)}V${round(y + h)}Z`;
+  };
+
+  function syncSelected() {
+    if (!layout) return;
+    const sel = o.selected;
+    if (Number.isInteger(sel) && sel >= 0 && sel < layout.n) {
+      if (!layout.selectedRect) {
+        layout.selectedRect = svgNode(doc, "rect", { y: layout.top - 4, height: layout.bottom - layout.top + 4, width: layout.band, rx: 4 }, "orbit-ui-chart-band is-selected");
+        layout.bands.appendChild(layout.selectedRect);
+      }
+      layout.selectedRect.setAttribute("x", String(round(layout.left + sel * layout.band)));
+      layout.selectedRect.setAttribute("width", String(round(layout.band)));
+    } else if (layout.selectedRect) {
+      layout.selectedRect.remove();
+      layout.selectedRect = null;
+    }
+  }
+
+  function draw() {
+    const all = o.series || [], series = all.filter(item => !hidden.has(item.id));
+    const n = Math.max(o.x?.length || 0, ...all.map(item => item.values?.length || 0));
+    plot.replaceChildren(); layout = null;
+    const layer = svgNode(doc, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
+    if (!n || !series.length) { plot.appendChild(layer); el(plot, "div", "orbit-ui-chart-empty", t("No data")); return; }
+    const kCount = series.length, values = new Array(kCount), totals = new Array(n).fill(0);
+    let maxVal = 0, whole = true;
+    for (let k = 0; k < kCount; k++) {
+      const src = series[k].values, arr = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const v = Math.max(0, num(src?.[i]));
+        arr[i] = v; totals[i] += v;
+        if (v > maxVal) maxVal = v;
+        if (whole && !Number.isInteger(v)) whole = false;
+      }
+      values[k] = arr;
+    }
+    const stacked = o.stacked !== false;
+    let max = stacked ? 0 : maxVal;
+    if (stacked) for (let i = 0; i < n; i++) if (totals[i] > max) max = totals[i];
+
+    const measure = measurer(root), scale = niceScale(0, max, clamp(Math.floor((height - 30) / 30), 1, 5), whole);
+    const maxAbs = Math.max(Math.abs(scale.bottom), Math.abs(scale.top));
+    const yFmt = o.yFormat || (maxAbs >= 10000 ? v => formatNumber(v, { compact: "always" }) : v => formatNumber(v, { compact: false }));
+    const texts = scale.ticks.map(v => yFmt(v));
+    let maxTickW = 0;
+    for (let i = 0; i < texts.length; i++) { const tw = measure(texts[i], 11); if (tw > maxTickW) maxTickW = tw; }
+    const left = Math.ceil(maxTickW) + 10, top = 8, bottom = height - 22, right = width - 4, span = Math.max(1, right - left);
+    const scaleSpan = Math.max(1e-9, scale.top - scale.bottom);
+    const xAt = index => left + ((index + 0.5) * span) / n;
+    const yAt = value => bottom - ((value - scale.bottom) / scaleSpan) * (bottom - top);
+
+    const grid = svgNode(doc, "g", {}, "orbit-ui-chart-grid"), gridFrag = doc.createDocumentFragment();
+    for (let i = 0; i < scale.ticks.length; i++) {
+      const value = scale.ticks[i], at = Math.round(yAt(value)) + 0.5;
+      gridFrag.appendChild(svgNode(doc, "line", { x1: left, x2: right, y1: at, y2: at }, value === 0 ? "orbit-ui-chart-base" : "orbit-ui-chart-rule"));
+      const lbl = svgNode(doc, "text", { x: left - 8, y: at, "text-anchor": "end", dy: ".32em" }, "orbit-ui-chart-tick");
+      lbl.textContent = texts[i] ?? "";
+      gridFrag.appendChild(lbl);
+    }
+    const labels = o.x || [];
+    let marks = [];
+    if (typeof o.xTicks === "function") {
+      for (let i = 0; i < n; i++) { const txt = o.xTicks(i); if (txt !== null && txt !== undefined && txt !== false && txt !== "") marks.push([i, String(txt)]); }
+    } else if (Array.isArray(o.xTicks)) {
+      marks = o.xTicks.filter(i => i >= 0 && i < n).map(i => [i, String(labels[i] ?? "")]);
+    } else {
+      let widest = 0;
+      const sampleStep = Math.max(1, Math.floor(labels.length / 24));
+      for (let i = 0; i < labels.length; i += sampleStep) { const w = measure(labels[i] ?? "", 11); if (w > widest) widest = w; }
+      if (labels.length) widest = Math.max(widest, measure(labels[labels.length - 1] ?? "", 11));
+      const pitch = span / Math.max(1, n);
+      let step = Math.max(1, Math.ceil((widest + 16) / Math.max(1, pitch)));
+      if (num(o.xTicks) > 0) step = Math.max(step, Math.ceil(n / num(o.xTicks)));
+      for (let i = n - 1; i >= 0; i -= step) marks.push([i, String(labels[i] ?? "")]);
+    }
+    let limit = Infinity;
+    for (const [index, text] of marks.sort((a, b) => b[0] - a[0])) {
+      const wide = measure(text, 11), centre = clamp(xAt(index), wide / 2, width - wide / 2);
+      if (centre + wide / 2 + 8 > limit) continue;
+      const lbl = svgNode(doc, "text", { x: centre, y: height - 6, "text-anchor": "middle" }, "orbit-ui-chart-tick mod-x");
+      lbl.textContent = text;
+      gridFrag.appendChild(lbl);
+      limit = centre - wide / 2;
+    }
+    grid.appendChild(gridFrag);
+
+    const band = span / n, bands = svgNode(doc, "g", {}, "orbit-ui-chart-bands");
+    const hover = svgNode(doc, "rect", { y: top - 4, height: bottom - top + 4, width: band, rx: 4 }, "orbit-ui-chart-band");
+    bands.appendChild(hover);
+
+    // Batch all columns of each series into a single compound <path> element.
+    const marksGroup = svgNode(doc, "g", {}, "orbit-ui-chart-columns"), gap = 2;
+    const dParts = Array.from({ length: kCount }, () => []);
+    if (stacked) {
+      const wide = clamp(band * 0.62, 1, 24);
+      for (let i = 0; i < n; i++) {
+        if (!(totals[i] > 0)) continue;
+        const x = xAt(i) - wide / 2;
+        let base = 0, last = -1;
+        for (let k = 0; k < kCount; k++) if (values[k][i] > 0) last = k;
+        for (let k = 0; k < kCount; k++) {
+          const val = values[k][i];
+          if (!(val > 0)) continue;
+          const y0 = yAt(base), y1 = yAt(base + val), lift = base > 0 ? gap : 0;
+          base += val;
+          const high = Math.max(1, y0 - y1 - lift);
+          dParts[k].push(colPath(x, y0 - lift - high, wide, high, k === last ? 4 : 0));
+        }
+      }
+    } else {
+      const wide = clamp((band * 0.8 - gap * (kCount - 1)) / kCount, 1, 24);
+      for (let i = 0; i < n; i++) {
+        const start = xAt(i) - (wide * kCount + gap * (kCount - 1)) / 2;
+        for (let k = 0; k < kCount; k++) {
+          const val = values[k][i];
+          if (!(val > 0)) continue;
+          const high = Math.max(1, bottom - yAt(val));
+          dParts[k].push(colPath(start + k * (wide + gap), bottom - high, wide, high, 4));
+        }
+      }
+    }
+    for (let k = 0; k < kCount; k++) {
+      if (!dParts[k].length) continue;
+      const p = svgNode(doc, "path", { d: dParts[k].join("") }, "orbit-ui-chart-column");
+      p.style.fill = series[k].color || "var(--orbit-ui-data-accent)";
+      marksGroup.appendChild(p);
+    }
+
+    const hit = svgNode(doc, "rect", { x: left, y: 0, width: span, height: bottom + 4 }, "orbit-ui-chart-hit");
+    layer.appendChild(grid);
+    layer.appendChild(bands);
+    layer.appendChild(marksGroup);
+    layer.appendChild(hit);
+    plot.appendChild(layer);
+    layout = { n, left, right, top, bottom, xAt, yAt, band, bands, selectedRect: null, series, values, totals, hover, shown: -1 };
+    syncSelected();
+
+    const nearest = event => { const box = plot.getBoundingClientRect(); return clamp(Math.floor((event.clientX - box.left - left) / band), 0, n - 1); };
+    hit.addEventListener("pointermove", event => {
+      if (active !== null && doc.activeElement !== root) active = null;
+      show(nearest(event), event.clientX, event.clientY);
+    });
+    hit.addEventListener("pointerleave", () => { if (active === null) clear(); else show(active); });
+    hit.addEventListener("click", event => o.onPick?.(nearest(event)));
+  }
+
+  function show(index, clientX, clientY) {
+    if (!layout) return;
+    const { left, xAt, yAt, band, series, values, totals, hover } = layout;
+    hover.setAttribute("x", String(round(left + index * band))); hover.classList.add("is-shown");
+    if (clientX === undefined) {
+      const box = plot.getBoundingClientRect();
+      const topVal = o.stacked === false ? Math.max(...values.map(list => list[index])) : totals[index];
+      clientX = box.left + xAt(index); clientY = box.top + yAt(topVal);
+    }
+    tip.show(clientX, clientY, index === layout.shown ? null : panel => {
+      tipTitle(panel, o.tipTitle ? o.tipTitle(index) : String(o.x?.[index] ?? ""));
+      series.forEach((item, k) => tipRow(panel, { color: item.color || "var(--orbit-ui-data-accent)", shape: "square", label: item.label ?? "", value: valueText(values[k][index]) }));
+      if (o.stacked !== false && series.length > 1) tipRow(panel, { label: t("Total"), value: valueText(totals[index]) }).classList.add("is-total");
+    });
+    layout.shown = index;
+  }
+  function clear() {
+    tip.hide();
+    if (!layout) return;
+    layout.hover.classList.remove("is-shown");
+    layout.shown = -1;
+  }
+
+  root.addEventListener("keydown", event => {
+    const total = layout?.n || 0;
+    if (!total) return;
+    if (event.key === "Escape") { if (active !== null) { event.stopPropagation(); active = null; clear(); } return; }
+    if ((event.key === "Enter" || event.key === " ") && active !== null) { event.preventDefault(); o.onPick?.(active); return; }
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key] ?? (event.key === "Home" ? -Infinity : event.key === "End" ? Infinity : null);
+    if (step === null || step === undefined) return;
+    event.preventDefault();
+    const start = Number.isInteger(o.selected) ? o.selected : total - 1;
+    active = clamp((active ?? start) + (active === null && Number.isFinite(step) ? 0 : step), 0, total - 1);
+    show(active);
+  });
+  root.addEventListener("focus", () => { if (root.matches(":focus-visible") && layout?.n) { active ??= Number.isInteger(o.selected) ? o.selected : layout.n - 1; show(active); } });
+  root.addEventListener("blur", () => { active = null; clear(); });
+
+  function redraw(force) {
+    const w = plot.clientWidth;
+    let h = plot.clientHeight;
+    if (w && !h && !root.classList.contains("has-height") && !root.style.height) { root.style.height = "220px"; h = 220; }
+    if (!force && w === width && h === height) return;
+    width = w; height = h;
+    if (width > 0 && height > 0) draw();
+  }
+  const scheduleRedraw = frameBatched(() => { if (!root.isConnected) { pause(); return; } redraw(false); }, () => win);
+  const arm = () => { if (!observer && !done && win.ResizeObserver) { observer = new win.ResizeObserver(() => scheduleRedraw()); observer.observe(plot); } };
+  const pause = () => { scheduleRedraw.cancel(); observer?.disconnect(); observer = null; tip.hide(); };
+  dress(); arm();
+
+  let lastX = o.x, lastSeries = o.series, lastStacked = o.stacked, lastLegend = o.legend, lastXTicks = o.xTicks, lastYFormat = o.yFormat, lastHeight = o.height;
+  const api = {
+    el: root,
+    update(next = {}) {
+      const fastSelected = layout && plot.clientWidth === width && plot.clientHeight === height
+        && (next.x === undefined || next.x === lastX)
+        && (next.series === undefined || next.series === lastSeries)
+        && (next.stacked === undefined || next.stacked === lastStacked)
+        && (next.legend === undefined || next.legend === lastLegend)
+        && (next.xTicks === undefined || next.xTicks === lastXTicks)
+        && (next.yFormat === undefined || next.yFormat === lastYFormat)
+        && (next.height === undefined || next.height === lastHeight);
+      Object.assign(o, next);
+      dress(); arm();
+      if (fastSelected) {
+        syncSelected();
+        return api;
+      }
+      if ("series" in next || "legend" in next) syncKeys();
+      lastX = o.x; lastSeries = o.series; lastStacked = o.stacked; lastLegend = o.legend; lastXTicks = o.xTicks; lastYFormat = o.yFormat; lastHeight = o.height;
+      redraw(true);
+      return api;
+    },
+    destroy() { done = true; pause(); root.remove(); },
+  };
+  return api;
+}
+
+function lineChart(parent, options = {}) {
+  const doc = docOf(parent), state = { area: false, endLabels: "auto", ...options };
+  const forwarded = () => ({
+    ...state,
+    onPick: index => state.onPick?.(index),
+    tipTitle: index => (state.tipTitle ? state.tipTitle(index) : String(state.x?.[index] ?? "")),
+    format: state.format ? value => state.format(value) : undefined,
+  });
+  const inner = coreCharts.lineChart(parent, forwarded());
+  const plot = inner.el.querySelector(".orbit-ui-chart-plot");
+  let lastX = state.x, lastSeries = state.series, lastArea = state.area, lastEndLabels = state.endLabels, lastLegend = state.legend, lastXTicks = state.xTicks, lastYFormat = state.yFormat, lastHeight = state.height;
+  let lastW = plot?.clientWidth || 0, lastH = plot?.clientHeight || 0;
+
+  function syncLineSelected() {
+    const svgEl = plot?.querySelector(".orbit-ui-chart-svg");
+    const cross = svgEl?.querySelector(".orbit-ui-chart-crosshair");
+    const rule = svgEl?.querySelector(".orbit-ui-chart-grid line");
+    if (!svgEl || !cross || !rule) return false;
+    const all = state.series || [], n = Math.max(state.x?.length || 0, ...all.map(item => item.values?.length || 0));
+    let selLine = svgEl.querySelector(".orbit-ui-chart-selected");
+    const sel = state.selected;
+    if (Number.isInteger(sel) && sel >= 0 && sel < n) {
+      const left = Number(rule.getAttribute("x1")), right = Number(rule.getAttribute("x2"));
+      const axisX = n <= 1 ? left + (right - left) / 2 : left + (sel * (right - left)) / (n - 1);
+      const xStr = String(round(Math.round(axisX) + 0.5));
+      if (!selLine) {
+        selLine = svgNode(doc, "line", { x1: xStr, x2: xStr, y1: cross.getAttribute("y1"), y2: cross.getAttribute("y2") }, "orbit-ui-chart-selected");
+        const defs = svgEl.querySelector("defs");
+        svgEl.insertBefore(selLine, defs || cross);
+      } else {
+        selLine.setAttribute("x1", xStr);
+        selLine.setAttribute("x2", xStr);
+      }
+    } else if (selLine) {
+      selLine.remove();
+    }
+    return true;
+  }
+
+  return {
+    el: inner.el,
+    update(next = {}) {
+      const w = plot?.clientWidth || 0, h = plot?.clientHeight || 0;
+      const fast = w > 0 && h > 0 && w === lastW && h === lastH
+        && (next.x === undefined || next.x === lastX)
+        && (next.series === undefined || next.series === lastSeries)
+        && (next.area === undefined || next.area === lastArea)
+        && (next.endLabels === undefined || next.endLabels === lastEndLabels)
+        && (next.legend === undefined || next.legend === lastLegend)
+        && (next.xTicks === undefined || next.xTicks === lastXTicks)
+        && (next.yFormat === undefined || next.yFormat === lastYFormat)
+        && (next.height === undefined || next.height === lastHeight);
+      Object.assign(state, next);
+      if (state.label) { inner.el.setAttribute("aria-label", state.label); plot?.setAttribute("aria-label", state.label); }
+      if (fast && syncLineSelected()) return this;
+      inner.update(forwarded());
+      lastX = state.x; lastSeries = state.series; lastArea = state.area; lastEndLabels = state.endLabels; lastLegend = state.legend; lastXTicks = state.xTicks; lastYFormat = state.yFormat; lastHeight = state.height;
+      lastW = plot?.clientWidth || 0; lastH = plot?.clientHeight || 0;
+      return this;
+    },
+    destroy() { inner.destroy(); },
+  };
+}
+
+function calendarHeatmap(parent, options = {}) {
+  const doc = docOf(parent), state = { weeks: "fit", weekStart: 1, ...options };
+  let dayMap = new Map();
+  const rebuildDayMap = days => {
+    const m = new Map();
+    for (const item of days || []) if (item && item.day) m.set(String(item.day), num(item.value));
+    dayMap = m;
+  };
+  rebuildDayMap(state.days);
+
+  const forwarded = () => ({
+    ...state,
+    onPick: day => state.onPick?.(day),
+    tip: state.tip ? day => state.tip(day, dayMap.has(day) ? dayMap.get(day) : null) : undefined,
+  });
+  const inner = coreCharts.calendarHeatmap(parent, forwarded());
+  const plot = inner.el.querySelector(".orbit-ui-chart-plot");
+  let cellMap = null, firstKey = "", endKey = "";
+  let lastDaysRef = state.days;
+  let lastGeom = "";
+
+  const geomKey = () => `${plot?.clientWidth || 0}x${plot?.clientHeight || 0}:${state.end || ""}:${state.weeks}:${state.cell || ""}:${state.weekStart}:${Array.isArray(state.thresholds) ? state.thresholds.join(",") : ""}`;
+
+  function ensureCells() {
+    if (cellMap) return cellMap;
+    const svgEl = plot?.querySelector(".orbit-ui-chart-svg");
+    if (!svgEl) return null;
+    const rects = svgEl.querySelectorAll(".orbit-ui-heat-cell[data-day]");
+    if (!rects.length) return null;
+    cellMap = new Map();
+    firstKey = ""; endKey = "";
+    for (const rect of rects) {
+      const k = rect.dataset.day;
+      cellMap.set(k, rect);
+      if (!firstKey || k < firstKey) firstKey = k;
+      if (!endKey || k > endKey) endKey = k;
+    }
+    return cellMap;
+  }
+
+  function syncHeatSelected() {
+    const map = ensureCells();
+    const svgEl = plot?.querySelector(".orbit-ui-chart-svg");
+    if (!map || !svgEl) return false;
+    let selRing = svgEl.querySelector(".orbit-ui-heat-ring.is-selected");
+    const selKey = state.selected ? String(state.selected) : "";
+    const target = selKey ? map.get(selKey) : null;
+    if (target) {
+      const x = Number(target.getAttribute("x")) - 1.5, y = Number(target.getAttribute("y")) - 1.5, cellW = Number(target.getAttribute("width")) + 3;
+      if (!selRing) {
+        selRing = svgNode(doc, "rect", { x, y, width: cellW, height: cellW, rx: 3.5 }, "orbit-ui-heat-ring is-selected");
+        const hoverRing = svgEl.querySelector(".orbit-ui-heat-ring:not(.is-selected)");
+        svgEl.insertBefore(selRing, hoverRing || svgEl.lastElementChild);
+      } else {
+        selRing.setAttribute("x", String(round(x)));
+        selRing.setAttribute("y", String(round(y)));
+      }
+    } else if (selRing) {
+      selRing.remove();
+    }
+    return true;
+  }
+
+  lastGeom = geomKey();
+
+  return {
+    el: inner.el,
+    update(next = {}) {
+      const prevGeom = lastGeom;
+      const prevDaysRef = lastDaysRef;
+      Object.assign(state, next);
+      if (state.color) inner.el.style.setProperty("--orbit-ui-heat", state.color);
+      else inner.el.style.removeProperty("--orbit-ui-heat");
+      if (state.label) { inner.el.setAttribute("aria-label", state.label); plot?.setAttribute("aria-label", state.label); }
+
+      const nowGeom = geomKey();
+      if (nowGeom === prevGeom && (plot?.clientWidth || 0) > 0 && !next.labels) {
+        if (state.days === prevDaysRef && syncHeatSelected()) return this;
+        const map = ensureCells();
+        if (map) {
+          const prevMap = dayMap;
+          rebuildDayMap(state.days);
+          let samePresence = true;
+          for (const k of map.keys()) {
+            if (prevMap.has(k) !== dayMap.has(k)) { samePresence = false; break; }
+          }
+          if (samePresence) {
+            let thresholds = state.thresholds;
+            if (!Array.isArray(thresholds)) {
+              const winVals = [];
+              for (const [k, v] of dayMap) if (k >= firstKey && k <= endKey) winVals.push(v);
+              thresholds = levelsOf(winVals);
+            }
+            for (const [k, rect] of map) {
+              const lvl = dayMap.has(k) ? String(levelOf(dayMap.get(k), thresholds)) : "none";
+              if (rect.dataset.level !== lvl) rect.dataset.level = lvl;
+            }
+            lastDaysRef = state.days;
+            syncHeatSelected();
+            return this;
+          }
+        }
+      }
+
+      rebuildDayMap(state.days);
+      cellMap = null;
+      inner.update(forwarded());
+      lastDaysRef = state.days;
+      lastGeom = geomKey();
+      return this;
+    },
+    destroy() { cellMap = null; inner.destroy(); },
+  };
+}
+
+function punchCard(parent, options = {}) {
+  const state = { ...options };
+  const inner = coreCharts.punchCard(parent, state);
+  const plot = inner.el.querySelector(".orbit-ui-chart-plot");
+  let lastMatrix = state.matrix, lastColor = state.color, lastW = plot?.clientWidth || 0, lastH = plot?.clientHeight || 0;
+  return {
+    el: inner.el,
+    update(next = {}) {
+      const w = plot?.clientWidth || 0, h = plot?.clientHeight || 0;
+      if (w > 0 && w === lastW && h === lastH && (next.matrix === undefined || next.matrix === lastMatrix) && (next.color ?? lastColor) === lastColor && !next.labels) {
+        Object.assign(state, next);
+        return this;
+      }
+      Object.assign(state, next);
+      inner.update(state);
+      lastMatrix = state.matrix; lastColor = state.color; lastW = plot?.clientWidth || 0; lastH = plot?.clientHeight || 0;
+      return this;
+    },
+    destroy() { inner.destroy(); },
+  };
+}
+
+module.exports = { ...coreCharts, sparkline, columnChart, lineChart, calendarHeatmap, punchCard };
 
 },
 "orbit-core/ui/ui-charts.js": (module, exports) => {
@@ -22707,15 +25431,33 @@ const areaOf = path => { const value = String(path || ""), at = value.indexOf("/
 const isGeneric = name => GENERIC.test(String(name || "").trim());
 // A rough display width: wide (CJK, full-width) characters count two units, others one, so a label can be cut to fit a
 // fixed column without measuring the DOM.
-const WIDE = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/u;
-const units = text => [...String(text || "")].reduce((sum, char) => sum + (WIDE.test(char) ? 2 : 1), 0);
+function isWideCode(cp) {
+  if (cp < 0x1100) return false;
+  return (cp <= 0x115f)
+    || (cp >= 0x2e80 && cp <= 0xa4cf)
+    || (cp >= 0xac00 && cp <= 0xd7a3)
+    || (cp >= 0xf900 && cp <= 0xfaff)
+    || (cp >= 0xfe30 && cp <= 0xfe6f)
+    || (cp >= 0xff00 && cp <= 0xff60)
+    || (cp >= 0xffe0 && cp <= 0xffe6);
+}
+function units(text) {
+  const value = String(text || "");
+  let sum = 0;
+  for (let i = 0; i < value.length;) {
+    const cp = value.codePointAt(i);
+    sum += isWideCode(cp) ? 2 : 1;
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return sum;
+}
 // The end of a text within `max` units, after an ellipsis: the end of a folder name is the part that tells it apart.
 function tail(text, max) {
   const value = String(text || "");
   if (units(value) <= max) return value;
   const chars = [...value];
   let width = 1, start = chars.length;
-  while (start > 0 && width + units(chars[start - 1]) <= max) { width += units(chars[start - 1]); start--; }
+  while (start > 0 && width + (isWideCode(chars[start - 1].codePointAt(0)) ? 2 : 1) <= max) { width += isWideCode(chars[start - 1].codePointAt(0)) ? 2 : 1; start--; }
   return `…${chars.slice(start).join("")}`;
 }
 // The deepest folder that holds all of `folders` ("" for the vault root).
@@ -22903,13 +25645,16 @@ function recordEvents({ comments = [], decisions = [], ballots = [], tasks = [] 
 // others' only when they are among the chosen members (none chosen: everyone's). The two hold together: the member filter
 // chooses whose activity among the others is listed, and `own` adds the reader's own to it, also while members are
 // chosen. Then the shown types (an edit by its renamer may still turn out to be a move) and the search text (`text(event)`).
-function passes(event, { actor = "", own = false, members = [], hidden = HIDDEN_TYPES, query = "", text = () => "" } = {}) {
+function passes(event, { actor = "", own = false, members = [], memberSet = null, hidden = HIDDEN_TYPES, hiddenSet = null, query = "", needle: preNeedle = null, text = () => "", lowerText = null } = {}) {
   if (actor && event.login === actor) { if (!own) return false; }
-  else if (members.length && !members.includes(event.login)) return false;
-  const types = event.type === "edited" && event.renamed ? ["edited", "moved"] : [event.type];
-  if (types.every(type => hidden.includes(type))) return false;
-  const needle = String(query || "").trim().toLocaleLowerCase();
-  return !needle || String(text(event) || "").toLocaleLowerCase().includes(needle);
+  else if (memberSet ? (memberSet.size && !memberSet.has(event.login)) : (members.length && !members.includes(event.login))) return false;
+  if (event.type === "edited" && event.renamed) {
+    if (hiddenSet ? (hiddenSet.has("edited") && hiddenSet.has("moved")) : (hidden.includes("edited") && hidden.includes("moved"))) return false;
+  } else if (hiddenSet ? hiddenSet.has(event.type) : hidden.includes(event.type)) return false;
+  const needle = preNeedle !== null ? preNeedle : String(query || "").trim().toLocaleLowerCase();
+  if (!needle) return true;
+  const hay = lowerText ? lowerText(event) : String(text(event) || "").toLocaleLowerCase();
+  return hay.includes(needle);
 }
 
 // (b) The page rows of one person and action that form bulk rows: rows join a cluster when they share a commit with it or
@@ -24293,18 +27038,30 @@ const ACTIVITY_KINDS = Object.freeze({
   edits: ["edit", "summary"],
   updates: ["assignment", "task", "decision", "agent", "release", "notice"],
 });
-const find = (table, value) => Object.keys(table).find(section => table[section].includes(value)) || "";
+const invert = table => {
+  const map = new Map();
+  for (const [section, list] of Object.entries(table)) for (const item of list) map.set(item, section);
+  return map;
+};
+const TODO_BY_CATEGORY = invert(TODO_CATEGORIES);
+const ACTIVITY_BY_KIND = invert(ACTIVITY_KINDS);
+const MENTION_CATEGORY_SET = new Set(MENTION_CATEGORIES);
+const NEWS_CATEGORY_SET = new Set(NEWS_CATEGORIES);
+const MENTION_REASON_SET = new Set(MENTION_REASONS);
+const KIND_FALLBACK = Object.freeze({ decision: "decisions", page: "reviews", sync: "system", release: "system" });
 // The To-do section of a reminder row, or "" for a row that is not a to-do (a mention or news).
 // Rows without a category fall back by kind (an older Identity's comment mentions carried only a sender and a comment).
 function todoSection(row) {
-  if (MENTION_CATEGORIES.includes(row?.category) || NEWS_CATEGORIES.includes(row?.category) || (row?.category === undefined && row?.sender && row?.commentId)) return "";
-  return find(TODO_CATEGORIES, row?.category) || { decision: "decisions", page: "reviews", sync: "system", release: "system" }[row?.kind] || "tasks";
+  const cat = row?.category;
+  if (MENTION_CATEGORY_SET.has(cat) || NEWS_CATEGORY_SET.has(cat) || (cat === undefined && row?.sender && row?.commentId)) return "";
+  return TODO_BY_CATEGORY.get(cat) || KIND_FALLBACK[row?.kind] || "tasks";
 }
 // The Activity section of an activity row, or of a mention reminder shown in Activity.
 function activitySection(row) {
-  if (MENTION_CATEGORIES.includes(row?.category) || MENTION_REASONS.includes(row?.reason)) return "mentions";
-  if (NEWS_CATEGORIES.includes(row?.category)) return "updates";
-  return find(ACTIVITY_KINDS, row?.kind) || "updates";
+  const cat = row?.category;
+  if (MENTION_CATEGORY_SET.has(cat) || MENTION_REASON_SET.has(row?.reason)) return "mentions";
+  if (NEWS_CATEGORY_SET.has(cat)) return "updates";
+  return ACTIVITY_BY_KIND.get(row?.kind) || "updates";
 }
 
 module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, NEWS_CATEGORIES, MENTION_REASONS, ACTIVITY_KINDS, todoSection, activitySection };
@@ -24818,13 +27575,27 @@ class Lists {
   // When this device first showed each row (to-dos and mention reminders carry no time of their own): the delivery
   // receipt's time when there is one (it says when the reminder arrived), else now. Kept for the newest SEEN_MAX rows.
   arrivals(actor, rows, { record: keep = true } = {}) {
+    const rev = this.markRevision || 0, bucket = this.delivery?.state?.actors?.[actor], memo = this.arrivalsMemo;
+    if (memo && memo.actor === actor && memo.rows === rows && memo.epoch === this.epoch && memo.rev === rev && memo.bucket === bucket && (memo.recorded || !keep)) {
+      return memo.times;
+    }
     const seen = this.device.seen || {}, added = {}, times = new Map(), now = Date.now();
+    let hasNew = false;
     for (const row of rows) {
       let at = seen[row.id];
-      if (!Number.isSafeInteger(at)) { const receipt = this.delivery?.receipt(actor, row.id)?.at; at = Number.isSafeInteger(receipt) && receipt <= now ? receipt : now; added[row.id] = at; }
+      if (!Number.isSafeInteger(at)) {
+        const receipt = this.delivery?.receipt(actor, row.id)?.at;
+        at = Number.isSafeInteger(receipt) && receipt <= now ? receipt : now;
+        added[row.id] = at;
+        hasNew = true;
+      }
       times.set(row.id, at);
     }
-    if (keep && Object.keys(added).length) { this.timesMemo = null; this.saveDevice({ seen: Object.fromEntries(Object.entries({ ...seen, ...added }).sort((a, b) => a[1] - b[1]).slice(-SEEN_MAX)) }, { quiet: true }); }
+    if (keep && hasNew) {
+      this.timesMemo = null;
+      this.saveDevice({ seen: Object.fromEntries(Object.entries({ ...seen, ...added }).sort((a, b) => a[1] - b[1]).slice(-SEEN_MAX)) }, { quiet: true });
+    }
+    this.arrivalsMemo = { actor, rows, epoch: this.epoch, rev: this.markRevision || 0, bucket, recorded: keep || !hasNew, times };
     return times;
   }
   // An activity row is read when a device of the account marked it, or when it is older than the account's feed start.
@@ -24860,18 +27631,38 @@ class Lists {
   }
   // Kept until the inbox, the marks (changed()) or the epoch change (0.1.0): every render and Board's mentionTimes read it.
   activity(actor) {
-    const store = this.store(actor), api = this.provider(), bucket = this.delivery?.state.actors[actor], memo = this.activityMemo;
-    if (memo && memo.actor === actor && memo.bucket === bucket && memo.store === store && memo.api === api && memo.epoch === this.epoch) return memo.rows;
+    const store = this.store(actor), api = this.provider(), bucket = this.delivery?.state.actors[actor], rev = this.markRevision || 0, memo = this.activityMemo;
+    if (memo && memo.actor === actor && memo.bucket === bucket && memo.store === store && memo.api === api && memo.epoch === this.epoch && memo.rev === rev) return memo.rows;
     const rows = (this.delivery?.inbox(actor) || []).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) }));
-    this.activityMemo = { actor, bucket, store, api, epoch: this.epoch, rows };
+    this.activityMemo = { actor, bucket, store, api, epoch: this.epoch, rev, rows };
     return rows;
   }
   // The Activity tab's entries, newest first: the feed's rows, folded into entries the same way on every device (an entry
   // is read when all its rows are), and each mention reminder the feed has no row for (mentionEntries).
   activityEntries(actor, api, reminders, { record: keep = true } = {}) {
-    const state = this.delivery?.state || {}, rows = this.activity(actor);
-    const entries = cluster(rows, { foldMinutes: state.foldMinutes || 30, threadMinutes: state.threadFoldMinutes || 5 }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
-    return [...entries, ...this.mentionEntries(actor, api, reminders, rows, { record: keep })].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id)));
+    const state = this.delivery?.state || {}, bucket = state.actors?.[actor], store = this.store(actor), rev = this.markRevision || 0;
+    const foldMinutes = state.foldMinutes || 30, threadMinutes = state.threadFoldMinutes || 5;
+    const feedStatus = this.feed?.status, feedKey = `${feedStatus?.actor || ""}:${feedStatus?.state || ""}`;
+    const memo = this.activityEntriesMemo;
+    if (memo && memo.actor === actor && memo.api === api && memo.reminders === reminders && memo.bucket === bucket
+      && memo.store === store && memo.epoch === this.epoch && memo.rev === rev
+      && memo.foldMinutes === foldMinutes && memo.threadMinutes === threadMinutes && memo.feedKey === feedKey
+      && (memo.recorded || !keep)) {
+      return memo.entries;
+    }
+    const rows = this.activity(actor);
+    const clustered = memo && memo.rows === rows && memo.foldMinutes === foldMinutes && memo.threadMinutes === threadMinutes
+      ? memo.clustered
+      : cluster(rows, { foldMinutes, threadMinutes }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
+    const mentions = this.mentionEntries(actor, api, reminders, rows, { record: keep });
+    const entries = mentions.length
+      ? [...clustered, ...mentions].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id)))
+      : clustered;
+    this.activityEntriesMemo = {
+      actor, api, reminders, bucket, store, epoch: this.epoch, rev: this.markRevision || 0,
+      foldMinutes, threadMinutes, feedKey, rows, clustered, recorded: keep || !mentions.length, entries,
+    };
+    return entries;
   }
   // Each mention is listed once: by the Git feed's row (a mention line, or a comment that mentions the member), else by
   // Identity's mention reminder, for pages the feed does not read (member task pages, boards) and while the feed is
@@ -25010,45 +27801,50 @@ class Lists {
     if (row.kind === "agent" && Array.isArray(paths) && row.group === `agent:page:${row.paths[0]}`) next.group = `agent:page:${paths[0]}`;
     return next;
   }
-  markActivity(ids, read) {
-    const store = this.store(), values = {};
-    for (const id of ids) if (HASH.test(id)) values[`r:${id}`] = read ? 1 : 0;
+  markActivity(ids, read, actor = this.account?.login || this.provider?.()?.getActor?.()) {
+    const store = this.store(actor), values = {}, target = read ? 1 : 0;
+    for (const id of ids) if (HASH.test(id) && store.get(`r:${id}`) !== target) values[`r:${id}`] = target;
     if (Object.keys(values).length) store.setMany(values);
-    this.changed();
+    if (ids.length) this.changed();
   }
   // A to-do's read mark follows the account: reading never completes it, so it stays listed until its work is done.
-  todoRead(id) { return this.store().get(`t:${id}`) === 1; }
+  todoRead(id, actor = this.account?.login) { return this.store(actor).get(`t:${id}`) === 1; }
   markTodos(ids, read, options = {}) {
-    const store = this.store(), values = {};
-    for (const id of ids) if (HASH.test(id) && this.todoRead(id) !== read) values[`t:${id}`] = read ? 1 : null;
+    const actor = options.actor || this.account?.login || this.provider?.()?.getActor?.();
+    const store = this.store(actor), values = {};
+    for (const id of ids) if (HASH.test(id) && this.todoRead(id, actor) !== read) values[`t:${id}`] = read ? 1 : null;
     if (Object.keys(values).length) store.setMany(values);
-    if (!options.quiet) this.changed();
+    if (!options.quiet && (Object.keys(values).length || ids.length)) this.changed();
   }
   // "Mark all as read" on the To-do tab clears dots only; nothing is archived.
-  async markAllTodosRead() { const { api, rows, actor } = await this.snapshot(); this.markTodos(this.todoList(rows, api, actor, Date.now(), { record: false }).open.map(row => row.id), true); }
+  async markAllTodosRead() {
+    const { api, rows, actor } = await this.snapshot();
+    const unreadIds = this.todoList(rows, api, actor, Date.now(), { record: false }).open.filter(row => !this.todoRead(row.id, actor)).map(row => row.id);
+    if (unreadIds.length) this.markTodos(unreadIds, true, { actor });
+  }
   // Archiving is an account mark, like reading: the work itself is untouched. It also clears the dot. Task and decision
   // to-dos are archived by subject too (kind, record and category), so a reminder that renews with a new ID (a deadline
   // that turns overdue, the next step of an unanswered vote) stays archived on every device.
-  archiveTodos(ids, rows = []) {
-    const store = this.store(), now = Date.now(), values = {}, byId = new Map(rows.map(row => [row.id, row]));
+  archiveTodos(ids, rows = [], actor = this.account?.login || this.provider?.()?.getActor?.()) {
+    const store = this.store(actor), now = Date.now(), values = {}, byId = new Map(rows.map(row => [row.id, row]));
     for (const id of ids) {
       if (!HASH.test(id)) continue;
       if (store.get(`a:${id}`) === undefined) values[`a:${id}`] = now;
-      const row = byId.get(id) || this.snapshotRow(id);
+      const row = byId.get(id) || this.snapshotRow(id, store);
       const subject = row && subjectKey(row);
       if (subject && store.get(`as:${subject}`) === undefined) values[`as:${subject}`] = now;
     }
-    this.markTodos(ids, true, { quiet: true });
+    this.markTodos(ids, true, { quiet: true, actor });
     if (Object.keys(values).length) store.setMany(values);
     this.changed();
   }
-  restoreTodo(id) {
-    const store = this.store(), row = this.snapshotRow(id), subject = row && subjectKey(row), values = {};
+  restoreTodo(id, fallbackRow = null, actor = this.account?.login || this.provider?.()?.getActor?.()) {
+    const store = this.store(actor), row = fallbackRow || this.snapshotRow(id, store), subject = row && subjectKey(row), values = {};
     if (store.get(`a:${id}`) !== undefined) values[`a:${id}`] = null;
     if (subject && store.get(`as:${subject}`) !== undefined) values[`as:${subject}`] = null;
     if (row?.kind === "page") {
-      const api = this.provider?.(), actor = this.account?.login || api?.getActor?.() || "";
-      for (const oldId of this.priorPageIds(row, actor, api)) if (store.get(`a:${oldId}`) !== undefined) values[`a:${oldId}`] = null;
+      const api = this.provider?.(), who = actor || api?.getActor?.() || "";
+      for (const oldId of this.priorPageIds(row, who, api)) if (store.get(`a:${oldId}`) !== undefined) values[`a:${oldId}`] = null;
     }
     if (Object.keys(values).length) store.setMany(values);
     this.changed();
@@ -25100,7 +27896,12 @@ class Lists {
   // `record: false` computes the same lists without any write (no snapshots, touches, prunes or titles): the status bar
   // count reads it, so counting never adds account-state writes or Git commits. Only the tab's own render records.
   todoList(rows, api, actor, now = Date.now(), { record: keep = true } = {}) {
-    const store = this.store(actor), listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isNews(row));
+    const store = this.store(actor), rev = this.markRevision || 0, memo = this.todoListMemo;
+    if (memo && memo.rows === rows && memo.api === api && memo.actor === actor && memo.store === store
+      && memo.epoch === this.epoch && memo.rev === rev && Math.abs(now - memo.now) < 30000 && (memo.recorded || !keep)) {
+      return memo.result;
+    }
+    const listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isNews(row));
     const pageOf = path => this.pageTarget(path, api) || path;
     const subject = row => `${row.kind}:${row.kind === "page" ? pageOf(row.targetId) : row.targetId}`;
     const subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
@@ -25176,7 +27977,9 @@ class Lists {
     if (kept.length > SNAPSHOT_MAX) for (const item of kept.sort((a, b) => b.at - a.at).slice(SNAPSHOT_MAX)) writes[`s:${item.id}`] = null;
     if (keep && Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }
     if (keep && titlesDirty) this.saveDevice({ titles: Object.fromEntries(Object.entries(titles).slice(-SNAPSHOT_MAX)) }, { quiet: true });
-    return { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
+    const result = { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
+    this.todoListMemo = { rows, api, actor, store, epoch: this.epoch, rev: this.markRevision || 0, now, recorded: keep, result };
+    return result;
   }
   // Whether a removed subject is certainly gone, not just unread for a moment: a page or task note that no longer exists
   // in the vault, or a decision or comment thread hidden by its deletion receipt.
@@ -25377,7 +28180,7 @@ class ReminderView extends ItemView {
     this.excerpts = new Map(); this.byRow = new Map(); this.bodies = new WeakMap(); this.texts = new Map(); this.expanded = new Set();
     // Panes of the shown tab by section id (0.1.0): their elements, how many rows each draws (a page, then a page more as
     // its end comes into view), the rows drawn by ID (kept between renders while they show the same) and its "new" count.
-    this.panes = new Map(); this.slots = new WeakMap(); this.measuring = new Set(); this.renders = { running: 0, waiting: [] };
+    this.panes = new Map(); this.tabBoxes = new Map(); this.slots = new WeakMap(); this.measuring = new Set(); this.renders = { running: 0, waiting: [] };
     // Motion between renders: the section each shown row was in and the fold-away in progress.
     this.shown = null; this.leaving = Promise.resolve(); this.viewNote = "";
     // When the member last scrolled the list, whether a pointer or finger holds it, and since when a same-identity refresh
@@ -25437,18 +28240,30 @@ class ReminderView extends ItemView {
     if (error && kept()) return this.stall();
     if (actor !== this.actor) this.wipe();
     this.actor = actor; this.stalled = 0; clearTimeout(this.retryTimer);
-    const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now();
+    const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now(), nowDate = new Date(now);
+    const dayStamp = `${nowDate.getFullYear()}-${nowDate.getMonth()}-${nowDate.getDate()}`, rev = plugin.markRevision || 0;
     // Activity: the feed's entries and the mention reminders it has no row for, newest first.
     const activity = error ? [] : plugin.activityEntries(actor, api, rows);
     // Open to-dos (listed now, or finished elsewhere and not archived yet) newest first, by when this device first showed
     // them; archived ones by when they were archived.
     const lists = error ? { open: [], archived: [] } : plugin.todoList(rows, api, actor, now);
     const seen = error ? new Map() : plugin.arrivals(actor, lists.open);
-    // Overdue to-dos come first in their pane (the maintainer's choice, 2026-10-29); otherwise newest first.
-    const late = row => !row.ended && overdue(row);
-    const todo = lists.open.map(row => ({ ...row, at: seen.get(row.id) })).sort((a, b) => Number(late(b)) - Number(late(a)) || b.at - a.at || urgency(a, b));
-    const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.tab(), epoch: plugin.epoch, unread: activity.filter(row => !row.read).length,
-      todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
+    let todoModel = this.todoViewMemo;
+    if (!todoModel || error || todoModel.lists !== lists || todoModel.seen !== seen || todoModel.actor !== actor || todoModel.rev !== rev) {
+      // Overdue to-dos come first in their pane (the maintainer's choice, 2026-10-29); otherwise newest first.
+      const late = row => !row.ended && overdue(row);
+      const todo = error ? [] : lists.open.map(row => ({ ...row, at: seen.get(row.id) })).sort((a, b) => Number(late(b)) - Number(late(a)) || b.at - a.at || urgency(a, b));
+      const todoUnread = error ? 0 : todo.filter(row => !plugin.todoRead(row.id, actor)).length;
+      todoModel = { lists, seen, actor, rev, todo, todoUnread };
+      if (!error) this.todoViewMemo = todoModel;
+    }
+    let unreadModel = this.activityUnreadMemo;
+    if (!unreadModel || error || unreadModel.activity !== activity) {
+      unreadModel = { activity, unread: error ? 0 : activity.filter(row => !row.read).length };
+      if (!error) this.activityUnreadMemo = unreadModel;
+    }
+    const data = { actor, api, error, activity, todo: todoModel.todo, archived: lists.archived, tab: plugin.tab(), epoch: plugin.epoch, rev, now, dayStamp,
+      unread: unreadModel.unread, todoUnread: todoModel.todoUnread, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
     // A refresh that arrives while the member scrolls waits until the list settles (the header is already current).
     if (!immediate && this.busy() > 0) { this.queue(this.busy()); return; }
@@ -25663,9 +28478,38 @@ class ReminderView extends ItemView {
       list.replaceChildren(); node(list, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty"); list.dataset.tab = "";
       return;
     }
-    if (list.dataset.tab !== data.tab || data.api !== this.shownApi || !this.box?.isConnected) {
-      this.resetPanes(); list.replaceChildren(); this.box = this.buildPanes(list, data.tab);
-      list.dataset.tab = data.tab; this.shownApi = data.api;
+    if (data.api !== this.shownApi) {
+      this.resetPanes(); list.replaceChildren(); this.shownApi = data.api; list.dataset.tab = "";
+    }
+    const tabChanged = list.dataset.tab !== data.tab;
+    let tabEntry = this.tabBoxes.get(data.tab);
+    if (!tabEntry || !tabEntry.box) {
+      if (this.box?.isConnected) {
+        for (const p of this.panes.values()) p.savedScrollTop = p.body.scrollTop;
+        this.box.remove();
+      }
+      list.querySelector(":scope > .orbit-ui-empty")?.remove();
+      this.panes = new Map();
+      const box = this.buildPanes(list, data.tab);
+      tabEntry = { box, panes: this.panes };
+      this.tabBoxes.set(data.tab, tabEntry);
+      this.box = box;
+      list.dataset.tab = data.tab;
+    } else if (tabChanged || !tabEntry.box.isConnected) {
+      if (this.box && this.box !== tabEntry.box && this.box.isConnected) {
+        for (const p of this.panes.values()) p.savedScrollTop = p.body.scrollTop;
+        this.box.remove();
+      }
+      list.querySelector(":scope > .orbit-ui-empty")?.remove();
+      this.box = tabEntry.box;
+      this.panes = tabEntry.panes;
+      if (!this.box.isConnected) list.insertBefore(this.box, list.firstElementChild || null);
+      if (tabChanged) {
+        for (const p of this.panes.values()) {
+          if (Number.isFinite(p.savedScrollTop) && Math.abs(p.body.scrollTop - p.savedScrollTop) > 0.5) p.body.scrollTop = p.savedScrollTop;
+        }
+      }
+      list.dataset.tab = data.tab;
     }
     const active = doc.activeElement, focus = list.contains(active) ? this.focusPoint(list, active) : null;
     const places = this.places(list), top = list.scrollTop, groups = this.groups(data);
@@ -25695,9 +28539,16 @@ class ReminderView extends ItemView {
   }
   // The rows of each pane of the tab, newest first: sections, then Read (Activity) or Archived (To-do).
   groups(data) {
+    this.groupsMemo ||= new Map();
+    const cached = this.groupsMemo.get(data.tab);
+    if (cached && cached.actor === data.actor && cached.epoch === data.epoch && cached.rev === data.rev
+      && (data.tab === "todo" ? cached.todo === data.todo && cached.archived === data.archived : cached.activity === data.activity)) {
+      return cached.groups;
+    }
     const { sections, last } = PANES[data.tab], groups = new Map([...sections, last].map(id => [id, []]));
     if (data.tab === "todo") { for (const row of data.todo) groups.get(todoSection(row) || "tasks").push(row); groups.get(last).push(...data.archived); }
     else for (const entry of data.activity) groups.get(entry.read ? last : activitySection(entry))?.push(entry);
+    this.groupsMemo.set(data.tab, { actor: data.actor, epoch: data.epoch, rev: data.rev, todo: data.todo, archived: data.archived, activity: data.activity, groups });
     return groups;
   }
   // A tab's panes: a header (chip, count, the "new" chip) and a body that scrolls by itself, with dividers between them.
@@ -25737,15 +28588,32 @@ class ReminderView extends ItemView {
   }
   drop(pane, item) { pane.near?.unobserve(item.slot); item.node.remove(); }
   resetPanes() {
-    for (const pane of this.panes.values()) { pane.near?.disconnect(); pane.end?.disconnect(); }
+    const seenPanes = new Set([...this.panes.values()]);
+    if (this.tabBoxes) {
+      for (const entry of this.tabBoxes.values()) {
+        for (const pane of entry.panes.values()) seenPanes.add(pane);
+        entry.box?.remove?.();
+      }
+      this.tabBoxes.clear();
+    }
+    for (const pane of seenPanes) { pane.near?.disconnect(); pane.end?.disconnect(); }
     this.panes = new Map(); this.box = null;
   }
   // What a row shows, as a key: when it is the same as at the row's last build, the row is not built again. Records and
   // reminders change only with the epoch (plugin.epoch: Identity, journal, comments, reviews, moves, sync events).
   dataKey(row, data) {
-    const plugin = this.plugin, receipt = data.tab === "todo" ? plugin.delivery?.receipt(data.actor, row.id) : null, now = new Date();
-    return JSON.stringify([data.epoch, data.tab, row, data.tab === "todo" ? plugin.todoRead(row.id) : row.read, receipt?.status || "", receipt?.until > Date.now(),
-      `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`]);
+    const plugin = this.plugin, isTodo = data.tab === "todo";
+    const receipt = isTodo ? plugin.delivery?.receipt(data.actor, row.id) : null;
+    const nowMs = data.now || Date.now();
+    const dayStamp = data.dayStamp || (() => { const d = new Date(nowMs); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; })();
+    const readFlag = isTodo ? plugin.todoRead(row.id, data.actor) : Boolean(row.read);
+    const snoozed = Boolean(receipt?.until > nowMs);
+    if (isTodo) {
+      return `${data.epoch}\u0001t\u0001${row.id}\u0001${row.kind || ""}\u0001${row.category || ""}\u0001${row.targetId || ""}\u0001${row.reason || ""}\u0001${row.title || ""}\u0001${row.sourcePath || ""}\u0001${row.due || ""}\u0001${row.round || ""}\u0001${row.review || ""}\u0001${row.sender || ""}\u0001${row.agent ? 1 : 0}\u0001${row.acknowledged ? 1 : 0}\u0001${row.archivedAt ?? ""}\u0001${row.ended || ""}\u0001${readFlag ? 1 : 0}\u0001${receipt?.status || ""}\u0001${snoozed ? 1 : 0}\u0001${dayStamp}`;
+    }
+    const senders = Array.isArray(row.senders) ? row.senders.join(",") : "";
+    const rem = row.reminder;
+    return `${data.epoch}\u0001a\u0001${row.id}\u0001${row.kind || ""}\u0001${row.reason || ""}\u0001${row.category || ""}\u0001${row.path || ""}\u0001${row.line || 0}\u0001${row.endLine || 0}\u0001${row.count || 1}\u0001${row.at || 0}\u0001${readFlag ? 1 : 0}\u0001${row.sender || ""}\u0001${senders}\u0001${row.agent ? 1 : 0}\u0001${row.request ? 1 : 0}\u0001${row.added || 0}\u0001${row.removed || 0}\u0001${row.summary || ""}\u0001${row.rows?.length || 0}\u0001${rem?.reason || ""}\u0001${rem?.title || ""}\u0001${dayStamp}`;
   }
   // One pane's rows: the first `count` of them, kept, rebuilt or added by ID, in order.
   reconcile(pane, rows, data, place = null) {
@@ -26362,7 +29230,10 @@ class ReminderView extends ItemView {
   // After each render: the excerpts of rows that are no longer drawn unload, and so does an excerpt that a newer text of
   // its row replaced (before 0.1.0 this waited until no render was running, which a busy sync could postpone for long).
   sweep() {
-    const drawn = new Set([...this.panes.values()].flatMap(pane => [...pane.drawn.keys()]));
+    const allPanes = this.tabBoxes?.size
+      ? [...this.tabBoxes.values()].flatMap(entry => [...entry.panes.values()])
+      : [...this.panes.values()];
+    const drawn = new Set(allPanes.flatMap(pane => [...pane.drawn.keys()]));
     for (const [key, entry] of [...this.excerpts]) if (!drawn.has(entry.id) || this.byRow.get(entry.id) !== key) this.dropExcerpt(key);
   }
   forget() {
@@ -26370,6 +29241,7 @@ class ReminderView extends ItemView {
     this.resetPanes();
     this.excerpts.clear(); this.byRow.clear(); this.texts.clear(); this.expanded.clear(); this.viewError = ""; this.viewNote = ""; this.shown = null;
     this.shownApi = null; this.stalled = 0; this.menus = new Map(); this.data = null;
+    this.todoViewMemo = null; this.activityUnreadMemo = null; this.groupsMemo = null;
   }
   async onClose() { this.alive = false; this.generation++; clearTimeout(this.timer); clearTimeout(this.retryTimer); this.sleep(); this.measureFrame?.cancel(); this.observer?.disconnect(); this.forget(); this.shell = null; this.contentEl.replaceChildren(); }
 }
@@ -26393,6 +29265,32 @@ const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", 
 const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
 const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(/i;
+const PLAIN_TEXT_DISALLOWED = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
+const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
+
+function getObsidianModule() {
+  try {
+    return require("obsidian");
+  } catch {
+    return null;
+  }
+}
+
+function splitPlainTextParagraphs(source) {
+  if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
+  const normalized = source.includes("\r") ? source.replace(/\r\n/g, "\n") : source;
+  const trimmed = normalized.trim();
+  if (!trimmed) return null;
+  if (!normalized.includes("\n")) {
+    return PLAIN_LINE_BLOCK_TRIGGER.test(normalized) ? null : [normalized];
+  }
+  const paragraphs = trimmed.split(/\n{2,}/);
+  for (let i = 0; i < paragraphs.length; i++) {
+    const para = paragraphs[i];
+    if (!para || para.includes("\n") || PLAIN_LINE_BLOCK_TRIGGER.test(para)) return null;
+  }
+  return paragraphs;
+}
 
 function safeUrl(value, attrName = "", tagName = "") {
   const raw = String(value ?? "").trim();
@@ -26414,6 +29312,8 @@ function safeUrl(value, attrName = "", tagName = "") {
 }
 
 function escapeInlineParagraph(text) {
+  if (!text.includes("<")) return text;
+  if (!text.includes("`")) return text.replaceAll("<", "&lt;");
   let out = "";
   let i = 0;
   while (i < text.length) {
@@ -26463,6 +29363,7 @@ function escapeInlineParagraph(text) {
 function escapeHtmlOutsideCode(markdown) {
   const text = String(markdown ?? "");
   if (!text.includes("<")) return text;
+  if (!text.includes("`") && !text.includes("~")) return text.replaceAll("<", "&lt;");
   const parts = text.split(/(\r?\n)/);
   const out = [];
   let fence = null;
@@ -26510,8 +29411,9 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
     ? new Set([...BLOCKED_TAGS, ...extraBlockedTags.map(t => String(t).toUpperCase())])
     : BLOCKED_TAGS;
 
-  const nodes = Array.from(root.querySelectorAll("*"));
-  for (const node of nodes) {
+  const nodes = root.querySelectorAll("*");
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
     if (!node || !node.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
     if (blocked.has(tag)) {
@@ -26519,7 +29421,12 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
       continue;
     }
 
-    const attrs = Array.from(node.attributes || []);
+    const rawAttrs = node.attributes;
+    if (!rawAttrs) continue;
+    const attrCount = typeof rawAttrs.length === "number" ? rawAttrs.length : rawAttrs.size;
+    if (attrCount === 0) continue;
+    const attrs = Array.from(rawAttrs);
+    if (!attrs.length) continue;
     for (const attr of attrs) {
       const name = String(attr.name || "").toLowerCase();
       const val = String(attr.value || "");
@@ -26551,10 +29458,33 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
  */
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
   const source = String(markdown ?? "");
+  if (!component
+    && !options?.extraBlockedTags?.length
+    && container?.ownerDocument
+    && typeof container.ownerDocument.createElement === "function"
+    && typeof container.replaceChildren === "function") {
+    const plainParagraphs = splitPlainTextParagraphs(source);
+    if (plainParagraphs) {
+      if (plainParagraphs.length === 1) {
+        const p = container.ownerDocument.createElement("p");
+        p.textContent = plainParagraphs[0];
+        container.replaceChildren(p);
+      } else {
+        const nodes = new Array(plainParagraphs.length);
+        for (let i = 0; i < plainParagraphs.length; i++) {
+          const p = container.ownerDocument.createElement("p");
+          p.textContent = plainParagraphs[i];
+          nodes[i] = p;
+        }
+        container.replaceChildren(...nodes);
+      }
+      return container;
+    }
+  }
   const escapedSource = escapeHtmlOutsideCode(source);
   let rendered = false;
   try {
-    const obsidian = require("obsidian");
+    const obsidian = getObsidianModule();
     if (typeof obsidian?.MarkdownRenderer?.render === "function") {
       await obsidian.MarkdownRenderer.render(app, escapedSource, container, String(sourcePath || ""), component);
       rendered = true;

@@ -1,8 +1,8 @@
 # Orbit 同步
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 · [产品指南](../../docs/human/zh-CN/orbit-collab/identity-and-sync.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md)
 
-面向共享 Orbit 库的 Git 同步。Orbit 同步在一个安全的周期里提交你的修改、拉取并推送，合并成员同时进行的编辑，并让团队的 Obsidian 设置在每台设备上保持一致。在电脑上，它接管 Obsidian Git 的自动同步。**0.0.8，随 Orbit Collab 0.0.9 发布；此后面向 0.1.0 的变化见[更新日志](CHANGELOG.zh-CN.md)。** 规则见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
+面向共享 Orbit 库的 Git 同步。Orbit 同步在一个安全的周期里提交你的修改、拉取并推送，合并成员同时进行的编辑，并让团队的 Obsidian 设置在每台设备上保持一致。在电脑上，它接管 Obsidian Git 的自动同步。**0.0.8，随 Orbit Collab 0.0.9 发布（并在面向 0.1.0 的 0.1.0-dev.9 开发构建中持续更新）；后续变化见[更新日志](CHANGELOG.zh-CN.md)。** 规则见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
 
 ## 行为与要求
 

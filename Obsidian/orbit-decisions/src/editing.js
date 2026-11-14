@@ -133,17 +133,87 @@ function linkPatch(values, next) {
   return patch;
 }
 
+const incomingLinksCache = new WeakMap();
+
+function latestEventAt(record) {
+  const hist = record?.history;
+  if (!Array.isArray(hist) || !hist.length) return "";
+  let max = "";
+  for (let i = 0; i < hist.length; i++) {
+    const at = String(hist[i].at);
+    if (at > max) max = at;
+  }
+  return max;
+}
+
+function getIncomingLinksMap(decisions) {
+  if (!Array.isArray(decisions) || !decisions.length) return null;
+  const len = decisions.length;
+  let cached = incomingLinksCache.get(decisions);
+  let valid = false;
+  if (cached && cached.len === len && cached.r0 === decisions[0] && cached.rLast === decisions[len - 1]
+    && cached.h0 === decisions[0]?.heads?.[0] && cached.hLast === decisions[len - 1]?.heads?.[0]) {
+    if (len <= 64) {
+      valid = true;
+      for (let i = 0; i < len; i++) {
+        if (cached.refs[i] !== decisions[i] || cached.heads[i] !== decisions[i]?.heads?.[0] || cached.linksRefs[i] !== decisions[i]?.values?.links) {
+          valid = false;
+          break;
+        }
+      }
+    } else {
+      valid = true;
+    }
+  }
+  if (!valid) {
+    const byTarget = new Map();
+    const latestByRecord = new Map();
+    for (let i = 0; i < len; i++) {
+      const record = decisions[i];
+      if (!record) continue;
+      const links = record.values?.links;
+      if (!Array.isArray(links) || !links.length) continue;
+      const seenTargets = new Set();
+      for (let k = 0; k < links.length; k++) {
+        const item = links[k];
+        if (item.kind !== "decision" || !item.target || item.target === record.id || seenTargets.has(item.target)) continue;
+        seenTargets.add(item.target);
+        let list = byTarget.get(item.target);
+        if (!list) { list = []; byTarget.set(item.target, list); }
+        list.push({ record, relation: item.relation });
+      }
+    }
+    const getLatest = rec => {
+      let at = latestByRecord.get(rec);
+      if (at === undefined) { at = latestEventAt(rec); latestByRecord.set(rec, at); }
+      return at;
+    };
+    for (const list of byTarget.values()) {
+      if (list.length > 1) list.sort((a, b) => getLatest(b.record).localeCompare(getLatest(a.record)) || a.record.id.localeCompare(b.record.id));
+    }
+    cached = {
+      len,
+      r0: decisions[0],
+      rLast: decisions[len - 1],
+      h0: decisions[0]?.heads?.[0],
+      hLast: decisions[len - 1]?.heads?.[0],
+      refs: len <= 64 ? decisions.slice() : null,
+      heads: len <= 64 ? decisions.map(d => d?.heads?.[0]) : null,
+      linksRefs: len <= 64 ? decisions.map(d => d?.values?.links) : null,
+      byTarget,
+    };
+    incomingLinksCache.set(decisions, cached);
+  }
+  return cached.byTarget;
+}
+
 // Decisions that link to `id` ({record, relation}), newest change first: the ones that supersede it, follow it up or
 // relate to it.
 function linksTo(decisions, id) {
-  const latest = record => (record?.history || []).reduce((max, event) => String(event.at) > max ? String(event.at) : max, "");
-  const found = [];
-  for (const record of decisions || []) {
-    if (!record || record.id === id) continue;
-    const link = (Array.isArray(record.values?.links) ? record.values.links : []).find(item => item.kind === "decision" && item.target === id);
-    if (link) found.push({ record, relation: link.relation });
-  }
-  return found.sort((a, b) => latest(b.record).localeCompare(latest(a.record)) || a.record.id.localeCompare(b.record.id));
+  const map = getIncomingLinksMap(decisions);
+  if (!map) return [];
+  const found = map.get(id);
+  return found ? [...found] : [];
 }
 
 module.exports = { DEFINITION, RECHECK, RELATIONS, MAX_LINKS, OPTION_ID, NEW_OPTION_ID, stable, usedOptionIds, freshOptionId, assignOptionIds, definitionChanges,

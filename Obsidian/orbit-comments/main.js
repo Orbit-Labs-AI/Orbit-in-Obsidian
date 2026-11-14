@@ -3669,6 +3669,32 @@ const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", 
 const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
 const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(/i;
+const PLAIN_TEXT_DISALLOWED = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
+const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
+
+function getObsidianModule() {
+  try {
+    return require("obsidian");
+  } catch {
+    return null;
+  }
+}
+
+function splitPlainTextParagraphs(source) {
+  if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
+  const normalized = source.includes("\r") ? source.replace(/\r\n/g, "\n") : source;
+  const trimmed = normalized.trim();
+  if (!trimmed) return null;
+  if (!normalized.includes("\n")) {
+    return PLAIN_LINE_BLOCK_TRIGGER.test(normalized) ? null : [normalized];
+  }
+  const paragraphs = trimmed.split(/\n{2,}/);
+  for (let i = 0; i < paragraphs.length; i++) {
+    const para = paragraphs[i];
+    if (!para || para.includes("\n") || PLAIN_LINE_BLOCK_TRIGGER.test(para)) return null;
+  }
+  return paragraphs;
+}
 
 function safeUrl(value, attrName = "", tagName = "") {
   const raw = String(value ?? "").trim();
@@ -3690,6 +3716,8 @@ function safeUrl(value, attrName = "", tagName = "") {
 }
 
 function escapeInlineParagraph(text) {
+  if (!text.includes("<")) return text;
+  if (!text.includes("`")) return text.replaceAll("<", "&lt;");
   let out = "";
   let i = 0;
   while (i < text.length) {
@@ -3739,6 +3767,7 @@ function escapeInlineParagraph(text) {
 function escapeHtmlOutsideCode(markdown) {
   const text = String(markdown ?? "");
   if (!text.includes("<")) return text;
+  if (!text.includes("`") && !text.includes("~")) return text.replaceAll("<", "&lt;");
   const parts = text.split(/(\r?\n)/);
   const out = [];
   let fence = null;
@@ -3786,8 +3815,9 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
     ? new Set([...BLOCKED_TAGS, ...extraBlockedTags.map(t => String(t).toUpperCase())])
     : BLOCKED_TAGS;
 
-  const nodes = Array.from(root.querySelectorAll("*"));
-  for (const node of nodes) {
+  const nodes = root.querySelectorAll("*");
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
     if (!node || !node.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
     if (blocked.has(tag)) {
@@ -3795,7 +3825,12 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
       continue;
     }
 
-    const attrs = Array.from(node.attributes || []);
+    const rawAttrs = node.attributes;
+    if (!rawAttrs) continue;
+    const attrCount = typeof rawAttrs.length === "number" ? rawAttrs.length : rawAttrs.size;
+    if (attrCount === 0) continue;
+    const attrs = Array.from(rawAttrs);
+    if (!attrs.length) continue;
     for (const attr of attrs) {
       const name = String(attr.name || "").toLowerCase();
       const val = String(attr.value || "");
@@ -3827,10 +3862,33 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
  */
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
   const source = String(markdown ?? "");
+  if (!component
+    && !options?.extraBlockedTags?.length
+    && container?.ownerDocument
+    && typeof container.ownerDocument.createElement === "function"
+    && typeof container.replaceChildren === "function") {
+    const plainParagraphs = splitPlainTextParagraphs(source);
+    if (plainParagraphs) {
+      if (plainParagraphs.length === 1) {
+        const p = container.ownerDocument.createElement("p");
+        p.textContent = plainParagraphs[0];
+        container.replaceChildren(p);
+      } else {
+        const nodes = new Array(plainParagraphs.length);
+        for (let i = 0; i < plainParagraphs.length; i++) {
+          const p = container.ownerDocument.createElement("p");
+          p.textContent = plainParagraphs[i];
+          nodes[i] = p;
+        }
+        container.replaceChildren(...nodes);
+      }
+      return container;
+    }
+  }
   const escapedSource = escapeHtmlOutsideCode(source);
   let rendered = false;
   try {
-    const obsidian = require("obsidian");
+    const obsidian = getObsidianModule();
     if (typeof obsidian?.MarkdownRenderer?.render === "function") {
       await obsidian.MarkdownRenderer.render(app, escapedSource, container, String(sourcePath || ""), component);
       rendered = true;
@@ -6404,8 +6462,28 @@ const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
 const { safePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
+const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
+  ? text
+  : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+
+let nextAnchorId = 1;
+const validatedAnchors = new WeakMap();
+
+function getValidatedMeta(anchor) {
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return null;
+  const cached = validatedAnchors.get(anchor);
+  if (cached && cached.keyCount === Object.keys(anchor).length
+    && cached.kind === anchor.kind && cached.path === anchor.path
+    && cached.documentKey === anchor.documentKey && cached.documentHash === anchor.documentHash
+    && cached.textHash === anchor.textHash && cached.from === anchor.from && cached.to === anchor.to
+    && cached.quote === anchor.quote && cached.prefix === anchor.prefix && cached.suffix === anchor.suffix) {
+    return cached;
+  }
+  return null;
+}
+
 function validateAnchor(anchor) {
+  if (getValidatedMeta(anchor)) return anchor;
   if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
     || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
     || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
@@ -6415,6 +6493,21 @@ function validateAnchor(anchor) {
     || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
   if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
     : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
+  validatedAnchors.set(anchor, {
+    id: nextAnchorId++,
+    keyCount: 10,
+    kind: anchor.kind,
+    path: anchor.path,
+    documentKey: anchor.documentKey,
+    documentHash: anchor.documentHash,
+    textHash: anchor.textHash,
+    from: anchor.from,
+    to: anchor.to,
+    quote: anchor.quote,
+    prefix: anchor.prefix,
+    suffix: anchor.suffix,
+    hash: "",
+  });
   return anchor;
 }
 function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
@@ -6440,8 +6533,20 @@ const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
 function weightedLength(text) {
+  const str = String(text || "");
   let score = 0;
-  for (const ch of String(text || "")) score += CJK_CHAR.test(ch) ? 3 : 1;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x2e80) {
+      score++;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const pair = str.slice(i, i + 2);
+      score += CJK_CHAR.test(pair) ? 3 : 1;
+      i++;
+    } else {
+      score += CJK_CHAR.test(str[i]) ? 3 : 1;
+    }
+  }
   return score;
 }
 function cjkSimilarity(a, b) {
@@ -6461,16 +6566,89 @@ function cjkSimilarity(a, b) {
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
 // Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
 const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
-// One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
-let cache = { raw: null, text: "", hash: "" };
+const DOC_CACHE_MAX = 32;
+const DOC_CACHE_MAX_LEN = 262144;
+const ANCHOR_RES_CACHE_MAX = 512;
+const docCache = new Map();
+let largeDocEntry = null;
+const lineStartsCache = new Map();
+
+function buildLineStartsArray(text) {
+  let count = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
+  const arr = new Int32Array(count);
+  let idx = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) arr[idx++] = at + 1;
+  return arr;
+}
+
+function getLineStartsFor(text) {
+  if (text.length <= DOC_CACHE_MAX_LEN) {
+    const hit = lineStartsCache.get(text);
+    if (hit) {
+      lineStartsCache.delete(text);
+      lineStartsCache.set(text, hit);
+      return hit;
+    }
+    const built = buildLineStartsArray(text);
+    lineStartsCache.set(text, built);
+    if (lineStartsCache.size > DOC_CACHE_MAX) {
+      const oldest = lineStartsCache.keys().next().value;
+      if (oldest !== undefined) lineStartsCache.delete(oldest);
+    }
+    return built;
+  }
+  return buildLineStartsArray(text);
+}
+
+function docOf(raw) {
+  if (raw.length <= DOC_CACHE_MAX_LEN) {
+    const hit = docCache.get(raw);
+    if (hit) {
+      docCache.delete(raw);
+      docCache.set(raw, hit);
+      return hit;
+    }
+    const text = normalized(raw);
+    const entry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+    docCache.set(raw, entry);
+    if (docCache.size > DOC_CACHE_MAX) {
+      const oldest = docCache.keys().next().value;
+      if (oldest !== undefined) docCache.delete(oldest);
+    }
+    return entry;
+  }
+  if (largeDocEntry && largeDocEntry.raw === raw) return largeDocEntry;
+  const text = normalized(raw);
+  largeDocEntry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+  return largeDocEntry;
+}
+
 function textOf(raw) {
-  if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
-  return cache;
+  return docOf(raw);
 }
 const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 // Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
-const anchorHash = anchor => digest(JSON.stringify(canonical(anchor)));
-function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
+function anchorHash(anchor) {
+  const meta = getValidatedMeta(anchor);
+  if (meta) {
+    if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
+    return meta.hash;
+  }
+  return digest(JSON.stringify(canonical(anchor)));
+}
+function lineAt(text, offset) {
+  if (offset <= 0 || !text) return 0;
+  const starts = getLineStartsFor(text);
+  if (offset >= text.length) return starts.length - 1;
+  let lo = 0, hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] <= offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
 function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
 function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
 // The end of front matter, so a recovered passage never spans the properties and the body.
@@ -6625,7 +6803,9 @@ function approximate(text, basis, quote, edge, forward) {
 function locateBasis(text, basis, matterEnd, memo) {
   // Hints of one thread mostly share their quote and context: each search runs once per resolve.
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  let quoteBag = null;
+  const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
+  const candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
   const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   let overflow = false;
   const offer = (from, to, score, strong, exact = false) => {
@@ -6635,6 +6815,22 @@ function locateBasis(text, basis, matterEnd, memo) {
   };
   if (basis.quote) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
+      const at = found.hits[0], end = at + basis.quote.length;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length)
+        && text.startsWith(basis.suffix, end)
+        && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
+        const pTail = basis.prefix.slice(basis.prefix.length - TAILS[0]);
+        const sHead = basis.suffix.slice(0, TAILS[0]);
+        const pPos = at - TAILS[0];
+        if (text.indexOf(pTail) === pPos && text.indexOf(pTail, pPos + 1) === -1
+          && text.indexOf(sHead) === end && text.indexOf(sHead, end + 1) === -1) {
+          const context = weightedLength(basis.prefix) + weightedLength(basis.suffix);
+          return { found: { from: at, to: end, score: context + LIKENESS, strong: context >= 2 * STRONG, exact: true } };
+        }
+      }
+    }
     for (const at of found.hits) {
       const end = at + basis.quote.length;
       const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
@@ -6663,21 +6859,22 @@ function locateBasis(text, basis, matterEnd, memo) {
       const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
       const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
       const gap = text.slice(from, to);
-      let like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      let like = basis.quote ? likeness(getQuoteBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
       if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
       offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
     }
   }
   // Only one side survived: match the quote approximately next to it.
   if (!candidates.size && basis.quote) {
+    const qBag = getQuoteBag();
     for (const end of ends.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, end.at, true);
+      const found = approximate(text, basis, qBag, end.at, true);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
     }
     for (const start of starts.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, start.at, false);
+      const found = approximate(text, basis, qBag, start.at, false);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
@@ -6738,10 +6935,29 @@ function afterChoice(text, hash, hints, chosen, order) {
 // { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
 // place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
 // `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
+function hintsCacheKey(hints) {
+  if (!Array.isArray(hints) || !hints.length) return "";
+  let out = "";
+  for (let i = 0; i < hints.length; i++) {
+    const h = hints[i];
+    if (!h || typeof h !== "object") { out += "?;"; continue; }
+    out += `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0};`;
+  }
+  return out;
+}
+
 function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   validateAnchor(anchor);
-  const { text, hash } = textOf(raw);
+  const docEntry = docOf(raw);
+  const { text, hash, matterEnd, resolutions } = docEntry;
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const meta = getValidatedMeta(anchor);
+  const hKey = hintsCacheKey(hints);
+  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
+  if (resKey) {
+    const hit = resolutions.get(resKey);
+    if (hit) return { ...hit };
+  }
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
   let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
@@ -6750,9 +6966,25 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
   if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
   const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
-  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
-  if (strict) return strictly(text, bases);
-  const matterEnd = frontMatterEnd(text), memo = new Map();
+  for (const basis of bases) {
+    if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
+      const exactRes = attached(text, basis.from, basis.to, true);
+      if (resKey) {
+        if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+        resolutions.set(resKey, exactRes);
+      }
+      return { ...exactRes };
+    }
+  }
+  if (strict) {
+    const strictRes = strictly(text, bases);
+    if (resKey) {
+      if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+      resolutions.set(resKey, strictRes);
+    }
+    return { ...strictRes };
+  }
+  const memo = new Map();
   let ambiguous = false, best = null, verbatim = null;
   for (const basis of bases) {
     const found = locateBasis(text, basis, matterEnd, memo);
@@ -6767,7 +6999,12 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
   // found verbatim elsewhere: the paragraph moved.
   if (best && best.from === best.to && verbatim) best = verbatim;
-  return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  const computed = best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  if (resKey) {
+    if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+    resolutions.set(resKey, computed);
+  }
+  return { ...computed };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
@@ -6786,6 +7023,8 @@ const PHYSICAL_TTL = 2000;
 const PHYSICAL_BACKSTOP = 600000;
 const PHYSICAL_MAX = 20000;
 const physicalChecks = new Map();
+const baseRealpaths = new Map();
+const dirRealpaths = new Map();
 
 function normalizePath(value) {
   return String(value ?? "").replace(/\\/g, "/");
@@ -6826,6 +7065,33 @@ function safePath(path, extension = "md") {
 
 function forgetPhysicalPaths() {
   physicalChecks.clear();
+  baseRealpaths.clear();
+  dirRealpaths.clear();
+}
+
+function resolveBaseRealpath(fs, base, now) {
+  const cached = baseRealpaths.get(base);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
+  if (!fs.existsSync(base)) return null;
+  const root = fs.realpathSync(base);
+  if (baseRealpaths.size >= 256) baseRealpaths.clear();
+  baseRealpaths.set(base, { at: now, root });
+  return root;
+}
+
+function resolveDirEntry(fs, paths, base, root, relDir, now) {
+  const key = `${base}\0${relDir}`;
+  const cached = dirRealpaths.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
+  const dirTarget = fs.realpathSync(paths.join(base, relDir));
+  const resolved = paths.relative(root, dirTarget);
+  const visible = resolved.split(paths.sep).join("/");
+  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || Boolean(resolved && !safePath(`${visible}/probe.md`));
+  const entry = { at: now, visible, outside };
+  if (dirRealpaths.size >= 4096) dirRealpaths.clear();
+  dirRealpaths.set(key, entry);
+  return entry;
 }
 
 function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
@@ -6837,9 +7103,36 @@ function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
   } catch {
     return;
   }
-  if (!base || !fs.existsSync(base)) return;
-  const root = fs.realpathSync(base);
+  if (!base) return;
+  const now = Date.now();
+  const root = resolveBaseRealpath(fs, base, now);
+  if (!root) return;
   let candidate = paths.join(base, relative);
+  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (!stat.isSymbolicLink()) {
+        const slash = relative.lastIndexOf("/");
+        if (slash < 0) {
+          if (!safePath(`${relative}/probe.md`)) {
+            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+          }
+          return;
+        }
+        const relDir = relative.slice(0, slash);
+        const leaf = relative.slice(slash + 1);
+        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
+        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
+        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
+          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+        }
+        return;
+      }
+    } catch (error) {
+      if (error?.physical === true) throw error;
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
   while (true) {
     try {
       fs.lstatSync(candidate);
@@ -9151,30 +9444,46 @@ const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
 const hash = text => createHash("sha256").update(text).digest("hex");
 const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
 const commentHash = text => hash(String(text || "").replace(/\r\n?/g, "\n"));
+const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 function maskCodeFences(raw) {
-  let out = "", fence = null, pos = 0;
+  if (!raw.includes("```") && !raw.includes("~~~")) return raw;
+  const chunks = [];
+  let fence = null, pos = 0, copyStart = 0;
   while (pos <= raw.length) {
     const nl = raw.indexOf("\n", pos);
     const lineEnd = nl === -1 ? raw.length : nl;
-    const hasCr = lineEnd > pos && raw[lineEnd - 1] === "\r";
+    const hasCr = lineEnd > pos && raw.charCodeAt(lineEnd - 1) === 13;
     const bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
-    const line = raw.slice(pos, bodyEnd);
-    const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
     let masked = false;
     if (fence) {
       masked = true;
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
-      masked = true;
-      fence = marker[1];
+      if (raw.indexOf(fence, pos) !== -1 && raw.indexOf(fence, pos) < bodyEnd) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      }
+    } else {
+      const bt = raw.indexOf("```", pos), tl = raw.indexOf("~~~", pos);
+      if ((bt !== -1 && bt < bodyEnd) || (tl !== -1 && tl < bodyEnd)) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+          masked = true;
+          fence = marker[1];
+        }
+      }
     }
-    out += masked ? " ".repeat(line.length) : line;
-    if (hasCr) out += "\r";
+    if (masked) {
+      if (pos > copyStart) chunks.push(raw.slice(copyStart, pos));
+      chunks.push(" ".repeat(bodyEnd - pos));
+      if (hasCr) chunks.push("\r");
+      if (nl !== -1) chunks.push("\n");
+      copyStart = nl === -1 ? raw.length : nl + 1;
+    }
     if (nl === -1) break;
-    out += "\n";
     pos = nl + 1;
   }
-  return out;
+  if (!chunks.length) return raw;
+  if (copyStart < raw.length) chunks.push(raw.slice(copyStart));
+  return chunks.join("");
 }
 const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
@@ -9280,11 +9589,35 @@ function validateMetadata(data) {
 }
 function uniqueLine(raw, text, required = true, masked = null) {
   const source = masked ?? maskCodeFences(raw);
-  const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  const tLen = text.length, sLen = source.length;
+  let hitStart = -1;
+  if (tLen === 0) {
+    const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
+    if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    if (!hits[0]) return null;
+    const end = hits[0].index;
+    return { start: end, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  }
+  let from = 0;
+  while (from <= sLen - tLen) {
+    const idx = source.indexOf(text, from);
+    if (idx === -1) break;
+    const atLineStart = idx === 0 || source.charCodeAt(idx - 1) === 10;
+    const after = idx + tLen;
+    const nlPos = after < sLen && source.charCodeAt(after) === 13 ? after + 1 : after;
+    const atLineEnd = nlPos === sLen || source.charCodeAt(nlPos) === 10;
+    if (atLineStart && atLineEnd) {
+      if (hitStart !== -1) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+      hitStart = idx;
+    }
+    from = idx + 1;
+  }
+  if (hitStart === -1) {
+    if (required) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    return null;
+  }
+  const end = hitStart + tLen;
+  return { start: hitStart, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
 }
 function contentRange(block, masked = null) {
   const source = masked ?? maskCodeFences(block);
@@ -9303,10 +9636,41 @@ function commentRange(block, id, masked = null) {
   if (from > end.start || (commentHash(slice) !== match[2] && hash(slice) !== match[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
   return { start, end: end.end, from, to: end.start };
 }
+const parsedPersonalCache = new Map();
+const PARSED_PERSONAL_CACHE_MAX = 16;
+function cloneTaskData(data) {
+  const out = { ...data };
+  for (const key of ["assignees", "editors", "labels", "blockedBy", "links", "mentions", "related"]) {
+    if (Array.isArray(data[key])) out[key] = data[key].slice();
+  }
+  return out;
+}
+function cloneParsedPersonal(parsed) {
+  if (!parsed) return null;
+  return {
+    begin: { ...parsed.begin },
+    end: { ...parsed.end },
+    headings: parsed.headings.map(h => ({ ...h })),
+    tasks: parsed.tasks.map(t => ({ ...t, data: cloneTaskData(t.data) })),
+  };
+}
 function parsePersonalTasks(raw) {
+  const cacheable = typeof raw === "string" && raw.length <= 262144;
+  if (cacheable && parsedPersonalCache.has(raw)) {
+    const cached = parsedPersonalCache.get(raw);
+    parsedPersonalCache.delete(raw);
+    parsedPersonalCache.set(raw, cached);
+    return cloneParsedPersonal(cached);
+  }
   const masked = maskCodeFences(raw);
   const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
-  if (!begin && !end) return null;
+  if (!begin && !end) {
+    if (cacheable) {
+      if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+      parsedPersonalCache.set(raw, null);
+    }
+    return null;
+  }
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
   const regionMasked = masked.slice(begin.end, end.start);
   const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
@@ -9314,29 +9678,69 @@ function parsePersonalTasks(raw) {
   const tasks = [], ids = new Set();
   const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
   if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end ([^\r\n]+) -->\r?$/gm)];
+  const outsideEnd = masked.indexOf("<!-- orbit-task:end ") !== -1 && (masked.indexOf("<!-- orbit-task:end ") < begin.end || masked.lastIndexOf("<!-- orbit-task:end ") >= end.start);
+  const closeById = new Map();
+  if (!outsideEnd) {
+    for (let i = 0; i < endings.length; i++) {
+      const m = endings[i], id = m[1];
+      if (closeById.has(id)) { closeById.set(id, null); continue; }
+      const cStart = begin.end + m.index;
+      const lineLen = m[0].endsWith("\r") ? m[0].length - 1 : m[0].length;
+      const cTextEnd = cStart + lineLen;
+      closeById.set(id, { start: cStart, end: cTextEnd + (raw.startsWith("\r\n", cTextEnd) ? 2 : raw[cTextEnd] === "\n" ? 1 : 0) });
+    }
+  }
+  let secIdx = 0;
   for (const match of markers) {
     const data = JSON.parse(match[1]); validateMetadata(data);
     if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
     const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
+    const close = closeById.get(data.id) || uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
     if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
-    const section = headings.findLast(heading => heading.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
+    while (secIdx + 1 < headings.length && headings[secIdx + 1].start < start) secIdx++;
+    const section = headings[secIdx]?.start < start ? headings[secIdx] : headings.findLast(heading => heading.start < start);
+    const sectionIndex = section === headings[secIdx] ? secIdx : headings.indexOf(section);
+    if (!section || close.end > (headings[sectionIndex + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
     const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
-    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
-    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    const anchorToken = `^orbit-${data.id}`;
+    let anchorLineStart = -1, anchorLineEnd = -1, searchPos = 0;
+    while (searchPos < innerMasked.length) {
+      const hit = innerMasked.indexOf(anchorToken, searchPos);
+      if (hit === -1) break;
+      const tailPos = hit + anchorToken.length;
+      let p = tailPos;
+      while (p < innerMasked.length && (innerMasked.charCodeAt(p) === 32 || innerMasked.charCodeAt(p) === 9 || innerMasked.charCodeAt(p) === 13)) p++;
+      if (p === innerMasked.length || innerMasked.charCodeAt(p) === 10) {
+        if (anchorLineStart !== -1) throw new Error("Task has multiple primary anchors.");
+        const prevNl = innerMasked.lastIndexOf("\n", hit - 1);
+        anchorLineStart = prevNl === -1 ? 0 : prevNl + 1;
+        anchorLineEnd = p;
+        searchPos = p + 1;
+      } else {
+        searchPos = hit + 1;
+      }
+    }
+    if (anchorLineStart === -1) throw new Error("Task is missing its primary checkbox anchor.");
+    const anchorLine = innerMasked.slice(anchorLineStart, anchorLineEnd);
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchorLine);
     if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(raw.slice(metadataEnd, close.start), anchors[0][0].split(/\r?\n/)[0], true, innerMasked); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
+    const rawAnchorLine = raw.slice(metadataEnd + anchorLineStart, metadataEnd + anchorLineEnd).replace(/\r$/, "");
+    if (rawAnchorLine !== anchorLine.replace(/\r$/, "")) throw new Error(`Missing or ambiguous managed delimiter: ${anchorLine.replace(/\r$/, "")}`);
+    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchorLineStart - start;
     if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
     tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+      primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length,
       checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
   }
-  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
-  return { begin, end, headings, tasks };
+  const result = { begin, end, headings, tasks };
+  if (cacheable) {
+    if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+    parsedPersonalCache.set(raw, result);
+    return cloneParsedPersonal(result);
+  }
+  return result;
 }
 function emptyRegion(eol = "\n") {
   return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
@@ -12538,7 +12942,7 @@ module.exports = __orbitUse("orbit-core/collab/changes.js");
 // Further helpers: listChanges(app, path) reads a note's changes from Git (read-only), lastSeen/markSeen keep when the
 // member last looked at a note's changes (device-local, per account), and readChange(app, change) reads both versions.
 const { normalize } = __orbitUse("orbit-core/collab/excerpt.js");
-const { lineDiff, diffKeys, hunkWords } = __orbitUse("orbit-core/ui/diff.js");
+const { lineDiff, diffKeys, hunkWords, trimTrailingSpace, MAX_EDITS } = __orbitUse("orbit-core/ui/diff.js");
 const { GitHistory, gitBinary, watchHead } = __orbitUse("orbit-core/node/git-history.js");
 const { parseTrailers } = __orbitUse("orbit-core/collab/editing.js");
 const { revealInNote, flashChanges, flashSections, CHANGE_MS } = __orbitUse("orbit-core/collab/reveal.js");
@@ -12759,8 +13163,10 @@ async function changeSizes(app, changes) {
     const specs = valid.flatMap(change => [change.base && change.oldPath ? `${change.base}:${change.oldPath}` : "", `${change.head}:${change.path}`]).filter(Boolean);
     const blobs = await git.blobs(specs);
     for (const change of valid) {
-      const before = change.base && change.oldPath ? blobText(blobs, `${change.base}:${change.oldPath}`) : "", after = blobText(blobs, `${change.head}:${change.path}`);
-      if (before !== null && after !== null) result.set(change, sizes(lineDiff(before, after)));
+      const specA = change.base && change.oldPath ? `${change.base}:${change.oldPath}` : "";
+      const specB = `${change.head}:${change.path}`;
+      const before = specA ? blobText(blobs, specA) : "", after = blobText(blobs, specB);
+      if (before !== null && after !== null) result.set(change, sizes(lineDiff(before, after, { words: false, oidA: specA || "EMPTY", oidB: specB })));
     }
     return result;
   });
@@ -12780,9 +13186,15 @@ function frontmatterEnd(lines) {
   for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
   return -1;
 }
+const headMarksCache = new WeakMap();
 // What head added or changed, in head's lines: { lines: [line], marks: [{ line, from, to }] } (words of lines that were
 // replaced one for one, whole lines otherwise), and where a pure deletion happened (`gaps`).
 function headMarks(diff) {
+  const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null;
+  if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length
+    && cached.wordsReady === (diff.hunks.length === 0 || diff.hunks[0].words !== null)) {
+    return cached.value;
+  }
   const lines = new Set(), marks = [], gaps = [], skip = frontmatterEnd(diff.b);
   for (const h of diff.hunks) {
     if (h.b1 === h.b0) { gaps.push(h.b0); continue; }
@@ -12794,19 +13206,37 @@ function headMarks(diff) {
       else if (!pair || pair.added.length || pair.removed.length) lines.add(j);
     }
   }
-  return { lines: [...lines], marks, gaps: gaps.filter(line => line > skip) };
+  const value = { lines: [...lines], marks, gaps: gaps.filter(line => line > skip) };
+  if (diff?.hunks) {
+    headMarksCache.set(diff.hunks, {
+      aLen: diff.a.length,
+      bLen: diff.b.length,
+      hunksLen: diff.hunks.length,
+      wordsReady: diff.hunks.length === 0 || diff.hunks[0].words !== null,
+      value,
+    });
+  }
+  return value;
 }
 // Head's lines in the current text (a second diff when the note changed since head): line → current line, for the
 // lines that are still the same.
 function lineMap(head, current) {
   const map = new Map();
-  if (head.length === current.length && head.every((line, index) => line === current[index])) { head.forEach((_, index) => map.set(index, index)); return map; }
-  const key = line => line.replace(/\s+$/, "");
-  let a = 0, b = 0;
-  for (const h of [...diffKeys(head.map(key), current.map(key)), { a0: head.length, a1: head.length, b0: current.length, b1: current.length }]) {
+  const hLen = head.length, cLen = current.length;
+  let prefix = 0;
+  while (prefix < hLen && prefix < cLen && head[prefix] === current[prefix]) {
+    map.set(prefix, prefix);
+    prefix++;
+  }
+  if (prefix === hLen && prefix === cLen) return map;
+  const hunks = diffKeys(head, current, MAX_EDITS, trimTrailingSpace);
+  let a = prefix, b = prefix;
+  for (let idx = 0; idx < hunks.length; idx++) {
+    const h = hunks[idx];
     while (a < h.a0 && b < h.b0) map.set(a++, b++);
     a = h.a1; b = h.b1;
   }
+  while (a < hLen && b < cLen) map.set(a++, b++);
   return map;
 }
 
@@ -12950,25 +13380,25 @@ function trailAt(headings, line) {
 // lines aside, as Maps from the line (trailing white space removed) to the login; a later step wins. Content, not
 // positions, so steps on parallel branches that a merge joined still count.
 function lineOwners(steps) {
-  const added = new Map(), removed = new Map(), key = line => line.replace(/\s+$/, "");
+  const added = new Map(), removed = new Map();
   for (const step of steps) {
     const a = String(step.before ?? "").split("\n"), b = String(step.after ?? "").split("\n");
-    for (const h of diffKeys(a.map(key), b.map(key))) {
-      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(key(a[i]), step.editor || "");
-      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(key(b[j]), step.editor || "");
+    for (const h of diffKeys(a, b, MAX_EDITS, trimTrailingSpace)) {
+      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(trimTrailingSpace(a[i]), step.editor || "");
+      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(trimTrailingSpace(b[j]), step.editor || "");
     }
   }
   return { added, removed };
 }
 async function lineOwnersAsync(steps, { budgetMs = 14, shouldStop = () => false } = {}) {
-  const added = new Map(), removed = new Map(), key = line => line.replace(/\s+$/, "");
+  const added = new Map(), removed = new Map();
   let sliceStart = Date.now();
   for (const step of steps) {
     if (shouldStop()) return null;
     const a = String(step.before ?? "").split("\n"), b = String(step.after ?? "").split("\n");
-    for (const h of diffKeys(a.map(key), b.map(key))) {
-      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(key(a[i]), step.editor || "");
-      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(key(b[j]), step.editor || "");
+    for (const h of diffKeys(a, b, MAX_EDITS, trimTrailingSpace)) {
+      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(trimTrailingSpace(a[i]), step.editor || "");
+      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(trimTrailingSpace(b[j]), step.editor || "");
     }
     if (Date.now() - sliceStart >= budgetMs) {
       await yieldTurn();
@@ -12980,11 +13410,24 @@ async function lineOwnersAsync(steps, { budgetMs = 14, shouldStop = () => false 
 }
 // The members whose steps made a hunk of the net diff (none for a hunk nobody's steps explain, such as blank lines).
 function hunkOwners(diff, h, owners) {
-  const found = new Set(), key = line => line.replace(/\s+$/, "");
-  for (let i = h.a0; i < h.a1; i++) if (diff.a[i].trim() && owners.removed.has(key(diff.a[i]))) found.add(owners.removed.get(key(diff.a[i])));
-  for (let j = h.b0; j < h.b1; j++) if (diff.b[j].trim() && owners.added.has(key(diff.b[j]))) found.add(owners.added.get(key(diff.b[j])));
+  const found = new Set();
+  for (let i = h.a0; i < h.a1; i++) {
+    if (!diff.a[i].trim()) continue;
+    const k = trimTrailingSpace(diff.a[i]);
+    if (owners.removed.has(k)) found.add(owners.removed.get(k));
+  }
+  for (let j = h.b0; j < h.b1; j++) {
+    if (!diff.b[j].trim()) continue;
+    const k = trimTrailingSpace(diff.b[j]);
+    if (owners.added.has(k)) found.add(owners.added.get(k));
+  }
   return [...found];
 }
+
+const diffModelWeakCache = new WeakMap();
+const diffModelOidCache = new Map();
+const DIFF_MODEL_CACHE_MAX = 128;
+
 // The rows of a net diff, as the view shows them: segments in order, each a block ({ type: "block", trail, hunks, rows })
 // or a fold of unchanged new lines ({ type: "fold", from, to, leading, trailing }). A block's rows are context rows
 // ({ kind: "context", a, b }) and changes ({ kind: "change", removed: [a], added: [b] }); `a` is -1 for a line whose old
@@ -12993,35 +13436,77 @@ function hunkOwners(diff, h, owners) {
 // `props`, front matter lines are left out (the view shows them as property chips); the empty last line of a text that
 // ends with a line break is never shown. `trail` names the headings above the block's first change; `old` maps each new line
 // to its old line (-1 for a changed one).
-function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT, minFold = MIN_FOLD } = {}) {
+function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT, minFold = MIN_FOLD, oidA = "", oidB = "" } = {}) {
+  const fullHunks = hunks === diff.hunks;
+  const optKey = `${props ? 1 : 0}:${context}:${minFold}`;
+  const oidKey = fullHunks && oidA && oidB ? `${oidA}\0${oidB}\0${optKey}` : "";
+  if (oidKey) {
+    const byOid = diffModelOidCache.get(oidKey);
+    if (byOid && byOid.aLen === diff.a.length && byOid.bLen === diff.b.length && byOid.hunksLen === diff.hunks.length) {
+      diffModelOidCache.delete(oidKey);
+      diffModelOidCache.set(oidKey, byOid);
+      return byOid.result;
+    }
+  }
+  if (fullHunks && diff?.hunks) {
+    const bucket = diffModelWeakCache.get(diff.hunks);
+    const entry = bucket?.get(optKey);
+    if (entry && entry.aLen === diff.a.length && entry.bLen === diff.b.length && entry.hunksLen === diff.hunks.length
+      && entry.firstB === diff.b[0] && entry.lastB === diff.b[diff.b.length - 1]) {
+      return entry.result;
+    }
+  }
+
   const skipA = props ? -1 : frontmatterEnd(diff.a), skipB = props ? -1 : frontmatterEnd(diff.b);
-  const endB = diff.b.length - (diff.b.length > 1 && diff.b.at(-1) === "" ? 1 : 0), start = skipB + 1;
+  const endB = diff.b.length - (diff.b.length > 1 && diff.b[diff.b.length - 1] === "" ? 1 : 0), start = skipB + 1;
   const old = new Int32Array(diff.b.length).fill(-1);
   let a = 0, b = 0;
-  for (const h of [...diff.hunks, { a0: diff.a.length, a1: diff.a.length, b0: diff.b.length, b1: diff.b.length }]) { while (a < h.a0 && b < h.b0) old[b++] = a++; a = h.a1; b = h.b1; }
+  for (let i = 0; i < diff.hunks.length; i++) {
+    const h = diff.hunks[i];
+    while (a < h.a0 && b < h.b0) old[b++] = a++;
+    a = h.a1; b = h.b1;
+  }
+  while (a < diff.a.length && b < diff.b.length) old[b++] = a++;
+
   const shown = [];
   for (const h of hunks) {
     const a0 = Math.max(h.a0, skipA + 1), b0 = Math.max(h.b0, start), a1 = Math.max(a0, h.a1), b1 = Math.max(b0, Math.min(h.b1, endB));
     if (a1 > a0 || b1 > b0) shown.push({ h, a0, a1, b0, b1 });
   }
   const segments = [], headings = headingsOf(diff.b, skipB);
-  if (!shown.length) return { segments, headings, old };
-  let block = null;
-  const open = line => { block = { type: "block", trail: trailAt(headings, line), hunks: [], rows: [] }; segments.push(block); };
-  const same = (from, to) => { for (let j = from; j < to; j++) block.rows.push({ kind: "context", a: old[j], b: j }); };
-  for (let k = 0; k <= shown.length; k++) {
-    const prev = shown[k - 1], next = shown[k], g0 = prev ? prev.b1 : start, g1 = Math.max(g0, next ? next.b0 : endB);
-    const head = prev ? Math.min(g1, g0 + context) : g0, tail = next ? Math.max(head, g1 - context) : g1;
-    if (prev) same(g0, head);
-    if (tail - head >= minFold) { segments.push({ type: "fold", from: head, to: tail, leading: !prev, trailing: !next }); block = null; }
-    else if (tail > head) { if (!block) open(next ? next.b0 : head); same(head, tail); }
-    if (!next) break;
-    if (!block) open(next.b0);
-    same(tail, g1);
-    block.rows.push({ kind: "change", removed: Array.from({ length: next.a1 - next.a0 }, (_, i) => next.a0 + i), added: Array.from({ length: next.b1 - next.b0 }, (_, j) => next.b0 + j) });
-    block.hunks.push(next.h);
+  const result = { segments, headings, old };
+  if (shown.length) {
+    let block = null;
+    const open = line => { block = { type: "block", trail: trailAt(headings, line), hunks: [], rows: [] }; segments.push(block); };
+    const same = (from, to) => { for (let j = from; j < to; j++) block.rows.push({ kind: "context", a: old[j], b: j }); };
+    for (let k = 0; k <= shown.length; k++) {
+      const prev = shown[k - 1], next = shown[k], g0 = prev ? prev.b1 : start, g1 = Math.max(g0, next ? next.b0 : endB);
+      const head = prev ? Math.min(g1, g0 + context) : g0, tail = next ? Math.max(head, g1 - context) : g1;
+      if (prev) same(g0, head);
+      if (tail - head >= minFold) { segments.push({ type: "fold", from: head, to: tail, leading: !prev, trailing: !next }); block = null; }
+      else if (tail > head) { if (!block) open(next ? next.b0 : head); same(head, tail); }
+      if (!next) break;
+      if (!block) open(next.b0);
+      same(tail, g1);
+      block.rows.push({ kind: "change", removed: Array.from({ length: next.a1 - next.a0 }, (_, i) => next.a0 + i), added: Array.from({ length: next.b1 - next.b0 }, (_, j) => next.b0 + j) });
+      block.hunks.push(next.h);
+    }
   }
-  return { segments, headings, old };
+
+  if (fullHunks && diff?.hunks) {
+    let bucket = diffModelWeakCache.get(diff.hunks);
+    if (!bucket) { bucket = new Map(); diffModelWeakCache.set(diff.hunks, bucket); }
+    const meta = { aLen: diff.a.length, bLen: diff.b.length, hunksLen: diff.hunks.length, firstB: diff.b[0], lastB: diff.b[diff.b.length - 1], result };
+    bucket.set(optKey, meta);
+    if (oidKey) {
+      diffModelOidCache.set(oidKey, meta);
+      if (diffModelOidCache.size > DIFF_MODEL_CACHE_MAX) {
+        const oldest = diffModelOidCache.keys().next().value;
+        if (oldest !== undefined) diffModelOidCache.delete(oldest);
+      }
+    }
+  }
+  return result;
 }
 
 // ----- Seen marks: when the member last looked at a note's changes, on this device, per account. -----
@@ -13647,7 +14132,9 @@ function viewClass() {
       let count = 0;
       for (const [change, pair] of texts) {
         if (stale()) return;
-        const key = keyOf(change), diff = lineDiff(pair.before, pair.after, { words: false }), facts = { ...sizes(diff), summary: changeSummary(diff, change) };
+        const specA = change.base && (change.oldPath ?? change.path) ? `${change.base}:${change.oldPath ?? change.path}` : "EMPTY";
+        const specB = `${change.head}:${change.path}`;
+        const key = keyOf(change), diff = lineDiff(pair.before, pair.after, { words: false, oidA: specA, oidB: specB }), facts = { ...sizes(diff), summary: changeSummary(diff, change) };
         this.facts.set(key, facts);
         const row = this.rowOf(change === this.sinceChange ? "since" : key), num = row?.querySelector(".mod-num"), detail = row?.querySelector(".mod-detail");
         if (num) { num.replaceChildren(); stats(num, facts); }
@@ -13739,12 +14226,20 @@ function viewClass() {
         return;
       }
       if (serial !== this.diffSerial || this.closed) return;
-      const diff = lineDiff(texts.before, texts.after, { words: false });
-      this.model = { chosen, diff, owners, size: sizes(diff) };
+      const specA = chosen.change.base && (chosen.change.oldPath ?? chosen.change.path) ? `${chosen.change.base}:${chosen.change.oldPath ?? chosen.change.path}` : "EMPTY";
+      const specB = `${chosen.change.head}:${chosen.change.path}`;
+      const diff = lineDiff(texts.before, texts.after, { words: false, oidA: specA, oidB: specB });
+      this.model = { chosen, diff, owners, size: sizes(diff), oidA: specA, oidB: specB, hunkOwnersCache: new WeakMap() };
       report(this.app, "perf", "changes.diff", { ms: Date.now() - started, data: { lines: diff.b.length, hunks: diff.hunks.length, changes: chosen.steps.length } });
       this.renderDiff({ top: true });
     }
-    ownersOf(h) { const { owners, diff } = this.model; return owners.only !== undefined ? [owners.only] : hunkOwners(diff, h, owners); }
+    ownersOf(h) {
+      const { owners, diff, hunkOwnersCache } = this.model;
+      if (owners.only !== undefined) return [owners.only];
+      let cached = hunkOwnersCache?.get(h);
+      if (!cached) { cached = hunkOwners(diff, h, owners); hunkOwnersCache?.set(h, cached); }
+      return cached;
+    }
     // The caption, the property chips (unless 含属性 is on), then blocks of changes and folds of unchanged lines; blocks
     // after the first screen are placeholders until they come near the viewport.
     renderDiff({ top = false } = {}) {
@@ -13761,7 +14256,7 @@ function viewClass() {
           if (before && after) this.properties(propertyChanges(before, after)); else props = true;
         }
       }
-      const model = diffModel(diff, { hunks, props });
+      const model = diffModel(diff, { hunks, props, oidA: this.model.oidA || "", oidB: this.model.oidB || "" });
       this.old = model.old;
       if (!diff.hunks.length) kit.empty(this.pane, { icon: "git-compare", text: t("No difference: the text is as it was before this change.") });
       else if (!model.segments.length) kit.empty(this.pane, this.filter.size && !hunks.length ? { icon: "users", text: t("No changes by the chosen members here.") } : { icon: "file-text", text: t("Only properties changed; the text is the same.") });
@@ -14294,8 +14789,50 @@ module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PR
 // Inputs are arrays of keys; the result is hunks of half-open ranges { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1).
 // Past MAX_EDITS edits, the region between the common prefix and suffix becomes one hunk.
 const MAX_EDITS = 1000;
+const LINE_DIFF_CACHE_MAX = 96;
+const MAX_CACHE_CHARS = 524288;
 
-function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget) {
+let scratchA = new Int32Array(256);
+let scratchB = new Int32Array(256);
+let scratchVf = new Int32Array(512);
+let scratchVb = new Int32Array(512);
+const scratchSnake = new Int32Array(6);
+let scratchBusy = false;
+let nextDiffCacheId = 1;
+const lineDiffByKey = new Map();
+
+function trimTrailingSpace(line) {
+  const len = line.length;
+  if (!len) return line;
+  const last = line.charCodeAt(len - 1);
+  if (last > 32 && last < 160) return line;
+  let end = len;
+  while (end > 0) {
+    const code = line.charCodeAt(end - 1);
+    if (code === 32 || (code >= 9 && code <= 13) || (code >= 160 && /\s/.test(line[end - 1]))) end--;
+    else break;
+  }
+  return end === len ? line : line.slice(0, end);
+}
+
+function fastTextHash(str) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const len = str.length;
+  const step = len > 4096 ? Math.max(1, (len / 2048) | 0) : 1;
+  for (let i = 0; i < len; i += step) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  if (step > 1 && len > 0) {
+    const tail = str.charCodeAt(len - 1);
+    h1 = Math.imul(h1 ^ tail, 0x01000193);
+  }
+  return `${h1 >>> 0}:${h2 >>> 0}`;
+}
+
+function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake) {
   const n = a1 - a0;
   const m = b1 - b0;
   const delta = n - m;
@@ -14322,8 +14859,14 @@ function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget) {
         const c = delta - k;
         if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[offset + c]) {
           const total = 2 * d - 1;
-          if (total > budget) return null;
-          return { x0: a0 + xs0, y0: b0 + ys0, x1: a0 + x, y1: b0 + y, leftBudget: d, rightBudget: d - 1 };
+          if (total > budget) return false;
+          outSnake[0] = a0 + xs0;
+          outSnake[1] = b0 + ys0;
+          outSnake[2] = a0 + x;
+          outSnake[3] = b0 + y;
+          outSnake[4] = d;
+          outSnake[5] = d - 1;
+          return true;
         }
       }
     }
@@ -14345,17 +14888,23 @@ function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget) {
       if (!odd) {
         const k = delta - c;
         if (k >= -d && k <= d && vf[offset + k] >= n - u) {
-          return { x0: a0 + n - u, y0: b0 + m - v, x1: a0 + n - us0, y1: b0 + m - vs0, leftBudget: d, rightBudget: d };
+          outSnake[0] = a0 + n - u;
+          outSnake[1] = b0 + m - v;
+          outSnake[2] = a0 + n - us0;
+          outSnake[3] = b0 + m - vs0;
+          outSnake[4] = d;
+          outSnake[5] = d;
+          return true;
         }
       }
     }
   }
-  return null;
+  return false;
 }
 
 function pushHunk(out, a0, a1, b0, b1) {
   if (a0 === a1 && b0 === b1) return;
-  const last = out.at(-1);
+  const last = out.length ? out[out.length - 1] : null;
   if (last && last.a1 === a0 && last.b1 === b0) {
     last.a1 = a1;
     last.b1 = b1;
@@ -14364,7 +14913,7 @@ function pushHunk(out, a0, a1, b0, b1) {
   }
 }
 
-function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out) {
+function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out, outSnake, shiftA, shiftB) {
   while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
   while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
   const n = a1 - a0;
@@ -14372,44 +14921,104 @@ function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out) {
   if (!n && !m) return true;
   if (!n || !m) {
     if (n + m > budget) return false;
-    pushHunk(out, a0, a1, b0, b1);
+    pushHunk(out, a0 + shiftA, a1 + shiftA, b0 + shiftB, b1 + shiftB);
     return true;
   }
-  const snake = findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget);
-  if (!snake) return false;
-  if (!bisect(A, B, a0, snake.x0, b0, snake.y0, vf, vb, offset, snake.leftBudget, out)) return false;
-  return bisect(A, B, snake.x1, a1, snake.y1, b1, vf, vb, offset, snake.rightBudget, out);
+  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake)) return false;
+  const x0 = outSnake[0], y0 = outSnake[1], x1 = outSnake[2], y1 = outSnake[3];
+  const leftBudget = outSnake[4], rightBudget = outSnake[5];
+  if (!bisect(A, B, a0, x0, b0, y0, vf, vb, offset, leftBudget, out, outSnake, shiftA, shiftB)) return false;
+  return bisect(A, B, x1, a1, y1, b1, vf, vb, offset, rightBudget, out, outSnake, shiftA, shiftB);
 }
 
-function diffKeys(a, b, maxEdits = MAX_EDITS) {
-  const ids = new Map();
-  const intern = key => {
-    let id = ids.get(key);
-    if (id === undefined) { id = ids.size; ids.set(key, id); }
-    return id;
-  };
-  const A = Int32Array.from(a, intern);
-  const B = Int32Array.from(b, intern);
+function ensureInt32Capacity(buf, needed) {
+  if (buf.length >= needed) return buf;
+  let size = buf.length || 256;
+  while (size < needed) size *= 2;
+  return new Int32Array(size);
+}
+
+function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
   let start = 0;
-  let endA = A.length;
-  let endB = B.length;
-  while (start < endA && start < endB && A[start] === B[start]) start++;
-  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
+  let endA = a.length;
+  let endB = b.length;
+  if (!keyOf) {
+    while (start < endA && start < endB && a[start] === b[start]) start++;
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  } else {
+    while (start < endA && start < endB && (a[start] === b[start] || keyOf(a[start]) === keyOf(b[start]))) start++;
+    while (endA > start && endB > start && (a[endA - 1] === b[endB - 1] || keyOf(a[endA - 1]) === keyOf(b[endB - 1]))) { endA--; endB--; }
+  }
+
   const n = endA - start;
   const m = endB - start;
-  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
   if (!n && !m) return [];
-  if (!n || !m) return n + m <= maxEdits ? whole : whole;
-  if (maxEdits <= 0) return whole;
+  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n || !m || maxEdits <= 0) return whole;
 
   const limit = Math.min(n + m, maxEdits);
   const half = Math.ceil(limit / 2);
   const offset = half + 1;
-  const vf = new Int32Array(2 * offset + 3);
-  const vb = new Int32Array(2 * offset + 3);
-  const out = [];
-  if (!bisect(A, B, start, endA, start, endB, vf, vb, offset, limit, out)) return whole;
-  return out;
+  const vLen = 2 * offset + 3;
+
+  const useScratch = !scratchBusy;
+  if (useScratch) scratchBusy = true;
+  try {
+    let A, B, vf, vb, snake;
+    if (useScratch) {
+      scratchA = ensureInt32Capacity(scratchA, n);
+      scratchB = ensureInt32Capacity(scratchB, m);
+      scratchVf = ensureInt32Capacity(scratchVf, vLen);
+      scratchVb = ensureInt32Capacity(scratchVb, vLen);
+      A = scratchA;
+      B = scratchB;
+      vf = scratchVf;
+      vb = scratchVb;
+      snake = scratchSnake;
+    } else {
+      A = new Int32Array(n);
+      B = new Int32Array(m);
+      vf = new Int32Array(vLen);
+      vb = new Int32Array(vLen);
+      snake = new Int32Array(6);
+    }
+
+    const ids = new Map();
+    let nextId = 0;
+    if (!keyOf) {
+      for (let i = 0; i < n; i++) {
+        const k = a[start + i];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        A[i] = id;
+      }
+      for (let j = 0; j < m; j++) {
+        const k = b[start + j];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        B[j] = id;
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const k = keyOf(a[start + i]);
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        A[i] = id;
+      }
+      for (let j = 0; j < m; j++) {
+        const k = keyOf(b[start + j]);
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        B[j] = id;
+      }
+    }
+
+    const out = [];
+    if (!bisect(A, B, 0, n, 0, m, vf, vb, offset, limit, out, snake, start, start)) return whole;
+    return out;
+  } finally {
+    if (useScratch) scratchBusy = false;
+  }
 }
 
 // Words for word-level highlights: runs of letters or digits, single CJK characters, runs of
@@ -14419,9 +15028,13 @@ function words(text) { return String(text ?? "").match(WORD) || []; }
 
 // The changed character ranges of two lines (or blocks): { removed: [[from, to]] in a, added: [[from, to]] in b }.
 function wordRanges(a, b, maxEdits = 400) {
-  const left = words(a), right = words(b), removed = [], added = [];
-  const offsets = list => { const starts = [0]; for (const word of list) starts.push(starts.at(-1) + word.length); return starts; };
-  const sa = offsets(left), sb = offsets(right);
+  const sA = String(a ?? ""), sB = String(b ?? "");
+  if (sA === sB) return { removed: [], added: [] };
+  const left = words(sA), right = words(sB), removed = [], added = [];
+  const sa = new Int32Array(left.length + 1);
+  for (let i = 0; i < left.length; i++) sa[i + 1] = sa[i] + left[i].length;
+  const sb = new Int32Array(right.length + 1);
+  for (let i = 0; i < right.length; i++) sb[i + 1] = sb[i] + right[i].length;
   const push = (list, starts, tokens, from, to) => {
     while (from < to && !tokens[from].trim()) from++;
     while (to > from && !tokens[to - 1].trim()) to--;
@@ -14445,20 +15058,58 @@ function hunkWords(diff, h) {
   return pairs;
 }
 
+function splitNormalizedLines(raw) {
+  const str = String(raw ?? "");
+  return (str.indexOf("\r") >= 0 ? str.replace(/\r\n?/g, "\n") : str).split("\n");
+}
+
 // A line diff for display: hunks over raw lines. Pass `{ words: false }` to defer wordRanges until render (`PERF-06`).
-function lineDiff(before, after, { words: computeWords = true } = {}) {
-  const a = String(before ?? "").replace(/\r\n?/g, "\n").split("\n"), b = String(after ?? "").replace(/\r\n?/g, "\n").split("\n");
-  const key = line => line.replace(/\s+$/, "");
-  const list = diffKeys(a.map(key), b.map(key));
-  const diff = { a, b, hunks: list };
+function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "" } = {}) {
+  const sA = String(before ?? ""), sB = String(after ?? "");
+  const canCache = sA.length + sB.length <= MAX_CACHE_CHARS;
+  const cacheKey = canCache
+    ? (oidA && oidB ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
+    : "";
+  if (cacheKey) {
+    const hit = lineDiffByKey.get(cacheKey);
+    if (hit && ((oidA && oidB) || (hit.rawA === sA && hit.rawB === sB))) {
+      lineDiffByKey.delete(cacheKey);
+      lineDiffByKey.set(cacheKey, hit);
+      if (computeWords && !hit.wordsComputed) {
+        for (const h of hit.hunks) hunkWords(hit, h);
+        hit.wordsComputed = true;
+      }
+      return { a: hit.a, b: hit.b, hunks: hit.hunks, _cacheId: hit._cacheId };
+    }
+  }
+
+  const a = splitNormalizedLines(sA), b = splitNormalizedLines(sB);
+  const list = diffKeys(a, b, MAX_EDITS, trimTrailingSpace);
+  const diff = { a, b, hunks: list, _cacheId: nextDiffCacheId++ };
   for (const h of list) {
     h.words = null;
     if (computeWords) hunkWords(diff, h);
   }
+
+  if (cacheKey) {
+    lineDiffByKey.set(cacheKey, {
+      rawA: oidA && oidB ? "" : sA,
+      rawB: oidA && oidB ? "" : sB,
+      a,
+      b,
+      hunks: list,
+      wordsComputed: Boolean(computeWords),
+      _cacheId: diff._cacheId,
+    });
+    if (lineDiffByKey.size > LINE_DIFF_CACHE_MAX) {
+      const oldest = lineDiffByKey.keys().next().value;
+      if (oldest !== undefined) lineDiffByKey.delete(oldest);
+    }
+  }
   return diff;
 }
 
-module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, MAX_EDITS };
+module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, trimTrailingSpace, MAX_EDITS };
 
 },
 "orbit-comments/src/margin.js": (module, exports) => {
@@ -14485,6 +15136,7 @@ const { renderDiscussion, relativeTime, node, memberList, labelOf, conflicted, c
 const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { lineAt } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { readingThreadsAt } = __orbitUse("orbit-comments/src/reading-selection.js");
 
 const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, DRAFT = "orbit-comments-draft";
@@ -15507,7 +16159,9 @@ function readingRail(plugin, markdownView, scroller) {
     },
     provisional: (id, anchor, rail) => {
       const snapshot = plugin.sourceSnapshots?.get(anchor.path);
-      if (anchor.kind === "range" && snapshot) rail.lines.set(id, snapshot.text.slice(0, anchor.from).split("\n").length - 1);
+      if (anchor.kind === "range" && snapshot && typeof snapshot.text === "string") {
+        rail.lines.set(id, lineAt(snapshot.text, Math.max(0, Math.min(anchor.from, snapshot.text.length))));
+      }
     },
     // Folding returns focus to the Reading view when it can take it.
     focus: () => { try { scroller.focus?.({ preventScroll: true }); } catch { /* Not focusable. */ } },
@@ -15782,23 +16436,33 @@ const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 // distinct lane, so nested CM marks never overwrite an earlier underline.
 function stackedRanges(ranges, length) {
   const valid = ranges.filter(r => Number.isInteger(r.from) && Number.isInteger(r.to) && r.from >= 0 && r.to > r.from && r.to <= length && r.owner && r.id);
-  const points = [...new Set(valid.flatMap(r => [r.from, r.to]))].sort((a, b) => a - b), result = [];
+  if (!valid.length) return [];
+  const pointSet = new Set();
+  for (let i = 0; i < valid.length; i++) { pointSet.add(valid[i].from); pointSet.add(valid[i].to); }
+  const points = [...pointSet].sort((a, b) => a - b), result = [];
   const lanes = new Map(), ends = [], hues = new Map();
   // Same member color as avatars and mention pills (roster slot, hash fallback).
   const hue = owner => { if (!hues.has(owner)) hues.set(owner, personColor(owner)); return hues.get(owner); };
-  for (const range of [...valid].sort((a, b) => a.from - b.from || a.to - b.to || a.owner.localeCompare(b.owner) || a.id.localeCompare(b.id))) {
-    const lane = ends.findIndex(end => end <= range.from), index = lane < 0 ? ends.length : lane;
+  const sortedValid = valid.sort((a, b) => a.from - b.from || a.to - b.to || a.owner.localeCompare(b.owner) || a.id.localeCompare(b.id));
+  for (let i = 0; i < sortedValid.length; i++) {
+    const range = sortedValid[i];
+    let index = -1;
+    for (let k = 0; k < ends.length; k++) { if (ends[k] <= range.from) { index = k; break; } }
+    if (index < 0) index = ends.length;
     ends[index] = range.to; lanes.set(range.id, index);
   }
   // Sweep the endpoints with the set of ranges open at each segment: linear in segments plus ranges, not their product.
-  const byStart = [...valid].sort((a, b) => a.from - b.from), open = new Set();
+  const open = new Set();
   let next = 0;
   for (let i = 0; i < points.length - 1; i++) {
     const from = points[i], to = points[i + 1];
-    while (next < byStart.length && byStart[next].from <= from) open.add(byStart[next++]);
+    while (next < sortedValid.length && sortedValid[next].from <= from) open.add(sortedValid[next++]);
     for (const r of open) if (r.to <= from) open.delete(r);
-    const marks = [...open].map(r => ({ id: r.id, topicId: r.topicId || r.id, owner: r.owner, lane: lanes.get(r.id), hue: hue(r.owner) })).sort((a, b) => a.lane - b.lane);
-    if (marks.length) result.push({ from, to, marks });
+    if (!open.size) continue;
+    const marks = [];
+    for (const r of open) marks.push({ id: r.id, topicId: r.topicId || r.id, owner: r.owner, lane: lanes.get(r.id), hue: hue(r.owner) });
+    if (marks.length > 1) marks.sort((a, b) => a.lane - b.lane);
+    result.push({ from, to, marks });
   }
   return result;
 }
@@ -15854,11 +16518,30 @@ function attachedRanges(api, path, rawHash) {
   return documentAnchors(api, path, rawHash).filter(anchor => anchor.status === "attached" && !anchor.resolved && anchor.to > anchor.from)
     .flatMap(anchor => anchor.owners.map(owner => ({ id: `${anchor.topicId}:${owner}`, topicId: anchor.topicId, owner, from: anchor.from, to: anchor.to })));
 }
-// Offsets where each line of `text` starts. Every section of one note asks for the same text, so the last answer is kept.
-let starts = { text: null, list: [0] };
+// Offsets where each line of `text` starts. Keeps recent documents in an LRU map so multi-pane editors never thrash.
+const startsCache = new Map();
+const STARTS_CACHE_MAX = 16;
+let largeStarts = { text: null, list: [0] };
 function lineStarts(text) {
-  if (starts.text !== text) { const list = [0]; for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) list.push(at + 1); starts = { text, list }; }
-  return starts.list;
+  if (typeof text === "string" && text.length <= 262144) {
+    const hit = startsCache.get(text);
+    if (hit) {
+      startsCache.delete(text);
+      startsCache.set(text, hit);
+      return hit;
+    }
+    const list = [0];
+    for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) list.push(at + 1);
+    startsCache.set(text, list);
+    if (startsCache.size > STARTS_CACHE_MAX) startsCache.delete(startsCache.keys().next().value);
+    return list;
+  }
+  if (largeStarts.text !== text) {
+    const list = [0];
+    for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) list.push(at + 1);
+    largeStarts = { text, list };
+  }
+  return largeStarts.list;
 }
 // Strict mapping: a rendered section's complete text must equal its source.
 // Markdown transforms (links, emphasis, math, embeds, hidden syntax) refuse the
@@ -16141,18 +16824,26 @@ function extractPlainUnits(raw) {
 function alignByLCS(P, pLo, pHi, R, rLo, rHi, pairs) {
   const n = pHi - pLo, m = rHi - rLo;
   if (n <= 0 || m <= 0) return;
-  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  const stride = m + 1;
+  const dp = new Uint16Array((n + 1) * stride);
   for (let i = n - 1; i >= 0; i--) {
     const ch = P[pLo + i].ch;
+    const row = i * stride, nextRow = (i + 1) * stride;
     for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = ch === R[rLo + j].ch ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      if (ch === R[rLo + j].ch) {
+        dp[row + j] = 1 + dp[nextRow + j + 1];
+      } else {
+        const down = dp[nextRow + j], right = dp[row + j + 1];
+        dp[row + j] = down >= right ? down : right;
+      }
     }
   }
   let i = 0, j = 0;
   while (i < n && j < m) {
-    if (P[pLo + i].ch === R[rLo + j].ch && dp[i][j] === 1 + dp[i + 1][j + 1]) {
+    const row = i * stride, nextRow = (i + 1) * stride;
+    if (P[pLo + i].ch === R[rLo + j].ch && dp[row + j] === 1 + dp[nextRow + j + 1]) {
       pairs.push([pLo + i, rLo + j]); i++; j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    } else if (dp[nextRow + j] >= dp[row + j + 1]) i++;
     else j++;
   }
 }
@@ -16197,49 +16888,78 @@ function alignSlice(P, pLo, pHi, R, rLo, rHi, pairs) {
   }
   for (let k = suffix.length - 1; k >= 0; k--) pairs.push(suffix[k]);
 }
+const sectionAnchorsCache = new Map();
+const SECTION_CACHE_MAX = 64;
+
 function buildSectionResult(from, length, renderedLength, anchors) {
   return {
     from, length, renderedLength, formatted: true,
     range(docFrom, docTo) {
       const sStart = Math.max(0, docFrom - from), sEnd = Math.min(length, docTo - from);
       if (sEnd <= sStart || !anchors.length) return null;
-      let first = -1, last = -1;
-      for (let i = 0; i < anchors.length; i++) {
-        const a = anchors[i];
-        if (a.sFrom < sEnd && a.sTo > sStart) { if (first === -1) first = i; last = i; }
+      let lo = 0, hi = anchors.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (anchors[mid].sTo <= sStart) lo = mid + 1;
+        else hi = mid;
       }
-      if (first === -1) return null;
+      if (lo >= anchors.length || anchors[lo].sFrom >= sEnd) return null;
+      const first = lo;
+      let hi2 = anchors.length;
+      while (lo < hi2) {
+        const mid = (lo + hi2) >>> 1;
+        if (anchors[mid].sFrom < sEnd) lo = mid + 1;
+        else hi2 = mid;
+      }
+      const last = lo - 1;
+      if (last < first) return null;
       return { from: anchors[first].rPos, to: anchors[last].rPos + 1 };
     },
     sourceRange(rFrom, rTo) {
       if (!anchors.length) return null;
       const lo = Math.max(0, Math.min(renderedLength, rFrom)), hi = Math.max(lo, Math.min(renderedLength, rTo));
       if (lo === hi) {
-        let prev = null, next = null;
-        for (let i = 0; i < anchors.length; i++) {
-          const a = anchors[i];
-          if (a.rPos < lo) prev = a;
-          else { next = a; break; }
+        let aLo = 0, aHi = anchors.length;
+        while (aLo < aHi) {
+          const mid = (aLo + aHi) >>> 1;
+          if (anchors[mid].rPos < lo) aLo = mid + 1;
+          else aHi = mid;
         }
+        const prev = aLo > 0 ? anchors[aLo - 1] : null;
+        const next = aLo < anchors.length ? anchors[aLo] : null;
         if (next && next.rPos === lo) return { from: from + next.sFrom, to: from + next.sFrom };
         if (prev && prev.rPos + 1 === lo) return { from: from + prev.sTo, to: from + prev.sTo };
         const pos = prev && next ? (lo - prev.rPos <= next.rPos - lo ? prev.sTo : next.sFrom) : prev ? prev.sTo : next.sFrom;
         return { from: from + pos, to: from + pos };
       }
-      let first = -1, last = -1;
-      for (let i = 0; i < anchors.length; i++) {
-        const a = anchors[i];
-        if (a.rPos >= lo && a.rPos < hi) { if (first === -1) first = i; last = i; }
+      let aLo = 0, aHi = anchors.length;
+      while (aLo < aHi) {
+        const mid = (aLo + aHi) >>> 1;
+        if (anchors[mid].rPos < lo) aLo = mid + 1;
+        else aHi = mid;
       }
-      if (first === -1) return null;
+      if (aLo >= anchors.length || anchors[aLo].rPos >= hi) return null;
+      const first = aLo;
+      let bHi = anchors.length;
+      while (aLo < bHi) {
+        const mid = (aLo + bHi) >>> 1;
+        if (anchors[mid].rPos < hi) aLo = mid + 1;
+        else bHi = mid;
+      }
+      const last = aLo - 1;
+      if (last < first) return null;
       return { from: from + anchors[first].sFrom, to: from + anchors[last].sTo };
     },
     renderedAt(srcRel) {
       if (!anchors.length) return 0;
       const clamped = Math.max(0, Math.min(length, srcRel));
-      for (let i = 0; i < anchors.length; i++) {
-        if (anchors[i].sTo > clamped) return anchors[i].rPos;
+      let lo = 0, hi = anchors.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (anchors[mid].sTo <= clamped) lo = mid + 1;
+        else hi = mid;
       }
+      if (lo < anchors.length) return anchors[lo].rPos;
       return Math.min(renderedLength, anchors[anchors.length - 1].rPos + 1);
     },
   };
@@ -16267,15 +16987,35 @@ function formattedSectionMap(source, info, rendered) {
       renderedAt(srcRel) { return Math.max(0, Math.min(rendered.length, srcRel)); },
     };
   }
+  const canCache = raw.length + rendered.length <= 8192;
+  const cacheKey = canCache ? `${raw}\0${rendered}` : "";
+  if (cacheKey && sectionAnchorsCache.has(cacheKey)) {
+    const cachedAnchors = sectionAnchorsCache.get(cacheKey);
+    sectionAnchorsCache.delete(cacheKey);
+    sectionAnchorsCache.set(cacheKey, cachedAnchors);
+    return cachedAnchors ? buildSectionResult(from, raw.length, rendered.length, cachedAnchors) : null;
+  }
   const pUnits = extractPlainUnits(raw), rUnits = [];
   for (let i = 0; i < rendered.length; i++) if (!isSpace(rendered[i])) rUnits.push({ ch: rendered[i], pos: i });
-  if (!pUnits.length || !rUnits.length) return null;
+  if (!pUnits.length || !rUnits.length) {
+    if (cacheKey) {
+      if (sectionAnchorsCache.size >= SECTION_CACHE_MAX) sectionAnchorsCache.delete(sectionAnchorsCache.keys().next().value);
+      sectionAnchorsCache.set(cacheKey, null);
+    }
+    return null;
+  }
   const pairs = [];
   if (pUnits.length === rUnits.length && pUnits.every((u, i) => u.ch === rUnits[i].ch)) {
     for (let i = 0; i < pUnits.length; i++) pairs.push([i, i]);
   } else {
     alignSlice(pUnits, 0, pUnits.length, rUnits, 0, rUnits.length, pairs);
-    if (!pairs.length) return null;
+    if (!pairs.length) {
+      if (cacheKey) {
+        if (sectionAnchorsCache.size >= SECTION_CACHE_MAX) sectionAnchorsCache.delete(sectionAnchorsCache.keys().next().value);
+        sectionAnchorsCache.set(cacheKey, null);
+      }
+      return null;
+    }
     let good = 0;
     for (let k = 0; k < pairs.length;) {
       let run = 1;
@@ -16283,10 +17023,19 @@ function formattedSectionMap(source, info, rendered) {
       if (run >= 2) good += run;
       k += run;
     }
-    if (good < Math.min(2, rUnits.length)) return null;
-    if (pairs.length / rUnits.length < 0.45 && pairs.length / pUnits.length < 0.6) return null;
+    if (good < Math.min(2, rUnits.length) || (pairs.length / rUnits.length < 0.45 && pairs.length / pUnits.length < 0.6)) {
+      if (cacheKey) {
+        if (sectionAnchorsCache.size >= SECTION_CACHE_MAX) sectionAnchorsCache.delete(sectionAnchorsCache.keys().next().value);
+        sectionAnchorsCache.set(cacheKey, null);
+      }
+      return null;
+    }
   }
   const anchors = pairs.map(([pi, ri]) => ({ rPos: rUnits[ri].pos, sFrom: pUnits[pi].from, sTo: pUnits[pi].to }));
+  if (cacheKey) {
+    if (sectionAnchorsCache.size >= SECTION_CACHE_MAX) sectionAnchorsCache.delete(sectionAnchorsCache.keys().next().value);
+    sectionAnchorsCache.set(cacheKey, anchors);
+  }
   return buildSectionResult(from, raw.length, rendered.length, anchors);
 }
 module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap, formattedSectionMap, documentOf, lineStarts };
@@ -16910,6 +17659,32 @@ const RETIRED_MS = 30 * 864e5, DAY = 864e5;
 // Device records are `<login>--<device UUID>.json`; a hint names a device by the first 8 hex digits of that UUID.
 const DEVICE_RECORD = /^([a-z0-9-]{1,39})--([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
 const published = cached => { const { anchor, key, ...result } = cached; return clone(result); };
+const anchorJsonCache = new WeakMap();
+function anchorSignature(anchor) {
+  if (!anchor || typeof anchor !== "object") return JSON.stringify(anchor);
+  const hit = anchorJsonCache.get(anchor);
+  if (hit && hit.from === anchor.from && hit.to === anchor.to && hit.documentHash === anchor.documentHash
+    && hit.textHash === anchor.textHash && hit.path === anchor.path && hit.quote === anchor.quote
+    && hit.prefix === anchor.prefix && hit.suffix === anchor.suffix && hit.documentKey === anchor.documentKey
+    && hit.kind === anchor.kind) {
+    return hit.json;
+  }
+  const json = JSON.stringify(anchor);
+  anchorJsonCache.set(anchor, {
+    from: anchor.from, to: anchor.to, documentHash: anchor.documentHash, textHash: anchor.textHash,
+    path: anchor.path, quote: anchor.quote, prefix: anchor.prefix, suffix: anchor.suffix,
+    documentKey: anchor.documentKey, kind: anchor.kind, json,
+  });
+  return json;
+}
+function samePublishedLocation(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.status === b.status && a.path === b.path && a.documentHash === b.documentHash
+    && a.from === b.from && a.to === b.to && a.line === b.line && a.lastLine === b.lastLine
+    && a.exact === b.exact && a.strong === b.strong && a.deleted === b.deleted
+    && a.quote === b.quote && a.at === b.at && a.by === b.by;
+}
 
 // One journal; this service owns only disposable source bindings/resolution caches.
 // A document topic UUID is its first comment ID, never a path-derived ID.
@@ -17014,19 +17789,44 @@ class CommentsService {
   // The document threads the last refresh bound to note `path` (attached, lost or still being checked).
   topicsOn(path) { return [...(this.pathTopics.get(path) || [])]; }
   healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
-  locate(id, anchor) {
+  buildDocLookup() {
+    const wsRev = typeof this.workspace?.revision === "number" ? this.workspace.revision : null;
+    const docsMap = this.workspace.documents;
+    if (wsRev !== null && this._docLookup && this._docLookup.revision === wsRev && this._docLookup.docsMap === docsMap && this._docLookup.size === docsMap.size) {
+      return this._docLookup;
+    }
+    const byKey = new Map(), byFile = new Map();
+    for (const doc of docsMap.values()) {
+      if (doc.file) byFile.set(doc.file, doc);
+      if (doc.documentKey) {
+        let arr = byKey.get(doc.documentKey);
+        if (!arr) { arr = []; byKey.set(doc.documentKey, arr); }
+        arr.push(doc);
+      }
+    }
+    const lookup = { revision: wsRev, docsMap, size: docsMap.size, byKey, byFile };
+    if (wsRev !== null) this._docLookup = lookup;
+    return lookup;
+  }
+  clearConfirmation(id) {
+    const prev = this.confirmations.get(id);
+    if (prev?.timer) clearTimeout(prev.timer);
+    this.confirmations.delete(id);
+  }
+  locate(id, anchor, docLookup = null) {
     if (!this.healthy() || !anchor) return { status: "detached" };
-    const signature = JSON.stringify(anchor), binding = this.bindings.get(id);
-    const docs = [...this.workspace.documents.values()];
+    const signature = anchorSignature(anchor), binding = this.bindings.get(id);
     if (anchor.documentKey) {
-      const matches = docs.filter(doc => doc.documentKey === anchor.documentKey);
+      const lookup = docLookup || this.buildDocLookup();
+      const matches = lookup.byKey.get(anchor.documentKey) || [];
       if (matches.length > 1) return { status: "ambiguous" };
       if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
         const doc = matches[0];
         if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file, path: doc.source.path }); return { status: "located", doc }; }
       }
     } else if (binding?.signature === signature) {
-      const doc = docs.find(doc => doc.file === binding.file);
+      const byPath = binding.path ? this.workspace.documents.get(binding.path) : null;
+      const doc = byPath?.file === binding.file ? byPath : (docLookup || this.buildDocLookup()).byFile.get(binding.file);
       if (doc && this.validDocument(doc)) return { status: "located", doc };
       // A rename that Obsidian saw as a new file (a Git pull) is followed only along a proven move away from the bound
       // path; identity never transfers to a replacement, even when the path is reused.
@@ -17074,15 +17874,21 @@ class CommentsService {
       return deleted ? { status: "deleted", path: deleted.path, at: deleted.at, by: deleted.by } : { status: found.status };
     }
     const cached = this.locations.get(id);
-    if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
+    if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== anchorSignature(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
     return published(cached);
   }
   // Valid hints for a thread on its located document: for the same document identity, written by a member who may
   // edit the document. resolveAnchor drops hints of another anchor revision (`anchorHash`).
-  hintsFor(root, doc) {
-    const key = root.values.anchor?.documentKey || "", members = this.plugin.getMembers?.() || [];
-    return this.hints.get(root.id).filter(hint => (!key || !hint.documentKey || hint.documentKey === key)
-      && (!members.length || members.some(member => member?.id === hint.writer)) && canEdit(doc, hint.writer));
+  hintsFor(root, doc, memberSet = null) {
+    const rawHints = this.hints.get(root.id);
+    if (!rawHints.length) return rawHints;
+    const key = root.values.anchor?.documentKey || "";
+    const allowedMembers = memberSet || (() => {
+      const list = this.plugin.getMembers?.() || [];
+      return list.length ? new Set(list.map(member => member?.id)) : null;
+    })();
+    return rawHints.filter(hint => (!key || !hint.documentKey || hint.documentKey === key)
+      && (!allowedMembers || allowedMembers.has(hint.writer)) && canEdit(doc, hint.writer));
   }
   // This device's ID in hint file names: hint files are per device, so two devices of one member never write the same
   // file. It is the first 8 hex digits of Identity's device ID, so the device records (`<store>/state/devices/`) name it
@@ -17113,34 +17919,44 @@ class CommentsService {
         if (!this.healthy()) return;
         // A thread is resolved again only when its note's text, its anchor, its hints or the roster changed; each note
         // that needs it is read and hashed once per refresh, whatever its number of threads.
-        const { roots } = this.index(), members = (this.plugin.getMembers?.() || []).map(member => member?.id).join(","), started = Date.now();
+        const { roots } = this.index();
+        const memberList = this.plugin.getMembers?.() || [];
+        const members = memberList.map(member => member?.id).join(",");
+        const memberSet = memberList.length ? new Set(memberList.map(member => member?.id)) : null;
+        const docLookup = this.buildDocLookup();
+        const started = Date.now();
         const next = new Map(), texts = new Map(), paths = new Map();
         let read = 0;
         for (const root of roots) {
           if (this.disposed) return;
-          const found = this.locate(root.id, root.values.anchor);
+          const found = this.locate(root.id, root.values.anchor, docLookup);
           if (!found.doc) continue;
           const doc = found.doc, path = doc.source.path, hash = doc.source.documentHash, anchor = root.values.anchor;
           if (paths.has(path)) paths.get(path).push(root.id); else paths.set(path, [root.id]);
-          const key = `${this.hints.revision(root.id)}:${members}`, anchorText = JSON.stringify(anchor), cached = this.locations.get(root.id);
+          const key = `${this.hints.revision(root.id)}:${members}`, anchorText = anchorSignature(anchor), cached = this.locations.get(root.id);
           if (cached && cached.documentHash === hash && cached.path === path && cached.anchor === anchorText && cached.key === key) {
             next.set(root.id, cached);
-            if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash);
+            if (this.confirmations.has(root.id)) this.confirm(root, cached, doc, hash, memberSet);
             continue;
           }
           if (!texts.has(doc.file)) {
             let raw = await this.read(doc.file);
+            let actualHash = digest(raw);
             // The cache may lag a write by a moment: the disk decides.
-            if (digest(raw) !== hash) raw = await this.app.vault.read(doc.file);
-            read++; texts.set(doc.file, { raw, hash: digest(raw) });
+            if (actualHash !== hash) {
+              raw = await this.app.vault.read(doc.file);
+              actualHash = digest(raw);
+            }
+            read++; texts.set(doc.file, { raw, norm: normalized(raw), hash: actualHash });
           }
-          const { raw, hash: actual } = texts.get(doc.file);
+          const { raw, norm, hash: actual } = texts.get(doc.file);
           if (!this.healthy() || !this.validDocument(doc) || actual !== doc.source.documentHash) continue;
-          const result = resolveAnchor(anchor, raw, this.hintsFor(root, doc));
+          const hints = this.hintsFor(root, doc, memberSet);
+          const result = resolveAnchor(anchor, raw, hints);
           if (result.status === "attached") this.lastLines.set(root.id, result.line);
           // A thread that lost its passage opens where it was last seen, else where its anchor once started.
-          else result.lastLine = this.lastLines.get(root.id) ?? lineAt(normalized(raw), anchor.from);
-          this.confirm(root, result, doc, actual);
+          else result.lastLine = this.lastLines.get(root.id) ?? lineAt(norm, anchor.from);
+          this.confirm(root, result, doc, actual, memberSet, hints);
           next.set(root.id, { ...result, path, documentHash: actual, anchor: anchorText, key });
         }
         if (this.disposed) return;
@@ -17148,11 +17964,12 @@ class CommentsService {
         for (const [id, entry] of next) {
           if (changed) break;
           const old = this.locations.get(id);
-          changed = !old || (old !== entry && JSON.stringify(published(old)) !== JSON.stringify(published(entry)));
+          changed = !old || !samePublishedLocation(old, entry);
         }
         this.locations = next; this.pathTopics = paths;
         // Per-thread state of threads that are gone.
-        for (const map of [this.lastLines, this.confirmations, this.hintWritten, this.chosen]) for (const id of [...map.keys()]) if (!next.has(id)) map.delete(id);
+        for (const id of [...this.confirmations.keys()]) if (!next.has(id)) this.clearConfirmation(id);
+        for (const map of [this.lastLines, this.hintWritten, this.chosen]) for (const id of [...map.keys()]) if (!next.has(id)) map.delete(id);
         if (read > 0) { const ms = Date.now() - started; if (ms >= 250) this.log().perf("comments.refresh", ms, { threads: roots.length, read }); }
         if (changed) { this.locationsVersion++; this.app.workspace.trigger("orbit-comments:changed"); }
         void this.cleanHints().catch(error => this.log().error("comments.hints-clean-failed", error));
@@ -17227,15 +18044,24 @@ class CommentsService {
   // The owner's device persists a passage that was found again by content once two refreshes agree on it, so drift
   // never accumulates on top of an old anchor. Only strong matches (both contexts, or a well-anchored quote) of unresolved
   // threads count, and never while another device's hint is fresh: an editor that followed the text knows better.
-  confirm(root, result, doc, hash) {
-    const device = this.deviceId(), recent = this.hints.get(root.id).some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
+  confirm(root, result, doc, hash, memberSet = null, precomputedHints = null) {
+    const device = this.deviceId(), rawHints = this.hints.get(root.id);
+    const recent = rawHints.length > 0 && rawHints.some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
     if (result.status !== "attached" || result.exact || !result.strong || recent || root.values.resolved || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()
-      || this.reproducible(root, doc, result)) { this.confirmations.delete(root.id); return; }
+      || this.reproducible(root, doc, result, precomputedHints || this.hintsFor(root, doc, memberSet))) { this.clearConfirmation(root.id); return; }
     const key = `${hash}:${result.from}:${result.to}`, seen = this.confirmations.get(root.id);
     if (seen?.key !== key) {
-      this.confirmations.set(root.id, { key, count: 1 });
-      setTimeout(() => this.schedule(), CONFIRM_MS);
-    } else if (++seen.count === 2) this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to, source: "confirmed" }, 0);
+      if (seen?.timer) clearTimeout(seen.timer);
+      const timer = setTimeout(() => {
+        const cur = this.confirmations.get(root.id);
+        if (cur && cur.timer === timer) cur.timer = null;
+        this.schedule();
+      }, CONFIRM_MS);
+      this.confirmations.set(root.id, { key, count: 1, timer });
+    } else if (++seen.count === 2) {
+      if (seen.timer) { clearTimeout(seen.timer); seen.timer = null; }
+      this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to, source: "confirmed" }, 0);
+    }
   }
   // A place the stored bases find again on their own: one of them quotes exactly this text (it only moved), so recording
   // it adds nothing.
@@ -17515,7 +18341,7 @@ class CommentsService {
     for (const key of Array.isArray(keys) ? keys : []) {
       if (!String(key).startsWith("comment/")) continue;
       const removed = String(key).slice("comment/".length), located = this.locations.delete(removed);
-      this.bindings.delete(removed); moved ||= located;
+      this.bindings.delete(removed); this.clearConfirmation(removed); moved ||= located;
     }
     if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
     this.schedule();
@@ -17574,7 +18400,7 @@ class CommentsService {
     if (!doc || !this.healthy() || !this.validDocument(doc) || doc.source.path !== anchor.path) throw new Error("Select the new passage in the thread's document.");
     if (!canEdit(doc, actor)) throw new Error("Only members who may edit the document can change a comment's range.");
     // A queued position hint of the old range must never land after the choice (also one queued while this runs).
-    clearTimeout(this.hintQueue.get(id)?.timer); this.hintQueue.delete(id); this.confirmations.delete(id); this.chosen.set(id, Date.now());
+    clearTimeout(this.hintQueue.get(id)?.timer); this.hintQueue.delete(id); this.clearConfirmation(id); this.chosen.set(id, Date.now());
     if (root.values.owner === actor || adminAccess(this.plugin.api, actor).admin) {
       const result = await this.reattach(id, anchor, { expectedSourceHash: anchor.documentHash, expectedHeads: [...root.heads], ...reviewedOptions(options) });
       this.chosen.set(id, Date.now());
@@ -17660,6 +18486,7 @@ class CommentsService {
     for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
     for (const ref of this.fileRefs || []) this.app.vault.offref?.(ref);
     for (const { timer } of this.hintQueue.values()) clearTimeout(timer);
+    for (const { timer } of this.confirmations.values()) if (timer) clearTimeout(timer);
     this.hintQueue.clear(); this.confirmations.clear(); this.hints.dispose();
     this.bindings.clear(); this.locations.clear();
   }
@@ -19337,6 +20164,13 @@ const KINDS = Object.freeze({
 // (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
 // page carries no status (other values, such as review or draft, stay).
 const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
+const ORDER_SET = new Set(ORDER);
+const SET_KEY_SET = new Set(SET_KEYS);
+const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
+const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
+const PARSE_LRU_MAX = 512;
+const PARSE_LRU = new Map();
 // Value rules of the canonical form, by key.
 const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
 const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
@@ -19354,7 +20188,7 @@ function login(value) {
   return LOGIN.test(id) ? id : null;
 }
 // The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
-const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
 // A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
 function ordered(frontmatter) {
   const keys = Object.keys(frontmatter || {});
@@ -19462,10 +20296,10 @@ function textListValue(value, key) {
 // The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
 // (the value stays as written).
 function canonicalValue(key, value) {
-  if (value === null || value === undefined || value === "") return SET_KEYS.includes(key) ? [] : null;
+  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
   if (DATE_KEYS.has(key)) return dateValue(value);
   if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
-  if (SET_KEYS.includes(key)) return textListValue(value, key);
+  if (SET_KEY_SET.has(key)) return textListValue(value, key);
   if (LOGIN_VALUES.has(key)) return typeof value === "string" ? login(value) || undefined : undefined;
   if (NUMBER_KEYS.has(key)) {
     const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
@@ -19481,7 +20315,7 @@ function canonicalValue(key, value) {
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
-    if (!ORDER.includes(key)) continue;
+    if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
     if (next === undefined) { kept.push(key); continue; }
     const empty = next === null || (Array.isArray(next) && !next.length);
@@ -19605,32 +20439,66 @@ function valueOf(inline, more) {
 // file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
 // read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
 // comment on a standard or legacy key) or "syntax" (a line that starts no entry).
+function cloneParsedResult(cached) {
+  const fm = {};
+  for (const key of Object.keys(cached.frontmatter)) {
+    const val = cached.frontmatter[key];
+    fm[key] = Array.isArray(val) ? val.slice() : val;
+  }
+  return {
+    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
+    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
+    frontmatter: fm,
+    refused: cached.refused,
+  };
+}
+
 function parse(text) {
+  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
+    return { span: null, entries: [], frontmatter: {}, refused: "" };
+  }
   const block = span(text), result = { span: block, entries: [], frontmatter: {}, refused: "" };
   if (!block) return result;
+  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
+  if (fmSlice) {
+    const cached = PARSE_LRU.get(fmSlice);
+    if (cached) {
+      PARSE_LRU.delete(fmSlice);
+      PARSE_LRU.set(fmSlice, cached);
+      return cloneParsedResult(cached);
+    }
+  }
+  const cacheAndReturn = () => {
+    if (fmSlice) {
+      if (PARSE_LRU.size >= PARSE_LRU_MAX) PARSE_LRU.delete(PARSE_LRU.keys().next().value);
+      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
+    }
+    return result;
+  };
   let blank = [];
   for (const line of block.lines) {
     if (!line.trim()) { blank.push(line); continue; }
     const entry = result.entries.at(-1);
     if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
-      if (!entry) { result.refused = "syntax"; return result; }
+      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
       // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
       entry.lines.push(...blank, line); blank = [];
       continue;
     }
     blank = [];
-    if (line.startsWith("#")) { result.refused = "comment"; return result; }
+    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
     // A key starts with an ordinary character: linear scan up to ":" avoids quadratic regex backtracking (`PERF-04`).
-    const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
-    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return result; }
+    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
     const colon = line.indexOf(":");
-    if (colon <= 0) { result.refused = "syntax"; return result; }
+    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
     const key = line.slice(0, colon).replace(/[ \t]+$/, "");
-    if (!key) { result.refused = "syntax"; return result; }
+    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
     const afterColon = line.slice(colon + 1);
     let inline = "";
     if (afterColon.length > 0) {
-      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return result; }
+      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
       let pos = 1;
       while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
       inline = afterColon.slice(pos);
@@ -19639,15 +20507,15 @@ function parse(text) {
   }
   const seen = new Set();
   for (const entry of result.entries) {
-    if (seen.has(entry.key)) { result.refused = "duplicate"; return result; }
+    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
     seen.add(entry.key);
     const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
     delete entry.inline;
-    if (read.comment && (ORDER.includes(entry.key) || LEGACY_KEYS.includes(entry.key))) { result.refused = "comment"; return result; }
+    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
     entry.known = has(read, "value");
     if (entry.known) result.frontmatter[entry.key] = read.value;
   }
-  return result;
+  return cacheAndReturn();
 }
 // Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
 // and no single quote).

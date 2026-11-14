@@ -1,8 +1,8 @@
 # Orbit Identity
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md)
 
-Local GitHub attribution, a shared member roster, and the journal/Markdown service for Orbit collaboration in desktop Obsidian. **0.0.4, released with the Orbit collaboration suite 0.0.4. Update Orbit Identity, Orbit Board, Orbit Decisions, Orbit Comments and Orbit Notify together.** This is attribution, not authenticated identity or a role system.
+Local GitHub attribution, a shared member roster, and the journal/Markdown service for Orbit collaboration in desktop Obsidian. **0.0.9, released with the Orbit collaboration suite 0.0.9 (with 0.1.0-dev.9 updates toward 0.1.0). Update all installed Orbit plugins together.** This is attribution, not authenticated identity or a role system.
 
 ## What it does
 
@@ -18,7 +18,7 @@ Local GitHub attribution, a shared member roster, and the journal/Markdown servi
 - Runs the review of agent pages ([Agent page reviews](#agent-page-reviews)): the state lives in each page's front matter and red first-line banner, a review decision records every verdict, and `api.reviews` moves a page between Pending review, Changes requested, Revised and Approved and returns its review history.
 - Deleting only hides: `api.purge` hides your own comment thread or decision behind a content-free receipt, and `api.restore` brings it back from the kept events; `api.archive` makes your own decision read-only and lists it apart.
 - Shows no popups for routine or background events: problems stay in the status bar and diagnostics, and errors of an open dialog appear inside it. Its dialogs share one layout: a header, sections with small titles, problems as banners with the fix in one line, and a footer with one primary button.
-- Hosts the shared **Orbit UI kit** in its stylesheet (buttons, tinted chips, cards, the dialog layout, property lists and form fields, plus the shared date picker and review styles; from 0.1.0-dev.6 the redesigned buttons in six variants and three sizes, segmented controls, one-row toolbars, searches, chips, popovers, switches, rows, folding groups and the table head that the core's `ui-kit.js` builds), which Board, Decisions, Comments, Notify, Identity's own dialogs and, from 0.1.0-dev.6, Orbit Projects and Orbit Sync use; keep Identity enabled with them.
+- Ships the shared **Orbit UI kit** primitives (`ui-kit.js`: buttons in six variants and three sizes, segmented controls, one-row toolbars, searches, tinted chips, cards, popovers, switches, rows, folding groups, table heads, dialog layouts, property lists, form fields, date pickers and review styles). From `0.1.0-dev.9`, `build.mjs` also prepends standalone `@layer orbit-tokens, orbit-primitives, orbit-plugin` CSS into every plugin's `styles.css` so no plugin depends on Identity loading first for visual tokens; keep Identity enabled with Board, Decisions, Comments, Notify, Projects and Sync for collaboration data and services.
 - Supplies API v1, a deterministic watched-folder scanner, derived indexes and append-only history. The journal refreshes when store files change and when Git brings updates, with a check every minute that pauses while the window is hidden; a window focus rereads only the Git identity. Refreshes share one in-flight operation.
 
 ## Requirements and installation

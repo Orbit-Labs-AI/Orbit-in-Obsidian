@@ -29,6 +29,10 @@ class FullView extends Modal {
       this.size = { w: box.width || this.svg.clientWidth, h: box.height || this.svg.clientHeight };
       svg.removeAttribute('style');
     }
+    this.size = {
+      w: Math.max(1, Number(this.size?.w) || 1),
+      h: Math.max(1, Number(this.size?.h) || 1),
+    };
     svg.setAttribute('width', String(this.size.w));
     svg.setAttribute('height', String(this.size.h));
     stage.appendChild(svg);
@@ -95,23 +99,31 @@ class FullView extends Modal {
 
   fitView() {
     const r = this.stage.getBoundingClientRect();
-    this.place(Math.min((r.width - 32) / this.size.w, (r.height - 32) / this.size.h, 2));
+    const availW = r.width - 32;
+    const availH = r.height - 32;
+    const target = availW > 0 && availH > 0
+      ? Math.min(availW / this.size.w, availH / this.size.h, 2)
+      : 1;
+    this.place(target);
   }
 
   place(scale) {
     const r = this.stage.getBoundingClientRect();
-    this.scale = scale;
-    this.x = (r.width - this.size.w * scale) / 2;
-    this.y = (r.height - this.size.h * scale) / 2;
+    const safe = Number.isFinite(scale) && scale > 0 ? Math.min(8, Math.max(0.1, scale)) : 1;
+    this.scale = safe;
+    this.x = (r.width - this.size.w * safe) / 2;
+    this.y = (r.height - this.size.h * safe) / 2;
     this.apply();
   }
 
   zoom(factor, cx, cy) {
+    if (!Number.isFinite(factor) || factor <= 0) return;
     const r = this.stage.getBoundingClientRect();
     cx ??= r.width / 2; cy ??= r.height / 2;
-    const next = Math.min(8, Math.max(0.1, this.scale * factor));
-    this.x = cx - (cx - this.x) * (next / this.scale);
-    this.y = cy - (cy - this.y) * (next / this.scale);
+    const base = Number.isFinite(this.scale) && this.scale > 0 ? this.scale : 1;
+    const next = Math.min(8, Math.max(0.1, base * factor));
+    this.x = cx - (cx - this.x) * (next / base);
+    this.y = cy - (cy - this.y) * (next / base);
     this.scale = next;
     this.apply();
   }

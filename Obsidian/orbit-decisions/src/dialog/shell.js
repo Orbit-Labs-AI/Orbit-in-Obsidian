@@ -636,7 +636,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     setText("quorum", values.quorum ? t("{count} voters", { count: values.quorum }) : t("No minimum"));
     const effectiveDeadline = vote?.deadline || values.closesAt;
     setText("deadline", effectiveDeadline ? dateLabel(effectiveDeadline) : t("No deadline"));
-    const linked = values.taskId ? tasksFor(api).find(task => task.id === values.taskId)?.title || t("Linked task unavailable") : t("None");
+    const linked = !this.format2 && values.taskId
+      ? (api?.get?.("task", values.taskId)?.values?.title || tasksFor(api).find(task => task.id === values.taskId)?.title || t("Linked task unavailable"))
+      : t("None");
     setText("priority", t(PRIORITY_LABELS[priorityOf(values)]));
     setText("taskId", linked);
     setText("permission", t(PERMISSION_LABELS[values.permission || "team"] || "Unavailable"));

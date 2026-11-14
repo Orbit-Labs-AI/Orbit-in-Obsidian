@@ -7,7 +7,6 @@ const {
   TFolder,
   debounce,
   normalizePath,
-  setIcon,
 } = require('obsidian');
 const {
   ADAPTER_METHODS,
@@ -16,13 +15,11 @@ const {
   EXPLORER_METHODS,
   GIT_PLUGIN,
   YIELD_MS,
-  createDetachedDiv,
   yieldToFrame,
 } = require('./constants');
 const { parentOf, revealHidden } = require('./hidden');
 const { isHiddenPath } = require('./settings-core');
 const { isRoot } = require('./classifier');
-const { getT } = require('./strings-core');
 
 // Replaces object[name] with factory(original) and returns an uninstaller. If something
 // else wraps the method after us, uninstalling keeps its wrapper and turns ours into a
@@ -148,6 +145,7 @@ function patchExplorerPrototype(plugin, proto) {
   if (!hasExplorerHooks(proto)) return false;
 
   const outside = (view, item) => Boolean(plugin.viewSection(view) && item && !plugin.listed(view, item));
+  const viewFolderCaches = new WeakMap();
 
   plugin.register(wrapMethod(proto, 'getSortedFolderItems', (original) => function (folder) {
     const section = plugin.viewSection(this);
@@ -159,14 +157,72 @@ function patchExplorerPrototype(plugin, proto) {
     if (scope && folder === scope) return [];
     const root = isRoot(folder);
     if (!root && !plugin.mayList(this, folder, section, scope)) return [];
-    const items = original.call(this, scope && root ? scope : folder);
+    const targetFolder = scope && root ? scope : folder;
+    const activeFilter = Boolean(this.tree?.filter);
+    const children = targetFolder?.children;
+    const canCache = !activeFilter && Array.isArray(children) && Boolean(this.fileItems);
+    let viewCache = null;
+    let stateKey = '';
+    if (canCache) {
+      viewCache = viewFolderCaches.get(this);
+      if (!viewCache) {
+        viewCache = new Map();
+        viewFolderCaches.set(this, viewCache);
+      }
+      const mode = plugin.modeOf(this);
+      const modeBits = (mode.record ? 1 : 0) | (mode.audit ? 2 : 0) | (mode.review ? 4 : 0);
+      const revealsSig = plugin.reveals?.size ? [...plugin.reveals].join('|') : '';
+      const extSig = plugin.settings?.hiddenExtensions?.length ? plugin.settings.hiddenExtensions.join(',') : '';
+      stateKey = `${plugin.classifier?.generation ?? 0}|${plugin.sortVersion ?? 0}|${section}|${scope ? scope.path : ''}|${this.sortOrder ?? ''}|${modeBits}|${plugin.settings?.newestFirst ? 1 : 0}|${revealsSig}|${extSig}|${plugin.settings?.switcher ?? ''}|${plugin.settings?.layout ?? ''}`;
+      const hit = viewCache.get(folder);
+      const len = children.length;
+      if (hit
+        && hit.key === stateKey
+        && hit.target === targetFolder
+        && hit.fileItems === this.fileItems
+        && hit.len === len
+        && hit.first === (len ? children[0] : null)
+        && hit.last === (len ? children[len - 1] : null)) {
+        for (let i = 0; i < hit.shown.length; i++) plugin.markKind(hit.shown[i], section);
+        if (section === AGENT && root) {
+          const container = plugin.containerOf(this);
+          const empty = hit.shown.length === 0;
+          if (container && container._orbitEmpty !== empty) {
+            container._orbitEmpty = empty;
+            container.toggleClass?.('split-explorer-is-empty', empty);
+          }
+        }
+        if (root && plugin.rows.has(this)) plugin.paintRow(this);
+        return hit.sorted.slice();
+      }
+    }
+    const items = original.call(this, targetFolder);
     const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(this, item.file, section, scope));
-    for (const item of shown) plugin.markKind(item, section);
+    for (let i = 0; i < shown.length; i++) plugin.markKind(shown[i], section);
     if (section === AGENT && root) {
-      plugin.containerOf(this)?.toggleClass?.('split-explorer-is-empty', shown.length === 0 && !this.tree?.filter);
+      const container = plugin.containerOf(this);
+      const empty = shown.length === 0 && !activeFilter;
+      if (container && container._orbitEmpty !== empty) {
+        container._orbitEmpty = empty;
+        container.toggleClass?.('split-explorer-is-empty', empty);
+      }
     }
     if (root && plugin.rows.has(this)) plugin.paintRow(this);
-    return plugin.settings.newestFirst ? plugin.newestFirst(shown) : shown;
+    const sorted = plugin.settings.newestFirst ? plugin.newestFirst(shown) : shown;
+    if (canCache) {
+      const len = children.length;
+      viewCache.set(folder, {
+        key: stateKey,
+        target: targetFolder,
+        fileItems: this.fileItems,
+        len,
+        first: len ? children[0] : null,
+        last: len ? children[len - 1] : null,
+        shown,
+        sorted,
+      });
+    }
+    return canCache ? sorted.slice() : sorted;
   }));
 
   plugin.register(wrapMethod(proto, 'onFileOpen', (original) => function (file) {
@@ -357,15 +413,18 @@ async function removeEmptyFolderOnDisk(app, folder, path) {
   }
 }
 
-// Wraps view.tree.setSearchFilter cleanly so records/audits become searchable while active.
+// Wraps view.tree.setSearchFilter without assuming filter is a string: passes arguments
+// untouched when Obsidian supplies a predicate function or null.
 function watchTreeSearch(view, wrappedTrees, onToggle) {
   const tree = view?.tree;
   if (!tree || typeof tree.setSearchFilter !== 'function' || wrappedTrees.has(tree)) return () => {};
   wrappedTrees.add(tree);
-  return wrapMethod(tree, 'setSearchFilter', (original) => function (filter, ...rest) {
-    const before = Boolean(this.filter);
-    const result = original.call(this, filter, ...rest);
-    if (before !== Boolean(filter)) onToggle?.(view, Boolean(filter));
+  return wrapMethod(tree, 'setSearchFilter', (original) => function (...args) {
+    const prevFilter = this.filter;
+    const before = Boolean(prevFilter);
+    const result = original.apply(this, args);
+    const after = this.filter !== prevFilter ? Boolean(this.filter) : Boolean(args[0]);
+    if (before !== after) onToggle?.(view, after);
     return result;
   });
 }
@@ -483,57 +542,6 @@ function watchPluginEnable(app, callback) {
   });
 }
 
-// Applies filter text safely to an explorer view and triggers re-sort.
-function applyExplorerFilter(view, text) {
-  const tree = view?.tree;
-  if (!tree || typeof tree.setSearchFilter !== 'function') return false;
-  tree.setSearchFilter(text || '');
-  view.requestSort?.();
-  return true;
-}
-
-// Builds or toggles an inline filter input bar inside the explorer pane below its header row.
-function syncInlineFilterBar(container, view, barState, { onOpen, onClose } = {}) {
-  const t = getT();
-  if (!container || !view?.tree || typeof view.tree.setSearchFilter !== 'function') return null;
-  let bar = barState.get(view);
-  if (!bar) {
-    const wrap = createDetachedDiv({ cls: 'split-explorer-filter is-hidden' }, container);
-    if (!wrap) return null;
-    const input = wrap.createEl('input', {
-      cls: 'split-explorer-filter-input',
-      attr: { type: 'search', placeholder: t.filterPlaceholder, 'aria-label': t.actionFilter },
-    });
-    const clearBtn = wrap.createEl('button', {
-      cls: 'clickable-icon split-explorer-filter-clear is-hidden',
-      attr: { type: 'button', 'aria-label': t.filterClear },
-    });
-    setIcon?.(clearBtn, 'x');
-    input.addEventListener('input', () => {
-      applyExplorerFilter(view, input.value);
-      clearBtn.toggleClass?.('is-hidden', !input.value);
-    });
-    input.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        input.value = '';
-        applyExplorerFilter(view, '');
-        wrap.addClass('is-hidden');
-        onClose?.(view);
-      }
-    });
-    clearBtn.addEventListener('click', () => {
-      input.value = '';
-      applyExplorerFilter(view, '');
-      clearBtn.addClass?.('is-hidden', true);
-      input.focus();
-    });
-    bar = { wrap, input, clearBtn };
-    barState.set(view, bar);
-  }
-  return bar;
-}
-
 module.exports = {
   wrapMethod,
   folderPicker,
@@ -556,6 +564,4 @@ module.exports = {
   observeIconicView,
   nudgeGitPlugin,
   watchPluginEnable,
-  applyExplorerFilter,
-  syncInlineFilterBar,
 };

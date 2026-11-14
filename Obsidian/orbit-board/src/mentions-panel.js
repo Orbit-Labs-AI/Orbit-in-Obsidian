@@ -70,8 +70,24 @@ function notifyTimes(app, ids) {
     return times instanceof Map ? times : null;
   } catch { return null; }
 }
+const mentionTextCache = new WeakMap();
 function mentionText(record) {
-  return [record.values?.title, record.source?.text, record.source?.path, ...headingTrail(record), ...assigneesOf(record)].join("\n").toLocaleLowerCase();
+  const title = record.values?.title || "";
+  const srcText = record.source?.text || "";
+  const path = record.source?.path || "";
+  const assigned = assigneesOf(record);
+  const aKey = assigned.length ? assigned.join("\u0001") : "";
+  if (record && typeof record === "object") {
+    const hit = mentionTextCache.get(record);
+    if (hit && hit.title === title && hit.srcText === srcText && hit.path === path && hit.aKey === aKey && hit.headingsRef === record.source?.headings) {
+      return hit.text;
+    }
+  }
+  const text = [title, srcText, path, ...headingTrail(record), ...assigned].join("\n").toLocaleLowerCase();
+  if (record && typeof record === "object") {
+    mentionTextCache.set(record, { title, srcText, path, aKey, headingsRef: record.source?.headings, text });
+  }
+  return text;
 }
 
 // Top-level entries (with the rows nested under them: children and deeper list items) newest first by their latest
@@ -95,9 +111,25 @@ const mentionsPanel = {
     }
     const byTitle = (this.sortFor?.("mentions") || "activity") === "title", names = collator();
     const timeOf = this.mentionClock(tasks.map(record => record.id), byTitle);
+    let commentLatestByTask = null;
+    const ensureCommentTimes = () => {
+      if (commentLatestByTask) return commentLatestByTask;
+      commentLatestByTask = new Map();
+      for (const comment of snapshot.comments || []) {
+        const tid = comment.values?.taskId;
+        if (!tid) continue;
+        const tMs = Date.parse(comment.history?.at(-1)?.at || "") || 0;
+        if (tMs > (commentLatestByTask.get(tid) || 0)) commentLatestByTask.set(tid, tMs);
+      }
+      return commentLatestByTask;
+    };
     const ordered = [...groups].map(([path, records]) => {
-      const notified = Math.max(0, ...records.map(record => timeOf(record.id)));
-      return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot) };
+      let notified = 0;
+      for (let i = 0; i < records.length; i++) {
+        const tm = timeOf(records[i].id);
+        if (tm > notified) notified = tm;
+      }
+      return { path, records, notified, activity: byTitle || notified ? 0 : this.mentionActivity(records, snapshot, ensureCommentTimes()) };
     }).sort((a, b) => (byTitle ? datedFirst(fileName(a.path), fileName(b.path)) || names.compare(fileName(a.path), fileName(b.path))
       : Number(!a.notified) - Number(!b.notified) || b.notified - a.notified || b.activity - a.activity) || a.path.localeCompare(b.path));
     const compact = this.opt("density", "mentions") === "compact", lang = language();
@@ -111,6 +143,7 @@ const mentionsPanel = {
         if (p) docTaskCounts.set(p, (docTaskCounts.get(p) || 0) + 1);
       }
     }
+    const sharedLinkRefusal = tasks.length ? this.mentionSharedLinkAccess(snapshot) : undefined;
     // Kind | heading trail and text | people | when; convert, link and the menu show on hover.
     const groupSpecs = !tasks.length ? [] : ordered.map(({ path, records }) => {
       const first = records[0], folder = path.split("/").slice(0, -1).join("/");
@@ -135,7 +168,7 @@ const mentionsPanel = {
         },
         rowKey: ({ record }) => record.id,
         rowSig: ({ record, depth }) => {
-          const assignees = assigneesOf(record), access = this.mentionActionAccess(record, snapshot);
+          const assignees = assigneesOf(record), access = this.mentionActionAccess(record, snapshot, sharedLinkRefusal);
           return JSON.stringify([
             record.heads, record.values?.title, record.nativeKind, record.source,
             Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id),
@@ -145,7 +178,7 @@ const mentionsPanel = {
             this.mentionErrors?.get(record.id)?.text || "", compact, lang,
           ]);
         },
-        renderRow: (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id)),
+        renderRow: (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id), docTaskCounts, sharedLinkRefusal),
       };
     });
     syncPanelGroups(this, {
@@ -173,38 +206,52 @@ const mentionsPanel = {
   },
 
   // Most recent activity: the source file's modification time or the latest comment on one of its mentions.
-  mentionActivity(records, snapshot) {
-    const path = records[0].source?.path || "", ids = new Set(records.map(record => record.id));
+  mentionActivity(records, snapshot, commentLatestByTask = null) {
+    const path = records[0].source?.path || "";
     let latest = Number(this.app.vault?.getAbstractFileByPath?.(path)?.stat?.mtime) || 0;
+    if (commentLatestByTask) {
+      for (let i = 0; i < records.length; i++) {
+        const tm = commentLatestByTask.get(records[i].id) || 0;
+        if (tm > latest) latest = tm;
+      }
+      return latest;
+    }
+    const ids = new Set(records.map(record => record.id));
     for (const comment of snapshot.comments || []) {
       if (ids.has(comment.values?.taskId)) latest = Math.max(latest, Date.parse(comment.history?.at(-1)?.at || "") || 0);
     }
     return latest;
   },
 
-  mentionActionAccess(record, snapshot) {
+  mentionSharedLinkAccess(snapshot) {
+    if (!snapshot.canWrite) return null;
+    const api = this.plugin.provider?.() || null;
+    if (!api?.access || typeof api.access.can !== "function") return null;
+    const app = this.app || this.plugin.app;
+    const candidates = (snapshot.tasks || []).filter(task => !MENTION_KINDS.includes(task.nativeKind) && !conflicted(task) && task.source?.personal && canEdit(task, snapshot.actor));
+    if (candidates.length) {
+      const anyAllowed = candidates.some(task => !noteAccessRefusal(app, api, task.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(task) }));
+      return anyAllowed ? null : noteAccessRefusal(app, api, candidates[0].source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(candidates[0]) });
+    }
+    const probeTarget = taskCreateTargetPath(app, api, snapshot, {}, {}) || `${MEMBER_ROOT}/`;
+    const probe = noteAccessRefusal(app, api, probeTarget, { action: "edit", actor: snapshot.actor });
+    return probe && ["loading", "unknown", "protected", "folder"].includes(probe.verdict?.reason) ? probe : null;
+  },
+
+  mentionActionAccess(record, snapshot, precomputedLink = undefined) {
     if (!snapshot.canWrite || conflicted(record)) return { convert: null, link: null };
     const api = this.plugin.provider?.() || null;
     if (!api?.access || typeof api.access.can !== "function") return { convert: null, link: null };
     const app = this.app || this.plugin.app;
     const promoteTarget = taskCreateTargetPath(app, api, snapshot, { assignees: record.assignees || [] }, { candidate: record }) || `${MEMBER_ROOT}/`;
     const convert = noteAccessRefusal(app, api, promoteTarget, { action: "edit", actor: snapshot.actor });
-    const candidates = (snapshot.tasks || []).filter(task => !MENTION_KINDS.includes(task.nativeKind) && !conflicted(task) && task.source?.personal && canEdit(task, snapshot.actor));
-    let link = null;
-    if (candidates.length) {
-      const anyAllowed = candidates.some(task => !noteAccessRefusal(app, api, task.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(task) }));
-      if (!anyAllowed) link = noteAccessRefusal(app, api, candidates[0].source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(candidates[0]) });
-    } else {
-      const probeTarget = taskCreateTargetPath(app, api, snapshot, {}, {}) || `${MEMBER_ROOT}/`;
-      const probe = noteAccessRefusal(app, api, probeTarget, { action: "edit", actor: snapshot.actor });
-      if (probe && ["loading", "unknown", "protected", "folder"].includes(probe.verdict?.reason)) link = probe;
-    }
+    const link = precomputedLink !== undefined ? precomputedLink : this.mentionSharedLinkAccess(snapshot);
     return { convert, link };
   },
 
   // A mention: its kind, the heading trail and its first line (the rest on a second line), whom it names, when Notify
   // told the reader; convert and link on hover. A document card (the whole note assigned) names how many tasks it holds.
-  renderMentionRow(body, record, snapshot, depth, notified) {
+  renderMentionRow(body, record, snapshot, depth, notified, docTaskCounts = null, precomputedLink = undefined) {
     const [kind, label, icon] = granularity(record), lines = textLines(record), trail = breadcrumb(record).join(" › ");
     const row = itemRow(body, { focusKey: `${record.id}-row`, className: "orbit-board-mention", onOpen: () => this.openMention(record) });
     row.dataset.kind = kind; row.style.setProperty("--orbit-board-depth", String(depth));
@@ -215,7 +262,9 @@ const mentionsPanel = {
     kit.el(title, "span", "orbit-board-title", text).title = lines.join("\n") || text;
     const marks = kit.el(title, "span", "orbit-board-marks");
     if (kind === "document") {
-      const count = snapshot.tasks.filter(item => !MENTION_KINDS.includes(item.nativeKind) && (item.parentId || item.values.parentId) === record.id).length;
+      const count = docTaskCounts
+        ? (docTaskCounts.get(record.id) || 0)
+        : snapshot.tasks.filter(item => !MENTION_KINDS.includes(item.nativeKind) && (item.parentId || item.values.parentId) === record.id).length;
       if (count) {
         const show = kit.button(marks, { label: t("Contains {count} tasks", { count }), icon: "list-checks", variant: "quiet", size: "small", tooltip: t("Show this document's tasks"),
           onClick: event => { event.stopPropagation(); this.showDocumentTasks(record.source?.path || ""); } });
@@ -226,7 +275,7 @@ const mentionsPanel = {
     this.renderPeople(kit.cell(row, "mod-icon orbit-board-cell is-people"), assigneesOf(record), snapshot, { max: 3 });
     timeCell(row, notified);
     const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions"), blocked = !snapshot.canWrite || conflicted(record);
-    const access = this.mentionActionAccess(record, snapshot);
+    const access = this.mentionActionAccess(record, snapshot, precomputedLink);
     const convert = kit.iconButton(actions, { icon: "list-plus", label: t("Convert to task"), size: "small", onClick: () => this.attemptMention(record.id, "Convert to task", () => this.plugin.promote(record)) });
     convert.disabled = blocked || Boolean(access.convert); convert.dataset.focusKey = `${record.id}-promote`;
     if (access.convert) convert.title = access.convert.text;

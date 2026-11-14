@@ -24,6 +24,10 @@ function globToRegExp(glob) {
   return new RegExp(`^${source}$`, 'iu');
 }
 
+const SIMPLE_CASE = /^[\x00-\x7f\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]*$/;
+const DATE_KEY_CACHE = new Map();
+const MAX_DATE_CACHE = 8192;
+
 // One pattern: { negated, anchored, foldersOnly, literal, regex }, or null when nothing is left of it.
 function parsePattern(pattern) {
   let text = pattern.trim();
@@ -34,7 +38,28 @@ function parsePattern(pattern) {
   const anchored = text.includes('/');
   text = text.replace(/^\/+/, '');
   if (!text) return null;
-  return { negated, anchored, foldersOnly, literal: anchored && !/[*?]/.test(text) ? text.toLowerCase() : null, regex: globToRegExp(text) };
+  const hasWildcard = /[*?]/.test(text);
+  const simple = SIMPLE_CASE.test(text);
+  const literal = anchored && !hasWildcard ? text.toLowerCase() : null;
+  let exactName = null;
+  let suffixName = null;
+  let prefixName = null;
+  if (!anchored && simple) {
+    if (!hasWildcard) exactName = text.toLowerCase();
+    else if (text.startsWith('*') && !/[*?]/.test(text.slice(1))) suffixName = text.slice(1).toLowerCase();
+    else if (text.endsWith('*') && !/[*?]/.test(text.slice(0, -1))) prefixName = text.slice(0, -1).toLowerCase();
+  }
+  return {
+    negated,
+    anchored,
+    foldersOnly,
+    literal,
+    simpleLiteral: simple && literal !== null,
+    exactName,
+    suffixName,
+    prefixName,
+    regex: globToRegExp(text),
+  };
 }
 
 // The lines of a text, without the empty string after a final line break.
@@ -77,6 +102,39 @@ function withoutConflict(text) {
 // trailing slash limits it to folders. `!` sends matches to Human; `#` starts a remark.
 // Lines starting with `record:` or `audit:` mark records and audits and never change a section.
 // Git's conflict markers are skipped, so the lines from both sides of a conflict apply.
+function compileRules(rules) {
+  const pathMap = new Map();
+  const nameMap = new Map();
+  const otherRules = [];
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i];
+    Object.defineProperty(rule, '_idx', { value: i, enumerable: false, configurable: true });
+    if (rule.simpleLiteral) {
+      let entry = pathMap.get(rule.literal);
+      if (!entry) {
+        entry = { fileHit: null, folderHit: null };
+        pathMap.set(rule.literal, entry);
+      }
+      entry.folderHit = rule;
+      if (!rule.foldersOnly) entry.fileHit = rule;
+    } else if (rule.exactName !== null && rule.exactName !== undefined) {
+      let entry = nameMap.get(rule.exactName);
+      if (!entry) {
+        entry = { fileHit: null, folderHit: null };
+        nameMap.set(rule.exactName, entry);
+      }
+      entry.folderHit = rule;
+      if (!rule.foldersOnly) entry.fileHit = rule;
+    } else {
+      otherRules.push(rule);
+    }
+  }
+  otherRules.reverse();
+  const compiled = { pathMap, nameMap, otherRules };
+  Object.defineProperty(rules, '_compiled', { value: compiled, enumerable: false, configurable: true });
+  return compiled;
+}
+
 // A line may be a { text, source, line } record, which the parsed rule keeps, so that the
 // settings can say which line placed an item.
 function parseRules(lines) {
@@ -92,12 +150,17 @@ function parseRules(lines) {
       anchored: pattern.anchored,
       foldersOnly: pattern.foldersOnly,
       literal: pattern.literal,
+      simpleLiteral: pattern.simpleLiteral,
+      exactName: pattern.exactName,
+      suffixName: pattern.suffixName,
+      prefixName: pattern.prefixName,
       regex: pattern.regex,
       text,
       source: typeof entry === 'string' ? null : entry?.source ?? null,
       line: typeof entry === 'string' ? null : entry?.line ?? null,
     });
   }
+  compileRules(rules);
   return rules;
 }
 
@@ -116,26 +179,96 @@ function parseKindRules(lines) {
       anchored: pattern.anchored,
       foldersOnly: pattern.foldersOnly,
       literal: pattern.literal,
+      simpleLiteral: pattern.simpleLiteral,
+      exactName: pattern.exactName,
+      suffixName: pattern.suffixName,
+      prefixName: pattern.prefixName,
       regex: pattern.regex,
       text,
       source: typeof entry === 'string' ? null : entry?.source ?? null,
       line: typeof entry === 'string' ? null : entry?.line ?? null,
     });
   }
+  compileRules(rules);
   return rules;
 }
 
 // The last rule that matches an item at its own level, or null, as in .gitignore.
 // `skipPath` ignores literal rules that name exactly that path.
 function ruleMatch(rules, item, skipPath = null) {
-  const skip = skipPath?.toLowerCase();
-  let match = null;
-  for (const rule of rules) {
-    if (rule.foldersOnly && !item.folder) continue;
-    if (skip !== undefined && rule.literal === skip) continue;
-    if (rule.regex.test(rule.anchored ? item.path : item.name)) match = rule;
+  const len = rules.length;
+  if (!len) return null;
+  let lowerPath = item.lowerPath;
+  let lowerName = item.lowerName;
+  if (skipPath === null || skipPath === undefined) {
+    const compiled = rules._compiled ?? compileRules(rules);
+    let best = null;
+    let bestIdx = -1;
+    if (compiled.pathMap.size > 0) {
+      if (lowerPath === undefined) lowerPath = String(item.path ?? '').toLowerCase();
+      const entry = compiled.pathMap.get(lowerPath);
+      if (entry) {
+        const hit = item.folder ? entry.folderHit : entry.fileHit;
+        if (hit) {
+          best = hit;
+          bestIdx = hit._idx;
+        }
+      }
+    }
+    if (compiled.nameMap.size > 0) {
+      if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
+      const entry = compiled.nameMap.get(lowerName);
+      if (entry) {
+        const hit = item.folder ? entry.folderHit : entry.fileHit;
+        if (hit && hit._idx > bestIdx) {
+          best = hit;
+          bestIdx = hit._idx;
+        }
+      }
+    }
+    const others = compiled.otherRules;
+    for (let i = 0; i < others.length; i++) {
+      const rule = others[i];
+      if (rule._idx <= bestIdx) break;
+      if (rule.foldersOnly && !item.folder) continue;
+      let hit = false;
+      if (rule.suffixName !== null && rule.suffixName !== undefined) {
+        if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
+        hit = lowerName.endsWith(rule.suffixName);
+      } else if (rule.prefixName !== null && rule.prefixName !== undefined) {
+        if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
+        hit = lowerName.startsWith(rule.prefixName);
+      } else {
+        hit = rule.regex.test(rule.anchored ? item.path : item.name);
+      }
+      if (hit) return rule;
+    }
+    return best;
   }
-  return match;
+  const skip = skipPath.toLowerCase();
+  for (let i = len - 1; i >= 0; i--) {
+    const rule = rules[i];
+    if (rule.foldersOnly && !item.folder) continue;
+    if (rule.literal === skip) continue;
+    let hit = false;
+    if (rule.simpleLiteral) {
+      if (lowerPath === undefined) lowerPath = String(item.path ?? '').toLowerCase();
+      hit = lowerPath === rule.literal;
+    } else if (rule.exactName !== null && rule.exactName !== undefined) {
+      if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
+      hit = lowerName === rule.exactName;
+    } else if (rule.suffixName !== null && rule.suffixName !== undefined) {
+      if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
+      hit = lowerName.endsWith(rule.suffixName);
+    } else if (rule.prefixName !== null && rule.prefixName !== undefined) {
+      if (lowerName === undefined) lowerName = String(item.name ?? '').toLowerCase();
+      hit = lowerName.startsWith(rule.prefixName);
+    } else {
+      hit = rule.regex.test(rule.anchored ? item.path : item.name);
+    }
+    if (hit) return rule;
+  }
+  return null;
 }
 
 function ruleSection(rules, item, skipPath = null) {
@@ -204,24 +337,71 @@ function kindRulesFor(text, deviceLines, item, kind, set, parentKind, target = '
 }
 
 function dateKey(name) {
-  const match = DATED_NAME.exec(String(name ?? ''));
-  if (!match) return null;
-  const [, year, m1, d1, m2, d2, m3] = match;
-  return `${year}${m1 ?? m2 ?? m3}${d1 ?? d2 ?? '00'}`;
+  const str = typeof name === 'string' ? name : String(name ?? '');
+  if (str.length < 7) return null;
+  const c0 = str.charCodeAt(0);
+  if (c0 < 48 || c0 > 57) return null;
+  let cached = DATE_KEY_CACHE.get(str);
+  if (cached !== undefined) return cached;
+  const match = DATED_NAME.exec(str);
+  if (!match) {
+    cached = null;
+  } else {
+    const [, year, m1, d1, m2, d2, m3] = match;
+    cached = `${year}${m1 ?? m2 ?? m3}${d1 ?? d2 ?? '00'}`;
+  }
+  if (DATE_KEY_CACHE.size >= MAX_DATE_CACHE) DATE_KEY_CACHE.clear();
+  DATE_KEY_CACHE.set(str, cached);
+  return cached;
+}
+
+function reorderDatedGroup(result, slots, keys) {
+  const count = slots.length;
+  const order = new Array(count);
+  for (let i = 0; i < count; i++) order[i] = i;
+  order.sort((a, b) => (keys[a] === keys[b] ? a - b : keys[a] < keys[b] ? 1 : -1));
+  const picked = new Array(count);
+  for (let i = 0; i < count; i++) picked[i] = result[slots[order[i]]];
+  for (let i = 0; i < count; i++) result[slots[i]] = picked[i];
 }
 
 function newestFirst(items, isFolder, nameOf) {
-  const result = [...items];
-  for (const folders of [true, false]) {
-    const slots = [];
-    result.forEach((item, index) => {
-      if (isFolder(item) === folders && dateKey(nameOf(item)) !== null) slots.push(index);
-    });
-    if (slots.length < 2) continue;
-    const dated = slots.map((index, order) => ({ item: result[index], key: dateKey(nameOf(result[index])), order }))
-      .sort((a, b) => (a.key === b.key ? a.order - b.order : a.key < b.key ? 1 : -1));
-    slots.forEach((index, at) => { result[index] = dated[at].item; });
+  const len = items.length;
+  if (len < 2) return items.slice();
+  let folderSlots = null;
+  let folderKeys = null;
+  let foldersOrdered = true;
+  let fileSlots = null;
+  let fileKeys = null;
+  let filesOrdered = true;
+  for (let i = 0; i < len; i++) {
+    const item = items[i];
+    const folder = isFolder(item);
+    const key = dateKey(nameOf(item));
+    if (key === null) continue;
+    if (folder) {
+      if (!folderSlots) {
+        folderSlots = [i];
+        folderKeys = [key];
+      } else {
+        if (foldersOrdered && folderKeys[folderKeys.length - 1] < key) foldersOrdered = false;
+        folderSlots.push(i);
+        folderKeys.push(key);
+      }
+    } else if (!fileSlots) {
+      fileSlots = [i];
+      fileKeys = [key];
+    } else {
+      if (filesOrdered && fileKeys[fileKeys.length - 1] < key) filesOrdered = false;
+      fileSlots.push(i);
+      fileKeys.push(key);
+    }
   }
+  const sortFolders = folderSlots !== null && folderSlots.length > 1 && !foldersOrdered;
+  const sortFiles = fileSlots !== null && fileSlots.length > 1 && !filesOrdered;
+  const result = items.slice();
+  if (sortFolders) reorderDatedGroup(result, folderSlots, folderKeys);
+  if (sortFiles) reorderDatedGroup(result, fileSlots, fileKeys);
   return result;
 }
 

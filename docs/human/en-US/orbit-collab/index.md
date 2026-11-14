@@ -1,0 +1,75 @@
+---
+added: 2026-11-15
+origin: agent
+status: review
+---
+
+# Orbit Collab Overview & Quickstart
+
+English | [简体中文](../../zh-CN/orbit-collab/index.md) · [Agent specifications](../../../agent/orbit-collab/README.md)
+
+> [!CAUTION]
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code and is open for team review.
+
+**Orbit Collab** (`0.1.0-dev.9`) is a suite of ten Obsidian desktop plugins built for teams where people and AI agents share a Git-backed knowledge vault. Every note stays a plain Markdown file on your disk, every collaboration record lives in transparent Git history, and every team workflow—from inline margin comments to GitHub pull request handoffs—runs natively inside Obsidian without external SaaS lock-in.
+
+## Why Orbit Collab Exists
+
+Cloud wikis make real-time commenting and task tracking convenient, yet they trap your writing behind proprietary databases, lag on large repositories, and treat AI coding agents as second-class API scrapers. Plain Git + Obsidian gives you local speed and durable files, yet raw Git alone fails as soon as two teammates edit a note simultaneously, rename folders, or need structured review queues.
+
+Orbit Collab closes that gap without adding a central server:
+
+- **Local-first speed with automatic Git convergence**: Notes open instantaneously from disk while **Orbit Sync** merges prose word-by-word, reconciles YAML frontmatter and JSON records structurally, and patches open editor tabs without breaking your undo stack.
+- **Clear boundaries between human prose and agent state**: **Orbit Split View** separates human workspace areas from English agent documentation and memory folders, while **Orbit Identity** tracks authorship, review rounds, and path permissions.
+- **Structured team workflows without database lock-in**: Tasks, comments, reviews, decisions, and per-member notification watermarks live as deterministic files under the vault's collaboration store so offline work, branch audits, and recovery snapshots work out of the box.
+- **Built-in bridge from draft notes to engineering repos**: **Orbit Projects** links vault folders to GitHub repositories so teams can inspect issues and pull requests alongside design notes and publish vetted Markdown directly into clean branches.
+
+## Quickstart in Four Steps
+
+### 1. Verify Local Prerequisites
+
+Orbit Collab targets **Obsidian Desktop** (`1.7.7+`) on macOS, Linux, or Windows with **Git** installed locally. Clone your team vault repository and switch to the shared collaboration branch (named `collab` in standard Orbit vaults).
+
+### 2. Configure Your Git Identity
+
+Before launching Obsidian, verify that your vault repository sets your GitHub username or GitHub noreply email (`<id>+<login>@users.noreply.github.com`) in `git config user.email`. **Orbit Identity** reads this local Git configuration on startup to recognize your member profile, attribute edits, and filter your personal inbox.
+
+### 3. Enable the Suite Plugins
+
+When the ten suite plugins are installed under `.obsidian/plugins/` and enabled in Obsidian's Community Plugins panel, the workspace organizes itself automatically:
+
+- **Left sidebar**: **Orbit Split View** arranges your top-level folders into upper reference panes, middle domain panes, and a dedicated Agent section at the bottom.
+- **Status bar & right sidebar**: **Orbit Sync** displays live branch sync status, while **Orbit Notify** provides your unified To-do and Activity inbox.
+- **Editor margin**: **Orbit Comments** adds the sticky-note discussion rail and Git change indicator alongside open Markdown pages.
+
+### 4. Connect Optional GitHub Access
+
+If your team binds vault folders to GitHub repositories with **Orbit Projects**, no token copy-pasting is required when you already sign in via the GitHub CLI (`gh auth login`) or Git credential helpers. In auto mode, **Orbit Projects** matches your active vault Git identity to the right local GitHub credential automatically.
+
+## Suite Capabilities Matrix
+
+All ten plugins share a unified design system and capability bus while remaining modular—disabling any optional plugin never crashes its peers.
+
+| Plugin | Sidebar / Surface | Core Team Capability | Standalone Behavior |
+| --- | --- | --- | --- |
+| **Orbit Identity** | Settings, commands, background service | Resolves your GitHub login from Git config, manages team roster and folder ownership rules, stores collaboration events, and serves the local agent bridge. | Core provider for team identity and shared collaboration records. |
+| **Orbit Sync** | Status bar, sync popover, recovery modals | Runs background Git pull/merge/push cycles, performs 3-way word and structured merges, guards mass deletions and protected paths, and keeps `私有/` local-only. | Syncs any Git-backed Obsidian vault cleanly even without roster features. |
+| **Orbit Split View** | Left three-pane file explorer | Separates fixed reference folders, scrollable 26 px domain folder icons, and Agent folders; provides review/log filters and right-click pane options. | Works in any vault with customizable pane classification rules. |
+| **Orbit Board** | Dedicated board tab & sidebar views | Projects shared tasks into List, Table, Kanban Board, and Canvas Whiteboard layouts with dependencies, reminders, and personal board views. | Degrades gracefully to an informational empty state when Identity is off. |
+| **Orbit Comments** | Right editor margin rail & thread popover | Anchors sticky-note discussion threads, emoji reactions, page review verdicts, and inline Git line-change markers directly to prose passages. | Renders existing local state or pauses write actions when Identity is off. |
+| **Orbit Decisions** | Decision center view & embedded `/投票` cards | Runs single-choice and multiple-choice team votes (with Format 2 in-place editing, decision links, and tie-breaks), quorum rules, deadlines, and audit trajectories. | Reads decision records cleanly and enforces verified voter identity on ballots. |
+| **Orbit Notify** | Right sidebar inbox & full-tab analytics | Unifies mentions, assignments, reviews, and votes into an actionable To-do queue, deduplicates Git activity, and computes calibrated 6-dimension team stats. | Displays local Git statistics and notices available on disk. |
+| **Orbit Projects** | Project workspace view & folder context menu | Binds vault folders to GitHub repositories, triages issues and pull requests with ETag caching, and exports sanitized vault notes as pull requests. | Browses bound repositories with local GitHub credentials; fail-closed on shared writes. |
+| **Diagrams** | Reading view & Live Preview code blocks | Aligns Mermaid diagrams with Pele 1.8 light/dark typography, adds interactive pan/zoom/export controls, and renders vault-native heatmaps and folder trees. | Works standalone in any Obsidian vault with zero network access. |
+| **Orbit Cards** | Reading view & Live Preview embeds | Turns X (Twitter), GitHub issue/PR/repo links, and general URLs into clean, drag-resizable preview cards cached locally. | Works standalone in any Obsidian vault. |
+
+## Choose Your Next Guide
+
+Depending on what you want to accomplish today, jump straight to the matching deep dive:
+
+- **Understand how the pieces fit together and how your data stays safe**: Read [Architecture & Trust Model](architecture.md).
+- **Set up member permissions, troubleshoot sync holds, or recover a previous version**: Read [Identity & Sync Guide](identity-and-sync.md).
+- **Navigate Human vs. Agent folders, write portable diagrams, or embed rich link cards**: Read [Navigation & Rich Content](navigation-and-content.md).
+- **Track tasks on boards, comment in page margins, run a team vote, or read activity stats**: Read [Collaboration Workflows](collaboration-workflows.md).
+- **Bind a vault folder to GitHub, review pull requests, or publish a spec note to a repo**: Read [Projects & GitHub Guide](projects-and-github.md).
+- **Automate workflows or extend plugin source code**: Switch to the [Orbit Collab Agent Specifications](../../../agent/orbit-collab/README.md).

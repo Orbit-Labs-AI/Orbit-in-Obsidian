@@ -14,6 +14,13 @@ working-tree changes.
 - Update both language versions in the same change. Keep features, requirements,
   commands, defaults, configuration, privacy, limitations, and uninstall steps
   equivalent; a translation cannot be just a summary or redirect.
+- **Mandatory same-round documentation rule:** Every feature, behavior, UI surface,
+  command, setting, plugin API, or agent bridge change MUST update both the
+  repository documentation (`docs/agent/`, `docs/human/en-US/`, `docs/human/zh-CN/`,
+  and the affected root/package `README.md` + `README.zh-CN.md`) and the
+  corresponding TeamHub member usage guides in the **same development round**
+  before the task is marked complete. Read [docs/README.md](docs/README.md) and
+  follow [documentation-maintenance.md](docs/agent/orbit-collab/documentation-maintenance.md).
 - Put reciprocal language links near the top. Link to the matching language when
   a counterpart exists. Add new tools to both root README directories.
 - Preserve non-English translation examples, regression fixtures, Unicode
@@ -33,7 +40,8 @@ working-tree changes.
   `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`,
   `orbit-personal` (Orbit Personal, five plugins for one person's vault with their
   own sources, derived from the collaboration suite and no longer following it) and
-  `orbit-collab` (the Orbit collaboration suite: its core and ten plugins, Split
+  `orbit-collab` (the Orbit collaboration suite: shared `Obsidian/orbit-core`,
+  `Obsidian/orbit-collab-core` and ten plugins, Split
   Explorer included from suite 0.0.3, Diagrams from suite 0.0.5, Tweet Card
   (renamed Orbit Cards in the 0.1.0 development builds) from suite 0.0.6 and
   Orbit Projects from the 0.1.0 development builds; the former `split-explorer`,

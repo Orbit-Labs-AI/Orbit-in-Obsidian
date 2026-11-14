@@ -1,0 +1,44 @@
+# Orbit Core
+
+English | [简体中文](README.zh-CN.md)
+
+Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers, statistics engine, modular CSS layers, CommonJS bundler, and CLI bridge transport for Orbit's Obsidian desktop suites (**[Orbit Collab](../orbit-collab-core/README.md)** and **Orbit Personal**).
+
+`Obsidian/orbit-core` is an internal foundation library, **not** an installable Obsidian plugin. For product guides and full engineering specifications, see the **[Orbit Tools Documentation Library](../../docs/README.md)**, [Architecture & Trust Model](../../docs/human/en-US/orbit-collab/architecture.md), and [Architecture and Contracts](../../docs/agent/orbit-collab/architecture-and-contracts.md).
+
+## Role and Dependency Boundaries
+
+- **Shared across product lines.** Both `orbit-collab` and `orbit-personal` build against `Obsidian/orbit-core/`. In `scripts/release-policy.mjs`, changes under `Obsidian/orbit-core/` ship alongside whichever product branch (`orbit-collab` or `orbit-personal`) is releasing, never as an unattached governance-only release.
+- **Zero runtime npm packages.** Modules use only Node built-ins (`node:*`) and Obsidian desktop host externals (`obsidian`, `electron`, `@codemirror/*`, `@lezer/*`).
+- **One-way dependency direction.** Core modules (outside `collab/` and `locales/collab/`) must never import from `Obsidian/orbit-collab-core/` or any plugin folder.
+
+## Subpackage Layout
+
+| Folder | Responsibility |
+| --- | --- |
+| `build/` | Single-file CommonJS bundler (`bundler.mjs`) and dependency-graph CSS layer resolver (`styleLayersForModules()`), injecting standalone `orbit-core-styles` blocks into each plugin's `styles.css`. |
+| `runtime/` | Frozen `app.orbit` capability registry (`capabilities.js`: `collab`, `standalone`, `personal` modes), structured two-tier diagnostics with laptop-sleep detection (`diagnostics.js`, `SINK_VERSION = 2`), GitHub login validation (`login.js`), localization (`i18n.js`), and secret storage wrappers. |
+| `storage/` | Atomic file writes, JSON Lines stream readers, `mtime + size` caches, and cold archive helpers. |
+| `markdown/` | YAML frontmatter parsing (`splitFrontmatter`), mention span extraction, hidden/archived/protected path checks, and sanitized DOM/Markdown helpers. |
+| `ui/` | Shared UI kit (`ui-kit.js`), dashboard tiles and SVG charts (`ui-widgets.js`, `ui-charts.js`), modals, pickers, date picker, virtualized windowed lists (`windowed-list.js`), and trajectory timelines. |
+| `stats/` | Pure numeric scoring curves (`sqrt`), daily caps, heat levels, and keyword term ranking. |
+| `collab/` | Shared collaboration primitives (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `trajectory.js`, `vault-paths.js`). |
+| `locales/` | Interface string catalogs split cleanly into `shared/`, `collab/`, and `personal/`. |
+| `styles/` | Modular design-system CSS layers (`tokens.css`, `collab-people.css`, `panel.css`, `modals.css`, `cards.css`, `markdown.css`, `charts.css`, `date-picker.css`, `pickers.css`, `trajectory.css`, `windowed-list.css`, `changes.css`). |
+| `node/` | Verified temp-file SHA-256 CLI bridge transport (`agent.mjs`, max 128 KiB, `0700` temp directory) avoiding `obsidian eval` inline chunk truncation. |
+| `test/` | Node unit tests covering bundler resolution, capability boundaries, diagnostics redaction/sleep-guard, and core utilities. |
+
+## Build and Verification
+
+From the repository root (Node.js 22.19+):
+
+```sh
+node Obsidian/orbit-collab-core/build.mjs
+node Obsidian/orbit-collab-core/build.mjs --check
+node --test Obsidian/orbit-core/test/*.test.*
+pnpm --dir Obsidian/orbit-collab-core test
+```
+
+## License
+
+[MIT](../../LICENSE) © 2026 Orbit Labs.

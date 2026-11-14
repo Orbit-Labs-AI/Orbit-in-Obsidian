@@ -35,7 +35,7 @@ const NEVER_SHOWN = new Set(['.git', '.ds_store', 'thumbs.db']);
 const TRASH_DIR = '.trash';
 const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
 const PENDING_TIMEOUT = 10e3;
-const CORE_MENU_SOURCES = Object.freeze(['file-explorer-context-menu', 'more-options', 'tab-header']);
+const CORE_MENU_SOURCES = Object.freeze(['file-explorer-context-menu', 'file-explorer', 'more-options', 'tab-header']);
 const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore', 'drop', 'fold']);
 const FS_KINDS = new Set(['path', 'mkdir', 'rmdir']);
 const PATH_TIMEOUT = 10e3;

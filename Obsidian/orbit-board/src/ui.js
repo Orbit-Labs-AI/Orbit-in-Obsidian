@@ -83,7 +83,10 @@ function titleCase(value) {
 }
 
 function conflicted(record) {
-  return Object.keys(record?.conflicts || {}).length > 0;
+  const c = record?.conflicts;
+  if (!c) return false;
+  for (const key in c) if (Object.prototype.hasOwnProperty.call(c, key)) return true;
+  return false;
 }
 
 function same(a, b) {
@@ -122,8 +125,11 @@ function taskTitle(record) {
 }
 
 // Never use journal IDs, document hashes or generated filenames as UI labels.
+const FRIENDLY_ID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi;
 function friendly(value) {
-  return String(value ?? "").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi, t("Reference"));
+  const str = String(value ?? "");
+  if (str.length < 36) return str;
+  return str.replace(FRIENDLY_ID_RE, t("Reference"));
 }
 function sourceLabel(record) {
   return record?.source?.managed ? taskTitle(record) : friendly(record?.source?.path || record?.values?.note || "");
@@ -497,25 +503,81 @@ function emptyFilters() {
   return Object.fromEntries(FILTER_FIELDS.map((field) => [field, ""]));
 }
 
-// Members by login, sorted, once per snapshot (snapshots are cached per data revision): every card's people line asks.
+function mixTaskStr(h, s) {
+  if (typeof s !== "string" || !s.length) return (Math.imul(h ^ 23, 16777619)) >>> 0;
+  const n = s.length;
+  h = Math.imul(h ^ n, 16777619);
+  h = Math.imul(h ^ s.charCodeAt(0), 16777619);
+  h = Math.imul(h ^ s.charCodeAt(n - 1), 16777619);
+  return (Math.imul(h ^ s.charCodeAt(n >> 1), 16777619)) >>> 0;
+}
+
+function membersStamp(members) {
+  let h = 2166136261;
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i];
+    h = mixTaskStr(h, m?.id);
+    h = mixTaskStr(h, m?.values?.label);
+    if (conflicted(m)) h = Math.imul(h ^ 7, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+// Members by login, sorted, once per snapshot (or underlying members array + actor): every card's people line asks.
 const memberCache = new WeakMap();
-function memberEntries(snapshot) {
-  if (memberCache.has(snapshot)) return memberCache.get(snapshot);
+const memberArrayCache = new WeakMap();
+const memberRawLabelMaps = new WeakMap();
+
+function computeMemberData(snapshot) {
   const members = new Map();
-  for (const member of snapshot.members) {
-    if (!conflicted(member)) members.set(member.id, member.values.label || member.id);
+  for (const member of snapshot.members || []) {
+    if (!conflicted(member)) members.set(member.id, member.values?.label || member.id);
   }
   // Source mentions are not membership records.
   if (snapshot.actor && !members.has(snapshot.actor)) members.set(snapshot.actor, snapshot.actor);
   const entries = [...members].sort(([a], [b]) => a.localeCompare(b)).map(([id, label]) => [id, label === id ? `@${id}` : `${label} · @${id}`]);
-  memberCache.set(snapshot, entries);
-  return entries;
+  const index = new Map(entries);
+  return { entries, index, rawLabels: members };
+}
+
+function memberData(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") return { entries: [], index: new Map(), rawLabels: new Map() };
+  const hit = memberCache.get(snapshot);
+  if (hit) return hit;
+  const list = snapshot.members;
+  if (Array.isArray(list)) {
+    const actor = snapshot.actor || "";
+    const stamp = membersStamp(list);
+    let byActor = memberArrayCache.get(list);
+    const arrHit = byActor?.get(actor);
+    if (arrHit && arrHit.len === list.length && arrHit.stamp === stamp) {
+      memberCache.set(snapshot, arrHit.data);
+      return arrHit.data;
+    }
+    const data = computeMemberData(snapshot);
+    if (!byActor) { byActor = new Map(); memberArrayCache.set(list, byActor); }
+    byActor.set(actor, { len: list.length, stamp, data });
+    memberCache.set(snapshot, data);
+    return data;
+  }
+  const data = computeMemberData(snapshot);
+  memberCache.set(snapshot, data);
+  return data;
+}
+
+function memberEntries(snapshot) {
+  return memberData(snapshot).entries;
 }
 // The same members as a Map from login to label, once per snapshot.
-const memberMaps = new WeakMap();
 function memberIndex(snapshot) {
-  if (!memberMaps.has(snapshot)) memberMaps.set(snapshot, new Map(memberEntries(snapshot)));
-  return memberMaps.get(snapshot);
+  return memberData(snapshot).index;
+}
+function memberLabelMap(snapshot) {
+  const hit = memberRawLabelMaps.get(snapshot);
+  if (hit) return hit;
+  const raw = memberData(snapshot).rawLabels;
+  if (snapshot && typeof snapshot === "object") memberRawLabelMaps.set(snapshot, raw);
+  return raw;
 }
 
 function assigneesOf(task) {
@@ -527,17 +589,104 @@ function hasOnlyUnregisteredAssignees(task, members) {
   return assigned.length > 0 && !assigned.some(id => members.has(id));
 }
 
-// What a snapshot knows about relations (relevance.js), built once per snapshot: the mentions a task converted or
-// linked, and the documents assigned to each member.
+function tasksStamp(tasks) {
+  let h = 2166136261;
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i];
+    if (!t) { h = Math.imul(h ^ 11, 16777619) >>> 0; continue; }
+    const v = t.values || {};
+    h = mixTaskStr(h, t.id);
+    h = mixTaskStr(h, t.heads?.[0]);
+    h = mixTaskStr(h, t.nativeKind);
+    h = mixTaskStr(h, v.status);
+    h = mixTaskStr(h, v.priority);
+    h = mixTaskStr(h, v.parentId);
+    h = mixTaskStr(h, v.due);
+    h = mixTaskStr(h, v.project);
+    h = mixTaskStr(h, v.title);
+    h = mixTaskStr(h, v.sourceId);
+    const flags = (v.archived ? 1 : 0) | (conflicted(t) ? 2 : 0) | ((t.assignees?.length || (v.assignee ? 1 : 0)) << 2)
+      | ((v.blockedBy?.length || 0) << 6) | ((v.related?.length || 0) << 10) | ((v.mentions?.length || 0) << 14) | ((v.labels?.length || 0) << 18);
+    h = Math.imul(h ^ flags, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+const taskIndexCache = new WeakMap();
+
+function taskIndexOf(tasks) {
+  if (!Array.isArray(tasks)) return null;
+  const stamp = tasksStamp(tasks);
+  const hit = taskIndexCache.get(tasks);
+  if (hit && hit.len === tasks.length && hit.stamp === stamp) return hit;
+  const byId = new Map();
+  const progressById = new Map();
+  const reverseRelatedById = new Map();
+  for (let i = 0; i < tasks.length; i++) {
+    const record = tasks[i];
+    if (!record?.id) continue;
+    byId.set(record.id, record);
+    const v = record.values;
+    if (!v) continue;
+    const isMent = record.nativeKind === "mention" || record.nativeKind === "request";
+    const parentId = v.parentId;
+    if (parentId && parentId !== record.id && !isMent && v.status !== "canceled" && !v.archived) {
+      let prog = progressById.get(parentId);
+      if (!prog) { prog = { done: 0, total: 0 }; progressById.set(parentId, prog); }
+      prog.total++;
+      if (v.status === "done") prog.done++;
+    }
+    const rel = v.related;
+    if (Array.isArray(rel) && rel.length) {
+      for (let j = 0; j < rel.length; j++) {
+        const target = rel[j];
+        if (!target || target === record.id) continue;
+        let arr = reverseRelatedById.get(target);
+        if (!arr) { arr = []; reverseRelatedById.set(target, arr); }
+        arr.push(record.id);
+      }
+    }
+  }
+  const assigned = new Map();
+  const converted = relevance.convertedMentions(tasks);
+  const relationCtx = {
+    converted,
+    assigned: login => {
+      let set = assigned.get(login);
+      if (!set) { set = relevance.assignedDocuments(tasks, login); assigned.set(login, set); }
+      return set;
+    },
+  };
+  const entry = {
+    len: tasks.length,
+    stamp,
+    byId,
+    progressById,
+    reverseRelatedById,
+    relationCtx,
+    visibleCache: new Map(),
+  };
+  taskIndexCache.set(tasks, entry);
+  return entry;
+}
+
+// What a snapshot knows about relations (relevance.js), built once per snapshot/tasks list: the mentions a task converted
+// or linked, and the documents assigned to each member.
 const relationCache = new WeakMap();
 function relations(snapshot) {
   let context = relationCache.get(snapshot);
   if (!context) {
-    const tasks = snapshot.tasks || [], assigned = new Map();
-    context = { converted: relevance.convertedMentions(tasks), assigned: login => {
-      if (!assigned.has(login)) assigned.set(login, relevance.assignedDocuments(tasks, login));
-      return assigned.get(login);
-    } };
+    const tasks = snapshot.tasks || [];
+    const idx = taskIndexOf(tasks);
+    if (idx) {
+      context = idx.relationCtx;
+    } else {
+      const assigned = new Map();
+      context = { converted: relevance.convertedMentions(tasks), assigned: login => {
+        if (!assigned.has(login)) assigned.set(login, relevance.assignedDocuments(tasks, login));
+        return assigned.get(login);
+      } };
+    }
     relationCache.set(snapshot, context);
   }
   return context;
@@ -552,46 +701,115 @@ function memberMatch(task, member, actor, context) {
   if (member.startsWith("@") && member !== "@me") return true;
   const login = member === "@me" ? actor : member;
   if (!login) return false;
-  if (MENTION_KINDS.includes(task.nativeKind)) {
+  if (task.nativeKind === "mention" || task.nativeKind === "request") {
     return relevance.mentionRelated(task, login, { converted: context.converted, assignedDocuments: context.assigned(login), broadcast: context.broadcast === true });
   }
-  return member === "@me" ? relevance.taskRelated(task, login) : assigneesOf(task).includes(login);
+  if (member === "@me") {
+    if (task.values.archived) return relevance.taskRelated({ ...task, values: { ...task.values, archived: false } }, login);
+    return relevance.taskRelated(task, login);
+  }
+  return assigneesOf(task).includes(login);
 }
 
 // A filter's values: a list (the Board's filters, 0.1.0-dev.6), or one text in which a saved view joins several values
 // with line breaks (journal views hold one text per field).
 const filterList = value => Array.isArray(value) ? value : value ? String(value).split("\n").filter(Boolean) : [];
 // Due date filters: overdue (open tasks only), due today, due within the next 7 days, no due date.
+function dueBounds() {
+  const now = new Date();
+  const today = localDay(now);
+  const soon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+  return { today, week: localDay(soon) };
+}
+function dueMatchWithBounds(value, kinds, today, week) {
+  const due = value.due || "";
+  for (let i = 0; i < kinds.length; i++) {
+    const kind = kinds[i];
+    if (kind === "none" ? !due
+      : kind === "overdue" ? (Boolean(due) && due < today && value.status !== "done" && value.status !== "canceled")
+      : kind === "today" ? due === today
+      : kind === "week" ? (Boolean(due) && due >= today && due <= week)
+      : false) return true;
+  }
+  return false;
+}
 function dueMatch(value, kinds) {
-  const today = localDay(), soon = new Date(); soon.setDate(soon.getDate() + 7);
-  const due = value.due || "", week = localDay(soon);
-  return kinds.some(kind => kind === "none" ? !due : kind === "overdue" ? isOverdue(value) : kind === "today" ? due === today : kind === "week" ? Boolean(due) && due >= today && due <= week : false);
+  const { today, week } = dueBounds();
+  return dueMatchWithBounds(value, kinds, today, week);
+}
+
+const haystackCache = new WeakMap();
+function taskSearchHaystack(task) {
+  const value = task.values;
+  const path = task.source?.path || "";
+  const labelsKey = Array.isArray(value.labels) && value.labels.length ? value.labels.join("\u0001") : "";
+  const hit = value && typeof value === "object" ? haystackCache.get(value) : null;
+  if (hit && hit.id === task.id && hit.path === path && hit.title === value.title && hit.desc === value.description
+    && hit.assignee === value.assignee && hit.project === value.project && hit.cycle === value.cycle && hit.note === value.note && hit.labelsKey === labelsKey) {
+    return hit.text;
+  }
+  const text = [task.id, value.title, value.description, value.assignee, value.project, value.cycle, path, value.note, ...(value.labels || [])]
+    .filter(Boolean)
+    .join("\n")
+    .toLocaleLowerCase();
+  if (value && typeof value === "object") {
+    haystackCache.set(value, { id: task.id, path, title: value.title, desc: value.description, assignee: value.assignee, project: value.project, cycle: value.cycle, note: value.note, labelsKey, text });
+  }
+  return text;
+}
+
+function compileTaskFilter(state, actor, context = {}) {
+  const f = state.filters;
+  const statuses = filterList(f.status);
+  const statusSet = statuses.length ? new Set(statuses) : null;
+  const showArchived = statusSet ? statusSet.has("archived") : false;
+  const priorities = filterList(f.priority);
+  const prioritySet = priorities.length ? new Set(priorities) : null;
+  const projects = filterList(f.project);
+  const projectSet = projects.length ? new Set(projects) : null;
+  const cycles = filterList(f.cycle);
+  const cycleSet = cycles.length ? new Set(cycles) : null;
+  const labels = filterList(f.label);
+  const labelSet = labels.length ? new Set(labels) : null;
+  const people = filterList(f.assignees);
+  const peopleUnassigned = people.includes("@unassigned");
+  const peopleSet = people.length ? new Set(people.filter(p => p !== "@unassigned")) : null;
+  const dueKinds = filterList(f.due);
+  const bounds = dueKinds.length ? dueBounds() : null;
+  const query = String(f.query || "").trim().toLocaleLowerCase();
+  const member = f.assignee;
+
+  return task => {
+    if (conflicted(task)) return false;
+    const value = task.values;
+    if (value.archived ? !showArchived : statusSet && !statusSet.has(value.status)) return false;
+    if (!memberMatch(task, member, actor, context)) return false;
+    if (prioritySet && !prioritySet.has(value.priority || "none")) return false;
+    if (projectSet && !projectSet.has(value.project || "")) return false;
+    if (cycleSet && !cycleSet.has(value.cycle || "")) return false;
+    if (labelSet) {
+      const taskLabels = value.labels;
+      if (!Array.isArray(taskLabels) || !taskLabels.length) return false;
+      let hit = false;
+      for (let i = 0; i < taskLabels.length; i++) if (labelSet.has(taskLabels[i])) { hit = true; break; }
+      if (!hit) return false;
+    }
+    if (people.length) {
+      const assigned = assigneesOf(task);
+      let ok = peopleUnassigned && assigned.length === 0;
+      if (!ok && peopleSet && peopleSet.size) {
+        for (let i = 0; i < assigned.length; i++) if (peopleSet.has(assigned[i])) { ok = true; break; }
+      }
+      if (!ok) return false;
+    }
+    if (bounds && !dueMatchWithBounds(value, dueKinds, bounds.today, bounds.week)) return false;
+    if (query && !taskSearchHaystack(task).includes(query)) return false;
+    return true;
+  };
 }
 
 function matches(task, state, actor, context = {}) {
-  const value = task.values;
-  const f = state.filters;
-  // Archived is a status: the status filter's Archived lists archived tasks, and every view without it hides them.
-  // Under Archived, "Related to me" asks whether the task was related before it was archived.
-  if (conflicted(task)) return false;
-  const statuses = filterList(f.status), archived = statuses.includes("archived");
-  if (value.archived ? !archived : statuses.length && !statuses.includes(value.status)) return false;
-  if (!memberMatch(value.archived ? { ...task, values: { ...value, archived: false } } : task, f.assignee, actor, context)) return false;
-  for (const key of ["priority", "project", "cycle"]) {
-    const list = filterList(f[key]);
-    if (list.length && !list.includes(key === "priority" ? value.priority || "none" : value[key] || "")) return false;
-  }
-  const labels = filterList(f.label);
-  if (labels.length && !(value.labels || []).some(label => labels.includes(label))) return false;
-  // The Filter popover's assignees (several members, or @unassigned): any of them.
-  const people = filterList(f.assignees);
-  if (people.length && !people.some(login => login === "@unassigned" ? !assigneesOf(task).length : assigneesOf(task).includes(login))) return false;
-  const due = filterList(f.due);
-  if (due.length && !dueMatch(value, due)) return false;
-  const query = String(f.query || "").trim().toLocaleLowerCase();
-  // The source path is searchable too, so a document's name or path finds the tasks written in it.
-  return !query || [task.id, value.title, value.description, value.assignee, value.project, value.cycle, task.source?.path, value.note, ...(value.labels || [])]
-    .some((part) => String(part || "").toLocaleLowerCase().includes(query));
+  return compileTaskFilter(state, actor, context)(task);
 }
 
 // Tasks reachable from `id` through `linked(task)` (the IDs a task points at), at any depth, without `id` itself:
@@ -623,15 +841,31 @@ function rank(record) {
 // When a task was created, for "Newest first": its `createdAt` (from 0.1.0), else a rank that is a timestamp (the
 // bridge's default rank was Date.now() and is −Date.now() from 0.1.0), else nothing. [known, value]: tasks with a time
 // come first, newest first; the others follow by rank, the highest (the latest added before 0.1.0) first.
+const createdKeyCache = new WeakMap();
+const PRIORITY_RANK = Object.freeze(Object.fromEntries(PRIORITIES.map((id, idx) => [id, idx])));
+
 function createdKey(record) {
-  const at = Date.parse(record.values?.createdAt || "");
-  if (Number.isFinite(at)) return [0, at];
+  const values = record.values;
+  if (values && typeof values === "object") {
+    const rawAt = values.createdAt || "";
+    const r = rank(record);
+    const hit = createdKeyCache.get(values);
+    if (hit && hit.rawAt === rawAt && hit.rank === r) return hit;
+    const at = rawAt ? Date.parse(rawAt) : NaN;
+    const entry = Number.isFinite(at) ? { rawAt, rank: r, known: 0, val: at }
+      : Math.abs(r) >= 1e11 ? { rawAt, rank: r, known: 0, val: Math.abs(r) }
+      : { rawAt, rank: r, known: 1, val: r };
+    createdKeyCache.set(values, entry);
+    return entry;
+  }
+  const at = Date.parse(values?.createdAt || "");
+  if (Number.isFinite(at)) return { known: 0, val: at };
   const value = rank(record);
-  return Math.abs(value) >= 1e11 ? [0, Math.abs(value)] : [1, value];
+  return Math.abs(value) >= 1e11 ? { known: 0, val: Math.abs(value) } : { known: 1, val: value };
 }
 function newerFirst(a, b) {
-  const [ka, va] = createdKey(a), [kb, vb] = createdKey(b);
-  return ka - kb || vb - va;
+  const ca = createdKey(a), cb = createdKey(b);
+  return ca.known - cb.known || cb.val - ca.val;
 }
 
 // rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI
@@ -644,15 +878,21 @@ function compareTasks(sortBy, updatedAt, direction) {
   return (a, b) => {
     let order = 0;
     if (sortBy === "priority") {
-      const pa = PRIORITIES.indexOf(a.values.priority), pb = PRIORITIES.indexOf(b.values.priority);
+      const pa = PRIORITY_RANK[a.values.priority] ?? -1, pb = PRIORITY_RANK[b.values.priority] ?? -1;
       order = Number(pa <= 0) - Number(pb <= 0) || sign * (pb - pa);
+    } else if (sortBy === "due") {
+      const da = a.values.due || "", db = b.values.due || "";
+      order = Number(!da) - Number(!db) || (da === db ? 0 : sign * (da < db ? -1 : 1));
+    } else if (sortBy === "updated" && updatedAt) {
+      order = sign * (updatedAt(b) - updatedAt(a));
+    } else if (sortBy === "rank") {
+      order = rank(a) - rank(b);
+    } else if (titles) {
+      order = sign * titles.compare(friendly(a.values.title), friendly(b.values.title));
+    } else if (sortBy === "created") {
+      order = sign * newerFirst(a, b);
     }
-    if (sortBy === "due") order = Number(!a.values.due) - Number(!b.values.due) || sign * String(a.values.due || "").localeCompare(String(b.values.due || ""));
-    if (sortBy === "updated" && updatedAt) order = sign * (updatedAt(b) - updatedAt(a));
-    if (sortBy === "rank") order = rank(a) - rank(b);
-    if (titles) order = sign * titles.compare(friendly(a.values.title), friendly(b.values.title));
-    if (sortBy === "created") order = sign * newerFirst(a, b);
-    return order || newerFirst(a, b) || rank(a) - rank(b) || a.id.localeCompare(b.id);
+    return order || newerFirst(a, b) || rank(a) - rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   };
 }
 // Names sort the way the UI language reads them (pinyin order in Chinese), with numbers in numeric order.
@@ -743,9 +983,15 @@ function dueLabel(value) {
   try { return date.toLocaleDateString(language() === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }); }
   catch { return value; }
 }
+const ZERO_PROGRESS = Object.freeze({ done: 0, total: 0 });
 // Prefer the store's progress; the fallback also counts task-like children that are neither canceled nor archived.
-function subtaskProgress(task, tasks = []) {
+function subtaskProgress(task, tasks = [], idx) {
   if (Number.isFinite(task.progress?.total) && Number.isFinite(task.progress?.done)) return { done: task.progress.done, total: task.progress.total };
+  const resolved = idx !== undefined ? idx : taskIndexOf(tasks);
+  if (resolved) {
+    const found = resolved.progressById.get(task.id);
+    return found ? { done: found.done, total: found.total } : ZERO_PROGRESS;
+  }
   const children = tasks.filter(record => record.id !== task.id && record.values.parentId === task.id && !MENTION_KINDS.includes(record.nativeKind)
     && record.values.status !== "canceled" && !record.values.archived);
   return { done: children.filter(record => record.values.status === "done").length, total: children.length };
@@ -849,12 +1095,16 @@ function followPath(api, path) {
 // Journal tasks (older builds) keep their related note in the journal; the Board shows it at its current path. Indexed
 // tasks already come followed from the workspace.
 function followTasks(api, tasks) {
-  return tasks.map(task => {
+  let changed = false;
+  const mapped = tasks.map(task => {
     const note = task?.values?.note;
     if (task?.source || typeof note !== "string" || !note) return task;
     const next = followPath(api, note);
-    return next === note ? task : { ...task, values: { ...task.values, note: next } };
+    if (next === note) return task;
+    changed = true;
+    return { ...task, values: { ...task.values, note: next } };
   });
+  return changed ? mapped : tasks;
 }
 Object.assign(module.exports, { followPath, followTasks });
 
@@ -1125,12 +1375,18 @@ async function removeRelation(plugin, kind, from, to) {
 }
 // The tasks related to `record` in either direction: what it stores, its `relatedIds` (the workspace's union, from
 // 0.1.0-dev.5) and, without them, the tasks that store it.
-function relatedTasks(snapshot, record) {
+function relatedTasks(snapshot, record, idx) {
   const own = graph.relatedOf(record);
-  const stored = Array.isArray(record?.relatedIds) ? [] : snapshot.tasks.filter(task => task.id !== record.id && (task.values?.related || []).includes(record.id)).map(task => task.id);
+  if (Array.isArray(record?.relatedIds)) return own;
+  const resolved = idx !== undefined ? idx : taskIndexOf(snapshot?.tasks);
+  const stored = resolved ? (resolved.reverseRelatedById.get(record.id) || [])
+    : (snapshot?.tasks || []).filter(task => task.id !== record.id && (task.values?.related || []).includes(record.id)).map(task => task.id);
+  if (!stored.length) return own;
+  if (!own.length) return [...new Set(stored)];
   return [...new Set([...own, ...stored])];
 }
 Object.assign(module.exports, {
   MEMBER_ROOT, docPolicyOf, isAccessBlocked, noteAccessRefusal, assertNoteAccess, memberTaskNotePath, taskCreateTargetPath,
   isQuarantinedTask, relationSideState, relatedLinkState, relatedTasks, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf,
+  taskIndexOf, compileTaskFilter, memberLabelMap,
 });

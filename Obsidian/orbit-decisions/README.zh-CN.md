@@ -1,8 +1,8 @@
 # Orbit Decisions
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 · [产品指南](../../docs/human/zh-CN/orbit-collab/collaboration-workflows.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md)
 
-在 Markdown 中进行透明、具名的决策：就地发起投票（`/投票`、选中的列表或一个简短对话框），点击选项即投票（点击即保存本人选票；多选的几次勾选一起保存），查看每个人的选择，再由所有者结束投票：结果由票数决定。所有者还可以把结果应用到任务、归档决策或删除决策（可**撤销**），每个人都能查看 Git 式的变更历史。Agent 通过 JSON 请求创建、读取、结束和删除投票。Agent 页面的审阅决策会推动该页面的审阅。**0.0.4，随 Orbit 协作套件 0.0.4 发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions 和 Orbit Comments。**
+在 Markdown 中进行透明、具名的决策：就地发起投票（`/投票`、选中的列表或一个简短对话框），点击选项即投票（点击即保存本人选票；多选的几次勾选一起保存），查看每个人的选择，再由所有者结束投票：结果由票数决定。所有者还可以把结果应用到任务、归档决策或删除决策（可**撤销**），每个人都能查看 Git 式的变更历史。Agent 通过 JSON 请求创建、读取、结束和删除投票。Agent 页面的审阅决策会推动该页面的审阅。**0.0.9，随 Orbit 协作套件 0.0.9 发布（并在面向 0.1.0 的 0.1.0-dev.9 开发构建中持续更新）。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions、Orbit Comments 和 Orbit Notify。**
 
 这是本地优先的协作工具，不是不记名投票服务、身份认证系统或完整的 Linear／Notion 替代品。参见[更新日志](CHANGELOG.zh-CN.md)。
 

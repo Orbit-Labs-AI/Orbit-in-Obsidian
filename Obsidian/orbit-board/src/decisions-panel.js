@@ -12,7 +12,7 @@ const { openTrajectory, reviewsByDecision, stateChip, REVIEW_STATES } = require(
 const { PRIORITIES, VOTE_GRACE_MS = 2 * 60 * 1000 } = require("../../orbit-core/collab/core-constants");
 const { tallyDecision, decisionState: computedState } = require("../../orbit-core/collab/decisions-tally");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip } = require("./ui");
+const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip, memberLabelMap } = require("./ui");
 const { itemRow, kindIcon, threadLast, syncPanelGroups } = require("./rows");
 const { BoardModal, kitButton } = require("./modals");
 const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
@@ -177,13 +177,24 @@ function decisionWaits(record, actor, state, { team = null, members = [] } = {})
   const everyone = value.eligible?.length ? value.eligible : members.map(member => member?.id).filter(Boolean);
   return everyone.length > 0 && everyone.every(login => voted.has(login));
 }
+function ballotBelongsToActor(item, decisionId, actor) {
+  if (!item || conflicted(item) || item.values?.withdrawn) return false;
+  if (item.id === `${decisionId}--${actor}`) return true;
+  if (item.values?.decisionId !== decisionId) return false;
+  const voter = item.values?.owner || item.history?.[0]?.actor || "";
+  return voter === actor;
+}
+
 // "Related to me" for a decision (relevance.md): a draft I own; a running vote I may vote in and have not; a vote that
 // waits for me; a closed vote I owned or voted in. Comments are not a relation. `state` is decisionState's.
-function decisionRelated(record, actor, { ballots = [], state, team = null, members = [] } = {}) {
+function decisionRelated(record, actor, { ballots = [], ballotsByDecision = null, state, team = null, members = [] } = {}) {
   if (!actor || !state || conflicted(record)) return false;
   const value = record.values, own = value.owner === actor;
-  const ballot = ballots.find(item => item.id === `${record.id}--${actor}`);
-  const voted = Boolean(ballot && !conflicted(ballot) && !ballot.values?.withdrawn);
+  const candidates = ballotsByDecision ? (ballotsByDecision.get(record.id) || []) : ballots;
+  let voted = false;
+  for (let i = 0; i < candidates.length; i++) {
+    if (ballotBelongsToActor(candidates[i], record.id, actor)) { voted = true; break; }
+  }
   if (state.key === "draft") return own;
   if (decisionWaits(record, actor, state, { team, members })) return true;
   if (state.key === "open") return (!value.eligible?.length || value.eligible.includes(actor)) && !voted;
@@ -409,7 +420,7 @@ const decisionsPanel = {
   // Display name of a member for short phrases such as who archived a decision.
   memberLabel(login) {
     if (!login) return t("Unknown");
-    try { return this.plugin.snapshot().members.find(member => member.id === login)?.values?.label || login; } catch { return login; }
+    try { return memberLabelMap(this.plugin.snapshot()).get(login) || login; } catch { return login; }
   },
 
   // The decision's own note (its generated reference), else a note that embeds its block, else the linked task's source;

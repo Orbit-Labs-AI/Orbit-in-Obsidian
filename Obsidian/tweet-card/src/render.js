@@ -127,9 +127,15 @@ function setCardWidth(host, width, min) {
 // narrower) to the width of the note's text column, and the width it has now. Read once per drag or menu, never per
 // pointer move.
 function widthRange(host) {
-  const parent = host.parentElement, style = host.ownerDocument.defaultView.getComputedStyle(parent);
-  const max = Math.floor(parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
-  return { min: Math.min(host.orbitCard.ref.provider.minWidth, max), max, now: Math.round(host.getBoundingClientRect().width) };
+  const minWidth = host.orbitCard?.ref?.provider?.minWidth || 240;
+  const parent = host.parentElement;
+  const win = host.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+  const style = parent && win?.getComputedStyle ? win.getComputedStyle(parent) : null;
+  const pad = (parseFloat(style?.paddingLeft) || 0) + (parseFloat(style?.paddingRight) || 0);
+  const rawMax = parent ? Math.floor((parent.clientWidth || 0) - pad) : 0;
+  const measuredNow = Math.round(host.getBoundingClientRect?.().width || 0) || host.orbitCard?.width || minWidth;
+  const max = rawMax > 0 ? rawMax : Math.max(minWidth, measuredNow);
+  return { min: Math.min(minWidth, max), max, now: measuredNow };
 }
 
 // Card size, alignment, colours and density are CSS variables and classes on

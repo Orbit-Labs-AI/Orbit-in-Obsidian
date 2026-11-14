@@ -467,12 +467,14 @@ body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var
   align-items: center;
   gap: var(--size-2-2);
   min-width: 0;
+  overflow: hidden;
   padding: var(--size-2-2) var(--size-4-2);
 }
 
 .split-explorer-row .split-explorer-switcher-wrap {
   flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 1px;
@@ -636,7 +638,7 @@ body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var
   white-space: pre-wrap;
 }
 
-/* In Panes the header keeps only the filter box, when it is shown. */
+/* In Panes the native header stays collapsed cleanly. */
 .split-explorer-pane > .nav-header {
   padding: 0;
 }
@@ -698,26 +700,6 @@ body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explore
   display: none;
 }
 
-.split-explorer-filter {
-  display: flex;
-  align-items: center;
-  gap: var(--size-4-1);
-  padding: var(--size-4-1) var(--size-4-2);
-}
-
-.split-explorer-filter.is-hidden {
-  display: none;
-}
-
-.split-explorer-filter-input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.split-explorer-filter-clear.is-hidden {
-  display: none;
-}
-
 /* The switch between the split and the unified view sits in the sidebar's top tab row, after Files, Search and
    Bookmarks, and looks like their icons; while the unified view is on, its icon has the accent colour. */
 .split-explorer-view-switch {
@@ -765,7 +747,7 @@ body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explore
   pointer-events: none;
 }
 
-/* The 待审阅 list stands in for the pane's tree, which stays as it is underneath (hidden, with the filter box), and
+/* The 待审阅 list stands in for the pane's tree, which stays as it is underneath (hidden), and
    scrolls on its own like the tree. Its rows are Files' own rows (tree-item-self): the page's name, then its folder in a
    muted second line, and a chip at the end when changes were requested or the review is in a later round. */
 .split-explorer-reviewing > .nav-files-container,

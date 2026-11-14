@@ -6,9 +6,14 @@
 const { lang } = require('../strings');
 const { safeUrl, postIdOf } = require('../links');
 const { request, jsonOf } = require('../fetch');
-const { icon, link, image, formatCount, formatTime } = require('../render');
+const { icon, link, image, formatCount, formatTime, cleanText } = require('../render');
 
 const SCHEMA = 2;                  // bump when the cached post shape changes
+const HANDLE_RE = /^[A-Za-z0-9_]{1,30}$/;
+const cleanHandle = (value) => {
+  const s = String(value || '').trim().replace(/^@/, '');
+  return HANDLE_RE.test(s) ? s : '';
+};
 
 const statusUrl = (id, handle) => `https://x.com/${handle || 'i'}/status/${id}`;
 const profileUrl = (handle) => `https://x.com/${handle}`;
@@ -46,18 +51,18 @@ async function fetchOEmbed(id) {
   if (!paragraph) return null;
   paragraph.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
   // Media links cannot be shown without the syndication data.
-  paragraph.querySelectorAll('a').forEach((a) => { if (/^pic\.(twitter|x)\.com\//.test(a.textContent)) a.remove(); });
+  paragraph.querySelectorAll('a').forEach((a) => { if (/^pic\.(twitter|x)\.com\//i.test(a.textContent.trim())) a.remove(); });
   const links = doc.querySelectorAll('blockquote > a');
   const date = links.length ? new Date(links[links.length - 1].textContent) : null;
-  const handle = /\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1] || '';
+  const handle = cleanHandle(/\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1]);
   const post = emptyPost(id, safeUrl(data.url, X_HOSTS) || statusUrl(id));
   post.lang = paragraph.getAttribute('lang') || '';
   // oEmbed only gives a calendar date, kept as YYYY-MM-DD so no time is invented.
   post.created = date && !isNaN(date)
     ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
     : '';
-  post.user = { name: String(data.author_name || handle), handle, avatar: '', square: false, badge: '' };
-  post.segments = [{ text: paragraph.textContent.trim() }];
+  post.user = { name: cleanText(data.author_name || handle, 100), handle, avatar: '', square: false, badge: '' };
+  post.segments = [{ text: paragraph.textContent.replace(/[ \t]+\n/g, '\n').trim() }];
   // Text only: a cached full post is never replaced by this (CardStore keeps it and retries later).
   return { state: 'ok', post, partial: true };
 }
@@ -205,7 +210,7 @@ function pruneCard(card, urls) {
     for (let i = 1; i <= Number(poll[1]); i += 1) {
       const image = imageOf(`choice${i}_image`);
       choices.push({
-        label: text(`choice${i}_label`),
+        label: cleanText(text(`choice${i}_label`), 120),
         votes: Number(text(`choice${i}_count`)) || 0,
         image: (image && safeUrl(image.url, IMAGE_HOSTS)) || '',
       });
@@ -230,19 +235,21 @@ function pruneCard(card, urls) {
     image: safeUrl(image.url, IMAGE_HOSTS) || '',
     w: image.width || 0,
     h: image.height || 0,
-    domain: text('vanity_url') || text('domain'),
-    title: text('title'),
-    description: text('description'),
+    domain: cleanText(text('vanity_url') || text('domain'), 120),
+    title: cleanText(text('title'), 240),
+    description: cleanText(text('description'), 500),
   };
 }
 
 function pruneArticle(article) {
   if (!article || !article.title) return null;
   const info = article.cover_media?.media_info || {};
+  const title = cleanText(article.title, 240);
+  if (!title) return null;
   return {
     id: /^\d+$/.test(String(article.rest_id)) ? String(article.rest_id) : '',
-    title: String(article.title).trim(),
-    text: String(article.preview_text || '').trim(),
+    title,
+    text: cleanText(article.preview_text || '', 500),
     image: safeUrl(info.original_img_url, IMAGE_HOSTS) || '',
     w: info.original_img_width || 0,
     h: info.original_img_height || 0,
@@ -275,7 +282,7 @@ function pruneCommunityNote(pivot) {
   const segments = splitAtMarks(marks, 0, text.length, (from, to) => text.slice(from, to),
     (mark) => ({ text: text.slice(mark.from, mark.to), href: mark.href }));
   return {
-    title: String(pivot.shorttitle || pivot.title || ''),
+    title: cleanText(pivot.shorttitle || pivot.title || '', 160),
     href: safeUrl(pivot.destinationUrl, X_HOSTS),
     segments,
   };
@@ -284,7 +291,7 @@ function pruneCommunityNote(pivot) {
 function prunePost(raw, quoted) {
   const user = raw.user || {};
   const entities = raw.entities || {};
-  const handle = String(user.screen_name || '');
+  const handle = cleanHandle(user.screen_name);
   const post = emptyPost(raw.id_str, statusUrl(raw.id_str, handle));
   const quotedRaw = !quoted && unwrap(raw.quoted_tweet);
   post.quote = quotedRaw ? (quotedRaw.user && quotedRaw.id_str ? prunePost(quotedRaw, true) : { unavailable: true }) : null;
@@ -302,12 +309,16 @@ function prunePost(raw, quoted) {
   const start = Array.isArray(raw.display_text_range) ? raw.display_text_range[0] : 0;
   post.replyTo = (entities.user_mentions || [])
     .filter((m) => m.indices?.[1] <= start)
-    .map((m) => m.screen_name);
-  if (!post.replyTo.length && raw.in_reply_to_screen_name && start > 0) post.replyTo.push(raw.in_reply_to_screen_name);
+    .map((m) => cleanHandle(m.screen_name))
+    .filter(Boolean);
+  if (!post.replyTo.length && raw.in_reply_to_screen_name && start > 0) {
+    const replyHandle = cleanHandle(raw.in_reply_to_screen_name);
+    if (replyHandle) post.replyTo.push(replyHandle);
+  }
   post.lang = raw.lang || '';
   post.created = raw.created_at || '';
   post.user = {
-    name: String(user.name || handle),
+    name: cleanText(user.name || handle, 100),
     handle,
     avatar: safeUrl(user.profile_image_url_https, IMAGE_HOSTS) || '',
     square: user.profile_image_shape === 'Square',
@@ -662,7 +673,7 @@ function shortText(key, url) {
   let parts;
   try { parts = new URL(url).pathname.split('/').filter(Boolean); } catch (_) { return ''; }
   const index = parts.findIndex((part) => /^status(es)?$/i.test(part));
-  const handle = index > 0 ? parts[index - 1] : '';
+  const handle = cleanHandle(index > 0 ? parts[index - 1] : '');
   return handle && !/^(i|web)$/i.test(handle) ? `X @${handle}` : '';
 }
 

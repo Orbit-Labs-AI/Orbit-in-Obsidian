@@ -41,15 +41,33 @@ const areaOf = path => { const value = String(path || ""), at = value.indexOf("/
 const isGeneric = name => GENERIC.test(String(name || "").trim());
 // A rough display width: wide (CJK, full-width) characters count two units, others one, so a label can be cut to fit a
 // fixed column without measuring the DOM.
-const WIDE = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/u;
-const units = text => [...String(text || "")].reduce((sum, char) => sum + (WIDE.test(char) ? 2 : 1), 0);
+function isWideCode(cp) {
+  if (cp < 0x1100) return false;
+  return (cp <= 0x115f)
+    || (cp >= 0x2e80 && cp <= 0xa4cf)
+    || (cp >= 0xac00 && cp <= 0xd7a3)
+    || (cp >= 0xf900 && cp <= 0xfaff)
+    || (cp >= 0xfe30 && cp <= 0xfe6f)
+    || (cp >= 0xff00 && cp <= 0xff60)
+    || (cp >= 0xffe0 && cp <= 0xffe6);
+}
+function units(text) {
+  const value = String(text || "");
+  let sum = 0;
+  for (let i = 0; i < value.length;) {
+    const cp = value.codePointAt(i);
+    sum += isWideCode(cp) ? 2 : 1;
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return sum;
+}
 // The end of a text within `max` units, after an ellipsis: the end of a folder name is the part that tells it apart.
 function tail(text, max) {
   const value = String(text || "");
   if (units(value) <= max) return value;
   const chars = [...value];
   let width = 1, start = chars.length;
-  while (start > 0 && width + units(chars[start - 1]) <= max) { width += units(chars[start - 1]); start--; }
+  while (start > 0 && width + (isWideCode(chars[start - 1].codePointAt(0)) ? 2 : 1) <= max) { width += isWideCode(chars[start - 1].codePointAt(0)) ? 2 : 1; start--; }
   return `…${chars.slice(start).join("")}`;
 }
 // The deepest folder that holds all of `folders` ("" for the vault root).
@@ -237,13 +255,16 @@ function recordEvents({ comments = [], decisions = [], ballots = [], tasks = [] 
 // others' only when they are among the chosen members (none chosen: everyone's). The two hold together: the member filter
 // chooses whose activity among the others is listed, and `own` adds the reader's own to it, also while members are
 // chosen. Then the shown types (an edit by its renamer may still turn out to be a move) and the search text (`text(event)`).
-function passes(event, { actor = "", own = false, members = [], hidden = HIDDEN_TYPES, query = "", text = () => "" } = {}) {
+function passes(event, { actor = "", own = false, members = [], memberSet = null, hidden = HIDDEN_TYPES, hiddenSet = null, query = "", needle: preNeedle = null, text = () => "", lowerText = null } = {}) {
   if (actor && event.login === actor) { if (!own) return false; }
-  else if (members.length && !members.includes(event.login)) return false;
-  const types = event.type === "edited" && event.renamed ? ["edited", "moved"] : [event.type];
-  if (types.every(type => hidden.includes(type))) return false;
-  const needle = String(query || "").trim().toLocaleLowerCase();
-  return !needle || String(text(event) || "").toLocaleLowerCase().includes(needle);
+  else if (memberSet ? (memberSet.size && !memberSet.has(event.login)) : (members.length && !members.includes(event.login))) return false;
+  if (event.type === "edited" && event.renamed) {
+    if (hiddenSet ? (hiddenSet.has("edited") && hiddenSet.has("moved")) : (hidden.includes("edited") && hidden.includes("moved"))) return false;
+  } else if (hiddenSet ? hiddenSet.has(event.type) : hidden.includes(event.type)) return false;
+  const needle = preNeedle !== null ? preNeedle : String(query || "").trim().toLocaleLowerCase();
+  if (!needle) return true;
+  const hay = lowerText ? lowerText(event) : String(text(event) || "").toLocaleLowerCase();
+  return hay.includes(needle);
 }
 
 // (b) The page rows of one person and action that form bulk rows: rows join a cluster when they share a commit with it or

@@ -580,40 +580,90 @@ test("SLICE7-05: applyAgentFold strips folded classes and CSS vars when Agent le
   assert.equal(groupEl.style.getPropertyValue("--split-explorer-folded-height"), "");
 });
 
-test("SLICE7-05: split filter button toggles inline filter bar, drives tree.setSearchFilter, and closes on Escape", () => {
-  const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
+test("DEV9-FIX-01: inline filter button and bar are removed, watchTreeSearch passes predicates/null untouched, and listed() never leaks records under active search filter", () => {
+  const { SplitExplorerPlugin, Classifier, watchTreeSearch } = loadPlugin(["SplitExplorerPlugin", "Classifier", "watchTreeSearch"]);
+  const v = vault(["Alpha/", "Alpha/Guide.md", "Alpha/Log.md", "Alpha/Audit.md"]);
+  const fm = new Map([
+    [v.get("Alpha/Log.md"), { tags: ["orbit/log"] }],
+    [v.get("Alpha/Audit.md"), { tags: ["orbit/agent"] }],
+  ]);
+
   const container = makeEl("div");
   const listEl = makeEl("div");
   container.appendChild(listEl);
-  let filterCalls = [];
+
+  const receivedArgs = [];
+  const treeProto = {
+    setSearchFilter(...args) {
+      receivedArgs.push(args);
+      this.filter = args[0];
+      return "ok-result";
+    },
+  };
+  const treeInstance = Object.assign(Object.create(treeProto), { filter: null });
   const view = {
     navFileContainerEl: listEl,
-    tree: { filter: "", setSearchFilter: (q) => { view.tree.filter = q; filterCalls.push(q); } },
+    tree: treeInstance,
     requestSort: () => {},
   };
+
   const plugin = new SplitExplorerPlugin();
-  plugin.classifier = { generation: 1, shows: () => true };
-  plugin.app = { workspace: { getLeavesOfType: () => [] }, vault: { getRoot: () => ({ children: [] }) } };
-  plugin.settings = plugin.sanitize({ layout: "panes" });
+  plugin.app = {
+    workspace: { getLeavesOfType: () => [] },
+    vault: { getRoot: () => v.root, getAbstractFileByPath: (p) => v.get(p) ?? null, getConfig: () => true },
+    metadataCache: { getFileCache: (f) => ({ frontmatter: fm.get(f) ?? null }) },
+    viewRegistry: { isExtensionRegistered: () => true },
+    saveLocalStorage: () => {},
+  };
+  plugin.settings = plugin.sanitize({ layout: "panes", switcher: "Alpha" });
+  plugin.classifier = new Classifier({
+    readProperty: () => null,
+    isDisplayable: () => true,
+    readTagKind: (f) => {
+      const tags = fm.get(f)?.tags ?? [];
+      if (tags.includes("orbit/log")) return "record";
+      if (tags.includes("orbit/agent")) return "audit";
+      return null;
+    },
+  });
   plugin.splitActive = true;
+  let dirtyMarked = 0;
+  plugin.markDirty = () => { dirtyMarked += 1; };
+
   plugin.paintRow(view);
-
   const row = container.querySelector(".split-explorer-row");
-  assert.ok(row.querySelector('[data-action="filter"]'), "split row must render filter button");
+  assert.ok(row, "split row renders");
+  assert.equal(row.querySelector('[data-action="filter"]'), null, "inline filter button must be removed");
+  assert.equal(row.querySelector(".split-explorer-filter-button"), null, "no filter button class");
+  assert.equal(container.querySelector(".split-explorer-filter"), null, "no inline filter bar rendered");
+  assert.equal(typeof plugin.toggleFilter, "undefined", "toggleFilter method removed");
 
-  plugin.toggleFilter(view);
-  const barEl = container.querySelector(".split-explorer-filter");
-  const inputEl = barEl.querySelector(".split-explorer-filter-input");
-  assert.ok(barEl && !barEl.hasClass("is-hidden"));
+  // watchTreeSearch preserves Obsidian 1.15 predicate function and null arguments without string assumptions
+  const toggled = [];
+  watchTreeSearch(view, new WeakSet(), (vArg, active) => toggled.push([vArg, active]));
+  const predicate = (item) => item?.name?.includes("Guide");
+  const ret = view.tree.setSearchFilter(predicate, { extra: 1 });
+  assert.equal(ret, "ok-result");
+  assert.equal(view.tree.filter, predicate);
+  assert.equal(receivedArgs.length, 1);
+  assert.equal(receivedArgs[0][0], predicate);
+  assert.deepEqual(receivedArgs[0][1], { extra: 1 });
+  assert.deepEqual(toggled, [[view, true]]);
 
-  inputEl.value = "specs";
-  inputEl.dispatchEvent({ type: "input" });
-  assert.equal(view.tree.filter, "specs");
+  // Active tree.filter predicate must NOT cause listed() to leak hidden record or audit files
+  assert.equal(plugin.listed(view, v.get("Alpha/Guide.md"), "human", null), true);
+  assert.equal(plugin.listed(view, v.get("Alpha/Log.md"), "human", null), false, "record stays hidden when tree.filter is active");
+  assert.equal(plugin.listed(view, v.get("Alpha/Audit.md"), "human", null), false, "audit stays hidden when tree.filter is active");
 
-  inputEl.dispatchEvent({ type: "keydown", key: "Escape", preventDefault: () => {} });
-  assert.equal(view.tree.filter, "");
-  assert.ok(barEl.hasClass("is-hidden"));
-  assert.deepEqual(filterCalls, ["specs", ""]);
+  view.tree.setSearchFilter(null);
+  assert.equal(view.tree.filter, null);
+  assert.deepEqual(toggled, [[view, true], [view, false]]);
+
+  // styles.css has no .split-explorer-filter rules and enforces overflow:hidden on narrow row/switcher-wrap
+  const css = readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
+  assert.equal(css.includes(".split-explorer-filter"), false, "styles.css must omit removed .split-explorer-filter rules");
+  assert.match(css, /\.split-explorer-row\s*\{[^}]*overflow:\s*hidden;/s);
+  assert.match(css, /\.split-explorer-row\s+\.split-explorer-switcher-wrap\s*\{[^}]*overflow:\s*hidden;/s);
 });
 
 test("SLICE7-05: showMemberFolders auto-expands personal folder after async refreshLogin resolves", async () => {
@@ -964,6 +1014,7 @@ test("Collab review parity: per-pane review lists, scroll restore, orbit-reviews
   };
   plugin.settings = { layout: "panes", newestFirst: true, switcher: "default", language: "en" };
   plugin.classifier = { generation: 1 };
+  plugin.login = "bob";
   plugin.splitOff = false;
   plugin.explorerViews = () => views;
   plugin.paneOf = (v) => (v === middleView ? "middle" : "upper");
@@ -1607,7 +1658,7 @@ test("paintRow omits more-horizontal button, handles horizontal switcher overflo
       },
       { id: "split-explorer" },
     );
-    plugin.classifier = { generation: 1, shows: () => true, visible: () => true, sectionOf: () => "human" };
+    plugin.classifier = { generation: 1, invalidate: () => {}, shows: () => true, visible: () => true, sectionOf: () => "human" };
     plugin.settings = plugin.sanitize({
       layout: "panes",
       switcher: "Alpha\nBeta\nGamma\nDelta\nEpsilon",
@@ -1631,7 +1682,7 @@ test("paintRow omits more-horizontal button, handles horizontal switcher overflo
       "no action button should render more-horizontal icon",
     );
     assert.ok(actions.querySelector('[data-action="new"]'), "new button remains");
-    assert.ok(actions.querySelector('[data-action="filter"]'), "filter button remains");
+    assert.equal(actions.querySelector('[data-action="filter"]'), null, "filter button must be removed");
 
     // 2. Wrap, nav buttons, agent pane nav omission
     const wrap = upperRow.querySelector(".split-explorer-switcher-wrap");
@@ -1695,16 +1746,20 @@ test("paintRow omits more-horizontal button, handles horizontal switcher overflo
     assert.equal(switches[4].scrollIntoViewCalls.length, 1, "scope change scrolls newly active switch into view");
     assert.deepEqual(switches[4].scrollIntoViewCalls[0], { block: "nearest", inline: "nearest" });
 
-    // 5. ResizeObserver cleanup via removeRow + onunload
+    // 5. ResizeObserver cleanup via removeRow, unwatchRowResize + same-key paintRow re-observe, and onunload
     assert.equal(observers.length, 2, "each rendered row attaches a ResizeObserver");
+    plugin.unwatchRowResize(upperView);
+    assert.equal(observers[0].disconnected, true, "unwatchRowResize disconnects observer");
+    plugin.paintRow(upperView);
+    assert.equal(observers.length, 3, "paintRow re-attaches ResizeObserver even when row.dataset.key did not change");
     plugin.removeRow(upperView);
-    assert.equal(observers[0].disconnected, true, "removeRow disconnects upper pane ResizeObserver");
+    assert.equal(observers[2].disconnected, true, "removeRow disconnects upper pane ResizeObserver");
     assert.equal(observers[1].disconnected, false, "other pane ResizeObserver stays active");
     plugin.paintRow(upperView);
-    assert.equal(observers.length, 3);
+    assert.equal(observers.length, 4);
     plugin.onunload();
     assert.equal(observers[1].disconnected, true, "onunload disconnects agent ResizeObserver");
-    assert.equal(observers[2].disconnected, true, "onunload disconnects rebuilt upper ResizeObserver");
+    assert.equal(observers[3].disconnected, true, "onunload disconnects rebuilt upper ResizeObserver");
   } finally {
     globalThis.ResizeObserver = origObserver;
     if (origWindow === undefined) delete globalThis.window;
@@ -1772,6 +1827,7 @@ test("watchDrops routes pane contextmenu to moreMenu while addMenuItems provides
       shows: () => true,
       visible: () => true,
       sectionOf: () => "human",
+      revealSection: () => "human",
       kindOf: () => null,
       masksOf: () => ({}),
     };
@@ -1874,4 +1930,498 @@ test("watchDrops routes pane contextmenu to moreMenu while addMenuItems provides
     if (origDocument === undefined) delete globalThis.document;
     else globalThis.document = origDocument;
   }
+});
+
+test("DEV9-FIX-02: switcher folder right-click triggers file-menu (with orbit-projects/identity items, leaf arg, no moreMenu) and guardMenu preserves onHideCallback", () => {
+  const { SplitExplorerCorePlugin, setLanguage, menuCfg, MockMenu, makeVault } = loadLiveCoreModules();
+  const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"], { locale: "en" });
+  const v = makeVault(["Alpha/", "Alpha/note.md", "Beta/"]);
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+  globalThis.window = { clearTimeout };
+  globalThis.document = {};
+
+  try {
+    setLanguage("en");
+    const upperContainer = makeRichEl("div");
+    const upperList = upperContainer.createDiv({ cls: "nav-files-container" });
+    const upperLeaf = {};
+    const upperView = {
+      navFileContainerEl: upperList,
+      containerEl: upperContainer,
+      leaf: upperLeaf,
+      tree: { filter: null, setCollapseAll: () => {} },
+      sortOrder: "alphabetical",
+      setSortOrder: () => {},
+      getSortedFolderItems: () => [],
+      requestSort: () => {},
+      onFileOpen: () => {},
+    };
+    upperLeaf.view = upperView;
+
+    const triggeredFileMenus = [];
+    const plugin = new SplitExplorerCorePlugin(
+      {
+        vault: { getRoot: () => v.root, getAbstractFileByPath: (p) => v.get(p) ?? null },
+        workspace: {
+          getLeavesOfType: () => [upperLeaf],
+          activeLeaf: null,
+          getActiveFile: () => null,
+          trigger: (ev, menu, item, source, leaf) => {
+            if (ev === "file-menu") {
+              triggeredFileMenus.push({ item, source, leaf });
+              plugin.addMenuItems(menu, [item], source, leaf);
+              menu.addItem((entry) => entry.setTitle("Bind repository to folder…"));
+            }
+          },
+        },
+        saveLocalStorage: () => {},
+      },
+      { id: "split-explorer" },
+    );
+    plugin.classifier = {
+      generation: 1,
+      shows: () => true,
+      visible: () => true,
+      sectionOf: () => "human",
+      revealSection: () => "human",
+      kindOf: () => null,
+      masksOf: () => ({}),
+    };
+    plugin.settings = plugin.sanitize({ layout: "panes", switcher: "Alpha\nBeta" });
+    plugin.splitActive = true;
+
+    plugin.paintRow(upperView);
+    plugin.watchDrops(upperView);
+
+    const alphaSwitch = upperContainer.querySelectorAll(".split-explorer-switch").find((el) => el.dataset.scope === "Alpha");
+    assert.ok(alphaSwitch, "Alpha switcher button exists");
+
+    menuCfg.shownMenus.length = 0;
+    alphaSwitch.dispatchEvent({ type: "contextmenu" });
+    assert.equal(triggeredFileMenus.length, 1, "right-clicking switcher button must emit workspace file-menu");
+    assert.equal(triggeredFileMenus[0].item, v.get("Alpha"));
+    assert.equal(triggeredFileMenus[0].source, "file-explorer-context-menu");
+    assert.equal(triggeredFileMenus[0].leaf, upperLeaf, "file-menu receives 4th leaf argument");
+    assert.equal(menuCfg.shownMenus.length, 1, "must show folder context menu and NOT duplicate moreMenu");
+    const titles = menuCfg.shownMenus[0].menu.entries.filter((e) => !e.separator).map((e) => e.title);
+    assert.ok(titles.includes("Bind repository to folder…"), "external file-menu listeners (e.g. orbit-projects) populate switcher menu");
+    assert.ok(titles.includes("Pane options"), "Pane options submenu included");
+    assert.equal(titles.includes("Show all in this pane"), false, "did not show top-level moreMenu");
+
+    // Verify guardMenu disables Delete item WITHOUT invoking menu.onHideCallback prematurely during menu construction
+    const collabVault = vault(["Alpha/"]);
+    const collabPlugin = new SplitExplorerPlugin();
+    let hideCalled = 0;
+    collabPlugin.app = {
+      vault: { getRoot: () => collabVault.root, getAbstractFileByPath: (p) => collabVault.get(p) ?? null },
+      plugins: {
+        plugins: {
+          "orbit-identity": {
+            api: {
+              actor: () => "bob",
+              access: {
+                can: (action) => (action === "delete" ? { ok: false, enforced: true, reason: "protected" } : { ok: true }),
+              },
+            },
+          },
+          "orbit-projects": {
+            api: {
+              projectOf: (p) => (p === "Alpha/" || p === "Alpha" ? { project: "alpha-repo", folder: "Alpha/" } : null),
+              open: () => {},
+            },
+          },
+        },
+      },
+    };
+    collabPlugin.settings = collabPlugin.sanitize({ language: "en" });
+    const deleteMenuItem = {
+      disabled: false,
+      titleEl: { textContent: "Delete folder" },
+      setDisabled(v) { this.disabled = Boolean(v); },
+    };
+    const guardedMenu = {
+      items: [deleteMenuItem, { titleEl: { textContent: "Rename" }, setDisabled() {} }],
+      onHideCallback: () => { hideCalled += 1; },
+      addItem(fn) {
+        const entry = {
+          title: "",
+          splitExplorerOwn: false,
+          setSection: () => entry,
+          setTitle: (val) => { entry.title = val; return entry; },
+          setIcon: () => entry,
+          onClick: () => entry,
+        };
+        fn(entry);
+        this.items.push({ titleEl: { textContent: entry.title }, splitExplorerOwn: entry.splitExplorerOwn, setDisabled() {} });
+        return this;
+      },
+    };
+    collabPlugin.suite.policy.addSingleItemMenus(guardedMenu, collabVault.get("Alpha"), (x) => { x.splitExplorerOwn = true; return x; });
+    collabPlugin.suite.policy.guardMenu(guardedMenu, [collabVault.get("Alpha")]);
+    assert.equal(hideCalled, 0, "guardMenu must NOT fire menu.onHideCallback while menu is opening");
+    assert.equal(deleteMenuItem.disabled, true, "Delete item disabled when delete is refused");
+    assert.ok(guardedMenu.items.some((i) => i.titleEl.textContent.includes("project workspace") || i.titleEl.textContent.includes("项目工作区")),
+      "orbit-projects fallback via app.plugins.plugins + trailing-slash normalization adds project workspace item");
+  } finally {
+    menuCfg.withSubmenu = true;
+    setLanguage("en");
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+    if (origDocument === undefined) delete globalThis.document;
+    else globalThis.document = origDocument;
+  }
+});
+
+test("DEV9-FIX-03: orbit-reviews:changed with single-file path and orbit-collab:changed update reviewCount and open review list immediately", async () => {
+  const { SplitExplorerPlugin, Classifier } = loadPlugin(["SplitExplorerPlugin", "Classifier"]);
+  const v = vault(["产品与研发/设计.md", "产品与研发/AgentSpec.md"]);
+  const designFile = v.get("产品与研发/设计.md");
+  const agentFile = v.get("产品与研发/AgentSpec.md");
+  const fmMap = new Map([
+    [designFile, { origin: "agent", status: "review", orbit_reviewers: ["bob"] }],
+    [agentFile, { workspace: "agent", origin: "agent", status: "review", orbit_reviewers: ["bob"] }],
+  ]);
+
+  let designWaiting = true;
+  const listeners = new Map();
+  const reviewsApi = {
+    get: (path) => {
+      if (path === "产品与研发/设计.md" && designWaiting) {
+        return { state: "pending", round: 1, reviewers: ["bob"], authors: ["alice"], verdicts: {} };
+      }
+      if (path === "产品与研发/AgentSpec.md") {
+        return { state: "pending", round: 1, reviewers: ["bob"], authors: ["alice"], verdicts: {} };
+      }
+      return null;
+    },
+  };
+
+  const container = makeEl("div");
+  const listEl = makeEl("div");
+  container.appendChild(listEl);
+  const middleView = {
+    getViewType: () => "split-explorer-middle",
+    navFileContainerEl: listEl,
+    tree: { infinityScroll: { compute: () => {} } },
+  };
+
+  const plugin = new SplitExplorerPlugin();
+  plugin.app = {
+    vault: {
+      getRoot: () => v.root,
+      getMarkdownFiles: () => [designFile, agentFile],
+      getAbstractFileByPath: (p) => v.get(p) ?? null,
+    },
+    metadataCache: { getFileCache: (f) => ({ frontmatter: fmMap.get(f) ?? null }) },
+    workspace: {
+      on: (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+        return { ev, fn };
+      },
+      trigger: (ev, ...args) => { for (const fn of listeners.get(ev) ?? []) fn(...args); },
+      getActiveFile: () => designFile,
+      openLinkText: () => Promise.resolve(),
+    },
+    plugins: { getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => "bob", reviews: reviewsApi } } : null) },
+  };
+  plugin.settings = plugin.sanitize({ layout: "panes", newestFirst: true, switcher: "公司\n\n产品与研发", language: "en" });
+  plugin.classifier = new Classifier({
+    readProperty: (f) => fmMap.get(f)?.workspace ?? null,
+    isDisplayable: () => true,
+  });
+  plugin.login = "bob";
+  plugin.splitOff = false;
+  plugin.explorerViews = () => [middleView];
+  plugin.paneOf = () => "middle";
+  plugin.viewSection = () => "human";
+  plugin.paneTops = (pane) => new Set(pane === "middle" ? ["产品与研发"] : ["公司"]);
+  plugin.registerEvent = () => {};
+  plugin.register = () => {};
+  plugin.refresh = () => {};
+  plugin.paintRow = () => {};
+  plugin.redrawSettings = () => {};
+
+  plugin.suite.attachEvents();
+  plugin.loadReviews();
+
+  // Agent-section note must NOT appear in Human pane reviewPages
+  assert.deepEqual(plugin.reviewPages("middle").map((p) => p.file.path), ["产品与研发/设计.md"]);
+  assert.equal(plugin.reviewCount(middleView), 1);
+
+  plugin.setReview(middleView, true);
+  assert.equal(plugin.reviewLists.get(middleView).pages.length, 1);
+
+  // Single-file orbit-reviews:changed payload (as emitted by orbit-identity) updates synchronously
+  designWaiting = false;
+  plugin.app.workspace.trigger("orbit-reviews:changed", "产品与研发/设计.md");
+  assert.equal(plugin.reviewCount(middleView), 0, "single-file orbit-reviews:changed immediately updates reviewCount");
+  assert.equal(plugin.reviewLists.get(middleView).pages.length, 0, "open review list refreshes immediately");
+
+  // orbit-collab:changed re-checks tracked reviewNotes when journal state changes
+  designWaiting = true;
+  plugin.app.workspace.trigger("orbit-collab:changed");
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(plugin.reviewCount(middleView), 1, "orbit-collab:changed re-syncs tracked reviewNotes");
+  assert.equal(plugin.reviewLists.get(middleView).pages.length, 1);
+
+  plugin.suite.onUnload();
+});
+
+test("DEV9-FIX-04: moveRefusal resolves real Archive and folder destination paths, and dropOnFolderIcon handles Archive cleanly", () => {
+  const { SplitExplorerPlugin, Classifier } = loadPlugin(["SplitExplorerPlugin", "Classifier"]);
+  const v = vault(["Archive/", "产品与研发/", "产品与研发/Doc.md", "团队/"]);
+  const doc = v.get("产品与研发/Doc.md");
+
+  const canCalls = [];
+  const plugin = new SplitExplorerPlugin();
+  plugin.app = {
+    vault: {
+      getRoot: () => v.root,
+      getAbstractFileByPath: (p) => v.get(p) ?? null,
+    },
+    plugins: {
+      getPlugin: (id) => (id === "orbit-identity"
+        ? {
+            api: {
+              actor: () => "bob",
+              access: {
+                can: (action, from, opts) => {
+                  canCalls.push({ action, from, to: opts?.to });
+                  return { ok: true };
+                },
+              },
+            },
+          }
+        : null),
+    },
+  };
+  plugin.settings = plugin.sanitize({ archive: "Archive", language: "en" });
+  plugin.classifier = new Classifier({
+    readProperty: () => null,
+    isDisplayable: () => true,
+  });
+  plugin.classifier.setRules(["/Archive/"]);
+
+  // 1. moveRefusal with boolean archive=true checks Archive/<item.path>, not "true/<item.path>"
+  plugin.suite.policy.moveRefusal([doc], "", true, { quiet: true });
+  assert.equal(canCalls.at(-1).to, "Archive/产品与研发/Doc.md");
+
+  // 2. moveRefusal with string folder target checks "<folder>/<item.name>", not root "<item.name>"
+  plugin.suite.policy.moveRefusal([doc], "团队", false, { quiet: true });
+  assert.equal(canCalls.at(-1).to, "团队/Doc.md");
+
+  // 3. dropOnFolderIcon onto Archive marks archive:true, section:"agent", and uses Archive label
+  plugin.splitActive = true;
+  let droppedCall = null;
+  plugin.dropItems = (items, targetPath, opts) => {
+    droppedCall = { items, targetPath, opts };
+  };
+  const archiveLabel = plugin.dropOnFolderIcon([doc], "Archive", false);
+  assert.match(String(archiveLabel), /Archive|归档/, "dropOnFolderIcon onto Archive returns Archive menu label");
+  assert.ok(droppedCall, "dropOnFolderIcon invokes dropItems when over=false");
+  assert.equal(droppedCall.targetPath, "Archive");
+  assert.equal(droppedCall.opts.archive, true);
+  assert.equal(droppedCall.opts.section, "agent");
+});
+
+test("DEV9-FIX-05: updateSplit disconnects detached pane ResizeObservers and prunes stale rows", () => {
+  const { SplitExplorerCorePlugin, makeVault } = loadLiveCoreModules();
+  const v = makeVault(["Alpha/", "Alpha/note.md"]);
+  const origObserver = globalThis.ResizeObserver;
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+  const observers = [];
+  globalThis.ResizeObserver = class {
+    constructor() {
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe() {}
+    disconnect() { this.disconnected = true; }
+  };
+  globalThis.window = { clearTimeout };
+  globalThis.document = {};
+
+  try {
+    const c1 = makeRichEl("div");
+    const l1 = c1.createDiv({ cls: "nav-files-container" });
+    const c2 = makeRichEl("div");
+    const l2 = c2.createDiv({ cls: "nav-files-container" });
+    const upperView = { navFileContainerEl: l1, containerEl: c1, getSortedFolderItems: () => [], sort: () => {}, requestSort: () => {}, onFileOpen: () => {} };
+    const detachedView = { navFileContainerEl: l2, containerEl: c2, getSortedFolderItems: () => [], sort: () => {}, requestSort: () => {}, onFileOpen: () => {} };
+
+    let activeLeaves = [{ view: upperView }, { view: detachedView }];
+    const plugin = new SplitExplorerCorePlugin(
+      {
+        vault: { getRoot: () => v.root, getAbstractFileByPath: (p) => v.get(p) ?? null },
+        workspace: {
+          getLeavesOfType: (type) => (type === "file-explorer" ? activeLeaves : []),
+          getActiveFile: () => null,
+        },
+        saveLocalStorage: () => {},
+      },
+      { id: "split-explorer" },
+    );
+    plugin.classifier = { generation: 1, invalidate: () => {}, shows: () => true, visible: () => true, sectionOf: () => "human" };
+    plugin.settings = plugin.sanitize({ layout: "panes", switcher: "Alpha" });
+    plugin.splitActive = true;
+    plugin.repairPanes = () => {};
+
+    plugin.paintRow(upperView);
+    plugin.paintRow(detachedView);
+    assert.equal(observers.length, 2);
+    assert.equal(plugin.rowObservers.has(detachedView), true);
+    assert.equal(plugin.rows.has(detachedView), true);
+
+    // Detach second leaf and run updateSplit()
+    activeLeaves = [{ view: upperView }];
+    plugin.updateSplit();
+    assert.equal(observers[1].disconnected, true, "detached view ResizeObserver disconnected on updateSplit");
+    assert.equal(plugin.rowObservers.has(detachedView), false, "detached view removed from rowObservers");
+    assert.equal(plugin.rows.has(detachedView), false, "detached view removed from rows");
+    assert.equal(observers[0].disconnected, false, "live upperView ResizeObserver stays connected");
+    plugin.onunload();
+  } finally {
+    globalThis.ResizeObserver = origObserver;
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+    if (origDocument === undefined) delete globalThis.document;
+    else globalThis.document = origDocument;
+  }
+});
+
+test("DEV9-PERF-01: Classifier, dateKey/newestFirst, getSortedFolderItems, and markKind caches invalidate accurately on rename, tag/frontmatter change, mode toggle, revealIn, and scope change", () => {
+  const { SplitExplorerPlugin, Classifier, patchExplorerPrototype } = loadPlugin([
+    "SplitExplorerPlugin",
+    "Classifier",
+    "patchExplorerPrototype",
+  ]);
+  const v = vault([
+    "Alpha/",
+    "Alpha/2026-01-01 Entry.md",
+    "Alpha/2026-06-15 Entry.md",
+    "Alpha/Log.md",
+    "Beta/",
+    "Beta/Guide.md",
+  ]);
+  for (const p of ["Alpha/2026-01-01 Entry.md", "Alpha/2026-06-15 Entry.md", "Alpha/Log.md", "Beta/Guide.md"]) {
+    const f = v.get(p);
+    f.basename = f.name.replace(/\.md$/, "");
+  }
+  const fm = new Map([[v.get("Alpha/Log.md"), { tags: ["orbit/log"] }]]);
+
+  const makeViewItem = (file) => ({
+    file,
+    el: makeEl("div"),
+  });
+  const fileItems = {};
+  for (const p of ["Alpha", "Alpha/2026-01-01 Entry.md", "Alpha/2026-06-15 Entry.md", "Alpha/Log.md", "Beta", "Beta/Guide.md"]) {
+    fileItems[p] = makeViewItem(v.get(p));
+  }
+
+  let protoCalls = 0;
+  class FakeExplorerView {
+    constructor() {
+      this.sortOrder = "alphabetical";
+      this.navFileContainerEl = makeEl("div");
+      this.tree = { filter: null };
+      this.fileItems = fileItems;
+    }
+    getSortedFolderItems(folder) {
+      protoCalls += 1;
+      return folder.children.map((c) => this.fileItems[c.path]).filter(Boolean);
+    }
+    onFileOpen() {}
+    revealActiveFile() {}
+    revealInFolder() {}
+    afterCreate() {}
+    sort() {}
+    requestSort() {}
+  }
+
+  const upperView = new FakeExplorerView();
+  const agentView = new FakeExplorerView();
+  const plugin = new SplitExplorerPlugin();
+  plugin.app = {
+    vault: { getRoot: () => v.root, getAbstractFileByPath: (p) => v.get(p) ?? null, getConfig: () => true },
+    metadataCache: { getFileCache: (f) => ({ frontmatter: fm.get(f) ?? null }) },
+    workspace: { getLeavesOfType: () => [{ view: upperView }, { view: agentView }], getActiveFile: () => null },
+    viewRegistry: { isExtensionRegistered: () => true },
+    saveLocalStorage: () => {},
+  };
+  plugin.settings = plugin.sanitize({ layout: "panes", newestFirst: true, switcher: "Alpha\nBeta" });
+  plugin.classifier = new Classifier({
+    readProperty: (f) => fm.get(f)?.workspace ?? null,
+    isDisplayable: () => true,
+    readTagKind: (f) => {
+      const tags = fm.get(f)?.tags ?? [];
+      if (tags.includes("orbit/log")) return "record";
+      if (tags.includes("orbit/agent")) return "audit";
+      return null;
+    },
+  });
+  plugin.splitActive = true;
+  plugin.scopes = { upper: "" };
+  plugin.register = () => {};
+  plugin.agentViews.add(agentView);
+  patchExplorerPrototype(plugin, FakeExplorerView.prototype);
+
+  const alpha = v.get("Alpha");
+  // 1. Initial call computes newestFirst order (2026-06-15 before 2026-01-01; Log.md hidden as record)
+  const first = upperView.getSortedFolderItems(alpha).map((i) => i.file.name);
+  assert.deepEqual(first, ["2026-06-15 Entry.md", "2026-01-01 Entry.md"]);
+  const callsAfterFirst = protoCalls;
+
+  // Steady-state repeat hits viewFolderCaches without calling underlying prototype again
+  const second = upperView.getSortedFolderItems(alpha).map((i) => i.file.name);
+  assert.deepEqual(second, first);
+  assert.equal(protoCalls, callsAfterFirst, "unchanged folder hits memoized getSortedFolderItems cache");
+
+  // 2. Rename file to newer date -> sortVersion bump + describeFast refresh re-orders immediately
+  const janEntry = v.get("Alpha/2026-01-01 Entry.md");
+  janEntry.path = "Alpha/2026-12-25 Entry.md";
+  janEntry.name = "2026-12-25 Entry.md";
+  janEntry.basename = "2026-12-25 Entry";
+  fileItems[janEntry.path] = fileItems["Alpha/2026-01-01 Entry.md"];
+  plugin.sortVersion += 1;
+  plugin.classifier.forget(janEntry, [alpha]);
+  assert.deepEqual(
+    upperView.getSortedFolderItems(alpha).map((i) => i.file.name),
+    ["2026-12-25 Entry.md", "2026-06-15 Entry.md"],
+    "rename invalidates caches and newestFirst places 2026-12-25 first",
+  );
+
+  // 3. Mode toggle & revealIn expose Log.md and markKind sets/clears split-explorer-record accurately
+  plugin.setMode(upperView, "record", true);
+  assert.deepEqual(
+    upperView.getSortedFolderItems(alpha).map((i) => i.file.name),
+    ["2026-12-25 Entry.md", "2026-06-15 Entry.md", "Log.md"],
+  );
+  assert.equal(fileItems["Alpha/Log.md"].el.hasClass("split-explorer-record"), true);
+
+  plugin.setMode(upperView, "record", false);
+  assert.equal(upperView.getSortedFolderItems(alpha).some((i) => i.file.name === "Log.md"), false);
+
+  plugin.revealIn(alpha, "record", true);
+  assert.equal(upperView.getSortedFolderItems(alpha).some((i) => i.file.name === "Log.md"), true, "revealIn invalidates folder cache");
+  plugin.revealIn(alpha, "record", false);
+
+  // 4. Tag removal turns Log.md into normal visible file and clears split-explorer-record class
+  fm.set(v.get("Alpha/Log.md"), {});
+  plugin.classifier.forget(v.get("Alpha/Log.md"), [alpha]);
+  assert.equal(upperView.getSortedFolderItems(alpha).some((i) => i.file.name === "Log.md"), true);
+  assert.equal(fileItems["Alpha/Log.md"].el.hasClass("split-explorer-record"), false, "markKind clears split-explorer-record after tag removal");
+
+  // 5. Frontmatter workspace: agent moves file from Human pane to Agent pane
+  fm.set(v.get("Alpha/Log.md"), { workspace: "agent" });
+  plugin.classifier.forget(v.get("Alpha/Log.md"), [alpha]);
+  assert.equal(upperView.getSortedFolderItems(alpha).some((i) => i.file.name === "Log.md"), false);
+  assert.deepEqual(agentView.getSortedFolderItems(alpha).map((i) => i.file.name), ["Log.md"]);
+
+  // 6. Scope change invalidates root listing cleanly
+  assert.deepEqual(upperView.getSortedFolderItems(v.root).map((i) => i.file.path), ["Alpha", "Beta"]);
+  plugin.scopes.upper = "Beta";
+  assert.deepEqual(upperView.getSortedFolderItems(v.root).map((i) => i.file.path), ["Beta/Guide.md"]);
 });

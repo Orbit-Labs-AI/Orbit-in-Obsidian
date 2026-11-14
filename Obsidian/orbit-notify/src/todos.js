@@ -19,13 +19,27 @@ class Lists {
   // When this device first showed each row (to-dos and mention reminders carry no time of their own): the delivery
   // receipt's time when there is one (it says when the reminder arrived), else now. Kept for the newest SEEN_MAX rows.
   arrivals(actor, rows, { record: keep = true } = {}) {
+    const rev = this.markRevision || 0, bucket = this.delivery?.state?.actors?.[actor], memo = this.arrivalsMemo;
+    if (memo && memo.actor === actor && memo.rows === rows && memo.epoch === this.epoch && memo.rev === rev && memo.bucket === bucket && (memo.recorded || !keep)) {
+      return memo.times;
+    }
     const seen = this.device.seen || {}, added = {}, times = new Map(), now = Date.now();
+    let hasNew = false;
     for (const row of rows) {
       let at = seen[row.id];
-      if (!Number.isSafeInteger(at)) { const receipt = this.delivery?.receipt(actor, row.id)?.at; at = Number.isSafeInteger(receipt) && receipt <= now ? receipt : now; added[row.id] = at; }
+      if (!Number.isSafeInteger(at)) {
+        const receipt = this.delivery?.receipt(actor, row.id)?.at;
+        at = Number.isSafeInteger(receipt) && receipt <= now ? receipt : now;
+        added[row.id] = at;
+        hasNew = true;
+      }
       times.set(row.id, at);
     }
-    if (keep && Object.keys(added).length) { this.timesMemo = null; this.saveDevice({ seen: Object.fromEntries(Object.entries({ ...seen, ...added }).sort((a, b) => a[1] - b[1]).slice(-SEEN_MAX)) }, { quiet: true }); }
+    if (keep && hasNew) {
+      this.timesMemo = null;
+      this.saveDevice({ seen: Object.fromEntries(Object.entries({ ...seen, ...added }).sort((a, b) => a[1] - b[1]).slice(-SEEN_MAX)) }, { quiet: true });
+    }
+    this.arrivalsMemo = { actor, rows, epoch: this.epoch, rev: this.markRevision || 0, bucket, recorded: keep || !hasNew, times };
     return times;
   }
   // An activity row is read when a device of the account marked it, or when it is older than the account's feed start.
@@ -61,18 +75,38 @@ class Lists {
   }
   // Kept until the inbox, the marks (changed()) or the epoch change (0.1.0): every render and Board's mentionTimes read it.
   activity(actor) {
-    const store = this.store(actor), api = this.provider(), bucket = this.delivery?.state.actors[actor], memo = this.activityMemo;
-    if (memo && memo.actor === actor && memo.bucket === bucket && memo.store === store && memo.api === api && memo.epoch === this.epoch) return memo.rows;
+    const store = this.store(actor), api = this.provider(), bucket = this.delivery?.state.actors[actor], rev = this.markRevision || 0, memo = this.activityMemo;
+    if (memo && memo.actor === actor && memo.bucket === bucket && memo.store === store && memo.api === api && memo.epoch === this.epoch && memo.rev === rev) return memo.rows;
     const rows = (this.delivery?.inbox(actor) || []).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) }));
-    this.activityMemo = { actor, bucket, store, api, epoch: this.epoch, rows };
+    this.activityMemo = { actor, bucket, store, api, epoch: this.epoch, rev, rows };
     return rows;
   }
   // The Activity tab's entries, newest first: the feed's rows, folded into entries the same way on every device (an entry
   // is read when all its rows are), and each mention reminder the feed has no row for (mentionEntries).
   activityEntries(actor, api, reminders, { record: keep = true } = {}) {
-    const state = this.delivery?.state || {}, rows = this.activity(actor);
-    const entries = cluster(rows, { foldMinutes: state.foldMinutes || 30, threadMinutes: state.threadFoldMinutes || 5 }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
-    return [...entries, ...this.mentionEntries(actor, api, reminders, rows, { record: keep })].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id)));
+    const state = this.delivery?.state || {}, bucket = state.actors?.[actor], store = this.store(actor), rev = this.markRevision || 0;
+    const foldMinutes = state.foldMinutes || 30, threadMinutes = state.threadFoldMinutes || 5;
+    const feedStatus = this.feed?.status, feedKey = `${feedStatus?.actor || ""}:${feedStatus?.state || ""}`;
+    const memo = this.activityEntriesMemo;
+    if (memo && memo.actor === actor && memo.api === api && memo.reminders === reminders && memo.bucket === bucket
+      && memo.store === store && memo.epoch === this.epoch && memo.rev === rev
+      && memo.foldMinutes === foldMinutes && memo.threadMinutes === threadMinutes && memo.feedKey === feedKey
+      && (memo.recorded || !keep)) {
+      return memo.entries;
+    }
+    const rows = this.activity(actor);
+    const clustered = memo && memo.rows === rows && memo.foldMinutes === foldMinutes && memo.threadMinutes === threadMinutes
+      ? memo.clustered
+      : cluster(rows, { foldMinutes, threadMinutes }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
+    const mentions = this.mentionEntries(actor, api, reminders, rows, { record: keep });
+    const entries = mentions.length
+      ? [...clustered, ...mentions].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id)))
+      : clustered;
+    this.activityEntriesMemo = {
+      actor, api, reminders, bucket, store, epoch: this.epoch, rev: this.markRevision || 0,
+      foldMinutes, threadMinutes, feedKey, rows, clustered, recorded: keep || !mentions.length, entries,
+    };
+    return entries;
   }
   // Each mention is listed once: by the Git feed's row (a mention line, or a comment that mentions the member), else by
   // Identity's mention reminder, for pages the feed does not read (member task pages, boards) and while the feed is
@@ -211,45 +245,50 @@ class Lists {
     if (row.kind === "agent" && Array.isArray(paths) && row.group === `agent:page:${row.paths[0]}`) next.group = `agent:page:${paths[0]}`;
     return next;
   }
-  markActivity(ids, read) {
-    const store = this.store(), values = {};
-    for (const id of ids) if (HASH.test(id)) values[`r:${id}`] = read ? 1 : 0;
+  markActivity(ids, read, actor = this.account?.login || this.provider?.()?.getActor?.()) {
+    const store = this.store(actor), values = {}, target = read ? 1 : 0;
+    for (const id of ids) if (HASH.test(id) && store.get(`r:${id}`) !== target) values[`r:${id}`] = target;
     if (Object.keys(values).length) store.setMany(values);
-    this.changed();
+    if (ids.length) this.changed();
   }
   // A to-do's read mark follows the account: reading never completes it, so it stays listed until its work is done.
-  todoRead(id) { return this.store().get(`t:${id}`) === 1; }
+  todoRead(id, actor = this.account?.login) { return this.store(actor).get(`t:${id}`) === 1; }
   markTodos(ids, read, options = {}) {
-    const store = this.store(), values = {};
-    for (const id of ids) if (HASH.test(id) && this.todoRead(id) !== read) values[`t:${id}`] = read ? 1 : null;
+    const actor = options.actor || this.account?.login || this.provider?.()?.getActor?.();
+    const store = this.store(actor), values = {};
+    for (const id of ids) if (HASH.test(id) && this.todoRead(id, actor) !== read) values[`t:${id}`] = read ? 1 : null;
     if (Object.keys(values).length) store.setMany(values);
-    if (!options.quiet) this.changed();
+    if (!options.quiet && (Object.keys(values).length || ids.length)) this.changed();
   }
   // "Mark all as read" on the To-do tab clears dots only; nothing is archived.
-  async markAllTodosRead() { const { api, rows, actor } = await this.snapshot(); this.markTodos(this.todoList(rows, api, actor, Date.now(), { record: false }).open.map(row => row.id), true); }
+  async markAllTodosRead() {
+    const { api, rows, actor } = await this.snapshot();
+    const unreadIds = this.todoList(rows, api, actor, Date.now(), { record: false }).open.filter(row => !this.todoRead(row.id, actor)).map(row => row.id);
+    if (unreadIds.length) this.markTodos(unreadIds, true, { actor });
+  }
   // Archiving is an account mark, like reading: the work itself is untouched. It also clears the dot. Task and decision
   // to-dos are archived by subject too (kind, record and category), so a reminder that renews with a new ID (a deadline
   // that turns overdue, the next step of an unanswered vote) stays archived on every device.
-  archiveTodos(ids, rows = []) {
-    const store = this.store(), now = Date.now(), values = {}, byId = new Map(rows.map(row => [row.id, row]));
+  archiveTodos(ids, rows = [], actor = this.account?.login || this.provider?.()?.getActor?.()) {
+    const store = this.store(actor), now = Date.now(), values = {}, byId = new Map(rows.map(row => [row.id, row]));
     for (const id of ids) {
       if (!HASH.test(id)) continue;
       if (store.get(`a:${id}`) === undefined) values[`a:${id}`] = now;
-      const row = byId.get(id) || this.snapshotRow(id);
+      const row = byId.get(id) || this.snapshotRow(id, store);
       const subject = row && subjectKey(row);
       if (subject && store.get(`as:${subject}`) === undefined) values[`as:${subject}`] = now;
     }
-    this.markTodos(ids, true, { quiet: true });
+    this.markTodos(ids, true, { quiet: true, actor });
     if (Object.keys(values).length) store.setMany(values);
     this.changed();
   }
-  restoreTodo(id) {
-    const store = this.store(), row = this.snapshotRow(id), subject = row && subjectKey(row), values = {};
+  restoreTodo(id, fallbackRow = null, actor = this.account?.login || this.provider?.()?.getActor?.()) {
+    const store = this.store(actor), row = fallbackRow || this.snapshotRow(id, store), subject = row && subjectKey(row), values = {};
     if (store.get(`a:${id}`) !== undefined) values[`a:${id}`] = null;
     if (subject && store.get(`as:${subject}`) !== undefined) values[`as:${subject}`] = null;
     if (row?.kind === "page") {
-      const api = this.provider?.(), actor = this.account?.login || api?.getActor?.() || "";
-      for (const oldId of this.priorPageIds(row, actor, api)) if (store.get(`a:${oldId}`) !== undefined) values[`a:${oldId}`] = null;
+      const api = this.provider?.(), who = actor || api?.getActor?.() || "";
+      for (const oldId of this.priorPageIds(row, who, api)) if (store.get(`a:${oldId}`) !== undefined) values[`a:${oldId}`] = null;
     }
     if (Object.keys(values).length) store.setMany(values);
     this.changed();
@@ -301,7 +340,12 @@ class Lists {
   // `record: false` computes the same lists without any write (no snapshots, touches, prunes or titles): the status bar
   // count reads it, so counting never adds account-state writes or Git commits. Only the tab's own render records.
   todoList(rows, api, actor, now = Date.now(), { record: keep = true } = {}) {
-    const store = this.store(actor), listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isNews(row));
+    const store = this.store(actor), rev = this.markRevision || 0, memo = this.todoListMemo;
+    if (memo && memo.rows === rows && memo.api === api && memo.actor === actor && memo.store === store
+      && memo.epoch === this.epoch && memo.rev === rev && Math.abs(now - memo.now) < 30000 && (memo.recorded || !keep)) {
+      return memo.result;
+    }
+    const listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isNews(row));
     const pageOf = path => this.pageTarget(path, api) || path;
     const subject = row => `${row.kind}:${row.kind === "page" ? pageOf(row.targetId) : row.targetId}`;
     const subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
@@ -377,7 +421,9 @@ class Lists {
     if (kept.length > SNAPSHOT_MAX) for (const item of kept.sort((a, b) => b.at - a.at).slice(SNAPSHOT_MAX)) writes[`s:${item.id}`] = null;
     if (keep && Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }
     if (keep && titlesDirty) this.saveDevice({ titles: Object.fromEntries(Object.entries(titles).slice(-SNAPSHOT_MAX)) }, { quiet: true });
-    return { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
+    const result = { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
+    this.todoListMemo = { rows, api, actor, store, epoch: this.epoch, rev: this.markRevision || 0, now, recorded: keep, result };
+    return result;
   }
   // Whether a removed subject is certainly gone, not just unread for a moment: a page or task note that no longer exists
   // in the vault, or a decision or comment thread hidden by its deletion receipt.

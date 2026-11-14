@@ -17,7 +17,7 @@ function peleOf(mermaid) {
 function probePeleCapabilities(pele) {
   if (!pele) return null;
   const desc = Object.getOwnPropertyDescriptor(globalThis, 'pele');
-  const canWrapGlobal = !desc || (desc.configurable !== false && desc.writable !== false) || Boolean(desc.set);
+  const canWrapGlobal = !desc || desc.writable === true || Boolean(desc.set);
   return Object.freeze({
     canMount: typeof pele.mount === 'function',
     canRender: typeof pele.render === 'function',
@@ -28,6 +28,7 @@ function probePeleCapabilities(pele) {
 }
 
 function installPeleWrapper(plugin, pele) {
+  plugin.peleOriginal = pele;
   const caps = probePeleCapabilities(pele);
   plugin.peleCapabilities = caps;
   if (!caps?.canMount || !caps.canWrapGlobal) {
@@ -40,7 +41,6 @@ function installPeleWrapper(plugin, pele) {
     plugin.handles.set(element, handle);
     return handle;
   };
-  plugin.peleOriginal = pele;
   plugin.peleWrapped = Object.create(pele, {
     mount: { value: mount, enumerable: true, writable: true, configurable: true },
   });
@@ -264,16 +264,17 @@ class DiagramHandle {
     this.pending = undefined;
     // A diagram still waiting when the plugin unloaded is drawn the way Obsidian draws it without the plugin, and no
     // observer is created for it.
+    const engine = this.plugin.peleOriginal || this.plugin.pele;
     if (this.plugin.unloaded) {
       this.heatmap = false;
-      this.inner = this.plugin.peleOriginal.mount(this.element, text, this.given);
+      this.inner = engine.mount(this.element, text, this.given);
       return;
     }
     const started = performance.now();
     this.heatmap = Boolean(heatmapSource(text));
     this.inner = this.heatmap
       ? new HeatmapMount(this.plugin, this.element, text, this.options)
-      : this.plugin.peleOriginal.mount(this.element, text, this.plugin.mountOptions(this.options));
+      : engine.mount(this.element, text, this.plugin.mountOptions(this.options));
     const ms = performance.now() - started;
     if (ms >= SLOW_MS) diagnose(this.plugin, 'perf', 'diagrams.mount', ms, { engine: 'pele', heatmap: this.heatmap, lines: text.split('\n').length });
   }

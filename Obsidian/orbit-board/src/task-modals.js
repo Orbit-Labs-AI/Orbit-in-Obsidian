@@ -924,13 +924,24 @@ class TaskDetailModal extends BoardModal {
     if (this.focusCommentId) this.focusComment(this.focusCommentId);
   }
 
+  onClose() {
+    clearTimeout(this.copyLinkTimer);
+    clearTimeout(this.focusCommentTimer);
+    this.copyLinkTimer = null;
+    this.focusCommentTimer = null;
+    this.discussion?.();
+    this.discussion = null;
+    super.onClose();
+  }
+
   // Scrolls the discussion to one comment and flashes it. Discussion modules before 2026-10-22 have no comment focus
   // (their focus() takes no ID); the whole section flashes instead.
   focusComment(commentId) {
     const handle = this.discussion;
     if (typeof handle?.focus === "function" && handle.focus.length >= 1) { handle.focus(commentId); return; }
     handle?.open?.({ focus: false, scroll: true });
-    setTimeout(() => { if (!this.disposed) flashElement(this.discussionSection, { block: "start" }); }, 60);
+    clearTimeout(this.focusCommentTimer);
+    this.focusCommentTimer = setTimeout(() => { if (!this.disposed) flashElement(this.discussionSection, { block: "start" }); }, 60);
   }
 
   // Orbit Comments renders the thread; without it the dialog shows one muted line. Another instance remounts it.
@@ -1494,7 +1505,14 @@ class TaskDetailModal extends BoardModal {
     if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
     await globalThis.navigator.clipboard.writeText(link);
     const label = control.querySelector?.(".orbit-ui-btn-label");
-    if (label) { label.textContent = t("Copied"); setTimeout(() => { label.textContent = t("Copy link"); }, 1600); }
+    if (label) {
+      label.textContent = t("Copied");
+      clearTimeout(this.copyLinkTimer);
+      this.copyLinkTimer = setTimeout(() => {
+        this.copyLinkTimer = null;
+        if (!this.disposed && label.isConnected !== false) label.textContent = t("Copy link");
+      }, 1600);
+    }
   }
 
   // Read lazily when History opens. Each load has a generation: only the newest one of an open dialog draws.

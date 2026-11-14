@@ -21,8 +21,47 @@ const { relatedTo, convertedMentions, assignedDocuments } = require("./relevance
 const { compactHistory } = require("./history-compact");
 const { refusal, REASONS } = require("./task-graph");
 // A key's place in the canonical property order (properties.js); keys it does not list come after the listed ones.
-const propertyRank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
+const propertyRank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
 const clone = value => JSON.parse(JSON.stringify(value));
+
+function cloneField(val) {
+  if (val === null || typeof val !== "object") return val;
+  if (Array.isArray(val)) {
+    for (let i = 0; i < val.length; i++) {
+      if (val[i] !== null && typeof val[i] === "object") return clone(val);
+    }
+    return val.slice();
+  }
+  return clone(val);
+}
+
+function clonePlainObject(obj) {
+  if (!obj || typeof obj !== "object") return obj;
+  const out = {};
+  const keys = Object.keys(obj);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i], v = obj[k];
+    if (v !== undefined) out[k] = cloneField(v);
+  }
+  return out;
+}
+
+function cloneRecord(record) {
+  if (!record || typeof record !== "object") return clone(record);
+  const out = {};
+  const keys = Object.keys(record);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i], v = record[k];
+    if (v === undefined) continue;
+    if (v === null || typeof v !== "object") out[k] = v;
+    else if (k === "values" || k === "source") out[k] = clonePlainObject(v);
+    else if (k === "progress") out[k] = { done: v.done, total: v.total };
+    else if (k === "conflicts") out[k] = Object.keys(v).length ? clone(v) : {};
+    else out[k] = cloneField(v);
+  }
+  return out;
+}
 // Batched scan concurrency and baseline write debounce.
 const SCAN_BATCH = 24, BASELINE_DELAY_MS = 1000;
 // History flushes run 60 s after the latest scan that changed what is pending, at most 10 minutes after the first such
@@ -173,7 +212,8 @@ function editProperties(parsed, match, changes, eol) {
 class WorkspaceService {
   constructor(plugin) {
     this.version = 1; this.plugin = plugin; this.app = plugin.app; this.scope = clone(DEFAULT_SCOPE); this.records = new Map(); this.files = new Map(); this.documents = new Map(); this.roster = [];
-    this.scopeError = ""; this.diagnostics = []; this.running = null; this.pending = false; this.disposed = false; this.persisted = null; this.queue = Promise.resolve(); this.editQueue = new Map(); this.personalPaths = new Set();
+    this.scopeError = ""; this.scopeLoaded = false; this.diagnostics = []; this.running = null; this.pending = false; this.disposed = false; this.persisted = null; this.queue = Promise.resolve(); this.editQueue = new Map(); this.personalPaths = new Set();
+    this.queryCache = null; this.lastCleanScan = null; this.rosterMemo = null;
     // Record IDs seen moving into an archive (kept in this observer's index) and old paths of moves seen this session.
     this.archivedIds = new Set(); this.archivedMoves = new Set(); this.movedPaths = null;
     // Record IDs of pages deleted on the shared branch (also in archivedIds, which hides their threads).
@@ -322,7 +362,7 @@ class WorkspaceService {
   }
   // A copy of an index record as consumers see it, with its documents at their current paths.
   view(record) {
-    const copy = clone(record), moved = this.relations(record);
+    const copy = cloneRecord(record), moved = this.relations(record);
     if (moved?.links) copy.values.links = [...moved.links];
     if (moved?.note) copy.values.note = moved.note;
     return copy;
@@ -382,19 +422,97 @@ class WorkspaceService {
     }
     return Object.keys(patch).length ? patch : null;
   }
+  ensureQueryIndex() {
+    const cache = this.queryCache;
+    if (cache
+      && cache.recordsRef === this.records
+      && cache.recordsSize === this.records.size
+      && cache.recordsRevision === this.recordsRevision) {
+      return cache;
+    }
+    const rawAll = [...this.records.values()];
+    const sorted = new Array(rawAll.length);
+    for (let index = 0; index < rawAll.length; index++) {
+      const record = rawAll[index];
+      sorted[index] = {
+        record,
+        index,
+        key: createdKey(record),
+        searchLower: `${record.values.title} ${record.source.path}`.toLowerCase(),
+      };
+    }
+    sorted.sort((a, b) => a.key[0] - b.key[0] || b.key[1] - a.key[1] || a.index - b.index);
+    const byStatus = new Map();
+    const byKind = new Map();
+    for (let i = 0; i < sorted.length; i++) {
+      const entry = sorted[i];
+      const status = entry.record.values.status;
+      let statusBucket = byStatus.get(status);
+      if (!statusBucket) { statusBucket = []; byStatus.set(status, statusBucket); }
+      statusBucket.push(entry);
+      const kind = entry.record.nativeKind;
+      let kindBucket = byKind.get(kind);
+      if (!kindBucket) { kindBucket = []; byKind.set(kind, kindBucket); }
+      kindBucket.push(entry);
+    }
+    const next = {
+      recordsRef: this.records,
+      recordsSize: this.records.size,
+      recordsRevision: this.recordsRevision,
+      rawAll,
+      sorted,
+      byStatus,
+      byKind,
+      converted: null,
+      assignedByWho: new Map(),
+    };
+    this.queryCache = next;
+    return next;
+  }
   // includeArchived only reveals records flagged orbit_archived; sources under Archive are never scanned or returned.
   // `member` (a login, or "@me") keeps what is related to that member by the one definition in relevance.js, without
   // broadcasts: tasks assigned to them or waiting for them as owner, mentions that name them and were not converted.
   // Newest first (0.1.0): by `createdAt`, else a timestamp rank, else the higher rank; records without either keep their order.
   query({ member = "", status = "", kind = "", text = "", includeArchived = false } = {}) {
-    const who = member === "@me" ? this.actor : member, all = this.list();
-    const context = member && who ? { converted: convertedMentions(all), assignedDocuments: assignedDocuments(all, who), broadcast: false } : null;
-    return all.filter(r => (!member || (context && relatedTo(r, who, context)))
-      && (!status || r.values.status === status) && (!kind || r.nativeKind === kind)
-      && (includeArchived || !r.values.archived) && (!text || `${r.values.title} ${r.source.path}`.toLowerCase().includes(text.toLowerCase())))
-      .map((record, index) => ({ record, index, key: createdKey(record) }))
-      .sort((a, b) => a.key[0] - b.key[0] || b.key[1] - a.key[1] || a.index - b.index)
-      .map(item => item.record);
+    const who = member === "@me" ? this.actor : member;
+    if (member && !who) return [];
+    const idx = this.ensureQueryIndex();
+    let candidates;
+    if (status && kind) {
+      const sList = idx.byStatus.get(status) || [];
+      const kList = idx.byKind.get(kind) || [];
+      candidates = sList.length <= kList.length ? sList : kList;
+    } else if (status) {
+      candidates = idx.byStatus.get(status) || [];
+    } else if (kind) {
+      candidates = idx.byKind.get(kind) || [];
+    } else {
+      candidates = idx.sorted;
+    }
+    if (!candidates.length) return [];
+    let context = null;
+    if (member) {
+      if (!idx.converted) idx.converted = convertedMentions(idx.rawAll);
+      let assigned = idx.assignedByWho.get(who);
+      if (!assigned) {
+        assigned = assignedDocuments(idx.rawAll, who);
+        idx.assignedByWho.set(who, assigned);
+      }
+      context = { converted: idx.converted, assignedDocuments: assigned, broadcast: false };
+    }
+    const needle = text ? text.toLowerCase() : "";
+    const out = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const entry = candidates[i];
+      const r = entry.record;
+      if (status && r.values.status !== status) continue;
+      if (kind && r.nativeKind !== kind) continue;
+      if (!includeArchived && r.values.archived) continue;
+      if (needle && !entry.searchLower.includes(needle)) continue;
+      if (member && !relatedTo(r, who, context)) continue;
+      out.push(this.view(r));
+    }
+    return out;
   }
   async start() {
     this.plugin.registerEvent(this.app.vault.on("create", file => {
@@ -409,7 +527,7 @@ class WorkspaceService {
     }));
     this.plugin.registerEvent(this.app.vault.on("delete", file => {
       this.vaultChanged(file.path);
-      if (file.path === place("scope")) { this.scopeError = "Shared scope settings were removed. Restore and review them before scanning."; this.fail(new Error(this.scopeError)); return; }
+      if (file.path === place("scope")) { this.scopeLoaded = false; this.scopeError = "Shared scope settings were removed. Restore and review them before scanning."; this.fail(new Error(this.scopeError)); return; }
       // A deleted source, or the first half of a synced move, leaves the live index at once.
       if (this.dropSource(file.path) || this.allowedSource(file.path)) this.schedule();
     }));
@@ -468,7 +586,7 @@ class WorkspaceService {
       record.relatedIds = record.relatedIds.filter(refId => !this.archivedIds.has(refId) && !this.deletedIds.has(refId) && !this.records.get(refId)?.values?.archived);
     }
     // The sources' signature no longer describes the records, so the next scan builds and publishes them again.
-    this.stateKey = ""; this.itemsKey = ""; if (ids.length) this.recordsRevision++;
+    this.stateKey = ""; this.itemsKey = ""; this.lastCleanScan = null; this.queryCache = null; if (ids.length) this.recordsRevision++;
     this.publish(true);
     return true;
   }
@@ -514,7 +632,7 @@ class WorkspaceService {
   }
   async loadScope() {
     const generation = this.scopeLoad = (this.scopeLoad || 0) + 1;
-    this.scopeError = "Shared scope is being validated; wait before scanning or writing.";
+    if (!this.scopeLoaded) this.scopeError = "Shared scope is being validated; wait before scanning or writing.";
     try {
       const path = place("scope"); assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
       const exists = await this.app.vault.adapter.exists(path);
@@ -522,11 +640,12 @@ class WorkspaceService {
       const next = exists ? validateScope(JSON.parse(await this.app.vault.adapter.read(path))) : clone(DEFAULT_SCOPE);
       if (generation !== this.scopeLoad) return;
       const moved = JSON.stringify(this.scope) !== JSON.stringify(next);
-      this.scope = next; this.scopeConfigured = exists; this.scopeError = "";
+      this.scope = next; this.scopeConfigured = exists; this.scopeLoaded = true; this.scopeError = "";
       // Which pages are under review follows the scope: listeners of the review list ask again (no path: all of it).
       if (moved) this.app.workspace.trigger("orbit-reviews:changed");
     } catch (error) {
       if (generation !== this.scopeLoad) return;
+      this.scopeLoaded = false;
       this.scopeError = `Shared scope is invalid: ${error.message}`; this.fail(new Error(this.scopeError)); throw new Error(this.scopeError);
     }
   }
@@ -591,12 +710,22 @@ class WorkspaceService {
     return this.running;
   }
   async syncRoster() {
-    if (!this.scope.rosterSource) { this.roster = []; return; }
+    if (!this.scope.rosterSource) { this.roster = []; this.rosterMemo = null; return; }
     const path = this.scope.rosterSource;
     if (!safePath(path)) throw new Error("Unsafe roster source.");
     this.plugin.validateNotePath(path);
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile) || file.stat.size > 1048576) throw new Error("Roster source is missing or too large.");
+    const rosterStamp = Number.isFinite(file.stat?.mtime) && file.stat.mtime > 0
+      ? `${path}\0${file.stat.size}:${file.stat.mtime}:${file.stat.ctime}\0${this.actor || ""}\0${currentLayout()}`
+      : null;
+    if (rosterStamp && this.rosterMemo?.stamp === rosterStamp) {
+      const membersPath = this.actor ? place("members") : "";
+      if (!membersPath || await this.app.vault.adapter.exists(membersPath)) {
+        this.roster = this.rosterMemo.roster;
+        return;
+      }
+    }
     const raw = await this.app.vault.read(file);
     if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) throw new Error("Resolve roster source conflicts before refreshing members.");
     const members = new Map();
@@ -613,6 +742,7 @@ class WorkspaceService {
       if (previous) JSON.parse(previous);
       if (previous !== next) await this.app.vault.adapter.write(target, next);
     }
+    if (rosterStamp) this.rosterMemo = { stamp: rosterStamp, roster: this.roster };
   }
   async scanOnce() {
     const span = this.plugin.logger?.span?.("workspace.scan");
@@ -652,7 +782,6 @@ class WorkspaceService {
       try {
         if (file.stat.size > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
         const path = file.path;
-        if (!this.allowedSource(path)) throw new Error("Source left the watched scope before reading.");
         // Without a modification time (synthetic adapters) nothing is reused.
         const stampOf = () => Number.isFinite(file.stat?.mtime) && file.stat.mtime > 0 ? `${file.stat.size}:${file.stat.mtime}:${file.stat.ctime}\0${context}` : null;
         const stamp = stampOf(), earlier = stamp ? parsed.get(path) : null;
@@ -709,8 +838,20 @@ class WorkspaceService {
       [...failed].filter(([path]) => !left(path)).map(([path, problem]) => `${path}\0${problem.message}\0${this.files.get(path) || ""}`).join("\0")}`);
     const keyOf = () => signature(false);
     let journalRevision; try { journalRevision = this.plugin.journal.revision?.(); } catch { journalRevision = undefined; }
+    let fastSame = false;
+    if (!misses.length && !failed.size && !this.quarantine.size && !moved.size
+      && journalRevision !== undefined && journalRevision === this.journalSeen && this.stateKey
+      && this.lastCleanScan?.context === context && this.lastCleanScan.entries.length === entries.length) {
+      fastSame = true;
+      for (let i = 0; i < entries.length; i++) {
+        if (entries[i].parse !== this.lastCleanScan.entries[i].parse || entries[i].path !== this.lastCleanScan.entries[i].path) {
+          fastSame = false;
+          break;
+        }
+      }
+    }
     // The same sources, members and journal as the last scan, and nothing quarantined then or now: the index stands.
-    const same = !failed.size && !this.quarantine.size && journalRevision !== undefined && journalRevision === this.journalSeen && keyOf() === this.stateKey;
+    const same = fastSame || (!failed.size && !this.quarantine.size && journalRevision !== undefined && journalRevision === this.journalSeen && keyOf() === this.stateKey);
     if (!same) {
       const next = new Map(), signatures = new Map(), documents = new Map();
       // Puts a note in quarantine: its records of this scan leave, its last good records return (never over an ID that
@@ -793,6 +934,8 @@ class WorkspaceService {
       }
       for (const [path, problem] of failed) if (!this.quarantine.has(path)) this.plugin.logger?.warn?.("workspace.quarantined", { path, stage: problem.stage });
       this.records = next; this.files = signatures; this.documents = documents; this.stateKey = key; this.journalSeen = journalRevision;
+      this.queryCache = null;
+      this.lastCleanScan = !failed.size && !moved.size ? { context, entries } : null;
       if (itemsKey !== this.itemsKey) { this.itemsKey = itemsKey; this.recordsRevision++; }
       this.quarantine = new Map([...failed].map(([path, problem]) => [path, { stage: problem.stage, message: problem.message, since: this.quarantine.get(path)?.since || since }]));
       // A source that is indexed again is no longer archived or deleted.

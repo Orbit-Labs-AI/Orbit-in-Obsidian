@@ -8,7 +8,10 @@ const { parentOf } = require('./hidden');
 // Whether `path` is `folder` or inside it; every path is inside the vault root ('').
 function inside(path, folder) {
   if (folder === '') return true;
-  const lower = String(path).toLowerCase(), base = String(folder).toLowerCase();
+  const p = String(path), f = String(folder);
+  if (p === f) return true;
+  if (p.length > f.length && p.charCodeAt(f.length) === 47 && p.startsWith(f)) return true;
+  const lower = p.toLowerCase(), base = f.toLowerCase();
   return lower === base || lower.startsWith(`${base}/`);
 }
 

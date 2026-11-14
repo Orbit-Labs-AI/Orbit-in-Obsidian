@@ -14,6 +14,32 @@ const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", 
 const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
 const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(/i;
+const PLAIN_TEXT_DISALLOWED = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
+const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
+
+function getObsidianModule() {
+  try {
+    return require("obsidian");
+  } catch {
+    return null;
+  }
+}
+
+function splitPlainTextParagraphs(source) {
+  if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
+  const normalized = source.includes("\r") ? source.replace(/\r\n/g, "\n") : source;
+  const trimmed = normalized.trim();
+  if (!trimmed) return null;
+  if (!normalized.includes("\n")) {
+    return PLAIN_LINE_BLOCK_TRIGGER.test(normalized) ? null : [normalized];
+  }
+  const paragraphs = trimmed.split(/\n{2,}/);
+  for (let i = 0; i < paragraphs.length; i++) {
+    const para = paragraphs[i];
+    if (!para || para.includes("\n") || PLAIN_LINE_BLOCK_TRIGGER.test(para)) return null;
+  }
+  return paragraphs;
+}
 
 function safeUrl(value, attrName = "", tagName = "") {
   const raw = String(value ?? "").trim();
@@ -35,6 +61,8 @@ function safeUrl(value, attrName = "", tagName = "") {
 }
 
 function escapeInlineParagraph(text) {
+  if (!text.includes("<")) return text;
+  if (!text.includes("`")) return text.replaceAll("<", "&lt;");
   let out = "";
   let i = 0;
   while (i < text.length) {
@@ -84,6 +112,7 @@ function escapeInlineParagraph(text) {
 function escapeHtmlOutsideCode(markdown) {
   const text = String(markdown ?? "");
   if (!text.includes("<")) return text;
+  if (!text.includes("`") && !text.includes("~")) return text.replaceAll("<", "&lt;");
   const parts = text.split(/(\r?\n)/);
   const out = [];
   let fence = null;
@@ -131,8 +160,9 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
     ? new Set([...BLOCKED_TAGS, ...extraBlockedTags.map(t => String(t).toUpperCase())])
     : BLOCKED_TAGS;
 
-  const nodes = Array.from(root.querySelectorAll("*"));
-  for (const node of nodes) {
+  const nodes = root.querySelectorAll("*");
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
     if (!node || !node.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
     if (blocked.has(tag)) {
@@ -140,7 +170,12 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
       continue;
     }
 
-    const attrs = Array.from(node.attributes || []);
+    const rawAttrs = node.attributes;
+    if (!rawAttrs) continue;
+    const attrCount = typeof rawAttrs.length === "number" ? rawAttrs.length : rawAttrs.size;
+    if (attrCount === 0) continue;
+    const attrs = Array.from(rawAttrs);
+    if (!attrs.length) continue;
     for (const attr of attrs) {
       const name = String(attr.name || "").toLowerCase();
       const val = String(attr.value || "");
@@ -172,10 +207,33 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
  */
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
   const source = String(markdown ?? "");
+  if (!component
+    && !options?.extraBlockedTags?.length
+    && container?.ownerDocument
+    && typeof container.ownerDocument.createElement === "function"
+    && typeof container.replaceChildren === "function") {
+    const plainParagraphs = splitPlainTextParagraphs(source);
+    if (plainParagraphs) {
+      if (plainParagraphs.length === 1) {
+        const p = container.ownerDocument.createElement("p");
+        p.textContent = plainParagraphs[0];
+        container.replaceChildren(p);
+      } else {
+        const nodes = new Array(plainParagraphs.length);
+        for (let i = 0; i < plainParagraphs.length; i++) {
+          const p = container.ownerDocument.createElement("p");
+          p.textContent = plainParagraphs[i];
+          nodes[i] = p;
+        }
+        container.replaceChildren(...nodes);
+      }
+      return container;
+    }
+  }
   const escapedSource = escapeHtmlOutsideCode(source);
   let rendered = false;
   try {
-    const obsidian = require("obsidian");
+    const obsidian = getObsidianModule();
     if (typeof obsidian?.MarkdownRenderer?.render === "function") {
       await obsidian.MarkdownRenderer.render(app, escapedSource, container, String(sourcePath || ""), component);
       rendered = true;

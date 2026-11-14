@@ -40,6 +40,27 @@ function splitList(body, line) {
 
 const unquote = s => { s = s.trim(); return s.length > 1 && s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s; };
 const NUMBER = '-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
+const SCALE_RE = new RegExp(`^scale\\s+(${NUMBER})\\s*-->\\s*(${NUMBER})$`, 'i');
+const CENTER_RE = new RegExp(`^center\\s+(${NUMBER})$`, 'i');
+const HEATMAP_PARSE_CACHE = new Map();
+const HEATMAP_PARSE_LIMIT = 128;
+const TEXT_WIDTH_CACHE = new Map();
+const TEXT_WIDTH_LIMIT = 2048;
+
+function cloneHeatmapModel(m) {
+  return {
+    title: m.title,
+    accTitle: m.accTitle,
+    accDescr: m.accDescr,
+    columns: m.columns.slice(),
+    rows: m.rows.map((r) => ({ label: r.label, values: r.values.slice() })),
+    scale: m.scale ? m.scale.slice() : null,
+    colors: m.colors,
+    center: m.center,
+    values: m.values,
+    unit: m.unit,
+  };
+}
 
 // Parses `row <label> [v1, v2, ...]` where <label> may be quoted (even containing `[` or `%%`)
 // or an unquoted multi-word string before the trailing bracketed value list.
@@ -70,8 +91,15 @@ function parseRowLine(line, lineNumber) {
 }
 
 function parseHeatmap(text) {
+  const key = String(text ?? '');
+  const cached = HEATMAP_PARSE_CACHE.get(key);
+  if (cached) {
+    HEATMAP_PARSE_CACHE.delete(key);
+    HEATMAP_PARSE_CACHE.set(key, cached);
+    return cloneHeatmapModel(cached);
+  }
   const model = { title: '', accTitle: '', accDescr: '', columns: null, rows: [], scale: null, colors: 'sequential', center: null, values: null, unit: '' };
-  const lines = text.split(/\r?\n/);
+  const lines = key.split(/\r?\n/);
   let started = false;
   lines.forEach((raw, index) => {
     const n = index + 1;
@@ -95,9 +123,9 @@ function parseHeatmap(text) {
         return x;
       });
       model.rows.push({ label: rowParsed.label, values });
-    } else if ((m = new RegExp(`^scale\\s+(${NUMBER})\\s*-->\\s*(${NUMBER})$`, 'i').exec(line))) model.scale = [Number(m[1]), Number(m[2])];
+    } else if ((m = SCALE_RE.exec(line))) model.scale = [Number(m[1]), Number(m[2])];
     else if ((m = /^colors\s+(sequential|diverging|risk)$/i.exec(line))) model.colors = m[1].toLowerCase();
-    else if ((m = new RegExp(`^center\\s+(${NUMBER})$`, 'i').exec(line))) model.center = Number(m[1]);
+    else if ((m = CENTER_RE.exec(line))) model.center = Number(m[1]);
     else if ((m = /^values\s+(on|off)$/i.exec(line))) model.values = m[1].toLowerCase() === 'on';
     else if ((m = /^unit\s+(.+)$/i.exec(line))) model.unit = unquote(m[1]);
     else throw new Error(`Heatmap line ${n}: cannot read "${line}".`);
@@ -107,26 +135,49 @@ function parseHeatmap(text) {
   for (const row of model.rows) {
     if (row.values.length !== model.columns.length) throw new Error(`Heatmap: row "${row.label}" has ${row.values.length} values for ${model.columns.length} columns.`);
   }
+  HEATMAP_PARSE_CACHE.set(key, cloneHeatmapModel(model));
+  if (HEATMAP_PARSE_CACHE.size > HEATMAP_PARSE_LIMIT) {
+    HEATMAP_PARSE_CACHE.delete(HEATMAP_PARSE_CACHE.keys().next().value);
+  }
   return model;
 }
 
 let measureContext = null;
 function textWidth(text, font) {
+  const s = String(text || '');
+  if (!s) return 0;
   if (!measureContext && typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
     if (canvas && typeof canvas.getContext === 'function') measureContext = canvas.getContext('2d');
   }
-  if (!measureContext) return String(text || '').length * 7.2;
+  if (!measureContext) return s.length * 7.2;
+  const cacheKey = `${font}\0${s}`;
+  const hit = TEXT_WIDTH_CACHE.get(cacheKey);
+  if (hit !== undefined) return hit;
   measureContext.font = font;
-  return measureContext.measureText(text).width;
+  const w = measureContext.measureText(s).width;
+  if (TEXT_WIDTH_CACHE.size >= TEXT_WIDTH_LIMIT) {
+    TEXT_WIDTH_CACHE.delete(TEXT_WIDTH_CACHE.keys().next().value);
+  }
+  TEXT_WIDTH_CACHE.set(cacheKey, w);
+  return w;
 }
 
 // Shortens a label to a width, with an ellipsis.
 function fitText(text, font, width) {
   if (textWidth(text, font) <= width) return text;
-  let s = text;
-  while (s.length > 1 && textWidth(s + '…', font) > width) s = s.slice(0, -1);
-  return s + '…';
+  let lo = 1, hi = Math.max(1, text.length - 1), best = text.slice(0, 1);
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const candidate = text.slice(0, mid);
+    if (textWidth(`${candidate}…`, font) <= width) {
+      best = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return `${best}…`;
 }
 
 function formatNumber(x) {
@@ -137,7 +188,8 @@ function formatNumber(x) {
 }
 
 function svgEl(parent, tag, attrs, text) {
-  const el = parent.ownerDocument.createElementNS(SVG_NS, tag);
+  const doc = parent.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const el = doc.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
   if (text !== undefined) el.textContent = text;
   parent.appendChild(el);
@@ -200,33 +252,41 @@ function drawHeatmap(model, svg, p, width) {
   const totalH = legendY + 34;
   const showValues = model.values ?? (cellW >= 30 && cols <= 16);
 
+  svg.replaceChildren?.();
   svg.setAttribute('viewBox', `0 0 ${Math.ceil(totalW)} ${Math.ceil(totalH)}`);
   svg.setAttribute('width', String(Math.ceil(totalW)));
   svg.setAttribute('height', String(Math.ceil(totalH)));
-  const g = svgEl(svg, 'g', { class: 'orbit-heatmap' });
-  if (model.title) svgEl(g, 'text', { x: totalW / 2, y: 18, 'text-anchor': 'middle', class: 'orbit-heatmap-title', fill: p.ink, 'font-size': 15, 'font-weight': 600, 'font-family': font }, model.title);
+  const doc = svg.ownerDocument;
+  const frag = typeof doc?.createDocumentFragment === 'function' ? doc.createDocumentFragment() : null;
+  if (frag && !frag.ownerDocument) {
+    try { frag.ownerDocument = doc; } catch { /* native DocumentFragment already exposes ownerDocument */ }
+  }
+  const g = doc.createElementNS(SVG_NS, 'g');
+  g.setAttribute('class', 'orbit-heatmap');
+  const bodyParent = frag || g;
+  if (model.title) svgEl(bodyParent, 'text', { x: totalW / 2, y: 18, 'text-anchor': 'middle', class: 'orbit-heatmap-title', fill: p.ink, 'font-size': 15, 'font-weight': 600, 'font-family': font }, model.title);
 
   model.columns.forEach((c, i) => {
     const x = rowLabelWidth + cellW * (i + 0.5);
     const shown = colLabels[i];
     const attrs = { fill: p.ink2, 'font-size': 12, 'font-family': font, class: 'orbit-heatmap-column' };
     const textEl = rotate
-      ? svgEl(g, 'text', { ...attrs, x, y: top - 6, 'text-anchor': 'start', transform: `rotate(-40 ${x} ${top - 6})` }, shown)
-      : svgEl(g, 'text', { ...attrs, x, y: top - 7, 'text-anchor': 'middle' }, shown);
+      ? svgEl(bodyParent, 'text', { ...attrs, x, y: top - 6, 'text-anchor': 'start', transform: `rotate(-40 ${x} ${top - 6})` }, shown)
+      : svgEl(bodyParent, 'text', { ...attrs, x, y: top - 7, 'text-anchor': 'middle' }, shown);
     if (shown !== c) svgEl(textEl, 'title', {}, c);
   });
 
   model.rows.forEach((row, r) => {
     const y = top + cellH * r;
-    const label = svgEl(g, 'text', { x: rowLabelWidth - 10, y: y + cellH / 2, 'text-anchor': 'end', 'dominant-baseline': 'central', fill: p.ink, 'font-size': 13, 'font-family': font, class: 'orbit-heatmap-row' }, fitText(row.label, labelFont, rowLabelWidth - 12));
+    const label = svgEl(bodyParent, 'text', { x: rowLabelWidth - 10, y: y + cellH / 2, 'text-anchor': 'end', 'dominant-baseline': 'central', fill: p.ink, 'font-size': 13, 'font-family': font, class: 'orbit-heatmap-row' }, fitText(row.label, labelFont, rowLabelWidth - 12));
     if (label.textContent !== row.label) svgEl(label, 'title', {}, row.label);
     row.values.forEach((v, c) => {
       const x = rowLabelWidth + cellW * c;
       const fill = v === null ? mix(p.bg, p.ink, 0.04) : ramp(stops, position(v));
-      const cell = svgEl(g, 'rect', { x: x + 1, y: y + 1, width: cellW - 2, height: cellH - 2, rx: 3, fill, class: 'orbit-heatmap-cell' });
+      const cell = svgEl(bodyParent, 'rect', { x: x + 1, y: y + 1, width: cellW - 2, height: cellH - 2, rx: 3, fill, class: 'orbit-heatmap-cell' });
       svgEl(cell, 'title', {}, `${row.label} · ${model.columns[c]}: ${formatNumber(v)}${v === null ? '' : model.unit ? ' ' + model.unit : ''}`);
       if (showValues || v === null) {
-        svgEl(g, 'text', {
+        svgEl(bodyParent, 'text', {
           x: x + cellW / 2, y: y + cellH / 2, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 12, 'font-family': font,
           fill: v === null ? p.ink3 : inkOn(fill, p.dark ? '#111111' : p.ink, '#ffffff'), class: 'orbit-heatmap-value', 'font-variant-numeric': 'tabular-nums',
         }, formatNumber(v));
@@ -241,14 +301,16 @@ function drawHeatmap(model, svg, p, width) {
   const gradId = `${svg.id}-heat`;
   const grad = svgEl(defs, 'linearGradient', { id: gradId, x1: 0, x2: 1, y1: 0, y2: 0 });
   for (let i = 0; i <= 8; i++) svgEl(grad, 'stop', { offset: i / 8, 'stop-color': ramp(stops, i / 8) });
-  svgEl(g, 'rect', { x: lx, y: legendY, width: legendW, height: 8, rx: 4, fill: `url(#${gradId})`, class: 'orbit-heatmap-legend' });
+  svgEl(bodyParent, 'rect', { x: lx, y: legendY, width: legendW, height: 8, rx: 4, fill: `url(#${gradId})`, class: 'orbit-heatmap-legend' });
   const unit = model.unit ? ` ${model.unit}` : '';
-  const legendText = (x, anchor, text) => svgEl(g, 'text', { x, y: legendY + 24, 'text-anchor': anchor, fill: p.ink2, 'font-size': 11.5, 'font-family': font }, text);
+  const legendText = (x, anchor, text) => svgEl(bodyParent, 'text', { x, y: legendY + 24, 'text-anchor': anchor, fill: p.ink2, 'font-size': 11.5, 'font-family': font }, text);
   // Without any value and without a scale, the legend has no ends to name.
   const end = (v) => (empty && !model.scale ? formatNumber(null) : formatNumber(v) + unit);
   legendText(lx, 'start', end(lo));
   legendText(lx + legendW, 'end', end(hi));
   if (center !== null && !(empty && !model.scale)) legendText(lx + legendW / 2, 'middle', formatNumber(center));
+  if (frag) g.appendChild(frag);
+  svg.appendChild(g);
 }
 
 // Mermaid loads this definition once and keeps it until Obsidian quits, also when the plugin is

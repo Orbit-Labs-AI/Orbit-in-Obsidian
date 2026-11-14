@@ -87,7 +87,7 @@ class ReviewController {
 
   reviewsApi() {
     return orbitOf(this.app).capability('identity')?.reviews
-      ?? this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN)?.api?.reviews
+      ?? (this.app?.plugins?.getPlugin?.(IDENTITY_PLUGIN) ?? this.app?.plugins?.plugins?.[IDENTITY_PLUGIN])?.api?.reviews
       ?? null;
   }
 
@@ -140,7 +140,11 @@ class ReviewController {
   }
 
   noteReview(file) {
-    if (!this.reviewsCollected || !isNote(file)) return;
+    if (!isNote(file)) return;
+    if (!this.reviewsCollected) {
+      if (!this.reviewer()) return;
+      this.loadReviews();
+    }
     const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
     const entry = this.reviewNotes.get(file);
     if (!namesReviewers(frontmatter)) {
@@ -151,6 +155,47 @@ class ReviewController {
     if (entry?.key === key) return;
     this.reviewNotes.set(file, { key, path: entry?.path ?? file.path, wait: entry?.wait ?? null });
     this.scheduleReviewMark([file]);
+  }
+
+  onReviewEvent(target) {
+    if (!target) {
+      this.loadReviews({ all: true });
+      return;
+    }
+    const path = typeof target === 'string' ? target : typeof target?.path === 'string' ? target.path : '';
+    if (!path) {
+      this.loadReviews({ all: true });
+      return;
+    }
+    if (!this.reviewsCollected || this.reviewer() !== this.reviewLogin || this.reviewsApi() !== this.reviewSource) {
+      this.loadReviews({ all: true });
+      return;
+    }
+    const file = this.app.vault?.getAbstractFileByPath?.(path) ?? null;
+    if (!isNote(file)) {
+      const stale = [...this.reviewNotes.keys()].find((each) => each.path === path);
+      if (stale) this.forgetReview(stale);
+      else this.loadReviews({ all: true });
+      return;
+    }
+    const frontmatter = this.app.metadataCache?.getFileCache?.(file)?.frontmatter;
+    const entry = this.reviewNotes.get(file);
+    const reviews = this.reviewsApi();
+    const login = this.reviewLogin;
+    const wait = login && reviews ? reviewWait(reviews, file.path, login) : null;
+    if (!namesReviewers(frontmatter) && !wait) {
+      if (entry) this.forgetReview(file);
+      return;
+    }
+    const key = reviewKey(frontmatter);
+    this.reviewNotes.set(file, { key, path: entry?.path ?? file.path, wait: entry?.wait ?? null });
+    this.reviewDirty.add(file);
+    this.flushReviews();
+  }
+
+  onCollabChanged() {
+    if (!this.reviewsCollected || !this.reviewNotes.size) return;
+    this.scheduleReviewMark([...this.reviewNotes.keys()]);
   }
 
   scheduleReviewMark(files) {
@@ -221,20 +266,27 @@ class ReviewController {
   reviewsChanged() {
     this.reviewVersion += 1;
     for (const view of this.plugin.explorerViews()) {
-      if (this.reviewLists.has(view)) this.syncReviewList(view);
+      if (this.reviewLists.has(view) || this.plugin.modes?.[this.plugin.modePane(view)]?.review) {
+        this.syncReviewList(view);
+      }
       if (this.plugin.rows.has(view)) this.plugin.paintRow(view);
     }
   }
 
   reviewPages(pane) {
     const { newestFirst, switcher } = this.plugin.settings;
-    const key = `${this.reviewVersion}:${this.plugin.classifier?.generation ?? 0}:${switcher}:${newestFirst}`;
+    const extSig = this.plugin.settings?.hiddenExtensions?.length ? this.plugin.settings.hiddenExtensions.join(',') : '';
+    const key = `${this.reviewVersion}:${this.plugin.classifier?.generation ?? 0}:${switcher}:${newestFirst}:${extSig}`;
     if (this.reviewPagesCache?.key !== key) this.reviewPagesCache = { key };
     if (!this.reviewPagesCache[pane]) {
       const tops = this.plugin.paneTops(pane);
+      const checkSection = typeof this.plugin.classifier?.sectionOf === 'function';
+      const checkHiddenExt = typeof this.plugin.hidesExtension === 'function';
       const pages = [];
       for (const [file, { wait }] of this.reviewNotes) {
         if (!wait) continue;
+        if (checkHiddenExt && this.plugin.hidesExtension(file)) continue;
+        if (checkSection && this.plugin.classifier.sectionOf(file) !== HUMAN) continue;
         const slash = file.path.indexOf('/');
         if (slash < 0 ? pane === 'upper' : tops.has(file.path.slice(0, slash))) pages.push({ file, ...wait });
       }
@@ -526,13 +578,22 @@ class ReviewController {
   }
 
   updateRowActions(view, row) {
-    const review = row?.querySelector?.('.split-explorer-review-button');
+    const review = row?._reviewBtn ?? row?.querySelector?.('.split-explorer-review-button');
     if (!review) return;
-    review.toggleClass?.('split-explorer-hidden', !this.reviewable(view));
-    const count = this.reviewCount(view);
+    if (row) row._reviewBtn = review;
+    const hidden = !this.reviewable(view);
+    if (review._orbitHidden !== hidden) {
+      review._orbitHidden = hidden;
+      review.toggleClass?.('split-explorer-hidden', hidden);
+    }
+    const count = hidden ? 0 : this.reviewCount(view);
     const text = count ? String(count > 99 ? '99+' : count) : '';
     if (review.dataset.count !== text) review.dataset.count = text;
-    review.toggleClass?.('is-empty', !count);
+    const empty = !count;
+    if (review._orbitEmpty !== empty) {
+      review._orbitEmpty = empty;
+      review.toggleClass?.('is-empty', empty);
+    }
     const tip = getT().reviewButton(count);
     if (review.dataset.tip !== tip) {
       review.dataset.tip = tip;

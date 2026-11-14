@@ -1,8 +1,8 @@
 # Orbit 协作核心
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 · [产品文档](../../docs/human/zh-CN/orbit-collab/index.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md) · [Orbit Core](../orbit-core/README.zh-CN.md)
 
-为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.8 一起发布（Identity、Board、Decisions 0.0.8；Comments、Notify、Sync 0.0.7；Orbit Split View 0.0.7、Diagrams 0.0.2 和 Orbit Cards 0.0.5（此版本及以前名为 Tweet Card），套件的第七、第八和第九个插件）。Orbit Projects 0.0.1 随 0.1.0 开发版作为第十个插件加入。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
+基于 [Orbit Core](../orbit-core/README.zh-CN.md)，为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.9 一起发布（Identity、Board、Decisions 0.0.9；Comments、Notify、Sync 0.0.8；Orbit Split View 0.0.7、Diagrams 0.0.2、Orbit Cards 0.0.5——0.0.8 及以前名为 Tweet Card——以及 Orbit Projects 0.0.1，当前包含面向 0.1.0 的 0.1.0-dev.9 开发构建）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
 
 | 插件 | 职责 |
 | --- | --- |
@@ -12,10 +12,10 @@
 | [Orbit Comments](../orbit-comments/README.zh-CN.md) | 评论服务及全部讨论串；以正文旁的页边便签（放不下页边时用浮层）提供 Markdown 文档／选区讨论，评论随所评文字的编辑移动，以及选区操作、成员色下划线、赞同／不赞同、本人解决／重新打开、分两级且可撤销地删除自己的评论，以及共享的看板讨论页。 |
 | [Orbit Notify](../orbit-notify/README.zh-CN.md) | 只读的 Git 动态（包括分配给你的新任务）、带横幅测试的 pi-notify macOS／Windows 原生横幅适配器、分“动态”和“待办”两个标签页的通知收件箱（点击条目先跳到确切位置再标为已读，待办可归档，渲染内容摘录，待办上有完成它的操作）、Agent 审阅请求、合并与延后；已读、归档和稍后提醒在同一账号的每台设备上一致，每台设备的动态历史相同，别人仍在编辑的修改在完成后只通知一次，发布记录会变成附带可复制 Agent 提示词的更新待办；从 0.1.0 开发版起还有团队动态：一条列出团队自你上次查看以来（或今天、7 天内、30 天内）所做事情的动态流，按日期、成员或文件夹分组。 |
 | [Orbit Sync](../orbit-sync/README.zh-CN.md) | 桌面端 Git 同步：在一个提交、获取、合并、推送的周期内完成，并接管 Obsidian Git 的自动同步；合并不留冲突标记（段落内逐词合并），冲突记录以统一的冲突卡片显示，编辑会话写入提交尾注并显示在线状态（“@x 正在编辑”），正在使用的笔记会更快拉取，可为 Agent 暂停，并同步团队的插件设置、维护者的侧栏布局、主题、代码片段和插件构建，同时保留每个账号自己打开的标签页，并维护 `.gitignore` 中的受管理区块；从 0.1.0-dev.6 起，团队启用的编辑规则不允许的修改会保留在成员的设备上。 |
-| [Orbit Split View](../split-explorer/README.zh-CN.md) | 原名 Split Explorer。把文件列表分为“人工”和“智能体”两个分区，显示同样的文件夹，分布在侧栏的三个窗格中（两层用图标选择的一级文件夹，下方是智能体区），记录和 AI 审计有各自的视图，名称以日期开头的项目从新到旧排列：拖放会把条目移入指针下的文件夹，归档保留原目录结构，每次拖放都可撤销；在套件中跟随 Identity 的语言和登录名（也用来展开成员自己的文件夹）以及 Orbit Sync 的团队设置。它的 `main.js` 就是源码，核心构建器不打包它。 |
-| [Diagrams](../diagrams/README.zh-CN.md) | 用当前主题的颜色绘制 Mermaid 图表并适应所在空间，附全尺寸查看、热力图类型和报告渲染错误的 `api.check`；在套件中跟随 Identity 的语言和 Orbit Sync 的团队设置。它的 `main.js` 就是源码，核心构建器不打包它。 |
-| [Orbit Cards](../tweet-card/README.zh-CN.md) | 原名 Tweet Card（插件 ID `orbit-tweet-card`）。把单独成行的链接在实时预览和阅读视图中渲染为统一、跟随主题的卡片：X 帖子，以及从 0.1.0 开发版起标题为 "card" 的 GitHub Issue、拉取请求、仓库和提交（启用 Orbit Projects 时由它提供）和其他 https 网页，从 0.1.0-dev.6 起卡片可像图片一样调整宽度（宽度保存在链接文字中）；从套件 0.0.6 起跟随 Identity 的语言和 Orbit Sync 的团队设置。从 0.1.0-dev.5 起由核心构建器从 `src/` 打包。 |
-| [Orbit Projects](../orbit-projects/README.zh-CN.md) | 随 0.1.0 开发版新增。把项目文件夹绑定到 GitHub 仓库（`Tools/obsidian/projects.json`，由维护者维护）：在项目视图中查看议题和拉取请求，内容来自 GitHub 的 HTML 并只保留文字，用成员自己的 GitHub 账号审阅，并把最终页面以拉取请求发布；GitHub 的内容不会写入库。它是套件中唯一持有 GitHub 令牌的插件。 |
+| [Orbit Split View](../split-explorer/README.zh-CN.md) | 原名 Split Explorer。把文件列表分为“人工”和“智能体”两个分区，显示同样的文件夹，分布在侧栏的三个窗格中（两层用固定 26 px 可横向滚动图标选择的一级文件夹，下方是智能体区），提供右键“本栏选项”，记录和 AI 审计有各自的视图，名称以日期开头的项目从新到旧排列：拖放会把条目移入指针下的文件夹，归档保留原目录结构，每次拖放都可撤销；在套件中跟随 Identity 的语言和登录名（也用来展开成员自己的文件夹）以及 Orbit Sync 的团队设置。由 `build.mjs` 从 `src/` 打包并注入独立的 `orbit-core-styles` 样式层。 |
+| [Diagrams](../diagrams/README.zh-CN.md) | 用当前主题的颜色绘制 Mermaid 图表并适应所在空间，附全尺寸查看、热力图类型和报告渲染错误的 `api.check`；在套件中跟随 Identity 的语言和 Orbit Sync 的团队设置。由 `build.mjs` 从 `src/` 打包并注入独立的 `orbit-core-styles` 样式层。 |
+| [Orbit Cards](../tweet-card/README.zh-CN.md) | 原名 Tweet Card（插件 ID `orbit-tweet-card`）。把单独成行的链接在实时预览和阅读视图中渲染为统一、跟随主题的卡片：X 帖子，以及从 0.1.0 开发版起标题为 "card" 的 GitHub Issue、拉取请求、仓库和提交（启用 Orbit Projects 时由它提供）和其他 https 网页，从 0.1.0-dev.6 起卡片可像图片一样调整宽度（宽度保存在链接文字中）；从套件 0.0.6 起跟随 Identity 的语言和 Orbit Sync 的团队设置。由 `build.mjs` 从 `src/` 打包并注入独立的 `orbit-core-styles` 样式层。 |
+| [Orbit Projects](../orbit-projects/README.zh-CN.md) | 随 0.0.9 加入并在 0.1.0-dev.9 扩展。把项目文件夹绑定到 GitHub 仓库（`Tools/obsidian/projects.json`，由维护者维护，也可在文件夹右键选择 **绑定 GitHub 仓库…**）：默认采用跟随 Git 同步身份的 `"auto"` 免配置连接（支持按成员本机隔离覆盖与显式跨账号确认），在项目视图中安全渲染议题和拉取请求，用成员的 GitHub 账号审阅，并把最终页面以拉取请求发布；GitHub 的内容不会写入库，自定义 `apiBase` 严格保存在本机存储。它是套件中唯一持有 GitHub 令牌的插件。 |
 
 ## 设计与参考
 
@@ -39,7 +39,7 @@
 
 Identity 实例化运行中的协作日志、工作区服务和本地 **ReminderService**，并提供评论服务槽位，由 Orbit Comments 以其 `CommentsService` 填充。使用方每次操作重新获取 `app.plugins.plugins["orbit-identity"]?.api` 并要求 API v1，不能跨重载缓存提供者或另建存储。Board 与 Decisions 可分别启用，但协作数据都依赖 Identity，讨论串依赖 Orbit Comments。它们的版本化 API 提供导航及显式操作；仅建立链接不会结束决策或改变任务状态。
 
-[CONTRACT.md（英文）](CONTRACT.md) 是字段、API 与 JSON 请求的权威参考。[build.mjs](build.mjs) 将所需共享模块嵌入每个插件的 `main.js`，从 pi-notify 重新生成 `native-notification.js`，并根据 `orbit-board/styles/*.css` 生成看板的 `styles.css`。配套技术文档保持英文。
+[CONTRACT.md（英文）](CONTRACT.md) 与 [docs/agent/orbit-collab/（英文）](../../docs/agent/orbit-collab/README.md) 是字段、API 与 JSON 请求的权威参考。[build.mjs](build.mjs) 通过 [Orbit Core](../orbit-core/README.zh-CN.md) 从 `src/` 打包全部 10 个插件，将所需共享模块嵌入每个插件的 `main.js`，在每个插件的 `styles.css` 顶部注入独立的 `@layer orbit-tokens, orbit-primitives, orbit-plugin` 样式层（任何插件都不必等待 Identity 先加载样式），并从 pi-notify 重新生成 `native-notification.js`。配套技术文档保持英文。
 
 | 共享模块 | 职责 |
 | --- | --- |

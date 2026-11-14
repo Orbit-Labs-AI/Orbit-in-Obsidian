@@ -90,12 +90,13 @@ An Obsidian plugin for vaults shared with AI agents, formerly Split Explorer. Th
 - **Archiving keeps the folder path.** Items dropped into `Archive` (or archived from their menu) go to `Archive/<their path>`, reusing archived folders that exist; no folder is created twice, and every drop can be undone.
 - **Hidden items in Agent.** Files and folders whose names start with a dot, such as `.claude`, `.agents` or `.github`, are shown in the Agent section by default; each can be shown in either section or hidden.
 - **Shared and undoable.** Vault rules live in `.split-explorer`, with recorded changes and restore points in `.split-explorer-history/`. Track these files with Git to share them; undo protects later edits, and restores show a preview.
-- **Still Obsidian's explorer.** Sorting, the filter box, drag and drop with its folder highlight, renaming and Iconic icons work in every view.
+- **Still Obsidian's explorer.** Right-click pane options (**New folder**, sort orders including natural date-prefix order, **Collapse all**, **Expand all**, **Auto-reveal current file**), 26 px horizontally scrollable folder icons with full folder menus, drag and drop with its folder highlight, renaming and Iconic icons work in every view.
 - **Part of the Orbit suite.** With the Orbit plugins it follows Identity's language and the member's GitHub login (also to open the member's folders), and Orbit Sync's team settings (such as the maintainers' hidden-item choice) reach every device; on its own it works as before.
 
 Quick start:
 
 ```sh
+node "Orbit Tools/Obsidian/orbit-collab-core/build.mjs"
 cd "Orbit Tools/Obsidian/split-explorer"
 ./install.sh /path/to/vault
 ```
@@ -104,13 +105,15 @@ Then turn on **Orbit Split View** in **Settings → Community plugins**. The [Or
 
 ### Orbit collaboration plugins
 
-Ten separate plugins work together, six of them on one versioned identity/journal protocol. Identity supplies attribution and reminders, Board supplies coordination, Decisions supplies voting, Comments supplies the comment service and every discussion thread, Notify turns Git activity and the existing inbox into native system banners, Sync commits, merges and pushes the vault through Git and shares the team's configuration, Orbit Split View splits the file explorer into Human and Agent sections, Diagrams draws Mermaid diagrams in the theme's colours, sized to their space, Orbit Cards (formerly Tweet Card) shows X posts, GitHub items and web pages as cards, and Orbit Projects binds project folders to GitHub repositories. Git distributes immutable event files and the three built files per plugin. Identity, device bindings and delivery receipts stay on each device; what one GitHub account must see the same everywhere (read marks, archived to-dos, reminder receipts, open tabs) follows the account to each of its devices as account state.
+Ten separate plugins work together over [`Obsidian/orbit-core`](Obsidian/orbit-core/README.md) (shared zero-dependency runtime, UI widgets, standalone CSS layers, bundler and CLI transport) and [`Obsidian/orbit-collab-core`](Obsidian/orbit-collab-core/README.md) (versioned collaboration protocol, builder and local agent router). Identity supplies attribution, folder ownership rules and reminders, Board supplies multi-view task coordination, Decisions supplies decentralized voting, Comments supplies sticky-note margin discussions and inline Git change rails, Notify turns Git activity and the inbox into native system banners and calibrated team analytics, Sync commits, merges and pushes the vault through Git and shares the team's configuration, Orbit Split View splits the file explorer into Human and Agent sections, Diagrams draws Mermaid diagrams in the theme's colours, sized to their space, Orbit Cards (formerly Tweet Card) shows X posts, GitHub items and web pages as cards, and Orbit Projects binds project folders to GitHub repositories with zero-config Git-identity auto-connection. Git distributes immutable event files and the three built files per plugin (`main.js`, `manifest.json`, `styles.css`, with standalone `orbit-core-styles` layers bundled into each plugin). Identity, device bindings and delivery receipts stay on each device; what one GitHub account must see the same everywhere (read marks, archived to-dos, reminder receipts, open tabs) follows the account to each of its devices as account state.
 
 Comments shows threads as sticky notes in a margin beside the text, with selection actions without right-click, live Markdown/LaTeX, identity-colored underlines that stack for overlapping authors, and shared like/dislike, replies and resolution across document/task/decision threads. Suggested shortcut: **Mod+Shift+M**. Uncertain source mappings are refused, not guessed. Notify reads Git history without writing it and raises one grouped native banner when other members mention you (including `@all`), comment on or edit your text or pages, reply to you or record a decision result; it also delivers reminders and agent review requests, folds bursts, supports snooze and never falls back to a centered dialog. Permission and Focus settings still govern visibility. Every device of one account shows the same activity history, and a new device loads the last 30 days quietly. While a member is still editing a section, the text syncs within seconds but the notification waits until the edit is finished, and others see "@x is editing" on the note. Plugin settings are team settings shared from the maintainers' devices and applied live, the maintainers' sidebars become the team layout at startup, and conflicts show as one concise card from your side (**Keep mine** · **Use @x's** · **Keep both**). When a release is installed, every member gets an update to-do with a copyable agent prompt. **Acceptance is incomplete:** an isolated Obsidian check passed on 2026-10-20, but visible OS banners, Windows and real two-device sync remain unverified; see the [verification record](docs/orbit-upgrade-verification.md).
 
 All ten plugins default to Simplified Chinese, with English selectable in Identity. New formal tasks preserve their source content and live in personal Markdown documents; permissions are local collaboration guards, not repository ACLs.
 
-The plugins are released together as the suite **Orbit Collab**, currently [**0.0.5**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.5): Identity, Board and Decisions 0.0.5; Comments, Notify and Sync 0.0.4; Orbit Split View 0.0.6; Diagrams 0.0.2, its eighth plugin. Tweet Card (0.0.4, released on its own until then) joins as the ninth plugin with suite 0.0.6, and the 0.1.0 development builds rename it Orbit Cards and add Orbit Projects as the tenth. The suite version and the plugin versions of each release are in [`suite.json`](Obsidian/orbit-collab-core/suite.json); a plugin's version rises only when its shipped files change ([version rules](docs/releases.md#orbit-collab-versions)). This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
+Read the full **[Product Documentation Library](docs/README.md)**: [English Product Guides](docs/human/en-US/orbit-collab/index.md), [简体中文产品指南](docs/human/zh-CN/orbit-collab/index.md), and [Agent & Engineering Specifications](docs/agent/orbit-collab/README.md).
+
+The plugins are released together as the suite **Orbit Collab**, latest version release **0.0.9** (Identity, Board and Decisions 0.0.9; Comments, Notify and Sync 0.0.8; Orbit Split View 0.0.7; Diagrams 0.0.2; Orbit Cards 0.0.5; and Orbit Projects 0.0.1 in the **0.1.0-dev.9** development builds on `orbit-collab`). The suite version and the plugin versions of each release are in [`suite.json`](Obsidian/orbit-collab-core/suite.json); a plugin's version rises only when its shipped files change ([version rules](docs/releases.md#orbit-collab-versions)). This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build
@@ -187,18 +190,19 @@ Orbit Tools/
 ├── Hooks/
 │   └── translator/              # Translator: source, installer, documentation and tests
 ├── Obsidian/
-│   ├── orbit-identity/          # Identity, member cards and new-note attribution
-│   ├── orbit-board/             # Shared task board and discussion
+│   ├── orbit-core/              # Shared foundation: runtime, UI, styles, bundler and CLI transport
+│   ├── orbit-collab-core/       # Suite manifest, collaboration protocol, builder and agent router
+│   ├── orbit-identity/          # Identity, member cards, folder ownership and new-note attribution
+│   ├── orbit-board/             # Shared multi-view task board and discussion
 │   ├── orbit-decisions/         # Markdown voting and decision controls
-│   ├── orbit-comments/          # Margin notes, discussion threads, reactions and source underlines
-│   ├── orbit-notify/            # Git activity, native desktop banners and a notification inbox
+│   ├── orbit-comments/          # Margin notes, discussion threads, reactions and change rail
+│   ├── orbit-notify/            # Git activity, native desktop banners, inbox and team analytics
 │   ├── orbit-sync/              # Desktop Git sync, merging and shared plugin settings
 │   ├── orbit-projects/          # Orbit Projects: project folders bound to GitHub repositories
-│   ├── orbit-collab-core/       # Shared protocol, builder and offline checks (not a plugin)
 │   ├── orbit-personal/          # Orbit Personal: five plugins for one person's vault, with their own sources
-│   ├── diagrams/                # Diagrams (an Orbit Collab plugin): Obsidian plugin, installer and documentation
-│   ├── split-explorer/          # Orbit Split View: Obsidian plugin, installer, documentation and tests
-│   └── tweet-card/              # Orbit Cards, formerly Tweet Card (an Orbit Collab plugin): sources, installer, documentation and tests
+│   ├── diagrams/                # Diagrams (an Orbit Collab plugin): sources, installer and documentation
+│   ├── split-explorer/          # Orbit Split View: sources, installer, documentation and tests
+│   └── tweet-card/              # Orbit Cards, formerly Tweet Card: sources, installer, documentation and tests
 ├── Gateways/
 │   └── wechat-gateway/          # Independent WeChat gateway, tests and guides
 ├── Pi/
@@ -206,10 +210,10 @@ Orbit Tools/
 │   ├── pi-notify/               # macOS notifications with a Pi adapter
 │   └── rich-markdown/           # Rich Markdown/math, local typing help and private previews
 ├── scripts/                     # Release-policy validation and offline tests
-└── docs/releases.md             # Isolated branches, patch releases and milestone approval
+└── docs/                        # Bilingual product guides (human/en-US, human/zh-CN), agent specs and releases.md
 ```
 
-Each tool is self-contained; see a tool's own documentation for its internal layout, such as the [Translator architecture](Hooks/translator/docs/architecture.md). Runtime data, including personal configuration, translation history, session logs and generated type declarations, stays on your machine and is ignored by Git.
+Each tool is self-contained; see [docs/README.md](docs/README.md) or a tool's own documentation for its internal layout, such as the [Translator architecture](Hooks/translator/docs/architecture.md). Runtime data, including personal configuration, translation history, session logs and generated type declarations, stays on your machine and is ignored by Git.
 
 ## Development
 
@@ -229,7 +233,7 @@ cd Obsidian/tweet-card
 npm test
 ```
 
-Diagrams has no dependencies or build step; its check needs Node.js 22.19 or newer and covers syntax only. Rendering is checked by hand in an isolated test vault, as its [development and tests](Obsidian/diagrams/README.md#development-and-tests) section records:
+Diagrams has no npm dependencies; `Obsidian/orbit-collab-core/build.mjs` bundles its `src/` modules into `main.js`, and its offline check needs Node.js 22.19 or newer. Rendering is also checked in an isolated test vault, as its [development and tests](Obsidian/diagrams/README.md#development-and-tests) section records:
 
 ```sh
 cd Obsidian/diagrams

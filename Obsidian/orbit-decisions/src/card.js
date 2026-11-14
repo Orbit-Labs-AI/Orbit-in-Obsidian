@@ -58,10 +58,12 @@ class DecisionCardChild extends MarkdownRenderChild {
     const app = this.plugin.app, api = provider(app);
     if (!api) return null;
     try {
-      const record = api.get("decision", this.id), team = teamOf(api);
+      const raw = api.get("decision", this.id), record = effective(app, raw) || raw, team = teamOf(api);
+      const vote = record ? voteState(api, record) : null;
       const superseded = linksTo(journalListing(api, "decision"), this.id).filter(entry => entry.relation === "supersedes").map(entry => [entry.record.id, entry.record.values?.title]);
-      return JSON.stringify([language(), api.getActor(), api.errors().length, team.decisionFormat, team.tieBreaker, record?.heads || null, record?.archived || null,
-        Object.keys(record?.conflicts || {}), record?.tiebreak || null, record ? boundDecision(app, record) : null,
+      return JSON.stringify([language(), api.getActor(), api.errors().length, team.decisionFormat, team.tieBreaker, raw?.heads || null, record?.archived || null,
+        Object.keys(record?.conflicts || {}), record?.tiebreak || null, raw ? boundDecision(app, raw) : null,
+        vote ? [vote.phase, Boolean(vote.counting), vote.waiting || "", vote.deadline || "", vote.extensions || 0, vote.outcome || ""] : null,
         decisionRecords(api, "ballot", this.id).map(ballot => [ballot.id, ballot.heads]), superseded, coldDecision(api, this.id), this.plugin.warmErrors?.get?.(this.id) || ""]);
     } catch (_) { return null; }
   }

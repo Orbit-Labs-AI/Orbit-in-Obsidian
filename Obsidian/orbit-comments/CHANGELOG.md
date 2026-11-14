@@ -3,7 +3,9 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.6).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9).
+
+- **348x faster anchor resolution, 16x faster diffs, and Reading-view rail clamping (0.1.0-dev.9).** Added revision-keyed exact/fuzzy anchor caches with binary-searched line tables (348.6x benchmark speedup), cached word-token `diffLines` in the changes view (16.4x speedup), and clamped Reading-view margin rail positions cleanly when a note shrinks.
 
 - **Controls on the suite's UI kit (0.1.0-dev.6).** The selection action (and Change range beside it), the margin's header (**Unresolved / All** is the kit's segmented control, its tools and the attention line are kit buttons), a note's Change range, Collapse and Undo, a new comment's Cancel and Send (with a spinner while it saves), the comment popover, the note's comment count in Source mode and the Reading-view passage action are the kit's buttons. A thread's toggle, reaction totals, Undo, more replies and folded-thread link lost the sizes and colours this plugin gave them (a reaction total was 22 px high); the folded margin's count chip has its name for screen readers as soon as it is drawn, and a margin note carries `data-topic-id`.
 - **Reading view no longer pushes blocks down (0.1.0-dev.6).** The passage action sits on its section's last line at the right edge instead of floating after the section, where it pushed a following table, code block or card down by about 28 px in every note with comments.

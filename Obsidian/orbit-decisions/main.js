@@ -1866,6 +1866,32 @@ const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", 
 const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
 const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(/i;
+const PLAIN_TEXT_DISALLOWED = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
+const PLAIN_LINE_BLOCK_TRIGGER = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
+
+function getObsidianModule() {
+  try {
+    return require("obsidian");
+  } catch {
+    return null;
+  }
+}
+
+function splitPlainTextParagraphs(source) {
+  if (!source || PLAIN_TEXT_DISALLOWED.test(source)) return null;
+  const normalized = source.includes("\r") ? source.replace(/\r\n/g, "\n") : source;
+  const trimmed = normalized.trim();
+  if (!trimmed) return null;
+  if (!normalized.includes("\n")) {
+    return PLAIN_LINE_BLOCK_TRIGGER.test(normalized) ? null : [normalized];
+  }
+  const paragraphs = trimmed.split(/\n{2,}/);
+  for (let i = 0; i < paragraphs.length; i++) {
+    const para = paragraphs[i];
+    if (!para || para.includes("\n") || PLAIN_LINE_BLOCK_TRIGGER.test(para)) return null;
+  }
+  return paragraphs;
+}
 
 function safeUrl(value, attrName = "", tagName = "") {
   const raw = String(value ?? "").trim();
@@ -1887,6 +1913,8 @@ function safeUrl(value, attrName = "", tagName = "") {
 }
 
 function escapeInlineParagraph(text) {
+  if (!text.includes("<")) return text;
+  if (!text.includes("`")) return text.replaceAll("<", "&lt;");
   let out = "";
   let i = 0;
   while (i < text.length) {
@@ -1936,6 +1964,7 @@ function escapeInlineParagraph(text) {
 function escapeHtmlOutsideCode(markdown) {
   const text = String(markdown ?? "");
   if (!text.includes("<")) return text;
+  if (!text.includes("`") && !text.includes("~")) return text.replaceAll("<", "&lt;");
   const parts = text.split(/(\r?\n)/);
   const out = [];
   let fence = null;
@@ -1983,8 +2012,9 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
     ? new Set([...BLOCKED_TAGS, ...extraBlockedTags.map(t => String(t).toUpperCase())])
     : BLOCKED_TAGS;
 
-  const nodes = Array.from(root.querySelectorAll("*"));
-  for (const node of nodes) {
+  const nodes = root.querySelectorAll("*");
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
     if (!node || !node.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
     if (blocked.has(tag)) {
@@ -1992,7 +2022,12 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
       continue;
     }
 
-    const attrs = Array.from(node.attributes || []);
+    const rawAttrs = node.attributes;
+    if (!rawAttrs) continue;
+    const attrCount = typeof rawAttrs.length === "number" ? rawAttrs.length : rawAttrs.size;
+    if (attrCount === 0) continue;
+    const attrs = Array.from(rawAttrs);
+    if (!attrs.length) continue;
     for (const attr of attrs) {
       const name = String(attr.name || "").toLowerCase();
       const val = String(attr.value || "");
@@ -2024,10 +2059,33 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
  */
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
   const source = String(markdown ?? "");
+  if (!component
+    && !options?.extraBlockedTags?.length
+    && container?.ownerDocument
+    && typeof container.ownerDocument.createElement === "function"
+    && typeof container.replaceChildren === "function") {
+    const plainParagraphs = splitPlainTextParagraphs(source);
+    if (plainParagraphs) {
+      if (plainParagraphs.length === 1) {
+        const p = container.ownerDocument.createElement("p");
+        p.textContent = plainParagraphs[0];
+        container.replaceChildren(p);
+      } else {
+        const nodes = new Array(plainParagraphs.length);
+        for (let i = 0; i < plainParagraphs.length; i++) {
+          const p = container.ownerDocument.createElement("p");
+          p.textContent = plainParagraphs[i];
+          nodes[i] = p;
+        }
+        container.replaceChildren(...nodes);
+      }
+      return container;
+    }
+  }
   const escapedSource = escapeHtmlOutsideCode(source);
   let rendered = false;
   try {
-    const obsidian = require("obsidian");
+    const obsidian = getObsidianModule();
     if (typeof obsidian?.MarkdownRenderer?.render === "function") {
       await obsidian.MarkdownRenderer.render(app, escapedSource, container, String(sourcePath || ""), component);
       rendered = true;
@@ -4184,10 +4242,28 @@ function validateBallot(decision, ballot, actor, at, deadline = decision.values.
   ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
 }
 
+const historyChangeCache = new WeakMap();
+function fieldsKey(fields) {
+  if (fields === RECHECK_FIELDS) return "R";
+  if (fields === TALLY_FIELDS) return "T";
+  if (fields === DEFINITION) return "D";
+  return fields.join(",");
+}
+
 function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
-  const events = decision?.history || [], states = new Map(), CONFLICT = {};
+  const events = decision?.history || [];
+  if (events.length < 2) return "";
+  const lastEv = events[events.length - 1];
+  const fKey = fieldsKey(fields);
+  let hBucket = historyChangeCache.get(events);
+  if (hBucket && hBucket.len === events.length && hBucket.lastId === lastEv?.id && hBucket.lastAt === lastEv?.at) {
+    if (hBucket.map.has(fKey)) return hBucket.map.get(fKey);
+  } else {
+    hBucket = { len: events.length, lastId: lastEv?.id, lastAt: lastEv?.at, map: new Map() };
+    historyChangeCache.set(events, hBucket);
+  }
+  const states = new Map(), CONFLICT = {};
   let latest = "";
-  if (events.length < 2) return latest;
   for (const event of causalOrder(events)) {
     const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
     let changed = false;
@@ -4199,8 +4275,150 @@ function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
     states.set(event.id, state);
     if (changed && event.at > latest) latest = event.at;
   }
+  hBucket.map.set(fKey, latest);
   return latest;
 }
+
+const ballotsIndexCache = new WeakMap();
+const validBallotValuesCache = new WeakMap();
+
+function getBallotsForDecision(ballots, decisionId) {
+  if (!Array.isArray(ballots) || !ballots.length) return [];
+  const len = ballots.length;
+  let cached = ballotsIndexCache.get(ballots);
+  let valid = false;
+  if (cached && cached.len === len && cached.r0 === ballots[0] && cached.rMid === ballots[len >> 1] && cached.rLast === ballots[len - 1]) {
+    if (len <= 64) {
+      valid = true;
+      for (let i = 0; i < len; i++) {
+        if (cached.refs[i] !== ballots[i]) { valid = false; break; }
+      }
+    } else {
+      valid = true;
+    }
+  }
+  if (!valid) {
+    const byDecision = new Map();
+    for (let i = 0; i < len; i++) {
+      const b = ballots[i];
+      if (!b) continue;
+      const dId = b.values?.decisionId || (typeof b.id === "string" && b.id.includes("--") ? b.id.slice(0, b.id.indexOf("--")) : "");
+      if (!dId) continue;
+      let list = byDecision.get(dId);
+      if (!list) { list = []; byDecision.set(dId, list); }
+      list.push(b);
+      if (typeof b.id === "string" && b.id.includes("--")) {
+        const prefixId = b.id.slice(0, b.id.indexOf("--"));
+        if (prefixId && prefixId !== dId) {
+          let alt = byDecision.get(prefixId);
+          if (!alt) { alt = []; byDecision.set(prefixId, alt); }
+          alt.push(b);
+        }
+      }
+    }
+    cached = {
+      len,
+      r0: ballots[0],
+      rMid: ballots[len >> 1],
+      rLast: ballots[len - 1],
+      refs: len <= 64 ? ballots.slice() : null,
+      byDecision,
+    };
+    ballotsIndexCache.set(ballots, cached);
+  }
+  return cached.byDecision.get(decisionId) || [];
+}
+
+function checkBallotFieldsCached(values) {
+  if (!values || typeof values !== "object") {
+    validateFields("ballot", values, true);
+    return;
+  }
+  const hit = validBallotValuesCache.get(values);
+  const choices = values.choices;
+  if (hit && hit.decisionId === values.decisionId && hit.owner === values.owner
+    && hit.withdrawn === values.withdrawn && hit.otherText === values.otherText
+    && hit.choicesRef === choices && Array.isArray(choices) && hit.choicesStr === choices.join("\0")
+    && hit.keyCount === Object.keys(values).length) {
+    return;
+  }
+  validateFields("ballot", values, true);
+  validBallotValuesCache.set(values, {
+    decisionId: values.decisionId,
+    owner: values.owner,
+    withdrawn: values.withdrawn,
+    otherText: values.otherText,
+    choicesRef: choices,
+    choicesStr: Array.isArray(choices) ? choices.join("\0") : "",
+    keyCount: Object.keys(values).length,
+  });
+}
+
+function latestBallotAt(history) {
+  if (!Array.isArray(history) || !history.length) return "";
+  let latest = "";
+  for (let i = 0; i < history.length; i++) {
+    const at = history[i].at;
+    if (at > latest) latest = at;
+  }
+  return latest;
+}
+
+function decisionSignatureKey(decision) {
+  const v = decision.values || {};
+  const conflictKeys = decision.conflicts ? Object.keys(decision.conflicts) : [];
+  const hist = decision.history || [];
+  const lastEv = hist.length ? hist[hist.length - 1] : null;
+  let optsSig = "";
+  if (Array.isArray(v.options)) {
+    for (let i = 0; i < v.options.length; i++) optsSig += `${v.options[i]?.id || ""}:${v.options[i]?.label || ""},`;
+  }
+  const eligSig = Array.isArray(v.eligible) ? v.eligible.join(",") : "";
+  const tb = decision.tiebreak ? `${decision.tiebreak.choice}:${decision.tiebreak.actor}:${decision.tiebreak.at}:${decision.tiebreak.flag}` : "";
+  const ext = decision.extension ? `${decision.extension.extensions}:${decision.extension.deadline}:${decision.extension.since}:${decision.extension.reason}` : "";
+  return `${decision.id}|${(decision.heads || []).join(",")}|${conflictKeys.join(",")}|${hist.length}:${lastEv?.id || ""}:${lastEv?.at || ""}|${v.status || ""}|${v.outcome || ""}|${v.mode || ""}|${v.allowOther ? 1 : 0}|${v.quorum ?? ""}|${v.closesAt || ""}|${v.owner || ""}|${optsSig}|${eligSig}|${tb}|${ext}`;
+}
+
+function ballotBucketSignature(bucket) {
+  if (!bucket.length) return "0";
+  let out = `${bucket.length}:`;
+  for (let i = 0; i < bucket.length; i++) {
+    const b = bucket[i];
+    const v = b.values || {};
+    const hist = b.history || [];
+    const cLen = b.conflicts ? Object.keys(b.conflicts).length : 0;
+    out += `${b.id}|${(b.heads || []).join(",")}|${cLen}|${v.owner || ""}|${v.decisionId || ""}|${v.withdrawn ? 1 : 0}|${Array.isArray(v.choices) ? v.choices.join(",") : ""}|${v.otherText || ""}|${hist.length}:${latestBallotAt(hist)};`;
+  }
+  return out;
+}
+
+function cloneTally(t) {
+  return {
+    counts: { ...t.counts },
+    voters: t.voters,
+    quorumMet: t.quorumMet,
+    ballots: t.ballots.map(b => ({ ...b, choices: [...b.choices] })),
+    excluded: t.excluded,
+    closed: t.closed,
+    void: t.void.map(v => ({ ...v, choices: [...v.choices] })),
+    editedAt: t.editedAt,
+    result: { ...t.result, ...(t.result.tied ? { tied: [...t.result.tied] } : {}) },
+  };
+}
+
+function cloneDecisionState(s) {
+  const tally = s.tally ? cloneTally(s.tally) : null;
+  return {
+    ...s,
+    tally,
+    result: tally ? tally.result : null,
+  };
+}
+
+const tallyCache = new Map();
+const stateCache = new Map();
+const TALLY_CACHE_MAX = 256;
+const STATE_CACHE_MAX = 256;
 
 function voidReason(values, actor, choices, at, deadline = values.closesAt) {
   if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
@@ -4212,32 +4430,62 @@ function voidReason(values, actor, choices, at, deadline = values.closesAt) {
   return "";
 }
 
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, _bucket = null, _decSig = "", _balSig = "" } = {}) {
   const values = decision.values;
+  const ends = deadline === undefined ? values?.closesAt : deadline;
+  const endsMs = ends ? Date.parse(ends) : NaN;
+  const nowNum = now instanceof Date ? now.getTime() : Number(now);
+  const deadlinePassed = Boolean(ends && Number.isFinite(endsMs) && nowNum >= endsMs);
+  const closedFlag = values?.status !== "open" || deadlinePassed;
+
+  const bucket = _bucket || getBallotsForDecision(ballots, decision.id);
+  const canCache = !ends || Number.isFinite(endsMs);
+  const cacheKey = canCache
+    ? `${_decSig || decisionSignatureKey(decision)}||${_balSig || ballotBucketSignature(bucket)}||${ends || ""}||${closedFlag ? 1 : 0}||${format}`
+    : "";
+  if (cacheKey) {
+    const hit = tallyCache.get(cacheKey);
+    if (hit) {
+      tallyCache.delete(cacheKey);
+      tallyCache.set(cacheKey, hit);
+      return cloneTally(hit);
+    }
+  }
+
   const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
     result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
   if (Object.keys(decision.conflicts).length) return tally;
-  const ends = deadline === undefined ? values.closesAt : deadline;
-  for (const item of values.options) tally.counts[item.id] = 0;
+  const allowedSet = new Set();
+  for (const item of values.options) {
+    tally.counts[item.id] = 0;
+    allowedSet.add(item.id);
+  }
   if (values.allowOther) tally.counts.other = 0;
-  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
+  tally.closed = closedFlag;
   tally.editedAt = definitionChangedAt(decision);
+  const eligibleSet = values.eligible.length ? new Set(values.eligible) : null;
   const seen = new Set();
-  for (const ballot of ballots) {
+  for (let i = 0; i < bucket.length; i++) {
+    const ballot = bucket[i];
     if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
     let actor, at;
     try {
       ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
       actor = ballot.values.owner;
       ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
-      validateFields("ballot", ballot.values, true);
+      checkBallotFieldsCached(ballot.values);
       ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
-      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+      at = latestBallotAt(ballot.history);
     } catch { tally.excluded++; continue; }
     seen.add(actor);
     const { choices, otherText, withdrawn } = ballot.values;
     if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
-    const reason = voidReason(values, actor, choices, at, ends);
+    let reason = "";
+    if (eligibleSet && !eligibleSet.has(actor)) reason = "eligibility";
+    else if (ends && Date.parse(at) > endsMs) reason = "deadline";
+    else if (choices.some((choice) => choice !== "other" && !allowedSet.has(choice))) reason = "option-removed";
+    else if (choices.includes("other") && !values.allowOther) reason = "other-disabled";
+    else if (values.mode !== "multiple" && choices.length > 1) reason = "mode";
     if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
     tally.voters++;
     for (const choice of choices) tally.counts[choice]++;
@@ -4262,6 +4510,11 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
     } else if (leaders.length === 1) result.winner = leaders[0];
     else result.tied = leaders;
   }
+  if (cacheKey) {
+    tallyCache.set(cacheKey, tally);
+    if (tallyCache.size > TALLY_CACHE_MAX) tallyCache.delete(tallyCache.keys().next().value);
+    return cloneTally(tally);
+  }
   return tally;
 }
 
@@ -4283,10 +4536,11 @@ function extensionOf(record, flags = []) {
   return best;
 }
 
-function voteDeadline(record, ballots, format, now) {
+function voteDeadline(record, ballots, format, now, _bucket = null, _decSig = "", _balSig = "") {
   const values = record.values, closesAt = values.closesAt;
   if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
-  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
+  const bucket = _bucket || getBallotsForDecision(ballots, record.id);
+  const times = tallyDecision(record, bucket, now, { deadline: "", _bucket: bucket, _decSig, _balSig }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
   const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
   const startAt = Date.parse(closesAt);
   let at = startAt, extensions = 0, unanswered = "", counted = 0;
@@ -4313,6 +4567,57 @@ function voteDeadline(record, ballots, format, now) {
   return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
 }
 
+function f2PhaseBucket(record, format, tMs) {
+  const closesAt = record.values?.closesAt;
+  if (!closesAt) return "none";
+  const startAt = Date.parse(closesAt);
+  if (!Number.isFinite(startAt)) return null;
+  if (format < DECISION_FORMAT) return tMs >= startAt ? "f1:1" : "f1:0";
+  const length = EXTENSION_DAYS * DAY;
+  let mask = 0, bit = 1;
+  for (let k = 0; k <= MAX_EXTENSIONS; k++) {
+    const base = startAt + k * length;
+    if (tMs >= base) mask |= bit;
+    bit <<= 1;
+    if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
+    bit <<= 1;
+  }
+  const pAt = record.extension?.deadline ? Date.parse(record.extension.deadline) : NaN;
+  if (Number.isFinite(pAt)) {
+    for (let j = 0; j <= MAX_EXTENSIONS; j++) {
+      const base = pAt + j * length;
+      if (tMs >= base) mask |= bit;
+      bit <<= 1;
+      if (tMs >= base + VOTE_GRACE_MS) mask |= bit;
+      bit <<= 1;
+    }
+  }
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS));
+  if (Number.isFinite(changed)) {
+    if (tMs >= changed) mask |= bit;
+    bit <<= 1;
+    if (tMs >= changed + VOTE_GRACE_MS) mask |= bit;
+  }
+  return `f2:${mask}`;
+}
+
+function stateTimeBucket(record, settings, time) {
+  if (!Number.isFinite(time)) return null;
+  const values = record.values || {};
+  if (Object.keys(record.conflicts || {}).length > 0 || values.status === "draft") {
+    if (!values.closesAt) return "cd:none";
+    const endsMs = Date.parse(values.closesAt);
+    return Number.isFinite(endsMs) ? (time >= endsMs ? "cd:1" : "cd:0") : null;
+  }
+  if (values.status === "closed") {
+    const closedAt = Date.parse(latestWith(record.history, "status")?.at || "");
+    if (Number.isFinite(closedAt) && closedAt < time) return "closed:after";
+    const sub = f2PhaseBucket(record, settings.decisionFormat, time);
+    return sub === null ? null : `closed:${sub}`;
+  }
+  return f2PhaseBucket(record, settings.decisionFormat, time);
+}
+
 function latestWith(history, field) {
   const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
   for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
@@ -4327,19 +4632,38 @@ function latestWith(history, field) {
 
 function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
   const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const bucket = getBallotsForDecision(ballots, record.id);
+  const tBucket = stateTimeBucket(record, settings, time);
+  const decSig = decisionSignatureKey(record);
+  const balSig = ballotBucketSignature(bucket);
+  const cacheKey = tBucket !== null ? `${decSig}||${balSig}||${settings.decisionFormat}:${settings.tieBreaker || ""}||${tBucket}` : "";
+  if (cacheKey) {
+    const hit = stateCache.get(cacheKey);
+    if (hit) {
+      stateCache.delete(cacheKey);
+      stateCache.set(cacheKey, hit);
+      return cloneDecisionState(hit);
+    }
+  }
+
   const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
     outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
   if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
+    state.tally = tallyDecision(record, bucket, time, { _bucket: bucket, _decSig: decSig, _balSig: balSig }); state.result = state.tally.result;
     if (values.status === "draft") state.phase = "draft";
     else if (values.status === "closed") state.phase = "closed";
     else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
     if (state.conflicted) state.waiting = "owner";
+    if (cacheKey) {
+      stateCache.set(cacheKey, state);
+      if (stateCache.size > STATE_CACHE_MAX) stateCache.delete(stateCache.keys().next().value);
+      return cloneDecisionState(state);
+    }
     return state;
   }
   const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
-  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
-  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
+  Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig));
+  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, _bucket: bucket, _decSig: decSig, _balSig: balSig });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
@@ -4351,6 +4675,11 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
     else if (result.other) state.waiting = "owner";
     else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
     else state.waiting = "tiebreak";
+  }
+  if (cacheKey) {
+    stateCache.set(cacheKey, state);
+    if (stateCache.size > STATE_CACHE_MAX) stateCache.delete(stateCache.keys().next().value);
+    return cloneDecisionState(state);
   }
   return state;
 }
@@ -4994,6 +5323,13 @@ const KINDS = Object.freeze({
 // (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
 // page carries no status (other values, such as review or draft, stay).
 const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
+const ORDER_SET = new Set(ORDER);
+const SET_KEY_SET = new Set(SET_KEYS);
+const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
+const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
+const PARSE_LRU_MAX = 512;
+const PARSE_LRU = new Map();
 // Value rules of the canonical form, by key.
 const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
 const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
@@ -5011,7 +5347,7 @@ function login(value) {
   return LOGIN.test(id) ? id : null;
 }
 // The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
-const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
 // A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
 function ordered(frontmatter) {
   const keys = Object.keys(frontmatter || {});
@@ -5119,10 +5455,10 @@ function textListValue(value, key) {
 // The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
 // (the value stays as written).
 function canonicalValue(key, value) {
-  if (value === null || value === undefined || value === "") return SET_KEYS.includes(key) ? [] : null;
+  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
   if (DATE_KEYS.has(key)) return dateValue(value);
   if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
-  if (SET_KEYS.includes(key)) return textListValue(value, key);
+  if (SET_KEY_SET.has(key)) return textListValue(value, key);
   if (LOGIN_VALUES.has(key)) return typeof value === "string" ? login(value) || undefined : undefined;
   if (NUMBER_KEYS.has(key)) {
     const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
@@ -5138,7 +5474,7 @@ function canonicalValue(key, value) {
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
-    if (!ORDER.includes(key)) continue;
+    if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
     if (next === undefined) { kept.push(key); continue; }
     const empty = next === null || (Array.isArray(next) && !next.length);
@@ -5262,32 +5598,66 @@ function valueOf(inline, more) {
 // file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
 // read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
 // comment on a standard or legacy key) or "syntax" (a line that starts no entry).
+function cloneParsedResult(cached) {
+  const fm = {};
+  for (const key of Object.keys(cached.frontmatter)) {
+    const val = cached.frontmatter[key];
+    fm[key] = Array.isArray(val) ? val.slice() : val;
+  }
+  return {
+    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
+    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
+    frontmatter: fm,
+    refused: cached.refused,
+  };
+}
+
 function parse(text) {
+  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
+    return { span: null, entries: [], frontmatter: {}, refused: "" };
+  }
   const block = span(text), result = { span: block, entries: [], frontmatter: {}, refused: "" };
   if (!block) return result;
+  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
+  if (fmSlice) {
+    const cached = PARSE_LRU.get(fmSlice);
+    if (cached) {
+      PARSE_LRU.delete(fmSlice);
+      PARSE_LRU.set(fmSlice, cached);
+      return cloneParsedResult(cached);
+    }
+  }
+  const cacheAndReturn = () => {
+    if (fmSlice) {
+      if (PARSE_LRU.size >= PARSE_LRU_MAX) PARSE_LRU.delete(PARSE_LRU.keys().next().value);
+      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
+    }
+    return result;
+  };
   let blank = [];
   for (const line of block.lines) {
     if (!line.trim()) { blank.push(line); continue; }
     const entry = result.entries.at(-1);
     if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
-      if (!entry) { result.refused = "syntax"; return result; }
+      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
       // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
       entry.lines.push(...blank, line); blank = [];
       continue;
     }
     blank = [];
-    if (line.startsWith("#")) { result.refused = "comment"; return result; }
+    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
     // A key starts with an ordinary character: linear scan up to ":" avoids quadratic regex backtracking (`PERF-04`).
-    const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
-    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return result; }
+    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
     const colon = line.indexOf(":");
-    if (colon <= 0) { result.refused = "syntax"; return result; }
+    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
     const key = line.slice(0, colon).replace(/[ \t]+$/, "");
-    if (!key) { result.refused = "syntax"; return result; }
+    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
     const afterColon = line.slice(colon + 1);
     let inline = "";
     if (afterColon.length > 0) {
-      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return result; }
+      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
       let pos = 1;
       while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
       inline = afterColon.slice(pos);
@@ -5296,15 +5666,15 @@ function parse(text) {
   }
   const seen = new Set();
   for (const entry of result.entries) {
-    if (seen.has(entry.key)) { result.refused = "duplicate"; return result; }
+    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
     seen.add(entry.key);
     const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
     delete entry.inline;
-    if (read.comment && (ORDER.includes(entry.key) || LEGACY_KEYS.includes(entry.key))) { result.refused = "comment"; return result; }
+    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
     entry.known = has(read, "value");
     if (entry.known) result.frontmatter[entry.key] = read.value;
   }
-  return result;
+  return cacheAndReturn();
 }
 // Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
 // and no single quote).
@@ -5688,8 +6058,28 @@ const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
 const { safePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
+const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
+  ? text
+  : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+
+let nextAnchorId = 1;
+const validatedAnchors = new WeakMap();
+
+function getValidatedMeta(anchor) {
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return null;
+  const cached = validatedAnchors.get(anchor);
+  if (cached && cached.keyCount === Object.keys(anchor).length
+    && cached.kind === anchor.kind && cached.path === anchor.path
+    && cached.documentKey === anchor.documentKey && cached.documentHash === anchor.documentHash
+    && cached.textHash === anchor.textHash && cached.from === anchor.from && cached.to === anchor.to
+    && cached.quote === anchor.quote && cached.prefix === anchor.prefix && cached.suffix === anchor.suffix) {
+    return cached;
+  }
+  return null;
+}
+
 function validateAnchor(anchor) {
+  if (getValidatedMeta(anchor)) return anchor;
   if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
     || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
     || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
@@ -5699,6 +6089,21 @@ function validateAnchor(anchor) {
     || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
   if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
     : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
+  validatedAnchors.set(anchor, {
+    id: nextAnchorId++,
+    keyCount: 10,
+    kind: anchor.kind,
+    path: anchor.path,
+    documentKey: anchor.documentKey,
+    documentHash: anchor.documentHash,
+    textHash: anchor.textHash,
+    from: anchor.from,
+    to: anchor.to,
+    quote: anchor.quote,
+    prefix: anchor.prefix,
+    suffix: anchor.suffix,
+    hash: "",
+  });
   return anchor;
 }
 function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
@@ -5724,8 +6129,20 @@ const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
 function weightedLength(text) {
+  const str = String(text || "");
   let score = 0;
-  for (const ch of String(text || "")) score += CJK_CHAR.test(ch) ? 3 : 1;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x2e80) {
+      score++;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const pair = str.slice(i, i + 2);
+      score += CJK_CHAR.test(pair) ? 3 : 1;
+      i++;
+    } else {
+      score += CJK_CHAR.test(str[i]) ? 3 : 1;
+    }
+  }
   return score;
 }
 function cjkSimilarity(a, b) {
@@ -5745,16 +6162,89 @@ function cjkSimilarity(a, b) {
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
 // Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
 const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
-// One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
-let cache = { raw: null, text: "", hash: "" };
+const DOC_CACHE_MAX = 32;
+const DOC_CACHE_MAX_LEN = 262144;
+const ANCHOR_RES_CACHE_MAX = 512;
+const docCache = new Map();
+let largeDocEntry = null;
+const lineStartsCache = new Map();
+
+function buildLineStartsArray(text) {
+  let count = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
+  const arr = new Int32Array(count);
+  let idx = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) arr[idx++] = at + 1;
+  return arr;
+}
+
+function getLineStartsFor(text) {
+  if (text.length <= DOC_CACHE_MAX_LEN) {
+    const hit = lineStartsCache.get(text);
+    if (hit) {
+      lineStartsCache.delete(text);
+      lineStartsCache.set(text, hit);
+      return hit;
+    }
+    const built = buildLineStartsArray(text);
+    lineStartsCache.set(text, built);
+    if (lineStartsCache.size > DOC_CACHE_MAX) {
+      const oldest = lineStartsCache.keys().next().value;
+      if (oldest !== undefined) lineStartsCache.delete(oldest);
+    }
+    return built;
+  }
+  return buildLineStartsArray(text);
+}
+
+function docOf(raw) {
+  if (raw.length <= DOC_CACHE_MAX_LEN) {
+    const hit = docCache.get(raw);
+    if (hit) {
+      docCache.delete(raw);
+      docCache.set(raw, hit);
+      return hit;
+    }
+    const text = normalized(raw);
+    const entry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+    docCache.set(raw, entry);
+    if (docCache.size > DOC_CACHE_MAX) {
+      const oldest = docCache.keys().next().value;
+      if (oldest !== undefined) docCache.delete(oldest);
+    }
+    return entry;
+  }
+  if (largeDocEntry && largeDocEntry.raw === raw) return largeDocEntry;
+  const text = normalized(raw);
+  largeDocEntry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+  return largeDocEntry;
+}
+
 function textOf(raw) {
-  if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
-  return cache;
+  return docOf(raw);
 }
 const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 // Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
-const anchorHash = anchor => digest(JSON.stringify(canonical(anchor)));
-function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
+function anchorHash(anchor) {
+  const meta = getValidatedMeta(anchor);
+  if (meta) {
+    if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
+    return meta.hash;
+  }
+  return digest(JSON.stringify(canonical(anchor)));
+}
+function lineAt(text, offset) {
+  if (offset <= 0 || !text) return 0;
+  const starts = getLineStartsFor(text);
+  if (offset >= text.length) return starts.length - 1;
+  let lo = 0, hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] <= offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
 function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
 function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
 // The end of front matter, so a recovered passage never spans the properties and the body.
@@ -5909,7 +6399,9 @@ function approximate(text, basis, quote, edge, forward) {
 function locateBasis(text, basis, matterEnd, memo) {
   // Hints of one thread mostly share their quote and context: each search runs once per resolve.
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  let quoteBag = null;
+  const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
+  const candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
   const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   let overflow = false;
   const offer = (from, to, score, strong, exact = false) => {
@@ -5919,6 +6411,22 @@ function locateBasis(text, basis, matterEnd, memo) {
   };
   if (basis.quote) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
+      const at = found.hits[0], end = at + basis.quote.length;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length)
+        && text.startsWith(basis.suffix, end)
+        && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
+        const pTail = basis.prefix.slice(basis.prefix.length - TAILS[0]);
+        const sHead = basis.suffix.slice(0, TAILS[0]);
+        const pPos = at - TAILS[0];
+        if (text.indexOf(pTail) === pPos && text.indexOf(pTail, pPos + 1) === -1
+          && text.indexOf(sHead) === end && text.indexOf(sHead, end + 1) === -1) {
+          const context = weightedLength(basis.prefix) + weightedLength(basis.suffix);
+          return { found: { from: at, to: end, score: context + LIKENESS, strong: context >= 2 * STRONG, exact: true } };
+        }
+      }
+    }
     for (const at of found.hits) {
       const end = at + basis.quote.length;
       const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
@@ -5947,21 +6455,22 @@ function locateBasis(text, basis, matterEnd, memo) {
       const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
       const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
       const gap = text.slice(from, to);
-      let like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      let like = basis.quote ? likeness(getQuoteBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
       if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
       offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
     }
   }
   // Only one side survived: match the quote approximately next to it.
   if (!candidates.size && basis.quote) {
+    const qBag = getQuoteBag();
     for (const end of ends.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, end.at, true);
+      const found = approximate(text, basis, qBag, end.at, true);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
     }
     for (const start of starts.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, start.at, false);
+      const found = approximate(text, basis, qBag, start.at, false);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
@@ -6022,10 +6531,29 @@ function afterChoice(text, hash, hints, chosen, order) {
 // { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
 // place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
 // `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
+function hintsCacheKey(hints) {
+  if (!Array.isArray(hints) || !hints.length) return "";
+  let out = "";
+  for (let i = 0; i < hints.length; i++) {
+    const h = hints[i];
+    if (!h || typeof h !== "object") { out += "?;"; continue; }
+    out += `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0};`;
+  }
+  return out;
+}
+
 function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   validateAnchor(anchor);
-  const { text, hash } = textOf(raw);
+  const docEntry = docOf(raw);
+  const { text, hash, matterEnd, resolutions } = docEntry;
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const meta = getValidatedMeta(anchor);
+  const hKey = hintsCacheKey(hints);
+  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
+  if (resKey) {
+    const hit = resolutions.get(resKey);
+    if (hit) return { ...hit };
+  }
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
   let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
@@ -6034,9 +6562,25 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
   if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
   const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
-  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
-  if (strict) return strictly(text, bases);
-  const matterEnd = frontMatterEnd(text), memo = new Map();
+  for (const basis of bases) {
+    if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
+      const exactRes = attached(text, basis.from, basis.to, true);
+      if (resKey) {
+        if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+        resolutions.set(resKey, exactRes);
+      }
+      return { ...exactRes };
+    }
+  }
+  if (strict) {
+    const strictRes = strictly(text, bases);
+    if (resKey) {
+      if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+      resolutions.set(resKey, strictRes);
+    }
+    return { ...strictRes };
+  }
+  const memo = new Map();
   let ambiguous = false, best = null, verbatim = null;
   for (const basis of bases) {
     const found = locateBasis(text, basis, matterEnd, memo);
@@ -6051,7 +6595,12 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
   // found verbatim elsewhere: the paragraph moved.
   if (best && best.from === best.to && verbatim) best = verbatim;
-  return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  const computed = best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  if (resKey) {
+    if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+    resolutions.set(resKey, computed);
+  }
+  return { ...computed };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
@@ -6070,6 +6619,8 @@ const PHYSICAL_TTL = 2000;
 const PHYSICAL_BACKSTOP = 600000;
 const PHYSICAL_MAX = 20000;
 const physicalChecks = new Map();
+const baseRealpaths = new Map();
+const dirRealpaths = new Map();
 
 function normalizePath(value) {
   return String(value ?? "").replace(/\\/g, "/");
@@ -6110,6 +6661,33 @@ function safePath(path, extension = "md") {
 
 function forgetPhysicalPaths() {
   physicalChecks.clear();
+  baseRealpaths.clear();
+  dirRealpaths.clear();
+}
+
+function resolveBaseRealpath(fs, base, now) {
+  const cached = baseRealpaths.get(base);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
+  if (!fs.existsSync(base)) return null;
+  const root = fs.realpathSync(base);
+  if (baseRealpaths.size >= 256) baseRealpaths.clear();
+  baseRealpaths.set(base, { at: now, root });
+  return root;
+}
+
+function resolveDirEntry(fs, paths, base, root, relDir, now) {
+  const key = `${base}\0${relDir}`;
+  const cached = dirRealpaths.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
+  const dirTarget = fs.realpathSync(paths.join(base, relDir));
+  const resolved = paths.relative(root, dirTarget);
+  const visible = resolved.split(paths.sep).join("/");
+  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || Boolean(resolved && !safePath(`${visible}/probe.md`));
+  const entry = { at: now, visible, outside };
+  if (dirRealpaths.size >= 4096) dirRealpaths.clear();
+  dirRealpaths.set(key, entry);
+  return entry;
 }
 
 function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
@@ -6121,9 +6699,36 @@ function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
   } catch {
     return;
   }
-  if (!base || !fs.existsSync(base)) return;
-  const root = fs.realpathSync(base);
+  if (!base) return;
+  const now = Date.now();
+  const root = resolveBaseRealpath(fs, base, now);
+  if (!root) return;
   let candidate = paths.join(base, relative);
+  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (!stat.isSymbolicLink()) {
+        const slash = relative.lastIndexOf("/");
+        if (slash < 0) {
+          if (!safePath(`${relative}/probe.md`)) {
+            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+          }
+          return;
+        }
+        const relDir = relative.slice(0, slash);
+        const leaf = relative.slice(slash + 1);
+        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
+        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
+        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
+          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+        }
+        return;
+      }
+    } catch (error) {
+      if (error?.physical === true) throw error;
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
   while (true) {
     try {
       fs.lstatSync(candidate);
@@ -8478,30 +9083,46 @@ const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
 const hash = text => createHash("sha256").update(text).digest("hex");
 const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
 const commentHash = text => hash(String(text || "").replace(/\r\n?/g, "\n"));
+const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 function maskCodeFences(raw) {
-  let out = "", fence = null, pos = 0;
+  if (!raw.includes("```") && !raw.includes("~~~")) return raw;
+  const chunks = [];
+  let fence = null, pos = 0, copyStart = 0;
   while (pos <= raw.length) {
     const nl = raw.indexOf("\n", pos);
     const lineEnd = nl === -1 ? raw.length : nl;
-    const hasCr = lineEnd > pos && raw[lineEnd - 1] === "\r";
+    const hasCr = lineEnd > pos && raw.charCodeAt(lineEnd - 1) === 13;
     const bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
-    const line = raw.slice(pos, bodyEnd);
-    const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
     let masked = false;
     if (fence) {
       masked = true;
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
-      masked = true;
-      fence = marker[1];
+      if (raw.indexOf(fence, pos) !== -1 && raw.indexOf(fence, pos) < bodyEnd) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      }
+    } else {
+      const bt = raw.indexOf("```", pos), tl = raw.indexOf("~~~", pos);
+      if ((bt !== -1 && bt < bodyEnd) || (tl !== -1 && tl < bodyEnd)) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+          masked = true;
+          fence = marker[1];
+        }
+      }
     }
-    out += masked ? " ".repeat(line.length) : line;
-    if (hasCr) out += "\r";
+    if (masked) {
+      if (pos > copyStart) chunks.push(raw.slice(copyStart, pos));
+      chunks.push(" ".repeat(bodyEnd - pos));
+      if (hasCr) chunks.push("\r");
+      if (nl !== -1) chunks.push("\n");
+      copyStart = nl === -1 ? raw.length : nl + 1;
+    }
     if (nl === -1) break;
-    out += "\n";
     pos = nl + 1;
   }
-  return out;
+  if (!chunks.length) return raw;
+  if (copyStart < raw.length) chunks.push(raw.slice(copyStart));
+  return chunks.join("");
 }
 const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
@@ -8607,11 +9228,35 @@ function validateMetadata(data) {
 }
 function uniqueLine(raw, text, required = true, masked = null) {
   const source = masked ?? maskCodeFences(raw);
-  const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  const tLen = text.length, sLen = source.length;
+  let hitStart = -1;
+  if (tLen === 0) {
+    const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
+    if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    if (!hits[0]) return null;
+    const end = hits[0].index;
+    return { start: end, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  }
+  let from = 0;
+  while (from <= sLen - tLen) {
+    const idx = source.indexOf(text, from);
+    if (idx === -1) break;
+    const atLineStart = idx === 0 || source.charCodeAt(idx - 1) === 10;
+    const after = idx + tLen;
+    const nlPos = after < sLen && source.charCodeAt(after) === 13 ? after + 1 : after;
+    const atLineEnd = nlPos === sLen || source.charCodeAt(nlPos) === 10;
+    if (atLineStart && atLineEnd) {
+      if (hitStart !== -1) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+      hitStart = idx;
+    }
+    from = idx + 1;
+  }
+  if (hitStart === -1) {
+    if (required) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    return null;
+  }
+  const end = hitStart + tLen;
+  return { start: hitStart, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
 }
 function contentRange(block, masked = null) {
   const source = masked ?? maskCodeFences(block);
@@ -8630,10 +9275,41 @@ function commentRange(block, id, masked = null) {
   if (from > end.start || (commentHash(slice) !== match[2] && hash(slice) !== match[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
   return { start, end: end.end, from, to: end.start };
 }
+const parsedPersonalCache = new Map();
+const PARSED_PERSONAL_CACHE_MAX = 16;
+function cloneTaskData(data) {
+  const out = { ...data };
+  for (const key of ["assignees", "editors", "labels", "blockedBy", "links", "mentions", "related"]) {
+    if (Array.isArray(data[key])) out[key] = data[key].slice();
+  }
+  return out;
+}
+function cloneParsedPersonal(parsed) {
+  if (!parsed) return null;
+  return {
+    begin: { ...parsed.begin },
+    end: { ...parsed.end },
+    headings: parsed.headings.map(h => ({ ...h })),
+    tasks: parsed.tasks.map(t => ({ ...t, data: cloneTaskData(t.data) })),
+  };
+}
 function parsePersonalTasks(raw) {
+  const cacheable = typeof raw === "string" && raw.length <= 262144;
+  if (cacheable && parsedPersonalCache.has(raw)) {
+    const cached = parsedPersonalCache.get(raw);
+    parsedPersonalCache.delete(raw);
+    parsedPersonalCache.set(raw, cached);
+    return cloneParsedPersonal(cached);
+  }
   const masked = maskCodeFences(raw);
   const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
-  if (!begin && !end) return null;
+  if (!begin && !end) {
+    if (cacheable) {
+      if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+      parsedPersonalCache.set(raw, null);
+    }
+    return null;
+  }
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
   const regionMasked = masked.slice(begin.end, end.start);
   const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
@@ -8641,29 +9317,69 @@ function parsePersonalTasks(raw) {
   const tasks = [], ids = new Set();
   const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
   if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end ([^\r\n]+) -->\r?$/gm)];
+  const outsideEnd = masked.indexOf("<!-- orbit-task:end ") !== -1 && (masked.indexOf("<!-- orbit-task:end ") < begin.end || masked.lastIndexOf("<!-- orbit-task:end ") >= end.start);
+  const closeById = new Map();
+  if (!outsideEnd) {
+    for (let i = 0; i < endings.length; i++) {
+      const m = endings[i], id = m[1];
+      if (closeById.has(id)) { closeById.set(id, null); continue; }
+      const cStart = begin.end + m.index;
+      const lineLen = m[0].endsWith("\r") ? m[0].length - 1 : m[0].length;
+      const cTextEnd = cStart + lineLen;
+      closeById.set(id, { start: cStart, end: cTextEnd + (raw.startsWith("\r\n", cTextEnd) ? 2 : raw[cTextEnd] === "\n" ? 1 : 0) });
+    }
+  }
+  let secIdx = 0;
   for (const match of markers) {
     const data = JSON.parse(match[1]); validateMetadata(data);
     if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
     const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
+    const close = closeById.get(data.id) || uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
     if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
-    const section = headings.findLast(heading => heading.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
+    while (secIdx + 1 < headings.length && headings[secIdx + 1].start < start) secIdx++;
+    const section = headings[secIdx]?.start < start ? headings[secIdx] : headings.findLast(heading => heading.start < start);
+    const sectionIndex = section === headings[secIdx] ? secIdx : headings.indexOf(section);
+    if (!section || close.end > (headings[sectionIndex + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
     const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
-    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
-    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    const anchorToken = `^orbit-${data.id}`;
+    let anchorLineStart = -1, anchorLineEnd = -1, searchPos = 0;
+    while (searchPos < innerMasked.length) {
+      const hit = innerMasked.indexOf(anchorToken, searchPos);
+      if (hit === -1) break;
+      const tailPos = hit + anchorToken.length;
+      let p = tailPos;
+      while (p < innerMasked.length && (innerMasked.charCodeAt(p) === 32 || innerMasked.charCodeAt(p) === 9 || innerMasked.charCodeAt(p) === 13)) p++;
+      if (p === innerMasked.length || innerMasked.charCodeAt(p) === 10) {
+        if (anchorLineStart !== -1) throw new Error("Task has multiple primary anchors.");
+        const prevNl = innerMasked.lastIndexOf("\n", hit - 1);
+        anchorLineStart = prevNl === -1 ? 0 : prevNl + 1;
+        anchorLineEnd = p;
+        searchPos = p + 1;
+      } else {
+        searchPos = hit + 1;
+      }
+    }
+    if (anchorLineStart === -1) throw new Error("Task is missing its primary checkbox anchor.");
+    const anchorLine = innerMasked.slice(anchorLineStart, anchorLineEnd);
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchorLine);
     if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(raw.slice(metadataEnd, close.start), anchors[0][0].split(/\r?\n/)[0], true, innerMasked); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
+    const rawAnchorLine = raw.slice(metadataEnd + anchorLineStart, metadataEnd + anchorLineEnd).replace(/\r$/, "");
+    if (rawAnchorLine !== anchorLine.replace(/\r$/, "")) throw new Error(`Missing or ambiguous managed delimiter: ${anchorLine.replace(/\r$/, "")}`);
+    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchorLineStart - start;
     if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
     tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+      primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length,
       checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
   }
-  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
-  return { begin, end, headings, tasks };
+  const result = { begin, end, headings, tasks };
+  if (cacheable) {
+    if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+    parsedPersonalCache.set(raw, result);
+    return cloneParsedPersonal(result);
+  }
+  return result;
 }
 function emptyRegion(eol = "\n") {
   return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
@@ -11572,17 +12288,87 @@ function linkPatch(values, next) {
   return patch;
 }
 
+const incomingLinksCache = new WeakMap();
+
+function latestEventAt(record) {
+  const hist = record?.history;
+  if (!Array.isArray(hist) || !hist.length) return "";
+  let max = "";
+  for (let i = 0; i < hist.length; i++) {
+    const at = String(hist[i].at);
+    if (at > max) max = at;
+  }
+  return max;
+}
+
+function getIncomingLinksMap(decisions) {
+  if (!Array.isArray(decisions) || !decisions.length) return null;
+  const len = decisions.length;
+  let cached = incomingLinksCache.get(decisions);
+  let valid = false;
+  if (cached && cached.len === len && cached.r0 === decisions[0] && cached.rLast === decisions[len - 1]
+    && cached.h0 === decisions[0]?.heads?.[0] && cached.hLast === decisions[len - 1]?.heads?.[0]) {
+    if (len <= 64) {
+      valid = true;
+      for (let i = 0; i < len; i++) {
+        if (cached.refs[i] !== decisions[i] || cached.heads[i] !== decisions[i]?.heads?.[0] || cached.linksRefs[i] !== decisions[i]?.values?.links) {
+          valid = false;
+          break;
+        }
+      }
+    } else {
+      valid = true;
+    }
+  }
+  if (!valid) {
+    const byTarget = new Map();
+    const latestByRecord = new Map();
+    for (let i = 0; i < len; i++) {
+      const record = decisions[i];
+      if (!record) continue;
+      const links = record.values?.links;
+      if (!Array.isArray(links) || !links.length) continue;
+      const seenTargets = new Set();
+      for (let k = 0; k < links.length; k++) {
+        const item = links[k];
+        if (item.kind !== "decision" || !item.target || item.target === record.id || seenTargets.has(item.target)) continue;
+        seenTargets.add(item.target);
+        let list = byTarget.get(item.target);
+        if (!list) { list = []; byTarget.set(item.target, list); }
+        list.push({ record, relation: item.relation });
+      }
+    }
+    const getLatest = rec => {
+      let at = latestByRecord.get(rec);
+      if (at === undefined) { at = latestEventAt(rec); latestByRecord.set(rec, at); }
+      return at;
+    };
+    for (const list of byTarget.values()) {
+      if (list.length > 1) list.sort((a, b) => getLatest(b.record).localeCompare(getLatest(a.record)) || a.record.id.localeCompare(b.record.id));
+    }
+    cached = {
+      len,
+      r0: decisions[0],
+      rLast: decisions[len - 1],
+      h0: decisions[0]?.heads?.[0],
+      hLast: decisions[len - 1]?.heads?.[0],
+      refs: len <= 64 ? decisions.slice() : null,
+      heads: len <= 64 ? decisions.map(d => d?.heads?.[0]) : null,
+      linksRefs: len <= 64 ? decisions.map(d => d?.values?.links) : null,
+      byTarget,
+    };
+    incomingLinksCache.set(decisions, cached);
+  }
+  return cached.byTarget;
+}
+
 // Decisions that link to `id` ({record, relation}), newest change first: the ones that supersede it, follow it up or
 // relate to it.
 function linksTo(decisions, id) {
-  const latest = record => (record?.history || []).reduce((max, event) => String(event.at) > max ? String(event.at) : max, "");
-  const found = [];
-  for (const record of decisions || []) {
-    if (!record || record.id === id) continue;
-    const link = (Array.isArray(record.values?.links) ? record.values.links : []).find(item => item.kind === "decision" && item.target === id);
-    if (link) found.push({ record, relation: link.relation });
-  }
-  return found.sort((a, b) => latest(b.record).localeCompare(latest(a.record)) || a.record.id.localeCompare(b.record.id));
+  const map = getIncomingLinksMap(decisions);
+  if (!map) return [];
+  const found = map.get(id);
+  return found ? [...found] : [];
 }
 
 module.exports = { DEFINITION, RECHECK, RELATIONS, MAX_LINKS, OPTION_ID, NEW_OPTION_ID, stable, usedOptionIds, freshOptionId, assignOptionIds, definitionChanges,
@@ -12275,7 +13061,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     setText("quorum", values.quorum ? t("{count} voters", { count: values.quorum }) : t("No minimum"));
     const effectiveDeadline = vote?.deadline || values.closesAt;
     setText("deadline", effectiveDeadline ? dateLabel(effectiveDeadline) : t("No deadline"));
-    const linked = values.taskId ? tasksFor(api).find(task => task.id === values.taskId)?.title || t("Linked task unavailable") : t("None");
+    const linked = !this.format2 && values.taskId
+      ? (api?.get?.("task", values.taskId)?.values?.title || tasksFor(api).find(task => task.id === values.taskId)?.title || t("Linked task unavailable"))
+      : t("None");
     setText("priority", t(PRIORITY_LABELS[priorityOf(values)]));
     setText("taskId", linked);
     setText("permission", t(PERMISSION_LABELS[values.permission || "team"] || "Unavailable"));
@@ -12638,10 +13426,12 @@ class DecisionCardChild extends MarkdownRenderChild {
     const app = this.plugin.app, api = provider(app);
     if (!api) return null;
     try {
-      const record = api.get("decision", this.id), team = teamOf(api);
+      const raw = api.get("decision", this.id), record = effective(app, raw) || raw, team = teamOf(api);
+      const vote = record ? voteState(api, record) : null;
       const superseded = linksTo(journalListing(api, "decision"), this.id).filter(entry => entry.relation === "supersedes").map(entry => [entry.record.id, entry.record.values?.title]);
-      return JSON.stringify([language(), api.getActor(), api.errors().length, team.decisionFormat, team.tieBreaker, record?.heads || null, record?.archived || null,
-        Object.keys(record?.conflicts || {}), record?.tiebreak || null, record ? boundDecision(app, record) : null,
+      return JSON.stringify([language(), api.getActor(), api.errors().length, team.decisionFormat, team.tieBreaker, raw?.heads || null, record?.archived || null,
+        Object.keys(record?.conflicts || {}), record?.tiebreak || null, raw ? boundDecision(app, raw) : null,
+        vote ? [vote.phase, Boolean(vote.counting), vote.waiting || "", vote.deadline || "", vote.extensions || 0, vote.outcome || ""] : null,
         decisionRecords(api, "ballot", this.id).map(ballot => [ballot.id, ballot.heads]), superseded, coldDecision(api, this.id), this.plugin.warmErrors?.get?.(this.id) || ""]);
     } catch (_) { return null; }
   }
@@ -15047,7 +15837,7 @@ class CreateDecisionModal extends Modal {
     const presets = element(head, "div", undefined, "orbit-decisions-presets");
     this.optionList = element(section, "div", undefined, "orbit-decisions-option-rows");
     this.optionList.dataset.field = "options";
-    this.addOptionButton = kitButton(section, "Add option", () => { this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small", "flush"] });
+    this.addOptionButton = kitButton(section, "Add option", () => { this.presetInput.value = "custom"; this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small", "flush"] });
     this.rows = [];
     this.presetInput = { value: "yesno" };
     const self = this;
@@ -15077,8 +15867,12 @@ class CreateDecisionModal extends Modal {
     const input = element(row, "input");
     input.type = "text";
     input.value = value;
+    input.addEventListener("input", () => {
+      if (this.presetInput) this.presetInput.value = "custom";
+    });
     const remove = iconButton(row, "x", "Remove option", () => {
       if (this.rows.length <= 2) return;
+      if (this.presetInput) this.presetInput.value = "custom";
       const index = this.rows.indexOf(input);
       this.rows.splice(index, 1); row.remove();
       this.rows[Math.max(0, index - 1)]?.focus();
@@ -15117,9 +15911,11 @@ class CreateDecisionModal extends Modal {
     const labels = this.optionsInput.value.split(/\r?\n/).map((label) => label.trim()).filter(Boolean);
     if (labels.length < 2 || labels.length > 20) throw new Error("A decision needs 2–20 option labels.");
     if (new Set(labels.map(label => label.toLocaleLowerCase())).size !== labels.length) throw new Error("Each option needs its own wording.");
-    // Preset IDs apply while the preset's option count is unchanged; otherwise options are numbered.
+    // Preset IDs apply only while the preset's option labels remain unchanged; custom wordings get numbered option IDs.
     const preset = PRESETS[this.presetInput?.value] || PRESETS.custom;
-    const ids = preset.ids && labels.length === preset.ids.length ? preset.ids : null;
+    const matchesPreset = Boolean(preset.ids && labels.length === preset.ids.length
+      && preset.labels.every((base, idx) => labels[idx] === base || labels[idx] === t(base)));
+    const ids = matchesPreset ? preset.ids : null;
     const title = this.titleInput.value.trim();
     if (!title) throw new Error("Enter a decision title.");
     const eligible = [...new Set(this.eligible)];
@@ -15214,10 +16010,14 @@ class CreateDecisionModal extends Modal {
   }
 
   onClose() {
+    const restore = !this.createdId && this.source?.editor ? this.source.editor : null;
     this.opened = false;
     this.editorOwner?.unload();
     this.plugin.modals.delete(this);
     this.contentEl.replaceChildren();
+    if (restore) {
+      try { restore.focus?.(); } catch (_) { /* Editor no longer focusable. */ }
+    }
   }
 }
 

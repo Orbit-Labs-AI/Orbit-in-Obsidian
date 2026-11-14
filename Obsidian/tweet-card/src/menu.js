@@ -131,7 +131,12 @@ async function editLine(plugin, host, accept, edit) {
         if (!change) return text;
         const index = found[0];
         lines[index] = lines[index].slice(0, change.from) + change.insert + lines[index].slice(change.to);
-        return lines.join('\n');
+        const nextText = lines.join('\n');
+        if (savedSection && current) {
+          if (typeof savedSection.text === 'string') savedSection.text = nextText;
+          if (typeof savedSection.digest === 'string') savedSection.digest = sectionDigest(lf(nextText));
+        }
+        return nextText;
       }).catch(() => { change = null; });
     }
   }

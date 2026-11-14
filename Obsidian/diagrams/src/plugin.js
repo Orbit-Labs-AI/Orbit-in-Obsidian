@@ -5,8 +5,8 @@ const { Plugin, debounce, loadMermaid, moment, setIcon } = require('obsidian');
 const {
   FONT_SIZE, FRAME_PAD, REDRAW_SHIFT, MIN_CHART, RECENT_MS, SOURCE_LIMIT, CHECK_ID,
   WIDTH_DRIVEN, LIVE, IDENTITY_PLUGIN, SYNC_PLUGIN, PICTURES, PICTURE_FLOOR, SOFT_FLOOR,
-  NO_GROW, TABLEAU, PELE_CONFIG, BODY_CLASSES, THEME_DELAY, RESIZE_SETTLE, CACHE_CHARS,
-  CACHE_ITEM, ID_TOKEN, SLOW_MS, diagnose,
+  NO_GROW, TABLEAU, PELE_CONFIG, BODY_CLASSES, THEME_DELAY, RESIZE_SETTLE, LAZY_MARGIN,
+  CACHE_CHARS, CACHE_ITEM, ID_TOKEN, SLOW_MS, diagnose,
 } = require('./constants');
 const { DEFAULTS, sanitizeSettings } = require('./settings');
 const { STRINGS } = require('./strings');
@@ -67,8 +67,15 @@ class DiagramsPlugin extends Plugin {
     this.setUpFolderMaps();
 
     this.watch(document);
-    this.registerEvent(this.app.workspace.on('window-open', (win) => this.watch(win.doc)));
-    this.registerEvent(this.app.workspace.on('window-close', (win) => this.unwatch(win.doc, win.win)));
+    this.registerEvent(this.app.workspace.on('window-open', (win, windowObj) => {
+      const doc = win?.doc || windowObj?.document;
+      if (doc) this.watch(doc);
+    }));
+    this.registerEvent(this.app.workspace.on('window-close', (win, windowObj) => {
+      const doc = win?.doc || windowObj?.document;
+      const targetWin = win?.win || windowObj;
+      if (doc) this.unwatch(doc, targetWin);
+    }));
     if (!this.pele) {
       const syncAll = () => this.syncWatchers();
       this.registerEvent(this.app.workspace.on('layout-change', syncAll));
@@ -131,6 +138,7 @@ class DiagramsPlugin extends Plugin {
     for (const observer of this.lazyObservers?.values() || []) observer.disconnect();
     this.deferred?.clear();
     this.renderCache?.clear();
+    this.checkCache?.clear();
     for (const observer of this.waiters?.values() || []) observer.disconnect();
     this.waiting?.clear();
     for (const state of this.watchers?.values() || []) this.disconnectWatcherState(state);
@@ -265,6 +273,7 @@ class DiagramsPlugin extends Plugin {
     for (const doc of this.documents()) this.markBody(doc);
     // Pele takes the theme from CSS; only the options it draws with change.
     if (this.pele) {
+      this.styleVersion++;
       if (redraw) this.redrawAll(true);
       return;
     }
@@ -574,6 +583,7 @@ class DiagramsPlugin extends Plugin {
   // Waits until a diagram that cannot be measured yet becomes visible, with an observer of its own
   // window: an observer of the main window never sees an element of a popout window intersect.
   wait(div) {
+    if (this.unloaded || !div?.isConnected) return;
     const win = div.ownerDocument.defaultView || window;
     let observer = this.waiters.get(win);
     if (!observer) {
@@ -977,6 +987,11 @@ class DiagramsPlugin extends Plugin {
           const svg = div.querySelector('svg');
           if (!this.pele && svg && this.sources.has(svg.id)) continue;
         }
+        if (div.__orbitSettle) { window.clearTimeout(div.__orbitSettle); div.__orbitSettle = null; }
+        if (div.__orbitRecheck) { window.clearTimeout(div.__orbitRecheck); div.__orbitRecheck = null; }
+        this.waiting.delete(div);
+        this.waiters.get(div.ownerDocument?.defaultView)?.unobserve(div);
+        if (this.pele && !unknownOnly) this.handles.get(div)?.destroy?.();
         div.remove();
       }
     }

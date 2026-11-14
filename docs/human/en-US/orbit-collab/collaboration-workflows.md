@@ -1,0 +1,93 @@
+---
+added: 2026-11-15
+origin: agent
+status: review
+---
+
+# Collaboration Workflows
+
+English | [简体中文](../../zh-CN/orbit-collab/collaboration-workflows.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md)
+
+> [!CAUTION]
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code and is open for team review.
+
+Once shared files sync reliably, daily team velocity comes down to four workflows: **coordinating tasks**, **reviewing prose in context**, **making recorded group decisions**, and **staying on top of mentions without notification fatigue**. **Orbit Board**, **Orbit Comments**, **Orbit Decisions**, and **Orbit Notify** connect all four directly to your vault pages.
+
+## Orbit Board: Multi-View Task Coordination
+
+### List, Table, Kanban, and Canvas Whiteboard Views
+
+Different stages of planning call for different lenses on the exact same task backlog. **Orbit Board** renders shared tasks from the collaboration store across four synchronized views:
+
+- **List view**: Fast keyboard-friendly triage grouped by status, priority, or area, using virtualized scrolling so hundreds of items stay snappy.
+- **Table view**: Structured columns for comparing assignees, due dates, linked vault pages, and labels side by side.
+- **Kanban board view**: Drag-and-drop status columns for sprint execution and handoffs.
+- **Canvas whiteboard view**: Spatial freeform planning where task cards, clusters, and dependency arrows sit on an interactive canvas for roadmap workshops.
+
+Every view reads and updates the same underlying event log—moving a card on the Kanban board or updating a due date in the Table view reflects everywhere immediately.
+
+### Task Dependencies, Reminders, and Personal Boards
+
+- **Typed task relations**: Link tasks with explicit relationships—**parent / subtask**, **prerequisite**, or **related**—with automatic cycle detection so dependency chains stay valid.
+- **Reminders & personal task rollover**: Due-soon and overdue work surfaces in your inbox until completed, while new tasks live as managed blocks in each member's shared task note (automatically rolling closed subtrees untouched for 30 days into sibling quarterly archive pages once the live file exceeds 256 KiB or holds closed items older than 90 days).
+- **Personal board projection**: Each member's personal overview projects their assigned tasks, upcoming deadlines, and linked notes automatically without manual duplication.
+
+## Orbit Comments: Margin Discussions and Git Change Rails
+
+### Sticky-Note Threads and Resilient Text Anchors
+
+Feedback belongs next to the exact sentence under discussion, not buried in a chat channel. Selecting any passage in a note lets you attach an **Orbit Comments** thread directly in the right editor margin:
+
+- **Sticky-note margin cards**: Compact margin cards sit alongside the anchored paragraph so prose stays clean and free of inline markup pollution; clicking a card expands replies and emoji reactions.
+- **Resilient quote + context anchoring**: Threads bind to both the quoted phrase and surrounding document context. As teammates edit nearby paragraphs, anchors track the sentence automatically; if the original passage is deleted completely, the thread marks itself orphaned and can be reattached to a new selection in one click.
+
+### Page Review Requests and Revision Rounds
+
+When an agent drafts a new guide (`status: review`) or a teammate finishes a specification, **Orbit Comments** tracks formal page review cycles:
+
+1. Request review from one or more teammates right from the page header or command palette.
+2. Reviewers inspect margin threads and record an explicit verdict (**Approve** or **Request changes**).
+3. When the author revises the document and marks a new review round, reviewers receive a focused update prompt and can inspect the full multi-round review timeline at any time.
+
+### Inline Git Change History Rail
+
+Alongside margin comments, **Orbit Comments** renders a subtle live Git change rail in the editor gutter showing added, modified, and deleted regions relative to recent commits—helping reviewers spot exactly what changed in the latest round without switching to an external Git client.
+
+## Orbit Decisions: Decentralized Team Voting
+
+### Quick In-Place Votes and Flexible Ballot Modes
+
+Important architectural and product choices deserve a durable record rather than a forgotten poll in group chat. **Orbit Decisions** lets you launch a vote right where the discussion happens—typing `/投票` (`/vote`) at the cursor, turning a selected Markdown list into a vote, or opening the full decision dialog:
+
+- **Single-choice and multiple-choice ballots**: Configure 2 to 20 distinct options in single-choice mode (saved on click) or multiple-choice mode (batched smoothly 1.5 seconds after your last tick), with an optional **Other** free-text answer when nuances don't fit preset choices.
+- **Format 1 vs. Format 2 governance**: Under **Decision Format 1**, a vote's question and options stay immutable once created. Once every member device runs a compatible build and the team enables **Decision Format 2** (`Collaboration/team/team.json`), owners can revise open decision definitions in place (clearly marking earlier ballots as cast before the edit), link related tasks/pages/decisions, and rely on a designated team tie-breaker.
+
+### Quorums, Deadlines, Tie-Breaks, and Trajectories
+
+Every decision stores its ballots as immutable collaboration events with reference notes under `Collaboration/records/decisions/`:
+
+- **Configurable quorum & voter lists**: Restrict ballots to relevant domain owners or open them to the whole roster, with optional deadlines that extend automatically when nobody has voted yet.
+- **Explicit tie-breaking & task application**: When a single-choice vote ends tied under Format 2, the designated tie-breaker (or decision owner) records a content-free tie-break flag so every device computes the same result; applying an outcome to a linked task stays an explicit, reviewed step.
+- **Full change & review history**: Every creation, option revision, ballot, tie-break, and review verdict renders as an auditable chronological timeline.
+
+## Orbit Notify: Unified Inbox and Calibrated Analytics
+
+### Actionable To-Do Queue vs. Deduplicated Activity Feed
+
+Team vaults generate plenty of background Git commits, yet only a handful require your personal action. **Orbit Notify** splits work from news inside the right sidebar:
+
+- **To-do queue**: Surfaces work waiting specifically on *you*—task assignments, missing or upcoming deadlines, agent-page and document reviews, open votes awaiting your ballot, sync conflicts, and suite release updates—with inline actions that complete them.
+- **Deduplicated activity feed**: Lists `@login` and `@all` mentions once as news (never clogging your To-do list) and condenses finished Git editing sessions, comment replies, and decision outcomes into readable cards while filtering out sleep-wake hiccups.
+
+### Six-Dimension Calibrated Activity Dashboard
+
+Opening the full **Orbit Notify** analytics tab reveals team rhythm, top active subjects, collaboration link graphs, and a calibrated **six-dimension activity score** over 7, 30, 90, or 365 days. To encourage healthy sustainable work rather than raw line-count gaming, `0.1.0-dev.9` applies diminishing-return square-root curves and daily caps across six balanced dimensions:
+
+| Dimension | Weight | Weekly Reference | Daily Cap | What Counts Toward It |
+| --- | --- | --- | --- | --- |
+| **Writing** | 30 | 5,000 words | 3,000 words | Human-authored net prose additions (excluding bulk imports and frontmatter churn). |
+| **Agent collaboration** | 10 | 30,000 words | 10,000 words | Agent-authored or `Assisted-by` prose steered by the member. |
+| **Discussion** | 15 | 10 units | 8 units | Margin comments (`1.0`), resolved threads (`0.5`), and mentions (`0.25`). |
+| **Decisions & reviews** | 15 | 12 units | 6 units | Page reviews (`1.5`), decisions started (`1.5`), votes cast (`1.0`), decisions closed (`0.5`), and review requests (`0.5`). |
+| **Tasks** | 15 | 8 units | 10 units | Completed tasks (`1.0`), tasks created (`0.5`), and assignments coordinated (`0.25`). |
+| **Rhythm** | 15 | 5 days | — | Distinct active days across the window. |

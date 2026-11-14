@@ -27,7 +27,7 @@ const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29";
 const __orbitModules = {
 "orbit-projects/src/plugin.js": (module, exports) => {
 "use strict";
-// Orbit Projects (0.0.1): binds project folders of the team vault to GitHub repositories. Members see the repository's
+// Orbit Projects (0.0.1+): binds project folders of the team vault to GitHub repositories. Members see the repository's
 // issues and pull requests in the project's view, review with their own GitHub account and publish final pages as pull
 // requests. Nothing read from GitHub is written into the vault: lists and items live in this device's cache
 // (<config>/plugins/orbit-projects/cache.json), so a private repository's titles never reach members without access and
@@ -39,10 +39,10 @@ const { createLogger } = __orbitUse("orbit-core/runtime/diagnostics.js");
 const { teamConfigPath, rootNames, agentFolderOf, TEAM_CONFIG } = __orbitUse("orbit-core/collab/vault-paths.js");
 const { initI18n } = __orbitUse("orbit-projects/src/catalog.js");
 const bindings = __orbitUse("orbit-projects/src/bindings.js");
-const { createCache, createTransport, isCardBaseCompatible, parseCardUrl, cardKey, cardSummary, reviewState, checksState, normalizeBase, loopbackHttpAllowed } = __orbitUse("orbit-projects/src/github.js");
+const { createCache, createTransport, isGitHubCom, isCardBaseCompatible, parseCardUrl, cardKey, cardSummary, reviewState, checksState, normalizeBase, loopbackHttpAllowed } = __orbitUse("orbit-projects/src/github.js");
 const { createConnection, openConnectDialog } = __orbitUse("orbit-projects/src/auth.js");
-const { API_BASE_STORAGE_KEY, settingsFrom, sharedSettingsOf, addSettingsTab } = __orbitUse("orbit-projects/src/settings.js");
-const { VIEW_TYPE, ProjectsView } = __orbitUse("orbit-projects/src/workspace-view.js");
+const { API_BASE_STORAGE_KEY, deviceStorageKey, parseDevicePrefs, settingsFrom, sharedSettingsOf, openBindDialog, addSettingsTab } = __orbitUse("orbit-projects/src/settings.js");
+const { VIEW_TYPE, ITEM_META, indexItem, ProjectsView } = __orbitUse("orbit-projects/src/workspace-view.js");
 const publish = __orbitUse("orbit-projects/src/publish.js");
 
 const CACHE_FILE = "cache.json";
@@ -51,8 +51,19 @@ const CARD_MS = 60 * 60 * 1000;
 const BINDINGS_DELAY = 300;
 // Review state and checks of the rows on screen are loaded this many at a time.
 const EXTRAS_AT_ONCE = 4;
+const REVIEW_URL_RE = /\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/reviews(?:\?|$)/;
 const isBindingsFile = path => typeof path === "string" && agentFolderOf(path) === "tools" && path.slice(path.indexOf("/") + 1) === `${TEAM_CONFIG}/${bindings.FILE}`;
 const errorCode = error => (typeof error?.code === "string" ? error.code : error?.name || "error");
+
+function computeListDigest(items) {
+  let out = `${items.length}:`;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    indexItem(it);
+    out += `${it.number ?? ""}\t${it.updated_at || ""}\t${it.state || ""}\t${it.title || ""}\n`;
+  }
+  return out;
+}
 
 // One question before a post to GitHub. Resolves true when confirmed.
 function confirmDialog(app, text, action) {
@@ -90,6 +101,49 @@ class OrbitProjectsPlugin extends Plugin {
       }
     } catch { /* Ignore when minimal test stubs omit saveLocalStorage. */ }
   }
+  loadDevicePrefs(actor = this.actor()) {
+    try {
+      return parseDevicePrefs(this.app?.loadLocalStorage?.(deviceStorageKey(actor)));
+    } catch { return null; }
+  }
+  saveDevicePrefs(actor = this.actor()) {
+    try {
+      if (typeof this.app?.saveLocalStorage === "function") {
+        const payload = {
+          source: this.settings?.source || "",
+          openIn: this.settings?.openIn || "tab",
+          lastProject: this.settings?.lastProject || "",
+          expectedLogin: this.expectedLogin || "",
+          disconnected: Boolean(this.localDisconnected),
+        };
+        this.app.saveLocalStorage(deviceStorageKey(actor), JSON.stringify(payload));
+      }
+    } catch { /* Ignore when minimal test stubs omit saveLocalStorage. */ }
+  }
+  async syncActorSettings() {
+    if (!this.active) return;
+    const nextActor = this.actor();
+    const nextKey = nextActor.toLowerCase();
+    if (nextKey === this.activeSettingsActor) return;
+    const prevKey = this.activeSettingsActor;
+    this.activeSettingsActor = nextKey;
+    if (prevKey && nextKey && prevKey !== nextKey) {
+      this.connection?.resetSession?.();
+      this.lists?.clear();
+      this.extras?.clear();
+      this.reviewedState = null;
+    }
+    let rawData = null;
+    try { rawData = await this.loadData(); } catch { rawData = null; }
+    if (!this.active) return;
+    const prefs = this.loadDevicePrefs(nextActor);
+    const baseData = (prevKey && nextKey && prevKey !== nextKey && !prefs)
+      ? { ...(rawData && typeof rawData === "object" ? rawData : {}), source: "" }
+      : { ...(rawData && typeof rawData === "object" ? rawData : {}), ...(prefs || {}) };
+    this.settings = settingsFrom(baseData, this.settings?.apiBase || this.loadLocalApiBase());
+    this.expectedLogin = prefs?.expectedLogin || "";
+    this.localDisconnected = Boolean(prefs?.disconnected);
+  }
   async detectManagedVault() {
     const plugins = this.app?.plugins;
     const enabled = plugins?.enabledPlugins;
@@ -126,16 +180,35 @@ class OrbitProjectsPlugin extends Plugin {
   async onload() {
     this.active = true;
     this.managedVault = null;
+    this.expectedLogin = "";
+    this.localDisconnected = false;
+    this.activeSettingsActor = "";
+    this.reviewedEpoch = 0;
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-projects", build: this.manifest?.version });
     initI18n(this.app);
-    this.settings = settingsFrom(null, this.loadLocalApiBase());
-    try { this.settings = settingsFrom(await this.loadData(), this.loadLocalApiBase()); } catch { /* Unreadable local data keeps the defaults. */ }
+    const localApiBase = this.loadLocalApiBase();
+    const initialActor = this.actor();
+    const initialPrefs = this.loadDevicePrefs(initialActor);
+    this.activeSettingsActor = initialActor.toLowerCase();
+    this.expectedLogin = initialPrefs?.expectedLogin || "";
+    this.localDisconnected = Boolean(initialPrefs?.disconnected);
+    this.settings = settingsFrom(initialPrefs, localApiBase);
+    try {
+      const loaded = await this.loadData();
+      const latestActor = this.actor();
+      const prefs = this.loadDevicePrefs(latestActor);
+      this.activeSettingsActor = latestActor.toLowerCase();
+      this.expectedLogin = prefs?.expectedLogin || "";
+      this.localDisconnected = Boolean(prefs?.disconnected);
+      this.settings = settingsFrom({ ...(loaded && typeof loaded === "object" ? loaded : {}), ...(prefs || {}) }, localApiBase);
+    } catch { /* Unreadable local data keeps the defaults. */ }
     await this.detectManagedVault();
     if (!this.active) return;
-    this.projectsMap = {}; this.bindingsProblem = null; this.lists = new Map(); this.extras = new Map();
+    this.projectsMap = {}; this.bindingsProblem = null; this._projectsList = null; this.projectsEpoch = 1;
+    this.lists = new Map(); this.extras = new Map();
     this.cardTimes = new Map(); this.cardGone = new Map(); this.cardRecent = new Map(); this.cardInflight = new Map();
-    this.cache = null; this.index = null; this.reviewedIndex = null; this.reviewedNow = new Set();
-    // Node HTTP/HTTPS transport blocks redirects manually so bearer tokens never leave apiBase (V3-21).
+    this.cache = null; this.summaryState = null; this.reviewedState = null; this.reviewedNow = new Set(); this.reviewedNowByRepo = new Map();
+    // Node HTTP/HTTPS transport blocks redirects manually and sends User-Agent on every request (V3-21).
     this.http = createTransport({ allowLoopbackHttp: () => loopbackHttpAllowed() });
     // Orbit Sync's Git (a device setting it keeps) answers `git credential fill` the same way the vault's sync does.
     this.connection = createConnection(this.app, {
@@ -148,6 +221,11 @@ class OrbitProjectsPlugin extends Plugin {
     this.registerView(VIEW_TYPE, leaf => new ProjectsView(leaf, this));
     this.addCommand({ id: "open", name: t("Open projects"), callback: () => { void this.run(() => this.open()); } });
     this.addCommand({ id: "connect", name: t("Connect GitHub…"), callback: () => this.openConnect() });
+    this.addCommand({ id: "bind-folder", name: t("Bind GitHub repository…"), checkCallback: checking => {
+      if (!this.isMaintainer()) return false;
+      if (!checking) this.openBindModal();
+      return true;
+    } });
     this.addCommand({ id: "clear-cache", name: t("Clear the GitHub cache"), callback: () => { void this.run(async () => { await this.clearCache(); new Notice(t("The GitHub cache is cleared.")); }); } });
     this.addCommand({ id: "publish", name: t("Publish to the repository…"), checkCallback: checking => {
       const file = this.app.workspace.getActiveFile();
@@ -155,24 +233,25 @@ class OrbitProjectsPlugin extends Plugin {
       if (!checking) void this.run(() => publish.openPublishDialog(this, file));
       return true;
     } });
-    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
-      if (!this.active || !(file instanceof TFile) || file.extension !== "md" || !this.projectOf(file.path)) return;
-      menu.addItem(item => item.setTitle(t("Publish to the repository…")).setIcon("upload").onClick(() => { void this.run(() => publish.openPublishDialog(this, file)); }));
-    }));
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => this.onFileMenu(menu, file)));
     // The bindings file arrives through the sync or changes on this device: read it again once the burst settles.
-    const touched = (file, oldPath) => {
+    const touched = (file, oldPath, kind) => {
+      if (kind !== "modify") { this._projectsList = null; this.projectsEpoch++; }
       if (isBindingsFile(file?.path) || isBindingsFile(oldPath)) { clearTimeout(this.bindingsTimer); this.bindingsTimer = setTimeout(() => { void this.loadBindings(); }, BINDINGS_DELAY); }
     };
-    for (const name of ["create", "modify", "delete"]) this.registerEvent(this.app.vault.on(name, file => touched(file)));
-    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => { touched(file, oldPath); if (file instanceof TFolder) void this.folderMoved(oldPath, file.path); }));
+    for (const name of ["create", "modify", "delete"]) this.registerEvent(this.app.vault.on(name, file => touched(file, undefined, name)));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => { touched(file, oldPath, "rename"); if (file instanceof TFolder) void this.folderMoved(oldPath, file.path); }));
     this.settingsTab = addSettingsTab(this);
     this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }));
     this.registerEvent(this.app.workspace.on("orbit-sync:changed", () => { void this.detectManagedVault(); }));
     this.registerEvent(this.app.workspace.on("orbit-identity:changed", () => {
       initI18n(this.app);
-      void this.detectManagedVault();
-      this.changed();
-      if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+      void (async () => {
+        await this.syncActorSettings();
+        await this.detectManagedVault();
+        this.changed();
+        if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+      })();
     }));
     this.registerEvent(this.app.workspace.on("orbit-language:changed", () => {
       initI18n(this.app);
@@ -193,10 +272,60 @@ class OrbitProjectsPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       if (!this.active) return;
       initI18n(this.app);
+      void this.syncActorSettings();
       void this.detectManagedVault();
       void this.loadBindings();
       // The cache answers Cards' lookups; reading this device's file sends nothing.
       if (this.settings.source) void this.ensureCache();
+    });
+  }
+
+  onFileMenu(menu, file) {
+    if (!this.active || !file || !menu || typeof menu.addItem !== "function") return;
+    if (file instanceof TFile) {
+      if (file.extension !== "md" || !this.projectOf(file.path)) return;
+      menu.addItem(item => {
+        if (typeof item.setSection === "function") item.setSection("action");
+        item.setTitle(t("Publish to the repository…")).setIcon("upload").onClick(() => { void this.run(() => publish.openPublishDialog(this, file)); });
+      });
+      return;
+    }
+    if (!(file instanceof TFolder)) return;
+    const bound = this.projectOf(file.path);
+    if (bound) {
+      const exactBound = bound.folder.toLowerCase() === String(file.path || "").toLowerCase();
+      const splitHandlesExact = exactBound && Boolean(this.app?.plugins?.plugins?.["orbit-split-explorer"]?.splitActive);
+      const openLabel = t("Open project workspace");
+      const alreadyHasOpen = Array.isArray(menu.items) && menu.items.some(entry => {
+        const title = String(entry?.title ?? entry?.titleEl?.textContent ?? "");
+        return title === openLabel || title === "Open the project workspace" || title === "打开项目工作区";
+      });
+      if (!splitHandlesExact && !alreadyHasOpen) {
+        menu.addItem(item => {
+          if (typeof item.setSection === "function") item.setSection("action");
+          item.setTitle(openLabel).setIcon("git-pull-request").onClick(() => { void this.run(() => this.open({ project: bound.id })); });
+        });
+      }
+    }
+    if (this.isMaintainer() && bindings.safeFolder(file.path)) {
+      const direct = this.projects().find(p => p.folder === file.path) || null;
+      menu.addItem(item => {
+        if (typeof item.setSection === "function") item.setSection("action");
+        item
+          .setTitle(direct ? t("Edit repository binding…") : t("Bind GitHub repository…"))
+          .setIcon("git-branch")
+          .onClick(() => this.openBindModal(direct ? { existing: direct } : { folder: file.path }));
+      });
+    }
+  }
+
+  openBindModal(options = {}) {
+    return openBindDialog(this, {
+      ...options,
+      onSaved: id => {
+        options.onSaved?.(id);
+        if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+      },
     });
   }
 
@@ -237,11 +366,23 @@ class OrbitProjectsPlugin extends Plugin {
     if (problem && problem !== this.bindingsProblem) this.logger.warn("projects.invalid", { path, reason: problem });
     const same = JSON.stringify(projects) === JSON.stringify(this.projectsMap) && problem === this.bindingsProblem;
     this.projectsMap = projects; this.bindingsProblem = problem;
+    this._projectsList = null; this.projectsEpoch++;
     if (!same) { this.changed(); if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }
   }
   // A binding without `docs` publishes pages to docs/human/<language>/ (publish.js defaultTarget).
   projects() {
-    return Object.entries(this.projectsMap).map(([id, project]) => ({ id, ...project, broken: !(this.app.vault.getAbstractFileByPath(project.folder) instanceof TFolder) }));
+    if (!this._projectsList) {
+      this._projectsList = Object.entries(this.projectsMap).map(([id, project]) => ({
+        id,
+        ...project,
+        broken: !(this.app.vault.getAbstractFileByPath(project.folder) instanceof TFolder),
+      }));
+    }
+    return this._projectsList;
+  }
+  hasProjects() {
+    for (const _ in this.projectsMap) return true;
+    return false;
   }
   projectOf(path) { return bindings.projectOf(this.projectsMap, path); }
   project(id) { const project = this.projectsMap[id]; return project ? { id, ...project } : null; }
@@ -268,7 +409,7 @@ class OrbitProjectsPlugin extends Plugin {
   }
 
   // ----- Settings -----
-  async updateSettings(patch = {}) {
+  async updateSettings(patch = {}, meta = {}) {
     const before = this.settings;
     let nextApiBase = before.apiBase;
     if (Object.hasOwn(patch, "apiBase")) {
@@ -280,21 +421,30 @@ class OrbitProjectsPlugin extends Plugin {
     const merged = settingsFrom({ ...before, ...patch, ...(baseChanged ? { source: "" } : {}) }, nextApiBase);
     this.settings = merged;
     if (baseChanged) {
+      this.expectedLogin = "";
+      this.localDisconnected = false;
       this.saveLocalApiBase(merged.apiBase);
-      this.connection.disconnect();
+      this.connection.disconnect(this.actor());
       this.lists.clear(); this.extras.clear(); this.cardTimes.clear(); this.cardGone.clear(); this.cardRecent.clear(); this.cardInflight.clear();
       this.changed();
     }
+    if (Object.hasOwn(meta, "expectedLogin")) this.expectedLogin = String(meta.expectedLogin || "").trim().toLowerCase();
+    if (Object.hasOwn(meta, "disconnected")) this.localDisconnected = Boolean(meta.disconnected);
+    this.saveDevicePrefs(this.actor());
     this.saving = (this.saving || Promise.resolve()).then(() => (this.active ? this.saveData(sharedSettingsOf(this.settings)) : undefined)).catch(() => {
       if (this.active) new Notice(t("Orbit Projects settings were not saved."));
     });
     return this.saving;
   }
-  // Orbit Sync rewrote data.json: apply shared preferences only; `apiBase` stays strictly device-local (V3-21).
+  // Orbit Sync rewrote data.json: apply shared preferences only when no local per-member preference overrides them; `apiBase` stays strictly device-local (V3-21).
   async onExternalSettingsChange() {
     if (!this.active) return;
     let next;
-    try { next = settingsFrom(await this.loadData(), this.settings.apiBase); } catch { return; }
+    try {
+      const loaded = await this.loadData();
+      const prefs = this.loadDevicePrefs(this.actor());
+      next = settingsFrom({ ...(loaded && typeof loaded === "object" ? loaded : {}), ...(prefs || {}) }, this.settings.apiBase);
+    } catch { return; }
     if (!this.active || JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.settings = next;
     this.changed();
@@ -304,27 +454,62 @@ class OrbitProjectsPlugin extends Plugin {
   // ----- Connection -----
   connected() {
     if (this.identityPending()) return false;
-    return Boolean(this.settings.source) && this.connection.usable(this.settings.source, this.settings.apiBase);
+    return Boolean(this.settings.source) && this.connection.usable(this.settings.source, this.settings.apiBase, this.actor());
+  }
+  probeLocalSources(options = {}) {
+    const allowProcess = Object.hasOwn(options, "allowProcess")
+      ? Boolean(options.allowProcess)
+      : Boolean(this.app?.vault?.adapter?.getBasePath?.());
+    return this.connection.probeLocalSources({ apiBase: this.settings.apiBase, actor: this.actor(), allowProcess });
+  }
+  shouldAutoConnectOnOpen() {
+    return Boolean(
+      this.active
+      && !this.identityPending()
+      && this.identity()
+      && this.actor()
+      && !this.settings.source
+      && !this.localDisconnected
+      && isGitHubCom(this.settings.apiBase)
+      && this.app?.vault?.adapter?.getBasePath?.(),
+    );
   }
   openConnect() {
-    openConnectDialog(this.app, { apiBase: this.settings.apiBase, onConnect: choice => this.connect(choice) });
+    return openConnectDialog(this.app, {
+      apiBase: this.settings.apiBase,
+      actor: this.actor(),
+      onConnect: choice => this.connect(choice),
+      probeLocal: () => this.probeLocalSources(),
+    });
   }
-  // What the Connect dialog calls with the member's choice: { source, token } (token only for "token"). Returns
-  // { login, kept }; throws when Identity is missing in a managed vault or when the GitHub login differs from Identity.
-  async connect({ source, token } = {}) {
+  // Connects using { source, token, allowAccountMismatch, expectedActor }. Default strictly requires GitHub login === actor.
+  async connect({ source, token, allowAccountMismatch = false, expectedActor = "" } = {}) {
     if (this.identityPending()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
     const actor = this.actor(), requireActor = this.identityExpected();
-    const result = await this.connection.connect({ source, token, apiBase: this.settings.apiBase, actor, request: this.http, requireActor });
-    this.lists.clear(); this.extras.clear();
-    await this.updateSettings({ source });
+    const result = await this.connection.connect({
+      source,
+      token,
+      apiBase: this.settings.apiBase,
+      actor,
+      expectedActor,
+      allowAccountMismatch,
+      request: this.http,
+      requireActor,
+    });
+    const nextExpectedLogin = (allowAccountMismatch && actor && result.login && result.login.toLowerCase() !== actor.toLowerCase())
+      ? result.login.toLowerCase()
+      : "";
+    this.lists.clear(); this.extras.clear(); this.reviewedState = null;
+    await this.updateSettings({ source }, { expectedLogin: nextExpectedLogin, disconnected: false });
     await this.ensureCache();
     this.changed();
     if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
     return result;
   }
   async disconnect() {
-    this.connection.disconnect(); this.lists.clear(); this.extras.clear();
-    await this.updateSettings({ source: "" });
+    this.connection.disconnect(this.actor());
+    this.lists.clear(); this.extras.clear(); this.reviewedState = null;
+    await this.updateSettings({ source: "" }, { expectedLogin: "", disconnected: true });
     this.changed();
   }
   // A client with the member's token after the session's viewer check, or null while not connected. `force` retries a
@@ -333,7 +518,15 @@ class OrbitProjectsPlugin extends Plugin {
     if (!this.active || !this.settings.source || this.identityPending()) return null;
     await this.ensureCache();
     const before = this.connection.state().connected;
-    const login = await this.connection.restore({ source: this.settings.source, apiBase: this.settings.apiBase, actor: this.actor(), request: this.http, force, requireActor: this.identityExpected() });
+    const login = await this.connection.restore({
+      source: this.settings.source,
+      apiBase: this.settings.apiBase,
+      actor: this.actor(),
+      expectedActor: this.expectedLogin || "",
+      request: this.http,
+      force,
+      requireActor: this.identityExpected(),
+    });
     if (before !== Boolean(login)) this.changed();
     return login ? this.connection.client({ request: this.http, cache: this.cache }) : null;
   }
@@ -350,9 +543,9 @@ class OrbitProjectsPlugin extends Plugin {
     })();
     return this.cacheLoading;
   }
-  // At most one write every 30 seconds, and one on unload.
+  // At most one write every 30 seconds, and one on unload. Derived summary/review indexes update incrementally via cache.rebuilds & journalLength.
   cacheChanged() {
-    this.index = null; this.reviewedIndex = null; this.cacheDirty = true;
+    this.cacheDirty = true;
     if (this.saveTimer || !this.active) return;
     this.saveTimer = setTimeout(() => { this.saveTimer = null; void this.saveCache(); }, SAVE_MS);
   }
@@ -365,33 +558,55 @@ class OrbitProjectsPlugin extends Plugin {
   async clearCache() {
     this.cache?.clear(); this.cacheDirty = false; clearTimeout(this.saveTimer); this.saveTimer = null;
     this.lists.clear(); this.extras.clear(); this.cardTimes.clear(); this.cardGone.clear(); this.cardRecent.clear(); this.cardInflight.clear();
-    this.index = null; this.reviewedIndex = null; this.reviewedNow.clear();
+    this.summaryState = null; this.reviewedState = null; this.reviewedNow.clear(); this.reviewedNowByRepo.clear(); this.reviewedEpoch++;
     try { const adapter = this.app.vault.adapter; if (await adapter.exists(this.cachePath())) await adapter.remove(this.cachePath()); } catch { /* Nothing to remove. */ }
     this.changed();
   }
-  // The cards of every issue, pull request, repository and commit in the cache by cardKey(), built once per cache change.
+  // Incremental card summary index keyed by cache.rebuilds + append-only journal offset.
   summaries() {
-    if (this.index) return this.index;
-    const index = new Map();
-    const add = body => {
-      const found = cardSummary(body);
-      if (!found) return;
-      const key = cardKey(found), old = index.get(key);
-      if (!old || (found.updated || "") >= (old.updated || "")) index.set(key, found);
+    if (!this.cache) return new Map();
+    const ingest = (state, entry) => {
+      const add = body => {
+        const found = cardSummary(body);
+        if (!found) return;
+        const key = cardKey(found), old = state.map.get(key);
+        if (!old || (found.updated || "") >= (old.updated || "")) {
+          state.map.set(key, found);
+          if (found.kind === "commit" && found.sha) {
+            const repoLow = found.repo.toLowerCase();
+            let commits = state.commitsByRepo.get(repoLow);
+            if (!commits) state.commitsByRepo.set(repoLow, (commits = new Map()));
+            commits.set(found.sha, found);
+          }
+        }
+      };
+      if (Array.isArray(entry.body)) {
+        for (let i = 0; i < entry.body.length; i++) add(entry.body[i]);
+      } else if (entry.body && typeof entry.body === "object") {
+        add(entry.body);
+      }
     };
-    for (const [, entry] of this.cache?.entries() || []) {
-      if (Array.isArray(entry.body)) entry.body.forEach(add);
-      else if (entry.body && typeof entry.body === "object") add(entry.body);
+    if (!this.summaryState || this.summaryState.cache !== this.cache || this.summaryState.rebuilds !== this.cache.rebuilds) {
+      const state = { cache: this.cache, rebuilds: this.cache.rebuilds, offset: 0, map: new Map(), commitsByRepo: new Map() };
+      this.cache.forEach(entry => ingest(state, entry));
+      state.offset = this.cache.journalLength;
+      this.summaryState = state;
+    } else if (this.cache.journalLength > this.summaryState.offset) {
+      this.cache.forEachSince(this.summaryState.offset, entry => ingest(this.summaryState, entry));
+      this.summaryState.offset = this.cache.journalLength;
     }
-    return (this.index = index);
+    return this.summaryState.map;
   }
   lookup(url) {
     const at = parseCardUrl(url);
     if (!at || !this.cache) return null;
     const index = this.summaries(), key = cardKey(at), found = index.get(key);
     if (found || at.kind !== "commit" || at.sha.length === 40) return found || null;
-    // A short commit address: the cached commit whose full SHA starts with it.
-    for (const [other, card] of index) if (other.startsWith(key)) return card;
+    // Short commit address: scan only commits cached for that repository.
+    const repoCommits = this.summaryState?.commitsByRepo.get(at.repo.toLowerCase());
+    if (repoCommits) {
+      for (const [sha, card] of repoCommits) if (sha.startsWith(at.sha)) return card;
+    }
     return null;
   }
   // Cards helper: returns cached summary when fresh, null when disconnected (no requests made), `{ state: "mismatch" }` if
@@ -439,27 +654,53 @@ class OrbitProjectsPlugin extends Plugin {
     return outcome?.card || null;
   }
 
-  // Whether the member has reviewed a pull request, as far as this device knows: a review by their login in a cached
-  // answer of that pull request's reviews (loaded for rows on screen and for the detail), or one posted in this session.
-  // "Related to me" keeps such a pull request after GitHub drops the member from its requested reviewers. No request.
-  reviewedByMe(repo, number) {
-    const viewer = this.connection.state().login.toLowerCase(), key = `${String(repo).toLowerCase()}#${number}`;
-    if (!viewer) return false;
-    if (this.reviewedNow.has(`${viewer} ${key}`)) return true;
-    if (this.reviewedIndex?.viewer !== viewer) {
-      const set = new Set();
-      for (const [request, entry] of this.cache?.entries() || []) {
-        const match = /\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/reviews(?:\?|$)/.exec(request);
-        if (match && Array.isArray(entry.body) && entry.body.some(review => String(review?.user?.login || "").toLowerCase() === viewer)) {
-          set.add(`${decodeURIComponent(match[1])}/${decodeURIComponent(match[2])}`.toLowerCase() + `#${match[3]}`);
+  // Incremental per-repo Set of PR numbers reviewed by `viewerLower` (from cached /reviews responses + in-session posts).
+  reviewedNumbersFor(repo, viewerLower = this.connection.state().login.toLowerCase()) {
+    if (!viewerLower) return null;
+    const repoLow = String(repo || "").toLowerCase();
+    const ingest = (state, entry, request) => {
+      const match = REVIEW_URL_RE.exec(request);
+      if (!match || !Array.isArray(entry.body)) return;
+      for (let i = 0; i < entry.body.length; i++) {
+        if (String(entry.body[i]?.user?.login || "").toLowerCase() === state.viewer) {
+          const r = `${decodeURIComponent(match[1])}/${decodeURIComponent(match[2])}`.toLowerCase();
+          let set = state.byRepo.get(r);
+          if (!set) state.byRepo.set(r, (set = new Set()));
+          set.add(Number(match[3]));
+          break;
         }
       }
-      this.reviewedIndex = { viewer, set };
+    };
+    if (this.cache) {
+      if (!this.reviewedState || this.reviewedState.viewer !== viewerLower || this.reviewedState.cache !== this.cache || this.reviewedState.rebuilds !== this.cache.rebuilds) {
+        const state = { viewer: viewerLower, cache: this.cache, rebuilds: this.cache.rebuilds, offset: 0, byRepo: new Map() };
+        this.cache.forEach((entry, reqKey) => ingest(state, entry, reqKey));
+        state.offset = this.cache.journalLength;
+        this.reviewedState = state;
+      } else if (this.cache.journalLength > this.reviewedState.offset) {
+        this.cache.forEachSince(this.reviewedState.offset, (entry, reqKey) => ingest(this.reviewedState, entry, reqKey));
+        this.reviewedState.offset = this.cache.journalLength;
+      }
     }
-    return this.reviewedIndex.set.has(key);
+    const cachedSet = this.reviewedState?.viewer === viewerLower ? this.reviewedState.byRepo.get(repoLow) : null;
+    const nowSet = this.reviewedNowByRepo.get(`${viewerLower}|${repoLow}`);
+    if (!cachedSet && !nowSet) return null;
+    if (cachedSet && !nowSet) return cachedSet;
+    if (!cachedSet && nowSet) return nowSet;
+    const merged = new Set(cachedSet);
+    for (const n of nowSet) merged.add(n);
+    return merged;
   }
+
+  reviewedByMe(repo, number) {
+    const viewer = this.connection.state().login.toLowerCase();
+    if (!viewer) return false;
+    const num = Number(number);
+    if (this.reviewedNow.has(`${viewer} ${String(repo).toLowerCase()}#${num}`)) return true;
+    return this.reviewedNumbersFor(repo, viewer)?.has(num) || false;
+  }
+
   // ----- Lists and items -----
-  // { items, at, error } of one list; a refresh that changes nothing keeps the old object, so views redraw nothing.
   listOf(project, kind, state) { return this.lists.get(`${project.repo}|${kind}|${state}`) || null; }
   async loadList(project, kind, state, { force = false } = {}) {
     const key = `${project.repo}|${kind}|${state}`, old = this.lists.get(key);
@@ -469,7 +710,7 @@ class OrbitProjectsPlugin extends Plugin {
     try {
       const items = kind === "pulls" ? await client.pulls(project.repo, { state }) : await client.issues(project.repo, { state });
       span.end({ count: items.length });
-      const digest = JSON.stringify(items.map(item => [item.number, item.updated_at, item.state, item.title]));
+      const digest = computeListDigest(items);
       if (old && !old.error && old.digest === digest) { old.at = Date.now(); return old; }
       const entry = { items, at: Date.now(), error: null, digest };
       this.lists.set(key, entry);
@@ -483,7 +724,6 @@ class OrbitProjectsPlugin extends Plugin {
       return entry;
     }
   }
-  // { review, checks } of a pull request row on screen, loaded once per version of the pull request.
   pullExtras(project, pull) {
     const key = `${project.repo}#${pull.number}@${pull.updated_at}`;
     if (!this.extras.has(key)) {
@@ -497,7 +737,6 @@ class OrbitProjectsPlugin extends Plugin {
     }
     return this.extras.get(key);
   }
-  // A small queue so that a page of rows loads its extras a few at a time.
   queue(work) {
     this.waiting ||= []; this.running ||= 0;
     return new Promise((resolve, reject) => {
@@ -511,7 +750,6 @@ class OrbitProjectsPlugin extends Plugin {
       next();
     });
   }
-  // Everything the detail shows: { item, pull, comments, reviews, files, checks } (pull request fields only for one).
   async loadItem(project, number) {
     const client = await this.client();
     if (!client) throw new Error(t("Connect GitHub first."));
@@ -529,8 +767,6 @@ class OrbitProjectsPlugin extends Plugin {
       throw error;
     }
   }
-  // What the composer calls after the member confirmed: action "comment", "approve" or "changes". Approve and Request
-  // changes only for an open pull request that is not the member's own.
   async postToGitHub(project, number, { action, body = "" }) {
     const client = await this.client();
     if (!client) throw new Error(t("Connect GitHub first."));
@@ -545,23 +781,28 @@ class OrbitProjectsPlugin extends Plugin {
       await client.review(project.repo, number, { event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES", body: text });
     } else throw new Error(t("Unknown action."));
     if (action !== "comment") this.reviewPosted(project, number, viewer);
-    // The lists load the new state at their next refresh.
     for (const [key, entry] of this.lists) if (key.startsWith(`${project.repo}|`)) entry.digest = "";
     this.changed();
   }
-  // After a posted review the row shows it at once: the member stays related to the pull request, GitHub no longer asks
-  // them for a review (the cached rows lose them from requested_reviewers, as GitHub's own answer will), and the row's
-  // review chip loads again (one request, for a row on screen). The cached answers themselves are not changed.
   reviewPosted(project, number, viewer) {
     const login = String(viewer || "").toLowerCase();
-    this.reviewedNow.add(`${login} ${project.repo.toLowerCase()}#${number}`);
+    const repoLow = project.repo.toLowerCase();
+    this.reviewedNow.add(`${login} ${repoLow}#${number}`);
+    let set = this.reviewedNowByRepo.get(`${login}|${repoLow}`);
+    if (!set) this.reviewedNowByRepo.set(`${login}|${repoLow}`, (set = new Set()));
+    set.add(Number(number));
+    this.reviewedEpoch++;
     for (const [key, entry] of this.lists) {
       if (!key.startsWith(`${project.repo}|pulls|`)) continue;
-      entry.items = entry.items.map(item => (item.number !== number ? item : { ...item, requested_reviewers: (item.requested_reviewers || []).filter(user => String(user?.login || "").toLowerCase() !== login) }));
+      entry.items = entry.items.map(item => {
+        if (item.number !== number) return item;
+        const updated = { ...item, requested_reviewers: (item.requested_reviewers || []).filter(user => String(user?.login || "").toLowerCase() !== login) };
+        indexItem(updated);
+        return updated;
+      });
     }
     for (const key of [...this.extras.keys()]) if (key.startsWith(`${project.repo}#${number}@`)) this.extras.delete(key);
   }
-  // Composer: one question, then the post.
   async confirmPost(project, number, choice) {
     const login = this.connection.state().login || "?";
     const label = { comment: t("Comment"), approve: t("Approve"), changes: t("Request changes") }[choice.action];
@@ -569,7 +810,6 @@ class OrbitProjectsPlugin extends Plugin {
     await this.postToGitHub(project, number, choice);
     return true;
   }
-  // What the publish dialog calls with the confirmed values: { target, pull } (see publish.js publishPage).
   async publishPage(path, choices) {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) throw new Error(t("Only Markdown pages can be published."));
@@ -577,12 +817,10 @@ class OrbitProjectsPlugin extends Plugin {
     this.changed();
     return result;
   }
-  // The repository path the publish dialog proposes for a page, or null for a path that is not a page.
   async publishTarget(path) {
     const file = this.app.vault.getAbstractFileByPath(path);
     return file instanceof TFile ? publish.defaultTarget(this.projectOf(path)?.docs, file.basename, await this.app.vault.read(file)) : null;
   }
-  // Publishing writes orbit_published into the page, so it fails closed while Identity is missing/loading or access is unknown (V2-COMP-06).
   editRefusal(path) {
     if (this.identityPending()) return { pending: true, owners: [] };
     const id = this.identity();
@@ -603,7 +841,6 @@ class OrbitProjectsPlugin extends Plugin {
     }
     return null;
   }
-  // Row action: a Board task for the item, in the project, with the item's address in its description.
   async createTask(project, item) {
     if (!this.canCreateTask()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
     await this.identity().request({ operation: "task.create", values: { title: `${item.title} (#${item.number})`.slice(0, 1024), description: String(item.html_url || ""), project: project.name } });
@@ -629,7 +866,6 @@ class OrbitProjectsPlugin extends Plugin {
   views() { return this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf => leaf.view).filter(view => view instanceof ProjectsView); }
   rememberProject(id) { if (id && id !== this.settings.lastProject) void this.updateSettings({ lastProject: id }); }
   frontmatterOf(file) { return this.app.metadataCache.getFileCache(file)?.frontmatter || {}; }
-  // The bindings, the connection or the cached lists changed.
   changed() { if (this.active) this.app.workspace.trigger("orbit-projects:changed"); }
   async run(work) {
     try { return await work(); } catch (error) { new Notice(error?.message || String(error)); return null; }
@@ -650,8 +886,15 @@ class OrbitProjectsPlugin extends Plugin {
       counts[project.id] = { pulls: count("pulls"), issues: count("issues") };
     }
     const oldest = this.cache?.oldest() || 0;
-    return { source: this.settings.source || null, connected: state.connected, login: state.login || null, apiBase: normalizeBase(this.settings.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() }),
-      cache: { entries: this.cache?.size || 0, bytes: this.cache?.bytes || 0, ageMs: oldest ? Date.now() - oldest : null }, counts };
+    return {
+      source: this.settings.source || null,
+      resolvedSource: state.resolvedSource || null,
+      connected: state.connected,
+      login: state.login || null,
+      apiBase: normalizeBase(this.settings.apiBase, { allowLoopbackHttp: loopbackHttpAllowed() }),
+      cache: { entries: this.cache?.size || 0, bytes: this.cache?.bytes || 0, ageMs: oldest ? Date.now() - oldest : null },
+      counts,
+    };
   }
 
   onunload() {
@@ -661,8 +904,6 @@ class OrbitProjectsPlugin extends Plugin {
     void this.logger?.dispose().catch(() => {});
     this.waiting = [];
     this.cardInflight?.clear(); this.cardGone?.clear(); this.cardRecent?.clear(); this.cardTimes?.clear();
-    // The view's leaves stay where they are: Obsidian opens them again when the plugin loads again (an update through
-    // Orbit Sync), so an update does not close the view.
     this.app.workspace.trigger("orbit-projects:changed");
   }
 }
@@ -2213,6 +2454,13 @@ const KINDS = Object.freeze({
 // (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
 // page carries no status (other values, such as review or draft, stay).
 const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
+const ORDER_SET = new Set(ORDER);
+const SET_KEY_SET = new Set(SET_KEYS);
+const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
+const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
+const PARSE_LRU_MAX = 512;
+const PARSE_LRU = new Map();
 // Value rules of the canonical form, by key.
 const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
 const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
@@ -2230,7 +2478,7 @@ function login(value) {
   return LOGIN.test(id) ? id : null;
 }
 // The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
-const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
 // A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
 function ordered(frontmatter) {
   const keys = Object.keys(frontmatter || {});
@@ -2338,10 +2586,10 @@ function textListValue(value, key) {
 // The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
 // (the value stays as written).
 function canonicalValue(key, value) {
-  if (value === null || value === undefined || value === "") return SET_KEYS.includes(key) ? [] : null;
+  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
   if (DATE_KEYS.has(key)) return dateValue(value);
   if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
-  if (SET_KEYS.includes(key)) return textListValue(value, key);
+  if (SET_KEY_SET.has(key)) return textListValue(value, key);
   if (LOGIN_VALUES.has(key)) return typeof value === "string" ? login(value) || undefined : undefined;
   if (NUMBER_KEYS.has(key)) {
     const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
@@ -2357,7 +2605,7 @@ function canonicalValue(key, value) {
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
-    if (!ORDER.includes(key)) continue;
+    if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
     if (next === undefined) { kept.push(key); continue; }
     const empty = next === null || (Array.isArray(next) && !next.length);
@@ -2481,32 +2729,66 @@ function valueOf(inline, more) {
 // file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
 // read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
 // comment on a standard or legacy key) or "syntax" (a line that starts no entry).
+function cloneParsedResult(cached) {
+  const fm = {};
+  for (const key of Object.keys(cached.frontmatter)) {
+    const val = cached.frontmatter[key];
+    fm[key] = Array.isArray(val) ? val.slice() : val;
+  }
+  return {
+    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
+    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
+    frontmatter: fm,
+    refused: cached.refused,
+  };
+}
+
 function parse(text) {
+  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
+    return { span: null, entries: [], frontmatter: {}, refused: "" };
+  }
   const block = span(text), result = { span: block, entries: [], frontmatter: {}, refused: "" };
   if (!block) return result;
+  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
+  if (fmSlice) {
+    const cached = PARSE_LRU.get(fmSlice);
+    if (cached) {
+      PARSE_LRU.delete(fmSlice);
+      PARSE_LRU.set(fmSlice, cached);
+      return cloneParsedResult(cached);
+    }
+  }
+  const cacheAndReturn = () => {
+    if (fmSlice) {
+      if (PARSE_LRU.size >= PARSE_LRU_MAX) PARSE_LRU.delete(PARSE_LRU.keys().next().value);
+      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
+    }
+    return result;
+  };
   let blank = [];
   for (const line of block.lines) {
     if (!line.trim()) { blank.push(line); continue; }
     const entry = result.entries.at(-1);
     if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
-      if (!entry) { result.refused = "syntax"; return result; }
+      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
       // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
       entry.lines.push(...blank, line); blank = [];
       continue;
     }
     blank = [];
-    if (line.startsWith("#")) { result.refused = "comment"; return result; }
+    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
     // A key starts with an ordinary character: linear scan up to ":" avoids quadratic regex backtracking (`PERF-04`).
-    const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
-    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return result; }
+    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
     const colon = line.indexOf(":");
-    if (colon <= 0) { result.refused = "syntax"; return result; }
+    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
     const key = line.slice(0, colon).replace(/[ \t]+$/, "");
-    if (!key) { result.refused = "syntax"; return result; }
+    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
     const afterColon = line.slice(colon + 1);
     let inline = "";
     if (afterColon.length > 0) {
-      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return result; }
+      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
       let pos = 1;
       while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
       inline = afterColon.slice(pos);
@@ -2515,15 +2797,15 @@ function parse(text) {
   }
   const seen = new Set();
   for (const entry of result.entries) {
-    if (seen.has(entry.key)) { result.refused = "duplicate"; return result; }
+    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
     seen.add(entry.key);
     const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
     delete entry.inline;
-    if (read.comment && (ORDER.includes(entry.key) || LEGACY_KEYS.includes(entry.key))) { result.refused = "comment"; return result; }
+    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
     entry.known = has(read, "value");
     if (entry.known) result.frontmatter[entry.key] = read.value;
   }
-  return result;
+  return cacheAndReturn();
 }
 // Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
 // and no single quote).
@@ -2622,11 +2904,12 @@ module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, orde
 },
 "orbit-projects/src/workspace-view.js": (module, exports) => {
 "use strict";
-// The projects view (view type "orbit-projects", 「项目」): a header with the project switcher, the connection, refresh,
-// Open on GitHub and the project folder; tabs for Pull requests, Issues and Published; lists that start on Related to me
-// with Open, Closed and All and a text filter, 30 rows at a time (windowed-list.js). An item opens in the same view
-// (detail-view.js). Lists load only while the view is open and its window is visible: on open, on focus after five
-// minutes and on the refresh button. A refresh that changes nothing redraws nothing.
+// The projects view (view type "orbit-projects", 「项目」): a header with the project switcher, bound folder badge,
+// connection chip, refresh, Open on GitHub, project folder and maintainer binding action; tabs for Pull requests, Issues
+// and Published with live counts and quick issue creation; lists that start on Related to me with Open, Closed and All
+// and a text filter, 30 rows at a time (windowed-list.js). An item opens in the same view (detail-view.js). Lists load
+// only while the view is open and its window is visible: on open, on focus after five minutes and on the refresh button.
+// A refresh that changes nothing redraws nothing.
 const { ItemView, TFile, TFolder, Vault } = require("obsidian");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { sentinel, nextCount } = __orbitUse("orbit-core/ui/windowed-list.js");
@@ -2636,22 +2919,80 @@ const { node, button, iconButton, titleButton, chip, stateWord, stateChip, perso
 const { parsePublished, prepare, textHash, PROPERTY } = __orbitUse("orbit-projects/src/publish.js");
 const { httpsUrl } = __orbitUse("orbit-projects/src/safe-html.js");
 const { isGitHubCom } = __orbitUse("orbit-projects/src/github.js");
+const { sourceLabelOf } = __orbitUse("orbit-projects/src/settings.js");
 
 const VIEW_TYPE = "orbit-projects";
+const ITEM_META = Symbol.for("orbit.projects.itemMeta");
 const STALE_MS = 5 * 60 * 1000;
 const PUBLISHED_REFRESH_DELAY = 120;
+const PATH_COLLATOR = new Intl.Collator();
 const TABS = [["pulls", "Pull requests"], ["issues", "Issues"], ["published", "Published"]];
 const STATES = [["open", "Open"], ["closed", "Closed"], ["all", "All"]];
 const SCOPES = [["mine", "Related to me"], ["everyone", "Everyone"]];
 const valid = (list, value, fallback) => (list.some(([id]) => id === value) ? value : fallback);
 const lower = value => String(value || "").toLowerCase();
 
+// Precomputes lowercased participant sets, display logins, parsed timestamp, and normalized search text once per item when
+// lists arrive from GitHub, eliminating per-keystroke array allocations, .map(lower) passes and string concatenations.
+function indexItem(item) {
+  if (!item || typeof item !== "object") return null;
+  const participants = new Set();
+  const requestedSet = new Set();
+  const peopleSeen = new Set();
+  const peopleLogins = [];
+  const author = lower(item.user?.login);
+  if (author) participants.add(author);
+  if (Array.isArray(item.assignees)) {
+    for (let i = 0; i < item.assignees.length; i++) {
+      const rawLogin = item.assignees[i]?.login;
+      const login = lower(rawLogin);
+      if (login) {
+        participants.add(login);
+        if (peopleLogins.length < 4 && !peopleSeen.has(rawLogin)) {
+          peopleSeen.add(rawLogin);
+          peopleLogins.push(rawLogin);
+        }
+      }
+    }
+  }
+  if (Array.isArray(item.requested_reviewers)) {
+    for (let i = 0; i < item.requested_reviewers.length; i++) {
+      const rawLogin = item.requested_reviewers[i]?.login;
+      const login = lower(rawLogin);
+      if (login) {
+        participants.add(login);
+        requestedSet.add(login);
+        if (peopleLogins.length < 4 && !peopleSeen.has(rawLogin)) {
+          peopleSeen.add(rawLogin);
+          peopleLogins.push(rawLogin);
+        }
+      }
+    }
+  }
+  let labelsText = "";
+  if (Array.isArray(item.labels)) {
+    for (let i = 0; i < item.labels.length; i++) {
+      const name = item.labels[i]?.name;
+      if (name) labelsText += (labelsText ? " " : "") + name;
+    }
+  }
+  const updatedMs = Date.parse(item.updated_at || "");
+  const searchKey = lower(`#${item.number ?? ""} ${item.title || ""} ${item.user?.login || ""} ${labelsText}`);
+  const meta = { participants, requestedSet, peopleLogins, updatedMs, searchKey };
+  Object.defineProperty(item, ITEM_META, { value: meta, configurable: true, writable: true, enumerable: false });
+  return meta;
+}
+
 // The kit's segmented control (ui-kit.js). `hook` names the group and each option for tests and the guide's screenshots
 // (data-tab, data-scope, data-state), independent of the visible text.
 // Open and Closed are GitHub's states here, which have words of their own (detail-view.js stateWord).
-function segmented(parent, entries, current, onPick, hook) {
+function segmented(parent, entries, current, onPick, hook, counts = null) {
   const label = text => (hook === "state" && text !== "All" ? stateWord(text) : t(text));
-  const control = kit.segmented(parent, { options: entries.map(([id, text]) => ({ id, label: label(text) })), value: current, onChange: onPick });
+  const options = entries.map(([id, text]) => {
+    const count = counts && Number.isInteger(counts[id]) ? counts[id] : undefined;
+    return count === undefined ? { id, label: label(text) } : { id, label: label(text), count };
+  });
+  const control = kit.segmented(parent, { options, value: current, onChange: onPick });
   control.el.dataset.group = hook;
   for (const option of control.el.querySelectorAll(":scope > button")) option.dataset[hook] = option.dataset.id;
   return control;
@@ -2662,7 +3003,13 @@ class ProjectsView extends ItemView {
     super(leaf);
     this.plugin = plugin;
     this.view = { project: "", tab: "pulls", state: "open", scope: "mine", filter: "" };
-    this.detail = null; this.lastRefresh = 0; this.published = null; this.keys = {};
+    this.detail = null;
+    this.lastRefresh = 0;
+    this.published = null;
+    this.publishedMemo = new Map();
+    this._rowsCache = null;
+    this._rowEls = new Map();
+    this.keys = {};
     this.schedule = frameBatched(() => this.render(), () => this.containerEl.ownerDocument.defaultView);
   }
   getViewType() { return VIEW_TYPE; }
@@ -2675,17 +3022,20 @@ class ProjectsView extends ItemView {
       this.view.tab = valid(TABS, state.tab, this.view.tab); this.view.state = valid(STATES, state.state, this.view.state); this.view.scope = valid(SCOPES, state.scope, this.view.scope);
     }
     await super.setState?.(state, result);
-    this.keys = {}; this.schedule();
+    this.keys = {}; this._rowsCache = null; this.schedule();
   }
   async onOpen() {
     this.contentEl.classList.add("orbit-projects-view");
     this.headerEl = node(this.contentEl, "div", "orbit-projects-header");
     this.bodyEl = node(this.contentEl, "div", "orbit-projects-body");
     this.registerEvent(this.app.workspace.on("orbit-projects:changed", () => {
+      this._rowsCache = null;
       this.schedule();
       if (this.view.tab === "published" && !this.detail) void this.refreshPublished();
     }));
     const noteTouched = (file, oldPath) => {
+      if (typeof file?.path === "string") this.publishedMemo.delete(file.path);
+      if (typeof oldPath === "string") this.publishedMemo.delete(oldPath);
       if (this.view.tab !== "published" || this.detail) return;
       const current = this.current();
       if (!current) return;
@@ -2695,7 +3045,7 @@ class ProjectsView extends ItemView {
     for (const ev of ["create", "modify", "delete"]) this.registerEvent(this.app.vault.on(ev, file => noteTouched(file)));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => noteTouched(file, oldPath)));
     this.registerEvent(this.app.metadataCache.on("changed", file => noteTouched(file)));
-    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => { this.keys = {}; this.schedule(); }));
+    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => { this.keys = {}; this._rowEls.clear(); this.schedule(); }));
     // Back from another window or app after five minutes: load again.
     this.registerDomEvent(this.containerEl.ownerDocument.defaultView || window, "focus", () => { if (Date.now() - this.lastRefresh > STALE_MS) void this.refresh(); });
     // GitHub links open in the system browser, never inside Obsidian.
@@ -2706,9 +3056,33 @@ class ProjectsView extends ItemView {
       this.openExternal(link.getAttribute("href"));
     });
     this.render();
-    void this.refresh();
+    if (this.plugin.shouldAutoConnectOnOpen?.()) {
+      void this.tryAutoConnect();
+    } else {
+      void this.refresh();
+    }
   }
-  async onClose() { clearTimeout(this.publishedTimer); this.publishedTimer = null; this.schedule.cancel(); this.end?.disconnect(); this.end = null; this.detailToken = null; }
+  async onClose() {
+    clearTimeout(this.publishedTimer);
+    this.publishedTimer = null;
+    this.schedule.cancel();
+    this.end?.disconnect();
+    this.end = null;
+    this.detailToken = null;
+    this._rowEls.clear();
+  }
+  async tryAutoConnect() {
+    if (this.autoConnecting || !this.plugin.shouldAutoConnectOnOpen?.()) return;
+    this.autoConnecting = true;
+    try {
+      await this.plugin.connect({ source: "auto" });
+      if (this.contentEl?.isConnected) await this.refresh();
+    } catch {
+      // Leave the connect card visible when no local credentials match yet.
+    } finally {
+      this.autoConnecting = false;
+    }
+  }
   schedulePublishedRefresh() {
     clearTimeout(this.publishedTimer);
     this.publishedTimer = setTimeout(() => { this.publishedTimer = null; void this.refreshPublished(); }, PUBLISHED_REFRESH_DELAY);
@@ -2730,16 +3104,16 @@ class ProjectsView extends ItemView {
   show({ project, number }) {
     if (project) this.view.project = project;
     this.detail = Number.isInteger(number) ? { number } : null;
-    this.keys = {}; this.render();
+    this.keys = {}; this._rowsCache = null; this.render();
     if (!this.detail) void this.refresh();
   }
-  closeDetail() { this.detail = null; this.detailToken = null; this.keys = {}; this.render(); void this.refresh(); }
+  closeDetail() { this.detail = null; this.detailToken = null; this.keys = {}; this._rowsCache = null; this.render(); void this.refresh(); }
   openExternal(href) { const url = httpsUrl(href); if (url) window.open(url, "_blank"); }
   pick(patch) {
     Object.assign(this.view, patch);
     if (patch.project) this.plugin.rememberProject(patch.project);
     this.app.workspace.requestSaveLayout?.();
-    this.keys = {}; this.render();
+    this.keys = {}; this._rowsCache = null; this.render();
     void this.refresh();
   }
 
@@ -2754,20 +3128,89 @@ class ProjectsView extends ItemView {
     this.schedule();
   }
   // The vault pages of the project that carry orbit_published, with their state: in step or changed since publishing,
-  // and whether the pull request is still open (from the cached list of open pull requests).
+  // and whether the pull request is still open. Memoizes unchanged notes by (path, mtime, size, publishedHash) so repeat
+  // scans skip cachedRead + frontmatter stripping + SHA-256 hashing.
   async loadPublished(project) {
     const folder = this.app.vault.getAbstractFileByPath(project.folder), files = [];
     if (folder instanceof TFolder) Vault.recurseChildren(folder, file => { if (file instanceof TFile && file.extension === "md") files.push(file); });
     const open = new Set((this.plugin.listOf(project, "pulls", "open")?.items || []).map(pull => pull.number)), rows = [];
-    for (const file of files) {
-      const info = parsePublished(this.plugin.frontmatterOf(file)?.[PROPERTY]);
-      if (!info) continue;
+    const repoLow = project.repo.toLowerCase();
+    const seenPaths = new Set();
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const rawProp = this.plugin.frontmatterOf(file)?.[PROPERTY];
+      if (!rawProp || typeof rawProp !== "string") continue;
+      const stat = file.stat;
+      const hasStat = Boolean(stat && Number.isFinite(stat.mtime) && Number.isFinite(stat.size));
+      const prev = this.publishedMemo.get(file.path);
+      if (hasStat && prev && prev.hasStat && prev.mtime === stat.mtime && prev.size === stat.size && prev.rawProp === rawProp) {
+        if (!prev.info) continue;
+        seenPaths.add(file.path);
+        rows.push({ file, info: prev.info, changed: prev.changed, open: prev.repoLow === repoLow && open.has(prev.info.pr) });
+        continue;
+      }
+      const info = (prev && prev.rawProp === rawProp) ? prev.info : parsePublished(rawProp);
+      if (!info) {
+        if (hasStat) {
+          this.publishedMemo.set(file.path, { hasStat: true, mtime: stat.mtime, size: stat.size, raw: null, rawProp, info: null, repoLow: "", publishedHash: "", changed: false });
+        }
+        continue;
+      }
+      seenPaths.add(file.path);
+      const infoRepoLow = info.repo.toLowerCase();
       let changed = true;
-      try { changed = textHash(prepare(await this.app.vault.cachedRead(file)).text) !== info.hash; } catch { changed = true; }
-      rows.push({ file, info, changed, open: info.repo.toLowerCase() === project.repo.toLowerCase() && open.has(info.pr) });
+      try {
+        const raw = await this.app.vault.cachedRead(file);
+        if (!hasStat && prev && !prev.hasStat && prev.raw === raw && prev.publishedHash === info.hash) {
+          changed = prev.changed;
+        } else {
+          changed = textHash(prepare(raw).text) !== info.hash;
+          this.publishedMemo.set(file.path, {
+            hasStat,
+            mtime: hasStat ? stat.mtime : 0,
+            size: hasStat ? stat.size : 0,
+            raw: hasStat ? null : raw,
+            rawProp,
+            info,
+            repoLow: infoRepoLow,
+            publishedHash: info.hash,
+            changed,
+          });
+        }
+      } catch {
+        changed = true;
+      }
+      rows.push({ file, info, changed, open: infoRepoLow === repoLow && open.has(info.pr) });
     }
-    rows.sort((a, b) => a.file.path.localeCompare(b.file.path));
-    this.published = { project: project.id, rows, digest: JSON.stringify(rows.map(row => [row.file.path, row.info.hash, row.info.pr, row.changed, row.open])) };
+    if (this.publishedMemo.size > seenPaths.size + 64) {
+      for (const key of this.publishedMemo.keys()) if (!seenPaths.has(key)) this.publishedMemo.delete(key);
+    }
+    let sortedRows = null;
+    const prevPub = this.published;
+    if (prevPub && prevPub.project === project.id && prevPub.rows.length === rows.length && rows.length > 1) {
+      const byPath = new Map();
+      for (let i = 0; i < rows.length; i++) byPath.set(rows[i].file.path, rows[i]);
+      if (byPath.size === rows.length) {
+        const reused = new Array(rows.length);
+        let allPresent = true;
+        for (let i = 0; i < prevPub.rows.length; i++) {
+          const hit = byPath.get(prevPub.rows[i].file.path);
+          if (!hit) { allPresent = false; break; }
+          reused[i] = hit;
+        }
+        if (allPresent) sortedRows = reused;
+      }
+    }
+    if (!sortedRows) {
+      rows.sort((a, b) => PATH_COLLATOR.compare(a.file.path, b.file.path));
+      sortedRows = rows;
+    }
+    let digest = `${sortedRows.length}:`;
+    for (let i = 0; i < sortedRows.length; i++) {
+      const row = sortedRows[i];
+      digest += `${row.file.path}\t${row.info.hash}\t${row.info.pr}\t${row.changed ? 1 : 0}\t${row.open ? 1 : 0}\n`;
+    }
+    this.published = { project: project.id, rows: sortedRows, digest };
   }
 
   render() {
@@ -2778,10 +3221,11 @@ class ProjectsView extends ItemView {
   }
   renderHeader() {
     const plugin = this.plugin, project = this.current(), state = plugin.connection.state(), problem = plugin.connection.problem();
-    const projects = plugin.projects();
-    const key = JSON.stringify([projects.map(item => [item.id, item.name, item.repo, item.broken]), project?.id, state.connected, state.login, plugin.settings.source, problem?.message, t("Projects")]);
+    const actor = plugin.actor(), maintainer = plugin.isMaintainer();
+    const key = `${plugin.projectsEpoch || 0}|${project?.id || ""}|${state.connected ? 1 : 0}|${state.login}|${state.resolvedSource || ""}|${actor}|${maintainer ? 1 : 0}|${plugin.settings.source}|${problem?.message || ""}|${t("Projects")}`;
     if (key === this.keys.header) return;
     this.keys.header = key;
+    const projects = plugin.projects();
     const header = this.headerEl; header.replaceChildren();
     const bar = node(header, "div", "orbit-ui-toolbar");
     if (projects.length) {
@@ -2794,14 +3238,36 @@ class ProjectsView extends ItemView {
       select.value = project?.id || "";
       select.addEventListener("change", () => this.pick({ project: select.value }));
     }
+    if (project) {
+      const folderBadge = chip(bar, project.folder, project.broken ? "red" : "gray");
+      folderBadge.classList.add("orbit-projects-folder-badge");
+      folderBadge.dataset.folder = project.folder;
+      folderBadge.title = project.broken ? t("The folder does not exist.") : `${project.folder} → ${project.repo}`;
+      if (!project.broken) folderBadge.addEventListener("click", () => this.revealFolder(project));
+    }
     node(bar, "span", "orbit-ui-spacer");
-    if (state.connected) chip(bar, `@${state.login}`, "green").title = t("Connected to GitHub");
-    else { const off = chip(bar, t("Not connected"), problem ? "red" : "gray"); if (problem) off.title = problem.message; }
+    if (state.connected) {
+      const crossAccount = Boolean(actor && state.login && actor.toLowerCase() !== state.login.toLowerCase());
+      const connLabel = crossAccount ? `TeamHub @${actor} · GitHub @${state.login}` : `@${state.login}`;
+      const connChip = chip(bar, connLabel, "green");
+      connChip.classList.add("orbit-projects-connection-chip");
+      connChip.title = t("Connected to GitHub as @{login} via {source}", {
+        login: state.login,
+        source: sourceLabelOf(state.source || plugin.settings.source, state.resolvedSource),
+      });
+    } else {
+      const off = chip(bar, t("Not connected"), problem ? "red" : "gray");
+      if (problem) off.title = problem.message;
+    }
     iconButton(bar, "refresh-cw", t("Refresh"), () => { void this.refresh(true); });
     if (project) {
       iconButton(bar, "external-link", t("Open on GitHub"), () => this.openExternal(`${this.webBase()}/${project.repo}`));
       const folder = iconButton(bar, project.broken ? "folder-x" : "folder", project.broken ? t("The folder does not exist.") : t("Show the project folder"), () => this.revealFolder(project));
       folder.disabled = project.broken;
+    }
+    if (maintainer && typeof plugin.openBindModal === "function") {
+      const bindBtn = iconButton(bar, "git-branch", project ? t("Edit repository binding…") : t("Bind GitHub repository…"), () => plugin.openBindModal(project ? { existing: project } : {}));
+      bindBtn.dataset.action = "bind-project";
     }
   }
   // github.com for the public API, the server itself for GitHub Enterprise.
@@ -2814,15 +3280,26 @@ class ProjectsView extends ItemView {
   renderBody() {
     const plugin = this.plugin, project = this.current(), body = this.bodyEl;
     const pending = Boolean(plugin.identityPending?.());
-    const mode = pending ? "identity" : !plugin.projects().length ? "none" : !plugin.settings.source ? "connect" : this.detail ? `detail:${project?.id}#${this.detail.number}` : `list:${project?.id}:${this.view.tab}`;
+    const maintainer = !pending && plugin.isMaintainer();
+    const hasAnyProject = typeof plugin.hasProjects === "function" ? plugin.hasProjects() : plugin.projects().length > 0;
+    const mode = pending ? "identity" : !hasAnyProject ? "none" : !plugin.settings.source ? "connect" : this.detail ? `detail:${project?.id}#${this.detail.number}` : `list:${project?.id}:${this.view.tab}`;
     const problem = plugin.connection.problem();
-    const key = JSON.stringify([mode, mode === "connect" || mode.startsWith("list") ? [plugin.connection.state().connected, problem?.message] : null]);
+    const key = `${mode}|${mode === "none" ? (maintainer ? 1 : 0) : ""}|${mode === "connect" ? `${plugin.actor()}:${plugin.settings.apiBase}` : ""}|${mode === "connect" || mode.startsWith("list") ? `${plugin.connection.state().connected ? 1 : 0}:${problem?.message || ""}` : ""}`;
     if (key !== this.keys.body) {
       this.keys.body = key; this.keys.list = null; this.keys.controls = null;
       this.end?.disconnect(); this.end = null;
       body.replaceChildren();
       if (mode === "identity") return this.empty(body, t("Waiting for Orbit Identity before connecting or publishing."));
-      if (mode === "none") return this.empty(body, plugin.isMaintainer() ? t("No project folder is bound to a repository yet. Bind one in the Orbit Projects settings.") : t("No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings."));
+      if (mode === "none") {
+        const box = node(body, "div", "orbit-ui-empty orbit-projects-empty-bindings");
+        node(box, "p", "", maintainer
+          ? t("No project folder is bound to a repository yet. Bind a vault folder to its GitHub repository to start reviewing pull requests and tracking issues.")
+          : t("No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings."));
+        if (maintainer && typeof plugin.openBindModal === "function") {
+          button(box, t("Bind GitHub repository…"), () => plugin.openBindModal(), { icon: "git-branch", variant: "primary", size: "" }).dataset.action = "bind";
+        }
+        return;
+      }
       if (mode === "connect") return this.connectState(body);
       if (this.detail) { void renderDetail(this, node(body, "div", "orbit-projects-detail-host"), project, this.detail.number); return; }
       if (problem && !plugin.connection.state().connected) {
@@ -2835,27 +3312,134 @@ class ProjectsView extends ItemView {
       this.statusEl = node(body, "div", "orbit-projects-status");
       this.listEl = node(body, "div", "orbit-ui-list orbit-projects-list");
     }
-    if (mode.startsWith("list")) { this.renderControls(); this.renderList(project); }
+    if (mode.startsWith("list")) { this.renderControls(project); this.renderList(project); }
   }
   empty(parent, text) { node(parent, "div", "orbit-ui-empty", text); }
-  // Not connected: the three ways, and nothing from GitHub.
+  // Not connected: 1-click automatic vault identity sign-in on github.com plus explicit connection options.
   connectState(parent) {
+    const plugin = this.plugin, actor = plugin.actor(), github = isGitHubCom(plugin.settings.apiBase);
     const box = node(parent, "div", "orbit-ui-empty orbit-projects-connect-state");
     node(box, "p", "", t("Connect GitHub to see this project's issues and pull requests and to review with your own account."));
     const ways = node(box, "ul", "orbit-projects-ways");
-    for (const text of ["Paste a token: kept in Obsidian's secret storage on this device.", "Use the GitHub CLI: the account that gh auth login signed in.", "Use the Git credential: the github.com login that syncs this vault."]) node(ways, "li", "", t(text));
-    button(box, t("Connect GitHub…"), () => this.plugin.openConnect(), { variant: "primary", size: "" }).dataset.action = "connect";
+    const items = github
+      ? [
+          t("Use synced GitHub identity: automatically reuses your Git credential, GitHub CLI login, or saved token on this device."),
+          t("Paste a token: kept in Obsidian's secret storage on this device."),
+          t("Use the GitHub CLI: the account that gh auth login signed in."),
+          t("Use the Git credential: the github.com login that syncs this vault."),
+        ]
+      : [t("Paste a token: kept in Obsidian's secret storage on this device.")];
+    for (const text of items) node(ways, "li", "", text);
+    const hint = node(box, "div", "orbit-projects-connect-status");
+    hint.dataset.role = "connect-hint";
+    const actions = node(box, "div", "orbit-ui-toolbar orbit-projects-connect-actions");
+    if (github) {
+      const autoLabel = actor ? t("Connect synced account (@{actor})", { actor }) : t("Connect automatically");
+      const autoBtn = button(actions, autoLabel, async () => {
+        autoBtn.disabled = true; autoBtn.classList.add("is-loading"); autoBtn.setAttribute("aria-busy", "true");
+        hint.textContent = t("Checking with GitHub…"); hint.removeAttribute("data-tone");
+        try {
+          await plugin.connect({ source: "auto" });
+          void this.refresh(true);
+        } catch (error) {
+          hint.textContent = error?.message || t("GitHub could not be reached.");
+          hint.dataset.tone = "error";
+          if (error?.code === "actor-mismatch") plugin.openConnect();
+        } finally {
+          if (autoBtn.isConnected) {
+            autoBtn.disabled = false; autoBtn.classList.remove("is-loading"); autoBtn.removeAttribute("aria-busy");
+          }
+        }
+      }, { variant: "primary", size: "" });
+      autoBtn.dataset.action = "connect-auto";
+      button(actions, t("Connect GitHub…"), () => plugin.openConnect(), { size: "" }).dataset.action = "connect";
+      if (typeof plugin.probeLocalSources === "function") {
+        void Promise.resolve(plugin.probeLocalSources()).then(probe => {
+          if (!hint.isConnected || !probe?.available || hint.dataset.tone === "error" || plugin.settings.source) return;
+          hint.textContent = actor
+            ? t("Detected local Git/GitHub CLI credentials for @{actor} — click to enable in one step.", { actor })
+            : t("Detected local Git/GitHub CLI credentials on this device — click to enable in one step.");
+        }, () => {});
+      }
+    } else {
+      button(actions, t("Connect GitHub…"), () => plugin.openConnect(), { variant: "primary", size: "" }).dataset.action = "connect";
+    }
+  }
+  filterItems(project, kind, list, scope, filterText) {
+    const me = lower(this.viewer());
+    const connViewer = lower(this.plugin.connection.state().login);
+    const rawFilter = lower(filterText).trim();
+    const words = rawFilter ? rawFilter.split(/\s+/) : null;
+    const wordCount = words ? words.length : 0;
+    const checkMine = scope === "mine" && Boolean(me);
+    const hasReviewedSet = checkMine && kind === "pulls" && typeof this.plugin.reviewedNumbersFor === "function";
+    const reviewedNums = hasReviewedSet ? this.plugin.reviewedNumbersFor(project.repo, connViewer) : null;
+    const legacyReviewed = checkMine && kind === "pulls" && !hasReviewedSet;
+    const items = list.items;
+    const out = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const meta = item[ITEM_META] || indexItem(item);
+      if (checkMine) {
+        if (!meta.participants.has(me)
+          && !(reviewedNums !== null && reviewedNums.has(item.number))
+          && !(legacyReviewed && this.plugin.reviewedByMe(project.repo, item.number))) {
+          continue;
+        }
+      }
+      if (wordCount > 0) {
+        const sk = meta.searchKey;
+        let matched = true;
+        for (let w = 0; w < wordCount; w++) {
+          if (!sk.includes(words[w])) { matched = false; break; }
+        }
+        if (!matched) continue;
+      }
+      out.push(item);
+    }
+    return out;
+  }
+  tabCounts(project) {
+    if (!project) return null;
+    const counts = {};
+    for (const kind of ["pulls", "issues"]) {
+      const list = this.plugin.listOf(project, kind, this.view.state);
+      if (list && !list.error && Array.isArray(list.items)) {
+        counts[kind] = this.view.scope === "everyone"
+          ? list.items.length
+          : this.filterItems(project, kind, list, this.view.scope, "").length;
+      }
+    }
+    if (this.published?.project === project.id && Array.isArray(this.published.rows)) {
+      counts.published = this.published.rows.length;
+    }
+    return counts;
   }
   // Tabs, then scope, state and the text filter: the kit's segmented controls and search field. A choice redraws these
   // rows, so a control that had the keyboard focus gets it back.
-  renderControls() {
-    const { tab, state, scope } = this.view, key = JSON.stringify([tab, state, scope, t("Pull requests")]);
-    if (key === this.keys.controls) return;
-    this.keys.controls = key;
+  renderControls(project = this.current()) {
+    const { tab, state, scope } = this.view;
+    const pullsDigest = project ? this.plugin.listOf(project, "pulls", state)?.digest || "" : "";
+    const issuesDigest = project ? this.plugin.listOf(project, "issues", state)?.digest || "" : "";
+    const pubDigest = this.published?.project === project?.id ? this.published?.digest || "" : "";
+    const preKey = `${tab}|${state}|${scope}|${project?.id || ""}|${pullsDigest}|${issuesDigest}|${pubDigest}|${this.viewer()}|${this.plugin.reviewedEpoch || 0}|${t("Pull requests")}`;
+    if (preKey === this.keys.controls) return;
+    this.keys.controls = preKey;
+    const counts = this.tabCounts(project);
     const controls = this.controlsEl, active = controls.ownerDocument.activeElement;
     const focused = controls.contains(active) ? active.closest?.("[data-group]")?.dataset.group || "" : "";
     controls.replaceChildren();
-    segmented(node(controls, "div", "orbit-ui-toolbar"), TABS, tab, id => this.pick({ tab: id }), "tab");
+    const topBar = node(controls, "div", "orbit-ui-toolbar");
+    segmented(topBar, TABS, tab, id => this.pick({ tab: id }), "tab", counts);
+    if (project) {
+      node(topBar, "span", "orbit-ui-spacer");
+      const newIssue = button(topBar, t("New issue"), () => this.openExternal(`${this.webBase()}/${project.repo}/issues/new`), {
+        icon: "plus",
+        variant: "quiet",
+      });
+      newIssue.dataset.action = "new-issue";
+      newIssue.title = t("New issue on GitHub");
+    }
     if (tab !== "published") {
       const bar = node(controls, "div", "orbit-ui-toolbar");
       segmented(bar, SCOPES, scope, id => this.pick({ scope: id }), "scope");
@@ -2867,41 +3451,77 @@ class ProjectsView extends ItemView {
     }
     if (focused) controls.querySelector(`[data-group="${focused}"] :is([aria-checked="true"], input)`)?.focus();
   }
-  // The rows of the shown list after scope and filter.
+  // The rows of the shown list after scope and filter, memoized across unchanged renders.
   rows(project) {
     if (this.view.tab === "published") return this.published?.project === project.id ? this.published.rows : null;
     const list = this.plugin.listOf(project, this.view.tab, this.view.state);
     if (!list) return null;
-    const me = lower(this.viewer()), words = lower(this.view.filter).split(/\s+/).filter(Boolean);
-    return list.items.filter(item => {
-      if (this.view.scope === "mine" && me) {
-        const people = [item.user?.login, ...(item.assignees || []).map(user => user?.login), ...(item.requested_reviewers || []).map(user => user?.login)].map(lower);
-        if (!people.includes(me) && !(this.view.tab === "pulls" && this.plugin.reviewedByMe(project.repo, item.number))) return false;
-      }
-      if (!words.length) return true;
-      const text = lower(`#${item.number} ${item.title} ${item.user?.login || ""} ${(item.labels || []).map(label => label?.name).join(" ")}`);
-      return words.every(word => text.includes(word));
-    });
+    const me = lower(this.viewer());
+    const connViewer = lower(this.plugin.connection.state().login);
+    const rawFilter = lower(this.view.filter).trim();
+    const revEpoch = this.plugin.reviewedEpoch || 0;
+    const cacheVer = this.plugin.cache?.version || 0;
+    const rc = this._rowsCache;
+    if (
+      rc
+      && rc.list === list
+      && rc.digest === list.digest
+      && rc.projectId === project.id
+      && rc.tab === this.view.tab
+      && rc.state === this.view.state
+      && rc.scope === this.view.scope
+      && rc.filter === rawFilter
+      && rc.me === me
+      && rc.connViewer === connViewer
+      && rc.revEpoch === revEpoch
+      && rc.cacheVer === cacheVer
+    ) {
+      return rc.rows;
+    }
+    const out = this.filterItems(project, this.view.tab, list, this.view.scope, rawFilter);
+    this._rowsCache = {
+      list,
+      digest: list.digest,
+      projectId: project.id,
+      tab: this.view.tab,
+      state: this.view.state,
+      scope: this.view.scope,
+      filter: rawFilter,
+      me,
+      connViewer,
+      revEpoch,
+      cacheVer,
+      rows: out,
+    };
+    return out;
   }
   renderList(project) {
     if (!project || !this.listEl) return;
     const list = this.view.tab === "published" ? null : this.plugin.listOf(project, this.view.tab, this.view.state);
-    const rows = this.rows(project);
-    const key = JSON.stringify([this.view.tab, this.view.state, this.view.scope, this.view.filter, list?.digest ?? this.published?.digest ?? null, list?.error?.code || null, this.viewer()]);
+    const revEpoch = this.plugin.reviewedEpoch || 0;
+    const key = `${this.view.tab}|${this.view.state}|${this.view.scope}|${this.view.filter}|${list?.digest ?? this.published?.digest ?? ""}|${list?.error?.code || ""}|${this.viewer()}|${revEpoch}`;
     if (key === this.keys.list) return;
     this.keys.list = key;
+    if (this._lastRowRevEpoch !== revEpoch) {
+      this._lastRowRevEpoch = revEpoch;
+      this._rowEls.clear();
+    }
+    const rows = this.rows(project);
     this.end?.disconnect(); this.end = null;
     this.listEl.replaceChildren(); this.statusEl.replaceChildren();
     if (list?.error) {
       const error = list.error, text = error.code === "rate" && error.reset ? t("GitHub's rate limit is reached until {time}.", { time: new Date(error.reset).toLocaleTimeString() }) : error.message;
       const banner = node(this.statusEl, "div", "orbit-ui-banner", text); banner.dataset.tone = "warning";
-    } else if (list?.at) node(this.statusEl, "div", "orbit-ui-meta", t("Updated {time}", { time: relativeTime(new Date(list.at).toISOString()) }));
+    } else if (list?.at) node(this.statusEl, "div", "orbit-ui-meta", t("Updated {time}", { time: relativeTime(list.at) }));
     if (!rows) return this.empty(this.listEl, t("Loading…"));
     if (!rows.length) return this.empty(this.listEl, this.view.tab === "published" ? t("No page of this project is published yet.") : this.view.scope === "mine" ? t("Nothing here involves you.") : t("Nothing here."));
     let drawn = 0;
     const draw = () => {
       const count = nextCount(drawn, rows.length);
-      for (const row of rows.slice(drawn, count)) (this.view.tab === "published" ? this.publishedRow(row) : this.itemRow(project, row));
+      for (let i = drawn; i < count; i++) {
+        if (this.view.tab === "published") this.publishedRow(rows[i]);
+        else this.itemRow(project, rows[i]);
+      }
       drawn = count;
       this.end.update(rows.length - drawn);
     };
@@ -2909,7 +3529,18 @@ class ProjectsView extends ItemView {
     draw();
   }
   itemRow(project, item) {
-    const plugin = this.plugin, row = node(this.listEl, "div", "orbit-ui-list-row orbit-projects-row");
+    const plugin = this.plugin;
+    const metaInfo = item[ITEM_META] || indexItem(item);
+    const requested = this.view.tab === "pulls" && metaInfo.requestedSet.has(lower(this.viewer()));
+    const canTask = plugin.canCreateTask?.() ? 1 : 0;
+    const nowBucket = Math.floor(Date.now() / 60000);
+    const rowKey = `${project.id}|${this.view.tab}|${item.number}|${item.updated_at || ""}|${item.state}|${item.draft ? 1 : 0}|${item.comments || 0}|${requested ? 1 : 0}|${canTask}|${nowBucket}`;
+    const cachedRow = this._rowEls.get(rowKey);
+    if (cachedRow && !cachedRow.parentNode) {
+      this.listEl.appendChild(cachedRow);
+      return;
+    }
+    const row = node(this.listEl, "div", "orbit-ui-list-row orbit-projects-row");
     row.dataset.number = String(item.number);
     stateChip(row, item).classList.add("orbit-ui-list-chip");
     const main = node(row, "div", "orbit-projects-row-main");
@@ -2917,21 +3548,27 @@ class ProjectsView extends ItemView {
     title.title = item.title;
     const meta = node(main, "div", "orbit-ui-list-meta orbit-ui-meta");
     node(meta, "span", "", `@${item.user?.login || "?"}`);
-    node(meta, "span", "", t("updated {time}", { time: relativeTime(item.updated_at) }));
+    node(meta, "span", "", t("updated {time}", { time: relativeTime(metaInfo.updatedMs) }));
     if (Number.isInteger(item.comments) && item.comments) node(meta, "span", "", t("{count} comments", { count: item.comments }));
     const people = node(row, "span", "orbit-ui-list-people");
-    for (const login of [...new Set([...(item.assignees || []), ...(item.requested_reviewers || [])].map(user => user?.login).filter(Boolean))].slice(0, 4)) person(plugin, people, login);
+    for (let i = 0; i < metaInfo.peopleLogins.length; i++) person(plugin, people, metaInfo.peopleLogins[i]);
     if (this.view.tab === "pulls") {
       const review = node(row, "span", "orbit-projects-review"), checks = node(row, "span", "orbit-projects-checks");
-      const requested = (item.requested_reviewers || []).some(user => lower(user?.login) === lower(this.viewer()));
       if (requested) chip(review, t("Review requested"), "orange");
       if (item.state === "open") void plugin.pullExtras(project, item).then(extras => {
-        if (!row.isConnected) return;
-        if (!requested && extras.review) chip(review, extras.review === "approved" ? t("Approved") : t("Changes requested"), extras.review === "approved" ? "green" : "red");
-        if (extras.checks) chip(checks, { success: t("Checks passed"), failure: t("Checks failed"), pending: t("Checks running") }[extras.checks], { success: "green", failure: "red", pending: "yellow" }[extras.checks]);
+        if (!requested && extras.review) {
+          review.replaceChildren();
+          chip(review, extras.review === "approved" ? t("Approved") : t("Changes requested"), extras.review === "approved" ? "green" : "red");
+        }
+        if (extras.checks) {
+          checks.replaceChildren();
+          chip(checks, { success: t("Checks passed"), failure: t("Checks failed"), pending: t("Checks running") }[extras.checks], { success: "green", failure: "red", pending: "yellow" }[extras.checks]);
+        }
       }, () => {});
     }
     itemActions(node(row, "span", "orbit-ui-list-actions"), plugin, project, item);
+    if (this._rowEls.size >= 256) this._rowEls.delete(this._rowEls.keys().next().value);
+    this._rowEls.set(rowKey, row);
   }
   publishedRow({ file, info, changed, open }) {
     const row = node(this.listEl, "div", "orbit-ui-list-row orbit-projects-row");
@@ -2945,7 +3582,1295 @@ class ProjectsView extends ItemView {
   }
 }
 
-module.exports = { VIEW_TYPE, ProjectsView };
+module.exports = { VIEW_TYPE, ITEM_META, indexItem, ProjectsView };
+
+},
+"orbit-projects/src/settings.js": (module, exports) => {
+"use strict";
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { DEFAULT_BASE, normalizeBase, isGitHubCom, loopbackHttpAllowed } = __orbitUse("orbit-projects/src/github.js");
+const { confirmApiHost } = __orbitUse("orbit-projects/src/auth.js");
+const bindings = __orbitUse("orbit-projects/src/bindings.js");
+
+// `apiBase` and per-member preferences (`source`, `openIn`, `lastProject`, `expectedLogin`, `disconnected`) are persisted
+// locally per device/actor so synced or external data.json updates never redirect tokens or cross-contaminate accounts.
+const API_BASE_STORAGE_KEY = "orbit-projects:apiBase";
+const DEVICE_STORAGE_PREFIX = "orbit-projects:device:";
+const DEFAULT_SETTINGS = Object.freeze({ apiBase: DEFAULT_BASE, source: "", openIn: "tab", lastProject: "" });
+const SOURCES = ["", "auto", "token", "gh", "git"], OPEN_IN = ["tab", "right"];
+
+function deviceStorageKey(actor = "") {
+  const clean = String(actor || "").trim().toLowerCase();
+  return `${DEVICE_STORAGE_PREFIX}${clean || "default"}`;
+}
+
+function parseDevicePrefs(raw) {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out = {};
+    if (SOURCES.includes(parsed.source)) out.source = parsed.source;
+    if (OPEN_IN.includes(parsed.openIn)) out.openIn = parsed.openIn;
+    if (typeof parsed.lastProject === "string" && (parsed.lastProject === "" || /^[a-z0-9][a-z0-9-]{0,39}$/.test(parsed.lastProject))) {
+      out.lastProject = parsed.lastProject;
+    }
+    if (typeof parsed.expectedLogin === "string") out.expectedLogin = parsed.expectedLogin.trim().toLowerCase();
+    if (typeof parsed.disconnected === "boolean") out.disconnected = parsed.disconnected;
+    return out;
+  } catch { return null; }
+}
+
+// Each missing or invalid value falls back to its default; unknown keys and external data.apiBase are dropped.
+function settingsFrom(data, localApiBase = "") {
+  const source = data && typeof data === "object" && !Array.isArray(data) ? data : {};
+  const allowLoopbackHttp = loopbackHttpAllowed();
+  return {
+    apiBase: normalizeBase(localApiBase, { allowLoopbackHttp }) || DEFAULT_SETTINGS.apiBase,
+    source: SOURCES.includes(source.source) ? source.source : DEFAULT_SETTINGS.source,
+    openIn: OPEN_IN.includes(source.openIn) ? source.openIn : DEFAULT_SETTINGS.openIn,
+    lastProject: typeof source.lastProject === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(source.lastProject) ? source.lastProject : DEFAULT_SETTINGS.lastProject,
+  };
+}
+
+function sharedSettingsOf(settings) {
+  return {
+    source: SOURCES.includes(settings?.source) ? settings.source : DEFAULT_SETTINGS.source,
+    openIn: OPEN_IN.includes(settings?.openIn) ? settings.openIn : DEFAULT_SETTINGS.openIn,
+    lastProject: typeof settings?.lastProject === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(settings.lastProject) ? settings.lastProject : DEFAULT_SETTINGS.lastProject,
+  };
+}
+
+// Orbit Sync's view of this plugin's team settings ({ managed, editable, maintainers, local }), or null without it.
+function teamSettings(app) {
+  try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.("orbit-projects"); return value && typeof value === "object" ? value : null; }
+  catch { return null; }
+}
+
+function sourceLabelOf(source, resolvedSource = "") {
+  if (source === "auto") {
+    if (resolvedSource === "gh") return t("automatic GitHub identity (GitHub CLI)");
+    if (resolvedSource === "git") return t("automatic GitHub identity (Git credential)");
+    if (resolvedSource === "token") return t("automatic GitHub identity (saved token)");
+    return t("automatic GitHub identity");
+  }
+  if (source === "gh") return t("the GitHub CLI");
+  if (source === "git") return t("the Git credential");
+  return t("a pasted token");
+}
+
+function listSafeVaultFolders(app) {
+  try {
+    const { TFolder } = require("obsidian");
+    const root = app?.vault?.getRoot?.();
+    if (!root || !(root instanceof TFolder)) return [];
+    const out = [];
+    const walk = (folder, depth) => {
+      if (depth > 3 || out.length >= 200) return;
+      for (const child of folder.children || []) {
+        if (!(child instanceof TFolder)) continue;
+        if (!bindings.safeFolder(child.path)) continue;
+        out.push(child.path);
+        walk(child, depth + 1);
+      }
+    };
+    walk(root, 1);
+    return out.sort((a, b) => a.localeCompare(b));
+  } catch { return []; }
+}
+
+// Modal for creating, editing, or deleting a folder-to-repository binding (maintainers only).
+function openBindDialog(plugin, { existing = null, folder = "", onSaved = null } = {}) {
+  const { Modal, Notice, Setting } = require("obsidian");
+  if (!plugin.isMaintainer()) {
+    new Notice(t("Only maintainers bind project folders."));
+    return null;
+  }
+  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
+  const currentProjects = {};
+  for (const item of plugin.projects()) {
+    const { id, broken, ...rest } = item;
+    if (!existing || id !== existing.id) currentProjects[id] = rest;
+  }
+
+  const initialFolder = String(existing?.folder ?? folder ?? "").trim();
+  const initialRepo = String(existing?.repo ?? "").trim();
+  const initialName = String(existing?.name ?? (initialFolder ? initialFolder.split("/").pop() : "")).trim();
+  const initialId = String(existing?.id ?? (initialFolder ? bindings.suggestId(initialFolder, currentProjects, initialRepo) : "")).trim();
+  const initialDocs = String(existing?.docs ?? "").trim();
+
+  class BindProjectModal extends Modal {
+    onOpen() {
+      this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-projects-bind");
+      this.titleEl.setText(existing ? t("Edit repository binding") : t("Bind GitHub repository"));
+      const el = this.contentEl;
+      el.createEl("p", {
+        cls: "setting-item-description",
+        text: t("Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests."),
+      });
+
+      const draft = {
+        folder: initialFolder,
+        repo: initialRepo,
+        name: initialName,
+        id: initialId,
+        docs: initialDocs,
+      };
+      let nameEdited = Boolean(existing?.name);
+      let idEdited = Boolean(existing?.id);
+      let nameCtrl = null, idCtrl = null;
+      const status = el.createDiv({ cls: "orbit-projects-connect-status" });
+      const clearError = () => { status.textContent = ""; status.removeAttribute("data-tone"); };
+
+      const syncDerived = () => {
+        const cleanFolder = draft.folder.trim().replace(/^\/+|\/+$/g, "");
+        const cleanRepo = bindings.normalizeRepoInput(draft.repo);
+        if (!nameEdited && nameCtrl) {
+          const derivedName = (cleanFolder.split("/").filter(Boolean).pop() || cleanRepo.split("/").pop() || "").slice(0, 60);
+          draft.name = derivedName;
+          nameCtrl.setValue(derivedName);
+        }
+        if (!idEdited && idCtrl) {
+          const derivedId = (cleanFolder || cleanRepo) ? bindings.suggestId(cleanFolder || draft.name, currentProjects, cleanRepo) : "";
+          draft.id = derivedId;
+          idCtrl.setValue(derivedId);
+        }
+      };
+
+      const folderFolders = listSafeVaultFolders(plugin.app);
+      const datalistId = "orbit-projects-folder-suggestions";
+      if (folderFolders.length) {
+        const dl = el.createEl("datalist", { attr: { id: datalistId } });
+        for (const p of folderFolders) dl.createEl("option", { attr: { value: p } });
+      }
+
+      new Setting(el)
+        .setName(t("Vault folder"))
+        .setDesc(t("Relative folder path in the vault (outside Archive and Collaboration)."))
+        .addText(text => {
+          text.inputEl.dataset.field = "folder";
+          if (folderFolders.length) text.inputEl.setAttribute("list", datalistId);
+          text.setPlaceholder("产品与研发/Orbit").setValue(draft.folder).onChange(value => {
+            draft.folder = value;
+            clearError();
+            syncDerived();
+          });
+        });
+
+      new Setting(el)
+        .setName(t("GitHub repository"))
+        .setDesc(t("Repository as owner/name (or paste its GitHub URL)."))
+        .addText(text => {
+          text.inputEl.dataset.field = "repo";
+          text.setPlaceholder("Orbit-Labs-AI/Orbit").setValue(draft.repo).onChange(value => {
+            draft.repo = value;
+            clearError();
+            syncDerived();
+          });
+        });
+
+      new Setting(el)
+        .setName(t("Name"))
+        .setDesc(t("Display name in the project switcher."))
+        .addText(text => {
+          nameCtrl = text;
+          text.inputEl.dataset.field = "name";
+          text.setPlaceholder("Orbit").setValue(draft.name).onChange(value => {
+            nameEdited = Boolean(value.trim());
+            draft.name = value;
+            clearError();
+          });
+        });
+
+      new Setting(el)
+        .setName(t("Project ID"))
+        .setDesc(t("1 to 40 lowercase letters, digits and hyphens."))
+        .addText(text => {
+          idCtrl = text;
+          text.inputEl.dataset.field = "id";
+          text.setPlaceholder("orbit").setValue(draft.id).onChange(value => {
+            idEdited = Boolean(value.trim());
+            draft.id = value;
+            clearError();
+          });
+        });
+
+      new Setting(el)
+        .setName(t("Published docs folder (optional)"))
+        .setDesc(t("Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language."))
+        .addText(text => {
+          text.inputEl.dataset.field = "docs";
+          text.setPlaceholder(t("docs/human/<language>")).setValue(draft.docs).onChange(value => {
+            draft.docs = value;
+            clearError();
+          });
+        });
+
+      const footer = el.createDiv({ cls: "orbit-ui-modal-footer" });
+      if (existing) {
+        const del = kit.button(footer, {
+          label: t("Remove binding"),
+          variant: "quiet danger",
+          onClick: async () => {
+            del.disabled = true;
+            try {
+              await plugin.setProjects(currentProjects);
+              onSaved?.(null);
+              this.close();
+              new Notice(t("Project binding removed."));
+            } catch (error) {
+              status.textContent = error?.message || String(error);
+              status.dataset.tone = "error";
+              del.disabled = false;
+            }
+          },
+        });
+        del.dataset.action = "delete";
+      }
+      footer.createSpan({ cls: "orbit-ui-spacer" });
+      kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
+      const saveBtn = kit.button(footer, { label: existing ? t("Save") : t("Bind folder"), variant: "primary" });
+      saveBtn.dataset.action = "save";
+      const busy = on => {
+        saveBtn.disabled = on;
+        saveBtn.classList.toggle("is-loading", on);
+        if (on) saveBtn.setAttribute("aria-busy", "true"); else saveBtn.removeAttribute("aria-busy");
+      };
+      saveBtn.addEventListener("click", async () => {
+        const id = draft.id.trim().toLowerCase();
+        const cleanFolder = draft.folder.trim().replace(/^\/+|\/+$/g, "");
+        const cleanRepo = bindings.normalizeRepoInput(draft.repo);
+        const cleanName = draft.name.trim();
+        const cleanDocs = draft.docs.trim().replace(/^\/+|\/+$/g, "");
+        if (Object.hasOwn(currentProjects, id)) {
+          status.textContent = t("Another project already uses ID \"{id}\".", { id });
+          status.dataset.tone = "error";
+          return;
+        }
+        const nextProjects = {
+          ...currentProjects,
+          [id]: {
+            name: cleanName,
+            folder: cleanFolder,
+            repo: cleanRepo,
+            ...(cleanDocs ? { docs: cleanDocs } : {}),
+          },
+        };
+        try {
+          bindings.validate({ schema: bindings.SCHEMA, projects: nextProjects });
+        } catch (error) {
+          status.textContent = error?.message || String(error);
+          status.dataset.tone = "error";
+          return;
+        }
+        busy(true); clearError();
+        try {
+          await plugin.setProjects(nextProjects);
+          onSaved?.(id);
+          this.close();
+          new Notice(existing ? t("Project binding updated.") : t("Bound {folder} to {repo}.", { folder: cleanFolder, repo: cleanRepo }));
+        } catch (error) {
+          status.textContent = error?.message || String(error);
+          status.dataset.tone = "error";
+          busy(false);
+        }
+      });
+    }
+    onClose() { this.contentEl.empty(); }
+  }
+  const modal = new BindProjectModal(plugin.app);
+  modal.open();
+  return modal;
+}
+
+function addSettingsTab(plugin) {
+  const { PluginSettingTab, Setting, Notice } = require("obsidian");
+  if (typeof PluginSettingTab !== "function" || typeof Setting !== "function" || typeof plugin.addSettingTab !== "function") return null;
+  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
+  const action = (setting, options) => kit.button(setting.controlEl, options);
+  class ProjectsSettingsTab extends PluginSettingTab {
+    display() {
+      const el = this.containerEl, settings = plugin.settings;
+      el.replaceChildren(); el.classList.add("orbit-projects-settings");
+      const state = plugin.connection.state(), problem = plugin.connection.problem(), actor = plugin.actor();
+      const connection = new Setting(el).setName(t("GitHub connection"));
+      if (state.connected) {
+        const via = sourceLabelOf(state.source, state.resolvedSource);
+        if (actor && state.login && actor.toLowerCase() !== state.login.toLowerCase()) {
+          connection.setDesc(t("Connected as @{login} through {source} (vault identity: @{actor}).", { login: state.login, source: via, actor }));
+        } else {
+          connection.setDesc(t("Connected as @{login} through {source}.", { login: state.login, source: via }));
+        }
+      } else if (settings.source) {
+        connection.setDesc(problem?.message || t("Connects through {source} when the projects view opens.", { source: sourceLabelOf(settings.source) }));
+      } else {
+        connection.setDesc(t("Not connected. Nothing is read from GitHub until you connect."));
+      }
+      if (settings.source || state.connected) {
+        action(connection, { label: t("Disconnect"), onClick: async () => { await plugin.disconnect(); this.display(); } });
+      } else if (isGitHubCom(settings.apiBase) && actor) {
+        const autoBtn = action(connection, {
+          label: t("Connect @{actor}", { actor }),
+          variant: "primary",
+          onClick: async () => {
+            autoBtn.disabled = true;
+            try { await plugin.connect({ source: "auto" }); this.display(); }
+            catch (error) { new Notice(error?.message || String(error)); autoBtn.disabled = false; }
+          },
+        });
+        autoBtn.dataset.action = "connect-auto";
+      }
+      action(connection, {
+        label: t("Connect GitHub…"),
+        variant: (!settings.source && !state.connected && !(isGitHubCom(settings.apiBase) && actor)) ? "primary" : "",
+        onClick: () => plugin.openConnect(),
+      });
+
+      // Device-local GitHub API address (never pushed via team settings; custom hosts require explicit confirmation).
+      new Setting(el).setName(t("GitHub API address"))
+        .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.", { base: DEFAULT_BASE }))
+        .addText(text => {
+          text.setValue(settings.apiBase); text.inputEl.dataset.field = "apiBase";
+          text.inputEl.addEventListener("change", () => {
+            void (async () => {
+              const base = normalizeBase(text.getValue(), { allowLoopbackHttp: loopbackHttpAllowed() });
+              if (!base) { text.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); return; }
+              if (base === plugin.settings.apiBase) { text.setValue(base); return; }
+              if (!isGitHubCom(base) && !(await confirmApiHost(plugin.app, base))) {
+                text.setValue(plugin.settings.apiBase);
+                return;
+              }
+              await plugin.updateSettings({ apiBase: base });
+              this.display();
+            })();
+          });
+        });
+      new Setting(el).setName(t("Open the projects view in"))
+        .addDropdown(dropdown => dropdown.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(settings.openIn).onChange(value => { void plugin.updateSettings({ openIn: value }); }));
+      action(new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")),
+        { label: t("Clear"), onClick: async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); } });
+      this.projectsSection(el);
+    }
+
+    projectsSection(el) {
+      new Setting(el).setName(t("Projects")).setHeading();
+      const pending = Boolean(plugin.identityPending?.());
+      const maintainer = !pending && plugin.isMaintainer(), projects = plugin.projects();
+      if (plugin.bindingsProblem) el.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "error" }, text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
+      if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
+      for (const project of projects) {
+        const row = new Setting(el)
+          .setName(project.name)
+          .setDesc(`${project.folder} → ${project.repo}${project.docs ? ` · ${project.docs}` : ""}${project.broken ? ` · ${t("The folder does not exist.")}` : ""}`);
+        row.settingEl.dataset.projectId = project.id;
+        if (project.broken) row.settingEl.classList.add("is-broken");
+        action(row, { icon: "git-pull-request", variant: "quiet", tooltip: t("Open project workspace"), onClick: () => { void plugin.run(() => plugin.open({ project: project.id })); } }).dataset.action = "open";
+        if (maintainer) {
+          action(row, { icon: "pencil", variant: "quiet", tooltip: t("Edit"), onClick: () => openBindDialog(plugin, { existing: project, onSaved: () => this.display() }) }).dataset.action = "edit";
+          action(row, { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove"), onClick: () => this.save(projects.filter(item => item.id !== project.id)) }).dataset.action = "remove";
+        }
+      }
+      if (pending) { el.createEl("p", { cls: "setting-item-description", text: t("Waiting for Orbit Identity before editing team bindings.") }); return; }
+      if (!maintainer) { el.createEl("p", { cls: "setting-item-description", text: t("Only maintainers bind project folders.") }); return; }
+      const add = new Setting(el)
+        .setName(t("Bind a folder"))
+        .setDesc(t("Bind a vault folder to a GitHub repository so members can review pull requests, track issues, and publish pages."));
+      const bindBtn = action(add, { label: t("Bind a folder…"), variant: "primary", onClick: () => openBindDialog(plugin, { onSaved: () => this.display() }) });
+      bindBtn.dataset.action = "bind";
+    }
+
+    async save(list) {
+      const projects = {};
+      for (const { id, name, folder, repo, docs } of list) projects[id] = { name, folder, repo, ...(docs ? { docs } : {}) };
+      try { await plugin.setProjects(projects); this.display(); }
+      catch (error) { new Notice(error?.message || String(error)); }
+    }
+  }
+  const tab = new ProjectsSettingsTab(plugin.app, plugin);
+  plugin.addSettingTab(tab);
+  return tab;
+}
+
+module.exports = {
+  API_BASE_STORAGE_KEY,
+  DEVICE_STORAGE_PREFIX,
+  DEFAULT_SETTINGS,
+  SOURCES,
+  deviceStorageKey,
+  parseDevicePrefs,
+  sourceLabelOf,
+  settingsFrom,
+  sharedSettingsOf,
+  teamSettings,
+  openBindDialog,
+  addSettingsTab,
+};
+
+},
+"orbit-projects/src/bindings.js": (module, exports) => {
+"use strict";
+// The team's project bindings: <Tools>/obsidian/projects.json (Orbit Projects 0.0.1, schema 1). A project id names a vault
+// folder and the GitHub repository it tracks:
+//
+//   { "schema": 1, "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit" } } }
+//
+// `docs` (optional) is the repository folder for published pages; without it a page goes to docs/human/zh-CN/ or
+// docs/human/en-US/ by the language of its text, as the team's repositories keep pages for people (publish.js).
+// The projects are an object keyed by id, so two maintainers' edits merge key by key. Only maintainers write the file
+// (through the plugin, in the canonical text of serialize()), and Orbit Sync protects <Tools>/ on members' devices. A
+// file that breaks any rule binds nothing: parse() reports one problem and an empty set, never a partial one.
+// Pure: no Obsidian imports, so the agent bridge and Node checks use the same rules.
+const { agentFolderOf } = __orbitUse("orbit-core/collab/vault-paths.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const SCHEMA = 1;
+const FILE = "projects.json";
+const MAX_PROJECTS = 50;
+const MAX_BYTES = 16 * 1024;
+const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+// GitHub's own limits: an owner is 1–39 letters, digits and single hyphens; a repository name is letters, digits, ".", "-" and "_".
+const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const byteLength = text => new TextEncoder().encode(text).length;
+
+// A vault folder a project may bind: relative, no trailing slash, no empty, dot or hidden segment, and never inside
+// Archive/ or the collaboration store (whatever spelling the vault uses for them).
+function safeFolder(folder) {
+  if (typeof folder !== "string" || !folder || folder.length > 512 || folder !== folder.trim() || UNSAFE.test(folder)) return false;
+  const parts = folder.split("/");
+  if (parts.some(part => !part || part !== part.trim() || part.startsWith("."))) return false;
+  return !["archive", "store"].includes(agentFolderOf(folder));
+}
+// A repository folder for published pages ("docs", "docs/human"): relative segments without dots at their start.
+function safeDocs(docs) {
+  if (typeof docs !== "string" || !docs || docs.length > 200 || UNSAFE.test(docs)) return false;
+  return docs.split("/").every(part => part && part === part.trim() && !part.startsWith("."));
+}
+// One project, or an Error naming what is wrong with it. Unknown fields are dropped.
+function projectFrom(id, value) {
+  if (!ID.test(id)) return new Error(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
+  if (!plain(value)) return new Error(t("Project {id} must be an object.", { id }));
+  const name = typeof value.name === "string" ? value.name.trim() : "";
+  if (!name || name.length > 60) return new Error(t("Project {id} needs a name of 1 to 60 characters.", { id }));
+  if (!safeFolder(value.folder)) return new Error(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
+  if (typeof value.repo !== "string" || !REPO.test(value.repo) || /\/\.{1,2}$/.test(value.repo)) return new Error(t("Project {id} needs a repository as owner/name.", { id }));
+  if (value.docs !== undefined && !safeDocs(value.docs)) return new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
+  return { name, folder: value.folder, repo: value.repo, ...(value.docs !== undefined ? { docs: value.docs } : {}) };
+}
+// The projects of a file value ({ schema, projects }), checked in full. Throws the first problem.
+function validate(value) {
+  if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) throw new Error(t("The projects file needs schema 1 and a projects object."));
+  const ids = Object.keys(value.projects);
+  if (ids.length > MAX_PROJECTS) throw new Error(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
+  const projects = {};
+  for (const id of ids.sort()) {
+    const project = projectFrom(id, value.projects[id]);
+    if (project instanceof Error) throw project;
+    projects[id] = project;
+  }
+  const folders = Object.values(projects).map(project => project.folder);
+  if (new Set(folders).size !== folders.length) throw new Error(t("Two projects bind the same folder."));
+  if (byteLength(serialize({ projects }, false)) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
+  return { schema: SCHEMA, projects };
+}
+// The file's canonical text: two-space JSON with sorted project ids and a final newline. `check` validates first.
+function serialize(value, check = true) {
+  const projects = check ? validate({ schema: SCHEMA, projects: value?.projects }).projects : value.projects;
+  const sorted = {};
+  for (const id of Object.keys(projects).sort()) sorted[id] = projects[id];
+  return JSON.stringify({ schema: SCHEMA, projects: sorted }, null, 2) + "\n";
+}
+// { projects, problem }: the bindings of a file's text. A missing file (null) binds nothing without a problem.
+function parse(text) {
+  if (text === null || text === undefined) return { projects: {}, problem: null };
+  try {
+    if (typeof text !== "string" || byteLength(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
+    return { projects: validate(JSON.parse(text)).projects, problem: null };
+  } catch (error) {
+    return { projects: {}, problem: error instanceof SyntaxError ? t("The projects file is not valid JSON.") : error.message };
+  }
+}
+const compiledProjects = new WeakMap();
+
+function compileProjects(projects) {
+  let compiled = compiledProjects.get(projects);
+  if (compiled) return compiled;
+  const byRoot = new Map();
+  const entries = [];
+  for (const [id, project] of Object.entries(projects)) {
+    if (!project || typeof project.folder !== "string" || !project.folder) continue;
+    const folder = project.folder;
+    const slash = folder.indexOf("/");
+    const root = slash === -1 ? folder : folder.slice(0, slash);
+    const item = { folder, prefix: `${folder}/`, len: folder.length, result: { id, ...project } };
+    entries.push(item);
+    let bucket = byRoot.get(root);
+    if (!bucket) byRoot.set(root, (bucket = []));
+    bucket.push(item);
+  }
+  for (const bucket of byRoot.values()) bucket.sort((a, b) => b.len - a.len);
+  entries.sort((a, b) => b.len - a.len);
+  compiled = { byRoot, entries };
+  compiledProjects.set(projects, compiled);
+  return compiled;
+}
+
+// Normalizes a repository input ("owner/name" or a pasted "https://github.com/owner/name.git" URL) into "owner/name".
+function normalizeRepoInput(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try {
+    if (/^https?:\/\//i.test(raw)) {
+      const parsed = new URL(raw);
+      const parts = parsed.pathname.split("/").filter(Boolean);
+      if (parts.length >= 2) return `${parts[0]}/${parts[1].replace(/\.git$/i, "")}`;
+    }
+  } catch { /* Fall back to plain owner/name trimming. */ }
+  return raw.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
+}
+
+// Suggests a valid project id (1-40 lowercase ASCII letters, digits, hyphens) from a folder path, repo or display name.
+function suggestId(source, existingProjects = {}, fallbackRepo = "") {
+  const candidates = [
+    String(source || "").split("/").filter(Boolean).pop() || "",
+    String(fallbackRepo || "").split("/").filter(Boolean).pop() || "",
+    String(source || ""),
+  ];
+  let base = "";
+  for (const raw of candidates) {
+    const slug = raw
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 36)
+      .replace(/-+$/, "");
+    if (slug && ID.test(slug)) { base = slug; break; }
+  }
+  if (!base) base = "project";
+  if (!plain(existingProjects) || !Object.hasOwn(existingProjects, base)) return base;
+  for (let n = 2; n <= MAX_PROJECTS + 2; n++) {
+    const next = `${base.slice(0, 40 - String(n).length - 1)}-${n}`;
+    if (ID.test(next) && !Object.hasOwn(existingProjects, next)) return next;
+  }
+  return base;
+}
+
+// The project whose folder is the longest whole-segment prefix of `path`: { id, name, folder, repo, docs? } or null.
+function projectOf(projects, path) {
+  if (typeof path !== "string" || !path || !plain(projects)) return null;
+  const slash = path.indexOf("/");
+  const root = slash === -1 ? path : path.slice(0, slash);
+  const bucket = compileProjects(projects).byRoot.get(root);
+  if (!bucket) return null;
+  for (let i = 0; i < bucket.length; i++) {
+    const entry = bucket[i];
+    if (path === entry.folder || path.startsWith(entry.prefix)) return entry.result;
+  }
+  return null;
+}
+// The projects after a vault folder moved from `from` to `to`, or null when no binding names that folder or one inside it.
+function renameFolder(projects, from, to) {
+  if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) return null;
+  let changed = false;
+  const next = {};
+  for (const [id, project] of Object.entries(projects || {})) {
+    const inside = project.folder === from || project.folder.startsWith(`${from}/`);
+    next[id] = inside ? { ...project, folder: to + project.folder.slice(from.length) } : project;
+    changed ||= inside;
+  }
+  return changed ? next : null;
+}
+
+module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder };
+
+},
+"orbit-core/collab/vault-paths.js": (module, exports) => {
+"use strict";
+
+/**
+ * Shared agent-folder resolution for Orbit Collab vaults (`V3-32`).
+ * Prefers exact target case before falling back to case-insensitive matching.
+ */
+
+const AGENT_FOLDERS = Object.freeze({
+  archive: Object.freeze(["Archive"]),
+  attachments: Object.freeze(["Attachments", "attachments"]),
+  store: Object.freeze(["Collaboration", "collaboration"]),
+  guides: Object.freeze(["Guides", "guides", "materials"]),
+  memory: Object.freeze(["Memory", "memory"]),
+  templates: Object.freeze(["Templates", "templates"]),
+  tools: Object.freeze(["Tools", "tools"]),
+});
+
+const TEAM_CONFIG = "obsidian";
+const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]);
+
+const lower = value => String(value).toLowerCase();
+const firstSegment = path => String(path || "").split("/")[0];
+
+function namesOf(key) {
+  const names = AGENT_FOLDERS[key];
+  if (!names) throw new Error(`Unknown agent folder ${key}.`);
+  return names;
+}
+
+/**
+ * Returns the root child spelling used for `key`, preferring exact canonical case first
+ * so residual lowercase folders do not shadow migrated PascalCase folders (`V3-32`).
+ */
+function resolveTop(rootNamesList, key) {
+  const names = namesOf(key);
+  const exact = new Set();
+  const folded = new Map();
+  for (const name of rootNamesList || []) {
+    if (typeof name !== "string" || !name) continue;
+    exact.add(name);
+    if (!folded.has(lower(name))) folded.set(lower(name), name);
+  }
+  for (const name of names) {
+    if (exact.has(name)) return name;
+  }
+  for (const name of names) {
+    if (folded.has(lower(name))) return folded.get(lower(name));
+  }
+  return names[0];
+}
+
+function rootNames(app) {
+  const children = app?.vault?.getRoot?.()?.children;
+  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
+}
+
+function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
+function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
+function attachmentInbox(rootNamesList) {
+  const top = resolveTop(rootNamesList, "attachments");
+  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
+}
+
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
+  for (const name of names) {
+    if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
+  }
+}
+
+function agentFolderOf(path) {
+  const top = lower(firstSegment(path));
+  if (!top) return null;
+  return AGENT_KEYS.get(top) ?? null;
+}
+
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
+  const [pathTop, ...pathRest] = path.split("/");
+  const [folderTop, ...folderRest] = folder.split("/");
+  if (lower(pathTop) !== lower(folderTop)) return false;
+  const rest = pathRest.join("/");
+  const wanted = folderRest.join("/");
+  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
+}
+
+function spellAs(path, rootNamesList) {
+  const key = agentFolderOf(path);
+  if (!key) return path;
+  const segments = String(path).split("/");
+  segments[0] = resolveTop(rootNamesList, key);
+  return segments.join("/");
+}
+
+module.exports = {
+  AGENT_FOLDERS,
+  TEAM_CONFIG,
+  ATTACHMENT_INBOX,
+  resolveTop,
+  rootNames,
+  teamConfigFolder,
+  teamConfigPath,
+  attachmentInbox,
+  agentFolderOf,
+  within,
+  spellAs,
+};
+
+},
+"orbit-projects/src/auth.js": (module, exports) => {
+"use strict";
+// The member's GitHub connection (Orbit Projects 0.0.1+). Nothing is read or sent until the member connects (or opens
+// Projects in a Git-synced team vault where local credentials already exist); device storage and data.json keep only the
+// source choice, never the token:
+//
+// - "auto": probes per-actor secret storage first, then GitHub CLI (`gh auth token --user <actor>`), then Git's HTTPS
+//   credential (`git credential fill`) for github.com so team members reuse their vault sync identity in one click.
+// - "token": a token the member pasted, kept in Obsidian's secret storage per actor and API base.
+// - "gh": the GitHub CLI's login (`gh auth token`), read again in each session.
+// - "git": the Git credential for https://github.com that syncs the vault (`git credential fill`), with prompts off.
+//
+// A token from the CLI or from Git is sent only to https://api.github.com. Each session checks once that GET /user names
+// the member's expected login before the token is used for anything else. The token stays inside this module's closure
+// and the clients it creates: never on the plugin instance, in vault files, logs, diagnostics or error messages.
+const { DEFAULT_BASE, createClient, isGitHubCom, normalizeBase } = __orbitUse("orbit-projects/src/github.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const SECRET_ID = "orbit-projects-github";
+const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
+// Keep CLI/credential probes short so macOS Keychain or hung helpers cannot stall Obsidian (V3-19).
+const PROCESS_MS = 3000;
+const PROBE_BUDGET_MS = 4500;
+// After a failed check the connection is tried again on the next explicit action, or after this long.
+const RETRY_MS = 5 * 60 * 1000;
+
+const plausible = value => typeof value === "string" && value.length >= 8 && value.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(value);
+
+class GitHubIdentityMismatchError extends Error {
+  constructor(viewer, actor) {
+    super(t("This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.", {
+      viewer: viewer || "?",
+      actor: actor || "?",
+    }));
+    this.name = "GitHubIdentityMismatchError";
+    this.code = "actor-mismatch";
+    this.viewer = String(viewer || "");
+    this.actor = String(actor || "");
+  }
+}
+
+function secretKeyFor(actor = "") {
+  const clean = String(actor || "").trim().toLowerCase();
+  return clean ? `${SECRET_ID}:${clean}` : SECRET_ID;
+}
+
+function readSecretById(app, id) {
+  try {
+    const raw = app?.secretStorage?.getSecret?.(id);
+    const value = typeof raw === "string" && raw ? JSON.parse(raw) : null;
+    return value && typeof value.base === "string" && plausible(value.token) ? { base: value.base, token: value.token, id } : null;
+  } catch { return null; }
+}
+
+function readSecret(app, actor = "") {
+  const key = secretKeyFor(actor);
+  if (key !== SECRET_ID) {
+    const scoped = readSecretById(app, key);
+    if (scoped) return scoped;
+  }
+  return readSecretById(app, SECRET_ID);
+}
+
+function deleteSecretById(app, id) {
+  try {
+    const storage = app?.secretStorage;
+    if (typeof storage?.deleteSecret === "function") { storage.deleteSecret(id); return true; }
+    if (typeof storage?.setSecret === "function") { storage.setSecret(id, ""); return true; }
+    return false;
+  } catch { return false; }
+}
+
+// Whether the token was kept in secret storage (false: this session only).
+// A null value forgets the actor's token (and legacy unscoped secret when standalone or previously used).
+function writeSecret(app, value, actor = "", clearLegacy = false) {
+  const key = secretKeyFor(actor);
+  if (!value) {
+    const okScoped = deleteSecretById(app, key);
+    const okLegacy = (key === SECRET_ID || clearLegacy) ? deleteSecretById(app, SECRET_ID) : false;
+    return okScoped || okLegacy;
+  }
+  try {
+    const storage = app?.secretStorage;
+    if (typeof storage?.setSecret !== "function") return false;
+    storage.setSecret(key, JSON.stringify({ base: value.base, token: value.token }));
+    return true;
+  } catch { return false; }
+}
+
+// Runs a program without a shell within `timeoutMs`. Returns `{ ok, stdout, stderr, code, killed }` so callers
+// can stop on non-ENOENT failures or timeouts instead of repeating stalled probes across candidate paths.
+function run(file, args, { input = null, cwd, env, timeoutMs = PROCESS_MS } = {}) {
+  return new Promise(resolve => {
+    let child;
+    const ms = Math.max(200, Math.min(PROCESS_MS, Number(timeoutMs) || PROCESS_MS));
+    try {
+      const { execFile } = require("child_process");
+      child = execFile(file, args, { cwd, env, timeout: ms, windowsHide: true, maxBuffer: 64 * 1024 }, (error, stdout, stderr) => {
+        resolve({
+          ok: !error,
+          stdout: error ? "" : String(stdout || "").trim(),
+          stderr: String(stderr || "").trim(),
+          code: error?.code ?? "",
+          killed: Boolean(error?.killed),
+        });
+      });
+    } catch (error) { resolve({ ok: false, stdout: "", stderr: "", code: error?.code ?? "", killed: false }); return; }
+    child.on?.("error", error => resolve({ ok: false, stdout: "", stderr: "", code: error?.code ?? "", killed: false }));
+    if (input !== null) { child.stdin?.on?.("error", () => {}); child.stdin?.end(input); }
+  });
+}
+
+const isWindows = () => typeof process !== "undefined" && process.platform === "win32";
+
+// Obsidian started from the Dock, Finder or Start Menu often has a minimal PATH; check common CLI locations once each.
+function candidates(name, first = "") {
+  const home = (typeof process !== "undefined" && process.env?.HOME) || "";
+  const localAppData = (typeof process !== "undefined" && process.env?.LOCALAPPDATA) || "";
+  const extra = isWindows()
+    ? (name === "gh"
+      ? [
+          "C:\\Program Files\\GitHub CLI\\gh.exe",
+          "C:\\Program Files (x86)\\GitHub CLI\\gh.exe",
+          localAppData ? `${localAppData}\\Programs\\GitHub CLI\\gh.exe` : "",
+        ]
+      : name === "git"
+        ? ["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files\\Git\\bin\\git.exe"]
+        : [])
+    : [
+        home ? `${home}/.local/bin/${name}` : "",
+        `/opt/homebrew/bin/${name}`,
+        `/usr/local/bin/${name}`,
+        `/usr/bin/${name}`,
+      ];
+  const raw = [first, name, ...extra];
+  const seen = new Set();
+  return raw.filter(item => item && !seen.has(item) && seen.add(item));
+}
+
+async function cliToken(actor = "") {
+  const user = String(actor || "").trim();
+  const env = { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" };
+  const deadline = Date.now() + PROBE_BUDGET_MS;
+  for (const file of candidates("gh")) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 150) break;
+    const args = user ? ["auth", "token", "--hostname", "github.com", "--user", user] : ["auth", "token", "--hostname", "github.com"];
+    let result = await run(file, args, { env, timeoutMs: remaining });
+    if (user && !result.ok && !result.killed && result.code !== "ENOENT") {
+      // Fall back once without --user (older gh or multi-account desktop signed in under another login; check() verifies GET /user).
+      const left = deadline - Date.now();
+      if (left > 150) result = await run(file, ["auth", "token", "--hostname", "github.com"], { env, timeoutMs: left });
+    }
+    if (result.ok && plausible(result.stdout)) return result.stdout;
+    if (result.code !== "ENOENT") break;
+  }
+  return null;
+}
+
+async function gitToken(gitBinary, cwd, actor = "") {
+  const user = String(actor || "").trim();
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" };
+  const deadline = Date.now() + PROBE_BUDGET_MS;
+  const inputFor = withUser => `protocol=https\nhost=github.com\n${withUser ? `username=${withUser}\n` : ""}\n`;
+  for (const file of candidates("git", gitBinary)) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 150) break;
+    let result = await run(file, ["credential", "fill"], { input: inputFor(user), cwd, env, timeoutMs: remaining });
+    let password = result.ok ? /^password=(.*)$/m.exec(result.stdout)?.[1]?.trim() : "";
+    if (user && !password && !result.killed && result.code !== "ENOENT") {
+      // Fall back once without username= (e.g. generic x-access-token store entries); check() still enforces actor.
+      const left = deadline - Date.now();
+      if (left > 150) {
+        result = await run(file, ["credential", "fill"], { input: inputFor(""), cwd, env, timeoutMs: left });
+        password = result.ok ? /^password=(.*)$/m.exec(result.stdout)?.[1]?.trim() : "";
+      }
+    }
+    if (plausible(password)) return password;
+    if (result.code !== "ENOENT") break;
+  }
+  return null;
+}
+
+// The connection of this device: state(), connect(), restore(), client(), invalidate(), disconnect(), probeLocalSources().
+function createConnection(app, { gitBinary = () => "", cwd = () => undefined, allowLoopbackHttp = () => false, http = undefined, onInvalidate = null } = {}) {
+  let token = null, login = "", base = "", source = "", resolvedSource = "", activeActor = "", activeSecretId = "", failed = null;
+  const memoryByActor = new Map();
+  const memKey = actor => String(actor || "").trim().toLowerCase() || "__default__";
+  const getMemory = actor => memoryByActor.get(memKey(actor)) || (!actor ? null : memoryByActor.get("__default__")) || null;
+  const setMemory = (actor, val) => {
+    const key = memKey(actor);
+    if (val) memoryByActor.set(key, val); else memoryByActor.delete(key);
+  };
+  const reset = () => { token = null; login = ""; base = ""; source = ""; resolvedSource = ""; activeActor = ""; activeSecretId = ""; };
+  const norm = value => normalizeBase(value, { allowLoopbackHttp: allowLoopbackHttp() });
+  const invalidate = (message = "", code = "auth") => {
+    if (!token && !source) return;
+    const prevSource = source, prevBase = base;
+    reset();
+    failed = { source: prevSource, base: prevBase, at: Date.now(), message: message || t("GitHub rejected the token. Reconnect your account."), code };
+    try { onInvalidate?.({ source: prevSource, base: prevBase, code, message: failed.message }); } catch {}
+  };
+
+  // GET /user must succeed; when `actor` is set or `requireActor` is true, it must match `expectedActor || actor`.
+  async function check(value, apiBase, actor, request, requireActor = true, expectedActor = "") {
+    if (requireActor && !actor) {
+      const err = new Error(t("Orbit Identity must identify your account before connecting to GitHub."));
+      err.code = "identity-required";
+      throw err;
+    }
+    const viewer = String((await createClient({ request: request || http, allowLoopbackHttp: allowLoopbackHttp(), apiBase, token: value }).viewer())?.login || "");
+    if (!viewer) {
+      const err = new Error(t("Could not determine the GitHub account for this token."));
+      err.code = "auth";
+      throw err;
+    }
+    const target = String(expectedActor || actor || "").trim();
+    if (target && viewer.toLowerCase() !== target.toLowerCase()) {
+      throw new GitHubIdentityMismatchError(viewer, actor || target);
+    }
+    return viewer;
+  }
+
+  // Reads the token of an explicit non-"auto" `wanted` source for `apiBase`, or throws an actionable message.
+  async function tokenOf(wanted, apiBase, pasted, actor, expectedActor = "") {
+    if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
+    if (wanted !== "token" && !isGitHubCom(apiBase)) throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(apiBase).host }));
+    if (wanted === "token") {
+      if (pasted !== undefined) {
+        const value = String(pasted || "").trim();
+        if (!plausible(value)) throw new Error(t("Paste a GitHub token."));
+        return { value, secretId: secretKeyFor(actor) };
+      }
+      const saved = readSecret(app, actor) || getMemory(actor);
+      if (!saved || saved.base !== apiBase) throw new Error(t("No token is saved for {host}. Connect GitHub again.", { host: new URL(apiBase).host }));
+      return { value: saved.token, secretId: saved.id || secretKeyFor(actor) };
+    }
+    const lookupUser = String(expectedActor || actor || "").trim();
+    const value = wanted === "gh" ? await cliToken(lookupUser) : await gitToken(gitBinary(), cwd(), lookupUser);
+    if (!value) throw new Error(wanted === "gh" ? t("The GitHub CLI gave no token. Run gh auth login in a terminal first.") : t("Git has no saved credential for github.com."));
+    return { value, secretId: "" };
+  }
+
+  // Non-blocking multi-source probe for `source: "auto"` on github.com:
+  // 1) per-actor secretStorage (then fallback unscoped secretStorage if /user matches), 2) gh auth token --user <actor>, 3) git credential fill.
+  async function resolveAuto(apiBase, actor, expectedActor, request, requireActor) {
+    if (!isGitHubCom(apiBase)) {
+      throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(apiBase).host }));
+    }
+    if (requireActor && !actor) {
+      const err = new Error(t("Orbit Identity must identify your account before connecting to GitHub."));
+      err.code = "identity-required";
+      throw err;
+    }
+    let mismatchErr = null, otherErr = null;
+    const scopedKey = secretKeyFor(actor);
+    const savedCandidates = [];
+    const mem = getMemory(actor);
+    if (mem && mem.base === apiBase) savedCandidates.push({ token: mem.token, id: scopedKey, legacy: false });
+    if (scopedKey !== SECRET_ID) {
+      const scoped = readSecretById(app, scopedKey);
+      if (scoped && scoped.base === apiBase) savedCandidates.push({ token: scoped.token, id: scoped.id, legacy: false });
+    }
+    const legacy = readSecretById(app, SECRET_ID);
+    if (legacy && legacy.base === apiBase) savedCandidates.push({ token: legacy.token, id: SECRET_ID, legacy: scopedKey !== SECRET_ID });
+
+    for (const cand of savedCandidates) {
+      try {
+        const viewer = await check(cand.token, apiBase, actor, request, requireActor, expectedActor);
+        return { value: cand.token, viewer, resolved: "token", secretId: cand.id };
+      } catch (err) {
+        if (!cand.legacy) {
+          if (err?.code === "actor-mismatch") mismatchErr ||= err;
+          else otherErr ||= err;
+        }
+      }
+    }
+
+    const lookupUser = String(expectedActor || actor || "").trim();
+    const ghVal = await cliToken(lookupUser);
+    if (ghVal) {
+      try {
+        const viewer = await check(ghVal, apiBase, actor, request, requireActor, expectedActor);
+        return { value: ghVal, viewer, resolved: "gh", secretId: "" };
+      } catch (err) {
+        if (err?.code === "actor-mismatch") mismatchErr ||= err;
+        else otherErr ||= err;
+      }
+    }
+
+    const gitVal = await gitToken(gitBinary(), cwd(), lookupUser);
+    if (gitVal) {
+      try {
+        const viewer = await check(gitVal, apiBase, actor, request, requireActor, expectedActor);
+        return { value: gitVal, viewer, resolved: "git", secretId: "" };
+      } catch (err) {
+        if (err?.code === "actor-mismatch") mismatchErr ||= err;
+        else otherErr ||= err;
+      }
+    }
+
+    if (mismatchErr) throw mismatchErr;
+    if (otherErr) throw otherErr;
+    throw new Error(t("No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token."));
+  }
+
+  return {
+    SECRET_ID,
+    state: () => ({ source, resolvedSource: resolvedSource || source, login, base, actor: activeActor, connected: Boolean(token) }),
+    // Quick local check for api.connected() without spawning processes or sending HTTP requests.
+    usable(wanted, apiBase, actor = "") {
+      const at = norm(apiBase);
+      if (!at || !SOURCES.includes(wanted)) return false;
+      if (token && base === at && source === wanted && (!actor || !activeActor || activeActor.toLowerCase() === String(actor).toLowerCase())) return true;
+      if (failed && failed.source === wanted && failed.base === at && Date.now() - failed.at < RETRY_MS) return false;
+      if (wanted === "token") { const saved = readSecret(app, actor) || getMemory(actor); return Boolean(saved && saved.base === at); }
+      return isGitHubCom(at);
+    },
+    // Local-only credential availability check (never sends network requests or exposes tokens).
+    async probeLocalSources({ apiBase = DEFAULT_BASE, actor = "", allowProcess = true } = {}) {
+      const at = norm(apiBase);
+      if (!at || !isGitHubCom(at)) return { available: false, sources: [] };
+      const found = [];
+      const saved = readSecret(app, actor) || getMemory(actor);
+      if (saved && saved.base === at) found.push("token");
+      if (allowProcess) {
+        const [ghVal, gitVal] = await Promise.all([
+          cliToken(actor).catch(() => null),
+          gitToken(gitBinary(), cwd(), actor).catch(() => null),
+        ]);
+        if (ghVal) found.push("gh");
+        if (gitVal) found.push("git");
+      }
+      return { available: found.length > 0, sources: found };
+    },
+    async connect({ source: wanted, token: pasted, apiBase, actor = "", expectedActor = "", allowAccountMismatch = false, request, requireActor = true }) {
+      const at = norm(apiBase);
+      if (!at) throw new Error(t("The GitHub API address is not valid."));
+      const effectiveExpected = allowAccountMismatch && expectedActor ? String(expectedActor).trim() : "";
+      let value = "", viewer = "", resolved = wanted, secretId = "";
+      if (wanted === "auto") {
+        const out = await resolveAuto(at, actor, effectiveExpected, request, requireActor);
+        value = out.value; viewer = out.viewer; resolved = out.resolved; secretId = out.secretId;
+      } else {
+        const fetched = await tokenOf(wanted, at, wanted === "token" ? pasted ?? "" : undefined, actor, effectiveExpected);
+        value = fetched.value; secretId = fetched.secretId;
+        viewer = await check(value, at, actor, request, requireActor, effectiveExpected);
+      }
+      let kept = true;
+      if (wanted === "token") {
+        kept = writeSecret(app, { base: at, token: value }, actor);
+        setMemory(actor, kept ? null : { base: at, token: value });
+        secretId = secretKeyFor(actor);
+      } else if (source === "token") {
+        writeSecret(app, null, actor, activeSecretId === SECRET_ID);
+        setMemory(actor, null);
+      }
+      token = value; login = viewer; base = at; source = wanted; resolvedSource = resolved;
+      activeActor = String(actor || ""); activeSecretId = secretId; failed = null;
+      return { login: viewer, kept, resolvedSource: resolved };
+    },
+    async restore({ source: wanted, apiBase, actor = "", expectedActor = "", request, force = false, requireActor = true }) {
+      const at = norm(apiBase);
+      const target = String(expectedActor || actor || "").trim();
+      if (!force && token && base === at && source === wanted
+        && (!target ? !requireActor : login.toLowerCase() === target.toLowerCase())
+        && (!actor || !activeActor || activeActor.toLowerCase() === String(actor).toLowerCase())) {
+        return login;
+      }
+      reset();
+      if (!at || !wanted) return null;
+      if (!force && failed && failed.source === wanted && failed.base === at && Date.now() - failed.at < RETRY_MS) return null;
+      try {
+        if (requireActor && !actor) {
+          const err = new Error(t("Orbit Identity must identify your account before connecting to GitHub."));
+          err.code = "identity-required";
+          throw err;
+        }
+        if (wanted === "auto") {
+          const out = await resolveAuto(at, actor, expectedActor, request, requireActor);
+          token = out.value; login = out.viewer; base = at; source = wanted; resolvedSource = out.resolved;
+          activeActor = String(actor || ""); activeSecretId = out.secretId; failed = null;
+          return login;
+        }
+        const fetched = await tokenOf(wanted, at, undefined, actor, expectedActor);
+        login = await check(fetched.value, at, actor, request, requireActor, expectedActor);
+        token = fetched.value; base = at; source = wanted; resolvedSource = wanted;
+        activeActor = String(actor || ""); activeSecretId = fetched.secretId; failed = null;
+        return login;
+      } catch (error) {
+        reset();
+        failed = { source: wanted, base: at, at: Date.now(), message: error?.message || t("GitHub could not be reached."), code: error?.code || "" };
+        return null;
+      }
+    },
+    problem: () => (failed ? { message: failed.message, code: failed.code } : null),
+    invalidate,
+    resetSession() { reset(); failed = null; },
+    client({ request, cache, onFetch } = {}) {
+      const transport = request || http;
+      return token
+        ? createClient({
+            request: transport,
+            allowLoopbackHttp: allowLoopbackHttp(),
+            apiBase: base,
+            token,
+            cache,
+            onFetch,
+            onAuthError: error => invalidate(error?.message || "", "auth"),
+          })
+        : null;
+    },
+    disconnect(actor = "") {
+      const who = actor || activeActor;
+      const clearLegacy = !who || activeSecretId === SECRET_ID || Boolean(readSecretById(app, SECRET_ID) && !readSecretById(app, secretKeyFor(who)));
+      if (source === "token" || readSecret(app, who)) writeSecret(app, null, who, clearLegacy);
+      setMemory(who, null);
+      if (!who) memoryByActor.clear();
+      failed = null;
+      reset();
+    },
+  };
+}
+
+// Explicit confirmation before storing or sending a GitHub token to a custom (non-api.github.com) host (V3-21).
+function confirmApiHost(app, targetBase) {
+  let host = "";
+  try { host = new URL(String(targetBase || "")).host; } catch { return Promise.resolve(false); }
+  if (!host || isGitHubCom(targetBase)) return Promise.resolve(true);
+  const { Modal } = require("obsidian");
+  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = answer => { if (!settled) { settled = true; resolve(answer); } };
+    class HostConfirmModal extends Modal {
+      onOpen() {
+        this.modalEl.classList.add("orbit-ui-modal", "mod-narrow");
+        this.titleEl.setText(t("Confirm GitHub API server"));
+        this.contentEl.createEl("p", {
+          cls: "setting-item-description",
+          text: t("Your GitHub token will be sent to {host} instead of api.github.com. Only continue if you trust this server.", { host }),
+        });
+        const actions = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
+        actions.createSpan({ cls: "orbit-ui-spacer" });
+        kit.button(actions, { label: t("Cancel"), variant: "quiet", onClick: () => { finish(false); this.close(); } });
+        const ok = kit.button(actions, { label: t("Confirm server"), variant: "primary", onClick: () => { finish(true); this.close(); } });
+        ok.dataset.action = "confirm";
+      }
+      onClose() { this.contentEl.empty(); finish(false); }
+    }
+    new HostConfirmModal(app).open();
+  });
+}
+
+// "Connect GitHub…": automatic vault-identity sign-in plus the three explicit sources. `onConnect` does the work and may
+// throw; when an account mismatch occurs, offers explicit per-device cross-account authorization.
+function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = null }) {
+  const { Modal, Notice, Setting } = require("obsidian");
+  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
+  const github = isGitHubCom(apiBase);
+  const host = (() => { try { return new URL(apiBase).host; } catch { return String(apiBase || ""); } })();
+  class ConnectModal extends Modal {
+    onOpen() {
+      this.openState = true;
+      this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-projects-connect");
+      this.titleEl.setText(t("Connect GitHub"));
+      const el = this.contentEl;
+      el.createEl("p", { cls: "setting-item-description", text: t("Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.", { host }) });
+      if (!github) {
+        el.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "warning" }, text: t("Custom server active: tokens pasted here will be sent to {host}.", { host }) });
+      }
+      let pasted = "";
+      const status = el.createDiv({ cls: "orbit-projects-connect-status" });
+      const mismatchBox = el.createDiv({ cls: "orbit-projects-mismatch" });
+      mismatchBox.hidden = true;
+
+      const attempt = async (source, button, extra = {}) => {
+        if (source === "token" && !github && !extra.allowAccountMismatch) {
+          const ok = await confirmApiHost(app, apiBase);
+          if (!ok) return;
+        }
+        mismatchBox.replaceChildren();
+        mismatchBox.hidden = true;
+        status.textContent = t("Checking with GitHub…"); status.removeAttribute("data-tone");
+        button.disabled = true; button.classList.add("is-loading"); button.setAttribute("aria-busy", "true");
+        try {
+          const result = await onConnect({
+            source,
+            token: source === "token" ? pasted : undefined,
+            ...(extra.allowAccountMismatch ? { allowAccountMismatch: true, expectedActor: extra.expectedActor } : {}),
+          });
+          this.close();
+          new Notice(result.kept === false ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: result.login }) : t("Connected as @{login}.", { login: result.login }));
+        } catch (error) {
+          status.textContent = error?.message || t("GitHub could not be reached."); status.dataset.tone = "error";
+          if (error?.code === "actor-mismatch" && error.viewer) {
+            mismatchBox.hidden = false;
+            mismatchBox.createEl("p", {
+              cls: "setting-item-description",
+              text: t("If you sync the vault as @{actor} while collaborating on GitHub repositories with @{viewer}, you can authorize @{viewer} on this device only.", {
+                actor: error.actor || actor || "?",
+                viewer: error.viewer,
+              }),
+            });
+            const allowBtn = kit.button(mismatchBox, {
+              label: t("Use @{viewer} on this device anyway (cross-account)", { viewer: error.viewer }),
+              onClick: () => attempt(source, allowBtn, { allowAccountMismatch: true, expectedActor: error.viewer }),
+            });
+            allowBtn.dataset.action = "allow-mismatch";
+          }
+        } finally {
+          button.disabled = false; button.classList.remove("is-loading"); button.removeAttribute("aria-busy");
+        }
+      };
+
+      const row = (source, name, description, variant = "", labelText = t("Connect"), { markSource = true } = {}) => {
+        const setting = new Setting(el).setName(name).setDesc(description);
+        if (markSource) setting.settingEl.dataset.source = source;
+        if (source === "token") setting.addText(text => { text.inputEl.type = "password"; text.inputEl.autocomplete = "off"; text.inputEl.dataset.field = "token"; text.setPlaceholder("github_pat_…").onChange(value => { pasted = value; }); });
+        const button = kit.button(setting.controlEl, { label: labelText, variant, onClick: () => attempt(source, button) });
+        return { setting, button };
+      };
+
+      const autoRow = row(
+        "auto",
+        t("Use synced GitHub identity (recommended)"),
+        actor
+          ? t("Automatically reuses the local Git credential, GitHub CLI login, or saved token for @{actor} on this device.", { actor })
+          : t("Automatically reuses your saved token, GitHub CLI login, or Git credential on this device."),
+        github ? "primary" : "",
+        actor ? t("Connect @{actor}", { actor }) : t("Connect"),
+        { markSource: false },
+      );
+      autoRow.setting.settingEl.dataset.autoConnect = "true";
+      autoRow.button.dataset.action = "connect-auto";
+      row(
+        "token",
+        t("Paste a token"),
+        t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."),
+        github ? "" : "primary",
+      );
+      const cli = row("gh", t("Use the GitHub CLI"), t("Uses the account that gh auth login signed in on this computer."));
+      const git = row("git", t("Use the Git credential"), t("Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens."));
+      if (!github) {
+        for (const { setting, button } of [autoRow, cli, git]) {
+          setting.setDesc(t("Works only with github.com."));
+          setting.setDisabled?.(true);
+          button.disabled = true;
+        }
+      } else if (typeof probeLocal === "function") {
+        void Promise.resolve(probeLocal()).then(probe => {
+          if (!this.openState || !probe?.available || status.textContent) return;
+          status.textContent = actor
+            ? t("Detected local Git/GitHub CLI credentials for @{actor} — click above to enable in one step.", { actor })
+            : t("Detected local Git/GitHub CLI credentials on this device — click above to enable in one step.");
+        }, () => {});
+      }
+    }
+    onClose() { this.openState = false; this.contentEl.empty(); }
+  }
+  const modal = new ConnectModal(app);
+  modal.open();
+  return modal;
+}
+
+module.exports = {
+  SECRET_ID,
+  SOURCES,
+  GitHubIdentityMismatchError,
+  secretKeyFor,
+  createConnection,
+  confirmApiHost,
+  openConnectDialog,
+};
 
 },
 "orbit-projects/src/github.js": (module, exports) => {
@@ -2962,6 +4887,7 @@ module.exports = { VIEW_TYPE, ProjectsView };
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const DEFAULT_BASE = "https://api.github.com";
+const USER_AGENT = "Orbit-Projects/0.1.0";
 const API_VERSION = "2022-11-28";
 const JSON_TYPE = "application/vnd.github+json";
 // Items and comments with `body_html`: GitHub's own rendering, which safe-html.js reduces to an allow-list.
@@ -2972,12 +4898,25 @@ const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
+function errorMessage(code) {
+  switch (code) {
+    case "auth": return t("GitHub did not accept the token.");
+    case "rate": return t("GitHub's rate limit is reached.");
+    case "sso": return t("GitHub requires single sign-on (SSO) authorization for this organization. Authorize your token or GitHub CLI for SSO first.");
+    case "permissions": return t("This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions.");
+    case "access": return t("The repository is private or does not exist for this account.");
+    case "invalid": return t("GitHub refused the request.");
+    case "offline": return t("GitHub could not be reached.");
+    default: return t("GitHub answered with an error.");
+  }
+}
+
 class GitHubError extends Error {
-  // code: auth (401), rate (no quota left; `reset` in ms), access (403, 404 or 410), invalid (422 or a request this
-  // client refuses to send), offline (no answer), failed (any other status).
+  // code: auth (401), rate (no quota left; `reset` in ms), sso (403 SAML SSO required), permissions (403 token scope /
+  // administrative restriction), access (403, 404 or 410 repo access), invalid (422 or a request this client refuses to
+  // send), offline (no answer), failed (any other status). Never echoes raw headers, URLs or tokens.
   constructor(code, status = 0, reset = 0) {
-    super(t({ auth: "GitHub did not accept the token.", rate: "GitHub's rate limit is reached.", access: "The repository is private or does not exist for this account.",
-      invalid: "GitHub refused the request.", offline: "GitHub could not be reached.", failed: "GitHub answered with an error." }[code] || "GitHub answered with an error."));
+    super(errorMessage(code));
     this.name = "GitHubError"; this.code = code; this.status = status; if (reset) this.reset = reset;
   }
 }
@@ -3061,13 +5000,15 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
       reject(new Error("Refusing private IP target")); return;
     }
     const mod = parsed.protocol === "http:" ? require("http") : require("https");
+    const hasUserAgent = Object.keys(headers || {}).some(k => k.toLowerCase() === "user-agent" && String(headers[k] || "").trim());
+    const reqHeaders = hasUserAgent ? headers : { "User-Agent": USER_AGENT, ...headers };
     let settled = false;
     const finish = (err, res) => {
       if (settled) return;
       settled = true;
       if (err) reject(err); else resolve(res);
     };
-    const req = mod.request(parsed, { method, headers, timeout: timeoutMs }, res => {
+    const req = mod.request(parsed, { method, headers: reqHeaders, timeout: timeoutMs }, res => {
       const status = Number(res.statusCode) || 0;
       const resHeaders = lower(res.headers);
       if (status >= 300 && status < 400 && status !== 304) {
@@ -3134,16 +5075,30 @@ function utf8Bytes(text) {
 // cache.json to disk or invalidating derived in-memory indexes.
 function createCache(entries = null, onChange = null) {
   const map = new Map();
-  let bytes = 0;
+  let bytes = 0, version = 0, rebuilds = 1;
+  const journal = [];
   const sizeOf = entry => utf8Bytes(JSON.stringify(entry));
-  const drop = key => { const entry = map.get(key); if (entry) { bytes -= entry.size; map.delete(key); } };
+  const drop = key => { const entry = map.get(key); if (!entry) return false; bytes -= entry.size; map.delete(key); return true; };
   const put = (key, value) => {
-    drop(key);
+    const existed = drop(key);
     const entry = { etag: String(value.etag || ""), body: value.body, at: Number(value.at) || Date.now() };
     const size = sizeOf(entry) + utf8Bytes(key);
-    if (size > CACHE_BYTES) return false;
-    map.set(key, { ...entry, size }); bytes += size;
-    while (map.size > CACHE_ENTRIES || bytes > CACHE_BYTES) drop(map.keys().next().value);
+    if (size > CACHE_BYTES) {
+      if (existed) { rebuilds++; journal.length = 0; }
+      return false;
+    }
+    const stored = { ...entry, size };
+    map.set(key, stored); bytes += size;
+    let evicted = false;
+    while (map.size > CACHE_ENTRIES || bytes > CACHE_BYTES) {
+      if (drop(map.keys().next().value)) evicted = true;
+    }
+    if (existed || evicted) {
+      rebuilds++;
+      journal.length = 0;
+    } else if (map.has(key)) {
+      journal.push([key, stored]);
+    }
     return true;
   };
   if (entries && typeof entries === "object" && !Array.isArray(entries)) {
@@ -3151,19 +5106,24 @@ function createCache(entries = null, onChange = null) {
     const saved = Object.entries(entries).filter(([key, value]) => typeof key === "string" && value && typeof value === "object" && typeof value.etag === "string");
     saved.sort((a, b) => (Number(a[1].at) || 0) - (Number(b[1].at) || 0));
     for (const [key, value] of saved) put(key, value);
+    rebuilds = 1;
+    journal.length = 0;
   }
-  let version = 0;
   return {
     get(key) { const entry = map.get(key); return entry ? { etag: entry.etag, body: entry.body, at: entry.at } : null; },
     set(key, value) { if (put(key, value)) { version++; onChange?.(); } },
     // A 304 refreshes the entry's age and moves it to the end without flushing the full cache back to disk.
     touch(key) { const entry = map.get(key); if (!entry) return; map.delete(key); entry.at = Date.now(); map.set(key, entry); },
-    clear() { map.clear(); bytes = 0; version++; onChange?.(); },
+    clear() { map.clear(); bytes = 0; version++; rebuilds++; journal.length = 0; onChange?.(); },
     entries() { return [...map].map(([key, entry]) => [key, { etag: entry.etag, body: entry.body, at: entry.at }]); },
+    forEach(fn) { for (const [key, entry] of map) fn(entry, key); },
+    forEachSince(offset, fn) { for (let i = offset; i < journal.length; i++) fn(journal[i][1], journal[i][0]); },
     toJSON() { const out = {}; for (const [key, entry] of map) out[key] = { etag: entry.etag, body: entry.body, at: entry.at }; return out; },
     get size() { return map.size; },
     get bytes() { return bytes; },
     get version() { return version; },
+    get rebuilds() { return rebuilds; },
+    get journalLength() { return journal.length; },
     // The time of the oldest entry, or 0 when empty.
     oldest() { let min = 0; for (const entry of map.values()) if (!min || entry.at < min) min = entry.at; return min; },
   };
@@ -3238,7 +5198,13 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
   const { origin, pathname } = new URL(base), prefix = pathname.replace(/\/$/, "");
   // Whether an URL is on the base's origin and under its path (GitHub Enterprise serves the API under /api/v3).
   const own = url => { try { const parsed = new URL(url); return parsed.origin === origin && (!prefix || parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`)); } catch { return false; } };
-  const headersFor = (accept, etag) => ({ Accept: accept, "X-GitHub-Api-Version": API_VERSION, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(etag ? { "If-None-Match": etag } : {}) });
+  const headersFor = (accept, etag) => ({
+    Accept: accept,
+    "User-Agent": USER_AGENT,
+    "X-GitHub-Api-Version": API_VERSION,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(etag ? { "If-None-Match": etag } : {}),
+  });
 
   // One request to an URL on the base's origin. GET answers come from or go to the cache unless `fresh`. `pick` reduces
   // an answer to the part that is used before it is kept (the ETag still stands for the whole answer, so a 304 keeps
@@ -3271,11 +5237,36 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
       try { onAuthError?.({ status: 401, url, base }); } catch { /* Best-effort session invalidation. */ }
       throw new GitHubError("auth", status);
     }
-    if ((status === 403 || status === 429) && (headers["x-ratelimit-remaining"] === "0" || status === 429)) {
-      const reset = Number(headers["x-ratelimit-reset"]) * 1000 || (Number(headers["retry-after"]) * 1000 + Date.now()) || 0;
+    if (status === 403 && headers["x-github-sso"]) {
+      throw new GitHubError("sso", status);
+    }
+    let errorBodyMsg = "";
+    if (status === 403 && answer?.text) {
+      try {
+        const parsedErr = JSON.parse(answer.text);
+        if (typeof parsedErr?.message === "string") errorBodyMsg = parsedErr.message;
+      } catch { /* Non-JSON error body. */ }
+    }
+    const retryAfterSec = Number(headers["retry-after"]);
+    const rateLimited = status === 429
+      || (status === 403 && (headers["x-ratelimit-remaining"] === "0"
+        || (Number.isFinite(retryAfterSec) && retryAfterSec > 0)
+        || /secondary rate limit|abuse detection/i.test(errorBodyMsg)));
+    if (rateLimited) {
+      const reset = (Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 + Date.now() : 0)
+        || Number(headers["x-ratelimit-reset"]) * 1000
+        || 0;
       throw new GitHubError("rate", status, reset);
     }
-    if (status === 403 || status === 404 || status === 410) throw new GitHubError("access", status);
+    if (status === 403) {
+      let isUserPath = false;
+      try { isUserPath = new URL(url).pathname === `${prefix}/user`; } catch { isUserPath = false; }
+      if (headers["x-accepted-github-permissions"] || isUserPath || /resource not accessible|insufficient|scope|administrative rules/i.test(errorBodyMsg)) {
+        throw new GitHubError("permissions", status);
+      }
+      throw new GitHubError("access", status);
+    }
+    if (status === 404 || status === 410) throw new GitHubError("access", status);
     if (status === 422) throw new GitHubError("invalid", status);
     throw new GitHubError(status ? "failed" : "offline", status);
   }
@@ -3352,7 +5343,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
   };
 }
 
-module.exports = { DEFAULT_BASE, JSON_TYPE, FULL_TYPE, MAX_PAGES, MAX_FILTER_PAGES, CACHE_ENTRIES, CACHE_BYTES, GitHubError,
+module.exports = { DEFAULT_BASE, USER_AGENT, JSON_TYPE, FULL_TYPE, MAX_PAGES, MAX_FILTER_PAGES, CACHE_ENTRIES, CACHE_BYTES, GitHubError,
   loopbackHttpAllowed, isLoopbackHost, normalizeBase, isGitHubCom, isCardBaseCompatible, createTransport, splitRepo,
   createCache, createClient, summary, parseCardUrl, cardKey, cardSummary, reviewState, checksState };
 
@@ -3518,7 +5509,7 @@ function person(plugin, parent, login) {
 // A time as the whole suite writes it (the kit's relativeTime): 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日; in English
 // Just now, 5m ago, 2h ago, Yesterday 14:20, Nov 9. (Intl's own words wrote 5分钟前, without the space.)
 function relativeTime(at, now = Date.now()) {
-  const time = Date.parse(at || "");
+  const time = typeof at === "number" ? at : Date.parse(at || "");
   return Number.isFinite(time) ? kit.relativeTime(time, now) : "";
 }
 // A disclosure in the kit's look (details.orbit-ui-section: its chevron, the title, an optional muted note), not the
@@ -3686,655 +5677,6 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
 module.exports = { PAGE, MARGIN, nextCount, sentinel };
 
 },
-"orbit-projects/src/settings.js": (module, exports) => {
-"use strict";
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { DEFAULT_BASE, normalizeBase, isGitHubCom, loopbackHttpAllowed } = __orbitUse("orbit-projects/src/github.js");
-const { confirmApiHost } = __orbitUse("orbit-projects/src/auth.js");
-// Shared data.json keeps { source, openIn, lastProject } without `apiBase`. `apiBase` is strictly local to this device
-// (saved via app.saveLocalStorage under API_BASE_STORAGE_KEY) so another member or synced data.json cannot redirect tokens (V3-21).
-const API_BASE_STORAGE_KEY = "orbit-projects:apiBase";
-const DEFAULT_SETTINGS = Object.freeze({ apiBase: DEFAULT_BASE, source: "", openIn: "tab", lastProject: "" });
-const SOURCES = ["", "token", "gh", "git"], OPEN_IN = ["tab", "right"];
-// Each missing or invalid value falls back to its default; unknown keys and external data.apiBase are dropped.
-function settingsFrom(data, localApiBase = "") {
-  const source = data && typeof data === "object" && !Array.isArray(data) ? data : {};
-  const allowLoopbackHttp = loopbackHttpAllowed();
-  return {
-    apiBase: normalizeBase(localApiBase, { allowLoopbackHttp }) || DEFAULT_SETTINGS.apiBase,
-    source: SOURCES.includes(source.source) ? source.source : DEFAULT_SETTINGS.source,
-    openIn: OPEN_IN.includes(source.openIn) ? source.openIn : DEFAULT_SETTINGS.openIn,
-    lastProject: typeof source.lastProject === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(source.lastProject) ? source.lastProject : DEFAULT_SETTINGS.lastProject,
-  };
-}
-function sharedSettingsOf(settings) {
-  return {
-    source: SOURCES.includes(settings?.source) ? settings.source : DEFAULT_SETTINGS.source,
-    openIn: OPEN_IN.includes(settings?.openIn) ? settings.openIn : DEFAULT_SETTINGS.openIn,
-    lastProject: typeof settings?.lastProject === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(settings.lastProject) ? settings.lastProject : DEFAULT_SETTINGS.lastProject,
-  };
-}
-// Orbit Sync's view of this plugin's team settings ({ managed, editable, maintainers, local }), or null without it.
-function teamSettings(app) {
-  try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.("orbit-projects"); return value && typeof value === "object" ? value : null; }
-  catch { return null; }
-}
-const SOURCE_LABELS = { token: "a pasted token", gh: "the GitHub CLI", git: "the Git credential" };
-
-function addSettingsTab(plugin) {
-  const { PluginSettingTab, Setting, Notice } = require("obsidian");
-  if (typeof PluginSettingTab !== "function" || typeof Setting !== "function" || typeof plugin.addSettingTab !== "function") return null;
-  // The tab's buttons are the UI kit's (ui-kit.js), placed in each setting's control area.
-  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-  const action = (setting, options) => kit.button(setting.controlEl, options);
-  class ProjectsSettingsTab extends PluginSettingTab {
-    display() {
-      const el = this.containerEl, settings = plugin.settings;
-      el.replaceChildren(); el.classList.add("orbit-projects-settings");
-      // Connection: this device's own choice.
-      const state = plugin.connection.state(), problem = plugin.connection.problem();
-      const connection = new Setting(el).setName(t("GitHub connection"));
-      if (state.connected) connection.setDesc(t("Connected as @{login} through {source}.", { login: state.login, source: t(SOURCE_LABELS[state.source]) }));
-      else if (settings.source) connection.setDesc(problem?.message || t("Connects through {source} when the projects view opens.", { source: t(SOURCE_LABELS[settings.source]) }));
-      else connection.setDesc(t("Not connected. Nothing is read from GitHub until you connect."));
-      if (settings.source) action(connection, { label: t("Disconnect"), onClick: async () => { await plugin.disconnect(); this.display(); } });
-      action(connection, { label: t("Connect GitHub…"), variant: "primary", onClick: () => plugin.openConnect() });
-      // Device-local GitHub API address (never pushed via team settings; custom hosts require explicit confirmation).
-      new Setting(el).setName(t("GitHub API address"))
-        .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.", { base: DEFAULT_BASE }))
-        .addText(text => {
-          text.setValue(settings.apiBase); text.inputEl.dataset.field = "apiBase";
-          text.inputEl.addEventListener("change", () => {
-            void (async () => {
-              const base = normalizeBase(text.getValue(), { allowLoopbackHttp: loopbackHttpAllowed() });
-              if (!base) { text.setValue(plugin.settings.apiBase); new Notice(t("The GitHub API address is not valid.")); return; }
-              if (base === plugin.settings.apiBase) { text.setValue(base); return; }
-              if (!isGitHubCom(base) && !(await confirmApiHost(plugin.app, base))) {
-                text.setValue(plugin.settings.apiBase);
-                return;
-              }
-              await plugin.updateSettings({ apiBase: base });
-              this.display();
-            })();
-          });
-        });
-      new Setting(el).setName(t("Open the projects view in"))
-        .addDropdown(dropdown => dropdown.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(settings.openIn).onChange(value => { void plugin.updateSettings({ openIn: value }); }));
-      action(new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")),
-        { label: t("Clear"), onClick: async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); } });
-      this.projectsSection(el);
-    }
-    // The bindings: everyone sees them; maintainers (or standalone device owners) add and remove them.
-    projectsSection(el) {
-      new Setting(el).setName(t("Projects")).setHeading();
-      const pending = Boolean(plugin.identityPending?.());
-      const maintainer = !pending && plugin.isMaintainer(), projects = plugin.projects();
-      if (plugin.bindingsProblem) el.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "error" }, text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
-      if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
-      for (const project of projects) {
-        const row = new Setting(el).setName(project.name).setDesc(`${project.folder} → ${project.repo}${project.docs ? ` · ${project.docs}` : ""}${project.broken ? ` · ${t("The folder does not exist.")}` : ""}`);
-        if (project.broken) row.settingEl.classList.add("is-broken");
-        if (maintainer) action(row, { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove"), onClick: () => this.save(projects.filter(item => item.id !== project.id)) });
-      }
-      if (pending) { el.createEl("p", { cls: "setting-item-description", text: t("Waiting for Orbit Identity before editing team bindings.") }); return; }
-      if (!maintainer) { el.createEl("p", { cls: "setting-item-description", text: t("Only maintainers bind project folders.") }); return; }
-      const draft = { id: "", name: "", folder: "", repo: "", docs: "" };
-      const add = new Setting(el).setName(t("Bind a folder")).setDesc(t("Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages."));
-      // An empty folder for published pages means docs/human/<language>/ by each page's language.
-      for (const [key, placeholder] of [["id", "orbit"], ["name", t("Name")], ["folder", t("Vault folder")], ["repo", "owner/name"], ["docs", t("docs/human/<language>")]]) add.addText(text => { text.inputEl.dataset.field = key; text.setPlaceholder(placeholder).onChange(value => { draft[key] = value.trim(); }); });
-      action(add, { label: t("Add"), onClick: () => this.save([...projects, { ...draft, docs: draft.docs || undefined }]) });
-    }
-    async save(list) {
-      const projects = {};
-      for (const { id, name, folder, repo, docs } of list) projects[id] = { name, folder, repo, ...(docs ? { docs } : {}) };
-      try { await plugin.setProjects(projects); this.display(); }
-      catch (error) { new Notice(error?.message || String(error)); }
-    }
-  }
-  const tab = new ProjectsSettingsTab(plugin.app, plugin);
-  plugin.addSettingTab(tab);
-  return tab;
-}
-
-module.exports = { API_BASE_STORAGE_KEY, DEFAULT_SETTINGS, settingsFrom, sharedSettingsOf, teamSettings, addSettingsTab };
-
-},
-"orbit-projects/src/auth.js": (module, exports) => {
-"use strict";
-// The member's GitHub connection (Orbit Projects 0.0.1). Nothing is read or sent until the member connects once and
-// chooses a source; data.json keeps that choice (`source`), never the token:
-//
-// - "token": a token the member pasted. It lives in Obsidian's secret storage (app.secretStorage, Obsidian 1.11+) under
-//   SECRET_ID, bound to the API base it was pasted for, so a changed team setting never sends it to another server.
-//   Without secret storage it lives in memory for this session.
-// - "gh": the GitHub CLI's login (`gh auth token`), read again in each session.
-// - "git": the Git credential for https://github.com that syncs the vault (`git credential fill`), with prompts off.
-//
-// A token from the CLI or from Git is sent only to https://api.github.com. Each session checks once that GET /user names
-// the member's own login (Identity's actor, without regard to case) before the token is used for anything else. The
-// token stays inside this module's closure and the clients it creates: it is never a property of the plugin, never in
-// a file other than secret storage, a log, a diagnostics record or an error message.
-const { createClient, isGitHubCom, normalizeBase } = __orbitUse("orbit-projects/src/github.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-
-const SECRET_ID = "orbit-projects-github";
-const SOURCES = Object.freeze(["token", "gh", "git"]);
-// Keep CLI/credential probes short so macOS Keychain or hung helpers cannot stall Obsidian (V3-19).
-const PROCESS_MS = 3000;
-const PROBE_BUDGET_MS = 4500;
-// After a failed check the connection is tried again on the next explicit action, or after this long.
-const RETRY_MS = 5 * 60 * 1000;
-
-const plausible = value => typeof value === "string" && value.length >= 8 && value.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(value);
-
-function readSecret(app) {
-  try {
-    const raw = app?.secretStorage?.getSecret?.(SECRET_ID);
-    const value = typeof raw === "string" && raw ? JSON.parse(raw) : null;
-    return value && typeof value.base === "string" && plausible(value.token) ? value : null;
-  } catch { return null; }
-}
-// Whether the token was kept in secret storage (false: this session only).
-// A null value forgets the token (deleteSecret, Obsidian 1.11+; an empty secret where only setSecret exists).
-function writeSecret(app, value) {
-  try {
-    const storage = app?.secretStorage;
-    if (!value && typeof storage?.deleteSecret === "function") { storage.deleteSecret(SECRET_ID); return true; }
-    if (typeof storage?.setSecret !== "function") return false;
-    storage.setSecret(SECRET_ID, value ? JSON.stringify(value) : "");
-    return true;
-  } catch { return false; }
-}
-// Runs a program without a shell within `timeoutMs`. Returns `{ ok, stdout, stderr, code, killed }` so callers
-// can stop on non-ENOENT failures or timeouts instead of repeating stalled probes across candidate paths.
-function run(file, args, { input = null, cwd, env, timeoutMs = PROCESS_MS } = {}) {
-  return new Promise(resolve => {
-    let child;
-    const ms = Math.max(200, Math.min(PROCESS_MS, Number(timeoutMs) || PROCESS_MS));
-    try {
-      const { execFile } = require("child_process");
-      child = execFile(file, args, { cwd, env, timeout: ms, windowsHide: true, maxBuffer: 64 * 1024 }, (error, stdout, stderr) => {
-        resolve({
-          ok: !error,
-          stdout: error ? "" : String(stdout || "").trim(),
-          stderr: String(stderr || "").trim(),
-          code: error?.code ?? "",
-          killed: Boolean(error?.killed),
-        });
-      });
-    } catch (error) { resolve({ ok: false, stdout: "", stderr: "", code: error?.code ?? "", killed: false }); return; }
-    child.on?.("error", error => resolve({ ok: false, stdout: "", stderr: "", code: error?.code ?? "", killed: false }));
-    if (input !== null) { child.stdin?.on?.("error", () => {}); child.stdin?.end(input); }
-  });
-}
-const isWindows = () => typeof process !== "undefined" && process.platform === "win32";
-// Obsidian started from the Dock or Finder has a short PATH, so the usual install places are tried once each after bare name.
-function candidates(name, first = "") {
-  const raw = [first, name, ...(isWindows() ? [] : [`/opt/homebrew/bin/${name}`, `/usr/local/bin/${name}`, `/usr/bin/${name}`])];
-  const seen = new Set();
-  return raw.filter(item => item && !seen.has(item) && seen.add(item));
-}
-async function cliToken(actor = "") {
-  const user = String(actor || "").trim();
-  const env = { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" };
-  const deadline = Date.now() + PROBE_BUDGET_MS;
-  for (const file of candidates("gh")) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 150) break;
-    const args = user ? ["auth", "token", "--hostname", "github.com", "--user", user] : ["auth", "token", "--hostname", "github.com"];
-    let result = await run(file, args, { env, timeoutMs: remaining });
-    if (user && !result.ok && !result.killed && result.code !== "ENOENT" && /unknown flag|unrecognized option/i.test(result.stderr)) {
-      const left = deadline - Date.now();
-      if (left > 150) result = await run(file, ["auth", "token", "--hostname", "github.com"], { env, timeoutMs: left });
-    }
-    if (result.ok && plausible(result.stdout)) return result.stdout;
-    if (result.code !== "ENOENT") break;
-  }
-  return null;
-}
-async function gitToken(gitBinary, cwd, actor = "") {
-  const user = String(actor || "").trim();
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" };
-  const deadline = Date.now() + PROBE_BUDGET_MS;
-  const inputFor = withUser => `protocol=https\nhost=github.com\n${withUser ? `username=${withUser}\n` : ""}\n`;
-  for (const file of candidates("git", gitBinary)) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 150) break;
-    let result = await run(file, ["credential", "fill"], { input: inputFor(user), cwd, env, timeoutMs: remaining });
-    let password = result.ok ? /^password=(.*)$/m.exec(result.stdout)?.[1]?.trim() : "";
-    if (user && !password && !result.killed && result.code !== "ENOENT") {
-      // Fall back once without username= (e.g. generic x-access-token store entries); check() still enforces actor.
-      const left = deadline - Date.now();
-      if (left > 150) {
-        result = await run(file, ["credential", "fill"], { input: inputFor(""), cwd, env, timeoutMs: left });
-        password = result.ok ? /^password=(.*)$/m.exec(result.stdout)?.[1]?.trim() : "";
-      }
-    }
-    if (plausible(password)) return password;
-    if (result.code !== "ENOENT") break;
-  }
-  return null;
-}
-
-// The connection of this device: state(), connect(), restore(), client(), invalidate(), disconnect(). `options.gitBinary` and
-// `options.cwd` are functions (Orbit Sync's Git and the vault folder may change while Obsidian runs).
-function createConnection(app, { gitBinary = () => "", cwd = () => undefined, allowLoopbackHttp = () => false, http = undefined, onInvalidate = null } = {}) {
-  let token = null, login = "", base = "", source = "", memory = null, failed = null;
-  const reset = () => { token = null; login = ""; base = ""; source = ""; };
-  const norm = value => normalizeBase(value, { allowLoopbackHttp: allowLoopbackHttp() });
-  const invalidate = (message = "", code = "auth") => {
-    if (!token && !source) return;
-    const prevSource = source, prevBase = base;
-    reset();
-    failed = { source: prevSource, base: prevBase, at: Date.now(), message: message || t("GitHub rejected the token. Reconnect your account."), code };
-    try { onInvalidate?.({ source: prevSource, base: prevBase, code, message: failed.message }); } catch {}
-  };
-  // Reads the token of `wanted` for `apiBase`, or throws a message the member can act on.
-  async function tokenOf(wanted, apiBase, pasted, actor) {
-    if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
-    if (wanted !== "token" && !isGitHubCom(apiBase)) throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(apiBase).host }));
-    if (wanted === "token") {
-      if (pasted !== undefined) { const value = String(pasted || "").trim(); if (!plausible(value)) throw new Error(t("Paste a GitHub token.")); return value; }
-      const saved = readSecret(app) || memory;
-      if (!saved || saved.base !== apiBase) throw new Error(t("No token is saved for {host}. Connect GitHub again.", { host: new URL(apiBase).host }));
-      return saved.token;
-    }
-    const value = wanted === "gh" ? await cliToken(actor) : await gitToken(gitBinary(), cwd(), actor);
-    if (!value) throw new Error(wanted === "gh" ? t("The GitHub CLI gave no token. Run gh auth login in a terminal first.") : t("Git has no saved credential for github.com."));
-    return value;
-  }
-  // GET /user must succeed; when `actor` is set or `requireActor` is true, it must match `actor`. Returns the viewer's login.
-  async function check(value, apiBase, actor, request, requireActor = true) {
-    if (requireActor && !actor) {
-      const err = new Error(t("Orbit Identity must identify your account before connecting to GitHub."));
-      err.code = "identity-required";
-      throw err;
-    }
-    const viewer = String((await createClient({ request: request || http, allowLoopbackHttp: allowLoopbackHttp(), apiBase, token: value }).viewer())?.login || "");
-    if (!viewer || (actor && viewer.toLowerCase() !== String(actor).toLowerCase())) {
-      throw new Error(t("This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.", { viewer: viewer || "?", actor: actor || "?" }));
-    }
-    return viewer;
-  }
-  return {
-    SECRET_ID,
-    state: () => ({ source, login, base, connected: Boolean(token) }),
-    // Whether `wanted` can work for `apiBase` without asking anything (a quick, local answer for api.connected()).
-    usable(wanted, apiBase) {
-      const at = norm(apiBase);
-      if (!at || !SOURCES.includes(wanted)) return false;
-      if (token && base === at && source === wanted) return true;
-      if (failed && failed.source === wanted && failed.base === at && Date.now() - failed.at < RETRY_MS) return false;
-      if (wanted === "token") { const saved = readSecret(app) || memory; return Boolean(saved && saved.base === at); }
-      return isGitHubCom(at);
-    },
-    // The member chose a source in "Connect GitHub…" (or an agent-free test passes one): read its token, check the viewer,
-    // keep a pasted token. Returns { login, kept } where kept says whether a pasted token outlives the session.
-    async connect({ source: wanted, token: pasted, apiBase, actor, request, requireActor = true }) {
-      const at = norm(apiBase);
-      if (!at) throw new Error(t("The GitHub API address is not valid."));
-      const value = await tokenOf(wanted, at, wanted === "token" ? pasted ?? "" : undefined, actor);
-      const viewer = await check(value, at, actor, request, requireActor);
-      let kept = true;
-      if (wanted === "token") { kept = writeSecret(app, { base: at, token: value }); memory = kept ? null : { base: at, token: value }; }
-      else if (source === "token") { writeSecret(app, null); memory = null; }
-      token = value; login = viewer; base = at; source = wanted; failed = null;
-      return { login: viewer, kept };
-    },
-    // The saved choice at the first use in a session. `force: true` busts the in-memory session token and re-verifies.
-    // Returns the login, or null when it cannot be used (`problem()` says why).
-    async restore({ source: wanted, apiBase, actor, request, force = false, requireActor = true }) {
-      const at = norm(apiBase);
-      if (!force && token && base === at && source === wanted && (!actor ? !requireActor : login.toLowerCase() === String(actor).toLowerCase())) return login;
-      reset();
-      if (!at || !wanted) return null;
-      if (!force && failed && failed.source === wanted && failed.base === at && Date.now() - failed.at < RETRY_MS) return null;
-      try {
-        if (requireActor && !actor) {
-          const err = new Error(t("Orbit Identity must identify your account before connecting to GitHub."));
-          err.code = "identity-required";
-          throw err;
-        }
-        const value = await tokenOf(wanted, at, undefined, actor);
-        login = await check(value, at, actor, request, requireActor); token = value; base = at; source = wanted; failed = null;
-        return login;
-      } catch (error) {
-        reset();
-        failed = { source: wanted, base: at, at: Date.now(), message: error?.message || t("GitHub could not be reached."), code: error?.code || "" };
-        return null;
-      }
-    },
-    // Why the last restore failed: { message, code }, or null.
-    problem: () => (failed ? { message: failed.message, code: failed.code } : null),
-    // Drops a live token after HTTP 401 so connected() immediately reflects disconnection.
-    invalidate,
-    // A client that carries the token, or null while not connected.
-    client({ request, cache, onFetch } = {}) {
-      const transport = request || http;
-      return token
-        ? createClient({
-            request: transport,
-            allowLoopbackHttp: allowLoopbackHttp(),
-            apiBase: base,
-            token,
-            cache,
-            onFetch,
-            onAuthError: error => invalidate(error?.message || "", "auth"),
-          })
-        : null;
-    },
-    disconnect() { if (source === "token" || readSecret(app)) writeSecret(app, null); memory = null; failed = null; reset(); },
-  };
-}
-
-// Explicit confirmation before storing or sending a GitHub token to a custom (non-api.github.com) host (V3-21).
-function confirmApiHost(app, targetBase) {
-  let host = "";
-  try { host = new URL(String(targetBase || "")).host; } catch { return Promise.resolve(false); }
-  if (!host || isGitHubCom(targetBase)) return Promise.resolve(true);
-  const { Modal } = require("obsidian");
-  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-  return new Promise(resolve => {
-    let settled = false;
-    const finish = answer => { if (!settled) { settled = true; resolve(answer); } };
-    class HostConfirmModal extends Modal {
-      onOpen() {
-        this.modalEl.classList.add("orbit-ui-modal", "mod-narrow");
-        this.titleEl.setText(t("Confirm GitHub API server"));
-        this.contentEl.createEl("p", {
-          cls: "setting-item-description",
-          text: t("Your GitHub token will be sent to {host} instead of api.github.com. Only continue if you trust this server.", { host }),
-        });
-        const actions = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
-        actions.createSpan({ cls: "orbit-ui-spacer" });
-        kit.button(actions, { label: t("Cancel"), variant: "quiet", onClick: () => { finish(false); this.close(); } });
-        const ok = kit.button(actions, { label: t("Confirm server"), variant: "primary", onClick: () => { finish(true); this.close(); } });
-        ok.dataset.action = "confirm";
-      }
-      onClose() { this.contentEl.empty(); finish(false); }
-    }
-    new HostConfirmModal(app).open();
-  });
-}
-
-// "Connect GitHub…": the three sources, explained. `onConnect({ source, token })` does the work and may throw; the
-// dialog shows the message and stays open.
-function openConnectDialog(app, { apiBase, onConnect }) {
-  const { Modal, Notice, Setting } = require("obsidian");
-  const kit = __orbitUse("orbit-core/collab/ui-kit.js");
-  const github = isGitHubCom(apiBase);
-  const host = (() => { try { return new URL(apiBase).host; } catch { return String(apiBase || ""); } })();
-  class ConnectModal extends Modal {
-    onOpen() {
-      this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-projects-connect");
-      this.titleEl.setText(t("Connect GitHub"));
-      const el = this.contentEl;
-      el.createEl("p", { cls: "setting-item-description", text: t("Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.", { host }) });
-      if (!github) {
-        el.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "warning" }, text: t("Custom server active: tokens pasted here will be sent to {host}.", { host }) });
-      }
-      let pasted = "";
-      const status = el.createDiv({ cls: "orbit-projects-connect-status" });
-      // The kit's loading state on the button that is checking; the dialog stays open on a refusal.
-      const attempt = async (source, button) => {
-        if (source === "token" && !github) {
-          const ok = await confirmApiHost(app, apiBase);
-          if (!ok) return;
-        }
-        status.textContent = t("Checking with GitHub…"); status.removeAttribute("data-tone");
-        button.disabled = true; button.classList.add("is-loading"); button.setAttribute("aria-busy", "true");
-        try {
-          const result = await onConnect({ source, token: source === "token" ? pasted : undefined });
-          this.close();
-          new Notice(result.kept === false ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: result.login }) : t("Connected as @{login}.", { login: result.login }));
-        } catch (error) {
-          status.textContent = error?.message || t("GitHub could not be reached."); status.dataset.tone = "error";
-        } finally { button.disabled = false; button.classList.remove("is-loading"); button.removeAttribute("aria-busy"); }
-      };
-      // One row per source (data-source: token, gh, git) with a kit Connect button; the pasted token is the primary way.
-      const row = (source, name, description, variant = "") => {
-        const setting = new Setting(el).setName(name).setDesc(description);
-        setting.settingEl.dataset.source = source;
-        if (source === "token") setting.addText(text => { text.inputEl.type = "password"; text.inputEl.autocomplete = "off"; text.inputEl.dataset.field = "token"; text.setPlaceholder("github_pat_…").onChange(value => { pasted = value; }); });
-        const button = kit.button(setting.controlEl, { label: t("Connect"), variant, onClick: () => attempt(source, button) });
-        return { setting, button };
-      };
-      row("token", t("Paste a token"), t("A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing."), "primary");
-      const cli = row("gh", t("Use the GitHub CLI"), t("Uses the account that gh auth login signed in on this computer."));
-      const git = row("git", t("Use the Git credential"), t("Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens."));
-      if (!github) for (const { setting, button } of [cli, git]) { setting.setDesc(t("Works only with github.com.")); setting.setDisabled?.(true); button.disabled = true; }
-    }
-    onClose() { this.contentEl.empty(); }
-  }
-  const modal = new ConnectModal(app);
-  modal.open();
-  return modal;
-}
-
-module.exports = { SECRET_ID, SOURCES, createConnection, confirmApiHost, openConnectDialog };
-
-},
-"orbit-projects/src/bindings.js": (module, exports) => {
-"use strict";
-// The team's project bindings: <Tools>/obsidian/projects.json (Orbit Projects 0.0.1, schema 1). A project id names a vault
-// folder and the GitHub repository it tracks:
-//
-//   { "schema": 1, "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit" } } }
-//
-// `docs` (optional) is the repository folder for published pages; without it a page goes to docs/human/zh-CN/ or
-// docs/human/en-US/ by the language of its text, as the team's repositories keep pages for people (publish.js).
-// The projects are an object keyed by id, so two maintainers' edits merge key by key. Only maintainers write the file
-// (through the plugin, in the canonical text of serialize()), and Orbit Sync protects <Tools>/ on members' devices. A
-// file that breaks any rule binds nothing: parse() reports one problem and an empty set, never a partial one.
-// Pure: no Obsidian imports, so the agent bridge and Node checks use the same rules.
-const { agentFolderOf } = __orbitUse("orbit-core/collab/vault-paths.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-
-const SCHEMA = 1;
-const FILE = "projects.json";
-const MAX_PROJECTS = 50;
-const MAX_BYTES = 16 * 1024;
-const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-// GitHub's own limits: an owner is 1–39 letters, digits and single hyphens; a repository name is letters, digits, ".", "-" and "_".
-const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
-
-const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const byteLength = text => new TextEncoder().encode(text).length;
-
-// A vault folder a project may bind: relative, no trailing slash, no empty, dot or hidden segment, and never inside
-// Archive/ or the collaboration store (whatever spelling the vault uses for them).
-function safeFolder(folder) {
-  if (typeof folder !== "string" || !folder || folder.length > 512 || folder !== folder.trim() || UNSAFE.test(folder)) return false;
-  const parts = folder.split("/");
-  if (parts.some(part => !part || part !== part.trim() || part.startsWith("."))) return false;
-  return !["archive", "store"].includes(agentFolderOf(folder));
-}
-// A repository folder for published pages ("docs", "docs/human"): relative segments without dots at their start.
-function safeDocs(docs) {
-  if (typeof docs !== "string" || !docs || docs.length > 200 || UNSAFE.test(docs)) return false;
-  return docs.split("/").every(part => part && part === part.trim() && !part.startsWith("."));
-}
-// One project, or an Error naming what is wrong with it. Unknown fields are dropped.
-function projectFrom(id, value) {
-  if (!ID.test(id)) return new Error(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
-  if (!plain(value)) return new Error(t("Project {id} must be an object.", { id }));
-  const name = typeof value.name === "string" ? value.name.trim() : "";
-  if (!name || name.length > 60) return new Error(t("Project {id} needs a name of 1 to 60 characters.", { id }));
-  if (!safeFolder(value.folder)) return new Error(t("Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.", { id }));
-  if (typeof value.repo !== "string" || !REPO.test(value.repo) || /\/\.{1,2}$/.test(value.repo)) return new Error(t("Project {id} needs a repository as owner/name.", { id }));
-  if (value.docs !== undefined && !safeDocs(value.docs)) return new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
-  return { name, folder: value.folder, repo: value.repo, ...(value.docs !== undefined ? { docs: value.docs } : {}) };
-}
-// The projects of a file value ({ schema, projects }), checked in full. Throws the first problem.
-function validate(value) {
-  if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) throw new Error(t("The projects file needs schema 1 and a projects object."));
-  const ids = Object.keys(value.projects);
-  if (ids.length > MAX_PROJECTS) throw new Error(t("At most {count} projects can be bound.", { count: MAX_PROJECTS }));
-  const projects = {};
-  for (const id of ids.sort()) {
-    const project = projectFrom(id, value.projects[id]);
-    if (project instanceof Error) throw project;
-    projects[id] = project;
-  }
-  const folders = Object.values(projects).map(project => project.folder);
-  if (new Set(folders).size !== folders.length) throw new Error(t("Two projects bind the same folder."));
-  if (byteLength(serialize({ projects }, false)) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-  return { schema: SCHEMA, projects };
-}
-// The file's canonical text: two-space JSON with sorted project ids and a final newline. `check` validates first.
-function serialize(value, check = true) {
-  const projects = check ? validate({ schema: SCHEMA, projects: value?.projects }).projects : value.projects;
-  const sorted = {};
-  for (const id of Object.keys(projects).sort()) sorted[id] = projects[id];
-  return JSON.stringify({ schema: SCHEMA, projects: sorted }, null, 2) + "\n";
-}
-// { projects, problem }: the bindings of a file's text. A missing file (null) binds nothing without a problem.
-function parse(text) {
-  if (text === null || text === undefined) return { projects: {}, problem: null };
-  try {
-    if (typeof text !== "string" || byteLength(text) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
-    return { projects: validate(JSON.parse(text)).projects, problem: null };
-  } catch (error) {
-    return { projects: {}, problem: error instanceof SyntaxError ? t("The projects file is not valid JSON.") : error.message };
-  }
-}
-// The project whose folder is the longest whole-segment prefix of `path`: { id, name, folder, repo, docs? } or null.
-function projectOf(projects, path) {
-  if (typeof path !== "string" || !plain(projects)) return null;
-  let best = null;
-  for (const [id, project] of Object.entries(projects)) {
-    if (path !== project.folder && !path.startsWith(`${project.folder}/`)) continue;
-    if (!best || project.folder.length > best.folder.length) best = { id, ...project };
-  }
-  return best;
-}
-// The projects after a vault folder moved from `from` to `to`, or null when no binding names that folder or one inside it.
-function renameFolder(projects, from, to) {
-  if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) return null;
-  let changed = false;
-  const next = {};
-  for (const [id, project] of Object.entries(projects || {})) {
-    const inside = project.folder === from || project.folder.startsWith(`${from}/`);
-    next[id] = inside ? { ...project, folder: to + project.folder.slice(from.length) } : project;
-    changed ||= inside;
-  }
-  return changed ? next : null;
-}
-
-module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, validate, serialize, parse, projectOf, renameFolder };
-
-},
-"orbit-core/collab/vault-paths.js": (module, exports) => {
-"use strict";
-
-/**
- * Shared agent-folder resolution for Orbit Collab vaults (`V3-32`).
- * Prefers exact target case before falling back to case-insensitive matching.
- */
-
-const AGENT_FOLDERS = Object.freeze({
-  archive: Object.freeze(["Archive"]),
-  attachments: Object.freeze(["Attachments", "attachments"]),
-  store: Object.freeze(["Collaboration", "collaboration"]),
-  guides: Object.freeze(["Guides", "guides", "materials"]),
-  memory: Object.freeze(["Memory", "memory"]),
-  templates: Object.freeze(["Templates", "templates"]),
-  tools: Object.freeze(["Tools", "tools"]),
-});
-
-const TEAM_CONFIG = "obsidian";
-const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]);
-
-const lower = value => String(value).toLowerCase();
-const firstSegment = path => String(path || "").split("/")[0];
-
-function namesOf(key) {
-  const names = AGENT_FOLDERS[key];
-  if (!names) throw new Error(`Unknown agent folder ${key}.`);
-  return names;
-}
-
-/**
- * Returns the root child spelling used for `key`, preferring exact canonical case first
- * so residual lowercase folders do not shadow migrated PascalCase folders (`V3-32`).
- */
-function resolveTop(rootNamesList, key) {
-  const names = namesOf(key);
-  const exact = new Set();
-  const folded = new Map();
-  for (const name of rootNamesList || []) {
-    if (typeof name !== "string" || !name) continue;
-    exact.add(name);
-    if (!folded.has(lower(name))) folded.set(lower(name), name);
-  }
-  for (const name of names) {
-    if (exact.has(name)) return name;
-  }
-  for (const name of names) {
-    if (folded.has(lower(name))) return folded.get(lower(name));
-  }
-  return names[0];
-}
-
-function rootNames(app) {
-  const children = app?.vault?.getRoot?.()?.children;
-  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
-}
-
-function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
-function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
-function attachmentInbox(rootNamesList) {
-  const top = resolveTop(rootNamesList, "attachments");
-  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
-}
-
-const AGENT_KEYS = new Map();
-for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
-  for (const name of names) {
-    if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
-  }
-}
-
-function agentFolderOf(path) {
-  const top = lower(firstSegment(path));
-  if (!top) return null;
-  return AGENT_KEYS.get(top) ?? null;
-}
-
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
-  const [pathTop, ...pathRest] = path.split("/");
-  const [folderTop, ...folderRest] = folder.split("/");
-  if (lower(pathTop) !== lower(folderTop)) return false;
-  const rest = pathRest.join("/");
-  const wanted = folderRest.join("/");
-  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
-}
-
-function spellAs(path, rootNamesList) {
-  const key = agentFolderOf(path);
-  if (!key) return path;
-  const segments = String(path).split("/");
-  segments[0] = resolveTop(rootNamesList, key);
-  return segments.join("/");
-}
-
-module.exports = {
-  AGENT_FOLDERS,
-  TEAM_CONFIG,
-  ATTACHMENT_INBOX,
-  resolveTop,
-  rootNames,
-  teamConfigFolder,
-  teamConfigPath,
-  attachmentInbox,
-  agentFolderOf,
-  within,
-  spellAs,
-};
-
-},
 "orbit-projects/src/catalog.js": (module, exports) => {
 "use strict";
 
@@ -4360,6 +5702,53 @@ const LOCAL_CATALOG = Object.freeze({
   "Waiting for Orbit Identity before editing team bindings.": "正在等待 Orbit Identity 加载完成，之后才能编辑团队项目绑定。",
   "Waiting for Orbit Identity before connecting or publishing.": "正在等待 Orbit Identity 加载完成后再连接 GitHub 或发布。",
   "Waiting for Orbit Identity…": "正在等待 Orbit Identity…",
+  "No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token.": "此设备未检测到已保存的 GitHub CLI 登录或 Git 凭据。请先在终端运行 gh auth login、使用 HTTPS 同步 Git，或直接粘贴令牌。",
+  "If you sync the vault as @{actor} while collaborating on GitHub repositories with @{viewer}, you can authorize @{viewer} on this device only.": "如果你以 @{actor} 同步此团队库，但使用 @{viewer} 协作访问 GitHub 仓库，可仅在当前设备上授权使用 @{viewer}。",
+  "Use @{viewer} on this device anyway (cross-account)": "仍使用 @{viewer} 连接此设备（跨账号协作）",
+  "Use synced GitHub identity (recommended)": "自动使用当前同步的 GitHub 身份（推荐）",
+  "Automatically reuses the local Git credential, GitHub CLI login, or saved token for @{actor} on this device.": "自动复用当前设备上 @{actor} 的本地 Git 凭据、GitHub CLI 登录或已保存令牌。",
+  "Automatically reuses your saved token, GitHub CLI login, or Git credential on this device.": "自动复用当前设备上已保存的令牌、GitHub CLI 登录或 Git 凭据。",
+  "Connect @{actor}": "连接 @{actor}",
+  "Detected local Git/GitHub CLI credentials for @{actor} — click above to enable in one step.": "已检测到本机 @{actor} 的 Git/GitHub CLI 凭据，点击上方按钮即可一键启用。",
+  "Detected local Git/GitHub CLI credentials on this device — click above to enable in one step.": "已检测到本机的 Git/GitHub CLI 凭据，点击上方按钮即可一键启用。",
+  "GitHub requires single sign-on (SSO) authorization for this organization. Authorize your token or GitHub CLI for SSO first.": "GitHub 要求先为此组织完成单点登录（SSO）授权。请先为你的令牌或 GitHub CLI 完成 SSO 授权。",
+  "This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions.": "当前 GitHub 令牌权限不足，无法执行此操作。请检查该令牌的仓库与账号权限范围。",
+  "Bind GitHub repository…": "绑定 GitHub 仓库…",
+  "Open project workspace": "打开项目工作区",
+  "Edit repository binding…": "编辑仓库绑定…",
+  "automatic GitHub identity (GitHub CLI)": "同步 GitHub 身份（GitHub CLI）",
+  "automatic GitHub identity (Git credential)": "同步 GitHub 身份（Git 凭据）",
+  "automatic GitHub identity (saved token)": "同步 GitHub 身份（已保存令牌）",
+  "automatic GitHub identity": "同步 GitHub 身份",
+  "Edit repository binding": "编辑仓库绑定",
+  "Bind GitHub repository": "绑定 GitHub 仓库",
+  "Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests.": "将团队库文件夹绑定到 GitHub 仓库，以便成员审阅拉取请求、跟踪议题并将文档发布为拉取请求。",
+  "Relative folder path in the vault (outside Archive and Collaboration).": "库内相对文件夹路径（不可位于 Archive 与 Collaboration 下）。",
+  "GitHub repository": "GitHub 仓库",
+  "Repository as owner/name (or paste its GitHub URL).": "填写 owner/name 格式的仓库名（或直接粘贴其 GitHub 链接）。",
+  "Display name in the project switcher.": "在项目切换器中显示的名称。",
+  "Project ID": "项目标识",
+  "1 to 40 lowercase letters, digits and hyphens.": "1 至 40 位小写字母、数字或连字符。",
+  "Published docs folder (optional)": "发布文档目录（可选）",
+  "Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language.": "留空则按页面语言自动发布到 docs/human/zh-CN/ 或 docs/human/en-US/。",
+  "Remove binding": "解除绑定",
+  "Project binding removed.": "已解除项目绑定。",
+  "Bind folder": "绑定文件夹",
+  "Another project already uses ID \"{id}\".": "已有其他项目使用了标识“{id}”。",
+  "Project binding updated.": "已更新项目绑定。",
+  "Bound {folder} to {repo}.": "已将 {folder} 绑定到 {repo}。",
+  "Connected as @{login} through {source} (vault identity: @{actor}).": "已通过{source}以 @{login} 连接（团队库身份：@{actor}）。",
+  "Bind a vault folder to a GitHub repository so members can review pull requests, track issues, and publish pages.": "将团队库文件夹绑定到 GitHub 仓库，以便成员审阅拉取请求、跟踪议题并发布页面。",
+  "Bind a folder…": "绑定文件夹…",
+  "Connected to GitHub as @{login} via {source}": "已通过{source}以 @{login} 连接 GitHub",
+  "No project folder is bound to a repository yet. Bind a vault folder to its GitHub repository to start reviewing pull requests and tracking issues.": "尚未将任何项目文件夹绑定到仓库。绑定团队库文件夹与 GitHub 仓库后，即可审阅拉取请求与跟踪议题。",
+  "Use synced GitHub identity: automatically reuses your Git credential, GitHub CLI login, or saved token on this device.": "自动使用同步身份：直接复用当前设备上的 Git 凭据、GitHub CLI 登录或已保存令牌。",
+  "Connect synced account (@{actor})": "一键关联当前同步账号 (@{actor})",
+  "Connect automatically": "一键自动连接",
+  "Detected local Git/GitHub CLI credentials for @{actor} — click to enable in one step.": "已检测到本机 @{actor} 的 Git/GitHub CLI 凭据，点击一键启用。",
+  "Detected local Git/GitHub CLI credentials on this device — click to enable in one step.": "已检测到本机的 Git/GitHub CLI 凭据，点击一键启用。",
+  "New issue": "新建议题",
+  "New issue on GitHub": "在 GitHub 上新建议题",
 });
 
 let catalogsRegistered = false;

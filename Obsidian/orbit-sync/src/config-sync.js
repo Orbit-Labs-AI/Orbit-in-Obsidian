@@ -254,6 +254,9 @@ class ConfigSync {
     this.reloadTimer = null; this.reloadsSince = 0; this.reloadingNow = false; this.reloadSettledAt = 0;
     this.pending.delete("reloads");
     this.trustCache.clear();
+    this.textAtCache?.clear();
+    this.trustContext = null;
+    this.trustHeadOid = "";
     this.trustAuthorityKey = "";
     cancelRestoreLeaves(this.app);
   }
@@ -261,7 +264,8 @@ class ConfigSync {
   // ---- Trust: who may change team configuration ----
 
   trustedMaintainers() {
-    return (this.state.maintainers?.length ? this.state.maintainers : []).map(login => String(login).toLowerCase());
+    const list = this.sync?.maintainers?.length ? this.sync.maintainers : (this.state.maintainers?.length ? this.state.maintainers : []);
+    return list.map(login => String(login).toLowerCase());
   }
   members() {
     const members = this.app.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.();
@@ -270,6 +274,9 @@ class ConfigSync {
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
 
   invalidateTrust(paths) {
+    this.trustContext = null;
+    this.trustHeadOid = "";
+    this.textAtCache?.clear();
     if (!this.trustCache.size) return;
     if (!Array.isArray(paths)) { this.trustCache.clear(); return; }
     if (!paths.length) return;
@@ -294,25 +301,74 @@ class ConfigSync {
       || (this.reloadSettledAt > 0 && Date.now() - this.reloadSettledAt < RELOAD_QUIET_MS);
   }
 
+  async syncTrustHead(callerContext = null) {
+    if (!this.git) return null;
+    const maintainers = this.trustedMaintainers(), members = this.members();
+    const authKey = `${maintainers.join(",")}\0${JSON.stringify(members)}`;
+    if (this.trustAuthorityKey && this.trustAuthorityKey !== authKey) {
+      this.trustCache.clear();
+      this.trustContext = null;
+      this.trustHeadOid = "";
+    }
+    this.trustAuthorityKey = authKey;
+    if (callerContext && callerContext._syncedHead && this.trustContext) return this.trustContext;
+    let headOid = callerContext?.headOid || trust.readHeadOidSync(this.git.cwd);
+    if (!headOid) {
+      try {
+        const out = (await this.git.text(["rev-parse", "--verify", "HEAD"], { ok: [0, 128] })).trim();
+        if (/^[0-9a-f]{40}$/i.test(out)) headOid = out.toLowerCase();
+      } catch { headOid = ""; }
+    }
+    if (headOid) {
+      if (this.trustHeadOid && this.trustHeadOid !== headOid) {
+        this.trustCache.clear();
+        this.trustContext = null;
+      }
+      this.trustHeadOid = headOid;
+    } else if (this.trustHeadOid) {
+      this.trustCache.clear();
+      this.trustContext = null;
+      this.trustHeadOid = "";
+    }
+    if (!this.trustContext) this.trustContext = { signatures: new Map(), headOid };
+    else if (headOid) this.trustContext.headOid = headOid;
+    if (callerContext) {
+      callerContext._syncedHead = true;
+      callerContext.headOid = this.trustContext.headOid;
+      if (this.trustContext.headState !== undefined) callerContext.headState = this.trustContext.headState;
+      if (this.trustContext.signers !== undefined) callerContext.signers = this.trustContext.signers;
+      if (this.trustContext.manifests !== undefined) callerContext.manifests = this.trustContext.manifests;
+    }
+    return this.trustContext;
+  }
+
   // { trusted, login, sha, untracked }: whether the committed content of a path is the maintainers' (trust.js: DAG +
   // allowed_signers), and the last maintainer commit of it. Cached until the next pull or undo.
   async authorship(path, context = null) {
     if (!this.git) return { trusted: false, login: "", sha: null, noGit: true };
     const maintainers = this.trustedMaintainers(), members = this.members();
     const authKey = `${maintainers.join(",")}\0${JSON.stringify(members)}`;
-    if (this.trustAuthorityKey && this.trustAuthorityKey !== authKey) this.trustCache.clear();
+    if (this.trustAuthorityKey && this.trustAuthorityKey !== authKey) {
+      this.trustCache.clear();
+      this.trustContext = null;
+      this.trustHeadOid = "";
+    }
     this.trustAuthorityKey = authKey;
-    if (!context && this.trustCache.has(path)) return this.trustCache.get(path);
+    if (this.trustCache.has(path)) return this.trustCache.get(path);
+    const shared = await this.syncTrustHead(context);
+    if (this.trustCache.has(path)) return this.trustCache.get(path);
     const result = await trust.authorship(this.git, path, maintainers, members, null, {
+      configDir: this.configDir,
       signersPaths: [this.teamPath("allowed_signers")],
       manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
-      context,
+      context: shared || context,
     });
     this.trustCache.set(path, result);
     return result;
   }
   async verifyObsidian(path, options = {}) {
     if (!this.git) return { trusted: false, reason: "no-git", login: "", sha: null, untracked: false };
+    const shared = await this.syncTrustHead(options.context || null);
     return trust.verifyObsidianArtifact(this.git, path, this.trustedMaintainers(), this.members(), {
       configDir: this.configDir,
       manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
@@ -323,6 +379,7 @@ class ConfigSync {
         return Buffer.from(await this.adapter.read(item), "utf8");
       },
       ...options,
+      context: shared || options.context,
     });
   }
   // The text of a shared file this device may use: never reads untrusted disk without Git, and checks authorship first.
@@ -345,13 +402,27 @@ class ConfigSync {
   // nothing for it). Every other failure throws. The Git wrapper never returns output that was cut short: a kill, a
   // timeout or a full buffer rejects.
   async textAt(sha, path) {
-    try { return (await this.git.run(["show", `${sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); }
+    const classified = policy.classify(path, this.configDir);
+    const classifiedKind = classified?.kind;
+    const canMemo = typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha)
+      && (classifiedKind === "config" || classifiedKind === "theme" || classifiedKind === "snippet"
+        || (classifiedKind === "managed" && classified.file !== "access" && classified.file !== "protection"));
+    const cacheKey = canMemo ? `${sha.toLowerCase()}\0${path}` : "";
+    if (cacheKey && this.textAtCache?.has(cacheKey)) return this.textAtCache.get(cacheKey);
+    let value;
+    try { value = (await this.git.run(["show", `${sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); }
     catch (error) {
       let listed = null;
       try { listed = await this.git.text(["ls-tree", "-z", "--name-only", sha, "--", path], { ok: [0] }); } catch { /* The read failed; the first error says why. */ }
-      if (listed === "") return null;
-      throw error;
+      if (listed === "") value = null;
+      else throw error;
     }
+    if (cacheKey) {
+      this.textAtCache ||= new Map();
+      if (this.textAtCache.size >= 512) this.textAtCache.delete(this.textAtCache.keys().next().value);
+      this.textAtCache.set(cacheKey, value);
+    }
+    return value;
   }
   async trustedJson(path) {
     const text = await this.trustedText(path);
@@ -863,6 +934,14 @@ class ConfigSync {
   async verifyPulledObsidian(paths, before = "") {
     if (!Array.isArray(paths) || !paths.length) return [];
     this.invalidateTrust(paths);
+    const hasConfigPaths = paths.some(p => typeof p === "string" && p.startsWith(`${this.configDir}/`));
+    if (!hasConfigPaths) return [];
+    if (this.git) {
+      await this.ensureState();
+      if ((!this.sync && !this.syncError) || paths.some(p => policy.classify(p, this.configDir)?.file === "sync")) {
+        await this.readSync();
+      }
+    }
     const context = { signatures: new Map() };
     const rolled = [];
     for (const path of paths) {
@@ -891,7 +970,10 @@ class ConfigSync {
 
   async verifyPluginBuild(id, context = null) {
     if (!this.git) return { ok: false, reason: "no-git", login: "" };
-    const ctx = context || { signatures: new Map() };
+    await this.ensureState();
+    if (!this.sync && !this.syncError) await this.readSync();
+    const shared = await this.syncTrustHead(context);
+    const ctx = shared || context || { signatures: new Map() };
     const dir = this.pluginDir(id);
     const manifests = await trust.loadManifests(this.git, this.trustedMaintainers(), this.members(), {
       manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
@@ -903,8 +985,7 @@ class ConfigSync {
     for (const record of manifests.byPlugin.get(id) || []) {
       for (const name of Object.keys(record.assets || {})) assetNames.add(name);
     }
-    let tracked = new Set();
-    try { tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", dir], { ok: [0, 128] })); } catch { tracked = new Set(); }
+    const tracked = await trust.listHeadPathsUnder(this.git, dir, ctx);
     let ok = true, failReason = "", failLogin = "", seenAny = false;
     for (const name of assetNames) {
       const filePath = `${dir}/${name}`;
@@ -969,7 +1050,12 @@ class ConfigSync {
   async headAppearance() {
     if (!this.git) return null;
     try {
-      const value = JSON.parse(await this.git.text(["show", `HEAD:${this.appearancePath}`], { ok: [0] }));
+      const headOid = trust.readHeadOidSync(this.git.cwd);
+      const raw = headOid
+        ? await this.textAt(headOid, this.appearancePath)
+        : await this.git.text(["show", `HEAD:${this.appearancePath}`], { ok: [0] });
+      if (raw == null) return null;
+      const value = JSON.parse(raw);
       return value && typeof value === "object" && !Array.isArray(value) ? value : null;
     } catch { return null; }
   }

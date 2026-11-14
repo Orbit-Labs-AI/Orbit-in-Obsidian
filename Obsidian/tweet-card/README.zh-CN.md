@@ -1,13 +1,13 @@
 # Orbit Cards
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 · [产品指南](../../docs/human/zh-CN/orbit-collab/navigation-and-content.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 [![Obsidian](https://img.shields.io/badge/Obsidian-%3E%3D1.5.0-7C3AED?logo=obsidian&logoColor=white)](#环境要求)
 
 **把链接单独粘贴成一行，Obsidian 就把它显示成一张卡片。**
 
-Orbit Cards（原名 Tweet Card，插件 ID 仍是 `orbit-tweet-card`）是一个 Obsidian 插件。它在实时预览和阅读视图中把链接显示为卡片：X（Twitter）帖子展示作者、正文、图片、视频、引用帖、链接预览、投票、X 文章和社区笔记；对你标记过的链接，还能显示 GitHub 的 Issue、PR、仓库和提交，以及其他网页。粘贴网址时会自动生成短链接。插件没有依赖；源码是 `src/` 中的各个模块，由套件的构建脚本打包成 `main.js`。它属于 Orbit 协作套件 [Orbit Collab](../orbit-collab-core/README.zh-CN.md)；也可以单独使用。
+Orbit Cards（原名 Tweet Card，插件 ID 仍是 `orbit-tweet-card`）是一个 Obsidian 插件。它在实时预览和阅读视图中把链接显示为卡片：X（Twitter）帖子展示作者、正文、图片、视频、引用帖、链接预览、投票、X 文章和社区笔记；对你标记过的链接，还能显示 GitHub 的 Issue、PR、仓库和提交，以及其他网页。粘贴网址时会自动生成短链接。插件无外部依赖；源码是 `src/` 中的各个模块，由 `Obsidian/orbit-collab-core/build.mjs` 打包生成 `main.js` 和带独立 `orbit-core-styles` 样式层的 `styles.css`。它属于 Orbit 协作套件 [Orbit Collab](../orbit-collab-core/README.zh-CN.md)；也可以单独使用。
 
 - [功能](#功能)
 - [环境要求](#环境要求)
@@ -49,8 +49,9 @@ Orbit Cards（原名 Tweet Card，插件 ID 仍是 `orbit-tweet-card`）是一�
 
 ```sh
 git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
-cd orbit-tools/Obsidian/tweet-card
-./install.sh /path/to/vault
+cd orbit-tools
+node Obsidian/orbit-collab-core/build.mjs
+./Obsidian/tweet-card/install.sh /path/to/vault
 ```
 
 然后在 Obsidian 中打开 **设置 → 第三方插件**，刷新已安装插件列表（或重启 Obsidian），打开 **Orbit Cards**。更新的方法相同；脚本不会改动库里的 `data.json` 和 `cache.json`。

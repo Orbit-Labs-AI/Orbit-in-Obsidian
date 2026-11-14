@@ -29,18 +29,30 @@ const ACTIVITY_KINDS = Object.freeze({
   edits: ["edit", "summary"],
   updates: ["assignment", "task", "decision", "agent", "release", "notice"],
 });
-const find = (table, value) => Object.keys(table).find(section => table[section].includes(value)) || "";
+const invert = table => {
+  const map = new Map();
+  for (const [section, list] of Object.entries(table)) for (const item of list) map.set(item, section);
+  return map;
+};
+const TODO_BY_CATEGORY = invert(TODO_CATEGORIES);
+const ACTIVITY_BY_KIND = invert(ACTIVITY_KINDS);
+const MENTION_CATEGORY_SET = new Set(MENTION_CATEGORIES);
+const NEWS_CATEGORY_SET = new Set(NEWS_CATEGORIES);
+const MENTION_REASON_SET = new Set(MENTION_REASONS);
+const KIND_FALLBACK = Object.freeze({ decision: "decisions", page: "reviews", sync: "system", release: "system" });
 // The To-do section of a reminder row, or "" for a row that is not a to-do (a mention or news).
 // Rows without a category fall back by kind (an older Identity's comment mentions carried only a sender and a comment).
 function todoSection(row) {
-  if (MENTION_CATEGORIES.includes(row?.category) || NEWS_CATEGORIES.includes(row?.category) || (row?.category === undefined && row?.sender && row?.commentId)) return "";
-  return find(TODO_CATEGORIES, row?.category) || { decision: "decisions", page: "reviews", sync: "system", release: "system" }[row?.kind] || "tasks";
+  const cat = row?.category;
+  if (MENTION_CATEGORY_SET.has(cat) || NEWS_CATEGORY_SET.has(cat) || (cat === undefined && row?.sender && row?.commentId)) return "";
+  return TODO_BY_CATEGORY.get(cat) || KIND_FALLBACK[row?.kind] || "tasks";
 }
 // The Activity section of an activity row, or of a mention reminder shown in Activity.
 function activitySection(row) {
-  if (MENTION_CATEGORIES.includes(row?.category) || MENTION_REASONS.includes(row?.reason)) return "mentions";
-  if (NEWS_CATEGORIES.includes(row?.category)) return "updates";
-  return find(ACTIVITY_KINDS, row?.kind) || "updates";
+  const cat = row?.category;
+  if (MENTION_CATEGORY_SET.has(cat) || MENTION_REASON_SET.has(row?.reason)) return "mentions";
+  if (NEWS_CATEGORY_SET.has(cat)) return "updates";
+  return ACTIVITY_BY_KIND.get(row?.kind) || "updates";
 }
 
 module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, NEWS_CATEGORIES, MENTION_REASONS, ACTIVITY_KINDS, todoSection, activitySection };

@@ -97,11 +97,16 @@ class TweetCardPlugin extends Plugin {
     void this.probeManagedVault();
     this.restyle();
     for (const doc of this.documents()) listen(this, doc);
-    this.registerEvent(this.app.workspace.on('window-open', (_, win) => {
-      applyStyle(win.document, this.settings);
-      listen(this, win.document);
+    this.registerEvent(this.app.workspace.on('window-open', (win, windowObj) => {
+      const doc = windowObj?.document || win?.doc || win?.document;
+      if (!doc) return;
+      applyStyle(doc, this.settings);
+      listen(this, doc);
     }));
-    this.registerEvent(this.app.workspace.on('window-close', (_, win) => this.windowClosed(win)));
+    this.registerEvent(this.app.workspace.on('window-close', (win, windowObj) => {
+      const targetWin = windowObj || win?.win || win;
+      if (targetWin) this.windowClosed(targetWin);
+    }));
 
     this.registerEditorExtension(editorExtension(this));
     this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
@@ -115,7 +120,17 @@ class TweetCardPlugin extends Plugin {
     for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
       this.registerEvent(this.app.workspace.on(name, () => this.suiteChanged()));
     }
-    this.registerEvent(this.app.workspace.on('orbit-projects:changed', () => this.refreshViews('content', 'github')));
+    this.registerEvent(this.app.workspace.on('orbit-projects:changed', () => {
+      if (this.store) {
+        for (const id of [...this.store.failures.keys()]) {
+          if (id.startsWith('github:')) this.store.failures.delete(id);
+        }
+        for (const [id, entry] of this.store.entries) {
+          if (id.startsWith('github:') && entry) entry.fetched = 0;
+        }
+      }
+      this.refreshViews('content', 'github');
+    }));
     this.registerEvent(this.app.workspace.on('orbit-access:changed', () => this.refreshViews('content')));
   }
 
@@ -301,7 +316,8 @@ class TweetCardPlugin extends Plugin {
       addControls(this, host);
       if (onChange) onChange();
     };
-    const known = force ? null : (this.store.peek(ref) || provider.local?.(ref, this.app) || (this.offline ? { state: 'offline' } : null));
+    const localHit = !force ? provider.local?.(ref, this.app) : null;
+    const known = force ? null : (localHit || this.store.peek(ref) || (this.offline ? { state: 'offline' } : null));
     show(known);
     if (!force && known && !known.stale) return;
     const load = () => {

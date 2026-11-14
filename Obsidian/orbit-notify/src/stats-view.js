@@ -92,14 +92,31 @@ function boardState(value) {
 // ---- Dates --------------------------------------------------------------------------------------------------------------
 // "short" 11/13 (axes), "day" 11月13日 (chips, captions), "long" with the weekday, and the year when it is not this one
 // or when `year` asks for it (both ends of a span across two years).
-const dateFormats = new Map();
+const dateFormats = new Map(), dateTextCache = new Map(), DATE_TEXT_MAX = 4096;
 function dateText(key, form = "day", year = false) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ""));
-  if (!match) return "";
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12), lang = language(), other = year || date.getFullYear() !== new Date().getFullYear();
-  const options = form === "short" ? { month: "numeric", day: "numeric" } : { month: lang === "en" ? "short" : "long", day: "numeric", ...(form === "long" ? { weekday: "short" } : {}), ...(other && form !== "short" ? { year: "numeric" } : {}) };
-  const id = `${lang}:${JSON.stringify(options)}`;
-  try { if (!dateFormats.has(id)) dateFormats.set(id, new Intl.DateTimeFormat(lang, options)); return dateFormats.get(id).format(date); } catch { return String(key); }
+  const raw = String(key || "");
+  if (raw.length !== 10 || raw.charCodeAt(4) !== 45 || raw.charCodeAt(7) !== 45) return "";
+  const y = Number(raw.slice(0, 4)), m = Number(raw.slice(5, 7)), d = Number(raw.slice(8, 10));
+  if (!(y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return "";
+  const lang = language(), nowYear = new Date().getFullYear(), other = Boolean(year || y !== nowYear);
+  const cacheKey = `${lang}:${form}:${other ? 1 : 0}:${raw}`;
+  const cached = dateTextCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const date = new Date(y, m - 1, d, 12);
+  const id = `${lang}:${form}:${other ? 1 : 0}`;
+  let out = raw;
+  try {
+    if (!dateFormats.has(id)) {
+      const options = form === "short"
+        ? { month: "numeric", day: "numeric" }
+        : { month: lang === "en" ? "short" : "long", day: "numeric", ...(form === "long" ? { weekday: "short" } : {}), ...(other ? { year: "numeric" } : {}) };
+      dateFormats.set(id, new Intl.DateTimeFormat(lang, options));
+    }
+    out = dateFormats.get(id).format(date);
+  } catch { out = raw; }
+  if (dateTextCache.size >= DATE_TEXT_MAX) dateTextCache.clear();
+  dateTextCache.set(cacheKey, out);
+  return out;
 }
 const rangeName = days => (days === 365 ? t("1 year") : t("{count} days", { count: days }));
 // A few days in a line: consecutive days as one span ("11月2日–11月5日"), at most four spans.
@@ -114,7 +131,7 @@ function dayList(days) {
 function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, notify, logger } = {}) {
   const doc = docOf(host), defs = new Map(catalog(model).map(def => [def.id, def])), version = Number.isSafeInteger(model?.version) ? model.version : 0;
   let choices = boardState(state), stats = null, day = null, editing = false, reading = 0, ended = false, filled = false, busy = false, filling = null;
-  let cache = { stats: null, series: [], scopes: [], estimated: new Set() }, columns = "";
+  let cache = { stats: null, series: [], scopes: [], estimated: new Set(), dayMap: new Map(), byId: new Map(), scopeIds: new Set(), slices: new Map() }, columns = "";
   const root = kit.el(host, "div", "orbit-notify-stats");
   const status = kit.el(root, "div", "orbit-notify-stats-status");
   const frame = kit.el(root, "div", "orbit-notify-stats-frame");
@@ -155,16 +172,29 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       try { series = stats ? model.series?.(stats) || [] : []; } catch { series = []; }
       try { scopes = stats ? model.scopes?.(stats) || [] : []; } catch { scopes = []; }
       const estimated = new Set(Array.isArray(stats?.coverage?.estimated) ? stats.coverage.estimated : []);
-      cache = { stats, series, scopes, estimated };
+      const dayMap = new Map();
+      const daysList = Array.isArray(stats?.days) ? stats.days : [];
+      for (let i = 0; i < daysList.length; i++) if (daysList[i]?.day) dayMap.set(daysList[i].day, { item: daysList[i], index: i });
+      const byId = new Map();
+      for (const item of scopes) if (item && !byId.has(item.id)) byId.set(item.id, item);
+      for (const item of series) if (item && !byId.has(item.id)) byId.set(item.id, item);
+      const scopeIds = new Set(scopes.map(item => item.id));
+      cache = { stats, series, scopes, estimated, dayMap, byId, scopeIds, slices: new Map() };
     }
     return cache;
   }
-  const entryOf = id => lists().series.find(item => item.id === id) || lists().scopes.find(item => item.id === id) || null;
+  function scopeSlice(scope) {
+    const c = lists(), key = scope || "";
+    let slice = c.slices.get(key);
+    if (!slice) { slice = { values: new Map(), bag: new Map() }; c.slices.set(key, slice); }
+    return slice;
+  }
+  const entryOf = id => lists().byId.get(id) || null;
   // The scope on screen: the stored one while the result knows it, else everything.
-  const scopeOf = () => (choices.scope && lists().scopes.some(item => item.id === choices.scope) ? choices.scope : null);
+  const scopeOf = () => (choices.scope && lists().scopeIds.has(choices.scope) ? choices.scope : null);
 
   // ---- Reading ----
-  async function read({ refresh = false, quiet = false } = {}) {
+  async function read({ refresh = false, quiet = false, keepDay = null } = {}) {
     if (ended) return null;
     const generation = ++reading, days = choices.range;
     busy = true;
@@ -185,9 +215,17 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     }
     if (generation !== reading || ended) return null;
     busy = false; root.classList.remove("is-reloading");
+    const prevStats = stats;
     stats = result && typeof result === "object" ? result : null;
-    if (day && !(stats?.days || []).some(item => item.day === day)) day = null;
-    render(); changed();
+    if (typeof keepDay === "string" && keepDay) day = keepDay;
+    if (day && !(stats && lists().dayMap.has(day))) day = null;
+    if (!refresh && !keepDay && stats && stats === prevStats && entries.size > 0 && !frame.hidden) {
+      grid.fit();
+      columns = grid.el.style.getPropertyValue("--orbit-ui-widget-cols");
+      changed();
+    } else {
+      render(); changed();
+    }
     if (!filled && typeof backfill === "function" && stats) fillIn();
     return stats;
   }
@@ -404,18 +442,31 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   }
   function context(entry, extra = {}) {
     const def = entry.def, tile = extra.tile || entry.tile, body = extra.body || tile?.body, size = extra.size || tile?.size || def.size, [wide, high] = sizeOf(size), scope = scopeOf();
-    const estimate = sizeOf(size), cell = 166, row = 148;
+    const estimate = sizeOf(size), cell = 166, row = 148, c = lists(), slice = scopeSlice(scope);
     return {
       stats, model, def, tile, body, scope, day, size, wide, high, choice: choices.choices[def.id] || EMPTY,
-      metrics: at => (at ? pick((stats?.days || []).find(item => item.day === at), scope) : pick(stats?.totals, scope)),
+      metrics: at => (at ? pick(c.dayMap.get(at)?.item, scope) : pick(stats?.totals, scope)),
       previous: () => (stats?.previous ? pick(stats.previous, scope) : null),
       // A day the result estimates (coverage.estimated) counts in no figure, so its line has no value there (null).
-      values: metric => (stats?.days || []).map(item => (lists().estimated.has(item.day) ? null : num(pick(item, scope)[metric]))),
-      estimated: at => lists().estimated.has(at),
+      values: metric => {
+        let arr = slice.values.get(metric);
+        if (!arr) {
+          arr = (stats?.days || []).map(item => (c.estimated.has(item.day) ? null : num(pick(item, scope)[metric])));
+          slice.values.set(metric, arr);
+        }
+        return arr;
+      },
+      memo: (key, compute) => {
+        if (slice.bag.has(key)) return slice.bag.get(key);
+        const value = compute();
+        slice.bag.set(key, value);
+        return value;
+      },
+      estimated: at => c.estimated.has(at),
       color: () => (scope ? entryOf(scope)?.color : null) || "var(--orbit-ui-data-accent)",
-      series: () => lists().series,
+      series: () => c.series,
       entry: id => entryOf(id),
-      dayIndex: () => (day ? (stats?.days || []).findIndex(item => item.day === day) : -1),
+      dayIndex: () => (day ? (c.dayMap.get(day)?.index ?? -1) : -1),
       date: (key, form) => dateText(key, form),
       range: () => t("Last {range}", { range: rangeName(choices.range) }),
       against: () => t("vs the {range} before", { range: rangeName(choices.range) }),
@@ -443,15 +494,23 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     const target = entries.get(id);
     if (target) draw(target);
   }
-  function setRange(days, { keepDay = false } = {}) {
-    if (!RANGES.includes(days) || (days === choices.range && !keepDay)) return;
+  function setRange(days, { keepDay = null } = {}) {
+    if (!RANGES.includes(days)) return;
+    if (days === choices.range && !keepDay) {
+      if (day !== null) {
+        day = null;
+        if (stats && !frame.hidden) redraw(def => def.days);
+        changed();
+      }
+      return;
+    }
     choices = { ...choices, range: days };
     if (!keepDay) day = null;
     save();
-    void read();
+    void read({ keepDay });
   }
   function setScope(id) {
-    const next = id && lists().scopes.some(item => item.id === id) ? id : null;
+    const next = id && lists().scopeIds.has(id) ? id : null;
     if (next === scopeOf()) return;
     choices = { ...choices, scope: next };
     save();
@@ -462,13 +521,12 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   // A day of the range is focused (again: unfocused); a day before the range widens the range to the shortest that holds it.
   function setDay(value) {
     if (!value || !stats) { if (day === null) return; day = null; redraw(def => def.days); changed(); return; }
-    if ((stats.days || []).some(item => item.day === value)) { day = day === value ? null : value; redraw(def => def.days); changed(); return; }
+    if (lists().dayMap.has(value)) { day = day === value ? null : value; redraw(def => def.days); changed(); return; }
     const to = stats.range?.to || "";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value)) || value > to) return;
     const back = Math.round((new Date(`${to}T12:00:00`) - new Date(`${value}T12:00:00`)) / 86400000) + 1, wider = RANGES.find(span => span >= back);
     if (!wider) return;
-    day = value;
-    setRange(wider, { keepDay: true });
+    setRange(wider, { keepDay: value });
     changed();
   }
 

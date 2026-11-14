@@ -282,3 +282,255 @@ exit 1
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("S9-01: createTransport and createClient always send User-Agent: Orbit-Projects/0.1.0, preventing GitHub 403 administrative rejection", async () => {
+  const seenAgents = [];
+  const strictGitHub = await listenServer((req, res) => {
+    const ua = String(req.headers["user-agent"] || "");
+    seenAgents.push(ua);
+    if (!ua) {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(JSON.stringify({ message: "Request forbidden by administrative rules. Please make sure your request has a User-Agent header." }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ login: "yhyfhgs" }));
+  });
+
+  try {
+    const transport = github.createTransport({ allowLoopbackHttp: true });
+    // Direct transport call with empty headers still injects default User-Agent.
+    const directRes = await transport({ url: `${strictGitHub.url}/user`, headers: {} });
+    assert.equal(directRes.status, 200);
+    assert.equal(seenAgents[0], github.USER_AGENT);
+    assert.equal(github.USER_AGENT, "Orbit-Projects/0.1.0");
+
+    // Explicit User-Agent (case-insensitive) is preserved without duplicate header keys.
+    await transport({ url: `${strictGitHub.url}/user`, headers: { "user-agent": "Custom-Agent/1.0" } });
+    assert.equal(seenAgents[1], "Custom-Agent/1.0");
+
+    // createClient through transport sends User-Agent and authenticates viewer cleanly.
+    const client = github.createClient({
+      request: transport,
+      apiBase: strictGitHub.url,
+      token: "ghp_strict_ua_token_123",
+      allowLoopbackHttp: true,
+    });
+    const viewer = await client.viewer();
+    assert.equal(viewer.login, "yhyfhgs");
+    assert.equal(seenAgents[2], "Orbit-Projects/0.1.0");
+  } finally {
+    strictGitHub.server.close();
+  }
+});
+
+test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-limit, and 403/404 repo access without leaking secrets", async () => {
+  const secretToken = "ghp_super_secret_token_do_not_leak";
+  let responseSpec = { status: 403, headers: {}, text: "{}" };
+  const client = github.createClient({
+    request: async () => responseSpec,
+    apiBase: "https://api.github.com",
+    token: secretToken,
+  });
+
+  // 1) 403 SAML SSO required
+  responseSpec = {
+    status: 403,
+    headers: { "x-github-sso": "required; url=https://github.com/orgs/Orbit-Labs-AI/sso?authorization_request=secret_sso_nonce" },
+    text: JSON.stringify({ message: "Resource protected by organization SAML enforcement." }),
+  };
+  await assert.rejects(
+    () => client.pulls("Orbit-Labs-AI/Orbit"),
+    err => {
+      assert.equal(err.code, "sso");
+      assert.equal(err.status, 403);
+      assert.match(err.message, /SSO/);
+      assert.ok(!err.message.includes("secret_sso_nonce"));
+      assert.ok(!err.message.includes(secretToken));
+      return true;
+    },
+  );
+
+  // 2) 403 insufficient fine-grained token permissions via header or /user 403
+  responseSpec = {
+    status: 403,
+    headers: { "x-accepted-github-permissions": "pull_requests=write; contents=write" },
+    text: JSON.stringify({ message: "Resource not accessible by personal access token" }),
+  };
+  await assert.rejects(
+    () => client.pulls("Orbit-Labs-AI/Orbit"),
+    err => err.code === "permissions" && err.status === 403 && !err.message.includes(secretToken),
+  );
+
+  responseSpec = { status: 403, headers: {}, text: JSON.stringify({ message: "Forbidden" }) };
+  await assert.rejects(
+    () => client.viewer(),
+    err => err.code === "permissions" && err.status === 403 && !/repository is private/i.test(err.message),
+  );
+
+  // 3) 403 secondary rate limit with retry-after + 429 rate limit
+  responseSpec = {
+    status: 403,
+    headers: { "retry-after": "45" },
+    text: JSON.stringify({ message: "You have exceeded a secondary rate limit." }),
+  };
+  await assert.rejects(
+    () => client.issues("Orbit-Labs-AI/Orbit"),
+    err => err.code === "rate" && err.status === 403 && err.reset > Date.now(),
+  );
+
+  responseSpec = { status: 429, headers: {}, text: "{}" };
+  await assert.rejects(
+    () => client.issues("Orbit-Labs-AI/Orbit"),
+    err => err.code === "rate" && err.status === 429,
+  );
+
+  // 4) Plain 403/404 on repository endpoint remains "access"
+  responseSpec = { status: 403, headers: {}, text: JSON.stringify({ message: "Repository access blocked" }) };
+  await assert.rejects(() => client.repo("Orbit-Labs-AI/Private"), err => err.code === "access" && err.status === 403);
+});
+
+test("S9-03: source 'auto' probes per-actor secretStorage -> gh -> git, isolates per-member device state, and supports cross-account override", async () => {
+  assert.deepEqual(auth.SOURCES, ["auto", "token", "gh", "git"]);
+  assert.deepEqual(settings.SOURCES, ["", "auto", "token", "gh", "git"]);
+  assert.equal(settings.DEFAULT_SETTINGS.source, "");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-auto-auth-"));
+  const ghPath = path.join(tmpDir, "gh");
+  const gitPath = path.join(tmpDir, "git");
+  const prevPath = process.env.PATH;
+
+  let currentActor = "yhyfhgs";
+  const tokenToViewer = {
+    ghp_owner_secret_token: "yhyfhgs",
+    ghp_sample_cli_token: "sample-reviewer",
+    ghp_maint_git_token: "sample-maintainer",
+    ghp_work_account_tok: "owner-work",
+  };
+
+  try {
+    fs.writeFileSync(ghPath, `#!/bin/sh
+case " $* " in
+  *" --user sample-reviewer "*) echo "ghp_sample_cli_token" ; exit 0 ;;
+  *" --user yhyfhgs "*) exit 1 ;;
+  *" --user sample-maintainer "*) exit 1 ;;
+  *) echo "ghp_work_account_tok" ; exit 0 ;;
+esac
+`, { mode: 0o755 });
+    fs.writeFileSync(gitPath, `#!/bin/sh
+INPUT="$(cat)"
+case "$INPUT" in
+  *"username=sample-maintainer"*) echo "password=ghp_maint_git_token" ; exit 0 ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+
+    process.env.PATH = `${tmpDir}:${prevPath || ""}`;
+    const app = createMockApp({
+      basePath: tmpDir,
+      files: {
+        "Tools/obsidian/sync.json": JSON.stringify({ maintainers: ["yhyfhgs"] }),
+        "Tools/obsidian/projects.json": JSON.stringify({
+          schema: 1,
+          projects: {
+            orbit: { name: "Orbit", folder: "产品与研发/Orbit", repo: "Orbit-Labs-AI/Orbit" },
+            docs: { name: "Docs", folder: "知识与指南/文档", repo: "Orbit-Labs-AI/Docs" },
+          },
+        }),
+      },
+      plugins: {
+        "orbit-identity": {
+          api: {
+            version: 1,
+            getActor: () => currentActor,
+            isAdmin: login => login === "yhyfhgs",
+            access: { can: () => ({ ok: true, enforced: true, owners: ["yhyfhgs"] }) },
+          },
+        },
+        "orbit-sync": { local: { gitBinary: gitPath } },
+      },
+      enabledPlugins: ["orbit-identity", "orbit-sync"],
+    });
+
+    // Seed scoped secret for yhyfhgs only; sample-reviewer uses gh; sample-maintainer uses git credential.
+    app.secretStorage.setSecret(
+      auth.secretKeyFor("yhyfhgs"),
+      JSON.stringify({ base: "https://api.github.com", token: "ghp_owner_secret_token" }),
+    );
+
+    const plugin = new OrbitProjectsPlugin(app, { id: "orbit-projects", dir: ".obsidian/plugins/orbit-projects", version: "0.1.0" });
+    await plugin.onload();
+    await plugin.loadBindings();
+    plugin.http = async ({ url, headers }) => {
+      const tok = String(headers.Authorization || "").replace(/^Bearer\s+/i, "");
+      if (url.endsWith("/user")) {
+        const login = tokenToViewer[tok];
+        return login ? { status: 200, headers: {}, text: JSON.stringify({ login }) } : { status: 401, headers: {}, text: "{}" };
+      }
+      return { status: 200, headers: {}, text: "[]" };
+    };
+
+    try {
+      // 1) yhyfhgs connects via auto -> resolves scoped secretStorage token.
+      const r1 = await plugin.connect({ source: "auto" });
+      assert.equal(r1.login, "yhyfhgs");
+      assert.equal(r1.resolvedSource, "token");
+      plugin.rememberProject("orbit");
+      await plugin.saving;
+
+      // 2) Switch actor to sample-reviewer -> does NOT inherit yhyfhgs's token; auto resolves via `gh --user sample-reviewer`.
+      currentActor = "sample-reviewer";
+      await plugin.syncActorSettings();
+      assert.equal(plugin.settings.source, "");
+      const r2 = await plugin.connect({ source: "auto" });
+      assert.equal(r2.login, "sample-reviewer");
+      assert.equal(r2.resolvedSource, "gh");
+      plugin.rememberProject("docs");
+      await plugin.saving;
+
+      // 3) Switch actor to sample-maintainer -> auto resolves via `git credential fill` (`username=sample-maintainer`).
+      currentActor = "sample-maintainer";
+      await plugin.syncActorSettings();
+      const r3 = await plugin.connect({ source: "auto" });
+      assert.equal(r3.login, "sample-maintainer");
+      assert.equal(r3.resolvedSource, "git");
+
+      // 4) External data.json overwrite does NOT clobber sample-reviewer's device-local preferences!
+      currentActor = "sample-reviewer";
+      await plugin.syncActorSettings();
+      app._pluginData = { source: "", openIn: "right", lastProject: "orbit" };
+      await plugin.onExternalSettingsChange();
+      assert.equal(plugin.settings.source, "auto");
+      assert.equal(plugin.settings.lastProject, "docs");
+
+      // 5) Cross-account mismatch: remove yhyfhgs's scoped secret so `gh` fallback returns `@owner-work`.
+      currentActor = "yhyfhgs";
+      await plugin.syncActorSettings();
+      app.secretStorage.deleteSecret(auth.secretKeyFor("yhyfhgs"));
+      plugin.connection.resetSession();
+
+      // Default connect strictly rejects mismatched login with `code === "actor-mismatch"`.
+      await assert.rejects(
+        () => plugin.connect({ source: "auto" }),
+        err => err instanceof auth.GitHubIdentityMismatchError
+          && err.code === "actor-mismatch"
+          && err.viewer === "owner-work"
+          && err.actor === "yhyfhgs",
+      );
+
+      // Explicit per-device cross-account authorization succeeds and persists expectedLogin on this device.
+      const cross = await plugin.connect({ source: "auto", allowAccountMismatch: true, expectedActor: "owner-work" });
+      assert.equal(cross.login, "owner-work");
+      assert.equal(plugin.expectedLogin, "owner-work");
+      plugin.connection.resetSession();
+      const restoredClient = await plugin.client();
+      assert.ok(restoredClient, "Restores cross-account session using saved expectedLogin");
+      assert.equal(plugin.connection.state().login, "owner-work");
+    } finally {
+      plugin.onunload();
+    }
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

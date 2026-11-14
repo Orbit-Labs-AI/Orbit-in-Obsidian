@@ -1,8 +1,8 @@
 # Orbit Identity
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 · [产品指南](../../docs/human/zh-CN/orbit-collab/identity-and-sync.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md)
 
-为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.4，随 Orbit 协作套件 0.0.4 发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions、Orbit Comments 和 Orbit Notify。** 这是署名约定，不是身份认证或角色系统。
+为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.9，随 Orbit 协作套件 0.0.9 发布（并在面向 0.1.0 的 0.1.0-dev.9 开发构建中持续更新）。请将所有已安装的 Orbit 插件同时更新。** 这是署名约定，不是身份认证或角色系统。
 
 ## 功能
 
@@ -18,7 +18,7 @@
 - 负责 Agent 页面的审阅（见 [Agent 页面审阅](#agent-页面审阅)）：状态保存在每个页面的 front matter 和首行红色横幅中，一项审阅决策记录每次审阅意见；`api.reviews` 让页面在待审阅、需修改、已修改和已通过之间流转，并返回其审阅历史。
 - 删除只是隐藏：`api.purge` 用不含内容的回执隐藏你自己的评论讨论串或决策，`api.restore` 从保留的事件中把它恢复；`api.archive` 把你自己的决策设为只读并单独列出。
 - 例行或后台事件不弹出通知：问题保留在状态栏和诊断中，已打开对话框的错误显示在对话框内。各对话框采用统一布局：顶部标题区、带小标题的分区、以横幅显示问题并用一句话说明解决办法，以及只有一个主要按钮的底栏。
-- 在样式表中提供共享的 **Orbit UI 组件库**（Orbit UI kit：按钮、彩色标签、卡片、对话框布局、属性列表和表单字段，以及共用的日期选择器和审阅样式；从 0.1.0-dev.6 起还有重新设计的六种样式、三种尺寸的按钮，以及核心模块 `ui-kit.js` 构建的分段控件、单行工具栏、搜索框、标签、弹出面板、开关、列表行、可折叠分组和表头），供 Board、Decisions、Comments、Notify、Identity 自己的对话框，以及从 0.1.0-dev.6 起的 Orbit Projects 和 Orbit Sync 使用；请与它们一起启用 Identity。
+- 提供共享的 **Orbit UI 组件库**（`ui-kit.js`：六种样式、三种尺寸的按钮，以及分段控件、单行工具栏、搜索框、彩色标签、卡片、弹出面板、开关、列表行、可折叠分组、表头、对话框布局、属性列表、表单字段、日期选择器和审阅样式）。从 `0.1.0-dev.9` 起，`build.mjs` 还会在每个插件的 `styles.css` 顶部注入独立的 `@layer orbit-tokens, orbit-primitives, orbit-plugin` 样式层，任何插件都不必等待 Identity 先加载样式；协作数据与服务仍由 Identity 提供，请将它与 Board、Decisions、Comments、Notify、Projects 和 Sync 一起启用。
 - 提供 API v1、按扫描范围工作的确定性扫描器、派生索引和仅追加历史。协作日志在存储文件变化和 Git 更新时刷新，另外每分钟检查一次，窗口隐藏时暂停；窗口聚焦时只重新读取 Git 身份。刷新请求共享同一个正在执行的操作。
 
 ## 要求与安装

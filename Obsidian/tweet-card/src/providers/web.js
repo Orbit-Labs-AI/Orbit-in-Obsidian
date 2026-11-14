@@ -61,12 +61,25 @@ async function fetchPage(ref) {
   // Not a page (a PDF, an image): the card keeps the short text.
   if (!/text\/html|application\/xhtml\+xml/i.test(type)) return { state: 'ok', data: { v: DATA, site: host, title: '', text: '' } };
   const html = decode(new Uint8Array(response.arrayBuffer).subarray(0, MAX_BYTES), type);
-  const end = html.search(/<\/head\s*>/i);
-  const doc = new DOMParser().parseFromString(end >= 0 ? html.slice(0, end) : html, 'text/html');
+  const bodyStart = html.search(/<body[\s>]/i);
+  const headEnd = html.search(/<\/head\s*>/i);
+  const cut = bodyStart >= 0 ? bodyStart : headEnd;
+  const doc = new DOMParser().parseFromString(cut >= 0 ? html.slice(0, cut) : html, 'text/html');
+  const metaValues = new Map();
+  for (const el of doc.querySelectorAll('meta')) {
+    const content = el.getAttribute('content');
+    if (!content || !content.trim()) continue;
+    for (const attr of ['property', 'name', 'itemprop']) {
+      const rawKey = el.getAttribute(attr);
+      if (!rawKey) continue;
+      const key = rawKey.trim().toLowerCase();
+      if (key && !metaValues.has(key)) metaValues.set(key, content);
+    }
+  }
   const meta = (...names) => {
     for (const name of names) {
-      const value = doc.querySelector(`meta[property="${name}"], meta[name="${name}"]`)?.getAttribute('content');
-      if (value && value.trim()) return value;
+      const value = metaValues.get(name.toLowerCase());
+      if (value) return value;
     }
     return '';
   };

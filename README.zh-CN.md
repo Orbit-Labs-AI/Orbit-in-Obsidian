@@ -90,12 +90,13 @@ cd "Orbit Tools/Obsidian/tweet-card"
 - **归档保留原目录结构。** 拖进 `Archive`（或从右键菜单归档）的条目会移到 `Archive/<原路径>`，复用已有的归档文件夹；不会重复创建文件夹，每次拖放都可撤销。
 - **隐藏项放在 Agent 区。** `.claude`、`.agents`、`.github` 等名称以点开头的文件和文件夹默认显示在 Agent 区；每一项都可以改放到任意一个区，或者隐藏。
 - **可共享、可撤销。** 仓库规则保存在 `.split-explorer`，更改记录和还原点保存在 `.split-explorer-history/`。用 Git 跟踪这些文件即可共享；撤销会保护后来的编辑，恢复前会显示预览。
-- **仍是 Obsidian 的文件列表。** 排序、筛选框、带文件夹高亮的拖放、重命名和 Iconic 图标在每个视图中都可用。
+- **仍是 Obsidian 的文件列表。** 右键呼出的“本栏选项”（新建文件夹、支持日期前缀识别的排序规则、全部折叠、全部展开、自动定位当前文件）、支持原生文件夹右键菜单的 26 px 横向滚动目录图标、带文件夹高亮的拖放、重命名和 Iconic 图标在每个视图中都可用。
 - **属于 Orbit 套件。** 与 Orbit 插件一起使用时，它跟随 Identity 的界面语言和成员的 GitHub 登录名（也用来展开成员自己的文件夹），Orbit Sync 的团队设置（例如维护者对隐藏项的选择）会同步到每台设备；单独使用时与以前一样。
 
 快速开始：
 
 ```sh
+node "Orbit Tools/Obsidian/orbit-collab-core/build.mjs"
 cd "Orbit Tools/Obsidian/split-explorer"
 ./install.sh /path/to/vault
 ```
@@ -104,13 +105,15 @@ cd "Orbit Tools/Obsidian/split-explorer"
 
 ### Orbit 协作插件
 
-十个独立插件协同工作，其中六个共用版本化的身份／日志协议。Identity 提供署名及提醒，Board 提供协作，Decisions 提供投票，Comments 提供评论服务及全部讨论线程，Notify 将 Git 动态和现有收件箱接入系统横幅，Sync 通过 Git 提交、合并并推送笔记库并共享团队配置，Orbit Split View 把文件列表分为 Human 区和 Agent 区，Diagrams 用主题的颜色绘制 Mermaid 图表并适应所在空间，Orbit Cards（原名 Tweet Card）把 X 帖子、GitHub 条目和网页显示为卡片，Orbit Projects 把项目文件夹绑定到 GitHub 仓库。Git 分发不可变事件文件及每个插件的三个构建文件。身份、设备绑定和投递回执留在各设备上；同一 GitHub 账号在各处都应一致的内容（已读、已归档的待办、提醒回执、打开的标签页）作为账号状态跟随该账号到它的每台设备。
+十个独立插件基于 [`Obsidian/orbit-core`](Obsidian/orbit-core/README.zh-CN.md)（零依赖共享运行时、UI 组件、独立注入样式层、构建打包器与 CLI 传输层）与 [`Obsidian/orbit-collab-core`](Obsidian/orbit-collab-core/README.zh-CN.md)（版本化协作协议、构建入口与本地 Agent 路由）协同工作。Identity 提供署名、目录权限规则与提醒，Board 提供多视图任务协同，Decisions 提供去中心化投票，Comments 提供页边便签讨论与 Git 变更轨，Notify 将 Git 动态和收件箱接入系统横幅并提供经校准的团队活跃度面板，Sync 通过 Git 提交、合并并推送笔记库并共享团队配置，Orbit Split View 把文件列表分为 Human 区和 Agent 区，Diagrams 用主题的颜色绘制 Mermaid 图表并适应所在空间，Orbit Cards（原名 Tweet Card）把 X 帖子、GitHub 条目和网页显示为卡片，Orbit Projects 通过零配置 Git 身份自动匹配把项目文件夹绑定到 GitHub 仓库。Git 分发不可变事件文件及每个插件自包含 `orbit-core-styles` 样式层的三个构建文件（`main.js`、`manifest.json`、`styles.css`）。身份、设备绑定和投递回执留在各设备上；同一 GitHub 账号在各处都应一致的内容（已读、已归档的待办、提醒回执、打开的标签页）作为账号状态跟随该账号到它的每台设备。
 
 Comments 以正文旁页边的便签显示讨论，无需右键即可显示选区操作，实时渲染 Markdown／LaTeX，重叠作者的身份色下划线分层显示，并在文档、任务、决策线程间共享赞同／不赞同、回复和解决状态。建议快捷键：**Mod+Shift+M**。不确定的来源映射会被拒绝，而不是猜测。Notify 只读不写地读取 Git 历史：其他成员提到你（包括 `@all`）、评论或编辑你写的内容或你的页面、回复你或记录决策结果时，合并弹出一个原生横幅；它还投递提醒和 Agent 审阅请求，合并连续更新，支持延后，且不回退到居中弹窗。可见性仍由权限和专注模式控制。同一账号的每台设备显示相同的动态历史，新设备会安静地载入最近 30 天的动态。成员仍在编辑某个章节时，文字在几秒内同步，但通知会等到编辑完成后才发出，其他人会在笔记上看到“@x 正在编辑”。插件设置是从维护者设备共享的团队设置并即时生效，维护者的侧栏在启动时成为团队布局，冲突以从你的角度出发的简洁卡片显示（**保留我的** · **用 @x 的** · **两者都保留**）。安装新版本后，每位成员都会收到附带可复制 Agent 提示词的更新待办。**验收尚未完成：**2026-10-20 的隔离 Obsidian 检查已通过，但系统横幅的实际显示、Windows 及真实双设备同步仍未验证；详见[验收记录（英文）](docs/orbit-upgrade-verification.md)。
 
 十个插件都默认使用简体中文，可在 Identity 中选择 English。新的正式任务保留原文，存储在个人 Markdown 文档中；权限属于本地协作保护，不是仓库访问控制。
 
-这些插件作为套件 **Orbit Collab** 一起发布，当前为 [**0.0.5**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.5)：Identity、Board、Decisions 为 0.0.5；Comments、Notify、Sync 为 0.0.4；Orbit Split View 为 0.0.6；Diagrams 为 0.0.2，是套件的第八个插件。Tweet Card（此前单独发布到 0.0.4）随套件 0.0.6 加入，成为第九个插件；0.1.0 开发版把它改名为 Orbit Cards，并加入第十个插件 Orbit Projects。每次发布的套件版本和各插件版本记录在 [`suite.json`](Obsidian/orbit-collab-core/suite.json)；插件只在发布的文件有变化时升版本（[版本规则（英文）](docs/releases.md#orbit-collab-versions)）。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
+完整产品指南与技术契约请参阅 **[Orbit Tools 文档库](docs/README.md)**：[简体中文产品指南](docs/human/zh-CN/orbit-collab/index.md)、[English Product Guides](docs/human/en-US/orbit-collab/index.md) 与 [Agent 与工程规范（英文）](docs/agent/orbit-collab/README.md)。
+
+这些插件作为套件 **Orbit Collab** 一起发布，最新正式版本为 **0.0.9**（Identity、Board、Decisions 为 0.0.9；Comments、Notify、Sync 为 0.0.8；Orbit Split View 为 0.0.7；Diagrams 为 0.0.2；Orbit Cards 为 0.0.5；`orbit-collab` 分支 **0.1.0-dev.9** 开发构建新增第十个插件 Orbit Projects 0.0.1）。每次发布的套件版本和各插件版本记录在 [`suite.json`](Obsidian/orbit-collab-core/suite.json)；插件只在发布的文件有变化时升版本（[版本规则（英文）](docs/releases.md#orbit-collab-versions)）。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build
@@ -187,18 +190,19 @@ Orbit Tools/
 ├── Hooks/
 │   └── translator/              # Translator：源码、安装器、文档与测试
 ├── Obsidian/
-│   ├── orbit-identity/          # 身份、成员卡片和新笔记署名
-│   ├── orbit-board/             # 共享任务看板与讨论
+│   ├── orbit-core/              # 共享基础层：运行时、UI 组件、样式层、打包器与 CLI 传输
+│   ├── orbit-collab-core/       # 套件清单、共享协议、构建入口与本地 Agent 路由
+│   ├── orbit-identity/          # 身份、成员卡片、目录负责人规则与新笔记署名
+│   ├── orbit-board/             # 共享多视图任务看板与讨论
 │   ├── orbit-decisions/         # Markdown 投票和决策管理
-│   ├── orbit-comments/          # 页边便签、讨论线程、回应及来源下划线
-│   ├── orbit-notify/            # Git 动态、原生桌面横幅与通知收件箱
+│   ├── orbit-comments/          # 页边便签、讨论线程、回应及 Git 变更轨
+│   ├── orbit-notify/            # Git 动态、原生桌面横幅、通知收件箱与团队活跃度统计
 │   ├── orbit-sync/              # 桌面端 Git 同步、合并与共享插件设置
 │   ├── orbit-personal/          # Orbit Personal：给个人笔记库用的五个插件，有自己的源码
 │   ├── orbit-projects/          # Orbit Projects：把项目文件夹绑定到 GitHub 仓库
-│   ├── orbit-collab-core/       # 共享协议、构建及离线检查（不是插件）
-│   ├── diagrams/                # Diagrams（Orbit Collab 插件）：Obsidian 插件、安装器与文档
-│   ├── split-explorer/          # Orbit Split View：Obsidian 插件、安装器、文档与测试
-│   └── tweet-card/              # Orbit Cards，原名 Tweet Card（Orbit Collab 插件）：源码、安装器、文档与测试
+│   ├── diagrams/                # Diagrams（Orbit Collab 插件）：源码、安装器与文档
+│   ├── split-explorer/          # Orbit Split View：源码、安装器、文档与测试
+│   └── tweet-card/              # Orbit Cards，原名 Tweet Card：源码、安装器、文档与测试
 ├── Gateways/
 │   └── wechat-gateway/          # 独立微信网关、测试与指南
 ├── Pi/
@@ -206,10 +210,10 @@ Orbit Tools/
 │   ├── pi-notify/               # macOS 通知与 Pi 适配器
 │   └── rich-markdown/           # 丰富 Markdown／公式、本地输入辅助与私密预览
 ├── scripts/                     # 发布规则检查与离线测试
-└── docs/releases.md             # 独立分支、补丁发布及里程碑授权（英文）
+└── docs/                        # 中英双语产品指南（human/zh-CN、human/en-US）、Agent 规范与 releases.md
 ```
 
-每个工具都自成一体，内部结构见各自的文档，例如 [Translator 架构](Hooks/translator/docs/architecture.md)（英文）。运行时数据，包括个人配置、翻译历史、会话日志和自动生成的类型声明，都保留在本机，并被 Git 忽略。
+每个工具都自成一体，内部结构见 [docs/README.md](docs/README.md) 或各自的文档，例如 [Translator 架构](Hooks/translator/docs/architecture.md)（英文）。运行时数据，包括个人配置、翻译历史、会话日志和自动生成的类型声明，都保留在本机，并被 Git 忽略。
 
 ## 开发
 
@@ -229,7 +233,7 @@ cd Obsidian/tweet-card
 npm test
 ```
 
-Diagrams 没有依赖，也没有构建步骤；它的检查需要 Node.js 22.19 或更高版本，只检查语法。渲染效果在隔离的测试库中人工检查，详见其[开发与测试](Obsidian/diagrams/README.zh-CN.md#开发与测试)一节：
+Diagrams 没有第三方 npm 依赖，由 `Obsidian/orbit-collab-core/build.mjs` 从 `src/` 打包生成 `main.js`；离线检查需要 Node.js 22.19 或更高版本。渲染效果同时在隔离的测试库中检查，详见其[开发与测试](Obsidian/diagrams/README.zh-CN.md#开发与测试)一节：
 
 ```sh
 cd Obsidian/diagrams

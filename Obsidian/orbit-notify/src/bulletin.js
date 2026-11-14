@@ -65,6 +65,8 @@ const VERBS = { created: "created {item}", edited: "edited {item}", moved: "move
   task: "created the task {item}", assigned: "assigned {item} to {name}", completed: "completed {item}", review: "asked for a review of {item}",
   approved: "approved {item}", changes: "requested changes to {item}", release: "released {item}" };
 const editKey = row => (row.type === "edited" && row.base ? `e\u0000${row.base}:${row.start}\u0000${row.last}:${row.gitPath}` : row.type === "created" && row.last ? `c\u0000${row.last}:${row.gitPath}` : "");
+const SEARCH_TEXTS = new WeakMap();
+const FEED_MEMO_MAX = 12;
 
 class BulletinView extends ItemView {
   constructor(leaf, plugin) {
@@ -72,8 +74,9 @@ class BulletinView extends ItemView {
     this.activeSince = 0; this.activeMs = 0; this.shownHead = ""; this.data = null;
     // The view's mode ("feed" or "stats", from the device's state on open) and the dashboard, made on its first showing.
     this.mode = "feed"; this.board = null; this.feedRead = false;
-    // Body checks of this read (by the two versions they compared) and the aggregate rows unfolded to their files.
+    // Body checks of this read (by the two versions they compared), memoized feed slices and keyed DOM rows.
     this.checks = new Map(); this.expanded = new Set();
+    this.feedMemo = new Map(); this.countsMemo = new Map(); this.rowNodes = new Map();
   }
   getViewType() { return BULLETIN; }
   getDisplayText() { return t("Team activity"); }
@@ -98,6 +101,7 @@ class BulletinView extends ItemView {
   }
   async onClose() {
     this.track(null); this.generation++; this.drawing++; this.end?.disconnect(); this.resizer?.disconnect();
+    this.feedMemo.clear(); this.countsMemo.clear(); this.rowNodes.clear();
     this.board?.destroy(); this.board = null;
     // Only the member's own close of a tab they looked at is a visit: on 自上次查看, after it was the active tab for
     // VISIT_MS. A reload or an unload of the plugin closes the view as well, before the plugin's onunload: the plugin's
@@ -280,6 +284,7 @@ class BulletinView extends ItemView {
     const generation = ++this.generation;
     this.feedRead = true;
     this.drawing++; this.end?.disconnect(); this.end = null; this.data = null; this.checks.clear(); this.expanded.clear();
+    this.feedMemo.clear(); this.countsMemo.clear(); this.rowNodes.clear();
     this.labels();
     this.body.replaceChildren();
     const loading = kit.el(this.body, "div", "orbit-notify-bulletin-loading");
@@ -297,16 +302,44 @@ class BulletinView extends ItemView {
     this.data = data; this.shownHead = data.head;
     this.render();
   }
+  filterKey(state = this.state()) {
+    const members = state.members.length > 1 ? [...state.members].sort().join(",") : state.members[0] || "";
+    const hidden = state.hidden.length > 1 ? [...state.hidden].sort().join(",") : state.hidden[0] || "";
+    return `${this.data?.actor || ""}\u0000${state.own ? 1 : 0}\u0000${members}\u0000${hidden}\u0000${String(this.query || "").trim().toLocaleLowerCase()}`;
+  }
+  feedModel(state = this.state()) {
+    const data = this.data, fKey = this.filterKey(state);
+    let entry = this.feedMemo.get(fKey);
+    if (!entry || entry.data !== data) {
+      const needle = String(this.query || "").trim().toLocaleLowerCase();
+      const memberSet = state.members.length ? new Set(state.members) : null;
+      const hiddenSet = new Set(state.hidden);
+      const events = data.events.filter(event => feed.passes(event, { actor: data.actor, own: state.own, members: state.members, memberSet, hidden: state.hidden, hiddenSet, query: this.query, needle, lowerText: item => this.lowerSearchText(item) }));
+      const rows = feed.aggregate(events), repeated = feed.repeatedNames(rows);
+      entry = { data, fKey, rows, repeated, grouped: new Map() };
+      if (this.feedMemo.size >= FEED_MEMO_MAX) this.feedMemo.delete(this.feedMemo.keys().next().value);
+      this.feedMemo.set(fKey, entry);
+    } else {
+      this.feedMemo.delete(fKey);
+      this.feedMemo.set(fKey, entry);
+    }
+    let grouped = entry.grouped.get(state.grouping);
+    if (!grouped) {
+      grouped = feed.groupRows(entry.rows, state.grouping);
+      entry.grouped.set(state.grouping, grouped);
+    }
+    return { fKey, rows: entry.rows, repeated: entry.repeated, grouped };
+  }
   // Filters and groups what was read and draws the first page; no Git read. Body checks already made are kept.
   render() {
     const drawing = ++this.drawing;
     this.end?.disconnect(); this.end = null;
     this.labels(); this.chips();
     if (!this.data || !this.body) return;
-    const state = this.state(), data = this.data;
-    const events = data.events.filter(event => feed.passes(event, { actor: data.actor, own: state.own, members: state.members, hidden: state.hidden, query: this.query, text: event => this.searchText(event) }));
-    this.rows = feed.aggregate(events); this.repeated = feed.repeatedNames(this.rows);
-    this.groups = feed.groupRows(this.rows, state.grouping).map(group => ({ ...group, count: group.rows.length, ui: null, skipped: [], shown: 0 }));
+    const state = this.state(), model = this.feedModel(state);
+    this.activeFilterKey = model.fKey;
+    this.rows = model.rows; this.repeated = model.repeated;
+    this.groups = model.grouped.map(group => ({ ...group, count: group.rows.length, ui: null, skipped: [], shown: 0, unfolding: null }));
     this.queue = this.groups.flatMap(group => group.rows.map(row => ({ group, row })));
     this.cursor = 0; this.drawnRows = 0;
     this.body.replaceChildren();
@@ -334,6 +367,16 @@ class BulletinView extends ItemView {
   searchText(event) {
     const title = event.path ? `${feed.basename(event.path)} ${event.path}` : "";
     return [title, event.title || "", event.topic?.title || "", event.folder || ""].join(" ");
+  }
+  lowerSearchText(event) {
+    if (event && typeof event === "object") {
+      const hit = SEARCH_TEXTS.get(event);
+      if (hit !== undefined) return hit;
+      const value = this.searchText(event).toLocaleLowerCase();
+      SEARCH_TEXTS.set(event, value);
+      return value;
+    }
+    return this.searchText(event).toLocaleLowerCase();
   }
   folded(key) { return this.state().folds[key] === false; }
 
@@ -402,22 +445,28 @@ class BulletinView extends ItemView {
   }
   // A folded group that the cursor passed draws its rows when it opens, a page at a time.
   async unfold(group) {
-    const drawing = this.drawing, rows = group.skipped.splice(0, PAGE);
-    if (!rows.length) return;
-    await this.plugin.checkBulletinRows(this.plugin.bulletinPending(rows, this.checks), this.checks);
-    if (drawing !== this.drawing || !group.ui) return;
-    group.ui.body.querySelector(":scope > .orbit-notify-feed-more")?.remove();
-    for (const row of rows) {
-      const shown = this.plugin.settleBulletinRow(row, this.checks, this.state().hidden);
-      for (const item of shown?.split ? shown.members : shown ? [shown] : []) { this.drawRow(group.ui.body, item); group.shown++; }
-      if (shown?.split) { group.count += shown.members.length - 1; group.ui.setCount(group.count); }
-      if (!shown) this.drop(group);
-    }
-    if (group.skipped.length) {
-      const more = kit.button(group.ui.body, { label: t("Show {count} older", { count: group.skipped.length }), variant: "quiet", size: "small", onClick: () => { void this.unfold(group); } });
-      more.classList.add("orbit-notify-feed-more");
-    }
-    this.times();
+    if (group.unfolding) return group.unfolding;
+    const run = (async () => {
+      const drawing = this.drawing, rows = group.skipped.splice(0, PAGE);
+      if (!rows.length) return;
+      await this.plugin.checkBulletinRows(this.plugin.bulletinPending(rows, this.checks), this.checks);
+      if (drawing !== this.drawing || !group.ui) return;
+      if (this.folded(group.key)) { group.skipped.unshift(...rows); return; }
+      group.ui.body.querySelector(":scope > .orbit-notify-feed-more")?.remove();
+      for (const row of rows) {
+        const shown = this.plugin.settleBulletinRow(row, this.checks, this.state().hidden);
+        for (const item of shown?.split ? shown.members : shown ? [shown] : []) { this.drawRow(group.ui.body, item); group.shown++; }
+        if (shown?.split) { group.count += shown.members.length - 1; group.ui.setCount(group.count); }
+        if (!shown) this.drop(group);
+      }
+      if (group.skipped.length) {
+        const more = kit.button(group.ui.body, { label: t("Show {count} older", { count: group.skipped.length }), variant: "quiet", size: "small", onClick: () => { void this.unfold(group); } });
+        more.classList.add("orbit-notify-feed-more");
+      }
+      this.times();
+    })();
+    group.unfolding = run;
+    try { await run; } finally { if (group.unfolding === run) group.unfolding = null; }
   }
   foldAll() {
     const groups = this.groups || [], fold = !groups.every(group => this.folded(group.key)), folds = { ...this.state().folds };
@@ -523,13 +572,32 @@ class BulletinView extends ItemView {
   // One row on the grid: avatar, kind icon, the sentence (actor, verb, item, stats), folder and time; the actions take the
   // time's place on hover or focus; the second line says what changed. Aggregate rows unfold to their files.
   drawRow(parent, row, { sub = false } = {}) {
+    const unitsNow = this.folderUnits || 22;
+    const cacheKey = !sub && row.key
+      ? `${this.activeFilterKey || ""}\u0000${language()}\u0000${row.key}\u0000${row.type}:${row.at}:${row.count || 0}:${row.added || 0}:${row.removed || 0}:${row.sentence || ""}:${row.removedSentence || ""}:${row.members?.length || 0}`
+      : "";
+    if (cacheKey) {
+      const cached = this.rowNodes.get(cacheKey);
+      if (cached && !cached.isConnected) {
+        if (cached.dataset.units !== String(unitsNow)) {
+          cached.dataset.units = String(unitsNow);
+          const folderCell = cached.querySelector(".orbit-notify-feed-folder[data-folder]");
+          if (folderCell) folderCell.textContent = feed.folderLabel(folderCell.dataset.folder, unitsNow);
+        }
+        const toggleable = cached.hasAttribute("aria-expanded");
+        if (toggleable) cached.setAttribute("aria-expanded", String(this.expanded.has(row.key)));
+        parent.appendChild(cached);
+        if (toggleable && this.expanded.has(row.key)) this.subRows(cached, row);
+        return cached;
+      }
+    }
     const said = this.describe(row), roster = this.data?.roster || [], api = this.plugin.provider();
     const opens = said.open === true ? event => this.activate(row, event) : said.open === "toggle" ? () => this.toggle(row, node) : null;
     const node = kit.row(parent, opens ? { onOpen: opens } : {});
     node.classList.add("orbit-notify-feed-row"); if (sub) node.classList.add("is-sub");
     // Stable hooks for agents, tests and the members' guide: the kind of activity (a type of team-feed.js, or "files"),
     // the page's vault path on a row that stands for a page, the record's ID, the actor and the time.
-    Object.assign(node.dataset, { kind: row.type, at: String(row.at), login: row.login || "", key: row.key || "" });
+    Object.assign(node.dataset, { kind: row.type, at: String(row.at), login: row.login || "", key: row.key || "", units: String(unitsNow) });
     if (row.path && row.type !== "release") node.dataset.path = row.path;
     if (row.id) node.dataset.id = row.id;
     if (said.open === "toggle") node.setAttribute("aria-expanded", String(this.expanded.has(row.key)));
@@ -554,7 +622,7 @@ class BulletinView extends ItemView {
       if (said.stats) kit.el(sentence, "span", "orbit-notify-feed-stats", said.stats);
       if (said.open === "toggle") { const chevron = kit.el(sentence, "span", "orbit-notify-feed-toggle"); chevron.setAttribute("aria-hidden", "true"); try { setIcon(chevron, "chevron-right"); } catch { /* Decoration. */ } }
     }
-    const folder = kit.cell(node, "mod-meta orbit-notify-feed-folder", feed.folderLabel(said.folder, this.folderUnits || 22));
+    const folder = kit.cell(node, "mod-meta orbit-notify-feed-folder", feed.folderLabel(said.folder, unitsNow));
     if (said.folder) { folder.title = said.folder; folder.dataset.folder = said.folder; }
     const time = kit.cell(node, "mod-num orbit-notify-feed-time", kit.relativeTime(row.at));
     time.dataset.at = String(row.at); time.title = new Date(row.at).toLocaleString(language());
@@ -569,6 +637,7 @@ class BulletinView extends ItemView {
       }
     }
     if (said.detail) kit.cell(node, "mod-detail orbit-notify-feed-detail", said.detail);
+    if (cacheKey) this.rowNodes.set(cacheKey, node);
     if (said.open === "toggle" && this.expanded.has(row.key)) this.subRows(node, row);
     return node;
   }
@@ -615,13 +684,24 @@ class BulletinView extends ItemView {
   // How many rows each member or kind would show with the other filters as they are (rows as aggregated, before their
   // body checks), for the popovers' hints.
   counts(field) {
-    const state = this.state(), data = this.data, counts = new Map();
-    if (!data) return counts;
-    const filters = { actor: data.actor, own: state.own, members: field === "login" ? [] : state.members, hidden: field === "type" ? [] : state.hidden, query: this.query, text: event => this.searchText(event) };
+    const state = this.state(), data = this.data;
+    if (!data) return new Map();
+    const members = field === "login" ? [] : state.members;
+    const hidden = field === "type" ? [] : state.hidden;
+    const needle = String(this.query || "").trim().toLocaleLowerCase();
+    const key = `${field}\u0000${data.actor || ""}\u0000${state.own ? 1 : 0}\u0000${members.length > 1 ? [...members].sort().join(",") : members[0] || ""}\u0000${hidden.length > 1 ? [...hidden].sort().join(",") : hidden[0] || ""}\u0000${needle}`;
+    const hit = this.countsMemo.get(key);
+    if (hit && hit.data === data) return hit.counts;
+    const counts = new Map();
+    const memberSet = members.length ? new Set(members) : null;
+    const hiddenSet = new Set(hidden);
+    const filters = { actor: data.actor, own: state.own, members, memberSet, hidden, hiddenSet, query: this.query, needle, lowerText: event => this.lowerSearchText(event) };
     for (const row of feed.aggregate(data.events.filter(event => feed.passes(event, filters)))) {
-      const key = field === "type" ? (row.type === "files" ? row.action : row.type) : row.login;
-      if (key) counts.set(key, (counts.get(key) || 0) + 1);
+      const k = field === "type" ? (row.type === "files" ? row.action : row.type) : row.login;
+      if (k) counts.set(k, (counts.get(k) || 0) + 1);
     }
+    if (this.countsMemo.size >= FEED_MEMO_MAX) this.countsMemo.delete(this.countsMemo.keys().next().value);
+    this.countsMemo.set(key, { data, counts });
     return counts;
   }
   // Members: everyone in the roster and everyone in what was read, but not the reader (own activity is the switch).

@@ -3,7 +3,29 @@
 [English](CHANGELOG.md) | 简体中文
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.8）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。开发版 0.1.0-dev.4 增加智能体可读的诊断记录和存储目录，空闲时做更少的工作，并保护只由维护者修改的文件夹。开发版 0.1.0-dev.5 新增 Orbit Projects（把项目文件夹绑定到 GitHub 仓库），把 Tweet Card 改名为 Orbit Cards 并纳入套件构建，并带来文件夹负责人与权限、新手指南、团队动态、任务关系与白板、无法索引的笔记单独搁置，以及每次同步、扫描和重绘更少的工作。开发版 0.1.0-dev.6 带来套件控件共用的界面组件库、带列表、表格、看板和白板布局并可就地编辑的紧凑看板、一句话说清发生了什么的团队动态流、在标签页中查看笔记的改动、Orbit Sync 在成员设备提交时执行的编辑规则、像图片一样调整宽度的卡片，以及列出等你审阅的页面的“待审阅”列表。开发版 0.1.0-dev.7 为团队动态加入统计面板：依据 Git 历史和 Identity 的记录，按成员和整个仓库逐日计算的数字、公开透明的活跃度评分、一年的热力图、趋势、成员排行和协作关系图等，放在每位成员可以自行排列的组件面板上，并为智能体提供请求 `notify.stats`；界面组件库加入小组件和图表。开发版 0.1.0-dev.8 在协作与个人套件之间抽取共享基础层 `Obsidian/orbit-core/` 与三模式 `app.orbit` 能力注册表，完善基于全 DAG 历史、SSH 签名与清单 SHA-256 校验的本地 `.obsidian/` 回滚及安全 Markdown / SSRF 防护，将日常 `perf` 日志分流至本地 `.git/orbit-sync/diagnostics/`，彻底退役 `tasks.base` 与 `bases-view.js`，并为全部十个插件带来独立运行隔离与性能/渲染修复。
+面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.9）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。开发版 0.1.0-dev.4 增加智能体可读的诊断记录和存储目录，空闲时做更少的工作，并保护只由维护者修改的文件夹。开发版 0.1.0-dev.5 新增 Orbit Projects（把项目文件夹绑定到 GitHub 仓库），把 Tweet Card 改名为 Orbit Cards 并纳入套件构建，并带来文件夹负责人与权限、新手指南、团队动态、任务关系与白板、无法索引的笔记单独搁置，以及每次同步、扫描和重绘更少的工作。开发版 0.1.0-dev.6 带来套件控件共用的界面组件库、带列表、表格、看板和白板布局并可就地编辑的紧凑看板、一句话说清发生了什么的团队动态流、在标签页中查看笔记的改动、Orbit Sync 在成员设备提交时执行的编辑规则、像图片一样调整宽度的卡片，以及列出等你审阅的页面的“待审阅”列表。开发版 0.1.0-dev.7 为团队动态加入统计面板：依据 Git 历史和 Identity 的记录，按成员和整个仓库逐日计算的数字、公开透明的活跃度评分、一年的热力图、趋势、成员排行和协作关系图等，放在每位成员可以自行排列的组件面板上，并为智能体提供请求 `notify.stats`；界面组件库加入小组件和图表。开发版 0.1.0-dev.8 在协作与个人套件之间抽取共享基础层 `Obsidian/orbit-core/` 与三模式 `app.orbit` 能力注册表，完善基于全 DAG 历史、SSH 签名与清单 SHA-256 校验的本地 `.obsidian/` 回滚及安全 Markdown / SSRF 防护，将日常 `perf` 日志分流至本地 `.git/orbit-sync/diagnostics/`，彻底退役 `tasks.base` 与 `bases-view.js`，并为全部十个插件带来独立运行隔离与性能/渲染修复。开发版 0.1.0-dev.9 围绕成员各自的 Git 同步身份重构升级 Orbit Projects（支持 `source: "auto"` 一键关联、文件夹绑定弹窗以及 GitHub REST `User-Agent` 与 403 细分诊断），移除分栏视图失效的内联筛选按钮，完成全套件 4.8 倍至 348 倍热路径性能提速（稳态同步 Git 子进程降至零），修复 Obsidian 1.15 Pele 包装、待审阅单文件刷新与启动竞态等缺陷，并在 `docs/` 下建立中英文双语产品与智能体文档库。
+
+### 开发版 0.1.0-dev.9
+
+套件构建 `0.0.9+2026.11.15-dev.9`（全部 10 个插件均已重新构建：Identity 0.0.9\*、Board 0.0.9\*、Decisions 0.0.9\*、Comments 0.0.8\*、Notify 0.0.8\*、Sync 0.0.8\*、Split View 0.0.7\*、Orbit Projects 0.0.1\*、Diagrams 0.0.2\*、Orbit Cards 0.0.5\*）。
+
+#### Orbit Projects 全面升级与多成员 GitHub 身份隔离
+- **修复 GitHub REST 403 报错并细化错误分类**：在 `createTransport` 与 `createClient` 中统一携带 `User-Agent: Orbit-Projects/0.1.0`，解决切换至 Node `https` 传输层后因缺少 `User-Agent` 被 GitHub REST API 行政拦截返回 `403 Forbidden`（误报私有仓库无权限）的问题；`GitHubError` 现可精确区分组织 SAML SSO 授权（`"sso"`）、令牌权限范围不足（`"permissions"`）、主/次级速率限制（`"rate"`）与仓库访问拒绝（`"access"`）。
+- **同步身份自动关联（`source: "auto"`）与多成员凭据隔离**：新增自动身份连接模式（`auto`），依次探测当前成员专属密钥存储（`orbit-projects-github:<actor>`）、`gh auth token --hostname github.com --user <actor>`（覆盖 macOS、Linux、Windows 常见 CLI 路径）及 `git credential fill`（复用 `Orbit Sync` 的 Git 可执行文件），支持一键关联（`连接 @{actor}`）、本机凭据实时检测提示与桌面端自动恢复连接；按成员账号隔离本机偏好（`orbit-projects:device:<actor>`），并支持本机显式确认跨账号协作（`allowAccountMismatch`，顶栏展示 `TeamHub @actor · GitHub @viewer`）。
+- **文件夹右键菜单、仓库绑定弹窗与工作区交互升级**：在已绑定的项目文件夹及子文件夹右键菜单中提供“打开项目工作区”，维护者可直接点击“绑定 GitHub 仓库…”或“编辑仓库绑定…”（`openBindDialog`）可视化管理 `Tools/obsidian/projects.json`；设置页支持打开、编辑、解除与新增绑定，工作区新增绑定目录徽章、按范围统计的页签计数（拉取请求、议题、已发布）与“新建议题”快捷入口。
+
+#### 分栏视图精简与十个插件功能缺陷修复
+- **移除分栏视图失效的内联筛选按钮**：移除 `[data-action="filter"]` 搜索图标、`.split-explorer-filter` 输入栏及向 Obsidian 1.15 `Tree.setSearchFilter` 传入字符串导致 `TypeError: t is not a function` 报错并泄漏隐藏 `record`/`audit` 文件的旧代码，保留原生函数谓词透传与全局快速切换体验。
+- **Split View、Identity 与 Sync 修复**：为 `.split-explorer-switch` 栏顶目录图标补齐右键文件夹菜单（`folderMenu`），修复 `CollabSuite` 丢弃单文件 `orbit-reviews:changed` 事件导致“待审阅”数字不实时更新的问题，修复拖放至 `Archive/` 图标时的目标路径校验；确保 `ConfigSync.verifyPulledObsidian` 在新克隆成员设备首次拉取校验前先读取 `sync.json` 维护者列表，防止 `.obsidian/appearance.json` 被误移出工作树；在 `Orbit Sync` 中将 `Collaboration/state/anchors/*.json` 归入派生状态以消除误报删除冲突，在 `Orbit Identity` 与 `Orbit Notify` 中增加 `remindersReady` 就绪门控消除启动“本机提醒尚未就绪”误告警，并支持 `sync.access` 多路径批量处理。
+- **Board、Decisions、Comments、Diagrams 与 Cards 修复**：修复 Obsidian 1.15 下 `globalThis.pele` 不可配置属性描述符导致 `Diagrams` 包装与 `api.check` 失效的问题；修复 `Orbit Cards` 已合并 PR 状态显示、`orbit-projects:changed` 卡片刷新、X 账号与双向控制符清洗及连续拖拽宽度摘要同步；修复 `Board` 复用分组折叠状态与拖放监听泄漏、`Decisions` 选票查找与 2 分钟计票宽限期卡片刷新，以及 `Comments` 阅读模式缩短文档后的批注轨道越界。
+
+#### 全套件 4.8 倍至 348 倍性能与延迟深度优化
+- **稳态零 Git 子进程的 `Orbit Sync` 与索引化 `Orbit Identity`（`20.5x` / `21.5x`）**：修复 `ConfigSync.authorship(path, context)` 绕过信任缓存导致每分钟派生约 307 个 Git 子进程的风暴，引入 `syncTrustHead()`、`SIGNATURE_LRU` 批量签名校验、纯 Node Git blob SHA-1 工作树比对与批量 `git log`/`checkout`（稳态同步周期 `0` 个 Git 子进程），并在 `core.js` 引入二级事件索引（`IndexedJournal`）。
+- **Board、Comments 与 Decisions（`5.8x` / `348.6x` / `48.3x`）**：按修订号缓存“与我相关”集合与任务行指纹，新增精确/模糊评论锚点缓存与二分查找行号表（`348.6x`），增加词级 `diffLines` 缓存（`16.4x`）及决策计票记忆化（`48.3x`）。
+- **Notify、统计面板、Split View、Projects、Diagrams 与 Cards（`4.8x`–`67.1x`）**：在 `orbit-core/stats/stats.js` 实现单遍 ASCII 字符码与连续中文分词缓存（`4.8x`），在 `stats-widgets.js` 池化 `scopedChart` 实例并就地差分更新行与表格（热力图单日点击 `0.16 ms` 提速 `67.1x`，成员切换 `0.38 ms` 提速 `27.9x`），缓存 `ReminderView` / `BulletinView` 摘要（`10.4x` / `8.2x`），记忆化 `Split View` 目录排序与行 DOM 状态（`5.5x`，稳态 DOM 写入 `27,320 -> 0`），预索引 `Orbit Projects` 条目与发布扫描（`11.9x`），并为 `Diagrams`（`6.5x`）与 `Orbit Cards` 实时预览逐行缓存（`7.3x`）提速。
+
+#### 体系化双语文档库与同轮更新硬性规范
+- **产品级与智能体文档库（`docs/`）**：新增 `docs/README.md`、`docs/human/en-US/orbit-collab/`、`docs/human/zh-CN/orbit-collab/`、`docs/agent/orbit-collab/` 及 `Obsidian/orbit-core/README*.md`，同步更新全部 12 组包级中英文 `README`，并在 `AGENTS.md` 与 `documentation-maintenance.md` 明确规定任何功能或界面变更必须在同一轮同步更新仓库文档与 TeamHub 成员指南。
 
 ### 开发版 0.1.0-dev.8
 

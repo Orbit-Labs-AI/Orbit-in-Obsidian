@@ -53,7 +53,21 @@ class EditingTracker {
   // After a commit: ended sessions of committed paths are done.
   committed(paths) { const done = new Set(paths || []); this.ended = this.ended.filter(item => !done.has(item.path)); }
   // Session IDs this device started (live and ended), so its own commits never show as presence.
-  ownSessions() { this.mine ||= new Set(); for (const item of [...this.live.values(), ...this.ended]) this.mine.add(item.session); return this.mine; }
+  ownSessions() {
+    this.mine ||= new Set();
+    for (const item of [...this.live.values(), ...this.ended]) {
+      this.mine.delete(item.session);
+      this.mine.add(item.session);
+    }
+    if (this.mine.size > 2048) {
+      const active = new Set([...this.live.values(), ...this.ended].map(item => item.session));
+      for (const id of this.mine) {
+        if (this.mine.size <= 2048) break;
+        if (!active.has(id)) this.mine.delete(id);
+      }
+    }
+    return this.mine;
+  }
 }
 
 // `git log -z` output for parseLog: one record per commit, then the paths it changed, each ended by NUL (never quoted).

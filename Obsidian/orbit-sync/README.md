@@ -1,8 +1,8 @@
 # Orbit Sync
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md)
 
-Git sync for a shared Orbit vault. Orbit Sync commits your changes, pulls and pushes in one safe cycle, merges edits that members make at the same time, and keeps the team's Obsidian settings the same on every device. On desktop it takes over automatic sync from Obsidian Git. **0.0.8, released with Orbit Collab 0.0.9; the [changelog](CHANGELOG.md) lists what changed since, toward 0.1.0.** The rules are in [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
+Git sync for a shared Orbit vault. Orbit Sync commits your changes, pulls and pushes in one safe cycle, merges edits that members make at the same time, and keeps the team's Obsidian settings the same on every device. On desktop it takes over automatic sync from Obsidian Git. **0.0.8, released with Orbit Collab 0.0.9 (with 0.1.0-dev.9 updates toward 0.1.0); the [changelog](CHANGELOG.md) lists what changed since.** The rules are in [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
 
 ## Behavior and requirements
 

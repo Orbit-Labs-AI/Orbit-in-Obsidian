@@ -424,7 +424,7 @@ class CreateDecisionModal extends Modal {
     const presets = element(head, "div", undefined, "orbit-decisions-presets");
     this.optionList = element(section, "div", undefined, "orbit-decisions-option-rows");
     this.optionList.dataset.field = "options";
-    this.addOptionButton = kitButton(section, "Add option", () => { this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small", "flush"] });
+    this.addOptionButton = kitButton(section, "Add option", () => { this.presetInput.value = "custom"; this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small", "flush"] });
     this.rows = [];
     this.presetInput = { value: "yesno" };
     const self = this;
@@ -454,8 +454,12 @@ class CreateDecisionModal extends Modal {
     const input = element(row, "input");
     input.type = "text";
     input.value = value;
+    input.addEventListener("input", () => {
+      if (this.presetInput) this.presetInput.value = "custom";
+    });
     const remove = iconButton(row, "x", "Remove option", () => {
       if (this.rows.length <= 2) return;
+      if (this.presetInput) this.presetInput.value = "custom";
       const index = this.rows.indexOf(input);
       this.rows.splice(index, 1); row.remove();
       this.rows[Math.max(0, index - 1)]?.focus();
@@ -494,9 +498,11 @@ class CreateDecisionModal extends Modal {
     const labels = this.optionsInput.value.split(/\r?\n/).map((label) => label.trim()).filter(Boolean);
     if (labels.length < 2 || labels.length > 20) throw new Error("A decision needs 2–20 option labels.");
     if (new Set(labels.map(label => label.toLocaleLowerCase())).size !== labels.length) throw new Error("Each option needs its own wording.");
-    // Preset IDs apply while the preset's option count is unchanged; otherwise options are numbered.
+    // Preset IDs apply only while the preset's option labels remain unchanged; custom wordings get numbered option IDs.
     const preset = PRESETS[this.presetInput?.value] || PRESETS.custom;
-    const ids = preset.ids && labels.length === preset.ids.length ? preset.ids : null;
+    const matchesPreset = Boolean(preset.ids && labels.length === preset.ids.length
+      && preset.labels.every((base, idx) => labels[idx] === base || labels[idx] === t(base)));
+    const ids = matchesPreset ? preset.ids : null;
     const title = this.titleInput.value.trim();
     if (!title) throw new Error("Enter a decision title.");
     const eligible = [...new Set(this.eligible)];
@@ -591,10 +597,14 @@ class CreateDecisionModal extends Modal {
   }
 
   onClose() {
+    const restore = !this.createdId && this.source?.editor ? this.source.editor : null;
     this.opened = false;
     this.editorOwner?.unload();
     this.plugin.modals.delete(this);
     this.contentEl.replaceChildren();
+    if (restore) {
+      try { restore.focus?.(); } catch (_) { /* Editor no longer focusable. */ }
+    }
   }
 }
 

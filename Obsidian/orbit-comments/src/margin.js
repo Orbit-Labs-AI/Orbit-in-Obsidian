@@ -21,6 +21,7 @@ const { renderDiscussion, relativeTime, node, memberList, labelOf, conflicted, c
 const { personColor } = require("../../orbit-collab-core/person-style");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-collab-core/ui-kit");
+const { lineAt } = require("../../orbit-collab-core/comment-anchor");
 const { readingThreadsAt } = require("./reading-selection");
 
 const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, DRAFT = "orbit-comments-draft";
@@ -1043,7 +1044,9 @@ function readingRail(plugin, markdownView, scroller) {
     },
     provisional: (id, anchor, rail) => {
       const snapshot = plugin.sourceSnapshots?.get(anchor.path);
-      if (anchor.kind === "range" && snapshot) rail.lines.set(id, snapshot.text.slice(0, anchor.from).split("\n").length - 1);
+      if (anchor.kind === "range" && snapshot && typeof snapshot.text === "string") {
+        rail.lines.set(id, lineAt(snapshot.text, Math.max(0, Math.min(anchor.from, snapshot.text.length))));
+      }
     },
     // Folding returns focus to the Reading view when it can take it.
     focus: () => { try { scroller.focus?.({ preventScroll: true }); } catch { /* Not focusable. */ } },

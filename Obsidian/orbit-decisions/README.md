@@ -1,8 +1,8 @@
 # Orbit Decisions
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en-US/orbit-collab/collaboration-workflows.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md)
 
-Transparent, attributed decisions inside Markdown: start a vote in place (`/投票`, a selected list, or one short dialog), vote by clicking an option (a click saves your own ballot; several ticks of a multiple choice save together), see who chose what, and let the owner end the vote: the votes set the result. The owner can apply an outcome to a task, archive the decision or delete it (with **Undo**), and everyone can follow its Git-style change history. Agents create, read, end and delete votes through JSON requests. Review decisions of agent pages move the page's review. **0.0.4, released with the Orbit collaboration suite 0.0.4. Update Orbit Identity, Orbit Board, Orbit Decisions and Orbit Comments together.**
+Transparent, attributed decisions inside Markdown: start a vote in place (`/投票`, a selected list, or one short dialog), vote by clicking an option (a click saves your own ballot; several ticks of a multiple choice save together), see who chose what, and let the owner end the vote: the votes set the result. The owner can apply an outcome to a task, archive the decision or delete it (with **Undo**), and everyone can follow its Git-style change history. Agents create, read, end and delete votes through JSON requests. Review decisions of agent pages move the page's review. **0.0.9, released with the Orbit collaboration suite 0.0.9 (with 0.1.0-dev.9 updates toward 0.1.0). Update Orbit Identity, Orbit Board, Orbit Decisions, Orbit Comments and Orbit Notify together.**
 
 This is a local-first collaboration tool, not a secret-ballot service, authenticated identity system or full Linear/Notion replacement. See the [changelog](CHANGELOG.md).
 

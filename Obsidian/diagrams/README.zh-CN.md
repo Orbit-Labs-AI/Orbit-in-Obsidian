@@ -1,13 +1,13 @@
 # Diagrams
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 · [产品指南](../../docs/human/zh-CN/orbit-collab/navigation-and-content.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 [![Obsidian](https://img.shields.io/badge/Obsidian-%3E%3D1.14.0-7C3AED?logo=obsidian&logoColor=white)](#环境要求)
 
 **用当前主题的颜色安静地绘制 Mermaid 图表，并让每张图适应它所在的空间。**
 
-Diagrams 是一个 Obsidian 插件。每个 ` ```mermaid ` 代码块都由 Obsidian 自己绘制：1.14 及以前用自带的 Mermaid（Obsidian 1.14.5 中为 Mermaid 11.13.0），从 1.15 起用 Obsidian 自己的 Mermaid 语法渲染器 Pele（Obsidian 1.15.0 中为 Pele 1.8.0）。Diagrams 保留这个渲染器，只改变它周围的部分：颜色、每张图的尺寸、全尺寸查看，以及 Mermaid 没有的一种图表类型——热力图。插件没有依赖，也没有构建步骤：`main.js` 就是源码。从套件 0.0.5（Diagrams 0.0.2）起，它属于 Orbit 协作套件 [Orbit Collab](../orbit-collab-core/README.zh-CN.md)；也可以单独使用。
+Diagrams 是一个 Obsidian 插件。每个 ` ```mermaid ` 代码块都由 Obsidian 自己绘制：1.14 及以前用自带的 Mermaid（Obsidian 1.14.5 中为 Mermaid 11.13.0），从 1.15 起用 Obsidian 自己的 Mermaid 语法渲染器 Pele（Obsidian 1.15.0 中为 Pele 1.8.0）。Diagrams 保留这个渲染器，只改变它周围的部分：颜色、每张图的尺寸、全尺寸查看，以及 Mermaid 没有的一种图表类型——热力图。插件由 `Obsidian/orbit-collab-core/build.mjs` 从 `src/` 打包并注入独立的 `orbit-core-styles` 样式层。从套件 0.0.5（Diagrams 0.0.2）起，它属于 Orbit 协作套件 [Orbit Collab](../orbit-collab-core/README.zh-CN.md)；也可以单独使用。
 
 - [功能](#功能)
 - [在 Obsidian 1.15 和 Pele 中](#在-obsidian-115-和-pele-中)
@@ -61,12 +61,13 @@ Obsidian 1.15 用 Pele 取代了 Mermaid。Pele 读取 Mermaid 语法（Mermaid 
 
 在运行 Orbit 协作套件的团队仓库（例如 TeamHub）中，Diagrams 由套件安装：它随其他套件插件一起安装和更新（[构建、安装与分发](../orbit-collab-core/README.zh-CN.md#构建安装与分发)），Orbit Sync 把它的构建文件共享给每位成员。在其他仓库中，可以单独安装：
 
-把 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/orbit-diagrams/`，或者用脚本完成：
+在仓库根目录构建并把 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/orbit-diagrams/`，或者用脚本完成：
 
 ```sh
 git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
-cd orbit-tools/Obsidian/diagrams
-./install.sh /path/to/vault
+cd orbit-tools
+node Obsidian/orbit-collab-core/build.mjs
+./Obsidian/diagrams/install.sh /path/to/vault
 ```
 
 然后在 Obsidian 中打开**设置 → 第三方插件**，重新加载已安装插件列表（或重启 Obsidian），再开启 **Diagrams**。已打开的笔记会立即重新绘制。更新的方式相同；脚本从不改动库中的 `data.json`。重启 Obsidian，或关闭再开启插件，即可加载新版本。Mermaid 会一直保留它最先加载的热力图类型，直到 Obsidian 退出；从 0.0.1 起，这个类型总是交给正在运行的插件绘制，但从早于 0.0.1 的版本更新后，热力图要在重启 Obsidian 后才会使用新代码。
@@ -202,7 +203,7 @@ obsidian vault=<name> eval code="JSON.stringify(window.orbitDiagramsCheck)"
 
 ## 开发与测试
 
-Diagrams 没有依赖，也没有构建步骤：`main.js` 就是源码。检查需要 Node.js 22.19 或更高版本：
+Diagrams 由 `node Obsidian/orbit-collab-core/build.mjs` 从 `src/` 打包生成 `main.js` 和 `styles.css`。检查需要 Node.js 22.19 或更高版本：
 
 ```sh
 cd Obsidian/diagrams

@@ -2,6 +2,7 @@
 
 const { Plugin, Notice, TFolder, setIcon } = require("obsidian");
 const { Journal, readIdentity } = require("../../orbit-core/collab/journal");
+const { enhanceJournal } = require("../../orbit-collab-core/core");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const { newId } = require("../../orbit-core/runtime/ids");
@@ -69,7 +70,7 @@ const CAPACITY_WARNINGS = Object.freeze({
 // This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
 // so each device announces a new build once. A development build installed between releases ends in "-dev", so device
 // records tell it apart from the release whose versions it still carries.
-const BUILD = "2026.11.14-dev.8";
+const BUILD = "2026.11.15-dev.9";
 // The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
 // settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";
@@ -226,7 +227,13 @@ class OrbitIdentityPlugin extends Plugin {
         this.app.workspace.trigger("orbit-collab:changed");
       },
     });
+    enhanceJournal(this.journal);
     this.reminderService = new ReminderService(this);
+    this.remindersReady = null;
+    this.resolveRemindersReady = null;
+    if (typeof this.app?.workspace?.layoutReady === "boolean") {
+      this.remindersReady = new Promise(resolve => { this.resolveRemindersReady = resolve; });
+    }
     // Folder owners and edit permissions (access.js) and the first-run guide (guide.js) start after Identity's start.
     this.access = new AccessHost(this);
     this.guide = new GuideService(this);
@@ -399,6 +406,9 @@ class OrbitIdentityPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed || this.layoutStarted) return;
       this.layoutStarted = true;
+      if (!this.remindersReady && !this.reminderService?.started) {
+        this.remindersReady = new Promise(resolve => { this.resolveRemindersReady = resolve; });
+      }
       // Physical path checks are reused for a moment (markdown.js); a file or folder that appears, goes or moves is
       // checked again at once. Registered before Identity's other vault hooks, so they see fresh results.
       for (const name of ["create", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, () => forgetPhysicalPaths()));
@@ -430,8 +440,14 @@ class OrbitIdentityPlugin extends Plugin {
           await this.reminderService.start();
           if (this.disposed) { this.reminderService.dispose(); return; }
           this.guide.start();
-        }).catch(error => this.setIssue("startup", error)),
-      ]));
+        }).catch(error => this.setIssue("startup", error)).finally(() => {
+          this.resolveRemindersReady?.();
+          this.resolveRemindersReady = null;
+        }),
+      ])).finally(() => {
+        this.resolveRemindersReady?.();
+        this.resolveRemindersReady = null;
+      });
       this.app.workspace.trigger("orbit-identity:loaded");
     });
     // The Git identity now; the first journal load waits for layout-ready (Identity's start), when Obsidian's index
@@ -1260,8 +1276,12 @@ class OrbitIdentityPlugin extends Plugin {
   openDocumentPolicy(file) { if (!this.disposed && file) new DocumentPolicyModal(this, file).open(); }
   openNewNote(folder = this.settings.defaultFolder) { if (!this.disposed) new NewNoteModal(this, folder).open(); }
   async showMyReminders() {
-    try { this.assertActive(); await this.reminderService.show(); }
-    catch (error) { this.notifyError(error); }
+    try {
+      this.assertActive();
+      if (!this.reminderService.started && this.remindersReady && !this.disposed) await this.remindersReady;
+      this.assertActive();
+      await this.reminderService.show();
+    } catch (error) { this.notifyError(error); }
   }
 
   validateNotePath(path, settings = this.settings) {
@@ -1442,6 +1462,9 @@ class OrbitIdentityPlugin extends Plugin {
     if (sink) void sink.flush().catch(() => {}).finally(() => { if (sink.orbitOwner === this) { sink.orbitOwner = null; sink.configure({}); } });
     void logger?.dispose().catch(() => {});
     this.disposed = true;
+    this.resolveRemindersReady?.();
+    this.resolveRemindersReady = null;
+    this.remindersReady = null;
     this.reminderService?.dispose();
     // The registered provider dies with its host; a later unregister() from Orbit Comments is a no-op.
     this.commentsService?.dispose();

@@ -10,28 +10,64 @@ function setGlobalCheckReport(value) {
   else globalThis.orbitDiagramsCheck = value;
 }
 
+const CHECK_CACHE_LIMIT = 256;
+
 function checkPele(plugin, source) {
   if (heatmapSource(source)) {
     parseHeatmapSource(source);
     return 'heatmap';
   }
-  const result = plugin.peleOriginal.render(source, plugin.mountOptions({}));
+  const engine = plugin.peleOriginal || plugin.pele;
+  const result = engine.render(source, plugin.mountOptions({}));
   return result.mermaidType || result.type;
 }
 
+function buildCheckEntry(cached, line, lineCount, isFile) {
+  if (cached.ok) return { line, ok: true, type: cached.type };
+  const entry = { line, ok: false, error: cached.error };
+  if (Number.isInteger(cached.rawLine) && cached.rawLine > 0) {
+    entry.errorLine = (isFile ? line : 0) + Math.min(cached.rawLine, lineCount);
+    if (cached.rawCol > 0 && cached.rawLine <= lineCount) entry.errorColumn = cached.rawCol;
+  }
+  return entry;
+}
+
+function rememberCheck(cache, key, value) {
+  cache.delete(key);
+  cache.set(key, value);
+  if (cache.size > CHECK_CACHE_LIMIT) cache.delete(cache.keys().next().value);
+}
+
 async function validateChartSource(plugin, source, line, lineCount, isFile) {
+  const cache = (plugin.checkCache ||= new Map());
+  const engineRef = plugin.pele ? (plugin.peleOriginal || plugin.pele) : plugin.mermaid;
+  const modeKey = plugin.pele
+    ? `pele:${plugin.styleVersion || 0}:${plugin.settings?.theme ? 1 : 0}`
+    : `mermaid:${plugin.signature || ''}`;
+  const cacheKey = `${modeKey}\0${source}`;
+  const hit = cache.get(cacheKey);
+  if (hit && hit.engineRef === engineRef) {
+    cache.delete(cacheKey);
+    cache.set(cacheKey, hit);
+    return buildCheckEntry(hit, line, lineCount, isFile);
+  }
+
   if (plugin.pele) {
     try {
-      return { line, ok: true, type: checkPele(plugin, source) };
+      const type = checkPele(plugin, source);
+      const cached = { engineRef, ok: true, type };
+      rememberCheck(cache, cacheKey, cached);
+      return buildCheckEntry(cached, line, lineCount, isFile);
     } catch (error) {
-      const entry = { line, ok: false, error: peleErrorText(error) };
-      // Pele names the line and column of a syntax error within the source (one past its end
-      // when the source ends too early); the report names the line in the note.
-      if (Number.isInteger(error?.line) && error.line > 0) {
-        entry.errorLine = (isFile ? line : 0) + Math.min(error.line, lineCount);
-        if (error.column > 0 && error.line <= lineCount) entry.errorColumn = error.column;
-      }
-      return entry;
+      const cached = {
+        engineRef,
+        ok: false,
+        error: peleErrorText(error),
+        rawLine: Number.isInteger(error?.line) && error.line > 0 ? error.line : 0,
+        rawCol: Number.isInteger(error?.column) && error.column > 0 ? error.column : 0,
+      };
+      rememberCheck(cache, cacheKey, cached);
+      return buildCheckEntry(cached, line, lineCount, isFile);
     }
   }
   const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
@@ -39,9 +75,17 @@ async function validateChartSource(plugin, source, line, lineCount, isFile) {
   try {
     const type = plugin.mermaid.detectType(source);
     await plugin.mermaid.render(CHECK_ID + Math.random().toString(16).slice(2, 12), source, tmp);
-    return { line, ok: true, type };
+    const cached = { engineRef, ok: true, type };
+    rememberCheck(cache, cacheKey, cached);
+    return buildCheckEntry(cached, line, lineCount, isFile);
   } catch (error) {
-    return { line, ok: false, error: String(error?.message || error).split('\n').slice(0, 3).join(' ') };
+    const cached = {
+      engineRef,
+      ok: false,
+      error: String(error?.message || error).split('\n').slice(0, 3).join(' '),
+    };
+    rememberCheck(cache, cacheKey, cached);
+    return buildCheckEntry(cached, line, lineCount, isFile);
   } finally {
     tmp.remove();
   }

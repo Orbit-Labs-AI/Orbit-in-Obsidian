@@ -131,7 +131,7 @@ class ProtectPart {
         await this.removeEmptyParents(path);
       } catch (error) { if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
     }
-    const restoring = [];
+    const restoring = [], checkoutReady = [];
     for (const path of wanted) {
       // Changed since it was looked at: nothing unkept is overwritten; the path waits for the next cycle.
       const before = copied.get(path);
@@ -140,8 +140,21 @@ class ProtectPart {
         try { const stat = await this.fs.stat(this.workFile(path)); changed = stat.mtimeMs !== before.mtimeMs || stat.size !== before.size; } catch { changed = false; }
         if (changed) { failed.set(path, "managed by the maintainers; changed while it was kept aside"); continue; }
       }
-      try { await this.git.run(["checkout", "HEAD", "--", path]); restoring.push(path); }
-      catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
+      checkoutReady.push(path);
+    }
+    if (checkoutReady.length === 1) {
+      try { await this.git.run(["checkout", "HEAD", "--", checkoutReady[0]]); restoring.push(checkoutReady[0]); }
+      catch { failed.set(checkoutReady[0], "managed by the maintainers; could not be restored (locked or read-only)"); }
+    } else if (checkoutReady.length > 1) {
+      try {
+        await this.git.chunked(["checkout", "HEAD"], checkoutReady);
+        restoring.push(...checkoutReady);
+      } catch {
+        for (const path of checkoutReady) {
+          try { await this.git.run(["checkout", "HEAD", "--", path]); restoring.push(path); }
+          catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
+        }
+      }
     }
     // Every refused new path leaves the index, also one that was staged and then deleted.
     if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const path of aside) failed.set(path, "managed by the maintainers; could not be kept aside"); } }

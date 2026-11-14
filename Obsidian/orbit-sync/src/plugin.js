@@ -1243,7 +1243,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       // dryRun is true unless the request says false: a cleanup never removes anything by accident.
       case "sync.cleanup": return this.cleanup({ dryRun: input.dryRun !== false });
       case "sync.deletions": return strip(await this.deletions(input.action));
-      case "sync.access": return this.accessRequest({ action: input.action === undefined ? "list" : input.action, path: input.path });
+      case "sync.access": return this.accessRequest({ action: input.action === undefined ? "list" : input.action, path: input.path, paths: input.paths });
       default: throw new Error(`Unknown operation ${input.operation}. Use sync.status, sync.pause, sync.resume, sync.now, sync.cleanup, sync.deletions or sync.access.`);
     }
   }

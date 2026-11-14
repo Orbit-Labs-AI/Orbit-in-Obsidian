@@ -1,13 +1,13 @@
 # Orbit Cards
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en-US/orbit-collab/navigation-and-content.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 [![Obsidian](https://img.shields.io/badge/Obsidian-%3E%3D1.5.0-7C3AED?logo=obsidian&logoColor=white)](#requirements)
 
 **Paste a link on its own line and Obsidian shows it as a card.**
 
-Orbit Cards (formerly Tweet Card; the plugin ID stays `orbit-tweet-card`) is an Obsidian plugin. It shows links as cards in both Live Preview and Reading view: X (Twitter) posts with the author, the text, photos, videos, quoted posts, link previews, polls, X Articles and Community Notes, and, for links you mark, GitHub issues, pull requests, repositories and commits, and other web pages. Pasting a URL inserts a short link. It has no dependencies; its sources are the modules in `src/`, which the suite's builder bundles into `main.js`. It is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
+Orbit Cards (formerly Tweet Card; the plugin ID stays `orbit-tweet-card`) is an Obsidian plugin. It shows links as cards in both Live Preview and Reading view: X (Twitter) posts with the author, the text, photos, videos, quoted posts, link previews, polls, X Articles and Community Notes, and, for links you mark, GitHub issues, pull requests, repositories and commits, and other web pages. Pasting a URL inserts a short link. It has no external dependencies; its sources are the modules in `src/`, which `Obsidian/orbit-collab-core/build.mjs` bundles into `main.js` and `styles.css` with standalone `orbit-core-styles` CSS layers. It is part of the Orbit collaboration suite, [Orbit Collab](../orbit-collab-core/README.md); it also works on its own.
 
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
@@ -49,8 +49,9 @@ Build `main.js` (`node Obsidian/orbit-collab-core/build.mjs` in a checkout), the
 
 ```sh
 git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
-cd orbit-tools/Obsidian/tweet-card
-./install.sh /path/to/vault
+cd orbit-tools
+node Obsidian/orbit-collab-core/build.mjs
+./Obsidian/tweet-card/install.sh /path/to/vault
 ```
 
 Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Orbit Cards**. Updating works the same way; the script never touches the vault's `data.json` or `cache.json`.

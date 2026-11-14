@@ -82,15 +82,84 @@ function parse(text) {
     return { projects: {}, problem: error instanceof SyntaxError ? t("The projects file is not valid JSON.") : error.message };
   }
 }
+const compiledProjects = new WeakMap();
+
+function compileProjects(projects) {
+  let compiled = compiledProjects.get(projects);
+  if (compiled) return compiled;
+  const byRoot = new Map();
+  const entries = [];
+  for (const [id, project] of Object.entries(projects)) {
+    if (!project || typeof project.folder !== "string" || !project.folder) continue;
+    const folder = project.folder;
+    const slash = folder.indexOf("/");
+    const root = slash === -1 ? folder : folder.slice(0, slash);
+    const item = { folder, prefix: `${folder}/`, len: folder.length, result: { id, ...project } };
+    entries.push(item);
+    let bucket = byRoot.get(root);
+    if (!bucket) byRoot.set(root, (bucket = []));
+    bucket.push(item);
+  }
+  for (const bucket of byRoot.values()) bucket.sort((a, b) => b.len - a.len);
+  entries.sort((a, b) => b.len - a.len);
+  compiled = { byRoot, entries };
+  compiledProjects.set(projects, compiled);
+  return compiled;
+}
+
+// Normalizes a repository input ("owner/name" or a pasted "https://github.com/owner/name.git" URL) into "owner/name".
+function normalizeRepoInput(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try {
+    if (/^https?:\/\//i.test(raw)) {
+      const parsed = new URL(raw);
+      const parts = parsed.pathname.split("/").filter(Boolean);
+      if (parts.length >= 2) return `${parts[0]}/${parts[1].replace(/\.git$/i, "")}`;
+    }
+  } catch { /* Fall back to plain owner/name trimming. */ }
+  return raw.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
+}
+
+// Suggests a valid project id (1-40 lowercase ASCII letters, digits, hyphens) from a folder path, repo or display name.
+function suggestId(source, existingProjects = {}, fallbackRepo = "") {
+  const candidates = [
+    String(source || "").split("/").filter(Boolean).pop() || "",
+    String(fallbackRepo || "").split("/").filter(Boolean).pop() || "",
+    String(source || ""),
+  ];
+  let base = "";
+  for (const raw of candidates) {
+    const slug = raw
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 36)
+      .replace(/-+$/, "");
+    if (slug && ID.test(slug)) { base = slug; break; }
+  }
+  if (!base) base = "project";
+  if (!plain(existingProjects) || !Object.hasOwn(existingProjects, base)) return base;
+  for (let n = 2; n <= MAX_PROJECTS + 2; n++) {
+    const next = `${base.slice(0, 40 - String(n).length - 1)}-${n}`;
+    if (ID.test(next) && !Object.hasOwn(existingProjects, next)) return next;
+  }
+  return base;
+}
+
 // The project whose folder is the longest whole-segment prefix of `path`: { id, name, folder, repo, docs? } or null.
 function projectOf(projects, path) {
-  if (typeof path !== "string" || !plain(projects)) return null;
-  let best = null;
-  for (const [id, project] of Object.entries(projects)) {
-    if (path !== project.folder && !path.startsWith(`${project.folder}/`)) continue;
-    if (!best || project.folder.length > best.folder.length) best = { id, ...project };
+  if (typeof path !== "string" || !path || !plain(projects)) return null;
+  const slash = path.indexOf("/");
+  const root = slash === -1 ? path : path.slice(0, slash);
+  const bucket = compileProjects(projects).byRoot.get(root);
+  if (!bucket) return null;
+  for (let i = 0; i < bucket.length; i++) {
+    const entry = bucket[i];
+    if (path === entry.folder || path.startsWith(entry.prefix)) return entry.result;
   }
-  return best;
+  return null;
 }
 // The projects after a vault folder moved from `from` to `to`, or null when no binding names that folder or one inside it.
 function renameFolder(projects, from, to) {
@@ -105,4 +174,4 @@ function renameFolder(projects, from, to) {
   return changed ? next : null;
 }
 
-module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, validate, serialize, parse, projectOf, renameFolder };
+module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, normalizeRepoInput, suggestId, validate, serialize, parse, projectOf, renameFolder };

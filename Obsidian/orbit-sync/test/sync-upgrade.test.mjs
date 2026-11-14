@@ -1632,3 +1632,49 @@ test("DEV8-FIX-03: LayoutSync.capture skips Tools/obsidian/layout.json writes an
   assert.equal(touches, 1);
   assert.notEqual(layoutSync.lastSidebarKey, "initial-sidebar-key");
 });
+
+test("dev.9: ConfigSync.verifyPulledObsidian loads sync.json maintainers before first pull so .obsidian/appearance.json is never unlinked on fresh member clones", async () => {
+  const s = makeScratch();
+  try {
+    s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }, null, 2) + "\n");
+    s.write(s.maint, ".obsidian/appearance.json", JSON.stringify({ nativeMenus: false, theme: "moonstone" }, null, 2) + "\n");
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "maint: add sync.json and appearance.json");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+
+    // Fresh member clone pulls before ConfigSync.start() has seeded state.maintainers.
+    s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
+    const adapter = {
+      getBasePath: () => s.bob,
+      exists: async rel => fs.existsSync(path.join(s.bob, ...rel.split("/"))),
+      read: async rel => fs.promises.readFile(path.join(s.bob, ...rel.split("/")), "utf8"),
+      readBinary: async rel => fs.promises.readFile(path.join(s.bob, ...rel.split("/"))),
+      write: async (rel, text) => {
+        const full = path.join(s.bob, ...rel.split("/"));
+        await fs.promises.mkdir(path.dirname(full), { recursive: true });
+        await fs.promises.writeFile(full, text, "utf8");
+      },
+      writeBinary: async (rel, buf) => {
+        const full = path.join(s.bob, ...rel.split("/"));
+        await fs.promises.mkdir(path.dirname(full), { recursive: true });
+        await fs.promises.writeFile(full, Buffer.from(buf));
+      },
+      remove: async rel => fs.promises.unlink(path.join(s.bob, ...rel.split("/"))),
+    };
+    const mockApp = {
+      vault: { configDir: ".obsidian", adapter, on: () => ({}), offref: () => {} },
+      workspace: { on: () => ({}), offref: () => {}, trigger: () => {} },
+      plugins: { plugins: { "orbit-identity": { api: { getActor: () => "bob", getMembers: () => [{ id: "maint" }, { id: "bob" }] } } }, enabledPlugins: new Set() },
+    };
+    const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, git, render() {} });
+    assert.equal(cfg.state.maintainers, null, "precondition: state.maintainers not yet loaded");
+
+    const rolled = await cfg.verifyPulledObsidian([".obsidian/appearance.json"]);
+    assert.deepEqual(rolled, [], "trusted maintainer appearance.json must not be rolled back or unlinked");
+    assert.equal(fs.existsSync(path.join(s.bob, ".obsidian/appearance.json")), true, "appearance.json remains on disk");
+    assert.deepEqual(JSON.parse(s.read(s.bob, ".obsidian/appearance.json")), { nativeMenus: false, theme: "moonstone" });
+  } finally {
+    s.cleanup();
+  }
+});

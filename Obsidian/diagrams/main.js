@@ -33,8 +33,8 @@ const { Plugin, debounce, loadMermaid, moment, setIcon } = require('obsidian');
 const {
   FONT_SIZE, FRAME_PAD, REDRAW_SHIFT, MIN_CHART, RECENT_MS, SOURCE_LIMIT, CHECK_ID,
   WIDTH_DRIVEN, LIVE, IDENTITY_PLUGIN, SYNC_PLUGIN, PICTURES, PICTURE_FLOOR, SOFT_FLOOR,
-  NO_GROW, TABLEAU, PELE_CONFIG, BODY_CLASSES, THEME_DELAY, RESIZE_SETTLE, CACHE_CHARS,
-  CACHE_ITEM, ID_TOKEN, SLOW_MS, diagnose,
+  NO_GROW, TABLEAU, PELE_CONFIG, BODY_CLASSES, THEME_DELAY, RESIZE_SETTLE, LAZY_MARGIN,
+  CACHE_CHARS, CACHE_ITEM, ID_TOKEN, SLOW_MS, diagnose,
 } = __orbitUse("diagrams/src/constants.js");
 const { DEFAULTS, sanitizeSettings } = __orbitUse("diagrams/src/settings.js");
 const { STRINGS } = __orbitUse("diagrams/src/strings.js");
@@ -95,8 +95,15 @@ class DiagramsPlugin extends Plugin {
     this.setUpFolderMaps();
 
     this.watch(document);
-    this.registerEvent(this.app.workspace.on('window-open', (win) => this.watch(win.doc)));
-    this.registerEvent(this.app.workspace.on('window-close', (win) => this.unwatch(win.doc, win.win)));
+    this.registerEvent(this.app.workspace.on('window-open', (win, windowObj) => {
+      const doc = win?.doc || windowObj?.document;
+      if (doc) this.watch(doc);
+    }));
+    this.registerEvent(this.app.workspace.on('window-close', (win, windowObj) => {
+      const doc = win?.doc || windowObj?.document;
+      const targetWin = win?.win || windowObj;
+      if (doc) this.unwatch(doc, targetWin);
+    }));
     if (!this.pele) {
       const syncAll = () => this.syncWatchers();
       this.registerEvent(this.app.workspace.on('layout-change', syncAll));
@@ -159,6 +166,7 @@ class DiagramsPlugin extends Plugin {
     for (const observer of this.lazyObservers?.values() || []) observer.disconnect();
     this.deferred?.clear();
     this.renderCache?.clear();
+    this.checkCache?.clear();
     for (const observer of this.waiters?.values() || []) observer.disconnect();
     this.waiting?.clear();
     for (const state of this.watchers?.values() || []) this.disconnectWatcherState(state);
@@ -293,6 +301,7 @@ class DiagramsPlugin extends Plugin {
     for (const doc of this.documents()) this.markBody(doc);
     // Pele takes the theme from CSS; only the options it draws with change.
     if (this.pele) {
+      this.styleVersion++;
       if (redraw) this.redrawAll(true);
       return;
     }
@@ -602,6 +611,7 @@ class DiagramsPlugin extends Plugin {
   // Waits until a diagram that cannot be measured yet becomes visible, with an observer of its own
   // window: an observer of the main window never sees an element of a popout window intersect.
   wait(div) {
+    if (this.unloaded || !div?.isConnected) return;
     const win = div.ownerDocument.defaultView || window;
     let observer = this.waiters.get(win);
     if (!observer) {
@@ -1005,6 +1015,11 @@ class DiagramsPlugin extends Plugin {
           const svg = div.querySelector('svg');
           if (!this.pele && svg && this.sources.has(svg.id)) continue;
         }
+        if (div.__orbitSettle) { window.clearTimeout(div.__orbitSettle); div.__orbitSettle = null; }
+        if (div.__orbitRecheck) { window.clearTimeout(div.__orbitRecheck); div.__orbitRecheck = null; }
+        this.waiting.delete(div);
+        this.waiters.get(div.ownerDocument?.defaultView)?.unobserve(div);
+        if (this.pele && !unknownOnly) this.handles.get(div)?.destroy?.();
         div.remove();
       }
     }
@@ -1194,28 +1209,64 @@ function setGlobalCheckReport(value) {
   else globalThis.orbitDiagramsCheck = value;
 }
 
+const CHECK_CACHE_LIMIT = 256;
+
 function checkPele(plugin, source) {
   if (heatmapSource(source)) {
     parseHeatmapSource(source);
     return 'heatmap';
   }
-  const result = plugin.peleOriginal.render(source, plugin.mountOptions({}));
+  const engine = plugin.peleOriginal || plugin.pele;
+  const result = engine.render(source, plugin.mountOptions({}));
   return result.mermaidType || result.type;
 }
 
+function buildCheckEntry(cached, line, lineCount, isFile) {
+  if (cached.ok) return { line, ok: true, type: cached.type };
+  const entry = { line, ok: false, error: cached.error };
+  if (Number.isInteger(cached.rawLine) && cached.rawLine > 0) {
+    entry.errorLine = (isFile ? line : 0) + Math.min(cached.rawLine, lineCount);
+    if (cached.rawCol > 0 && cached.rawLine <= lineCount) entry.errorColumn = cached.rawCol;
+  }
+  return entry;
+}
+
+function rememberCheck(cache, key, value) {
+  cache.delete(key);
+  cache.set(key, value);
+  if (cache.size > CHECK_CACHE_LIMIT) cache.delete(cache.keys().next().value);
+}
+
 async function validateChartSource(plugin, source, line, lineCount, isFile) {
+  const cache = (plugin.checkCache ||= new Map());
+  const engineRef = plugin.pele ? (plugin.peleOriginal || plugin.pele) : plugin.mermaid;
+  const modeKey = plugin.pele
+    ? `pele:${plugin.styleVersion || 0}:${plugin.settings?.theme ? 1 : 0}`
+    : `mermaid:${plugin.signature || ''}`;
+  const cacheKey = `${modeKey}\0${source}`;
+  const hit = cache.get(cacheKey);
+  if (hit && hit.engineRef === engineRef) {
+    cache.delete(cacheKey);
+    cache.set(cacheKey, hit);
+    return buildCheckEntry(hit, line, lineCount, isFile);
+  }
+
   if (plugin.pele) {
     try {
-      return { line, ok: true, type: checkPele(plugin, source) };
+      const type = checkPele(plugin, source);
+      const cached = { engineRef, ok: true, type };
+      rememberCheck(cache, cacheKey, cached);
+      return buildCheckEntry(cached, line, lineCount, isFile);
     } catch (error) {
-      const entry = { line, ok: false, error: peleErrorText(error) };
-      // Pele names the line and column of a syntax error within the source (one past its end
-      // when the source ends too early); the report names the line in the note.
-      if (Number.isInteger(error?.line) && error.line > 0) {
-        entry.errorLine = (isFile ? line : 0) + Math.min(error.line, lineCount);
-        if (error.column > 0 && error.line <= lineCount) entry.errorColumn = error.column;
-      }
-      return entry;
+      const cached = {
+        engineRef,
+        ok: false,
+        error: peleErrorText(error),
+        rawLine: Number.isInteger(error?.line) && error.line > 0 ? error.line : 0,
+        rawCol: Number.isInteger(error?.column) && error.column > 0 ? error.column : 0,
+      };
+      rememberCheck(cache, cacheKey, cached);
+      return buildCheckEntry(cached, line, lineCount, isFile);
     }
   }
   const tmp = document.body.createDiv({ cls: 'mermaid orbit-diagrams-temp' });
@@ -1223,9 +1274,17 @@ async function validateChartSource(plugin, source, line, lineCount, isFile) {
   try {
     const type = plugin.mermaid.detectType(source);
     await plugin.mermaid.render(CHECK_ID + Math.random().toString(16).slice(2, 12), source, tmp);
-    return { line, ok: true, type };
+    const cached = { engineRef, ok: true, type };
+    rememberCheck(cache, cacheKey, cached);
+    return buildCheckEntry(cached, line, lineCount, isFile);
   } catch (error) {
-    return { line, ok: false, error: String(error?.message || error).split('\n').slice(0, 3).join(' ') };
+    const cached = {
+      engineRef,
+      ok: false,
+      error: String(error?.message || error).split('\n').slice(0, 3).join(' '),
+    };
+    rememberCheck(cache, cacheKey, cached);
+    return buildCheckEntry(cached, line, lineCount, isFile);
   } finally {
     tmp.remove();
   }
@@ -1497,19 +1556,24 @@ class FolderMap extends MarkdownRenderChild {
   }
 
   onunload() {
+    this.unloaded = true;
+    this.version++;
     this.observer?.disconnect();
     this.plugin.folderMaps.delete(this);
     this.drawn?.unload();
+    this.drawn = null;
   }
 
   // The folders changed: draw now when on screen, else when the map comes back.
   changed() {
+    if (this.unloaded || this.plugin.unloaded) return;
     this.stale = true;
     if (this.containerEl.isConnected && this.visible !== false) this.draw();
   }
 
   // Draws the map again when its text changed.
   async draw() {
+    if (this.unloaded || this.plugin.unloaded) return;
     this.stale = false;
     const started = performance.now();
     const text = this.plugin.folderMapText(this.source);
@@ -1542,13 +1606,13 @@ class FolderMap extends MarkdownRenderChild {
       diagnose(this.plugin, 'warn', 'diagrams.folder-map-error', undefined, { name: error?.name });
       console.error('[Diagrams] could not draw the folder map', error);
     }
-    if (version !== this.version) { component.unload(); next.remove(); return; }
+    if (this.unloaded || this.plugin.unloaded || version !== this.version) { component.unload(); next.remove(); return; }
     // A map that left the page while it was drawn (a section Reading view set aside, a tab switched away) keeps
     // nothing of this drawing: it counts as not drawn, so it is drawn when it comes back into view.
     if (!host.isConnected) { component.unload(); next.remove(); this.forget(); return; }
     // One more frame lets Pele or Mermaid finish laying out the drawing before it takes the old one's place.
     if (old) await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (version !== this.version) { component.unload(); next.remove(); return; }
+    if (this.unloaded || this.plugin.unloaded || version !== this.version) { component.unload(); next.remove(); return; }
     for (const child of [...host.children]) if (child !== next) child.remove();
     next.removeClass('is-pending');
     this.drawn?.unload();
@@ -1802,7 +1866,7 @@ function peleOf(mermaid) {
 function probePeleCapabilities(pele) {
   if (!pele) return null;
   const desc = Object.getOwnPropertyDescriptor(globalThis, 'pele');
-  const canWrapGlobal = !desc || (desc.configurable !== false && desc.writable !== false) || Boolean(desc.set);
+  const canWrapGlobal = !desc || desc.writable === true || Boolean(desc.set);
   return Object.freeze({
     canMount: typeof pele.mount === 'function',
     canRender: typeof pele.render === 'function',
@@ -1813,6 +1877,7 @@ function probePeleCapabilities(pele) {
 }
 
 function installPeleWrapper(plugin, pele) {
+  plugin.peleOriginal = pele;
   const caps = probePeleCapabilities(pele);
   plugin.peleCapabilities = caps;
   if (!caps?.canMount || !caps.canWrapGlobal) {
@@ -1825,7 +1890,6 @@ function installPeleWrapper(plugin, pele) {
     plugin.handles.set(element, handle);
     return handle;
   };
-  plugin.peleOriginal = pele;
   plugin.peleWrapped = Object.create(pele, {
     mount: { value: mount, enumerable: true, writable: true, configurable: true },
   });
@@ -2049,16 +2113,17 @@ class DiagramHandle {
     this.pending = undefined;
     // A diagram still waiting when the plugin unloaded is drawn the way Obsidian draws it without the plugin, and no
     // observer is created for it.
+    const engine = this.plugin.peleOriginal || this.plugin.pele;
     if (this.plugin.unloaded) {
       this.heatmap = false;
-      this.inner = this.plugin.peleOriginal.mount(this.element, text, this.given);
+      this.inner = engine.mount(this.element, text, this.given);
       return;
     }
     const started = performance.now();
     this.heatmap = Boolean(heatmapSource(text));
     this.inner = this.heatmap
       ? new HeatmapMount(this.plugin, this.element, text, this.options)
-      : this.plugin.peleOriginal.mount(this.element, text, this.plugin.mountOptions(this.options));
+      : engine.mount(this.element, text, this.plugin.mountOptions(this.options));
     const ms = performance.now() - started;
     if (ms >= SLOW_MS) diagnose(this.plugin, 'perf', 'diagrams.mount', ms, { engine: 'pele', heatmap: this.heatmap, lines: text.split('\n').length });
   }
@@ -2173,6 +2238,27 @@ function splitList(body, line) {
 
 const unquote = s => { s = s.trim(); return s.length > 1 && s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s; };
 const NUMBER = '-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
+const SCALE_RE = new RegExp(`^scale\\s+(${NUMBER})\\s*-->\\s*(${NUMBER})$`, 'i');
+const CENTER_RE = new RegExp(`^center\\s+(${NUMBER})$`, 'i');
+const HEATMAP_PARSE_CACHE = new Map();
+const HEATMAP_PARSE_LIMIT = 128;
+const TEXT_WIDTH_CACHE = new Map();
+const TEXT_WIDTH_LIMIT = 2048;
+
+function cloneHeatmapModel(m) {
+  return {
+    title: m.title,
+    accTitle: m.accTitle,
+    accDescr: m.accDescr,
+    columns: m.columns.slice(),
+    rows: m.rows.map((r) => ({ label: r.label, values: r.values.slice() })),
+    scale: m.scale ? m.scale.slice() : null,
+    colors: m.colors,
+    center: m.center,
+    values: m.values,
+    unit: m.unit,
+  };
+}
 
 // Parses `row <label> [v1, v2, ...]` where <label> may be quoted (even containing `[` or `%%`)
 // or an unquoted multi-word string before the trailing bracketed value list.
@@ -2203,8 +2289,15 @@ function parseRowLine(line, lineNumber) {
 }
 
 function parseHeatmap(text) {
+  const key = String(text ?? '');
+  const cached = HEATMAP_PARSE_CACHE.get(key);
+  if (cached) {
+    HEATMAP_PARSE_CACHE.delete(key);
+    HEATMAP_PARSE_CACHE.set(key, cached);
+    return cloneHeatmapModel(cached);
+  }
   const model = { title: '', accTitle: '', accDescr: '', columns: null, rows: [], scale: null, colors: 'sequential', center: null, values: null, unit: '' };
-  const lines = text.split(/\r?\n/);
+  const lines = key.split(/\r?\n/);
   let started = false;
   lines.forEach((raw, index) => {
     const n = index + 1;
@@ -2228,9 +2321,9 @@ function parseHeatmap(text) {
         return x;
       });
       model.rows.push({ label: rowParsed.label, values });
-    } else if ((m = new RegExp(`^scale\\s+(${NUMBER})\\s*-->\\s*(${NUMBER})$`, 'i').exec(line))) model.scale = [Number(m[1]), Number(m[2])];
+    } else if ((m = SCALE_RE.exec(line))) model.scale = [Number(m[1]), Number(m[2])];
     else if ((m = /^colors\s+(sequential|diverging|risk)$/i.exec(line))) model.colors = m[1].toLowerCase();
-    else if ((m = new RegExp(`^center\\s+(${NUMBER})$`, 'i').exec(line))) model.center = Number(m[1]);
+    else if ((m = CENTER_RE.exec(line))) model.center = Number(m[1]);
     else if ((m = /^values\s+(on|off)$/i.exec(line))) model.values = m[1].toLowerCase() === 'on';
     else if ((m = /^unit\s+(.+)$/i.exec(line))) model.unit = unquote(m[1]);
     else throw new Error(`Heatmap line ${n}: cannot read "${line}".`);
@@ -2240,26 +2333,49 @@ function parseHeatmap(text) {
   for (const row of model.rows) {
     if (row.values.length !== model.columns.length) throw new Error(`Heatmap: row "${row.label}" has ${row.values.length} values for ${model.columns.length} columns.`);
   }
+  HEATMAP_PARSE_CACHE.set(key, cloneHeatmapModel(model));
+  if (HEATMAP_PARSE_CACHE.size > HEATMAP_PARSE_LIMIT) {
+    HEATMAP_PARSE_CACHE.delete(HEATMAP_PARSE_CACHE.keys().next().value);
+  }
   return model;
 }
 
 let measureContext = null;
 function textWidth(text, font) {
+  const s = String(text || '');
+  if (!s) return 0;
   if (!measureContext && typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
     if (canvas && typeof canvas.getContext === 'function') measureContext = canvas.getContext('2d');
   }
-  if (!measureContext) return String(text || '').length * 7.2;
+  if (!measureContext) return s.length * 7.2;
+  const cacheKey = `${font}\0${s}`;
+  const hit = TEXT_WIDTH_CACHE.get(cacheKey);
+  if (hit !== undefined) return hit;
   measureContext.font = font;
-  return measureContext.measureText(text).width;
+  const w = measureContext.measureText(s).width;
+  if (TEXT_WIDTH_CACHE.size >= TEXT_WIDTH_LIMIT) {
+    TEXT_WIDTH_CACHE.delete(TEXT_WIDTH_CACHE.keys().next().value);
+  }
+  TEXT_WIDTH_CACHE.set(cacheKey, w);
+  return w;
 }
 
 // Shortens a label to a width, with an ellipsis.
 function fitText(text, font, width) {
   if (textWidth(text, font) <= width) return text;
-  let s = text;
-  while (s.length > 1 && textWidth(s + '…', font) > width) s = s.slice(0, -1);
-  return s + '…';
+  let lo = 1, hi = Math.max(1, text.length - 1), best = text.slice(0, 1);
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const candidate = text.slice(0, mid);
+    if (textWidth(`${candidate}…`, font) <= width) {
+      best = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return `${best}…`;
 }
 
 function formatNumber(x) {
@@ -2270,7 +2386,8 @@ function formatNumber(x) {
 }
 
 function svgEl(parent, tag, attrs, text) {
-  const el = parent.ownerDocument.createElementNS(SVG_NS, tag);
+  const doc = parent.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const el = doc.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
   if (text !== undefined) el.textContent = text;
   parent.appendChild(el);
@@ -2333,33 +2450,41 @@ function drawHeatmap(model, svg, p, width) {
   const totalH = legendY + 34;
   const showValues = model.values ?? (cellW >= 30 && cols <= 16);
 
+  svg.replaceChildren?.();
   svg.setAttribute('viewBox', `0 0 ${Math.ceil(totalW)} ${Math.ceil(totalH)}`);
   svg.setAttribute('width', String(Math.ceil(totalW)));
   svg.setAttribute('height', String(Math.ceil(totalH)));
-  const g = svgEl(svg, 'g', { class: 'orbit-heatmap' });
-  if (model.title) svgEl(g, 'text', { x: totalW / 2, y: 18, 'text-anchor': 'middle', class: 'orbit-heatmap-title', fill: p.ink, 'font-size': 15, 'font-weight': 600, 'font-family': font }, model.title);
+  const doc = svg.ownerDocument;
+  const frag = typeof doc?.createDocumentFragment === 'function' ? doc.createDocumentFragment() : null;
+  if (frag && !frag.ownerDocument) {
+    try { frag.ownerDocument = doc; } catch { /* native DocumentFragment already exposes ownerDocument */ }
+  }
+  const g = doc.createElementNS(SVG_NS, 'g');
+  g.setAttribute('class', 'orbit-heatmap');
+  const bodyParent = frag || g;
+  if (model.title) svgEl(bodyParent, 'text', { x: totalW / 2, y: 18, 'text-anchor': 'middle', class: 'orbit-heatmap-title', fill: p.ink, 'font-size': 15, 'font-weight': 600, 'font-family': font }, model.title);
 
   model.columns.forEach((c, i) => {
     const x = rowLabelWidth + cellW * (i + 0.5);
     const shown = colLabels[i];
     const attrs = { fill: p.ink2, 'font-size': 12, 'font-family': font, class: 'orbit-heatmap-column' };
     const textEl = rotate
-      ? svgEl(g, 'text', { ...attrs, x, y: top - 6, 'text-anchor': 'start', transform: `rotate(-40 ${x} ${top - 6})` }, shown)
-      : svgEl(g, 'text', { ...attrs, x, y: top - 7, 'text-anchor': 'middle' }, shown);
+      ? svgEl(bodyParent, 'text', { ...attrs, x, y: top - 6, 'text-anchor': 'start', transform: `rotate(-40 ${x} ${top - 6})` }, shown)
+      : svgEl(bodyParent, 'text', { ...attrs, x, y: top - 7, 'text-anchor': 'middle' }, shown);
     if (shown !== c) svgEl(textEl, 'title', {}, c);
   });
 
   model.rows.forEach((row, r) => {
     const y = top + cellH * r;
-    const label = svgEl(g, 'text', { x: rowLabelWidth - 10, y: y + cellH / 2, 'text-anchor': 'end', 'dominant-baseline': 'central', fill: p.ink, 'font-size': 13, 'font-family': font, class: 'orbit-heatmap-row' }, fitText(row.label, labelFont, rowLabelWidth - 12));
+    const label = svgEl(bodyParent, 'text', { x: rowLabelWidth - 10, y: y + cellH / 2, 'text-anchor': 'end', 'dominant-baseline': 'central', fill: p.ink, 'font-size': 13, 'font-family': font, class: 'orbit-heatmap-row' }, fitText(row.label, labelFont, rowLabelWidth - 12));
     if (label.textContent !== row.label) svgEl(label, 'title', {}, row.label);
     row.values.forEach((v, c) => {
       const x = rowLabelWidth + cellW * c;
       const fill = v === null ? mix(p.bg, p.ink, 0.04) : ramp(stops, position(v));
-      const cell = svgEl(g, 'rect', { x: x + 1, y: y + 1, width: cellW - 2, height: cellH - 2, rx: 3, fill, class: 'orbit-heatmap-cell' });
+      const cell = svgEl(bodyParent, 'rect', { x: x + 1, y: y + 1, width: cellW - 2, height: cellH - 2, rx: 3, fill, class: 'orbit-heatmap-cell' });
       svgEl(cell, 'title', {}, `${row.label} · ${model.columns[c]}: ${formatNumber(v)}${v === null ? '' : model.unit ? ' ' + model.unit : ''}`);
       if (showValues || v === null) {
-        svgEl(g, 'text', {
+        svgEl(bodyParent, 'text', {
           x: x + cellW / 2, y: y + cellH / 2, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 12, 'font-family': font,
           fill: v === null ? p.ink3 : inkOn(fill, p.dark ? '#111111' : p.ink, '#ffffff'), class: 'orbit-heatmap-value', 'font-variant-numeric': 'tabular-nums',
         }, formatNumber(v));
@@ -2374,14 +2499,16 @@ function drawHeatmap(model, svg, p, width) {
   const gradId = `${svg.id}-heat`;
   const grad = svgEl(defs, 'linearGradient', { id: gradId, x1: 0, x2: 1, y1: 0, y2: 0 });
   for (let i = 0; i <= 8; i++) svgEl(grad, 'stop', { offset: i / 8, 'stop-color': ramp(stops, i / 8) });
-  svgEl(g, 'rect', { x: lx, y: legendY, width: legendW, height: 8, rx: 4, fill: `url(#${gradId})`, class: 'orbit-heatmap-legend' });
+  svgEl(bodyParent, 'rect', { x: lx, y: legendY, width: legendW, height: 8, rx: 4, fill: `url(#${gradId})`, class: 'orbit-heatmap-legend' });
   const unit = model.unit ? ` ${model.unit}` : '';
-  const legendText = (x, anchor, text) => svgEl(g, 'text', { x, y: legendY + 24, 'text-anchor': anchor, fill: p.ink2, 'font-size': 11.5, 'font-family': font }, text);
+  const legendText = (x, anchor, text) => svgEl(bodyParent, 'text', { x, y: legendY + 24, 'text-anchor': anchor, fill: p.ink2, 'font-size': 11.5, 'font-family': font }, text);
   // Without any value and without a scale, the legend has no ends to name.
   const end = (v) => (empty && !model.scale ? formatNumber(null) : formatNumber(v) + unit);
   legendText(lx, 'start', end(lo));
   legendText(lx + legendW, 'end', end(hi));
   if (center !== null && !(empty && !model.scale)) legendText(lx + legendW / 2, 'middle', formatNumber(center));
+  if (frag) g.appendChild(frag);
+  svg.appendChild(g);
 }
 
 // Mermaid loads this definition once and keeps it until Obsidian quits, also when the plugin is
@@ -2940,6 +3067,10 @@ class FullView extends Modal {
       this.size = { w: box.width || this.svg.clientWidth, h: box.height || this.svg.clientHeight };
       svg.removeAttribute('style');
     }
+    this.size = {
+      w: Math.max(1, Number(this.size?.w) || 1),
+      h: Math.max(1, Number(this.size?.h) || 1),
+    };
     svg.setAttribute('width', String(this.size.w));
     svg.setAttribute('height', String(this.size.h));
     stage.appendChild(svg);
@@ -3006,23 +3137,31 @@ class FullView extends Modal {
 
   fitView() {
     const r = this.stage.getBoundingClientRect();
-    this.place(Math.min((r.width - 32) / this.size.w, (r.height - 32) / this.size.h, 2));
+    const availW = r.width - 32;
+    const availH = r.height - 32;
+    const target = availW > 0 && availH > 0
+      ? Math.min(availW / this.size.w, availH / this.size.h, 2)
+      : 1;
+    this.place(target);
   }
 
   place(scale) {
     const r = this.stage.getBoundingClientRect();
-    this.scale = scale;
-    this.x = (r.width - this.size.w * scale) / 2;
-    this.y = (r.height - this.size.h * scale) / 2;
+    const safe = Number.isFinite(scale) && scale > 0 ? Math.min(8, Math.max(0.1, scale)) : 1;
+    this.scale = safe;
+    this.x = (r.width - this.size.w * safe) / 2;
+    this.y = (r.height - this.size.h * safe) / 2;
     this.apply();
   }
 
   zoom(factor, cx, cy) {
+    if (!Number.isFinite(factor) || factor <= 0) return;
     const r = this.stage.getBoundingClientRect();
     cx ??= r.width / 2; cy ??= r.height / 2;
-    const next = Math.min(8, Math.max(0.1, this.scale * factor));
-    this.x = cx - (cx - this.x) * (next / this.scale);
-    this.y = cy - (cy - this.y) * (next / this.scale);
+    const base = Number.isFinite(this.scale) && this.scale > 0 ? this.scale : 1;
+    const next = Math.min(8, Math.max(0.1, base * factor));
+    this.x = cx - (cx - this.x) * (next / base);
+    this.y = cy - (cy - this.y) * (next / base);
     this.scale = next;
     this.apply();
   }

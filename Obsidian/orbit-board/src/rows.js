@@ -153,10 +153,10 @@ function fillPanelGroup(view, entry, bodyEl = entry.body) {
 // DOM work inside collapsed groups until they are opened (`PERF-10`).
 function syncPanelGroups(view, { mode, cols, compact = false, className = "", detailCol = "", groups = [], empty = null, older = null }) {
   const board = view.board;
-  let state = view.panelList;
+  let state = view.panelLists?.get(mode) || view.panelList;
   if (!state || state.mode !== mode || state.el !== board) {
-    state?.dispose?.();
-    state = view.panelList = {
+    if (state && state.mode === mode) state.dispose?.();
+    state = {
       mode,
       el: board,
       list: null,
@@ -177,21 +177,24 @@ function syncPanelGroups(view, { mode, cols, compact = false, className = "", de
         this.olderHost?.remove(); this.olderHost = null; this.olderSig = "";
       },
     };
+    view.panelLists?.set(mode, state);
   }
+  view.panelList = state;
   const olderSig = older ? String(older.sig ?? older.key ?? "") : "";
   if (groups.length) {
     state.empty?.remove(); state.empty = null; state.emptySig = "";
     const listSig = JSON.stringify([cols, Boolean(compact), className, detailCol]);
-    if (!state.list || state.list.parentNode !== board || state.listSig !== listSig) {
+    if (!state.list || state.listSig !== listSig) {
       state.disposeGroups();
       state.list?.remove();
       state.list = rowList(board, { cols, compact, className });
       if (detailCol) state.list.style.setProperty("--orbit-ui-detail-col", detailCol);
       state.listSig = listSig;
     } else {
+      if (state.list.parentNode !== board) board.appendChild(state.list);
       state.list.classList.toggle("mod-compact", Boolean(compact));
     }
-    if (state.olderHost && state.list.nextSibling !== state.olderHost) board.insertBefore(state.list, state.olderHost);
+    if (state.olderHost && state.olderHost.parentNode === board && state.list.nextSibling !== state.olderHost) board.insertBefore(state.list, state.olderHost);
     const wanted = new Set(groups.map(g => g.key));
     for (const [k, entry] of state.groups) {
       if (!wanted.has(k)) { entry.end?.disconnect(); entry.el.remove(); state.groups.delete(k); }
@@ -243,19 +246,21 @@ function syncPanelGroups(view, { mode, cols, compact = false, className = "", de
     state.list?.remove(); state.list = null; state.listSig = "";
     if (empty) {
       const emptySig = JSON.stringify([empty.icon, empty.text]);
-      if (!state.empty || state.empty.parentNode !== board || state.emptySig !== emptySig) {
+      if (!state.empty || state.emptySig !== emptySig) {
         state.empty?.remove();
         state.empty = kit.empty(board, empty);
         state.emptySig = emptySig;
+      } else if (state.empty.parentNode !== board) {
+        board.appendChild(state.empty);
       }
-      if (state.olderHost && state.empty.nextSibling !== state.olderHost) board.insertBefore(state.empty, state.olderHost);
+      if (state.olderHost && state.olderHost.parentNode === board && state.empty.nextSibling !== state.olderHost) board.insertBefore(state.empty, state.olderHost);
     } else {
       state.empty?.remove(); state.empty = null; state.emptySig = "";
     }
   }
   if (!older) {
     state.olderHost?.remove(); state.olderHost = null; state.olderSig = "";
-  } else if (!state.olderHost || state.olderHost.parentNode !== board || state.olderSig !== olderSig) {
+  } else if (!state.olderHost || state.olderSig !== olderSig) {
     state.olderHost?.remove();
     const host = state.olderHost = board.ownerDocument.createElement("div");
     host.className = "orbit-board-older-row";

@@ -104,7 +104,10 @@ class CollabSuite {
       });
     }));
     this.plugin.registerEvent(workspace.on('orbit-reviews:changed', (path) => {
-      if (!path) this.reviews.loadReviews({ all: true });
+      this.reviews.onReviewEvent(path);
+    }));
+    this.plugin.registerEvent(workspace.on('orbit-collab:changed', () => {
+      this.reviews.onCollabChanged();
     }));
     this.plugin.registerEvent(workspace.on('orbit-access:changed', () => {
       this.policy.forgetOwners();

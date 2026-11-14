@@ -101,7 +101,7 @@ function unionLines(mine, other) {
 const CATALOG = /^(?:collaboration|Agent\/collaboration)\/catalog\.json$/;
 const DERIVED = (path, base = undefined) => {
   const canon = storeCanon(path);
-  return diagnosticsPath(path) || [1, 2].some(layout => within(path, storePath(layout, "index")) && canon.endsWith(".json") || storeCanon(storePath(layout, "members")) === canon)
+  return diagnosticsPath(path) || [1, 2].some(layout => (within(path, storePath(layout, "index")) || within(path, storePath(layout, "anchors"))) && canon.endsWith(".json") || storeCanon(storePath(layout, "members")) === canon)
     || CATALOG.test(canon) || (base === null && SEED.some(pattern => pattern.test(canon))) || (currentLayout() === 2 && inLayout(canon, 1));
 };
 // Store files that only say what a device or an account knows (read marks, open tabs, device records, anchors, index
@@ -1332,7 +1332,8 @@ class SyncEngine {
       }
       result = { verified: paths, untrusted };
     }
-    const rolled = (result?.rolledBack || result?.untrusted || []).map(item => (typeof item === "string" ? item : item?.path)).filter(Boolean);
+    const rawRolled = Array.isArray(result) ? result : (result?.rolledBack || result?.untrusted || []);
+    const rolled = rawRolled.map(item => (typeof item === "string" ? item : item?.path)).filter(Boolean);
     if (rolled.length) {
       this.markSelfWrite(rolled, 3000);
       const blobs = await this.headBlobs(rolled);

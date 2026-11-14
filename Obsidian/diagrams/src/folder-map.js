@@ -186,19 +186,24 @@ class FolderMap extends MarkdownRenderChild {
   }
 
   onunload() {
+    this.unloaded = true;
+    this.version++;
     this.observer?.disconnect();
     this.plugin.folderMaps.delete(this);
     this.drawn?.unload();
+    this.drawn = null;
   }
 
   // The folders changed: draw now when on screen, else when the map comes back.
   changed() {
+    if (this.unloaded || this.plugin.unloaded) return;
     this.stale = true;
     if (this.containerEl.isConnected && this.visible !== false) this.draw();
   }
 
   // Draws the map again when its text changed.
   async draw() {
+    if (this.unloaded || this.plugin.unloaded) return;
     this.stale = false;
     const started = performance.now();
     const text = this.plugin.folderMapText(this.source);
@@ -231,13 +236,13 @@ class FolderMap extends MarkdownRenderChild {
       diagnose(this.plugin, 'warn', 'diagrams.folder-map-error', undefined, { name: error?.name });
       console.error('[Diagrams] could not draw the folder map', error);
     }
-    if (version !== this.version) { component.unload(); next.remove(); return; }
+    if (this.unloaded || this.plugin.unloaded || version !== this.version) { component.unload(); next.remove(); return; }
     // A map that left the page while it was drawn (a section Reading view set aside, a tab switched away) keeps
     // nothing of this drawing: it counts as not drawn, so it is drawn when it comes back into view.
     if (!host.isConnected) { component.unload(); next.remove(); this.forget(); return; }
     // One more frame lets Pele or Mermaid finish laying out the drawing before it takes the old one's place.
     if (old) await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (version !== this.version) { component.unload(); next.remove(); return; }
+    if (this.unloaded || this.plugin.unloaded || version !== this.version) { component.unload(); next.remove(); return; }
     for (const child of [...host.children]) if (child !== next) child.remove();
     next.removeClass('is-pending');
     this.drawn?.unload();

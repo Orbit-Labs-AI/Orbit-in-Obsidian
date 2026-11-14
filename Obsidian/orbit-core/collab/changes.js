@@ -38,7 +38,7 @@
 // Further helpers: listChanges(app, path) reads a note's changes from Git (read-only), lastSeen/markSeen keep when the
 // member last looked at a note's changes (device-local, per account), and readChange(app, change) reads both versions.
 const { normalize } = require("./excerpt");
-const { lineDiff, diffKeys, hunkWords } = require("../ui/diff");
+const { lineDiff, diffKeys, hunkWords, trimTrailingSpace, MAX_EDITS } = require("../ui/diff");
 const { GitHistory, gitBinary, watchHead } = require("../node/git-history");
 const { parseTrailers } = require("./editing");
 const { revealInNote, flashChanges, flashSections, CHANGE_MS } = require("./reveal");
@@ -259,8 +259,10 @@ async function changeSizes(app, changes) {
     const specs = valid.flatMap(change => [change.base && change.oldPath ? `${change.base}:${change.oldPath}` : "", `${change.head}:${change.path}`]).filter(Boolean);
     const blobs = await git.blobs(specs);
     for (const change of valid) {
-      const before = change.base && change.oldPath ? blobText(blobs, `${change.base}:${change.oldPath}`) : "", after = blobText(blobs, `${change.head}:${change.path}`);
-      if (before !== null && after !== null) result.set(change, sizes(lineDiff(before, after)));
+      const specA = change.base && change.oldPath ? `${change.base}:${change.oldPath}` : "";
+      const specB = `${change.head}:${change.path}`;
+      const before = specA ? blobText(blobs, specA) : "", after = blobText(blobs, specB);
+      if (before !== null && after !== null) result.set(change, sizes(lineDiff(before, after, { words: false, oidA: specA || "EMPTY", oidB: specB })));
     }
     return result;
   });
@@ -280,9 +282,15 @@ function frontmatterEnd(lines) {
   for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
   return -1;
 }
+const headMarksCache = new WeakMap();
 // What head added or changed, in head's lines: { lines: [line], marks: [{ line, from, to }] } (words of lines that were
 // replaced one for one, whole lines otherwise), and where a pure deletion happened (`gaps`).
 function headMarks(diff) {
+  const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null;
+  if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length
+    && cached.wordsReady === (diff.hunks.length === 0 || diff.hunks[0].words !== null)) {
+    return cached.value;
+  }
   const lines = new Set(), marks = [], gaps = [], skip = frontmatterEnd(diff.b);
   for (const h of diff.hunks) {
     if (h.b1 === h.b0) { gaps.push(h.b0); continue; }
@@ -294,19 +302,37 @@ function headMarks(diff) {
       else if (!pair || pair.added.length || pair.removed.length) lines.add(j);
     }
   }
-  return { lines: [...lines], marks, gaps: gaps.filter(line => line > skip) };
+  const value = { lines: [...lines], marks, gaps: gaps.filter(line => line > skip) };
+  if (diff?.hunks) {
+    headMarksCache.set(diff.hunks, {
+      aLen: diff.a.length,
+      bLen: diff.b.length,
+      hunksLen: diff.hunks.length,
+      wordsReady: diff.hunks.length === 0 || diff.hunks[0].words !== null,
+      value,
+    });
+  }
+  return value;
 }
 // Head's lines in the current text (a second diff when the note changed since head): line → current line, for the
 // lines that are still the same.
 function lineMap(head, current) {
   const map = new Map();
-  if (head.length === current.length && head.every((line, index) => line === current[index])) { head.forEach((_, index) => map.set(index, index)); return map; }
-  const key = line => line.replace(/\s+$/, "");
-  let a = 0, b = 0;
-  for (const h of [...diffKeys(head.map(key), current.map(key)), { a0: head.length, a1: head.length, b0: current.length, b1: current.length }]) {
+  const hLen = head.length, cLen = current.length;
+  let prefix = 0;
+  while (prefix < hLen && prefix < cLen && head[prefix] === current[prefix]) {
+    map.set(prefix, prefix);
+    prefix++;
+  }
+  if (prefix === hLen && prefix === cLen) return map;
+  const hunks = diffKeys(head, current, MAX_EDITS, trimTrailingSpace);
+  let a = prefix, b = prefix;
+  for (let idx = 0; idx < hunks.length; idx++) {
+    const h = hunks[idx];
     while (a < h.a0 && b < h.b0) map.set(a++, b++);
     a = h.a1; b = h.b1;
   }
+  while (a < hLen && b < cLen) map.set(a++, b++);
   return map;
 }
 
@@ -450,25 +476,25 @@ function trailAt(headings, line) {
 // lines aside, as Maps from the line (trailing white space removed) to the login; a later step wins. Content, not
 // positions, so steps on parallel branches that a merge joined still count.
 function lineOwners(steps) {
-  const added = new Map(), removed = new Map(), key = line => line.replace(/\s+$/, "");
+  const added = new Map(), removed = new Map();
   for (const step of steps) {
     const a = String(step.before ?? "").split("\n"), b = String(step.after ?? "").split("\n");
-    for (const h of diffKeys(a.map(key), b.map(key))) {
-      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(key(a[i]), step.editor || "");
-      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(key(b[j]), step.editor || "");
+    for (const h of diffKeys(a, b, MAX_EDITS, trimTrailingSpace)) {
+      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(trimTrailingSpace(a[i]), step.editor || "");
+      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(trimTrailingSpace(b[j]), step.editor || "");
     }
   }
   return { added, removed };
 }
 async function lineOwnersAsync(steps, { budgetMs = 14, shouldStop = () => false } = {}) {
-  const added = new Map(), removed = new Map(), key = line => line.replace(/\s+$/, "");
+  const added = new Map(), removed = new Map();
   let sliceStart = Date.now();
   for (const step of steps) {
     if (shouldStop()) return null;
     const a = String(step.before ?? "").split("\n"), b = String(step.after ?? "").split("\n");
-    for (const h of diffKeys(a.map(key), b.map(key))) {
-      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(key(a[i]), step.editor || "");
-      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(key(b[j]), step.editor || "");
+    for (const h of diffKeys(a, b, MAX_EDITS, trimTrailingSpace)) {
+      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(trimTrailingSpace(a[i]), step.editor || "");
+      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(trimTrailingSpace(b[j]), step.editor || "");
     }
     if (Date.now() - sliceStart >= budgetMs) {
       await yieldTurn();
@@ -480,11 +506,24 @@ async function lineOwnersAsync(steps, { budgetMs = 14, shouldStop = () => false 
 }
 // The members whose steps made a hunk of the net diff (none for a hunk nobody's steps explain, such as blank lines).
 function hunkOwners(diff, h, owners) {
-  const found = new Set(), key = line => line.replace(/\s+$/, "");
-  for (let i = h.a0; i < h.a1; i++) if (diff.a[i].trim() && owners.removed.has(key(diff.a[i]))) found.add(owners.removed.get(key(diff.a[i])));
-  for (let j = h.b0; j < h.b1; j++) if (diff.b[j].trim() && owners.added.has(key(diff.b[j]))) found.add(owners.added.get(key(diff.b[j])));
+  const found = new Set();
+  for (let i = h.a0; i < h.a1; i++) {
+    if (!diff.a[i].trim()) continue;
+    const k = trimTrailingSpace(diff.a[i]);
+    if (owners.removed.has(k)) found.add(owners.removed.get(k));
+  }
+  for (let j = h.b0; j < h.b1; j++) {
+    if (!diff.b[j].trim()) continue;
+    const k = trimTrailingSpace(diff.b[j]);
+    if (owners.added.has(k)) found.add(owners.added.get(k));
+  }
   return [...found];
 }
+
+const diffModelWeakCache = new WeakMap();
+const diffModelOidCache = new Map();
+const DIFF_MODEL_CACHE_MAX = 128;
+
 // The rows of a net diff, as the view shows them: segments in order, each a block ({ type: "block", trail, hunks, rows })
 // or a fold of unchanged new lines ({ type: "fold", from, to, leading, trailing }). A block's rows are context rows
 // ({ kind: "context", a, b }) and changes ({ kind: "change", removed: [a], added: [b] }); `a` is -1 for a line whose old
@@ -493,35 +532,77 @@ function hunkOwners(diff, h, owners) {
 // `props`, front matter lines are left out (the view shows them as property chips); the empty last line of a text that
 // ends with a line break is never shown. `trail` names the headings above the block's first change; `old` maps each new line
 // to its old line (-1 for a changed one).
-function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT, minFold = MIN_FOLD } = {}) {
+function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT, minFold = MIN_FOLD, oidA = "", oidB = "" } = {}) {
+  const fullHunks = hunks === diff.hunks;
+  const optKey = `${props ? 1 : 0}:${context}:${minFold}`;
+  const oidKey = fullHunks && oidA && oidB ? `${oidA}\0${oidB}\0${optKey}` : "";
+  if (oidKey) {
+    const byOid = diffModelOidCache.get(oidKey);
+    if (byOid && byOid.aLen === diff.a.length && byOid.bLen === diff.b.length && byOid.hunksLen === diff.hunks.length) {
+      diffModelOidCache.delete(oidKey);
+      diffModelOidCache.set(oidKey, byOid);
+      return byOid.result;
+    }
+  }
+  if (fullHunks && diff?.hunks) {
+    const bucket = diffModelWeakCache.get(diff.hunks);
+    const entry = bucket?.get(optKey);
+    if (entry && entry.aLen === diff.a.length && entry.bLen === diff.b.length && entry.hunksLen === diff.hunks.length
+      && entry.firstB === diff.b[0] && entry.lastB === diff.b[diff.b.length - 1]) {
+      return entry.result;
+    }
+  }
+
   const skipA = props ? -1 : frontmatterEnd(diff.a), skipB = props ? -1 : frontmatterEnd(diff.b);
-  const endB = diff.b.length - (diff.b.length > 1 && diff.b.at(-1) === "" ? 1 : 0), start = skipB + 1;
+  const endB = diff.b.length - (diff.b.length > 1 && diff.b[diff.b.length - 1] === "" ? 1 : 0), start = skipB + 1;
   const old = new Int32Array(diff.b.length).fill(-1);
   let a = 0, b = 0;
-  for (const h of [...diff.hunks, { a0: diff.a.length, a1: diff.a.length, b0: diff.b.length, b1: diff.b.length }]) { while (a < h.a0 && b < h.b0) old[b++] = a++; a = h.a1; b = h.b1; }
+  for (let i = 0; i < diff.hunks.length; i++) {
+    const h = diff.hunks[i];
+    while (a < h.a0 && b < h.b0) old[b++] = a++;
+    a = h.a1; b = h.b1;
+  }
+  while (a < diff.a.length && b < diff.b.length) old[b++] = a++;
+
   const shown = [];
   for (const h of hunks) {
     const a0 = Math.max(h.a0, skipA + 1), b0 = Math.max(h.b0, start), a1 = Math.max(a0, h.a1), b1 = Math.max(b0, Math.min(h.b1, endB));
     if (a1 > a0 || b1 > b0) shown.push({ h, a0, a1, b0, b1 });
   }
   const segments = [], headings = headingsOf(diff.b, skipB);
-  if (!shown.length) return { segments, headings, old };
-  let block = null;
-  const open = line => { block = { type: "block", trail: trailAt(headings, line), hunks: [], rows: [] }; segments.push(block); };
-  const same = (from, to) => { for (let j = from; j < to; j++) block.rows.push({ kind: "context", a: old[j], b: j }); };
-  for (let k = 0; k <= shown.length; k++) {
-    const prev = shown[k - 1], next = shown[k], g0 = prev ? prev.b1 : start, g1 = Math.max(g0, next ? next.b0 : endB);
-    const head = prev ? Math.min(g1, g0 + context) : g0, tail = next ? Math.max(head, g1 - context) : g1;
-    if (prev) same(g0, head);
-    if (tail - head >= minFold) { segments.push({ type: "fold", from: head, to: tail, leading: !prev, trailing: !next }); block = null; }
-    else if (tail > head) { if (!block) open(next ? next.b0 : head); same(head, tail); }
-    if (!next) break;
-    if (!block) open(next.b0);
-    same(tail, g1);
-    block.rows.push({ kind: "change", removed: Array.from({ length: next.a1 - next.a0 }, (_, i) => next.a0 + i), added: Array.from({ length: next.b1 - next.b0 }, (_, j) => next.b0 + j) });
-    block.hunks.push(next.h);
+  const result = { segments, headings, old };
+  if (shown.length) {
+    let block = null;
+    const open = line => { block = { type: "block", trail: trailAt(headings, line), hunks: [], rows: [] }; segments.push(block); };
+    const same = (from, to) => { for (let j = from; j < to; j++) block.rows.push({ kind: "context", a: old[j], b: j }); };
+    for (let k = 0; k <= shown.length; k++) {
+      const prev = shown[k - 1], next = shown[k], g0 = prev ? prev.b1 : start, g1 = Math.max(g0, next ? next.b0 : endB);
+      const head = prev ? Math.min(g1, g0 + context) : g0, tail = next ? Math.max(head, g1 - context) : g1;
+      if (prev) same(g0, head);
+      if (tail - head >= minFold) { segments.push({ type: "fold", from: head, to: tail, leading: !prev, trailing: !next }); block = null; }
+      else if (tail > head) { if (!block) open(next ? next.b0 : head); same(head, tail); }
+      if (!next) break;
+      if (!block) open(next.b0);
+      same(tail, g1);
+      block.rows.push({ kind: "change", removed: Array.from({ length: next.a1 - next.a0 }, (_, i) => next.a0 + i), added: Array.from({ length: next.b1 - next.b0 }, (_, j) => next.b0 + j) });
+      block.hunks.push(next.h);
+    }
   }
-  return { segments, headings, old };
+
+  if (fullHunks && diff?.hunks) {
+    let bucket = diffModelWeakCache.get(diff.hunks);
+    if (!bucket) { bucket = new Map(); diffModelWeakCache.set(diff.hunks, bucket); }
+    const meta = { aLen: diff.a.length, bLen: diff.b.length, hunksLen: diff.hunks.length, firstB: diff.b[0], lastB: diff.b[diff.b.length - 1], result };
+    bucket.set(optKey, meta);
+    if (oidKey) {
+      diffModelOidCache.set(oidKey, meta);
+      if (diffModelOidCache.size > DIFF_MODEL_CACHE_MAX) {
+        const oldest = diffModelOidCache.keys().next().value;
+        if (oldest !== undefined) diffModelOidCache.delete(oldest);
+      }
+    }
+  }
+  return result;
 }
 
 // ----- Seen marks: when the member last looked at a note's changes, on this device, per account. -----
@@ -1147,7 +1228,9 @@ function viewClass() {
       let count = 0;
       for (const [change, pair] of texts) {
         if (stale()) return;
-        const key = keyOf(change), diff = lineDiff(pair.before, pair.after, { words: false }), facts = { ...sizes(diff), summary: changeSummary(diff, change) };
+        const specA = change.base && (change.oldPath ?? change.path) ? `${change.base}:${change.oldPath ?? change.path}` : "EMPTY";
+        const specB = `${change.head}:${change.path}`;
+        const key = keyOf(change), diff = lineDiff(pair.before, pair.after, { words: false, oidA: specA, oidB: specB }), facts = { ...sizes(diff), summary: changeSummary(diff, change) };
         this.facts.set(key, facts);
         const row = this.rowOf(change === this.sinceChange ? "since" : key), num = row?.querySelector(".mod-num"), detail = row?.querySelector(".mod-detail");
         if (num) { num.replaceChildren(); stats(num, facts); }
@@ -1239,12 +1322,20 @@ function viewClass() {
         return;
       }
       if (serial !== this.diffSerial || this.closed) return;
-      const diff = lineDiff(texts.before, texts.after, { words: false });
-      this.model = { chosen, diff, owners, size: sizes(diff) };
+      const specA = chosen.change.base && (chosen.change.oldPath ?? chosen.change.path) ? `${chosen.change.base}:${chosen.change.oldPath ?? chosen.change.path}` : "EMPTY";
+      const specB = `${chosen.change.head}:${chosen.change.path}`;
+      const diff = lineDiff(texts.before, texts.after, { words: false, oidA: specA, oidB: specB });
+      this.model = { chosen, diff, owners, size: sizes(diff), oidA: specA, oidB: specB, hunkOwnersCache: new WeakMap() };
       report(this.app, "perf", "changes.diff", { ms: Date.now() - started, data: { lines: diff.b.length, hunks: diff.hunks.length, changes: chosen.steps.length } });
       this.renderDiff({ top: true });
     }
-    ownersOf(h) { const { owners, diff } = this.model; return owners.only !== undefined ? [owners.only] : hunkOwners(diff, h, owners); }
+    ownersOf(h) {
+      const { owners, diff, hunkOwnersCache } = this.model;
+      if (owners.only !== undefined) return [owners.only];
+      let cached = hunkOwnersCache?.get(h);
+      if (!cached) { cached = hunkOwners(diff, h, owners); hunkOwnersCache?.set(h, cached); }
+      return cached;
+    }
     // The caption, the property chips (unless 含属性 is on), then blocks of changes and folds of unchanged lines; blocks
     // after the first screen are placeholders until they come near the viewport.
     renderDiff({ top = false } = {}) {
@@ -1261,7 +1352,7 @@ function viewClass() {
           if (before && after) this.properties(propertyChanges(before, after)); else props = true;
         }
       }
-      const model = diffModel(diff, { hunks, props });
+      const model = diffModel(diff, { hunks, props, oidA: this.model.oidA || "", oidB: this.model.oidB || "" });
       this.old = model.old;
       if (!diff.hunks.length) kit.empty(this.pane, { icon: "git-compare", text: t("No difference: the text is as it was before this change.") });
       else if (!model.segments.length) kit.empty(this.pane, this.filter.size && !hunks.length ? { icon: "users", text: t("No changes by the chosen members here.") } : { icon: "file-text", text: t("Only properties changed; the text is the same.") });

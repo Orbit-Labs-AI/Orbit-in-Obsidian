@@ -1271,7 +1271,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       // dryRun is true unless the request says false: a cleanup never removes anything by accident.
       case "sync.cleanup": return this.cleanup({ dryRun: input.dryRun !== false });
       case "sync.deletions": return strip(await this.deletions(input.action));
-      case "sync.access": return this.accessRequest({ action: input.action === undefined ? "list" : input.action, path: input.path });
+      case "sync.access": return this.accessRequest({ action: input.action === undefined ? "list" : input.action, path: input.path, paths: input.paths });
       default: throw new Error(`Unknown operation ${input.operation}. Use sync.status, sync.pause, sync.resume, sync.now, sync.cleanup, sync.deletions or sync.access.`);
     }
   }
@@ -2589,6 +2589,13 @@ const KINDS = Object.freeze({
 // (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
 // page carries no status (other values, such as review or draft, stay).
 const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
+const ORDER_SET = new Set(ORDER);
+const SET_KEY_SET = new Set(SET_KEYS);
+const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
+const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
+const PARSE_LRU_MAX = 512;
+const PARSE_LRU = new Map();
 // Value rules of the canonical form, by key.
 const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
 const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
@@ -2606,7 +2613,7 @@ function login(value) {
   return LOGIN.test(id) ? id : null;
 }
 // The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
-const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
 // A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
 function ordered(frontmatter) {
   const keys = Object.keys(frontmatter || {});
@@ -2714,10 +2721,10 @@ function textListValue(value, key) {
 // The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
 // (the value stays as written).
 function canonicalValue(key, value) {
-  if (value === null || value === undefined || value === "") return SET_KEYS.includes(key) ? [] : null;
+  if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
   if (DATE_KEYS.has(key)) return dateValue(value);
   if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
-  if (SET_KEYS.includes(key)) return textListValue(value, key);
+  if (SET_KEY_SET.has(key)) return textListValue(value, key);
   if (LOGIN_VALUES.has(key)) return typeof value === "string" ? login(value) || undefined : undefined;
   if (NUMBER_KEYS.has(key)) {
     const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
@@ -2733,7 +2740,7 @@ function canonicalValue(key, value) {
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
-    if (!ORDER.includes(key)) continue;
+    if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
     if (next === undefined) { kept.push(key); continue; }
     const empty = next === null || (Array.isArray(next) && !next.length);
@@ -2857,32 +2864,66 @@ function valueOf(inline, more) {
 // file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
 // read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
 // comment on a standard or legacy key) or "syntax" (a line that starts no entry).
+function cloneParsedResult(cached) {
+  const fm = {};
+  for (const key of Object.keys(cached.frontmatter)) {
+    const val = cached.frontmatter[key];
+    fm[key] = Array.isArray(val) ? val.slice() : val;
+  }
+  return {
+    span: { bom: cached.span.bom, eol: cached.span.eol, to: cached.span.to, lines: cached.span.lines.slice() },
+    entries: cached.entries.map(entry => ({ key: entry.key, lines: entry.lines.slice(), known: entry.known })),
+    frontmatter: fm,
+    refused: cached.refused,
+  };
+}
+
 function parse(text) {
+  if (typeof text !== "string") return { span: null, entries: [], frontmatter: {}, refused: "" };
+  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
+    return { span: null, entries: [], frontmatter: {}, refused: "" };
+  }
   const block = span(text), result = { span: block, entries: [], frontmatter: {}, refused: "" };
   if (!block) return result;
+  const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
+  if (fmSlice) {
+    const cached = PARSE_LRU.get(fmSlice);
+    if (cached) {
+      PARSE_LRU.delete(fmSlice);
+      PARSE_LRU.set(fmSlice, cached);
+      return cloneParsedResult(cached);
+    }
+  }
+  const cacheAndReturn = () => {
+    if (fmSlice) {
+      if (PARSE_LRU.size >= PARSE_LRU_MAX) PARSE_LRU.delete(PARSE_LRU.keys().next().value);
+      PARSE_LRU.set(fmSlice, cloneParsedResult(result));
+    }
+    return result;
+  };
   let blank = [];
   for (const line of block.lines) {
     if (!line.trim()) { blank.push(line); continue; }
     const entry = result.entries.at(-1);
     if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
-      if (!entry) { result.refused = "syntax"; return result; }
+      if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
       // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
       entry.lines.push(...blank, line); blank = [];
       continue;
     }
     blank = [];
-    if (line.startsWith("#")) { result.refused = "comment"; return result; }
+    if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
     // A key starts with an ordinary character: linear scan up to ":" avoids quadratic regex backtracking (`PERF-04`).
-    const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
-    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return result; }
+    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
     const colon = line.indexOf(":");
-    if (colon <= 0) { result.refused = "syntax"; return result; }
+    if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
     const key = line.slice(0, colon).replace(/[ \t]+$/, "");
-    if (!key) { result.refused = "syntax"; return result; }
+    if (!key) { result.refused = "syntax"; return cacheAndReturn(); }
     const afterColon = line.slice(colon + 1);
     let inline = "";
     if (afterColon.length > 0) {
-      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return result; }
+      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return cacheAndReturn(); }
       let pos = 1;
       while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
       inline = afterColon.slice(pos);
@@ -2891,15 +2932,15 @@ function parse(text) {
   }
   const seen = new Set();
   for (const entry of result.entries) {
-    if (seen.has(entry.key)) { result.refused = "duplicate"; return result; }
+    if (seen.has(entry.key)) { result.refused = "duplicate"; return cacheAndReturn(); }
     seen.add(entry.key);
     const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
     delete entry.inline;
-    if (read.comment && (ORDER.includes(entry.key) || LEGACY_KEYS.includes(entry.key))) { result.refused = "comment"; return result; }
+    if (read.comment && (ORDER_SET.has(entry.key) || LEGACY_KEY_SET.has(entry.key))) { result.refused = "comment"; return cacheAndReturn(); }
     entry.known = has(read, "value");
     if (entry.known) result.frontmatter[entry.key] = read.value;
   }
-  return result;
+  return cacheAndReturn();
 }
 // Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
 // and no single quote).
@@ -6418,6 +6459,8 @@ const PHYSICAL_TTL = 2000;
 const PHYSICAL_BACKSTOP = 600000;
 const PHYSICAL_MAX = 20000;
 const physicalChecks = new Map();
+const baseRealpaths = new Map();
+const dirRealpaths = new Map();
 
 function normalizePath(value) {
   return String(value ?? "").replace(/\\/g, "/");
@@ -6458,6 +6501,33 @@ function safePath(path, extension = "md") {
 
 function forgetPhysicalPaths() {
   physicalChecks.clear();
+  baseRealpaths.clear();
+  dirRealpaths.clear();
+}
+
+function resolveBaseRealpath(fs, base, now) {
+  const cached = baseRealpaths.get(base);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
+  if (!fs.existsSync(base)) return null;
+  const root = fs.realpathSync(base);
+  if (baseRealpaths.size >= 256) baseRealpaths.clear();
+  baseRealpaths.set(base, { at: now, root });
+  return root;
+}
+
+function resolveDirEntry(fs, paths, base, root, relDir, now) {
+  const key = `${base}\0${relDir}`;
+  const cached = dirRealpaths.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
+  const dirTarget = fs.realpathSync(paths.join(base, relDir));
+  const resolved = paths.relative(root, dirTarget);
+  const visible = resolved.split(paths.sep).join("/");
+  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || Boolean(resolved && !safePath(`${visible}/probe.md`));
+  const entry = { at: now, visible, outside };
+  if (dirRealpaths.size >= 4096) dirRealpaths.clear();
+  dirRealpaths.set(key, entry);
+  return entry;
 }
 
 function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
@@ -6469,9 +6539,36 @@ function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
   } catch {
     return;
   }
-  if (!base || !fs.existsSync(base)) return;
-  const root = fs.realpathSync(base);
+  if (!base) return;
+  const now = Date.now();
+  const root = resolveBaseRealpath(fs, base, now);
+  if (!root) return;
   let candidate = paths.join(base, relative);
+  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (!stat.isSymbolicLink()) {
+        const slash = relative.lastIndexOf("/");
+        if (slash < 0) {
+          if (!safePath(`${relative}/probe.md`)) {
+            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+          }
+          return;
+        }
+        const relDir = relative.slice(0, slash);
+        const leaf = relative.slice(slash + 1);
+        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
+        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
+        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
+          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+        }
+        return;
+      }
+    } catch (error) {
+      if (error?.physical === true) throw error;
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
   while (true) {
     try {
       fs.lstatSync(candidate);
@@ -6803,6 +6900,9 @@ class ConfigSync {
     this.reloadTimer = null; this.reloadsSince = 0; this.reloadingNow = false; this.reloadSettledAt = 0;
     this.pending.delete("reloads");
     this.trustCache.clear();
+    this.textAtCache?.clear();
+    this.trustContext = null;
+    this.trustHeadOid = "";
     this.trustAuthorityKey = "";
     cancelRestoreLeaves(this.app);
   }
@@ -6810,7 +6910,8 @@ class ConfigSync {
   // ---- Trust: who may change team configuration ----
 
   trustedMaintainers() {
-    return (this.state.maintainers?.length ? this.state.maintainers : []).map(login => String(login).toLowerCase());
+    const list = this.sync?.maintainers?.length ? this.sync.maintainers : (this.state.maintainers?.length ? this.state.maintainers : []);
+    return list.map(login => String(login).toLowerCase());
   }
   members() {
     const members = this.app.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.();
@@ -6819,6 +6920,9 @@ class ConfigSync {
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
 
   invalidateTrust(paths) {
+    this.trustContext = null;
+    this.trustHeadOid = "";
+    this.textAtCache?.clear();
     if (!this.trustCache.size) return;
     if (!Array.isArray(paths)) { this.trustCache.clear(); return; }
     if (!paths.length) return;
@@ -6843,25 +6947,74 @@ class ConfigSync {
       || (this.reloadSettledAt > 0 && Date.now() - this.reloadSettledAt < RELOAD_QUIET_MS);
   }
 
+  async syncTrustHead(callerContext = null) {
+    if (!this.git) return null;
+    const maintainers = this.trustedMaintainers(), members = this.members();
+    const authKey = `${maintainers.join(",")}\0${JSON.stringify(members)}`;
+    if (this.trustAuthorityKey && this.trustAuthorityKey !== authKey) {
+      this.trustCache.clear();
+      this.trustContext = null;
+      this.trustHeadOid = "";
+    }
+    this.trustAuthorityKey = authKey;
+    if (callerContext && callerContext._syncedHead && this.trustContext) return this.trustContext;
+    let headOid = callerContext?.headOid || trust.readHeadOidSync(this.git.cwd);
+    if (!headOid) {
+      try {
+        const out = (await this.git.text(["rev-parse", "--verify", "HEAD"], { ok: [0, 128] })).trim();
+        if (/^[0-9a-f]{40}$/i.test(out)) headOid = out.toLowerCase();
+      } catch { headOid = ""; }
+    }
+    if (headOid) {
+      if (this.trustHeadOid && this.trustHeadOid !== headOid) {
+        this.trustCache.clear();
+        this.trustContext = null;
+      }
+      this.trustHeadOid = headOid;
+    } else if (this.trustHeadOid) {
+      this.trustCache.clear();
+      this.trustContext = null;
+      this.trustHeadOid = "";
+    }
+    if (!this.trustContext) this.trustContext = { signatures: new Map(), headOid };
+    else if (headOid) this.trustContext.headOid = headOid;
+    if (callerContext) {
+      callerContext._syncedHead = true;
+      callerContext.headOid = this.trustContext.headOid;
+      if (this.trustContext.headState !== undefined) callerContext.headState = this.trustContext.headState;
+      if (this.trustContext.signers !== undefined) callerContext.signers = this.trustContext.signers;
+      if (this.trustContext.manifests !== undefined) callerContext.manifests = this.trustContext.manifests;
+    }
+    return this.trustContext;
+  }
+
   // { trusted, login, sha, untracked }: whether the committed content of a path is the maintainers' (trust.js: DAG +
   // allowed_signers), and the last maintainer commit of it. Cached until the next pull or undo.
   async authorship(path, context = null) {
     if (!this.git) return { trusted: false, login: "", sha: null, noGit: true };
     const maintainers = this.trustedMaintainers(), members = this.members();
     const authKey = `${maintainers.join(",")}\0${JSON.stringify(members)}`;
-    if (this.trustAuthorityKey && this.trustAuthorityKey !== authKey) this.trustCache.clear();
+    if (this.trustAuthorityKey && this.trustAuthorityKey !== authKey) {
+      this.trustCache.clear();
+      this.trustContext = null;
+      this.trustHeadOid = "";
+    }
     this.trustAuthorityKey = authKey;
-    if (!context && this.trustCache.has(path)) return this.trustCache.get(path);
+    if (this.trustCache.has(path)) return this.trustCache.get(path);
+    const shared = await this.syncTrustHead(context);
+    if (this.trustCache.has(path)) return this.trustCache.get(path);
     const result = await trust.authorship(this.git, path, maintainers, members, null, {
+      configDir: this.configDir,
       signersPaths: [this.teamPath("allowed_signers")],
       manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
-      context,
+      context: shared || context,
     });
     this.trustCache.set(path, result);
     return result;
   }
   async verifyObsidian(path, options = {}) {
     if (!this.git) return { trusted: false, reason: "no-git", login: "", sha: null, untracked: false };
+    const shared = await this.syncTrustHead(options.context || null);
     return trust.verifyObsidianArtifact(this.git, path, this.trustedMaintainers(), this.members(), {
       configDir: this.configDir,
       manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
@@ -6872,6 +7025,7 @@ class ConfigSync {
         return Buffer.from(await this.adapter.read(item), "utf8");
       },
       ...options,
+      context: shared || options.context,
     });
   }
   // The text of a shared file this device may use: never reads untrusted disk without Git, and checks authorship first.
@@ -6894,13 +7048,27 @@ class ConfigSync {
   // nothing for it). Every other failure throws. The Git wrapper never returns output that was cut short: a kill, a
   // timeout or a full buffer rejects.
   async textAt(sha, path) {
-    try { return (await this.git.run(["show", `${sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); }
+    const classified = policy.classify(path, this.configDir);
+    const classifiedKind = classified?.kind;
+    const canMemo = typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha)
+      && (classifiedKind === "config" || classifiedKind === "theme" || classifiedKind === "snippet"
+        || (classifiedKind === "managed" && classified.file !== "access" && classified.file !== "protection"));
+    const cacheKey = canMemo ? `${sha.toLowerCase()}\0${path}` : "";
+    if (cacheKey && this.textAtCache?.has(cacheKey)) return this.textAtCache.get(cacheKey);
+    let value;
+    try { value = (await this.git.run(["show", `${sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); }
     catch (error) {
       let listed = null;
       try { listed = await this.git.text(["ls-tree", "-z", "--name-only", sha, "--", path], { ok: [0] }); } catch { /* The read failed; the first error says why. */ }
-      if (listed === "") return null;
-      throw error;
+      if (listed === "") value = null;
+      else throw error;
     }
+    if (cacheKey) {
+      this.textAtCache ||= new Map();
+      if (this.textAtCache.size >= 512) this.textAtCache.delete(this.textAtCache.keys().next().value);
+      this.textAtCache.set(cacheKey, value);
+    }
+    return value;
   }
   async trustedJson(path) {
     const text = await this.trustedText(path);
@@ -7412,6 +7580,14 @@ class ConfigSync {
   async verifyPulledObsidian(paths, before = "") {
     if (!Array.isArray(paths) || !paths.length) return [];
     this.invalidateTrust(paths);
+    const hasConfigPaths = paths.some(p => typeof p === "string" && p.startsWith(`${this.configDir}/`));
+    if (!hasConfigPaths) return [];
+    if (this.git) {
+      await this.ensureState();
+      if ((!this.sync && !this.syncError) || paths.some(p => policy.classify(p, this.configDir)?.file === "sync")) {
+        await this.readSync();
+      }
+    }
     const context = { signatures: new Map() };
     const rolled = [];
     for (const path of paths) {
@@ -7440,7 +7616,10 @@ class ConfigSync {
 
   async verifyPluginBuild(id, context = null) {
     if (!this.git) return { ok: false, reason: "no-git", login: "" };
-    const ctx = context || { signatures: new Map() };
+    await this.ensureState();
+    if (!this.sync && !this.syncError) await this.readSync();
+    const shared = await this.syncTrustHead(context);
+    const ctx = shared || context || { signatures: new Map() };
     const dir = this.pluginDir(id);
     const manifests = await trust.loadManifests(this.git, this.trustedMaintainers(), this.members(), {
       manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
@@ -7452,8 +7631,7 @@ class ConfigSync {
     for (const record of manifests.byPlugin.get(id) || []) {
       for (const name of Object.keys(record.assets || {})) assetNames.add(name);
     }
-    let tracked = new Set();
-    try { tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", dir], { ok: [0, 128] })); } catch { tracked = new Set(); }
+    const tracked = await trust.listHeadPathsUnder(this.git, dir, ctx);
     let ok = true, failReason = "", failLogin = "", seenAny = false;
     for (const name of assetNames) {
       const filePath = `${dir}/${name}`;
@@ -7518,7 +7696,12 @@ class ConfigSync {
   async headAppearance() {
     if (!this.git) return null;
     try {
-      const value = JSON.parse(await this.git.text(["show", `HEAD:${this.appearancePath}`], { ok: [0] }));
+      const headOid = trust.readHeadOidSync(this.git.cwd);
+      const raw = headOid
+        ? await this.textAt(headOid, this.appearancePath)
+        : await this.git.text(["show", `HEAD:${this.appearancePath}`], { ok: [0] });
+      if (raw == null) return null;
+      const value = JSON.parse(raw);
       return value && typeof value === "object" && !Array.isArray(value) ? value : null;
     } catch { return null; }
   }
@@ -10306,8 +10489,50 @@ module.exports = { planBatch, analyzeBatch, groupChanges, rowId, mentionText, di
 // Inputs are arrays of keys; the result is hunks of half-open ranges { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1).
 // Past MAX_EDITS edits, the region between the common prefix and suffix becomes one hunk.
 const MAX_EDITS = 1000;
+const LINE_DIFF_CACHE_MAX = 96;
+const MAX_CACHE_CHARS = 524288;
 
-function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget) {
+let scratchA = new Int32Array(256);
+let scratchB = new Int32Array(256);
+let scratchVf = new Int32Array(512);
+let scratchVb = new Int32Array(512);
+const scratchSnake = new Int32Array(6);
+let scratchBusy = false;
+let nextDiffCacheId = 1;
+const lineDiffByKey = new Map();
+
+function trimTrailingSpace(line) {
+  const len = line.length;
+  if (!len) return line;
+  const last = line.charCodeAt(len - 1);
+  if (last > 32 && last < 160) return line;
+  let end = len;
+  while (end > 0) {
+    const code = line.charCodeAt(end - 1);
+    if (code === 32 || (code >= 9 && code <= 13) || (code >= 160 && /\s/.test(line[end - 1]))) end--;
+    else break;
+  }
+  return end === len ? line : line.slice(0, end);
+}
+
+function fastTextHash(str) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const len = str.length;
+  const step = len > 4096 ? Math.max(1, (len / 2048) | 0) : 1;
+  for (let i = 0; i < len; i += step) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  if (step > 1 && len > 0) {
+    const tail = str.charCodeAt(len - 1);
+    h1 = Math.imul(h1 ^ tail, 0x01000193);
+  }
+  return `${h1 >>> 0}:${h2 >>> 0}`;
+}
+
+function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake) {
   const n = a1 - a0;
   const m = b1 - b0;
   const delta = n - m;
@@ -10334,8 +10559,14 @@ function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget) {
         const c = delta - k;
         if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[offset + c]) {
           const total = 2 * d - 1;
-          if (total > budget) return null;
-          return { x0: a0 + xs0, y0: b0 + ys0, x1: a0 + x, y1: b0 + y, leftBudget: d, rightBudget: d - 1 };
+          if (total > budget) return false;
+          outSnake[0] = a0 + xs0;
+          outSnake[1] = b0 + ys0;
+          outSnake[2] = a0 + x;
+          outSnake[3] = b0 + y;
+          outSnake[4] = d;
+          outSnake[5] = d - 1;
+          return true;
         }
       }
     }
@@ -10357,17 +10588,23 @@ function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget) {
       if (!odd) {
         const k = delta - c;
         if (k >= -d && k <= d && vf[offset + k] >= n - u) {
-          return { x0: a0 + n - u, y0: b0 + m - v, x1: a0 + n - us0, y1: b0 + m - vs0, leftBudget: d, rightBudget: d };
+          outSnake[0] = a0 + n - u;
+          outSnake[1] = b0 + m - v;
+          outSnake[2] = a0 + n - us0;
+          outSnake[3] = b0 + m - vs0;
+          outSnake[4] = d;
+          outSnake[5] = d;
+          return true;
         }
       }
     }
   }
-  return null;
+  return false;
 }
 
 function pushHunk(out, a0, a1, b0, b1) {
   if (a0 === a1 && b0 === b1) return;
-  const last = out.at(-1);
+  const last = out.length ? out[out.length - 1] : null;
   if (last && last.a1 === a0 && last.b1 === b0) {
     last.a1 = a1;
     last.b1 = b1;
@@ -10376,7 +10613,7 @@ function pushHunk(out, a0, a1, b0, b1) {
   }
 }
 
-function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out) {
+function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out, outSnake, shiftA, shiftB) {
   while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
   while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
   const n = a1 - a0;
@@ -10384,44 +10621,104 @@ function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out) {
   if (!n && !m) return true;
   if (!n || !m) {
     if (n + m > budget) return false;
-    pushHunk(out, a0, a1, b0, b1);
+    pushHunk(out, a0 + shiftA, a1 + shiftA, b0 + shiftB, b1 + shiftB);
     return true;
   }
-  const snake = findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget);
-  if (!snake) return false;
-  if (!bisect(A, B, a0, snake.x0, b0, snake.y0, vf, vb, offset, snake.leftBudget, out)) return false;
-  return bisect(A, B, snake.x1, a1, snake.y1, b1, vf, vb, offset, snake.rightBudget, out);
+  if (!findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget, outSnake)) return false;
+  const x0 = outSnake[0], y0 = outSnake[1], x1 = outSnake[2], y1 = outSnake[3];
+  const leftBudget = outSnake[4], rightBudget = outSnake[5];
+  if (!bisect(A, B, a0, x0, b0, y0, vf, vb, offset, leftBudget, out, outSnake, shiftA, shiftB)) return false;
+  return bisect(A, B, x1, a1, y1, b1, vf, vb, offset, rightBudget, out, outSnake, shiftA, shiftB);
 }
 
-function diffKeys(a, b, maxEdits = MAX_EDITS) {
-  const ids = new Map();
-  const intern = key => {
-    let id = ids.get(key);
-    if (id === undefined) { id = ids.size; ids.set(key, id); }
-    return id;
-  };
-  const A = Int32Array.from(a, intern);
-  const B = Int32Array.from(b, intern);
+function ensureInt32Capacity(buf, needed) {
+  if (buf.length >= needed) return buf;
+  let size = buf.length || 256;
+  while (size < needed) size *= 2;
+  return new Int32Array(size);
+}
+
+function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
   let start = 0;
-  let endA = A.length;
-  let endB = B.length;
-  while (start < endA && start < endB && A[start] === B[start]) start++;
-  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
+  let endA = a.length;
+  let endB = b.length;
+  if (!keyOf) {
+    while (start < endA && start < endB && a[start] === b[start]) start++;
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  } else {
+    while (start < endA && start < endB && (a[start] === b[start] || keyOf(a[start]) === keyOf(b[start]))) start++;
+    while (endA > start && endB > start && (a[endA - 1] === b[endB - 1] || keyOf(a[endA - 1]) === keyOf(b[endB - 1]))) { endA--; endB--; }
+  }
+
   const n = endA - start;
   const m = endB - start;
-  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
   if (!n && !m) return [];
-  if (!n || !m) return n + m <= maxEdits ? whole : whole;
-  if (maxEdits <= 0) return whole;
+  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n || !m || maxEdits <= 0) return whole;
 
   const limit = Math.min(n + m, maxEdits);
   const half = Math.ceil(limit / 2);
   const offset = half + 1;
-  const vf = new Int32Array(2 * offset + 3);
-  const vb = new Int32Array(2 * offset + 3);
-  const out = [];
-  if (!bisect(A, B, start, endA, start, endB, vf, vb, offset, limit, out)) return whole;
-  return out;
+  const vLen = 2 * offset + 3;
+
+  const useScratch = !scratchBusy;
+  if (useScratch) scratchBusy = true;
+  try {
+    let A, B, vf, vb, snake;
+    if (useScratch) {
+      scratchA = ensureInt32Capacity(scratchA, n);
+      scratchB = ensureInt32Capacity(scratchB, m);
+      scratchVf = ensureInt32Capacity(scratchVf, vLen);
+      scratchVb = ensureInt32Capacity(scratchVb, vLen);
+      A = scratchA;
+      B = scratchB;
+      vf = scratchVf;
+      vb = scratchVb;
+      snake = scratchSnake;
+    } else {
+      A = new Int32Array(n);
+      B = new Int32Array(m);
+      vf = new Int32Array(vLen);
+      vb = new Int32Array(vLen);
+      snake = new Int32Array(6);
+    }
+
+    const ids = new Map();
+    let nextId = 0;
+    if (!keyOf) {
+      for (let i = 0; i < n; i++) {
+        const k = a[start + i];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        A[i] = id;
+      }
+      for (let j = 0; j < m; j++) {
+        const k = b[start + j];
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        B[j] = id;
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const k = keyOf(a[start + i]);
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        A[i] = id;
+      }
+      for (let j = 0; j < m; j++) {
+        const k = keyOf(b[start + j]);
+        let id = ids.get(k);
+        if (id === undefined) { id = nextId++; ids.set(k, id); }
+        B[j] = id;
+      }
+    }
+
+    const out = [];
+    if (!bisect(A, B, 0, n, 0, m, vf, vb, offset, limit, out, snake, start, start)) return whole;
+    return out;
+  } finally {
+    if (useScratch) scratchBusy = false;
+  }
 }
 
 // Words for word-level highlights: runs of letters or digits, single CJK characters, runs of
@@ -10431,9 +10728,13 @@ function words(text) { return String(text ?? "").match(WORD) || []; }
 
 // The changed character ranges of two lines (or blocks): { removed: [[from, to]] in a, added: [[from, to]] in b }.
 function wordRanges(a, b, maxEdits = 400) {
-  const left = words(a), right = words(b), removed = [], added = [];
-  const offsets = list => { const starts = [0]; for (const word of list) starts.push(starts.at(-1) + word.length); return starts; };
-  const sa = offsets(left), sb = offsets(right);
+  const sA = String(a ?? ""), sB = String(b ?? "");
+  if (sA === sB) return { removed: [], added: [] };
+  const left = words(sA), right = words(sB), removed = [], added = [];
+  const sa = new Int32Array(left.length + 1);
+  for (let i = 0; i < left.length; i++) sa[i + 1] = sa[i] + left[i].length;
+  const sb = new Int32Array(right.length + 1);
+  for (let i = 0; i < right.length; i++) sb[i + 1] = sb[i] + right[i].length;
   const push = (list, starts, tokens, from, to) => {
     while (from < to && !tokens[from].trim()) from++;
     while (to > from && !tokens[to - 1].trim()) to--;
@@ -10457,20 +10758,58 @@ function hunkWords(diff, h) {
   return pairs;
 }
 
+function splitNormalizedLines(raw) {
+  const str = String(raw ?? "");
+  return (str.indexOf("\r") >= 0 ? str.replace(/\r\n?/g, "\n") : str).split("\n");
+}
+
 // A line diff for display: hunks over raw lines. Pass `{ words: false }` to defer wordRanges until render (`PERF-06`).
-function lineDiff(before, after, { words: computeWords = true } = {}) {
-  const a = String(before ?? "").replace(/\r\n?/g, "\n").split("\n"), b = String(after ?? "").replace(/\r\n?/g, "\n").split("\n");
-  const key = line => line.replace(/\s+$/, "");
-  const list = diffKeys(a.map(key), b.map(key));
-  const diff = { a, b, hunks: list };
+function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "" } = {}) {
+  const sA = String(before ?? ""), sB = String(after ?? "");
+  const canCache = sA.length + sB.length <= MAX_CACHE_CHARS;
+  const cacheKey = canCache
+    ? (oidA && oidB ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
+    : "";
+  if (cacheKey) {
+    const hit = lineDiffByKey.get(cacheKey);
+    if (hit && ((oidA && oidB) || (hit.rawA === sA && hit.rawB === sB))) {
+      lineDiffByKey.delete(cacheKey);
+      lineDiffByKey.set(cacheKey, hit);
+      if (computeWords && !hit.wordsComputed) {
+        for (const h of hit.hunks) hunkWords(hit, h);
+        hit.wordsComputed = true;
+      }
+      return { a: hit.a, b: hit.b, hunks: hit.hunks, _cacheId: hit._cacheId };
+    }
+  }
+
+  const a = splitNormalizedLines(sA), b = splitNormalizedLines(sB);
+  const list = diffKeys(a, b, MAX_EDITS, trimTrailingSpace);
+  const diff = { a, b, hunks: list, _cacheId: nextDiffCacheId++ };
   for (const h of list) {
     h.words = null;
     if (computeWords) hunkWords(diff, h);
   }
+
+  if (cacheKey) {
+    lineDiffByKey.set(cacheKey, {
+      rawA: oidA && oidB ? "" : sA,
+      rawB: oidA && oidB ? "" : sB,
+      a,
+      b,
+      hunks: list,
+      wordsComputed: Boolean(computeWords),
+      _cacheId: diff._cacheId,
+    });
+    if (lineDiffByKey.size > LINE_DIFF_CACHE_MAX) {
+      const oldest = lineDiffByKey.keys().next().value;
+      if (oldest !== undefined) lineDiffByKey.delete(oldest);
+    }
+  }
   return diff;
 }
 
-module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, MAX_EDITS };
+module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, trimTrailingSpace, MAX_EDITS };
 
 },
 "orbit-core/collab/editing.js": (module, exports) => {
@@ -10578,30 +10917,46 @@ const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
 const hash = text => createHash("sha256").update(text).digest("hex");
 const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
 const commentHash = text => hash(String(text || "").replace(/\r\n?/g, "\n"));
+const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 function maskCodeFences(raw) {
-  let out = "", fence = null, pos = 0;
+  if (!raw.includes("```") && !raw.includes("~~~")) return raw;
+  const chunks = [];
+  let fence = null, pos = 0, copyStart = 0;
   while (pos <= raw.length) {
     const nl = raw.indexOf("\n", pos);
     const lineEnd = nl === -1 ? raw.length : nl;
-    const hasCr = lineEnd > pos && raw[lineEnd - 1] === "\r";
+    const hasCr = lineEnd > pos && raw.charCodeAt(lineEnd - 1) === 13;
     const bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
-    const line = raw.slice(pos, bodyEnd);
-    const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
     let masked = false;
     if (fence) {
       masked = true;
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
-      masked = true;
-      fence = marker[1];
+      if (raw.indexOf(fence, pos) !== -1 && raw.indexOf(fence, pos) < bodyEnd) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      }
+    } else {
+      const bt = raw.indexOf("```", pos), tl = raw.indexOf("~~~", pos);
+      if ((bt !== -1 && bt < bodyEnd) || (tl !== -1 && tl < bodyEnd)) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+          masked = true;
+          fence = marker[1];
+        }
+      }
     }
-    out += masked ? " ".repeat(line.length) : line;
-    if (hasCr) out += "\r";
+    if (masked) {
+      if (pos > copyStart) chunks.push(raw.slice(copyStart, pos));
+      chunks.push(" ".repeat(bodyEnd - pos));
+      if (hasCr) chunks.push("\r");
+      if (nl !== -1) chunks.push("\n");
+      copyStart = nl === -1 ? raw.length : nl + 1;
+    }
     if (nl === -1) break;
-    out += "\n";
     pos = nl + 1;
   }
-  return out;
+  if (!chunks.length) return raw;
+  if (copyStart < raw.length) chunks.push(raw.slice(copyStart));
+  return chunks.join("");
 }
 const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
@@ -10707,11 +11062,35 @@ function validateMetadata(data) {
 }
 function uniqueLine(raw, text, required = true, masked = null) {
   const source = masked ?? maskCodeFences(raw);
-  const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  const tLen = text.length, sLen = source.length;
+  let hitStart = -1;
+  if (tLen === 0) {
+    const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
+    if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    if (!hits[0]) return null;
+    const end = hits[0].index;
+    return { start: end, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  }
+  let from = 0;
+  while (from <= sLen - tLen) {
+    const idx = source.indexOf(text, from);
+    if (idx === -1) break;
+    const atLineStart = idx === 0 || source.charCodeAt(idx - 1) === 10;
+    const after = idx + tLen;
+    const nlPos = after < sLen && source.charCodeAt(after) === 13 ? after + 1 : after;
+    const atLineEnd = nlPos === sLen || source.charCodeAt(nlPos) === 10;
+    if (atLineStart && atLineEnd) {
+      if (hitStart !== -1) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+      hitStart = idx;
+    }
+    from = idx + 1;
+  }
+  if (hitStart === -1) {
+    if (required) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    return null;
+  }
+  const end = hitStart + tLen;
+  return { start: hitStart, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
 }
 function contentRange(block, masked = null) {
   const source = masked ?? maskCodeFences(block);
@@ -10730,10 +11109,41 @@ function commentRange(block, id, masked = null) {
   if (from > end.start || (commentHash(slice) !== match[2] && hash(slice) !== match[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
   return { start, end: end.end, from, to: end.start };
 }
+const parsedPersonalCache = new Map();
+const PARSED_PERSONAL_CACHE_MAX = 16;
+function cloneTaskData(data) {
+  const out = { ...data };
+  for (const key of ["assignees", "editors", "labels", "blockedBy", "links", "mentions", "related"]) {
+    if (Array.isArray(data[key])) out[key] = data[key].slice();
+  }
+  return out;
+}
+function cloneParsedPersonal(parsed) {
+  if (!parsed) return null;
+  return {
+    begin: { ...parsed.begin },
+    end: { ...parsed.end },
+    headings: parsed.headings.map(h => ({ ...h })),
+    tasks: parsed.tasks.map(t => ({ ...t, data: cloneTaskData(t.data) })),
+  };
+}
 function parsePersonalTasks(raw) {
+  const cacheable = typeof raw === "string" && raw.length <= 262144;
+  if (cacheable && parsedPersonalCache.has(raw)) {
+    const cached = parsedPersonalCache.get(raw);
+    parsedPersonalCache.delete(raw);
+    parsedPersonalCache.set(raw, cached);
+    return cloneParsedPersonal(cached);
+  }
   const masked = maskCodeFences(raw);
   const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
-  if (!begin && !end) return null;
+  if (!begin && !end) {
+    if (cacheable) {
+      if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+      parsedPersonalCache.set(raw, null);
+    }
+    return null;
+  }
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
   const regionMasked = masked.slice(begin.end, end.start);
   const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
@@ -10741,29 +11151,69 @@ function parsePersonalTasks(raw) {
   const tasks = [], ids = new Set();
   const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
   if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end ([^\r\n]+) -->\r?$/gm)];
+  const outsideEnd = masked.indexOf("<!-- orbit-task:end ") !== -1 && (masked.indexOf("<!-- orbit-task:end ") < begin.end || masked.lastIndexOf("<!-- orbit-task:end ") >= end.start);
+  const closeById = new Map();
+  if (!outsideEnd) {
+    for (let i = 0; i < endings.length; i++) {
+      const m = endings[i], id = m[1];
+      if (closeById.has(id)) { closeById.set(id, null); continue; }
+      const cStart = begin.end + m.index;
+      const lineLen = m[0].endsWith("\r") ? m[0].length - 1 : m[0].length;
+      const cTextEnd = cStart + lineLen;
+      closeById.set(id, { start: cStart, end: cTextEnd + (raw.startsWith("\r\n", cTextEnd) ? 2 : raw[cTextEnd] === "\n" ? 1 : 0) });
+    }
+  }
+  let secIdx = 0;
   for (const match of markers) {
     const data = JSON.parse(match[1]); validateMetadata(data);
     if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
     const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
+    const close = closeById.get(data.id) || uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
     if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
-    const section = headings.findLast(heading => heading.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
+    while (secIdx + 1 < headings.length && headings[secIdx + 1].start < start) secIdx++;
+    const section = headings[secIdx]?.start < start ? headings[secIdx] : headings.findLast(heading => heading.start < start);
+    const sectionIndex = section === headings[secIdx] ? secIdx : headings.indexOf(section);
+    if (!section || close.end > (headings[sectionIndex + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
     const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
-    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
-    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    const anchorToken = `^orbit-${data.id}`;
+    let anchorLineStart = -1, anchorLineEnd = -1, searchPos = 0;
+    while (searchPos < innerMasked.length) {
+      const hit = innerMasked.indexOf(anchorToken, searchPos);
+      if (hit === -1) break;
+      const tailPos = hit + anchorToken.length;
+      let p = tailPos;
+      while (p < innerMasked.length && (innerMasked.charCodeAt(p) === 32 || innerMasked.charCodeAt(p) === 9 || innerMasked.charCodeAt(p) === 13)) p++;
+      if (p === innerMasked.length || innerMasked.charCodeAt(p) === 10) {
+        if (anchorLineStart !== -1) throw new Error("Task has multiple primary anchors.");
+        const prevNl = innerMasked.lastIndexOf("\n", hit - 1);
+        anchorLineStart = prevNl === -1 ? 0 : prevNl + 1;
+        anchorLineEnd = p;
+        searchPos = p + 1;
+      } else {
+        searchPos = hit + 1;
+      }
+    }
+    if (anchorLineStart === -1) throw new Error("Task is missing its primary checkbox anchor.");
+    const anchorLine = innerMasked.slice(anchorLineStart, anchorLineEnd);
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchorLine);
     if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(raw.slice(metadataEnd, close.start), anchors[0][0].split(/\r?\n/)[0], true, innerMasked); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
+    const rawAnchorLine = raw.slice(metadataEnd + anchorLineStart, metadataEnd + anchorLineEnd).replace(/\r$/, "");
+    if (rawAnchorLine !== anchorLine.replace(/\r$/, "")) throw new Error(`Missing or ambiguous managed delimiter: ${anchorLine.replace(/\r$/, "")}`);
+    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchorLineStart - start;
     if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
     tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+      primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length,
       checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
   }
-  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
-  return { begin, end, headings, tasks };
+  const result = { begin, end, headings, tasks };
+  if (cacheable) {
+    if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+    parsedPersonalCache.set(raw, result);
+    return cloneParsedPersonal(result);
+  }
+  return result;
 }
 function emptyRegion(eol = "\n") {
   return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
@@ -10919,8 +11369,28 @@ const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
 const { safePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
+const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
+  ? text
+  : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+
+let nextAnchorId = 1;
+const validatedAnchors = new WeakMap();
+
+function getValidatedMeta(anchor) {
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return null;
+  const cached = validatedAnchors.get(anchor);
+  if (cached && cached.keyCount === Object.keys(anchor).length
+    && cached.kind === anchor.kind && cached.path === anchor.path
+    && cached.documentKey === anchor.documentKey && cached.documentHash === anchor.documentHash
+    && cached.textHash === anchor.textHash && cached.from === anchor.from && cached.to === anchor.to
+    && cached.quote === anchor.quote && cached.prefix === anchor.prefix && cached.suffix === anchor.suffix) {
+    return cached;
+  }
+  return null;
+}
+
 function validateAnchor(anchor) {
+  if (getValidatedMeta(anchor)) return anchor;
   if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
     || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
     || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
@@ -10930,6 +11400,21 @@ function validateAnchor(anchor) {
     || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
   if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
     : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
+  validatedAnchors.set(anchor, {
+    id: nextAnchorId++,
+    keyCount: 10,
+    kind: anchor.kind,
+    path: anchor.path,
+    documentKey: anchor.documentKey,
+    documentHash: anchor.documentHash,
+    textHash: anchor.textHash,
+    from: anchor.from,
+    to: anchor.to,
+    quote: anchor.quote,
+    prefix: anchor.prefix,
+    suffix: anchor.suffix,
+    hash: "",
+  });
   return anchor;
 }
 function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
@@ -10955,8 +11440,20 @@ const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
 function weightedLength(text) {
+  const str = String(text || "");
   let score = 0;
-  for (const ch of String(text || "")) score += CJK_CHAR.test(ch) ? 3 : 1;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x2e80) {
+      score++;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const pair = str.slice(i, i + 2);
+      score += CJK_CHAR.test(pair) ? 3 : 1;
+      i++;
+    } else {
+      score += CJK_CHAR.test(str[i]) ? 3 : 1;
+    }
+  }
   return score;
 }
 function cjkSimilarity(a, b) {
@@ -10976,16 +11473,89 @@ function cjkSimilarity(a, b) {
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
 // Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
 const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
-// One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
-let cache = { raw: null, text: "", hash: "" };
+const DOC_CACHE_MAX = 32;
+const DOC_CACHE_MAX_LEN = 262144;
+const ANCHOR_RES_CACHE_MAX = 512;
+const docCache = new Map();
+let largeDocEntry = null;
+const lineStartsCache = new Map();
+
+function buildLineStartsArray(text) {
+  let count = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
+  const arr = new Int32Array(count);
+  let idx = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) arr[idx++] = at + 1;
+  return arr;
+}
+
+function getLineStartsFor(text) {
+  if (text.length <= DOC_CACHE_MAX_LEN) {
+    const hit = lineStartsCache.get(text);
+    if (hit) {
+      lineStartsCache.delete(text);
+      lineStartsCache.set(text, hit);
+      return hit;
+    }
+    const built = buildLineStartsArray(text);
+    lineStartsCache.set(text, built);
+    if (lineStartsCache.size > DOC_CACHE_MAX) {
+      const oldest = lineStartsCache.keys().next().value;
+      if (oldest !== undefined) lineStartsCache.delete(oldest);
+    }
+    return built;
+  }
+  return buildLineStartsArray(text);
+}
+
+function docOf(raw) {
+  if (raw.length <= DOC_CACHE_MAX_LEN) {
+    const hit = docCache.get(raw);
+    if (hit) {
+      docCache.delete(raw);
+      docCache.set(raw, hit);
+      return hit;
+    }
+    const text = normalized(raw);
+    const entry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+    docCache.set(raw, entry);
+    if (docCache.size > DOC_CACHE_MAX) {
+      const oldest = docCache.keys().next().value;
+      if (oldest !== undefined) docCache.delete(oldest);
+    }
+    return entry;
+  }
+  if (largeDocEntry && largeDocEntry.raw === raw) return largeDocEntry;
+  const text = normalized(raw);
+  largeDocEntry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+  return largeDocEntry;
+}
+
 function textOf(raw) {
-  if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
-  return cache;
+  return docOf(raw);
 }
 const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 // Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
-const anchorHash = anchor => digest(JSON.stringify(canonical(anchor)));
-function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
+function anchorHash(anchor) {
+  const meta = getValidatedMeta(anchor);
+  if (meta) {
+    if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
+    return meta.hash;
+  }
+  return digest(JSON.stringify(canonical(anchor)));
+}
+function lineAt(text, offset) {
+  if (offset <= 0 || !text) return 0;
+  const starts = getLineStartsFor(text);
+  if (offset >= text.length) return starts.length - 1;
+  let lo = 0, hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] <= offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
 function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
 function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
 // The end of front matter, so a recovered passage never spans the properties and the body.
@@ -11140,7 +11710,9 @@ function approximate(text, basis, quote, edge, forward) {
 function locateBasis(text, basis, matterEnd, memo) {
   // Hints of one thread mostly share their quote and context: each search runs once per resolve.
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  let quoteBag = null;
+  const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
+  const candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
   const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   let overflow = false;
   const offer = (from, to, score, strong, exact = false) => {
@@ -11150,6 +11722,22 @@ function locateBasis(text, basis, matterEnd, memo) {
   };
   if (basis.quote) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
+      const at = found.hits[0], end = at + basis.quote.length;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length)
+        && text.startsWith(basis.suffix, end)
+        && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
+        const pTail = basis.prefix.slice(basis.prefix.length - TAILS[0]);
+        const sHead = basis.suffix.slice(0, TAILS[0]);
+        const pPos = at - TAILS[0];
+        if (text.indexOf(pTail) === pPos && text.indexOf(pTail, pPos + 1) === -1
+          && text.indexOf(sHead) === end && text.indexOf(sHead, end + 1) === -1) {
+          const context = weightedLength(basis.prefix) + weightedLength(basis.suffix);
+          return { found: { from: at, to: end, score: context + LIKENESS, strong: context >= 2 * STRONG, exact: true } };
+        }
+      }
+    }
     for (const at of found.hits) {
       const end = at + basis.quote.length;
       const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
@@ -11178,21 +11766,22 @@ function locateBasis(text, basis, matterEnd, memo) {
       const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
       const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
       const gap = text.slice(from, to);
-      let like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      let like = basis.quote ? likeness(getQuoteBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
       if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
       offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
     }
   }
   // Only one side survived: match the quote approximately next to it.
   if (!candidates.size && basis.quote) {
+    const qBag = getQuoteBag();
     for (const end of ends.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, end.at, true);
+      const found = approximate(text, basis, qBag, end.at, true);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
     }
     for (const start of starts.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, start.at, false);
+      const found = approximate(text, basis, qBag, start.at, false);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
@@ -11253,10 +11842,29 @@ function afterChoice(text, hash, hints, chosen, order) {
 // { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
 // place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
 // `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
+function hintsCacheKey(hints) {
+  if (!Array.isArray(hints) || !hints.length) return "";
+  let out = "";
+  for (let i = 0; i < hints.length; i++) {
+    const h = hints[i];
+    if (!h || typeof h !== "object") { out += "?;"; continue; }
+    out += `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0};`;
+  }
+  return out;
+}
+
 function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   validateAnchor(anchor);
-  const { text, hash } = textOf(raw);
+  const docEntry = docOf(raw);
+  const { text, hash, matterEnd, resolutions } = docEntry;
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const meta = getValidatedMeta(anchor);
+  const hKey = hintsCacheKey(hints);
+  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
+  if (resKey) {
+    const hit = resolutions.get(resKey);
+    if (hit) return { ...hit };
+  }
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
   let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
@@ -11265,9 +11873,25 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
   if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
   const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
-  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
-  if (strict) return strictly(text, bases);
-  const matterEnd = frontMatterEnd(text), memo = new Map();
+  for (const basis of bases) {
+    if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
+      const exactRes = attached(text, basis.from, basis.to, true);
+      if (resKey) {
+        if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+        resolutions.set(resKey, exactRes);
+      }
+      return { ...exactRes };
+    }
+  }
+  if (strict) {
+    const strictRes = strictly(text, bases);
+    if (resKey) {
+      if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+      resolutions.set(resKey, strictRes);
+    }
+    return { ...strictRes };
+  }
+  const memo = new Map();
   let ambiguous = false, best = null, verbatim = null;
   for (const basis of bases) {
     const found = locateBasis(text, basis, matterEnd, memo);
@@ -11282,7 +11906,12 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
   // found verbatim elsewhere: the paragraph moved.
   if (best && best.from === best.to && verbatim) best = verbatim;
-  return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  const computed = best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  if (resKey) {
+    if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+    resolutions.set(resKey, computed);
+  }
+  return { ...computed };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
@@ -13443,7 +14072,92 @@ module.exports = {
 "orbit-collab-core/document-metadata.js": (module, exports) => {
 "use strict";
 
-module.exports = __orbitUse("orbit-core/collab/document-metadata.js");
+const base = __orbitUse("orbit-core/collab/document-metadata.js");
+
+const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
+const META_CACHE = new WeakMap();
+
+function sameVal(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function getMetaEntry(fm) {
+  if (!fm || typeof fm !== "object") return null;
+  const hasAuthor = has(fm, "Author");
+  const hasOwner = has(fm, "orbit_owner");
+  let entry = META_CACHE.get(fm);
+  if (entry
+    && entry.hasAuthor === hasAuthor
+    && entry.hasOwner === hasOwner
+    && sameVal(entry.rawAuthor, fm.Author)
+    && entry.rawLegacyAuthor === fm.orbit_author
+    && entry.rawOwner === fm.orbit_owner
+    && entry.rawPriority === fm.orbit_priority
+    && entry.rawPermission === fm.orbit_permission
+    && sameVal(entry.rawEditors, fm.orbit_editors)
+    && sameVal(entry.rawAssignees, fm.orbit_assignees)) {
+    return entry;
+  }
+  entry = {
+    hasAuthor,
+    hasOwner,
+    rawAuthor: Array.isArray(fm.Author) ? fm.Author.slice() : fm.Author,
+    rawLegacyAuthor: fm.orbit_author,
+    rawOwner: fm.orbit_owner,
+    rawPriority: fm.orbit_priority,
+    rawPermission: fm.orbit_permission,
+    rawEditors: Array.isArray(fm.orbit_editors) ? fm.orbit_editors.slice() : fm.orbit_editors,
+    rawAssignees: Array.isArray(fm.orbit_assignees) ? fm.orbit_assignees.slice() : fm.orbit_assignees,
+    authors: base.documentAuthors(fm),
+    owner: base.documentOwner(fm),
+    priority: base.documentPriority(fm),
+    editors: base.documentLogins(fm.orbit_editors),
+    assignees: base.documentLogins(fm.orbit_assignees),
+  };
+  META_CACHE.set(fm, entry);
+  return entry;
+}
+
+function documentAuthors(fm = {}) {
+  const entry = getMetaEntry(fm);
+  return entry ? entry.authors.slice() : base.documentAuthors(fm);
+}
+
+function documentOwner(fm = {}) {
+  const entry = getMetaEntry(fm);
+  return entry ? entry.owner : base.documentOwner(fm);
+}
+
+function documentPriority(fm = {}) {
+  const entry = getMetaEntry(fm);
+  return entry ? entry.priority : base.documentPriority(fm);
+}
+
+function documentPolicy(fm = {}, fallback = "team") {
+  const entry = getMetaEntry(fm);
+  if (!entry) return base.documentPolicy(fm, fallback);
+  return {
+    values: {
+      owner: entry.owner || "",
+      permission: entry.rawPermission || fallback,
+      editors: entry.editors.slice(),
+      priority: entry.priority,
+    },
+    assignees: entry.assignees.slice(),
+  };
+}
+
+module.exports = {
+  documentAuthors,
+  documentOwner,
+  canonicalAuthors: base.canonicalAuthors,
+  documentLogins: base.documentLogins,
+  documentPriority,
+  documentPolicy,
+};
 
 },
 "orbit-collab-core/diff.js": (module, exports) => {
@@ -13562,7 +14276,7 @@ function unionLines(mine, other) {
 const CATALOG = /^(?:collaboration|Agent\/collaboration)\/catalog\.json$/;
 const DERIVED = (path, base = undefined) => {
   const canon = storeCanon(path);
-  return diagnosticsPath(path) || [1, 2].some(layout => within(path, storePath(layout, "index")) && canon.endsWith(".json") || storeCanon(storePath(layout, "members")) === canon)
+  return diagnosticsPath(path) || [1, 2].some(layout => (within(path, storePath(layout, "index")) || within(path, storePath(layout, "anchors"))) && canon.endsWith(".json") || storeCanon(storePath(layout, "members")) === canon)
     || CATALOG.test(canon) || (base === null && SEED.some(pattern => pattern.test(canon))) || (currentLayout() === 2 && inLayout(canon, 1));
 };
 // Store files that only say what a device or an account knows (read marks, open tabs, device records, anchors, index
@@ -14793,7 +15507,8 @@ class SyncEngine {
       }
       result = { verified: paths, untrusted };
     }
-    const rolled = (result?.rolledBack || result?.untrusted || []).map(item => (typeof item === "string" ? item : item?.path)).filter(Boolean);
+    const rawRolled = Array.isArray(result) ? result : (result?.rolledBack || result?.untrusted || []);
+    const rolled = rawRolled.map(item => (typeof item === "string" ? item : item?.path)).filter(Boolean);
     if (rolled.length) {
       this.markSelfWrite(rolled, 3000);
       const blobs = await this.headBlobs(rolled);
@@ -15440,8 +16155,9 @@ class AccessPart {
     // TYPING_LIST_MS, in its own list); a rule that refuses the same change still shows as a rule hold.
     for (const path of stage) if (pending.has(path)) held.set(path, { path, action: actionOf(path), owners: [], reason: pending.get(path).kind === "editor" ? "typing" : "merge", mixed: false });
     if (guard?.rules) {
+      if (this._lastRulesObj !== guard.rules) { this._lastRulesObj = guard.rules; this._rulesRev = (this._rulesRev || 0) + 1; }
       const admins = Array.isArray(guard.admins) ? guard.admins : [], actor = typeof guard.actor === "string" ? guard.actor : "";
-      const context = { rules: guard.rules, enforce: true, protection: null, admins };
+      const context = { rules: guard.rules, rulesRevision: this._rulesRev, enforce: true, protection: null, admins };
       const refused = this.pathRefusals(stage, actionOf, guard, held);
       if (refused.size) {
         // Renames staged by hand (git mv) count like the ones Obsidian reported (noteRenames).
@@ -16605,12 +17321,42 @@ const nodePath = require("node:path");
 const { loginOf } = __orbitUse("orbit-sync/src/login.js");
 
 const FORMAT = "--format=%H%x00%P%x00%ae%x00%an";
+const BATCH_LOG_FORMAT = "--format=%x1e%H%x1f%P%x1f%ae%x1f%an";
 const DEFAULT_MANIFEST_PATHS = Object.freeze(["Tools/obsidian/collaboration-plugins.json", "Tools/obsidian/team-plugins.json"]);
 const DEFAULT_SIGNERS_PATHS = Object.freeze(["Tools/obsidian/allowed_signers"]);
 const PLUGIN_BUILD_EXT = /\.(?:[cm]?js|css)$/i;
 const PLUGIN_BUILD_NAMES = new Set(["main.js", "manifest.json", "styles.css"]);
+const OID_RE = /^[0-9a-f]{40}$/i;
+
+const SIGNATURE_LRU_MAX = 2048;
+const HEAD_STATE_LRU_MAX = 16;
+const SIGNATURE_LRU = new Map();
+const HEAD_STATE_LRU = new Map();
 
 const sha256 = buffer => crypto.createHash("sha256").update(buffer).digest("hex");
+const gitBlobOid = buffer => crypto.createHash("sha1").update(`blob ${buffer.length}\0`).update(buffer).digest("hex");
+
+function lruGet(map, key) {
+  if (!map.has(key)) return undefined;
+  const val = map.get(key);
+  map.delete(key);
+  map.set(key, val);
+  return val;
+}
+
+function lruSet(map, key, val, max) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    map.delete(oldest);
+  }
+}
+
+function clearTrustCaches() {
+  SIGNATURE_LRU.clear();
+  HEAD_STATE_LRU.clear();
+}
 
 function parse(text, members) {
   return String(text || "").split("\n").filter(Boolean).map(line => {
@@ -16641,6 +17387,196 @@ function activeSignersText(text) {
   return lines.length ? `${lines.join("\n")}\n` : "";
 }
 
+function signersHashOf(signers) {
+  if (!signers?.text) return "";
+  if (!signers._hash) signers._hash = sha256(Buffer.from(signers.text, "utf8"));
+  return signers._hash;
+}
+
+function authorityKeyOf(maintainers, members) {
+  const mKey = Array.isArray(maintainers) ? maintainers.join(",") : "";
+  const memKey = Array.isArray(members) && members.length ? JSON.stringify(members) : "";
+  return `${mKey}\0${memKey}`;
+}
+
+function readHeadOidSync(cwd) {
+  if (typeof cwd !== "string" || !cwd) return "";
+  try {
+    const dotGit = nodePath.join(cwd, ".git");
+    const stat = fs.statSync(dotGit);
+    if (!stat.isDirectory()) return "";
+    const headRaw = fs.readFileSync(nodePath.join(dotGit, "HEAD"), "utf8").trim();
+    if (OID_RE.test(headRaw)) return headRaw.toLowerCase();
+    if (headRaw.startsWith("ref:")) {
+      const refName = headRaw.slice(4).trim();
+      if (!refName || refName.includes("..")) return "";
+      const refFile = nodePath.join(dotGit, ...refName.split("/"));
+      if (fs.existsSync(refFile)) {
+        const refVal = fs.readFileSync(refFile, "utf8").trim();
+        if (OID_RE.test(refVal)) return refVal.toLowerCase();
+      }
+      const packedFile = nodePath.join(dotGit, "packed-refs");
+      if (fs.existsSync(packedFile)) {
+        const packed = fs.readFileSync(packedFile, "utf8");
+        for (const line of packed.split(/\r?\n/)) {
+          if (!line || line.startsWith("#") || line.startsWith("^")) continue;
+          const sp = line.indexOf(" ");
+          if (sp === 40 && line.slice(41).trim() === refName && OID_RE.test(line.slice(0, 40))) {
+            return line.slice(0, 40).toLowerCase();
+          }
+        }
+      }
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+async function resolveHeadState(git, context = null) {
+  if (!git || typeof git.text !== "function" || typeof git.run !== "function") return null;
+  if (context && context.headState !== undefined) return context.headState;
+  let headOid = context?.headOid || readHeadOidSync(git.cwd);
+  if (!headOid) {
+    try {
+      const out = (await git.text(["rev-parse", "--verify", "HEAD"], { ok: [0, 128] })).trim();
+      if (OID_RE.test(out)) headOid = out.toLowerCase();
+    } catch { headOid = ""; }
+  }
+  if (!headOid) {
+    if (context) context.headState = null;
+    return null;
+  }
+  if (context) context.headOid = headOid;
+  const repoId = typeof git.cwd === "string" && git.cwd ? git.cwd : "mem";
+  const key = `${repoId}\0${headOid}`;
+  let state = lruGet(HEAD_STATE_LRU, key);
+  if (!state) {
+    state = {
+      headOid,
+      treePromise: null,
+      blobSha256: new Map(),
+      blobBytes: new Map(),
+      prefixLogs: new Map(),
+      signersCache: new Map(),
+      manifestsCache: new Map(),
+      authorshipCache: new Map(),
+    };
+    lruSet(HEAD_STATE_LRU, key, state, HEAD_STATE_LRU_MAX);
+  }
+  if (context) context.headState = state;
+  return state;
+}
+
+async function loadHeadTree(git, headState) {
+  if (!headState) return null;
+  if (!headState.treePromise) {
+    headState.treePromise = (async () => {
+      try {
+        const res = await git.run(["ls-tree", "-r", "-z", headState.headOid], { ok: [0] });
+        const raw = res.stdout.toString("utf8");
+        const map = new Map();
+        for (const entry of raw.split("\0")) {
+          if (!entry) continue;
+          const tab = entry.indexOf("\t");
+          if (tab <= 0) continue;
+          const meta = entry.slice(0, tab).trim().split(/\s+/);
+          const filePath = entry.slice(tab + 1);
+          if (meta.length >= 3 && filePath) {
+            map.set(filePath, { mode: meta[0], type: meta[1], oid: meta[2].toLowerCase() });
+          }
+        }
+        return map;
+      } catch {
+        return null;
+      }
+    })();
+  }
+  return headState.treePromise;
+}
+
+function prefixDirsForOptions(options = {}) {
+  const dirs = new Set([".obsidian", "Tools/obsidian", "tools/obsidian"]);
+  if (typeof options.configDir === "string" && options.configDir) dirs.add(options.configDir.replace(/\/+$/, ""));
+  for (const list of [options.signersPaths, options.manifestPaths]) {
+    if (!Array.isArray(list)) continue;
+    for (const p of list) {
+      if (typeof p !== "string" || !p) continue;
+      const slash = p.lastIndexOf("/");
+      if (slash > 0) dirs.add(p.slice(0, slash));
+    }
+  }
+  return [...dirs].filter(Boolean).sort();
+}
+
+function pathInPrefixes(path, prefixes) {
+  for (const dir of prefixes) {
+    if (path === dir || path.startsWith(`${dir}/`)) return true;
+  }
+  return false;
+}
+
+// Prefetches full-history DAG commits (including `-m` split merges for `-s ours` rollback detection) across config/authority
+// prefixes in a single `git log` subprocess per HEAD OID.
+async function loadPrefixHistoryMap(git, headState, prefixes) {
+  if (!headState || !prefixes.length) return null;
+  const key = prefixes.join("\0");
+  if (!headState.prefixLogs.has(key)) {
+    headState.prefixLogs.set(key, (async () => {
+      try {
+        const raw = await git.text(
+          ["log", "--full-history", "-m", "--root", "--no-renames", "-z", BATCH_LOG_FORMAT, "--name-only", headState.headOid, "--", ...prefixes],
+          { ok: [0] }
+        );
+        const byPath = new Map();
+        const seenByPath = new Map();
+        for (const block of String(raw || "").split("\x1e")) {
+          if (!block) continue;
+          const nul = block.indexOf("\0");
+          const header = nul >= 0 ? block.slice(0, nul) : block.trimEnd();
+          const [sha, parentsStr, email, name] = header.split("\x1f");
+          if (!sha) continue;
+          const parents = parentsStr ? parentsStr.split(" ").filter(Boolean) : [];
+          const rawCommit = { sha, parents, email: email || "", name: name || "" };
+          if (nul < 0) continue;
+          const rest = block.slice(nul + 1);
+          for (const token of rest.split("\0")) {
+            const p = token.replace(/^\r?\n/, "");
+            if (!p) continue;
+            let seen = seenByPath.get(p);
+            if (!seen) { seen = new Set(); seenByPath.set(p, seen); }
+            if (seen.has(sha)) continue;
+            seen.add(sha);
+            let list = byPath.get(p);
+            if (!list) { list = []; byPath.set(p, list); }
+            list.push(rawCommit);
+          }
+        }
+        return byPath;
+      } catch {
+        return null;
+      }
+    })());
+  }
+  return headState.prefixLogs.get(key);
+}
+
+async function historyForPath(git, path, members, headState, options = {}) {
+  const prefixes = prefixDirsForOptions(options);
+  if (headState && pathInPrefixes(path, prefixes)) {
+    const byPath = await loadPrefixHistoryMap(git, headState, prefixes);
+    if (byPath) {
+      const rawList = byPath.get(path) || [];
+      return rawList.map(item => ({
+        sha: item.sha,
+        parents: item.parents,
+        login: loginOf(item.email, item.name, members, { strict: true }),
+      }));
+    }
+  }
+  return history(git, path, members);
+}
+
 async function resolveBlobIds(git, specs) {
   if (!specs.length) return new Map();
   const res = await git.run(["cat-file", "--batch-check=%(objecttype) %(objectname)"], { input: `${specs.join("\n")}\n`, ok: [0] });
@@ -16654,8 +17590,14 @@ async function resolveBlobIds(git, specs) {
   return map;
 }
 
-async function classifyMergesAndBlobs(git, path, commits) {
+async function classifyMergesAndBlobs(git, path, commits, headTreeEntry = null) {
   const passThrough = new Set(), mergeAuthored = new Set();
+  // Fast path: single non-merge commit on a path currently present as a blob in HEAD.
+  if (commits.length === 1 && (commits[0].parents?.length || 0) <= 1 && headTreeEntry?.type === "blob" && OID_RE.test(headTreeEntry.oid)) {
+    const blobTag = `blob:${headTreeEntry.oid}`;
+    const ids = new Map([[`HEAD:${path}`, blobTag], [`${commits[0].sha}:${path}`, blobTag]]);
+    return { ids, passThrough, mergeAuthored };
+  }
   const querySet = new Set([`HEAD:${path}`]);
   const merges = [];
   for (const item of commits) {
@@ -16717,6 +17659,15 @@ async function withSignersFile(signers, fn) {
 async function verifyCommitSignature(git, sha, signers, context = null, signersFile = null) {
   if (!signers?.active) return true;
   if (signers.compromised || !signers.text) return false;
+  const sHash = signersHashOf(signers);
+  const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
+  if (lruKey) {
+    const cached = lruGet(SIGNATURE_LRU, lruKey);
+    if (cached !== undefined) {
+      context?.signatures?.set(sha, cached);
+      return cached;
+    }
+  }
   if (context?.signatures?.has(sha)) return context.signatures.get(sha);
   const verifyWith = async file => {
     try {
@@ -16725,23 +17676,92 @@ async function verifyCommitSignature(git, sha, signers, context = null, signersF
     } catch { return false; }
   };
   const ok = signersFile ? await verifyWith(signersFile) : await withSignersFile(signers, verifyWith);
+  if (lruKey) lruSet(SIGNATURE_LRU, lruKey, ok, SIGNATURE_LRU_MAX);
   context?.signatures?.set(sha, ok);
   return ok;
+}
+
+async function verifyCommitSignaturesBatch(git, shas, signers, context = null) {
+  const results = new Map();
+  if (!signers?.active) {
+    for (const sha of shas) results.set(sha, true);
+    return results;
+  }
+  if (signers.compromised || !signers.text || !shas.length) {
+    for (const sha of shas) results.set(sha, false);
+    return results;
+  }
+  const sHash = signersHashOf(signers);
+  const uncached = [];
+  const seen = new Set();
+  for (const sha of shas) {
+    if (seen.has(sha)) continue;
+    seen.add(sha);
+    const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
+    if (lruKey) {
+      const hit = lruGet(SIGNATURE_LRU, lruKey);
+      if (hit !== undefined) {
+        results.set(sha, hit);
+        context?.signatures?.set(sha, hit);
+        continue;
+      }
+    }
+    if (context?.signatures?.has(sha)) {
+      results.set(sha, context.signatures.get(sha));
+      continue;
+    }
+    uncached.push(sha);
+  }
+  if (!uncached.length) return results;
+
+  await withSignersFile(signers, async file => {
+    if (uncached.length > 1) {
+      try {
+        const res = await git.run(["-c", "gpg.format=ssh", "-c", `gpg.ssh.allowedSignersFile=${file}`, "verify-commit", ...uncached], { ok: [0, 1] });
+        const combined = `${res.stderr || ""}\n${res.stdout || ""}`;
+        const goodCount = (combined.match(/Good "git" signature/gi) || []).length;
+        if (res.code === 0 && goodCount >= uncached.length) {
+          for (const sha of uncached) {
+            const lruKey = sHash && OID_RE.test(sha) ? `${sHash}\0${sha.toLowerCase()}` : "";
+            if (lruKey) lruSet(SIGNATURE_LRU, lruKey, true, SIGNATURE_LRU_MAX);
+            context?.signatures?.set(sha, true);
+            results.set(sha, true);
+          }
+          return;
+        }
+      } catch {
+        // Fall through to individual commit verification below.
+      }
+    }
+    for (const sha of uncached) {
+      const ok = await verifyCommitSignature(git, sha, signers, context, file);
+      results.set(sha, ok);
+    }
+  });
+  return results;
 }
 
 async function loadSigners(git, maintainers, members = [], options = {}) {
   const context = options.context;
   if (context?.signers !== undefined) return context.signers;
   const candidates = dedupeCasePaths([...(options.signersPaths || []), ...DEFAULT_SIGNERS_PATHS]);
+  const headState = await resolveHeadState(git, context);
+  const cacheKey = `${authorityKeyOf(maintainers, members)}\0${candidates.join("\0")}`;
+  if (headState?.signersCache.has(cacheKey)) {
+    const cached = headState.signersCache.get(cacheKey);
+    if (context) context.signers = cached;
+    return cached;
+  }
+  const headTree = headState ? await loadHeadTree(git, headState) : null;
   let result = { active: false, compromised: false, text: "", path: null };
   for (const path of candidates) {
     let commits;
-    try { commits = await history(git, path, members); } catch { commits = []; }
+    try { commits = await historyForPath(git, path, members, headState, options); } catch { commits = []; }
     if (!commits.length) continue;
     // Verify chain oldest -> newest: once non-empty allowed_signers exists, subsequent updates must be maintainer-authored
     // AND signed by a key already present in the preceding trusted allowed_signers. Pass-through merges inherit a
     // parent blob verbatim and are skipped; anti-rollback verifies HEAD has not reverted over a newer trusted edit.
-    const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits);
+    const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits, headTree?.get(path));
     const oldestFirst = commits.filter(item => !passThrough.has(item.sha)).reverse();
     let trustedText = "", compromised = false, everActive = false, tailUntrusted = false;
     const trustedCommits = [];
@@ -16781,26 +17801,23 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
     if (compromised || tailUntrusted) { result = { active: true, compromised: true, text: "", path }; break; }
     if (trustedText) { result = { active: true, compromised: false, text: trustedText, path }; break; }
   }
+  signersHashOf(result);
+  headState?.signersCache.set(cacheKey, result);
   if (context) context.signers = result;
   return result;
 }
 
-async function checkCommitsTrust(git, path, maintainers, members, commits, signers, context = null) {
+async function checkCommitsTrust(git, path, maintainers, members, commits, signers, context = null, headTreeEntry = null) {
   if (!commits.length) return { trusted: true, login: "", sha: null, untracked: true };
-  const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits);
+  const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits, headTreeEntry);
   const candidates = commits.filter(item => maintainers.includes(item.login) && ((item.parents?.length || 0) <= 1 || mergeAuthored.has(item.sha)));
   let own = candidates;
   if (signers?.active && candidates.length) {
-    const verified = [];
     if (signers.compromised || !signers.text) {
       own = [];
     } else {
-      await withSignersFile(signers, async file => {
-        for (const item of candidates) {
-          if (await verifyCommitSignature(git, item.sha, signers, context, file)) verified.push(item);
-        }
-      });
-      own = verified;
+      const verifiedMap = await verifyCommitSignaturesBatch(git, candidates.map(item => item.sha), signers, context);
+      own = candidates.filter(item => verifiedMap.get(item.sha) === true);
     }
   }
   const ownSet = new Set(own.map(item => item.sha));
@@ -16845,11 +17862,24 @@ async function checkCommitsTrust(git, path, maintainers, members, commits, signe
 // change makes it untrusted ("" when trusted), and the newest maintainer commit that changed it (null without one).
 async function authorship(git, path, maintainers, members = [], list = null, options = {}) {
   if (!git) return { trusted: false, login: "", sha: null, noGit: true };
-  const commits = list || await history(git, path, members);
-  if (!commits.length) return { trusted: true, login: "", sha: null, untracked: true };
   const context = options.context || { signatures: new Map() };
+  const headState = !list ? await resolveHeadState(git, context) : null;
   const signers = await loadSigners(git, maintainers, members, { ...options, context });
-  return checkCommitsTrust(git, path, maintainers, members, commits, signers, context);
+  const signersKey = `${signers.active ? 1 : 0}:${signers.compromised ? 1 : 0}:${signersHashOf(signers)}`;
+  const cacheKey = !list && headState ? `${authorityKeyOf(maintainers, members)}\0${signersKey}\0${path}` : "";
+  if (cacheKey && headState.authorshipCache.has(cacheKey)) {
+    return headState.authorshipCache.get(cacheKey);
+  }
+  const headTree = !list && headState ? await loadHeadTree(git, headState) : null;
+  const commits = list || await historyForPath(git, path, members, headState, options);
+  if (!commits.length) {
+    const untrackedRes = { trusted: true, login: "", sha: null, untracked: true };
+    if (cacheKey) headState.authorshipCache.set(cacheKey, untrackedRes);
+    return untrackedRes;
+  }
+  const res = await checkCommitsTrust(git, path, maintainers, members, commits, signers, context, headTree?.get(path));
+  if (cacheKey) headState.authorshipCache.set(cacheKey, res);
+  return res;
 }
 
 function collectManifestAssets(parsed, manifestPath, trustedCommit, byPlugin) {
@@ -16875,8 +17905,16 @@ async function loadManifests(git, maintainers, members = [], options = {}) {
   if (!git) return { byPlugin: new Map(), error: "no-git" };
   const context = options.context || { signatures: new Map() };
   if (context.manifests) return context.manifests;
-  const byPlugin = new Map(), loaded = [];
   const candidates = dedupeCasePaths([...(options.manifestPaths || []), ...DEFAULT_MANIFEST_PATHS]);
+  const headState = await resolveHeadState(git, context);
+  const signers = await loadSigners(git, maintainers, members, { ...options, context });
+  const cacheKey = `${authorityKeyOf(maintainers, members)}\0${signersHashOf(signers)}\0${signers.compromised ? 1 : 0}\0${candidates.join("\0")}`;
+  if (headState?.manifestsCache.has(cacheKey)) {
+    const cached = headState.manifestsCache.get(cacheKey);
+    context.manifests = cached;
+    return cached;
+  }
+  const byPlugin = new Map(), loaded = [];
   let error = null;
   for (const manifestPath of candidates) {
     const who = await authorship(git, manifestPath, maintainers, members, null, { ...options, context });
@@ -16891,6 +17929,7 @@ async function loadManifests(git, maintainers, members = [], options = {}) {
     loaded.push({ path: manifestPath, sha: who.sha, trusted: who.trusted });
   }
   const result = error ? { byPlugin, loaded, ...error } : { byPlugin, loaded, error: null };
+  headState?.manifestsCache.set(cacheKey, result);
   context.manifests = result;
   return result;
 }
@@ -16920,6 +17959,7 @@ async function readDiskBytes(git, path, readWorktree) {
 async function verifyObsidianArtifact(git, path, maintainers, members = [], options = {}) {
   if (!git) return { trusted: false, reason: "no-git", login: "", sha: null, untracked: false };
   const context = options.context || { signatures: new Map() };
+  const headState = await resolveHeadState(git, context);
   const who = await authorship(git, path, maintainers, members, null, { ...options, context });
   if (who.untracked) {
     const checkWorktree = options.checkWorktree !== false;
@@ -16950,14 +17990,49 @@ async function verifyObsidianArtifact(git, path, maintainers, members = [], opti
     return { trusted: true, login: "", sha: null, untracked: true };
   }
   if (!who.trusted) return { trusted: false, reason: who.reason || "untrusted-commit", login: who.login, sha: who.sha, untracked: false };
-  const headBytes = await readHeadBlob(git, path);
+
   const checkWorktree = options.checkWorktree !== false;
   const diskBytes = checkWorktree ? await readDiskBytes(git, path, options.readWorktree) : null;
-  if (headBytes === null) {
+  const headTree = headState ? await loadHeadTree(git, headState) : null;
+  const headEntry = headTree ? headTree.get(path) : undefined;
+
+  let headMissing = false;
+  let headHash = "";
+  let diskHash = diskBytes !== null ? sha256(diskBytes) : "";
+
+  if (headTree) {
+    if (!headEntry || headEntry.type !== "blob") {
+      headMissing = true;
+    } else if (headEntry.mode !== "120000" && OID_RE.test(headEntry.oid)) {
+      if (diskBytes !== null && gitBlobOid(diskBytes) === headEntry.oid) {
+        headHash = diskHash;
+        headState.blobSha256.set(headEntry.oid, headHash);
+      } else if (headState.blobSha256.has(headEntry.oid)) {
+        headHash = headState.blobSha256.get(headEntry.oid);
+      } else {
+        const headBytes = await readHeadBlob(git, path);
+        if (headBytes === null) headMissing = true;
+        else {
+          headHash = sha256(headBytes);
+          headState.blobSha256.set(headEntry.oid, headHash);
+        }
+      }
+    } else {
+      const headBytes = await readHeadBlob(git, path);
+      if (headBytes === null) headMissing = true;
+      else headHash = sha256(headBytes);
+    }
+  } else {
+    const headBytes = await readHeadBlob(git, path);
+    if (headBytes === null) headMissing = true;
+    else headHash = sha256(headBytes);
+  }
+
+  if (headMissing) {
     if (checkWorktree && diskBytes !== null) return { trusted: false, reason: "worktree-mismatch", login: who.login, sha: who.sha, expectedDeleted: true };
     return { trusted: true, deleted: true, login: who.login, sha: who.sha };
   }
-  const headHash = sha256(headBytes);
+
   if (options.checkManifest !== false) {
     const part = pluginAssetParts(path, options.configDir || ".obsidian");
     if (part && part.asset !== "data.json") {
@@ -16972,7 +18047,6 @@ async function verifyObsidianArtifact(git, path, maintainers, members = [], opti
           }
           if (checkWorktree && !options.allowWorktreeOverride) {
             if (diskBytes === null) return { trusted: false, reason: "worktree-missing", login: who.login, sha: who.sha };
-            const diskHash = sha256(diskBytes);
             if (expected.some(hex => hex.toLowerCase() !== diskHash)) {
               return { trusted: false, reason: "manifest-mismatch", login: who.login, sha: who.sha };
             }
@@ -16985,12 +18059,45 @@ async function verifyObsidianArtifact(git, path, maintainers, members = [], opti
   }
   if (checkWorktree && !options.allowWorktreeOverride) {
     if (diskBytes === null) return { trusted: false, reason: "worktree-missing", login: who.login, sha: who.sha };
-    if (sha256(diskBytes) !== headHash) return { trusted: false, reason: "worktree-mismatch", login: who.login, sha: who.sha };
+    if (diskHash !== headHash) return { trusted: false, reason: "worktree-mismatch", login: who.login, sha: who.sha };
   }
   return { trusted: true, login: who.login, sha: who.sha, headHash };
 }
 
-module.exports = { history, authorship, loadSigners, verifyCommitSignature, mergeCommitsAuthored, loadManifests, verifyObsidianArtifact, sha256 };
+async function listHeadPathsUnder(git, prefix, context = null) {
+  if (!git || typeof prefix !== "string" || !prefix) return new Set();
+  const cleanPrefix = prefix.replace(/\/+$/, "");
+  const headState = await resolveHeadState(git, context);
+  const tree = headState ? await loadHeadTree(git, headState) : null;
+  if (tree) {
+    const out = new Set();
+    const slashPrefix = `${cleanPrefix}/`;
+    for (const filePath of tree.keys()) {
+      if (filePath === cleanPrefix || filePath.startsWith(slashPrefix)) out.add(filePath);
+    }
+    return out;
+  }
+  try {
+    return new Set(await git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", cleanPrefix], { ok: [0, 128] }));
+  } catch {
+    return new Set();
+  }
+}
+
+module.exports = {
+  history,
+  authorship,
+  loadSigners,
+  verifyCommitSignature,
+  verifyCommitSignaturesBatch,
+  mergeCommitsAuthored,
+  loadManifests,
+  verifyObsidianArtifact,
+  listHeadPathsUnder,
+  sha256,
+  clearTrustCaches,
+  readHeadOidSync,
+};
 
 },
 "orbit-sync/src/login.js": (module, exports) => {
@@ -17534,10 +18641,49 @@ module.exports = __orbitUse("orbit-core/collab/access.js");
 
 const SCHEMA = 1, MAX_RULES = 200, MAX_BYTES = 65536, MAX_DUTY = 200, MAX_PATH = 512;
 const ACTIONS = Object.freeze(["edit", "create", "rename", "move", "delete", "manage"]);
+const ACTION_SET = new Set(ACTIONS);
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const STORE_ROOTS = ["collaboration", "agent/collaboration", ".orbit-collab"];
+const FOLD_LRU_MAX = 1024;
+const FOLD_LRU = new Map();
+const RULES_CACHE = new WeakMap();
+const PROTECTION_CACHE = new WeakMap();
+let nextProtectionId = 1;
+const EMPTY_EFFECTIVE = Object.freeze({
+  owners: Object.freeze([]),
+  editors: null,
+  duty: "",
+  sources: Object.freeze({ owners: Object.freeze([]), editors: null, duty: null }),
+});
+const EMPTY_COMPILED = Object.freeze({
+  hasAny: false,
+  folderMap: new Map(),
+  fileMap: new Map(),
+  effectiveMemo: new Map(),
+  canMemo: new Map(),
+});
+
 // Unicode lowercase and NFC normalization match OS and Obsidian path comparison across scripts.
-const fold = text => String(text).normalize("NFC").toLowerCase();
+function fold(text) {
+  const str = typeof text === "string" ? text : String(text);
+  let needsLower = false;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code > 0x7f) {
+      if (str.length <= MAX_PATH) {
+        const hit = FOLD_LRU.get(str);
+        if (hit !== undefined) return hit;
+        const normalized = str.normalize("NFC").toLowerCase();
+        if (FOLD_LRU.size >= FOLD_LRU_MAX) FOLD_LRU.delete(FOLD_LRU.keys().next().value);
+        FOLD_LRU.set(str, normalized);
+        return normalized;
+      }
+      return str.normalize("NFC").toLowerCase();
+    }
+    if (code >= 0x41 && code <= 0x5a) needsLower = true;
+  }
+  return needsLower ? str.toLowerCase() : str;
+}
 const loginOf = value => typeof value === "string" ? fold(value.trim().replace(/^@/, "")) : "";
 
 // A valid rule key, or "" (`privateFolder`: the vault's private top-level folder, never a rule's place; `folder`:
@@ -17608,66 +18754,317 @@ function covers(key, path) {
   const k = fold(key), p = fold(path);
   return k.endsWith("/") ? p.startsWith(k) || p === k.slice(0, -1) : p === k;
 }
-// The rules on a path's chain, outermost first: [[key, rule]].
-function chain(rules, path) {
-  return Object.entries(rules || {}).filter(([key]) => covers(key, path)).sort((a, b) => a[0].length - b[0].length);
+
+function sameArray(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
-// What applies at `path`: owners (the union along the chain), editors (the nearest rule's that has the key; null for
-// every member), duty (the nearest one), and the rule keys each comes from.
-function effective(rules, path) {
-  const rows = chain(rules, path), owners = [], ownerSources = [];
+
+function compileRules(rules, revision) {
+  if (!rules || typeof rules !== "object") return EMPTY_COMPILED;
+  const cached = RULES_CACHE.get(rules);
+  if (cached) {
+    if (revision !== undefined && cached.revision === revision) return cached;
+    if (revision === undefined) {
+      const keys = Object.keys(rules);
+      if (keys.length === cached.keys.length) {
+        let same = true;
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i], r = rules[k], snap = cached.snapshots[i];
+          if (k !== cached.keys[i] || r !== snap.ref || r?.duty !== snap.duty
+            || !sameArray(r?.owners, snap.owners) || !sameArray(r?.editors, snap.editors)) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return cached;
+      }
+    }
+  }
+  const keys = Object.keys(rules);
+  if (!keys.length) {
+    const empty = {
+      hasAny: false,
+      revision,
+      keys,
+      snapshots: [],
+      folderMap: new Map(),
+      fileMap: new Map(),
+      effectiveMemo: new Map(),
+      canMemo: new Map(),
+    };
+    RULES_CACHE.set(rules, empty);
+    return empty;
+  }
+  const folderMap = new Map();
+  const fileMap = new Map();
+  const snapshots = new Array(keys.length);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const rule = rules[key];
+    snapshots[i] = {
+      ref: rule,
+      owners: Array.isArray(rule?.owners) ? rule.owners.slice() : rule?.owners,
+      editors: Array.isArray(rule?.editors) ? rule.editors.slice() : rule?.editors,
+      duty: rule?.duty,
+    };
+    if (!rule || typeof rule !== "object") continue;
+    const folded = fold(key);
+    const targetMap = folded.endsWith("/") ? folderMap : fileMap;
+    let bucket = targetMap.get(folded);
+    if (!bucket) {
+      bucket = [];
+      targetMap.set(folded, bucket);
+    }
+    bucket.push([key, rule, i]);
+  }
+  const compiled = {
+    hasAny: folderMap.size > 0 || fileMap.size > 0,
+    revision,
+    keys,
+    snapshots,
+    folderMap,
+    fileMap,
+    effectiveMemo: new Map(),
+    canMemo: new Map(),
+  };
+  RULES_CACHE.set(rules, compiled);
+  return compiled;
+}
+
+function buildEffectiveFromRows(rows) {
+  if (!rows.length) return EMPTY_EFFECTIVE;
+  if (rows.length > 1) rows.sort((a, b) => a[0].length - b[0].length || a[2] - b[2]);
+  const owners = [], ownerSources = [];
   let editors = null, duty = "", editorSource = null, dutySource = null;
-  for (const [key, rule] of rows) {
-    if (rule.owners?.length) { ownerSources.push(key); for (const login of rule.owners) if (!owners.includes(login)) owners.push(login); }
-    if (Array.isArray(rule.editors)) { editors = [...rule.editors]; editorSource = key; }
+  for (let i = 0; i < rows.length; i++) {
+    const [key, rule] = rows[i];
+    if (rule.owners?.length) {
+      ownerSources.push(key);
+      for (let j = 0; j < rule.owners.length; j++) {
+        const login = rule.owners[j];
+        if (!owners.includes(login)) owners.push(login);
+      }
+    }
+    if (Array.isArray(rule.editors)) { editors = rule.editors.slice(); editorSource = key; }
     if (rule.duty) { duty = rule.duty; dutySource = key; }
   }
   return { owners, editors, duty, sources: { owners: ownerSources, editors: editorSource, duty: dutySource } };
 }
 
+function collectPrefixRows(folderMap, prefixSource, extraFolder, extraFile) {
+  const rows = [];
+  let pos = 0;
+  while (pos < prefixSource.length) {
+    const idx = prefixSource.indexOf("/", pos);
+    if (idx < 0) break;
+    const bucket = folderMap.get(prefixSource.slice(0, idx + 1));
+    if (bucket) for (let i = 0; i < bucket.length; i++) rows.push(bucket[i]);
+    pos = idx + 1;
+  }
+  if (extraFolder) for (let i = 0; i < extraFolder.length; i++) rows.push(extraFolder[i]);
+  if (extraFile) for (let i = 0; i < extraFile.length; i++) rows.push(extraFile[i]);
+  return rows;
+}
+
+function effectiveInternal(compiled, foldedPath) {
+  if (!compiled.hasAny) return EMPTY_EFFECTIVE;
+  const specificFile = compiled.fileMap.size ? compiled.fileMap.get(foldedPath) : undefined;
+  const specificFolder = !foldedPath.endsWith("/") && compiled.folderMap.size
+    ? compiled.folderMap.get(`${foldedPath}/`)
+    : undefined;
+  if (!specificFile && !specificFolder) {
+    const lastSlash = foldedPath.lastIndexOf("/");
+    const dirPrefix = lastSlash >= 0 ? foldedPath.slice(0, lastSlash + 1) : "";
+    const cached = compiled.effectiveMemo.get(dirPrefix);
+    if (cached) return cached;
+    const computed = buildEffectiveFromRows(collectPrefixRows(compiled.folderMap, dirPrefix, null, null));
+    if (compiled.effectiveMemo.size >= 2048) compiled.effectiveMemo.clear();
+    compiled.effectiveMemo.set(dirPrefix, computed);
+    return computed;
+  }
+  return buildEffectiveFromRows(collectPrefixRows(compiled.folderMap, foldedPath, specificFolder, specificFile));
+}
+
+// What applies at `path`: owners (the union along the chain), editors (the nearest rule's that has the key; null for
+// every member), duty (the nearest one), and the rule keys each comes from.
+function effective(rules, path, revision) {
+  const found = effectiveInternal(compileRules(rules, revision), fold(path));
+  return {
+    owners: found.owners.slice(),
+    editors: found.editors ? found.editors.slice() : null,
+    duty: found.duty,
+    sources: {
+      owners: found.sources.owners.slice(),
+      editors: found.sources.editors,
+      duty: found.sources.duty,
+    },
+  };
+}
+
 // Whether the rules keep some members from editing at `path`: the nearest rule that names editors does not let every
 // member in. Orbit Sync asks this while it does not know the device's account yet, and holds a change there until it
 // does (orbit-sync/src/engine-access.js); with no such rule every member may edit, as without rules.
-function restricts(rules, path) {
-  const { editors } = effective(rules, path);
+function restricts(rules, path, revision) {
+  const { editors } = effectiveInternal(compileRules(rules, revision), fold(path));
   return editors !== null && !editors.includes("*");
+}
+
+function compileProtectionSet(entries) {
+  const folders = new Set();
+  const exact = new Set();
+  for (let i = 0; i < entries.length; i++) {
+    const text = fold(entries[i]);
+    if (text.endsWith("/")) {
+      folders.add(text);
+      exact.add(text.slice(0, -1));
+    } else {
+      exact.add(text);
+    }
+  }
+  return { folders, exact, empty: folders.size === 0 && exact.size === 0 };
+}
+
+function matchesProtectionSet(set, foldedValue) {
+  if (set.empty) return false;
+  if (set.exact.has(foldedValue)) return true;
+  if (!set.folders.size) return false;
+  let pos = 0;
+  while (pos < foldedValue.length) {
+    const idx = foldedValue.indexOf("/", pos);
+    if (idx < 0) break;
+    if (set.folders.has(foldedValue.slice(0, idx + 1))) return true;
+    pos = idx + 1;
+  }
+  return false;
+}
+
+const EMPTY_PROTECTION = Object.freeze({
+  id: 0,
+  empty: true,
+  pathsSet: { folders: new Set(), exact: new Set(), empty: true },
+  staticAllowSet: { folders: new Set(), exact: new Set(), empty: true },
+  loginTemplates: [],
+});
+
+function compileProtection(protection) {
+  if (!protection || typeof protection !== "object") return EMPTY_PROTECTION;
+  const rawPaths = Array.isArray(protection.paths) ? protection.paths : [];
+  const rawAllow = Array.isArray(protection.allow) ? protection.allow : [];
+  const cached = PROTECTION_CACHE.get(protection);
+  if (cached && sameArray(rawPaths, cached.rawPaths) && sameArray(rawAllow, cached.rawAllow)) return cached;
+  const cleanPaths = rawPaths.filter(entry => typeof entry === "string" && entry);
+  const cleanAllow = rawAllow.filter(entry => typeof entry === "string" && entry);
+  const staticAllow = [];
+  const loginTemplates = [];
+  for (let i = 0; i < cleanAllow.length; i++) {
+    if (cleanAllow[i].includes("{login}")) loginTemplates.push(cleanAllow[i]);
+    else staticAllow.push(cleanAllow[i]);
+  }
+  const pathsSet = compileProtectionSet(cleanPaths);
+  const compiled = {
+    id: nextProtectionId++,
+    empty: pathsSet.empty,
+    rawPaths: rawPaths.slice(),
+    rawAllow: rawAllow.slice(),
+    pathsSet,
+    staticAllowSet: compileProtectionSet(staticAllow),
+    loginTemplates,
+    actorAllowSets: new Map(),
+  };
+  PROTECTION_CACHE.set(protection, compiled);
+  return compiled;
 }
 
 // protection.json's paths and allow entries (Orbit Sync's format): a folder entry ends in "/", `{login}` in an allow
 // entry is the actor. ASCII case and NFC Unicode differences are folded consistently.
-function protectedFor(protection, actor, path) {
-  const list = key => Array.isArray(protection?.[key]) ? protection[key].filter(entry => typeof entry === "string" && entry) : [];
-  const hit = entry => { const text = fold(entry), value = fold(path); return text.endsWith("/") ? value.startsWith(text) || value === text.slice(0, -1) : value === text; };
-  return list("paths").some(hit) && !list("allow").filter(entry => actor || !entry.includes("{login}")).map(entry => entry.replace(/\{login\}/g, actor)).some(hit);
+function protectedForCompiled(prot, actor, foldedValue) {
+  if (prot.empty || !matchesProtectionSet(prot.pathsSet, foldedValue)) return false;
+  if (matchesProtectionSet(prot.staticAllowSet, foldedValue)) return false;
+  if (!actor || !prot.loginTemplates.length) return true;
+  let actorSet = prot.actorAllowSets.get(actor);
+  if (!actorSet) {
+    actorSet = compileProtectionSet(prot.loginTemplates.map(entry => entry.replace(/\{login\}/g, actor)));
+    if (prot.actorAllowSets.size >= 128) prot.actorAllowSets.clear();
+    prot.actorAllowSets.set(actor, actorSet);
+  }
+  return !matchesProtectionSet(actorSet, foldedValue);
 }
 
-// May `actor` do `action` at `path`? `context` = { rules, enforce, protection, admins, loading, managed };
+function protectedFor(protection, actor, path) {
+  return protectedForCompiled(compileProtection(protection), actor, fold(path));
+}
+
+// May `actor` do `action` at `path`? `context` = { rules, enforce, protection, admins, loading, managed, rulesRevision };
 // `options` = { doc, to }: `doc` is the source note's own policy, `to` is checked only against target folder/protection
 // rules (never inheriting `doc` privileges from the source note).
 // → { ok, reason, owners, enforced }: reason "loading", "unknown", "protected", "document", "folder" or "manage".
 function can(context, actor, action, path, { doc = null, to = null } = {}) {
   const admins = Array.isArray(context?.admins) ? context.admins : [], enforce = context?.enforce === true;
-  if (context?.loading === true) return { ok: false, reason: "loading", owners: [...admins], enforced: true };
+  if (context?.loading === true) return { ok: false, reason: "loading", owners: admins.slice(), enforced: true };
+  const prot = compileProtection(context?.protection);
+  if (!actor || !LOGIN.test(actor)) {
+    const protectedTarget = (typeof path === "string" && path && protectedForCompiled(prot, "", fold(path)))
+      || (typeof to === "string" && to && protectedForCompiled(prot, "", fold(to)));
+    const enforcedUnknown = enforce || context?.managed === true || action === "manage" || Boolean(protectedTarget);
+    return { ok: false, reason: "unknown", owners: admins.slice(), enforced: enforcedUnknown };
+  }
   const yes = { ok: true, reason: "", owners: [], enforced: enforce };
-  const protectedTarget = [path, to].some(target => typeof target === "string" && target && protectedFor(context?.protection, "", target));
-  const enforcedUnknown = enforce || context?.managed === true || action === "manage" || protectedTarget;
-  if (!actor || !LOGIN.test(actor)) return { ok: false, reason: "unknown", owners: [...admins], enforced: enforcedUnknown };
   if (admins.includes(actor)) return yes;
-  if (action === "manage") return { ok: false, reason: "manage", owners: [...admins], enforced: true };
-  if (!ACTIONS.includes(action)) throw new TypeError(`Unknown access action: ${action}`);
+  if (action === "manage") return { ok: false, reason: "manage", owners: admins.slice(), enforced: true };
+  if (!ACTION_SET.has(action)) throw new TypeError(`Unknown access action: ${action}`);
+
+  const compiled = compileRules(context?.rules, context?.rulesRevision);
+  if (!doc && !to && typeof path === "string" && path) {
+    const foldedPath = fold(path);
+    const adminsKey = admins.length === 1 ? admins[0] : admins.join(",");
+    const memoKey = `${actor}\0${action}\0${enforce ? 1 : 0}\0${prot.id}\0${adminsKey}\0${foldedPath}`;
+    const memoHit = compiled.canMemo.get(memoKey);
+    if (memoHit) {
+      return {
+        ok: memoHit.ok,
+        reason: memoHit.reason,
+        owners: memoHit.owners.length ? memoHit.owners.slice() : [],
+        enforced: memoHit.enforced,
+      };
+    }
+    let verdict;
+    if (protectedForCompiled(prot, actor, foldedPath)) {
+      verdict = { ok: false, reason: "protected", owners: admins.slice(), enforced: true };
+    } else {
+      const found = effectiveInternal(compiled, foldedPath);
+      if (found.owners.includes(actor) || found.editors === null || found.editors.includes("*") || found.editors.includes(actor)) {
+        verdict = yes;
+      } else {
+        verdict = { ok: false, reason: "folder", owners: found.owners.length ? found.owners.slice() : admins.slice(), enforced: enforce };
+      }
+    }
+    if (compiled.canMemo.size >= 4096) compiled.canMemo.clear();
+    compiled.canMemo.set(memoKey, verdict);
+    return {
+      ok: verdict.ok,
+      reason: verdict.reason,
+      owners: verdict.owners.length ? verdict.owners.slice() : [],
+      enforced: verdict.enforced,
+    };
+  }
+
   const one = (target, docForTarget) => {
     if (typeof target !== "string" || !target) return yes;
-    if (protectedFor(context?.protection, actor, target)) return { ok: false, reason: "protected", owners: [...admins], enforced: true };
-    const found = effective(context?.rules, target);
+    const foldedTarget = fold(target);
+    if (protectedForCompiled(prot, actor, foldedTarget)) return { ok: false, reason: "protected", owners: admins.slice(), enforced: true };
+    const found = effectiveInternal(compiled, foldedTarget);
     if (found.owners.includes(actor)) return yes;
     if (docForTarget && (docForTarget.permission === "owner" || docForTarget.permission === "participants")) {
       const allowed = docForTarget.permission === "owner" ? [docForTarget.owner] : [docForTarget.owner, ...(docForTarget.editors || []), ...(docForTarget.assignees || [])];
-      if (!allowed.includes(actor)) return { ok: false, reason: "document", owners: docForTarget.owner ? [docForTarget.owner] : [...admins], enforced: enforce };
+      if (!allowed.includes(actor)) return { ok: false, reason: "document", owners: docForTarget.owner ? [docForTarget.owner] : admins.slice(), enforced: enforce };
     }
     // A document can add people (on its own path, never transferred to a move/rename destination).
     if (docForTarget && (docForTarget.owner === actor || (docForTarget.editors || []).includes(actor))) return yes;
     if (found.editors === null || found.editors.includes("*") || found.editors.includes(actor)) return yes;
-    return { ok: false, reason: "folder", owners: found.owners.length ? found.owners : [...admins], enforced: enforce };
+    return { ok: false, reason: "folder", owners: found.owners.length ? found.owners.slice() : admins.slice(), enforced: enforce };
   };
   const first = one(path, doc);
   return first.ok && to ? one(to, null) : first;
@@ -18161,7 +19558,7 @@ class ProtectPart {
         await this.removeEmptyParents(path);
       } catch (error) { if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
     }
-    const restoring = [];
+    const restoring = [], checkoutReady = [];
     for (const path of wanted) {
       // Changed since it was looked at: nothing unkept is overwritten; the path waits for the next cycle.
       const before = copied.get(path);
@@ -18170,8 +19567,21 @@ class ProtectPart {
         try { const stat = await this.fs.stat(this.workFile(path)); changed = stat.mtimeMs !== before.mtimeMs || stat.size !== before.size; } catch { changed = false; }
         if (changed) { failed.set(path, "managed by the maintainers; changed while it was kept aside"); continue; }
       }
-      try { await this.git.run(["checkout", "HEAD", "--", path]); restoring.push(path); }
-      catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
+      checkoutReady.push(path);
+    }
+    if (checkoutReady.length === 1) {
+      try { await this.git.run(["checkout", "HEAD", "--", checkoutReady[0]]); restoring.push(checkoutReady[0]); }
+      catch { failed.set(checkoutReady[0], "managed by the maintainers; could not be restored (locked or read-only)"); }
+    } else if (checkoutReady.length > 1) {
+      try {
+        await this.git.chunked(["checkout", "HEAD"], checkoutReady);
+        restoring.push(...checkoutReady);
+      } catch {
+        for (const path of checkoutReady) {
+          try { await this.git.run(["checkout", "HEAD", "--", path]); restoring.push(path); }
+          catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
+        }
+      }
     }
     // Every refused new path leaves the index, also one that was staged and then deleted.
     if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const path of aside) failed.set(path, "managed by the maintainers; could not be kept aside"); } }
@@ -19885,7 +21295,21 @@ class EditingTracker {
   // After a commit: ended sessions of committed paths are done.
   committed(paths) { const done = new Set(paths || []); this.ended = this.ended.filter(item => !done.has(item.path)); }
   // Session IDs this device started (live and ended), so its own commits never show as presence.
-  ownSessions() { this.mine ||= new Set(); for (const item of [...this.live.values(), ...this.ended]) this.mine.add(item.session); return this.mine; }
+  ownSessions() {
+    this.mine ||= new Set();
+    for (const item of [...this.live.values(), ...this.ended]) {
+      this.mine.delete(item.session);
+      this.mine.add(item.session);
+    }
+    if (this.mine.size > 2048) {
+      const active = new Set([...this.live.values(), ...this.ended].map(item => item.session));
+      for (const id of this.mine) {
+        if (this.mine.size <= 2048) break;
+        if (!active.has(id)) this.mine.delete(id);
+      }
+    }
+    return this.mine;
+  }
 }
 
 // `git log -z` output for parseLog: one record per commit, then the paths it changed, each ended by NUL (never quoted).

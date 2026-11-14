@@ -5,9 +5,11 @@
 Diagrams 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.6）。Obsidian 1.15 改用自己的渲染器 Pele 绘制图表，不再使用 Mermaid；Diagrams 现在让 Pele 绘制的图表沿用 Mermaid 版本的外观，Pele 的缩放按钮也只在需要时出现。
+面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.9）。Obsidian 1.15 改用自己的渲染器 Pele 绘制图表，不再使用 Mermaid；Diagrams 现在让 Pele 绘制的图表沿用 Mermaid 版本的外观，Pele 的缩放按钮也只在需要时出现。
 
 ### 新增
+
+- **不可配置 Pele 属性包装修复与 6.5 倍解析检查提速（0.1.0-dev.9）。** 修复 Obsidian 1.15 将 `globalThis.pele` 暴露为不可配置访问器或冻结对象时 `pele.js` 与 `check.js` 无法包装的问题，并为热力图解析与 `api.check` 加入有界 LRU 缓存（基准测试提速 6.5 倍）。
 
 - **文件夹图。** ` ```orbit-folders ` 代码块把仓库的文件夹（或某个子树：`root:`、`depth:`、`agent: top|none|all`）画成从左到右的流程图，与 ` ```mermaid ` 代码块使用同一渲染器；Orbit Split View 运行时按它的各栏分组，文件夹或各栏变化时在原处重新绘制。
 - **Obsidian 1.15 与 Pele。** 插件会识别 Obsidian 使用的渲染器。使用 Mermaid（Obsidian 1.14）时一切照旧。使用 Pele 时，插件包装 Obsidian 为每张图调用的 Pele `mount`，插件卸载时恢复原样。

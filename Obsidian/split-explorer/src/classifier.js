@@ -32,15 +32,59 @@ function kindOf(item) {
   return item instanceof TFolder ? 'folder' : 'file';
 }
 
+const ITEM_DESC_CACHE = new WeakMap();
+let NEXT_CLASSIFIER_ID = 0;
+
 function describe(item) {
   return { path: item.path, name: item.name, folder: item instanceof TFolder };
 }
 
+function buildDesc(item) {
+  const folder = item instanceof TFolder;
+  const p = String(item?.path ?? '');
+  const n = String(item?.name ?? '');
+  const lowerPath = p.toLowerCase();
+  const slash = p.indexOf('/');
+  return {
+    path: p,
+    name: n,
+    folder,
+    isNote: !folder && item instanceof TFile && item.extension === 'md',
+    isRoot: folder && (typeof item.isRoot === 'function' ? Boolean(item.isRoot()) : p === '/'),
+    lowerPath,
+    lowerPrefix: `${lowerPath}/`,
+    lowerName: n.toLowerCase(),
+    top: slash < 0 ? p : p.slice(0, slash),
+    slash,
+  };
+}
+
+function describeFast(item) {
+  if (!item || typeof item !== 'object') return buildDesc(item);
+  let cached = item._orbitDesc;
+  if (cached && cached.path === item.path && cached.name === item.name) return cached;
+  if (!Object.isExtensible(item)) {
+    cached = ITEM_DESC_CACHE.get(item);
+    if (!cached || cached.path !== item.path || cached.name !== item.name) {
+      cached = buildDesc(item);
+      ITEM_DESC_CACHE.set(item, cached);
+    }
+    return cached;
+  }
+  cached = buildDesc(item);
+  item._orbitDesc = cached;
+  return cached;
+}
+
 function propertyValue(frontmatter, key) {
-  if (!frontmatter) return undefined;
+  if (!frontmatter || typeof frontmatter !== 'object') return undefined;
+  if (Object.hasOwn(frontmatter, key)) return frontmatter[key];
   const wanted = key.toLowerCase();
-  const actual = Object.keys(frontmatter).find((name) => name.toLowerCase() === wanted);
-  return actual === undefined ? undefined : frontmatter[actual];
+  if (wanted !== key && Object.hasOwn(frontmatter, wanted)) return frontmatter[wanted];
+  for (const name in frontmatter) {
+    if (Object.hasOwn(frontmatter, name) && name.toLowerCase() === wanted) return frontmatter[name];
+  }
+  return undefined;
 }
 
 function propertyEntry(frontmatter, key) {
@@ -78,11 +122,24 @@ function kindOfTag(value) {
 
 function tagKindOf(frontmatter) {
   if (!frontmatter || typeof frontmatter !== 'object') return null;
-  const raw = propertyValue(frontmatter, 'tags') ?? propertyValue(frontmatter, 'tag');
-  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/) : [];
-  for (const value of list) {
-    const kind = kindOfTag(value);
-    if (kind) return kind;
+  let raw = Object.hasOwn(frontmatter, 'tags') ? frontmatter.tags : undefined;
+  if (raw === undefined) raw = Object.hasOwn(frontmatter, 'tag') ? frontmatter.tag : undefined;
+  if (raw === undefined) raw = propertyValue(frontmatter, 'tags') ?? propertyValue(frontmatter, 'tag');
+  if (raw == null) return null;
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i++) {
+      const kind = kindOfTag(raw[i]);
+      if (kind) return kind;
+    }
+    return null;
+  }
+  if (typeof raw === 'string') {
+    if (!raw) return null;
+    const list = raw.split(/[,\s]+/);
+    for (let i = 0; i < list.length; i++) {
+      const kind = kindOfTag(list[i]);
+      if (kind) return kind;
+    }
   }
   return null;
 }
@@ -127,6 +184,9 @@ function toSection(value) {
 // shows. Results are cached until the vault, the rules or a section property changes.
 class Classifier {
   constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, isStoreRoot = () => false }) {
+    this._id = ++NEXT_CLASSIFIER_ID;
+    this._epoch = 1;
+    this._frozenSlots = null;
     this.readProperty = readProperty;
     this.readTagKind = readTagKind;
     this.tagKinds = new WeakMap();
@@ -140,7 +200,39 @@ class Classifier {
     this.sections = new Map();
     this.kindStates = new Map();
     this.kindMasks = new Map();
+    this.displayableCache = new Map();
     this.generation = 0;
+  }
+
+  _slot(item) {
+    let s = item._orbitCls;
+    if (s && s.cid === this._id) {
+      if (s.epoch !== this._epoch) {
+        s.epoch = this._epoch;
+        s.section = null;
+        s.kind = undefined;
+        s.displayable = undefined;
+      }
+      return s;
+    }
+    if (!Object.isExtensible(item)) {
+      if (!this._frozenSlots) this._frozenSlots = new WeakMap();
+      s = this._frozenSlots.get(item);
+      if (!s || s.epoch !== this._epoch) {
+        s = { cid: this._id, epoch: this._epoch, section: null, kind: undefined, displayable: undefined };
+        this._frozenSlots.set(item, s);
+      }
+      return s;
+    }
+    s = { cid: this._id, epoch: this._epoch, section: null, kind: undefined, displayable: undefined };
+    item._orbitCls = s;
+    return s;
+  }
+
+  _dropSlot(each) {
+    const s = each._orbitCls;
+    if (s && s.cid === this._id) s.epoch = 0;
+    else if (this._frozenSlots) this._frozenSlots.delete(each);
   }
 
   setRules(lines) {
@@ -150,17 +242,18 @@ class Classifier {
   }
 
   invalidate() {
-    this.sections.clear();
-    this.kindStates.clear();
+    this._epoch += 1;
     this.kindMasks.clear();
+    if (this.sections.size) this.sections.clear();
+    if (this.kindStates.size) this.kindStates.clear();
+    if (this.displayableCache.size) this.displayableCache.clear();
     this.generation += 1;
   }
 
   // Incrementally invalidates one item (and descendants if a folder) plus ancestor folder masks (`PERF-09`).
   forget(item, folders = []) {
     const drop = (each) => {
-      this.sections.delete(each);
-      this.kindStates.delete(each);
+      this._dropSlot(each);
       this.kindMasks.delete(each);
       if (each instanceof TFolder) for (const child of each.children) drop(child);
     };
@@ -176,8 +269,7 @@ class Classifier {
     const drop = (each) => {
       if (dropped.has(each)) return;
       dropped.add(each);
-      this.sections.delete(each);
-      this.kindStates.delete(each);
+      this._dropSlot(each);
       this.kindMasks.delete(each);
       if (each instanceof TFolder) for (const child of each.children) drop(child);
     };
@@ -198,22 +290,27 @@ class Classifier {
     return section;
   }
 
-  ownSection(item, { property = true, skipPath = null } = {}) {
-    if (this.isStoreRoot(item.path)) return AGENT;
+  ownSection(item, { property = true, skipPath = null } = {}, desc = null) {
+    const d = desc ?? describeFast(item);
+    if (this.isStoreRoot(d.path)) return AGENT;
     if (property) {
-      const pending = this.pending.get(item);
-      if (pending) return pending.section;
-      if (isNote(item)) {
+      if (this.pending.size > 0) {
+        const pending = this.pending.get(item);
+        if (pending) return pending.section;
+      }
+      if (d.isNote) {
         const section = this.propertySection(item);
         if (section) return section;
       }
     }
-    return ruleSection(this.rules, describe(item), skipPath);
+    return ruleSection(this.rules, d, skipPath);
   }
 
   parentSection(item) {
     const parent = item.parent;
-    return parent && !isRoot(parent) ? this.sectionOf(parent) : HUMAN;
+    if (!parent) return HUMAN;
+    const pd = describeFast(parent);
+    return pd.isRoot ? HUMAN : this.sectionOf(parent);
   }
 
   fallbackSection(item) {
@@ -221,11 +318,14 @@ class Classifier {
   }
 
   sectionOf(item) {
-    if (!item || isRoot(item)) return HUMAN;
-    let section = this.sections.get(item);
+    if (!item) return HUMAN;
+    const desc = describeFast(item);
+    if (desc.isRoot) return HUMAN;
+    const slot = this._slot(item);
+    let section = slot.section;
     if (!section) {
-      section = this.ownSection(item) ?? this.fallbackSection(item);
-      this.sections.set(item, section);
+      section = this.ownSection(item, undefined, desc) ?? this.fallbackSection(item);
+      slot.section = section;
     }
     return section;
   }
@@ -244,7 +344,7 @@ class Classifier {
     for (let level = item; level && !isRoot(level); level = level.parent) {
       const folder = level === item ? null : level.path;
       if (this.isStoreRoot(level.path)) return { section, by: 'store', folder };
-      const rule = ruleMatch(this.rules, describe(level));
+      const rule = ruleMatch(this.rules, describeFast(level));
       if (rule) return { section, by: level === item ? 'rule' : 'folder', rule, folder };
       if (this.hiddenDefault(level)) return { section, by: 'hidden', folder };
     }
@@ -257,25 +357,29 @@ class Classifier {
   }
 
   shows(item, section) {
-    return item instanceof TFolder ? (this.maskOf(item) & BIT[section]) !== 0 : this.sectionOf(item) === section;
+    if (!item) return false;
+    return describeFast(item).folder ? (this.maskOf(item) & BIT[section]) !== 0 : this.sectionOf(item) === section;
   }
 
   revealSection(item) {
-    if (!(item instanceof TFolder)) return this.sectionOf(item);
+    if (!item || !describeFast(item).folder) return this.sectionOf(item);
     return this.shows(item, HUMAN) ? HUMAN : AGENT;
   }
 
   kindOf(item) {
-    if (!item || isRoot(item)) return null;
-    let kind = this.kindStates.get(item);
+    if (!item) return null;
+    const desc = describeFast(item);
+    if (desc.isRoot) return null;
+    const slot = this._slot(item);
+    let kind = slot.kind;
     if (kind === undefined) {
-      const tagged = isNote(item) ? this.tagKindOf(item) : null;
+      const tagged = desc.isNote ? this.tagKindOf(item) : null;
       if (tagged) kind = tagged;
       else {
-        const own = ruleKind(this.kinds, describe(item));
+        const own = ruleKind(this.kinds, desc);
         kind = own === undefined ? this.kindOf(item.parent) : own;
       }
-      this.kindStates.set(item, kind);
+      slot.kind = kind;
     }
     return kind;
   }
@@ -283,7 +387,7 @@ class Classifier {
   tagKindOf(file) {
     let kind = null;
     try { kind = this.readTagKind(file) ?? null; } catch { kind = null; }
-    if (!KINDS.includes(kind)) kind = null;
+    if (kind !== 'record' && kind !== 'audit') kind = null;
     this.tagKinds.set(file, kind);
     return kind;
   }
@@ -292,26 +396,41 @@ class Classifier {
     return this.kindOf(item) === 'record';
   }
 
+  canDisplayFile(file) {
+    const slot = this._slot(file);
+    let shown = slot.displayable;
+    if (shown === undefined) {
+      shown = Boolean(this.isDisplayable(file));
+      slot.displayable = shown;
+    }
+    return shown;
+  }
+
   masksOf(folder) {
     let masks = this.kindMasks.get(folder);
     if (masks === undefined) {
       masks = { none: 0, record: 0, audit: 0 };
-      for (const child of folder.children) {
-        if (child instanceof TFolder) {
+      const children = folder.children;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (describeFast(child).folder) {
           const inner = this.masksOf(child);
-          for (const key of Object.keys(masks)) masks[key] |= inner[key];
-        } else if (this.isDisplayable(child)) {
+          masks.none |= inner.none;
+          masks.record |= inner.record;
+          masks.audit |= inner.audit;
+        } else if (this.canDisplayFile(child)) {
           masks[this.kindOf(child) ?? 'none'] |= BIT[this.sectionOf(child)];
         }
       }
-      if (folder.children.length === 0) masks[this.kindOf(folder) ?? 'none'] = BIT[this.sectionOf(folder)];
+      if (children.length === 0) masks[this.kindOf(folder) ?? 'none'] = BIT[this.sectionOf(folder)];
       this.kindMasks.set(folder, masks);
     }
     return masks;
   }
 
   visible(item, section, mode = null) {
-    if (item instanceof TFolder) return (this.masksOf(item)[mode ?? 'none'] & BIT[section]) !== 0;
+    if (!item) return false;
+    if (describeFast(item).folder) return (this.masksOf(item)[mode ?? 'none'] & BIT[section]) !== 0;
     return this.sectionOf(item) === section && (this.kindOf(item) ?? null) === (mode ?? null);
   }
 
@@ -319,7 +438,7 @@ class Classifier {
     const kind = this.kindOf(item);
     if (isNote(item) && kind && this.tagKinds.get(item) === kind) return { kind, tag: TAG_KINDS.find(([, each]) => each === kind)[0] };
     for (let level = item; level && !isRoot(level); level = level.parent) {
-      const rule = ruleMatch(this.kinds, describe(level));
+      const rule = ruleMatch(this.kinds, describeFast(level));
       if (rule) return { kind, rule, folder: level === item ? null : level.path };
     }
     const section = this.revealSection(item);
@@ -334,6 +453,7 @@ module.exports = {
   isNote,
   kindOf,
   describe,
+  describeFast,
   propertyValue,
   propertyEntry,
   placeProperty,

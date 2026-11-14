@@ -113,6 +113,7 @@ class Stats {
     if (cache?.dirty && cache.writable) this.writeStatsCache(cache, { sync: true });
     this.statsCache = null;
     this.statsLoad = null;
+    this.statsMemo?.clear?.();
     this.statsMemo = null;
     this.statsIndexMemo = null;
     this.statsPending?.clear();
@@ -149,8 +150,11 @@ class Stats {
       days, head, today, this.epoch || 0, this.statsVersion || 0,
       cache.tz, cache.epoch || 0, cache.rules || "", Boolean(api), journalRev, String(api?.build || ""),
     ]);
-    if (!refresh && this.statsMemo?.key === memoKey) {
-      return this.statsMemo.result;
+    if (!refresh && this.statsMemo instanceof Map && this.statsMemo.has(memoKey)) {
+      const hit = this.statsMemo.get(memoKey);
+      this.statsMemo.delete(memoKey);
+      this.statsMemo.set(memoKey, hit);
+      return hit;
     }
 
     const from = addDays(today, -(days - 1));
@@ -232,7 +236,11 @@ class Stats {
         days, head, today, this.epoch || 0, this.statsVersion || 0,
         cache.tz, cache.epoch || 0, cache.rules || "", Boolean(api), journalRev, String(api?.build || ""),
       ]);
-      this.statsMemo = { key: updatedMemoKey, result };
+      if (!(this.statsMemo instanceof Map)) this.statsMemo = new Map();
+      if (this.statsMemo.size >= 8 && !this.statsMemo.has(updatedMemoKey)) {
+        this.statsMemo.delete(this.statsMemo.keys().next().value);
+      }
+      this.statsMemo.set(updatedMemoKey, result);
     }
     span?.end?.({
       days, computed, stale: stale.length, cached: cache.days.size,

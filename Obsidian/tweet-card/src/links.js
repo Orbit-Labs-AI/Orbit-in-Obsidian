@@ -148,11 +148,26 @@ function isCard(link, named) {
   return link.title === 'card' || Boolean(link.id && (link.bare || named));
 }
 
+const MATCH_CACHE = new Map();
+const MATCH_CACHE_LIMIT = 512;
+
 // The card link alone on this line, or null.
 function matchLinkLine(text, named) {
+  if (typeof text !== 'string' || text.length < 12) return null;
+  if (text.indexOf('http') === -1 && (text.indexOf('://') === -1 || !/https?:\/\//i.test(text))) return null;
   if (!CARD_HINT.test(text)) return null;
+  const cacheKey = text.length <= 512 ? `${named ? 1 : 0}\0${text}` : '';
+  if (cacheKey) {
+    const cached = MATCH_CACHE.get(cacheKey);
+    if (cached !== undefined) return cached ? { ...cached } : null;
+  }
   const link = parseLinkLine(text);
-  return isCard(link, named) ? link : null;
+  const hit = isCard(link, named) ? link : null;
+  if (cacheKey) {
+    if (MATCH_CACHE.size >= MATCH_CACHE_LIMIT) MATCH_CACHE.delete(MATCH_CACHE.keys().next().value);
+    MATCH_CACHE.set(cacheKey, hit || false);
+  }
+  return hit ? { ...hit } : null;
 }
 
 // Markdown link text: brackets, backslashes, backticks, asterisks and pipes are escaped (a pipe would read as a width).

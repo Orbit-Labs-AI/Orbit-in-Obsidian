@@ -129,7 +129,7 @@ class ReminderView extends ItemView {
     this.excerpts = new Map(); this.byRow = new Map(); this.bodies = new WeakMap(); this.texts = new Map(); this.expanded = new Set();
     // Panes of the shown tab by section id (0.1.0): their elements, how many rows each draws (a page, then a page more as
     // its end comes into view), the rows drawn by ID (kept between renders while they show the same) and its "new" count.
-    this.panes = new Map(); this.slots = new WeakMap(); this.measuring = new Set(); this.renders = { running: 0, waiting: [] };
+    this.panes = new Map(); this.tabBoxes = new Map(); this.slots = new WeakMap(); this.measuring = new Set(); this.renders = { running: 0, waiting: [] };
     // Motion between renders: the section each shown row was in and the fold-away in progress.
     this.shown = null; this.leaving = Promise.resolve(); this.viewNote = "";
     // When the member last scrolled the list, whether a pointer or finger holds it, and since when a same-identity refresh
@@ -189,18 +189,30 @@ class ReminderView extends ItemView {
     if (error && kept()) return this.stall();
     if (actor !== this.actor) this.wipe();
     this.actor = actor; this.stalled = 0; clearTimeout(this.retryTimer);
-    const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now();
+    const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now(), nowDate = new Date(now);
+    const dayStamp = `${nowDate.getFullYear()}-${nowDate.getMonth()}-${nowDate.getDate()}`, rev = plugin.markRevision || 0;
     // Activity: the feed's entries and the mention reminders it has no row for, newest first.
     const activity = error ? [] : plugin.activityEntries(actor, api, rows);
     // Open to-dos (listed now, or finished elsewhere and not archived yet) newest first, by when this device first showed
     // them; archived ones by when they were archived.
     const lists = error ? { open: [], archived: [] } : plugin.todoList(rows, api, actor, now);
     const seen = error ? new Map() : plugin.arrivals(actor, lists.open);
-    // Overdue to-dos come first in their pane (the maintainer's choice, 2026-10-29); otherwise newest first.
-    const late = row => !row.ended && overdue(row);
-    const todo = lists.open.map(row => ({ ...row, at: seen.get(row.id) })).sort((a, b) => Number(late(b)) - Number(late(a)) || b.at - a.at || urgency(a, b));
-    const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.tab(), epoch: plugin.epoch, unread: activity.filter(row => !row.read).length,
-      todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
+    let todoModel = this.todoViewMemo;
+    if (!todoModel || error || todoModel.lists !== lists || todoModel.seen !== seen || todoModel.actor !== actor || todoModel.rev !== rev) {
+      // Overdue to-dos come first in their pane (the maintainer's choice, 2026-10-29); otherwise newest first.
+      const late = row => !row.ended && overdue(row);
+      const todo = error ? [] : lists.open.map(row => ({ ...row, at: seen.get(row.id) })).sort((a, b) => Number(late(b)) - Number(late(a)) || b.at - a.at || urgency(a, b));
+      const todoUnread = error ? 0 : todo.filter(row => !plugin.todoRead(row.id, actor)).length;
+      todoModel = { lists, seen, actor, rev, todo, todoUnread };
+      if (!error) this.todoViewMemo = todoModel;
+    }
+    let unreadModel = this.activityUnreadMemo;
+    if (!unreadModel || error || unreadModel.activity !== activity) {
+      unreadModel = { activity, unread: error ? 0 : activity.filter(row => !row.read).length };
+      if (!error) this.activityUnreadMemo = unreadModel;
+    }
+    const data = { actor, api, error, activity, todo: todoModel.todo, archived: lists.archived, tab: plugin.tab(), epoch: plugin.epoch, rev, now, dayStamp,
+      unread: unreadModel.unread, todoUnread: todoModel.todoUnread, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
     // A refresh that arrives while the member scrolls waits until the list settles (the header is already current).
     if (!immediate && this.busy() > 0) { this.queue(this.busy()); return; }
@@ -415,9 +427,38 @@ class ReminderView extends ItemView {
       list.replaceChildren(); node(list, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty"); list.dataset.tab = "";
       return;
     }
-    if (list.dataset.tab !== data.tab || data.api !== this.shownApi || !this.box?.isConnected) {
-      this.resetPanes(); list.replaceChildren(); this.box = this.buildPanes(list, data.tab);
-      list.dataset.tab = data.tab; this.shownApi = data.api;
+    if (data.api !== this.shownApi) {
+      this.resetPanes(); list.replaceChildren(); this.shownApi = data.api; list.dataset.tab = "";
+    }
+    const tabChanged = list.dataset.tab !== data.tab;
+    let tabEntry = this.tabBoxes.get(data.tab);
+    if (!tabEntry || !tabEntry.box) {
+      if (this.box?.isConnected) {
+        for (const p of this.panes.values()) p.savedScrollTop = p.body.scrollTop;
+        this.box.remove();
+      }
+      list.querySelector(":scope > .orbit-ui-empty")?.remove();
+      this.panes = new Map();
+      const box = this.buildPanes(list, data.tab);
+      tabEntry = { box, panes: this.panes };
+      this.tabBoxes.set(data.tab, tabEntry);
+      this.box = box;
+      list.dataset.tab = data.tab;
+    } else if (tabChanged || !tabEntry.box.isConnected) {
+      if (this.box && this.box !== tabEntry.box && this.box.isConnected) {
+        for (const p of this.panes.values()) p.savedScrollTop = p.body.scrollTop;
+        this.box.remove();
+      }
+      list.querySelector(":scope > .orbit-ui-empty")?.remove();
+      this.box = tabEntry.box;
+      this.panes = tabEntry.panes;
+      if (!this.box.isConnected) list.insertBefore(this.box, list.firstElementChild || null);
+      if (tabChanged) {
+        for (const p of this.panes.values()) {
+          if (Number.isFinite(p.savedScrollTop) && Math.abs(p.body.scrollTop - p.savedScrollTop) > 0.5) p.body.scrollTop = p.savedScrollTop;
+        }
+      }
+      list.dataset.tab = data.tab;
     }
     const active = doc.activeElement, focus = list.contains(active) ? this.focusPoint(list, active) : null;
     const places = this.places(list), top = list.scrollTop, groups = this.groups(data);
@@ -447,9 +488,16 @@ class ReminderView extends ItemView {
   }
   // The rows of each pane of the tab, newest first: sections, then Read (Activity) or Archived (To-do).
   groups(data) {
+    this.groupsMemo ||= new Map();
+    const cached = this.groupsMemo.get(data.tab);
+    if (cached && cached.actor === data.actor && cached.epoch === data.epoch && cached.rev === data.rev
+      && (data.tab === "todo" ? cached.todo === data.todo && cached.archived === data.archived : cached.activity === data.activity)) {
+      return cached.groups;
+    }
     const { sections, last } = PANES[data.tab], groups = new Map([...sections, last].map(id => [id, []]));
     if (data.tab === "todo") { for (const row of data.todo) groups.get(todoSection(row) || "tasks").push(row); groups.get(last).push(...data.archived); }
     else for (const entry of data.activity) groups.get(entry.read ? last : activitySection(entry))?.push(entry);
+    this.groupsMemo.set(data.tab, { actor: data.actor, epoch: data.epoch, rev: data.rev, todo: data.todo, archived: data.archived, activity: data.activity, groups });
     return groups;
   }
   // A tab's panes: a header (chip, count, the "new" chip) and a body that scrolls by itself, with dividers between them.
@@ -489,15 +537,32 @@ class ReminderView extends ItemView {
   }
   drop(pane, item) { pane.near?.unobserve(item.slot); item.node.remove(); }
   resetPanes() {
-    for (const pane of this.panes.values()) { pane.near?.disconnect(); pane.end?.disconnect(); }
+    const seenPanes = new Set([...this.panes.values()]);
+    if (this.tabBoxes) {
+      for (const entry of this.tabBoxes.values()) {
+        for (const pane of entry.panes.values()) seenPanes.add(pane);
+        entry.box?.remove?.();
+      }
+      this.tabBoxes.clear();
+    }
+    for (const pane of seenPanes) { pane.near?.disconnect(); pane.end?.disconnect(); }
     this.panes = new Map(); this.box = null;
   }
   // What a row shows, as a key: when it is the same as at the row's last build, the row is not built again. Records and
   // reminders change only with the epoch (plugin.epoch: Identity, journal, comments, reviews, moves, sync events).
   dataKey(row, data) {
-    const plugin = this.plugin, receipt = data.tab === "todo" ? plugin.delivery?.receipt(data.actor, row.id) : null, now = new Date();
-    return JSON.stringify([data.epoch, data.tab, row, data.tab === "todo" ? plugin.todoRead(row.id) : row.read, receipt?.status || "", receipt?.until > Date.now(),
-      `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`]);
+    const plugin = this.plugin, isTodo = data.tab === "todo";
+    const receipt = isTodo ? plugin.delivery?.receipt(data.actor, row.id) : null;
+    const nowMs = data.now || Date.now();
+    const dayStamp = data.dayStamp || (() => { const d = new Date(nowMs); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; })();
+    const readFlag = isTodo ? plugin.todoRead(row.id, data.actor) : Boolean(row.read);
+    const snoozed = Boolean(receipt?.until > nowMs);
+    if (isTodo) {
+      return `${data.epoch}\u0001t\u0001${row.id}\u0001${row.kind || ""}\u0001${row.category || ""}\u0001${row.targetId || ""}\u0001${row.reason || ""}\u0001${row.title || ""}\u0001${row.sourcePath || ""}\u0001${row.due || ""}\u0001${row.round || ""}\u0001${row.review || ""}\u0001${row.sender || ""}\u0001${row.agent ? 1 : 0}\u0001${row.acknowledged ? 1 : 0}\u0001${row.archivedAt ?? ""}\u0001${row.ended || ""}\u0001${readFlag ? 1 : 0}\u0001${receipt?.status || ""}\u0001${snoozed ? 1 : 0}\u0001${dayStamp}`;
+    }
+    const senders = Array.isArray(row.senders) ? row.senders.join(",") : "";
+    const rem = row.reminder;
+    return `${data.epoch}\u0001a\u0001${row.id}\u0001${row.kind || ""}\u0001${row.reason || ""}\u0001${row.category || ""}\u0001${row.path || ""}\u0001${row.line || 0}\u0001${row.endLine || 0}\u0001${row.count || 1}\u0001${row.at || 0}\u0001${readFlag ? 1 : 0}\u0001${row.sender || ""}\u0001${senders}\u0001${row.agent ? 1 : 0}\u0001${row.request ? 1 : 0}\u0001${row.added || 0}\u0001${row.removed || 0}\u0001${row.summary || ""}\u0001${row.rows?.length || 0}\u0001${rem?.reason || ""}\u0001${rem?.title || ""}\u0001${dayStamp}`;
   }
   // One pane's rows: the first `count` of them, kept, rebuilt or added by ID, in order.
   reconcile(pane, rows, data, place = null) {
@@ -1114,7 +1179,10 @@ class ReminderView extends ItemView {
   // After each render: the excerpts of rows that are no longer drawn unload, and so does an excerpt that a newer text of
   // its row replaced (before 0.1.0 this waited until no render was running, which a busy sync could postpone for long).
   sweep() {
-    const drawn = new Set([...this.panes.values()].flatMap(pane => [...pane.drawn.keys()]));
+    const allPanes = this.tabBoxes?.size
+      ? [...this.tabBoxes.values()].flatMap(entry => [...entry.panes.values()])
+      : [...this.panes.values()];
+    const drawn = new Set(allPanes.flatMap(pane => [...pane.drawn.keys()]));
     for (const [key, entry] of [...this.excerpts]) if (!drawn.has(entry.id) || this.byRow.get(entry.id) !== key) this.dropExcerpt(key);
   }
   forget() {
@@ -1122,6 +1190,7 @@ class ReminderView extends ItemView {
     this.resetPanes();
     this.excerpts.clear(); this.byRow.clear(); this.texts.clear(); this.expanded.clear(); this.viewError = ""; this.viewNote = ""; this.shown = null;
     this.shownApi = null; this.stalled = 0; this.menus = new Map(); this.data = null;
+    this.todoViewMemo = null; this.activityUnreadMemo = null; this.groupsMemo = null;
   }
   async onClose() { this.alive = false; this.generation++; clearTimeout(this.timer); clearTimeout(this.retryTimer); this.sleep(); this.measureFrame?.cancel(); this.observer?.disconnect(); this.forget(); this.shell = null; this.contentEl.replaceChildren(); }
 }

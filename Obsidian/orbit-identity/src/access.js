@@ -108,6 +108,7 @@ class AccessHost {
       this.reported = parsed.errors.length ? report : "";
       this.plugin.setIssue?.("access", parsed.errors.length ? new Error(t("{count} rule(s) in {path} are invalid and restrict nothing.", { count: parsed.errors.length, path: this.file })) : null);
       const before = this.loadedKey;
+      if (key !== before || !this.rulesRevision) this.rulesRevision = (this.rulesRevision || 0) + 1;
       this.state = { enforce: parsed.enforce, rules: parsed.rules, errors: parsed.errors, protection, text };
       this.managed = Boolean(text.trim() || protectionText.trim() || teamText.trim() || syncText.trim() || parsed.enforce || Object.keys(parsed.rules).length);
       this.loaded = true;
@@ -133,6 +134,7 @@ class AccessHost {
   context() {
     return {
       rules: this.state.rules,
+      rulesRevision: this.rulesRevision || 0,
       enforce: this.state.enforce,
       protection: this.state.protection,
       admins: this.plugin.admins?.() || this.plugin.adminLogins?.() || [],

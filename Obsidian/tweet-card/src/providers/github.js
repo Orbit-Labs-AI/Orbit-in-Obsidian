@@ -76,7 +76,12 @@ function fromProjects(hit, t) {
     return { v: DATA, kind: 'commit', repo, sha: String(hit.sha || t.sha).slice(0, 40), title: cleanText(hit.title, 200), author: cleanText(hit.author, 60), updated: String(hit.updated || '') };
   }
   const kind = /pull|pr/i.test(String(hit.kind)) ? 'pr' : t.kind;
-  const state = hit.draft && hit.state === 'open' ? 'draft' : String(hit.state || '').toLowerCase();
+  const rawState = String(hit.state || '').toLowerCase();
+  const state = hit.merged === true || rawState === 'merged'
+    ? 'merged'
+    : hit.draft && rawState === 'open'
+      ? 'draft'
+      : rawState;
   return {
     v: DATA, kind, repo, number: Number(hit.number) || t.number || null,
     title: cleanText(hit.title, 200), state, author: cleanText(hit.author, 60), updated: String(hit.updated || ''),

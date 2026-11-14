@@ -4,23 +4,33 @@ const { personColor } = require("./person-style");
 // distinct lane, so nested CM marks never overwrite an earlier underline.
 function stackedRanges(ranges, length) {
   const valid = ranges.filter(r => Number.isInteger(r.from) && Number.isInteger(r.to) && r.from >= 0 && r.to > r.from && r.to <= length && r.owner && r.id);
-  const points = [...new Set(valid.flatMap(r => [r.from, r.to]))].sort((a, b) => a - b), result = [];
+  if (!valid.length) return [];
+  const pointSet = new Set();
+  for (let i = 0; i < valid.length; i++) { pointSet.add(valid[i].from); pointSet.add(valid[i].to); }
+  const points = [...pointSet].sort((a, b) => a - b), result = [];
   const lanes = new Map(), ends = [], hues = new Map();
   // Same member color as avatars and mention pills (roster slot, hash fallback).
   const hue = owner => { if (!hues.has(owner)) hues.set(owner, personColor(owner)); return hues.get(owner); };
-  for (const range of [...valid].sort((a, b) => a.from - b.from || a.to - b.to || a.owner.localeCompare(b.owner) || a.id.localeCompare(b.id))) {
-    const lane = ends.findIndex(end => end <= range.from), index = lane < 0 ? ends.length : lane;
+  const sortedValid = valid.sort((a, b) => a.from - b.from || a.to - b.to || a.owner.localeCompare(b.owner) || a.id.localeCompare(b.id));
+  for (let i = 0; i < sortedValid.length; i++) {
+    const range = sortedValid[i];
+    let index = -1;
+    for (let k = 0; k < ends.length; k++) { if (ends[k] <= range.from) { index = k; break; } }
+    if (index < 0) index = ends.length;
     ends[index] = range.to; lanes.set(range.id, index);
   }
   // Sweep the endpoints with the set of ranges open at each segment: linear in segments plus ranges, not their product.
-  const byStart = [...valid].sort((a, b) => a.from - b.from), open = new Set();
+  const open = new Set();
   let next = 0;
   for (let i = 0; i < points.length - 1; i++) {
     const from = points[i], to = points[i + 1];
-    while (next < byStart.length && byStart[next].from <= from) open.add(byStart[next++]);
+    while (next < sortedValid.length && sortedValid[next].from <= from) open.add(sortedValid[next++]);
     for (const r of open) if (r.to <= from) open.delete(r);
-    const marks = [...open].map(r => ({ id: r.id, topicId: r.topicId || r.id, owner: r.owner, lane: lanes.get(r.id), hue: hue(r.owner) })).sort((a, b) => a.lane - b.lane);
-    if (marks.length) result.push({ from, to, marks });
+    if (!open.size) continue;
+    const marks = [];
+    for (const r of open) marks.push({ id: r.id, topicId: r.topicId || r.id, owner: r.owner, lane: lanes.get(r.id), hue: hue(r.owner) });
+    if (marks.length > 1) marks.sort((a, b) => a.lane - b.lane);
+    result.push({ from, to, marks });
   }
   return result;
 }
@@ -76,11 +86,30 @@ function attachedRanges(api, path, rawHash) {
   return documentAnchors(api, path, rawHash).filter(anchor => anchor.status === "attached" && !anchor.resolved && anchor.to > anchor.from)
     .flatMap(anchor => anchor.owners.map(owner => ({ id: `${anchor.topicId}:${owner}`, topicId: anchor.topicId, owner, from: anchor.from, to: anchor.to })));
 }
-// Offsets where each line of `text` starts. Every section of one note asks for the same text, so the last answer is kept.
-let starts = { text: null, list: [0] };
+// Offsets where each line of `text` starts. Keeps recent documents in an LRU map so multi-pane editors never thrash.
+const startsCache = new Map();
+const STARTS_CACHE_MAX = 16;
+let largeStarts = { text: null, list: [0] };
 function lineStarts(text) {
-  if (starts.text !== text) { const list = [0]; for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) list.push(at + 1); starts = { text, list }; }
-  return starts.list;
+  if (typeof text === "string" && text.length <= 262144) {
+    const hit = startsCache.get(text);
+    if (hit) {
+      startsCache.delete(text);
+      startsCache.set(text, hit);
+      return hit;
+    }
+    const list = [0];
+    for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) list.push(at + 1);
+    startsCache.set(text, list);
+    if (startsCache.size > STARTS_CACHE_MAX) startsCache.delete(startsCache.keys().next().value);
+    return list;
+  }
+  if (largeStarts.text !== text) {
+    const list = [0];
+    for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) list.push(at + 1);
+    largeStarts = { text, list };
+  }
+  return largeStarts.list;
 }
 // Strict mapping: a rendered section's complete text must equal its source.
 // Markdown transforms (links, emphasis, math, embeds, hidden syntax) refuse the
@@ -363,18 +392,26 @@ function extractPlainUnits(raw) {
 function alignByLCS(P, pLo, pHi, R, rLo, rHi, pairs) {
   const n = pHi - pLo, m = rHi - rLo;
   if (n <= 0 || m <= 0) return;
-  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  const stride = m + 1;
+  const dp = new Uint16Array((n + 1) * stride);
   for (let i = n - 1; i >= 0; i--) {
     const ch = P[pLo + i].ch;
+    const row = i * stride, nextRow = (i + 1) * stride;
     for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = ch === R[rLo + j].ch ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      if (ch === R[rLo + j].ch) {
+        dp[row + j] = 1 + dp[nextRow + j + 1];
+      } else {
+        const down = dp[nextRow + j], right = dp[row + j + 1];
+        dp[row + j] = down >= right ? down : right;
+      }
     }
   }
   let i = 0, j = 0;
   while (i < n && j < m) {
-    if (P[pLo + i].ch === R[rLo + j].ch && dp[i][j] === 1 + dp[i + 1][j + 1]) {
+    const row = i * stride, nextRow = (i + 1) * stride;
+    if (P[pLo + i].ch === R[rLo + j].ch && dp[row + j] === 1 + dp[nextRow + j + 1]) {
       pairs.push([pLo + i, rLo + j]); i++; j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    } else if (dp[nextRow + j] >= dp[row + j + 1]) i++;
     else j++;
   }
 }
@@ -419,49 +456,78 @@ function alignSlice(P, pLo, pHi, R, rLo, rHi, pairs) {
   }
   for (let k = suffix.length - 1; k >= 0; k--) pairs.push(suffix[k]);
 }
+const sectionAnchorsCache = new Map();
+const SECTION_CACHE_MAX = 64;
+
 function buildSectionResult(from, length, renderedLength, anchors) {
   return {
     from, length, renderedLength, formatted: true,
     range(docFrom, docTo) {
       const sStart = Math.max(0, docFrom - from), sEnd = Math.min(length, docTo - from);
       if (sEnd <= sStart || !anchors.length) return null;
-      let first = -1, last = -1;
-      for (let i = 0; i < anchors.length; i++) {
-        const a = anchors[i];
-        if (a.sFrom < sEnd && a.sTo > sStart) { if (first === -1) first = i; last = i; }
+      let lo = 0, hi = anchors.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (anchors[mid].sTo <= sStart) lo = mid + 1;
+        else hi = mid;
       }
-      if (first === -1) return null;
+      if (lo >= anchors.length || anchors[lo].sFrom >= sEnd) return null;
+      const first = lo;
+      let hi2 = anchors.length;
+      while (lo < hi2) {
+        const mid = (lo + hi2) >>> 1;
+        if (anchors[mid].sFrom < sEnd) lo = mid + 1;
+        else hi2 = mid;
+      }
+      const last = lo - 1;
+      if (last < first) return null;
       return { from: anchors[first].rPos, to: anchors[last].rPos + 1 };
     },
     sourceRange(rFrom, rTo) {
       if (!anchors.length) return null;
       const lo = Math.max(0, Math.min(renderedLength, rFrom)), hi = Math.max(lo, Math.min(renderedLength, rTo));
       if (lo === hi) {
-        let prev = null, next = null;
-        for (let i = 0; i < anchors.length; i++) {
-          const a = anchors[i];
-          if (a.rPos < lo) prev = a;
-          else { next = a; break; }
+        let aLo = 0, aHi = anchors.length;
+        while (aLo < aHi) {
+          const mid = (aLo + aHi) >>> 1;
+          if (anchors[mid].rPos < lo) aLo = mid + 1;
+          else aHi = mid;
         }
+        const prev = aLo > 0 ? anchors[aLo - 1] : null;
+        const next = aLo < anchors.length ? anchors[aLo] : null;
         if (next && next.rPos === lo) return { from: from + next.sFrom, to: from + next.sFrom };
         if (prev && prev.rPos + 1 === lo) return { from: from + prev.sTo, to: from + prev.sTo };
         const pos = prev && next ? (lo - prev.rPos <= next.rPos - lo ? prev.sTo : next.sFrom) : prev ? prev.sTo : next.sFrom;
         return { from: from + pos, to: from + pos };
       }
-      let first = -1, last = -1;
-      for (let i = 0; i < anchors.length; i++) {
-        const a = anchors[i];
-        if (a.rPos >= lo && a.rPos < hi) { if (first === -1) first = i; last = i; }
+      let aLo = 0, aHi = anchors.length;
+      while (aLo < aHi) {
+        const mid = (aLo + aHi) >>> 1;
+        if (anchors[mid].rPos < lo) aLo = mid + 1;
+        else aHi = mid;
       }
-      if (first === -1) return null;
+      if (aLo >= anchors.length || anchors[aLo].rPos >= hi) return null;
+      const first = aLo;
+      let bHi = anchors.length;
+      while (aLo < bHi) {
+        const mid = (aLo + bHi) >>> 1;
+        if (anchors[mid].rPos < hi) aLo = mid + 1;
+        else bHi = mid;
+      }
+      const last = aLo - 1;
+      if (last < first) return null;
       return { from: from + anchors[first].sFrom, to: from + anchors[last].sTo };
     },
     renderedAt(srcRel) {
       if (!anchors.length) return 0;
       const clamped = Math.max(0, Math.min(length, srcRel));
-      for (let i = 0; i < anchors.length; i++) {
-        if (anchors[i].sTo > clamped) return anchors[i].rPos;
+      let lo = 0, hi = anchors.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (anchors[mid].sTo <= clamped) lo = mid + 1;
+        else hi = mid;
       }
+      if (lo < anchors.length) return anchors[lo].rPos;
       return Math.min(renderedLength, anchors[anchors.length - 1].rPos + 1);
     },
   };
@@ -489,15 +555,35 @@ function formattedSectionMap(source, info, rendered) {
       renderedAt(srcRel) { return Math.max(0, Math.min(rendered.length, srcRel)); },
     };
   }
+  const canCache = raw.length + rendered.length <= 8192;
+  const cacheKey = canCache ? `${raw}\0${rendered}` : "";
+  if (cacheKey && sectionAnchorsCache.has(cacheKey)) {
+    const cachedAnchors = sectionAnchorsCache.get(cacheKey);
+    sectionAnchorsCache.delete(cacheKey);
+    sectionAnchorsCache.set(cacheKey, cachedAnchors);
+    return cachedAnchors ? buildSectionResult(from, raw.length, rendered.length, cachedAnchors) : null;
+  }
   const pUnits = extractPlainUnits(raw), rUnits = [];
   for (let i = 0; i < rendered.length; i++) if (!isSpace(rendered[i])) rUnits.push({ ch: rendered[i], pos: i });
-  if (!pUnits.length || !rUnits.length) return null;
+  if (!pUnits.length || !rUnits.length) {
+    if (cacheKey) {
+      if (sectionAnchorsCache.size >= SECTION_CACHE_MAX) sectionAnchorsCache.delete(sectionAnchorsCache.keys().next().value);
+      sectionAnchorsCache.set(cacheKey, null);
+    }
+    return null;
+  }
   const pairs = [];
   if (pUnits.length === rUnits.length && pUnits.every((u, i) => u.ch === rUnits[i].ch)) {
     for (let i = 0; i < pUnits.length; i++) pairs.push([i, i]);
   } else {
     alignSlice(pUnits, 0, pUnits.length, rUnits, 0, rUnits.length, pairs);
-    if (!pairs.length) return null;
+    if (!pairs.length) {
+      if (cacheKey) {
+        if (sectionAnchorsCache.size >= SECTION_CACHE_MAX) sectionAnchorsCache.delete(sectionAnchorsCache.keys().next().value);
+        sectionAnchorsCache.set(cacheKey, null);
+      }
+      return null;
+    }
     let good = 0;
     for (let k = 0; k < pairs.length;) {
       let run = 1;
@@ -505,10 +591,19 @@ function formattedSectionMap(source, info, rendered) {
       if (run >= 2) good += run;
       k += run;
     }
-    if (good < Math.min(2, rUnits.length)) return null;
-    if (pairs.length / rUnits.length < 0.45 && pairs.length / pUnits.length < 0.6) return null;
+    if (good < Math.min(2, rUnits.length) || (pairs.length / rUnits.length < 0.45 && pairs.length / pUnits.length < 0.6)) {
+      if (cacheKey) {
+        if (sectionAnchorsCache.size >= SECTION_CACHE_MAX) sectionAnchorsCache.delete(sectionAnchorsCache.keys().next().value);
+        sectionAnchorsCache.set(cacheKey, null);
+      }
+      return null;
+    }
   }
   const anchors = pairs.map(([pi, ri]) => ({ rPos: rUnits[ri].pos, sFrom: pUnits[pi].from, sTo: pUnits[pi].to }));
+  if (cacheKey) {
+    if (sectionAnchorsCache.size >= SECTION_CACHE_MAX) sectionAnchorsCache.delete(sectionAnchorsCache.keys().next().value);
+    sectionAnchorsCache.set(cacheKey, anchors);
+  }
   return buildSectionResult(from, raw.length, rendered.length, anchors);
 }
 module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap, formattedSectionMap, documentOf, lineStarts };

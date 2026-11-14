@@ -57,7 +57,7 @@ function person(plugin, parent, login) {
 // A time as the whole suite writes it (the kit's relativeTime): 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日; in English
 // Just now, 5m ago, 2h ago, Yesterday 14:20, Nov 9. (Intl's own words wrote 5分钟前, without the space.)
 function relativeTime(at, now = Date.now()) {
-  const time = Date.parse(at || "");
+  const time = typeof at === "number" ? at : Date.parse(at || "");
   return Number.isFinite(time) ? kit.relativeTime(time, now) : "";
 }
 // A disclosure in the kit's look (details.orbit-ui-section: its chevron, the title, an optional muted note), not the
