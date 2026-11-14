@@ -1,8 +1,8 @@
 "use strict";
 
 // Linked tasks: the shared task picker as a chip, readable task titles for selectors, and the check before linking one.
-const { t } = require("../../orbit-collab-core/i18n");
-const { pickTasks, chipList, taskItem } = require("../../orbit-collab-core/pickers");
+const { t } = require("../../orbit-core/runtime/i18n");
+const { pickTasks, chipList, taskItem } = require("../../orbit-core/collab/pickers");
 const { element, kitButton } = require("./ui");
 const { hasConflicts } = require("./vote-view");
 const { provider } = require("./providers");
@@ -14,8 +14,12 @@ function taskChooser(app, box, { taskId = "", locked = false, choose, open = nul
   if (taskId) chipList(box, { items: [{ id: taskId, label: linked ? taskItem(linked).title : t("Linked task unavailable"), icon: "list-checks", onOpen: linked && open ? () => open(taskId) : null }],
     disabled: locked, onRemove: () => choose("") });
   if (locked) { if (!taskId) element(box, "span", t("None"), "orbit-decisions-fact"); return; }
-  kitButton(box, taskId ? "Change" : "Link task", () => pickTasks(app, { tasks: (api?.list("task") || []).filter(task => !hasConflicts(task)), selected: taskId ? [taskId] : [],
+  const button = kitButton(box, taskId ? "Change" : "Link task", () => pickTasks(app, { tasks: (api?.list("task") || []).filter(task => !hasConflicts(task)), selected: taskId ? [taskId] : [],
     title: t("Linked task"), onApply: id => choose(id) }), { icon: taskId ? "" : "list-checks", mods: ["quiet", "small"] });
+  if (!api) {
+    button.disabled = true;
+    button.title = t("Enable Orbit Identity with API v1, then refresh this decision.");
+  }
 }
 
 function tasksFor(api) {

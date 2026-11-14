@@ -4,9 +4,9 @@
 // the options, or Mod+Enter starts the vote; Escape cancels and returns to the editor unchanged. "More settings…" hands
 // the values to the full dialog. UI only: the plugin passes what creating, the dialog and returning to the editor do.
 const { Platform, Scope, setIcon } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
-const { dateField } = require("../../orbit-collab-core/date-picker");
-const kit = require("../../orbit-collab-core/ui-kit");
+const { t } = require("../../orbit-core/runtime/i18n");
+const { dateField } = require("../../orbit-core/ui/date-picker");
+const kit = require("../../orbit-core/collab/ui-kit");
 const { optionLines, checkVote } = require("./lists");
 
 function node(parent, tag, className = "", text) {

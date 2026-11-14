@@ -3,16 +3,16 @@
 // The decision dialog's links (decision format 2): tasks, pages and decisions, the decisions that link here, and the
 // banner of a superseded decision. Methods of DecisionRenderChild (shell.js).
 const { TFile, Menu, setIcon } = require("obsidian");
-const { t, language } = require("../../../orbit-collab-core/i18n");
+const { t, language } = require("../../../orbit-core/runtime/i18n");
 const { manages } = require("../admin");
-const { pickTasks, pickDecision, pickNotes, taskItem, statusChip } = require("../../../orbit-collab-core/pickers");
+const { pickTasks, pickDecision, pickNotes, taskItem, statusChip } = require("../../../orbit-core/collab/pickers");
 const { MAX_LINKS, outgoingLinks, applyLinkChanges, linkPatch } = require("../editing");
 const { element, kitButton, setLabel, chip, iconButton, report, sentence } = require("../ui");
 const { hasConflicts, revision, teamOf, EDITING_OFF, LINK_LABELS, REVERSE_LABELS, LINK_TONES, PICK_TITLES, safeList, plainLabel } = require("../vote-view");
-const { queued, provider, followPage, followedLinks, boardProvider, freshIdentity } = require("../providers");
+const { queued, provider, followPage, followedLinks, canOpenTask, openLinkedTask, freshIdentity } = require("../providers");
 const { checkTask } = require("../tasks");
 const { decisionChip } = require("../card");
-const kit = require("../../../orbit-collab-core/ui-kit");
+const kit = require("../../../orbit-core/collab/ui-kit");
 
 class DecisionLinks {
   // A decision that newer ones supersede says so first, with a link to the newer one.
@@ -41,9 +41,9 @@ class DecisionLinks {
   linkRow(link, api, incoming = false, record = null) {
     const app = this.plugin.app, row = { kind: link.kind, target: link.target, relation: link.relation, incoming };
     if (link.kind === "task") {
-      const task = api?.get?.("task", link.target), board = boardProvider(app);
+      const task = api?.get?.("task", link.target);
       Object.assign(row, { label: "Task", tone: LINK_TONES.task, title: task ? taskItem(task).title : t("Unavailable task"), missing: !task, status: task ? statusChip(task) : null });
-      if (task && board) row.open = () => board.openTask(link.target);
+      if (task && canOpenTask(app, api, link.target)) row.open = () => openLinkedTask(app, api, link.target);
     } else if (link.kind === "page") {
       // A page that moved since it was linked shows and opens where it lives now; its row removes that link.
       const target = row.target = followPage(api, link.target), file = app.vault?.getAbstractFileByPath?.(target), slash = target.lastIndexOf("/");

@@ -3,17 +3,17 @@
 // The dialogs around a decision: Browse decisions, Apply the outcome to the task, New decision and the reference to
 // copy after a vote whose block could not be inserted.
 const { Modal, Component, Notice } = require("obsidian");
-const { t, language } = require("../../orbit-collab-core/i18n");
-const { frameBatched } = require("../../orbit-collab-core/schedule");
+const { t, language } = require("../../orbit-core/runtime/i18n");
+const { frameBatched } = require("../../orbit-core/runtime/schedule");
 const { newId, validLogin } = require("./core");
-const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing } = require("../../orbit-collab-core/trajectory");
-const { dateField } = require("../../orbit-collab-core/date-picker");
-const { outcomeRationale } = require("./results");
+const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
+const { dateField } = require("../../orbit-core/ui/date-picker");
+const { outcomeRationale, GRACE_MS } = require("./results");
 const { localDate } = require("./quick");
 const { element, kitButton, setLabel, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, iconButton, feedbackLine, report, person, clearMarkdown, renderMarkdown } = require("./ui");
 const { errorMessage } = require("./errors");
 const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS, priorityOf, hasConflicts, teamOf, checkQuorum, deadlineIso, localTime, dateLabel, voteState, stateLabel, stateNote, olderDecisions, effective } = require("./vote-view");
-const { queued, provider, freshIdentity } = require("./providers");
+const { queued, provider, canPickMembers, freshIdentity } = require("./providers");
 const { taskChooser, checkTask } = require("./tasks");
 const { referenceId, decisionBlock, insertBlock } = require("./blocks");
 
@@ -69,23 +69,48 @@ class OpenDecisionModal extends Modal {
     let records = [];
     try { records = api ? journalListing(api, "decision").map(record => effective(this.app, record)) : []; } catch (error) { report(this.feedback, errorMessage(error), "error"); }
     const older = olderDecisions(api);
-    const signature = JSON.stringify([language(), Boolean(api), older, Boolean(this.loadingOlder), records.map((record) => [record.id, record.heads, record.values, hasConflicts(record), Boolean(record.archived), record.archived?.derived || ""])]);
+    const votes = new Map(records.filter(record => !record.archived).map(record => [record.id, voteState(api, record)]));
+    const signature = JSON.stringify([language(), Boolean(api), older, Boolean(this.loadingOlder), records.map((record) => {
+      const vote = votes.get(record.id);
+      const ballotHeads = api ? decisionRecords(api, "ballot", record.id).map(ballot => [ballot.id, ballot.heads]) : [];
+      return [record.id, record.heads, record.values, hasConflicts(record), Boolean(record.archived), record.archived?.derived || "",
+        ballotHeads, vote ? [vote.phase, vote.deadline, Boolean(vote.counting), vote.waiting, vote.outcome, vote.extensions] : null];
+    })]);
     if (signature === this.signature) return;
     this.signature = signature;
+    this.votes = votes;
     clearMarkdown(this.markdownOwner, this.listEl);
     this.listEl.replaceChildren();
     this.countEl.textContent = api ? t("{count} decisions", { count: records.length }) : "";
-    if (!api) { element(this.listEl, "p", t("Enable Orbit Identity with API v1, then refresh this decision."), "orbit-decisions-empty"); return; }
-    if (!records.length && !older) { element(this.listEl, "p", t("No decisions yet. Type /decision in a note to start one."), "orbit-decisions-empty"); return; }
-    if (records.length) this.renderGroups(records, api);
+    if (!api) { this.scheduleDeadline(null); element(this.listEl, "p", t("Enable Orbit Identity with API v1, then refresh this decision."), "orbit-decisions-empty"); return; }
+    if (!records.length && !older) { this.scheduleDeadline(null); element(this.listEl, "p", t("No decisions yet. Type /decision in a note to start one."), "orbit-decisions-empty"); return; }
+    if (records.length) this.renderGroups(records, api, votes);
     if (older) this.olderRow(older, api);
+    this.scheduleDeadline(votes);
   }
 
-  renderGroups(records, api) {
+  scheduleDeadline(votes) {
+    clearTimeout(this.deadlineTimer);
+    if (!votes) return;
+    let soonest = Infinity;
+    const now = Date.now();
+    for (const vote of votes.values()) {
+      if (!vote || !["voting", "ended"].includes(vote.phase) || !vote.deadline) continue;
+      const at = Date.parse(vote.deadline);
+      if (!Number.isFinite(at)) continue;
+      const target = at > now ? at : at + GRACE_MS > now ? at + GRACE_MS : NaN;
+      if (Number.isFinite(target) && target - now < soonest) soonest = target - now;
+    }
+    if (Number.isFinite(soonest) && soonest >= 0) {
+      this.deadlineTimer = setTimeout(() => this.renderList(), Math.min(soonest + 25, 2147483647));
+    }
+  }
+
+  renderGroups(records, api, votes = null) {
     // Archived decisions are listed apart, in their own group that starts folded.
     const live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
     // From the computed state: a vote that ended at its deadline is closed like one its owner ended.
-    this.votes = new Map(live.map(record => [record.id, voteState(api, record)]));
+    this.votes = votes || new Map(live.map(record => [record.id, voteState(api, record)]));
     const ended = record => ["ended", "closed"].includes(this.votes.get(record.id)?.phase) && !hasConflicts(record);
     const active = live.filter(record => !ended(record)), closed = live.filter(ended);
     // Newest first (0.1.0): active decisions by priority, then the latest change; closed ones by when voting ended;
@@ -178,6 +203,7 @@ class OpenDecisionModal extends Modal {
   }
 
   onClose() {
+    clearTimeout(this.deadlineTimer);
     for (const ref of this.refs || []) this.app.workspace?.offref?.(ref);
     this.refs = [];
     this.renderSoon?.cancel();
@@ -328,7 +354,11 @@ class CreateDecisionModal extends Modal {
       const pick = () => api?.pickMembers?.(this.eligible, selected => { this.eligible = selected; renderParticipants(); summarize(); });
       for (const login of this.eligible) person(people, api, login);
       if (!this.eligible.length) element(people, "span", t("All identified members can vote"), "orbit-decisions-voter-hint");
-      kitButton(people, this.eligible.length ? "Change" : "Choose voters", pick, { icon: "users", mods: ["small"] });
+      const button = kitButton(people, this.eligible.length ? "Change" : "Choose voters", pick, { icon: "users", mods: ["small"] });
+      if (!canPickMembers(api)) {
+        button.disabled = true;
+        button.title = t("Enable Orbit Identity with API v1, then refresh this decision.");
+      }
     };
     renderParticipants();
     this.otherInput = checkbox(advanced, "Allow Other with a written answer", defaults.allowOther !== false);

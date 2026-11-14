@@ -7,13 +7,18 @@
 // refused. blockedAt applies the same rule to a cursor (the slash menu, Turn into a vote and the commands). Pure: text
 // in, text and the fence's line out.
 
-const { fenceOpener, fenceCloses, fenceLeft } = require("./fences");
+const { MAX_SCAN_LINE, unquote, splitLinePrefix, quoteBlankLine, fenceOpener, fenceCloses, fenceLeft } = require("./fences");
 
-const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 // Front matter opens on the first line, also after a byte order mark.
 const opensFrontMatter = lines => lines.length > 0 && lines[0].replace(/^\uFEFF/, "") === "---";
 // Obsidian comments: an odd number of %% on a line opens or closes a comment block (an even number stays inline).
-const marks = line => (line.match(/%%/g) || []).length;
+function marks(line) {
+  const raw = String(line ?? "");
+  if (!raw || raw.length > MAX_SCAN_LINE || !raw.includes("%%")) return 0;
+  let count = 0, at = 0;
+  while ((at = raw.indexOf("%%", at)) >= 0) { count++; at += 2; }
+  return count;
+}
 
 function refuse(code, message) { return Object.assign(new Error(message), { code }); }
 
@@ -31,7 +36,6 @@ function layout(lines) {
     const line = lines[index];
     // A fence inside a quote or callout ends with it.
     if (fence && fenceLeft(fence, line)) fence = null;
-    const opener = fence ? null : fenceOpener(line);
     if (fence) {
       const closes = fenceCloses(fence, line);
       blocked[index] = !closes;
@@ -40,22 +44,59 @@ function layout(lines) {
       if (line.includes("-->")) comment = false; else blocked[index] = true;
     } else if (hidden) {
       if (marks(line) % 2) hidden = false; else blocked[index] = true;
-    } else if (opener) { fence = opener; blocked[index] = true; }
-    else if (line.lastIndexOf("<!--") > line.lastIndexOf("-->")) { comment = true; blocked[index] = true; }
-    else if (marks(line) % 2) { hidden = true; blocked[index] = true; }
+    } else {
+      const opener = fenceOpener(line);
+      if (opener) { fence = opener; blocked[index] = true; }
+      else if (line.includes("<!--") && line.lastIndexOf("<!--") > line.lastIndexOf("-->")) { comment = true; blocked[index] = true; }
+      else if (marks(line) % 2) { hidden = true; blocked[index] = true; }
+    }
   }
   return { blocked, body };
+}
+
+function blockedAtLines(lines) {
+  if (opensFrontMatter(lines) && lines.indexOf("---", 1) < 0) return true;
+  return layout(lines).blocked[lines.length - 1] === true;
 }
 
 // Whether a block put in at the end of `before` (the note's text up to the cursor's line, that line included) would land
 // inside front matter (also one still open), a code fence or a comment.
 function blockedAt(before) {
-  const lines = String(before ?? "").split(/\r?\n/);
-  if (opensFrontMatter(lines) && lines.indexOf("---", 1) < 0) return true;
-  return layout(lines).blocked[lines.length - 1] === true;
+  return blockedAtLines(String(before ?? "").split(/\r?\n/));
 }
 
-const headingOf = line => { const match = HEADING.exec(line); return match ? { level: match[1].length, text: match[2].trim() } : null; };
+// Line-indexed lookup against an Obsidian Editor without joining lines `0..line` into a giant string on every check.
+function blockedAtLine(editor, line, currentLineBefore = null) {
+  if (typeof editor?.getLine === "function") {
+    const target = Math.max(0, Number(line) || 0);
+    const lines = [];
+    for (let i = 0; i < target; i++) lines.push(editor.getLine(i));
+    lines.push(currentLineBefore !== null ? String(currentLineBefore) : String(editor.getLine(target) ?? ""));
+    return blockedAtLines(lines);
+  }
+  if (typeof editor?.getRange === "function") {
+    return blockedAt(editor.getRange({ line: 0, ch: 0 }, { line, ch: 0 }) + (currentLineBefore || ""));
+  }
+  return false;
+}
+
+function headingOf(line) {
+  const raw = String(line ?? "");
+  if (!raw || raw.length > MAX_SCAN_LINE) return null;
+  let i = 0;
+  while (i < 3 && i < raw.length && raw[i] === " ") i++;
+  if (raw[i] !== "#") return null;
+  let level = 0;
+  while (level <= 6 && i + level < raw.length && raw[i + level] === "#") level++;
+  if (!level || level > 6) return null;
+  const after = raw[i + level];
+  if (after !== " " && after !== "\t") return null;
+  let text = raw.slice(i + level + 1).trim();
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "#") end--;
+  if (end < text.length && end > 0 && (text[end - 1] === " " || text[end - 1] === "\t")) text = text.slice(0, end).trimEnd();
+  return { level, text };
+}
 
 // One line among the candidates: an exact (trimmed) match wins over a partial one; none or several are refused.
 function unique(indices, exact, partial, what) {
@@ -103,6 +144,72 @@ function anchorIndex(lines, insert, { blocked, body }) {
   return end;
 }
 
+function isCalloutHeader(line) {
+  const stripped = unquote(line);
+  return stripped.depth > 0 && /^\[![^\]]+\]/.test(stripped.rest.trimStart());
+}
+
+function insideCallout(lines, index) {
+  if (index < 0) return false;
+  for (let i = index; i >= 0; i--) {
+    const stripped = unquote(lines[i]);
+    if (!stripped.depth) return false;
+    if (/^\[![^\]]+\]/.test(stripped.rest.trimStart())) return true;
+  }
+  return false;
+}
+
+function listMarkerWidthOf(body) {
+  if (typeof body !== "string" || body.length < 2) return 0;
+  const first = body[0];
+  if ((first === "-" || first === "*" || first === "+") && (body[1] === " " || body[1] === "\t")) return 2;
+  let i = 0;
+  while (i < body.length && i < 9 && body[i] >= "0" && body[i] <= "9") i++;
+  if (i > 0 && i < body.length - 1 && (body[i] === "." || body[i] === ")") && (body[i + 1] === " " || body[i + 1] === "\t")) return i + 2;
+  return 0;
+}
+
+function placementPrefix(lines, index, insert = {}) {
+  if (index < 0 || index >= lines.length) return "";
+  const curr = splitLinePrefix(lines[index]);
+  const hasNext = index + 1 < lines.length;
+  const next = hasNext ? splitLinePrefix(lines[index + 1]) : null;
+  const explicitTarget = insert.line !== undefined || insert.after !== undefined;
+  if (curr.depth > 0) {
+    const keepQuote = (next && next.depth > 0) || isCalloutHeader(lines[index]) || insideCallout(lines, index) || explicitTarget;
+    if (keepQuote) {
+      const targetDepth = next && next.depth > 0 ? Math.min(curr.depth, next.depth) : curr.depth;
+      let quotePrefix = curr.quote;
+      if (targetDepth !== curr.depth) {
+        // Trim to shallower shared quote depth.
+        let depth = 0, i = 0;
+        const raw = curr.rawQuote;
+        while (i < raw.length && depth < targetDepth) {
+          if (raw[i] === ">") depth++;
+          i++;
+        }
+        if (i < raw.length && (raw[i] === " " || raw[i] === "\t")) i++;
+        quotePrefix = splitLinePrefix(raw.slice(0, i)).quote;
+      }
+      if (explicitTarget) {
+        const mw = listMarkerWidthOf(curr.body);
+        if (mw > 0) return `${quotePrefix}${curr.indent}${" ".repeat(mw)}`;
+        if (curr.indent.length > 0 && (!next || next.indent.length > 0 || curr.indent.length < 4)) return `${quotePrefix}${curr.indent}`;
+      }
+      return quotePrefix;
+    }
+  }
+  // Preserve parent list continuation indent when placing inside a list item or indented continuation line.
+  if (explicitTarget) {
+    const mw = listMarkerWidthOf(curr.body);
+    if (mw > 0) return `${curr.indent}${" ".repeat(mw)}`;
+    if (curr.indent.length > 0 && (!next || next.indent.length > 0 || curr.indent.length < 4)) return curr.indent;
+  } else if (curr.indent.length > 0 && next && next.indent.length > 0) {
+    return curr.indent;
+  }
+  return "";
+}
+
 // raw: the page text; insert: {line?|after?|heading?}; block: the fenced reference; mention: "" or a line of mentions.
 // Returns { text, line } with the 1-based line of the fence opener.
 function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
@@ -110,10 +217,15 @@ function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
   const lines = source ? source.split(/\r?\n/) : [];
   if (trailing) lines.pop();
   const index = anchorIndex(lines, insert || {}, layout(lines));
-  const insertion = [...(mention ? [mention] : []), ...String(block).split("\n")];
-  const before = index >= 0 && lines[index].trim() ? [""] : [], after = index + 1 < lines.length && lines[index + 1].trim() ? [""] : [];
+  const prefix = placementPrefix(lines, index, insert || {});
+  const quoteBlank = quoteBlankLine(prefix);
+  const prefixLine = text => prefix ? `${prefix}${text}` : text;
+  const insertion = [...(mention ? [prefixLine(mention)] : []), ...String(block).split("\n").map(prefixLine)];
+  const isContent = line => Boolean(unquote(line).rest.trim());
+  const before = index >= 0 && isContent(lines[index]) ? [quoteBlank] : [];
+  const after = index + 1 < lines.length && isContent(lines[index + 1]) ? [quoteBlank] : [];
   const next = [...lines.slice(0, index + 1), ...before, ...insertion, ...after, ...lines.slice(index + 1)];
   return { text: next.join(eol) + (trailing || !source ? eol : ""), line: index + 1 + before.length + (mention ? 1 : 0) + 1 };
 }
 
-module.exports = { placeBlock, layout, blockedAt };
+module.exports = { placeBlock, layout, blockedAt, blockedAtLine, headingOf };

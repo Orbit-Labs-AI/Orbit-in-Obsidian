@@ -3,19 +3,19 @@
 // The decision dialog (DecisionRenderChild in a DecisionModal): its shell, context, properties, results and refresh. Its
 // ballot, owner steps, editing and links are methods of the same class, kept in the files beside this one.
 const { Modal, Component, MarkdownRenderChild, Scope, setIcon } = require("obsidian");
-const { t, language } = require("../../../orbit-collab-core/i18n");
-const { frameBatched } = require("../../../orbit-collab-core/schedule");
+const { t, language } = require("../../../orbit-core/runtime/i18n");
+const { frameBatched } = require("../../../orbit-core/runtime/schedule");
 const { adminAccess } = require("../admin");
-const { place } = require("../../../orbit-collab-core/store-layout");
+const { place } = require("../../../orbit-core/collab/store-layout");
 const { deleteButton } = require("../../../orbit-collab-core/delete-button");
-const { openTrajectory, openDecisionHistory, reviewsByDecision, reviewSteps, stateChip, roundChip, VERDICT_STEPS, journalListing } = require("../../../orbit-collab-core/trajectory");
-const { flashElement } = require("../../../orbit-collab-core/reveal");
+const { openTrajectory, openDecisionHistory, reviewsByDecision, reviewSteps, stateChip, roundChip, VERDICT_STEPS, journalListing } = require("../../../orbit-core/collab/trajectory");
+const { flashElement } = require("../../../orbit-core/collab/reveal");
 const { outcomeRationale, repairable, GRACE_MS } = require("../results");
 const { linksTo } = require("../editing");
 const { element, kitButton, setLabel, chip, advancedSection, option, liveField, uniqueId, feedbackLine, report, personName, person, clearMarkdown, renderMarkdown } = require("../ui");
 const { errorMessage } = require("../errors");
 const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PERMISSION_LABELS, priorityOf, hasConflicts, revision, teamOf, dateLabel, voteState, stateLabel, stateNote, shownValues, purgedDecision, coldDecision, resultCounts, archivedText, effective, showConflicts, localTime } = require("../vote-view");
-const { provider, boardProvider, COMMENTS_MISSING, commentsApi } = require("../providers");
+const { provider, boardProvider, canOpenTask, openLinkedTask, COMMENTS_MISSING, commentsApi } = require("../providers");
 const { taskChooser, tasksFor } = require("../tasks");
 const { decisionBlock } = require("../blocks");
 const { ApplyOutcomeModal } = require("../modals");
@@ -181,11 +181,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
       try { await api.refresh(); } finally { this.refresh(); }
     }, this.toolStatus), { icon: "refresh-cw", mods: ["small"] });
     this.taskButton = kitButton(tools, "Open linked task", () => this.plugin.guard(async () => {
-      const taskId = provider(this.plugin.app)?.get("decision", this.id)?.values.taskId;
-      if (!taskId) throw new Error("This decision has no available task link. Refresh its journal first.");
-      const api = boardProvider(this.plugin.app);
-      if (!api) throw new Error("Enable Orbit Board with API v1 to open the linked task.");
-      await api.openTask(taskId);
+      const api = provider(this.plugin.app);
+      const taskId = api?.get("decision", this.id)?.values.taskId;
+      await openLinkedTask(this.plugin.app, api, taskId);
     }, this.toolStatus), { icon: "list-checks", mods: ["small"] });
     this.toolStatus = feedbackLine(this.advanced);
     this.definitionConflicts = element(this.advanced, "div");
@@ -421,8 +419,10 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.canManageUngated = false;
     Object.assign(this, { manages: false, asAdmin: false });
     if (this.adminHint) this.adminHint.hidden = true;
-    this.taskButton.hidden = !decision?.values.taskId;
-    this.taskButton.title = t(boardProvider(app) ? "Open in Orbit Board" : "Requires Orbit Board with API v1");
+    const linkedTaskId = decision?.values.taskId || "", canTask = canOpenTask(app, api, linkedTaskId);
+    this.taskButton.hidden = !linkedTaskId;
+    this.taskButton.disabled = !canTask;
+    this.taskButton.title = t(boardProvider(app) ? "Open in Orbit Board" : canTask ? "Open task source note" : "Requires Orbit Board with API v1");
     this.content.hidden = this.sideEl.hidden = !decision;
     renderMarkdown(this, this.titleEl, decision?.values.title || t(deleted ? "This decision was deleted." : cold && !warmError ? "Loading decision" : "Decision unavailable"), app, this.sourcePath);
     this.mountDiscussion();
@@ -533,7 +533,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.renderReview(this.review);
     this.historyButton.hidden = Boolean(this.review);
     this.renderMeta(values, api, decision);
-    this.renderFacts(values, api, stale || conflict);
+    this.renderFacts(values, api, stale || conflict, vote);
     if (this.definitionConflictRevision !== this.decisionRevision) {
       showConflicts(this.definitionConflicts, decision, api);
       this.definitionConflictRevision = this.decisionRevision;
@@ -601,7 +601,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   // Properties panel: plain values for everyone; the owner edits priority, linked task and permission in place.
-  renderFacts(values, api, unavailable) {
+  renderFacts(values, api, unavailable, vote = null) {
     if (!this.factCells) {
       this.factCells = {};
       for (const [key, label] of [["owner", "Owner"], ["mode", "Voting mode"], ["eligible", "Eligible voters"], ["quorum", "Quorum"], ["deadline", "Deadline"],
@@ -634,7 +634,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (values.eligible?.length) for (const login of values.eligible) api?.renderPerson?.(cells.eligible.text, login);
     else setText("eligible", t("All identified members"));
     setText("quorum", values.quorum ? t("{count} voters", { count: values.quorum }) : t("No minimum"));
-    setText("deadline", values.closesAt ? dateLabel(values.closesAt) : t("No deadline"));
+    const effectiveDeadline = vote?.deadline || values.closesAt;
+    setText("deadline", effectiveDeadline ? dateLabel(effectiveDeadline) : t("No deadline"));
     const linked = values.taskId ? tasksFor(api).find(task => task.id === values.taskId)?.title || t("Linked task unavailable") : t("None");
     setText("priority", t(PRIORITY_LABELS[priorityOf(values)]));
     setText("taskId", linked);
@@ -647,11 +648,15 @@ class DecisionRenderChild extends MarkdownRenderChild {
     // Decision format 2 lists the linked task with the other links (its first task link), not as a property.
     cells.taskId.term.hidden = cells.taskId.cell.hidden = Boolean(this.format2);
     if (owner) {
-      const locked = !this.canManage || unavailable, key = JSON.stringify([values.taskId || "", locked, api?.get?.("task", values.taskId)?.heads || null, language()]);
+      const locked = !this.canManage || unavailable, canOpen = canOpenTask(this.plugin.app, api, values.taskId || "");
+      const key = JSON.stringify([values.taskId || "", locked, canOpen, api?.get?.("task", values.taskId)?.heads || null, language()]);
       if (this.taskInput.dataset.key !== key) {
         this.taskInput.dataset.key = key;
-        taskChooser(this.plugin.app, this.taskInput, { taskId: values.taskId || "", locked, open: id => this.plugin.guard(() => boardProvider(this.plugin.app)?.openTask(id), this.ownerStatus),
-          choose: id => this.plugin.guard(() => this.saveOwnerField("taskId", id), this.ownerStatus) });
+        taskChooser(this.plugin.app, this.taskInput, {
+          taskId: values.taskId || "", locked,
+          open: canOpen ? id => this.plugin.guard(() => openLinkedTask(this.plugin.app, provider(this.plugin.app), id), this.ownerStatus) : null,
+          choose: id => this.plugin.guard(() => this.saveOwnerField("taskId", id), this.ownerStatus),
+        });
       }
       const active = this.root.ownerDocument?.activeElement;
       if (active !== this.priorityInput) this.priorityInput.value = priorityOf(values);

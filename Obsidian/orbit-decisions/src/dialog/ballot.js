@@ -3,8 +3,8 @@
 // The decision dialog's ballot: options, your vote, Other answers and the votes to check after an edit. Methods of
 // DecisionRenderChild (shell.js).
 const { Component } = require("obsidian");
-const { t, language } = require("../../../orbit-collab-core/i18n");
-const { VERDICT_STEPS, decisionRecords } = require("../../../orbit-collab-core/trajectory");
+const { t, language } = require("../../../orbit-core/runtime/i18n");
+const { VERDICT_STEPS, decisionRecords } = require("../../../orbit-core/collab/trajectory");
 const { voteResult } = require("../results");
 const { historicLabel } = require("../editing");
 const { element, button, kitButton, setLabel, chip, checkbox, liveField, fieldBlock, uniqueId, feedbackLine, report, personName, person, clearMarkdown, renderMarkdown } = require("../ui");

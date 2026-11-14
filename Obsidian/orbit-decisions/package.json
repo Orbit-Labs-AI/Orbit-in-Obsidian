@@ -16,7 +16,7 @@
   "engines": { "node": ">=22.19" },
   "scripts": {
     "build": "node ../orbit-collab-core/build.mjs",
-    "test": "node ../orbit-collab-core/build.mjs --check && node --test ../orbit-collab-core/test/*.test.cjs",
-    "check": "node --check src/plugin.js && bash -n install.sh"
+    "test": "node --test test/*.test.*",
+    "check": "node -e 'const fs=require(\"fs\"),p=require(\"path\"),c=require(\"child_process\"); for(const d of [\"src\",\"src/dialog\"]) for(const f of fs.readdirSync(d)) if(f.endsWith(\".js\")) c.execFileSync(process.execPath,[\"--check\",p.join(d,f)],{stdio:\"inherit\"})' && bash -n install.sh"
   }
 }

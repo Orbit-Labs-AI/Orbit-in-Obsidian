@@ -3,17 +3,17 @@
 // The decision dialog's edit of a vote (decision format 2): question, options, rules, voters and what saving does to the
 // ballots cast. Methods of DecisionRenderChild (shell.js).
 const { setIcon } = require("obsidian");
-const { t } = require("../../../orbit-collab-core/i18n");
+const { t } = require("../../../orbit-core/runtime/i18n");
 const { manages } = require("../admin");
-const { validLogin } = require("../../../orbit-collab-core/core");
-const { decisionRecords } = require("../../../orbit-collab-core/trajectory");
-const { dateField } = require("../../../orbit-collab-core/date-picker");
+const { validLogin } = require("../core");
+const { decisionRecords } = require("../../../orbit-core/collab/trajectory");
+const { dateField } = require("../../../orbit-core/ui/date-picker");
 const { checkVote } = require("../lists");
 const { localDate } = require("../quick");
 const { RECHECK, assignOptionIds, definitionChanges, editEffects } = require("../editing");
 const { element, kitButton, field, option, checkbox, iconButton, feedbackLine, report, person, namesOf } = require("../ui");
 const { hasConflicts, teamOf, EDITING_OFF, checkQuorum, VOID_EFFECTS, deadlineIso, localTime, pageDeleted, sameHeads } = require("../vote-view");
-const { queued, provider, withMovedLinks, freshIdentity } = require("../providers");
+const { queued, provider, canPickMembers, withMovedLinks, freshIdentity } = require("../providers");
 
 class DecisionEdit {
   // ----- Editing the vote -----
@@ -76,11 +76,15 @@ class DecisionEdit {
       const api = provider(app);
       for (const login of editing.eligible) person(people, api, login);
       if (!editing.eligible.length) element(people, "span", t("All identified members can vote"), "orbit-decisions-voter-hint");
-      kitButton(people, editing.eligible.length ? "Change" : "Choose voters", () => api?.pickMembers?.(editing.eligible, selected => {
+      const button = kitButton(people, editing.eligible.length ? "Change" : "Choose voters", () => api?.pickMembers?.(editing.eligible, selected => {
         editing.eligible = [...new Set(selected)];
         renderVoters();
         this.renderEditEffects();
       }), { icon: "users", mods: ["small"] });
+      if (!canPickMembers(api)) {
+        button.disabled = true;
+        button.title = t("Enable Orbit Identity with API v1, then refresh this decision.");
+      }
     };
     renderVoters();
     editing.other = checkbox(form, "Allow Other with a written answer", values.allowOther !== false);

@@ -3,11 +3,12 @@
 // Decision blocks in notes: references, the generated reference note, the inert block of an archived note, and putting
 // a new vote's block into an editor or taking it out again.
 const { TFile } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
-const { safePath, archivedPath } = require("../../orbit-collab-core/markdown");
+const { t } = require("../../orbit-core/runtime/i18n");
+const { safePath, archivedPath } = require("../../orbit-core/collab/markdown");
 const { parseDecisionBlock } = require("./core");
-const { blockedAt } = require("./placement");
-const { fenceOpener, fencedBlocks, isDecisionFence } = require("./fences");
+const { blockedAtLine } = require("./placement");
+const { fenceOpener, fencedBlocks, isDecisionFence, splitLinePrefix, quoteBlankLine, unquote } = require("./fences");
+const { listItem } = require("./lists");
 const { element, chip } = require("./ui");
 
 function blockId(source) {
@@ -25,8 +26,9 @@ function referenceId(source) {
   return blockId(fence ? fence.body.trim() : text.startsWith("{") ? text : JSON.stringify({ id: text }));
 }
 
-function decisionBlock(id) {
-  return `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\``;
+function decisionBlock(id, prefix = "") {
+  const body = `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\``;
+  return prefix ? body.split("\n").map(line => `${prefix}${line}`).join("\n") : body;
 }
 
 const REFERENCE_HEADING = "# Decision proposal";
@@ -51,12 +53,28 @@ function renderArchivedBlock(container, decision) {
 
 // The note and editor a new vote goes into. `range` replaces those lines instead of the selection (a selected list
 // becomes the vote, `replace: true`); every later insertion checks that the note and its text are still the same.
-function captureSource(app, editor, context, { range = null, replace = false } = {}) {
+function lineInsertPrefix(lineText, editor = null, line = 0) {
+  const parts = splitLinePrefix(lineText);
+  const item = listItem(lineText);
+  if (item) {
+    const continuation = parts.indent + " ".repeat(Math.max(item.markerWidth, 2));
+    return `${parts.quote}${continuation}`;
+  }
+  if (parts.quote) return `${parts.quote}${parts.indent}`;
+  if (!parts.body && parts.indent) {
+    const prev = line > 0 && editor ? editor.getLine(line - 1) : "";
+    const prevItem = prev ? listItem(prev) : null;
+    if (prevItem || parts.indent.length < 4) return parts.indent;
+  }
+  return "";
+}
+
+function captureSource(app, editor, context, { range = null, replace = false, prefix = "", replaceEmptyLine = false } = {}) {
   const file = context.file;
   if (file && (!safePath(file.path) || archivedPath(file.path, app))) throw new Error("Protected or unsafe note paths cannot receive collaboration blocks.");
   if (!file || file.extension !== "md") throw new Error("Open a Markdown note before inserting a decision.");
   const source = {
-    editor, context, file, path: file.path, text: editor.getValue(), replace,
+    editor, context, file, path: file.path, text: editor.getValue(), replace, prefix, replaceEmptyLine,
     from: { ...(range?.from || editor.getCursor("from")) }, to: { ...(range?.to || editor.getCursor("to")) },
   };
   source.assertCurrent = () => {
@@ -77,10 +95,14 @@ function commandSource(app, editor, context) {
   const selected = from.line !== to.line || from.ch !== to.ch;
   // A selection that ends at the start of a line ends on the line before it.
   const line = selected ? (to.ch === 0 && to.line > from.line ? to.line - 1 : to.line) : from.line;
-  const text = editor.getLine(line), empty = !selected && !text.trim();
+  const text = editor.getLine(line);
+  const parts = splitLinePrefix(text);
+  const empty = !selected && !parts.body.trim();
   const at = empty ? { line, ch: 0 } : { line, ch: text.length };
-  if (blockedAt(editor.getRange({ line: 0, ch: 0 }, at))) throw new Error("A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.");
-  return captureSource(app, editor, context, { range: { from: at, to: at } });
+  const range = empty ? { from: { line, ch: 0 }, to: { line, ch: text.length } } : { from: at, to: at };
+  if (blockedAtLine(editor, at.line, at.ch)) throw new Error("A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.");
+  const prefix = lineInsertPrefix(text, editor, line);
+  return captureSource(app, editor, context, { range, prefix, replaceEmptyLine: empty });
 }
 
 // The block goes in with one editor change (Cmd+Z restores what it replaced, but the vote stays), then the cursor moves
@@ -88,18 +110,30 @@ function commandSource(app, editor, context) {
 // inserted, replaced} with the exact text inserted and the text it replaced.
 function insertBlock(source, id) {
   source.assertCurrent();
-  const editor = source.editor, block = decisionBlock(id);
+  const editor = source.editor, prefix = source.prefix || "", block = decisionBlock(id, prefix);
+  const quoteBlank = quoteBlankLine(prefix);
+  const trailingQuote = quoteBlank ? `\n${quoteBlank}` : "\n";
   // A list replaced at the end of the note gets a line below it, so the cursor can leave the block and the card renders.
   const last = source.replace && source.to.line >= (editor.lineCount?.() ?? Infinity) - 1;
   // On an empty line that already follows a blank line (or the top), the block needs no blank line of its own above it.
-  const line = source.from.line, spaced = !source.replace && source.from.ch === 0 && !editor.getLine(line).trim() && (line === 0 || !editor.getLine(line - 1).trim());
-  const text = source.replace ? `${block}${last ? "\n" : ""}` : `${spaced ? "" : "\n"}${block}\n`;
+  const line = source.from.line;
+  const curParts = splitLinePrefix(editor.getLine(line) || "");
+  const prevEmpty = line === 0 || !splitLinePrefix(editor.getLine(line - 1) || "").body.trim();
+  const emptyLine = Boolean(source.replaceEmptyLine || (!source.replace && source.from.ch === 0 && !curParts.body.trim()));
+  const spaced = !source.replace && emptyLine && prevEmpty;
+  const above = spaced ? "" : `${quoteBlank}\n`;
+  const text = source.replace
+    ? `${block}${last ? (quoteBlank ? trailingQuote : "\n") : ""}`
+    : `${above}${block}${quoteBlank ? trailingQuote : "\n"}`;
   let replaced = "";
   try { replaced = editor.getRange?.(source.from, source.to) ?? ""; } catch (_) { replaced = ""; }
   editor.replaceRange(text, source.from, source.to);
   try {
     const below = source.from.line + (source.replace || spaced ? 3 : 4);
-    editor.setCursor({ line: Math.min(below, Math.max(0, (editor.lineCount?.() ?? below + 1) - 1)), ch: 0 });
+    const targetLine = Math.min(below, Math.max(0, (editor.lineCount?.() ?? below + 1) - 1));
+    const afterText = editor.getLine?.(targetLine) || "";
+    const ch = quoteBlank && afterText.trim() === quoteBlank ? afterText.length : 0;
+    editor.setCursor({ line: targetLine, ch });
     editor.focus?.();
   } catch (_) { /* The block is in; only the cursor stayed. */ }
   return { path: source.path, block, inserted: text, replaced };
@@ -153,4 +187,4 @@ function cursorRect(editor, pos) {
   return null;
 }
 
-module.exports = { blockId, referenceId, decisionBlock, REFERENCE_HEADING, generatedReference, renderArchivedBlock, captureSource, commandSource, insertBlock, removePlacement, restoreEditor, cursorRect };
+module.exports = { blockId, referenceId, decisionBlock, REFERENCE_HEADING, generatedReference, renderArchivedBlock, lineInsertPrefix, captureSource, commandSource, insertBlock, removePlacement, restoreEditor, cursorRect };

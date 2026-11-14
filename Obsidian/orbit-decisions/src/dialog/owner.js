@@ -2,9 +2,9 @@
 
 // The decision dialog's owner steps: start, end and reopen voting, the tie-break, context and properties, archive,
 // delete and Resolve conflicts. Methods of DecisionRenderChild (shell.js).
-const { t, language } = require("../../../orbit-collab-core/i18n");
+const { t, language } = require("../../../orbit-core/runtime/i18n");
 const { manages } = require("../admin");
-const { dateField } = require("../../../orbit-collab-core/date-picker");
+const { dateField } = require("../../../orbit-core/ui/date-picker");
 const { endPlan, tieBreakerOf, tiebreakReady, REPAIRABLE, repairable, repairView, repairPlan, GRACE_MS } = require("../results");
 const { localDate } = require("../quick");
 const { element, button, kitButton, setLabel, setButtonIcon, uniqueId, report, personName, clearMarkdown, renderMarkdown } = require("../ui");
@@ -142,8 +142,9 @@ class DecisionOwner {
       if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       const patch = withMovedLinks(api, decision.values, { status: "open", ...(mode === "reopen" && decision.values.outcome ? { outcome: "" } : {}) });
-      await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
-      const past = Boolean(decision.values.closesAt) && Date.parse(decision.values.closesAt) <= Date.now();
+      const saved = await queued(this.plugin, () => api.mutate("decision", this.id, patch, { expectedHeads: decision.heads }));
+      const effectiveDeadline = voteState(api, saved || decision)?.deadline || decision.values.closesAt;
+      const past = Boolean(effectiveDeadline) && Date.parse(effectiveDeadline) <= Date.now();
       report(this.ownerStatus, t(mode !== "reopen" ? "Voting started." : past ? "Voting reopened, but its deadline has passed: no new ballots can be cast, and the votes decide the result."
         : "Voting reopened. The original deadline still applies."));
     } finally {

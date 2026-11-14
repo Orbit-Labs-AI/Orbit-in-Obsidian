@@ -3,7 +3,7 @@
 // Errors of Decisions: message keys for people (translated, record IDs masked), codes for agents, and why End voting is
 // refused.
 const { Notice } = require("obsidian");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { personName } = require("./ui");
 
 // Errors carry an English message key; `values` fill its placeholders in the reader's language.
