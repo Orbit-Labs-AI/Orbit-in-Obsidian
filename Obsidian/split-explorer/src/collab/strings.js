@@ -6,8 +6,8 @@ const { STRINGS, extendStrings } = require('../strings-core');
 // keeping the shared Personal-capable strings module free of Collab terminology.
 extendStrings({
   en: {
-    topOnly: (who) => `Top-level folders are managed by the maintainers; please contact ${who}`,
-    protectedOnly: (who) => `This place is managed by the maintainers; please contact ${who}`,
+    topOnly: (who) => (who ? `Top-level folders are managed by the maintainers; please contact ${who}` : 'Top-level folders are managed by the maintainers.'),
+    protectedOnly: (who) => (who ? `This place is managed by the maintainers; please contact ${who}` : 'This place is managed by the maintainers.'),
     memberRoot: 'Member root',
     memberRootDesc: 'Choosing this top-level folder in its pane opens your own folders, as Orbit Identity knows you (folders bound to your GitHub login by Orbit Collab, or named “alias (@login)”), and closes the other members’. Empty: nothing opens.',
     reviewButton: (n) => (n ? `To review: ${n} ${n === 1 ? 'page waits' : 'pages wait'} for you` : 'To review: no page waits for you'),
@@ -17,15 +17,17 @@ extendStrings({
     reviewBack: 'Back to the files',
     reviewChanges: 'Changes requested',
     reviewRound: (n) => `Round ${n}`,
-    accessOnly: (who) => `${who} ${who.includes(',') ? 'are' : 'is'} in charge here; please contact ${who}`,
-    accessNotice: (who) => `${who} ${who.includes(',') ? 'are' : 'is'} in charge here. The team’s permissions only remind for now.`,
+    accessOnly: (who) => (who ? `${who} ${who.includes(',') ? 'are' : 'is'} in charge here; please contact ${who}` : 'Only folder owners may change this path.'),
+    accessNotice: (who) => (who ? `${who} ${who.includes(',') ? 'are' : 'is'} in charge here. The team’s permissions only remind for now.` : 'The team’s permissions only remind for now.'),
     ownersTip: (who, duty) => `Owners: ${who}${duty ? ` · ${duty}` : ''}`,
     ownersFrom: (who, folder) => `${who} (inherited from ${folder})`,
     ownersSeparator: '; ',
     accessMenu: 'Owners and permissions…',
     team: 'Team',
     teamTip: 'The team shares this setting: every member gets the same value.',
-    teamIntro: (maintainers) => `Team settings · managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device. Your name in the history and Keep a change history stay on this device.`,
+    teamIntro: (maintainers) => (maintainers
+      ? `Team settings · managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device. Your name in the history and Keep a change history stay on this device.`
+      : 'Team settings · managed by the maintainers. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device. Your name in the history and Keep a change history stay on this device.'),
     teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync. Your name in the history and Keep a change history stay on this device.',
     languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity’s settings.`,
     authorIdentity: (login) => `Changes made here are recorded as ${login}, the GitHub account that Orbit Identity knows on this device. The name below is used only when Orbit Identity is not running.`,
@@ -36,8 +38,8 @@ extendStrings({
     historyIntro: 'Changes are recorded one file per device and month: in the Orbit collaboration store (log/explorer) when the vault has one, else in .split-explorer-history at the vault root. Git shares them like any other file, so every device can undo a change or restore an earlier split. Each device removes its own files older than three months; saved splits with a name are kept.',
   },
   zh: {
-    topOnly: (who) => `一级文件夹由维护者管理，请联系 ${who}`,
-    protectedOnly: (who) => `这里由维护者管理，请联系 ${who}`,
+    topOnly: (who) => (who ? `一级文件夹由维护者管理，请联系 ${who}` : '一级文件夹由维护者管理。'),
+    protectedOnly: (who) => (who ? `这里由维护者管理，请联系 ${who}` : '这里由维护者管理。'),
     memberRoot: '成员根目录',
     memberRootDesc: '在所在的栏中选择这个一级文件夹时，展开 Orbit Identity 识别的你自己的文件夹（Orbit Collab 绑定到你的 GitHub 账号的文件夹，或名为“别名 (@账号)”的文件夹），并收起其他成员的文件夹。留空：不展开任何文件夹。',
     reviewButton: (n) => (n ? `待审阅：${n} 个页面等你审阅` : '待审阅：没有等你审阅的页面'),
@@ -47,15 +49,17 @@ extendStrings({
     reviewBack: '返回文件列表',
     reviewChanges: '需修改',
     reviewRound: (n) => `第 ${n} 轮`,
-    accessOnly: (who) => `这里由 ${who} 负责，请联系 ${who}`,
-    accessNotice: (who) => `这里由 ${who} 负责（当前仅提示）。`,
+    accessOnly: (who) => (who ? `这里由 ${who} 负责，请联系 ${who}` : '仅文件夹负责人可修改此处。'),
+    accessNotice: (who) => (who ? `这里由 ${who} 负责（当前仅提示）。` : '此处权限仅提示。'),
     ownersTip: (who, duty) => `负责人：${who}${duty ? ` · ${duty}` : ''}`,
     ownersFrom: (who, folder) => `${who}（继承自 ${folder}）`,
     ownersSeparator: '；',
     accessMenu: '负责人与权限…',
     team: '团队',
     teamTip: '这是团队共享的设置：每位成员的值都相同。',
-    teamIntro: (maintainers) => `团队设置 · 由 ${maintainers} 统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。“你在历史中的名字”和“记录更改历史”只属于本设备。`,
+    teamIntro: (maintainers) => (maintainers
+      ? `团队设置 · 由 ${maintainers} 统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。“你在历史中的名字”和“记录更改历史”只属于本设备。`
+      : '团队设置 · 由维护者统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。“你在历史中的名字”和“记录更改历史”只属于本设备。'),
     teamMaintainer: '团队设置：标有“团队”的设置对每位成员都相同。你是维护者，你的修改会通过 Orbit Sync 同步给所有人。“你在历史中的名字”和“记录更改历史”只属于本设备。',
     languageSuite: (name) => `跟随 Orbit Identity：${name}。请在 Orbit Identity 的设置中修改。`,
     authorIdentity: (login) => `本设备的更改记为 ${login}，即 Orbit Identity 在本设备上识别的 GitHub 账号。只有 Orbit Identity 未运行时才使用下面的名字。`,

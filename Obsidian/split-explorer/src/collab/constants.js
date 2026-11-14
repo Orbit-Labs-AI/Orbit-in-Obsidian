@@ -8,7 +8,7 @@ const isStoreRoot = (path) => STORE_ROOTS.includes(String(path).toLowerCase());
 const TOOLS_FOLDER = 'tools';
 const TEAM_CONFIG = Object.freeze(['obsidian', 'sync.json']);
 const PROTECTION_FILE = 'protection.json';
-const DEFAULT_MAINTAINERS = Object.freeze(['yhyfhgs']);
+const DEFAULT_MAINTAINERS = Object.freeze([]);
 
 const HISTORY_PLACE = 'log/explorer';
 const HISTORY_MOVED_KEY = 'split-explorer-history-moved';
