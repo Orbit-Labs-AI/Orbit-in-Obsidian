@@ -13,9 +13,9 @@
 // sort and direction, fields, density, Show done, Show canceled, the checkboxes switch, folded groups, filters and the
 // Reviews filter. data.json holds the defaults of a device that has chosen nothing yet.
 const { setIcon } = require("obsidian");
-const kit = require("../../../core/ui-kit");
-const { t, language } = require("../../../core/i18n");
-const { STATUSES } = require("../../../core/core");
+const kit = require("../../../../orbit-core/ui/ui-kit");
+const { t, language } = require("../../../../orbit-core/runtime/i18n");
+const { STATUSES } = require("../../../core/constants");
 const { friendly, titleCase, display, openMenu, isTodo } = require("./ui");
 const { ScopeModal } = require("./modals");
 

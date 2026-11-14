@@ -3,7 +3,7 @@
 const { Platform, setIcon } = require("obsidian");
 const paths = require("node:path");
 const { randomBytes } = require("node:crypto");
-const { t, language } = require("../../../core/i18n");
+const { t, language } = require("../../../../orbit-core/runtime/i18n");
 // The panel's view type and this device's local storage key (never in a synced file).
 const VIEW = "orbit-notify-inbox", DEVICE = "orbit-notify-device", HOUR = 3600000, DAY = 86400000;
 // The local storage key of this device's ID in the names of the files it keeps in the plugin folder (the change log's

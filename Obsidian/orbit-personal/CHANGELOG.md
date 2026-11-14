@@ -2,6 +2,32 @@
 
 All notable changes to Orbit Personal are recorded here. Versions follow the repository's [release workflow](../../docs/releases.md).
 
+## 0.0.5 — 2026-11-14
+
+Orbit Personal moves onto the shared `Obsidian/orbit-core/` foundation in `personal` mode, hardens the build and installer, modularizes Orbit Split View, and ships security, reliability and UI fixes across all five plugins.
+
+### Changed
+
+- **Unified `orbit-core` foundation.** Removed duplicated utility, UI, chart, Markdown, stats, diagnostics, i18n, locale and per-device state modules in `core/` and plugins (`orbit-board` pickers/live-editor, `orbit-personal` text width), and wired all plugins onto shared `Obsidian/orbit-core/` modules via `capabilities` in `personal` mode. Kept Personal-specific constants (`core/constants.js`), `core/pdf-i18n.js` for `orbit-pdf`, and all `plugins/orbit-pdf/src/**` sources unchanged.
+- **Deterministic builds and i18n coverage checks.** `build.mjs` now delegates to `orbit-core/build/bundler.mjs` with deterministic `SUITE_BUILD` stamps (independent of Git commit hashes so `build.mjs --check` stays reproducible), handles spread `...require(...)` tokenization, collects shared CSS layers, rejects `child_process` and banned shared-vault wording, and verifies via `evaluateBundleTranslators` that registered locale catalogs cover every `t()` key used in each bundle (including `orbit-split-explorer`, which now registers the Personal `common` catalog, plus added Chinese translations for board `Rank` and dynamic task/scope validation errors in `orbit-core/locales/personal/{board,tasks}.js`).
+- **Hardened installer (`install.mjs`).** Wired `install.mjs` onto `orbit-core/build/install-lib.mjs` (and matching standalone archive fallback) to verify canonical containment inside the vault, refuse symlinks on vaults, config folders, plugin directories and target files, and perform atomic staged swaps with backup rollback while keeping each plugin's `data.json`.
+- **Modular Orbit Split View (`orbit-split-explorer`).** Split the monolithic root `main.js` into 17 bundled `src/*.js` modules using shared `orbit-core` frontmatter and property ordering (`PERSONAL_PROPERTY_ORDER`).
+- **Offline unit tests.** Added `test/build-and-core.test.mjs`, `test/board-and-notify.test.mjs` and `test/split-explorer.test.mjs`, executed by `npm test`, alongside standalone `Obsidian/orbit-core/test/*.test.*` suites.
+
+### Fixed
+
+- **Markdown and protocol sanitization.** Added `core/safe-markdown.js` on top of `orbit-core/markdown/safe-markdown.js` to escape raw HTML outside nested fences and strip unsafe attributes and protocols (`obsidian://`, `javascript:`, unsafe `data:`).
+- **UTF-8 state bounds and CLI agent bridge.** `ReplicatedState` (`orbit-core/storage/account-state.js`) now enforces UTF-8 byte limits on CJK payloads without requiring a login and halts background retries cleanly on read-only overflow. `agent.mjs` now uses the hardened `orbit-core/node/agent.mjs` bridge (`runCli('personal')`).
+- **Tasks, rollback and optimistic check conflicts.** `core/personal-tasks.js` masks fenced code blocks accurately while preserving line endings, fixes `[ \t]*\r?$` matching on newly appended tasks before blank lines, adds block-head conflict checks and `rankUsed` active-list priority, and rolls back created quarter pages cleanly if source rewrites fail in `moveTaskBlocks`. Orbit Board preserves formatted conflict messages during optimistic updates.
+- **Board, Notify and Split View rendering & behavior.**
+  - **Orbit Board:** incremental lane and card DOM reuse in `renderLanes`, incremental SVG whiteboard edge patching, and animation-frame cleanup (`wbCleanup`).
+  - **Orbit Notify:** memoized `Stats.statsData` across matching revisions, resize animation-frame cleanup on destroy, `MessageChannel` turn yielding, `allowNamed: true` keyword preservation, and `rollingOf` rounding (`Math.round(total)`) matching `scoreOf(...).score`.
+  - **Orbit Split View:** fence-, code-span-, math- and comment-safe `relinkMoved`, `vault.rename` archiving with bulk concurrency capped at 8, incremental `paneFolders` and file caches, active filter button styling and scoped unified-tab resize handles in `styles.css`, missing `./constants` imports, headless `Notice`/`window` guards, `End`-key pagination in reviews, and incremental history updates.
+
+### Notes
+
+- Verified with automated syntax checks (`npm run check`), deterministic bundle checks (`build.mjs --check`), Personal unit tests (`test/*.test.mjs`), shared `orbit-core` tests (`Obsidian/orbit-core/test/*.test.*`) and `scripts/release-policy` checks. Isolated live Obsidian GUI verification for `0.0.5` is not yet run in this build.
+
 ## 0.0.4 — 2026-11-14
 
 My activity gets a second view: a statistics board of your vault, counted on your device.

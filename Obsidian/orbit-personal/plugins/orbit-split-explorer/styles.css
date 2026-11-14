@@ -364,8 +364,9 @@
   color: var(--text-on-accent);
 }
 
-/* The Logs and Agent docs buttons look pressed while their view is on. */
-.split-explorer-mode-button.is-active {
+/* The Logs, Agent docs, and Filter buttons look pressed while their view or filter is on. */
+.split-explorer-mode-button.is-active,
+.split-explorer-filter-button.is-active {
   background-color: var(--background-modifier-active-hover);
   color: var(--icon-color-active, var(--text-accent));
 }
@@ -431,7 +432,9 @@ body.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {
   display: none !important;
 }
 
-body.split-explorer-unified .mod-left-split .workspace-tabs > .workspace-leaf-resize-handle {
+body.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,
+body.split-explorer-unified .mod-left-split .split-explorer-unified-hidden + .workspace-leaf-resize-handle,
+body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {
   display: none;
 }
 

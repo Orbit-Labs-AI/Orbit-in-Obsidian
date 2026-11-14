@@ -1,0 +1,49 @@
+/* Rendered Markdown inside cards, rows and dialogs: compact but complete (headings, lists, tables, code, callouts, math). */
+.orbit-ui-markdown { min-width: 0; color: var(--text-normal); font-size: var(--orbit-ui-body-size); line-height: 1.6; overflow-wrap: anywhere; }
+.orbit-ui-markdown > :first-child, .orbit-ui-markdown > div > :first-child { margin-top: 0; }
+.orbit-ui-markdown > :last-child, .orbit-ui-markdown > div > :last-child { margin-bottom: 0; }
+/* The body prefix outranks Obsidian's reading-view heading spacing and list indent. */
+body .orbit-ui-markdown :is(p, ul, ol, blockquote, pre, table) { margin-block: .45em; }
+body .orbit-ui-markdown :is(h1, h2, h3, h4, h5, h6) { margin: .8em 0 .35em; padding: 0; line-height: 1.35; }
+body .orbit-ui-markdown h1 { font-size: 1.25em; } body .orbit-ui-markdown h2 { font-size: 1.15em; } body .orbit-ui-markdown h3 { font-size: 1.07em; }
+body .orbit-ui-markdown :is(h4, h5, h6) { font-size: 1em; }
+/* Lists start where paragraphs start: each marker hangs on the text edge and item text indents one step (nested lists
+   hang on their parent's text). The kit draws the markers, so the geometry is exact in every theme and font; Obsidian's
+   bullet spans and native markers stay hidden. Task checkboxes hang on the edge too. */
+body .orbit-ui-markdown :is(ul, ol) { padding-inline-start: var(--orbit-ui-list-indent); margin-inline-start: 0; list-style: none; }
+body .orbit-ui-markdown ol { padding-inline-start: 1.6em; }
+body .orbit-ui-markdown li { position: relative; margin-inline-start: 0; list-style: none; }
+body .orbit-ui-markdown li > p:first-child { margin-top: 0; }
+body .orbit-ui-markdown li > :is(.list-bullet, .list-collapse-indicator) { display: none; }
+body .orbit-ui-markdown ul > li:not(.task-list-item)::before {
+  content: ""; position: absolute; inset-inline-start: calc(-1 * var(--orbit-ui-list-indent)); top: calc(.5lh - 2.5px);
+  width: 5px; height: 5px; border-radius: 50%; background: var(--list-marker-color, var(--text-faint));
+}
+body .orbit-ui-markdown ol > li::before {
+  content: counter(list-item) "."; position: absolute; inset-inline-start: -1.6em;
+  color: var(--list-marker-color, var(--text-muted)); font-variant-numeric: tabular-nums;
+}
+body .orbit-ui-markdown ul.contains-task-list { padding-inline-start: calc(var(--checkbox-size, 15px) * 1.5); }
+body .orbit-ui-markdown ul.contains-task-list > li:not(.task-list-item)::before { inset-inline-start: calc(var(--checkbox-size, 15px) * -1.5); }
+.orbit-ui-markdown pre, .orbit-ui-markdown .math-block, .orbit-ui-markdown mjx-container[display="true"] { max-width: 100%; overflow-x: auto; }
+.orbit-ui-markdown table { display: block; max-width: 100%; overflow-x: auto; }
+.orbit-ui-markdown img { max-width: 100%; height: auto; }
+.orbit-ui-markdown .frontmatter, .orbit-ui-markdown .frontmatter-container, .orbit-ui-markdown .metadata-container { display: none; }
+
+/* Long content: clamp with a soft fade; .is-expanded shows everything. Pair with a quiet "Show more" button. */
+.orbit-ui-clamp { position: relative; max-height: var(--orbit-ui-clamp-height, 13.5em); overflow: hidden; }
+/* A mask, not an overlay, so the fade works on tinted, hovered and unread surfaces alike. */
+.orbit-ui-clamp:not(.is-expanded) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent);
+}
+.orbit-ui-clamp.is-expanded { max-height: none; overflow: visible; }
+/* Callers add .is-fit when the measured content fits, so short content is never faded. */
+.orbit-ui-clamp.is-fit { -webkit-mask-image: none; mask-image: none; }
+body button.orbit-ui-more {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px; margin: 4px 0 0 -6px;
+  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;
+  color: var(--text-accent); font: 500 12px / 1 var(--font-interface); cursor: pointer;
+}
+body button.orbit-ui-more:hover { background: hsla(var(--interactive-accent-hsl), .1); }
+body button.orbit-ui-more:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }

@@ -2,8 +2,8 @@
 // Orbit Notify: where a row opens, as plugin methods. A page opens at its top (core/reveal.js) in the tab that the
 // person's setting or the click names; a task opens in Orbit Board's details. Opening a to-do or a notice marks it read.
 const { openPlace, clickMode } = require("../../../core/reveal");
-const { archivedPath, protectedPath, safePath } = require("../../../core/markdown");
-const { t } = require("../../../core/i18n");
+const { archivedPath, protectedPath, safePath } = require("../../../../orbit-core/markdown/markdown");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 const { VIEW } = require("./common");
 
 class Navigation {

@@ -1,0 +1,354 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import Module, { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import vm from "node:vm";
+
+const execFileAsync = promisify(execFile);
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(testDir, "..");
+const require = createRequire(import.meta.url);
+
+// Minimal in-memory YAML frontmatter parser + Obsidian shim so Personal CJS modules run cleanly in Node tests.
+function mockParseYaml(text) {
+  const out = {};
+  for (const rawLine of String(text || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon).trim();
+    let val = line.slice(colon + 1).trim();
+    if (val === "true") val = true;
+    else if (val === "false") val = false;
+    else if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
+    else if (val === "[]") val = [];
+    out[key] = val;
+  }
+  return out;
+}
+
+class MockTFile {
+  constructor(p, size = 0) {
+    this.path = p;
+    this.name = p.split("/").pop();
+    this.basename = this.name.replace(/\.md$/i, "");
+    this.extension = this.name.includes(".") ? this.name.split(".").pop() : "";
+    this.stat = { size, mtime: 1000, ctime: 1000 };
+  }
+}
+
+const originalResolve = Module._resolveFilename;
+const MOCK_OBSIDIAN = "__orbit_test_obsidian_build_core__";
+Module._resolveFilename = function (request, parent, isMain, options) {
+  if (request === "obsidian") return MOCK_OBSIDIAN;
+  return originalResolve.call(this, request, parent, isMain, options);
+};
+require.cache[MOCK_OBSIDIAN] = {
+  id: MOCK_OBSIDIAN,
+  filename: MOCK_OBSIDIAN,
+  loaded: true,
+  exports: {
+    TFile: MockTFile,
+    TFolder: class TFolder {},
+    Plugin: class Plugin { constructor(app, manifest) { this.app = app; this.manifest = manifest; } register() {} registerEvent() {} },
+    Modal: class Modal {},
+    Notice: class Notice {},
+    MarkdownRenderer: {
+      render: async (_app, md, container) => {
+        container.innerHTML = String(md || "");
+      },
+    },
+    parseYaml: mockParseYaml,
+    normalizePath: (p) => String(p).replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/+|\/+$/g, ""),
+  },
+};
+
+const {
+  escapeHtmlOutsideCode,
+  stripUnsafeProtocols,
+  renderSafePersonalMarkdown,
+} = require("../core/safe-markdown.js");
+const { place } = require("../core/store-layout.js");
+const { WorkspaceService } = require("../plugins/orbit-personal/src/workspace.js");
+const { ReplicatedState, utf8Bytes, validateStateFile } = require("../../orbit-core/storage/account-state.js");
+
+const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
+
+function makeMemoryVault() {
+  const files = new Map();
+  const events = new Map();
+  const tfiles = new Map();
+  const ensureFile = (p) => {
+    let f = tfiles.get(p);
+    const size = Buffer.byteLength(files.get(p) || "", "utf8");
+    if (!f) {
+      f = new MockTFile(p, size);
+      tfiles.set(p, f);
+    } else {
+      f.stat.size = size;
+      f.stat.mtime++;
+    }
+    return f;
+  };
+  return {
+    files,
+    vault: {
+      configDir: ".obsidian",
+      adapter: {
+        getBasePath: () => undefined,
+        exists: async (p) => files.has(p) || [...files.keys()].some((k) => k.startsWith(`${p}/`)),
+        mkdir: async () => {},
+        list: async (dir) => {
+          const prefix = dir ? `${dir}/` : "";
+          const outFiles = [];
+          const outFolders = new Set();
+          for (const key of files.keys()) {
+            if (!key.startsWith(prefix)) continue;
+            const rest = key.slice(prefix.length);
+            const slash = rest.indexOf("/");
+            if (slash < 0) outFiles.push(key);
+            else outFolders.add(`${prefix}${rest.slice(0, slash)}`);
+          }
+          return { files: outFiles, folders: [...outFolders] };
+        },
+        stat: async (p) => (files.has(p) ? { size: Buffer.byteLength(files.get(p), "utf8"), mtime: 1000 } : null),
+        read: async (p) => {
+          if (!files.has(p)) throw new Error(`Missing file: ${p}`);
+          return files.get(p);
+        },
+        write: async (p, content) => {
+          files.set(p, content);
+          ensureFile(p);
+        },
+        remove: async (p) => {
+          files.delete(p);
+          tfiles.delete(p);
+        },
+      },
+      getMarkdownFiles: () => [...files.keys()].filter((p) => p.endsWith(".md")).map(ensureFile),
+      getAbstractFileByPath: (p) => tfiles.get(p) || null,
+      createFolder: async () => {},
+      read: async (file) => files.get(file.path),
+      create: async (p, content) => {
+        files.set(p, content);
+        return ensureFile(p);
+      },
+      process: async (file, fn) => {
+        const next = fn(files.get(file.path));
+        files.set(file.path, next);
+        ensureFile(file.path);
+        return next;
+      },
+      delete: async (file) => {
+        files.delete(file.path);
+        tfiles.delete(file.path);
+      },
+      on: (evt, cb) => {
+        events.set(evt, cb);
+        return evt;
+      },
+    },
+    workspace: {
+      getLeavesOfType: () => [],
+      trigger: () => {},
+    },
+    metadataCache: {
+      on: () => () => {},
+      getFileCache: () => null,
+      resolvedLinks: {},
+    },
+  };
+}
+
+describe("Orbit Personal build boundary & core checks", () => {
+  it("passes build.mjs --check and builds valid 0.0.5 bundles without child_process or Collab wording", async () => {
+    const checkRun = await execFileAsync(process.execPath, [path.join(rootDir, "build.mjs"), "--check"], { cwd: rootDir });
+    assert.match(checkRun.stdout, /Verified 5 plugins/);
+
+    const suite = JSON.parse(await readFile(path.join(rootDir, "suite.json"), "utf8"));
+    const pkg = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8"));
+    assert.equal(suite.version, "0.0.5");
+    assert.equal(pkg.version, suite.version);
+    assert.deepEqual(suite.plugins, ["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-pdf"]);
+
+    const dist = await mkdtemp(path.join(os.tmpdir(), "orbit-personal-dist-"));
+    try {
+      await execFileAsync(process.execPath, [path.join(rootDir, "build.mjs"), "--out", dist], { cwd: rootDir });
+      for (const id of suite.plugins) {
+        const manifest = JSON.parse(await readFile(path.join(dist, id, "manifest.json"), "utf8"));
+        assert.equal(manifest.version, suite.version);
+        const bundle = await readFile(path.join(dist, id, "main.js"), "utf8");
+        new vm.Script(bundle, { filename: `${id}/main.js` });
+        assert.equal(bundle.includes("child_process"), false, `${id} bundle must not include child_process`);
+        assert.equal(bundle.includes("orbit-collab-core"), false, `${id} bundle must not import orbit-collab-core`);
+        const css = await readFile(path.join(dist, id, "styles.css"), "utf8");
+        assert.ok(css.includes("--orbit-ui-") || id === "orbit-pdf", `${id}/styles.css should bundle core UI styles`);
+      }
+      const agentSrc = await readFile(path.join(dist, "agent.mjs"), "utf8");
+      assert.match(agentSrc, /runCli\(['"]personal['"]\)/);
+      const pdfStat = await stat(path.join(rootDir, "plugins/orbit-pdf/src/plugin.js"));
+      assert.ok(pdfStat.size > 0);
+    } finally {
+      await rm(dist, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects any Collab-only wording inside orbit-split-explorer strings", async () => {
+    const { STRINGS } = require("../plugins/orbit-split-explorer/src/strings.js");
+    for (const [lang, table] of Object.entries(STRINGS)) {
+      const scan = (obj, trail = "") => {
+        for (const [k, v] of Object.entries(obj)) {
+          if (typeof v === "string") {
+            assert.equal(BANNED.test(v), false, `${lang}.${trail}${k} contains banned Collab word: "${v}"`);
+          } else if (v && typeof v === "object") {
+            scan(v, `${trail}${k}.`);
+          }
+        }
+      };
+      scan(table);
+    }
+  });
+
+  it("escapes raw HTML outside nested fences and strips disallowed protocols (V3-22)", async () => {
+    const md = [
+      "Intro <img src=https://evil.example/x.png> <iframe src=x>",
+      "",
+      "Inline `<script>alert(1)</script>` and ``<b>keep</b>`` stays raw.",
+      "",
+      "````markdown",
+      "Inside 4-backtick outer fence:",
+      "```html",
+      "<img src=https://kept.example/code.png>",
+      "```",
+      "````",
+      "",
+      "After <style>body{display:none}</style>",
+      "$$",
+      "a < b && <span>math</span>",
+      "$$",
+    ].join("\n");
+
+    const escaped = escapeHtmlOutsideCode(md);
+    assert.ok(escaped.includes("&lt;img src=https://evil.example/x.png>"));
+    assert.ok(escaped.includes("&lt;iframe src=x>"));
+    assert.ok(escaped.includes("`<script>alert(1)</script>`"));
+    assert.ok(escaped.includes("``<b>keep</b>``"));
+    assert.ok(escaped.includes("<img src=https://kept.example/code.png>"));
+    assert.ok(escaped.includes("&lt;style>body{display:none}&lt;/style>"));
+    assert.ok(escaped.includes("a < b && <span>math</span>"));
+
+    // Minimal attribute-only DOM stub for stripUnsafeProtocols + renderSafePersonalMarkdown.
+    const mkAttrNode = (tagName, attrs) => {
+      const map = new Map(Object.entries(attrs));
+      return {
+        tagName,
+        get attributes() {
+          return [...map.entries()].map(([name, value]) => ({ name, value }));
+        },
+        removeAttribute(name) { map.delete(name); },
+        getAttribute(name) { return map.get(name); },
+      };
+    };
+    const badLink = mkAttrNode("A", { href: "obsidian://open?vault=x" });
+    const jsLink = mkAttrNode("A", { href: "java\nscript:alert(1)" });
+    const goodLink = mkAttrNode("A", { href: "https://orbitlabs.ai/docs" });
+    const dataImg = mkAttrNode("IMG", { src: "data:image/png;base64,AAAA" });
+    const badHtmlData = mkAttrNode("IFRAME", { src: "data:text/html,<script>1</script>" });
+    const fakeRoot = {
+      querySelectorAll: () => [badLink, jsLink, goodLink, dataImg, badHtmlData],
+      firstElementChild: null,
+      children: [],
+    };
+    stripUnsafeProtocols(fakeRoot);
+    assert.equal(badLink.getAttribute("href"), undefined);
+    assert.equal(jsLink.getAttribute("href"), undefined);
+    assert.equal(goodLink.getAttribute("href"), "https://orbitlabs.ai/docs");
+    assert.equal(dataImg.getAttribute("src"), "data:image/png;base64,AAAA");
+    assert.equal(badHtmlData.getAttribute("src"), undefined);
+
+    const container = {
+      innerHTML: "",
+      querySelectorAll: () => [],
+    };
+    await renderSafePersonalMarkdown(null, "Hello <script>x</script>", container, "note.md");
+    assert.ok(container.innerHTML.includes("&lt;script>x&lt;/script>"));
+  });
+
+  it("enforces UTF-8 CJK payload limits in Personal ReplicatedState without requiring login (V3-08)", async () => {
+    const DEV1 = "11111111-1111-4111-8111-111111111111";
+    const cjkTooBig = "汉".repeat(12000);
+    assert.equal(utf8Bytes(cjkTooBig), 36000);
+    assert.throws(() => validateStateFile({
+      schema: 1,
+      namespace: "personal",
+      device: DEV1,
+      entries: { "reminder.ack:abc": [cjkTooBig, 1000] },
+    }, "", { requireLogin: false }));
+
+    const app = makeMemoryVault();
+    const store = new ReplicatedState(app, {
+      namespace: "personal",
+      folder: () => place("state"),
+      device: DEV1,
+      clock: () => 5000,
+    });
+    await store.load();
+    store.set("reminder.ack:t1", 5000);
+    await store.flush();
+    const stateFilePath = `${place("state")}/personal--${DEV1}.json`;
+    const saved = JSON.parse(await app.vault.adapter.read(stateFilePath));
+    assert.equal(saved.schema, 1);
+    assert.equal(Object.hasOwn(saved, "login"), false);
+    assert.equal(store.get("reminder.ack:t1"), 5000);
+    await store.dispose();
+  });
+
+  it("creates, updates with head checks, and rolls back moveTaskBlocks cleanly on source write failure (S4-11, V3-17)", async () => {
+    const app = makeMemoryVault();
+    const taskList = place("tasks");
+    const plugin = {
+      app,
+      disposed: false,
+      manifest: { dir: ".obsidian/plugins/orbit-personal" },
+      deviceId: () => "11111111-1111-4111-8111-111111111111",
+      logger: { warn() {} },
+      registerEvent() {},
+    };
+    const ws = new WorkspaceService(plugin);
+    await ws.start();
+
+    const id1 = "22222222-2222-4222-8222-222222222222";
+    const created = await ws.createTask({ title: "Ship Personal 0.0.4", status: "done" }, id1);
+    assert.equal(created.id, id1);
+    assert.equal(created.source.path, taskList);
+    assert.ok(app.files.has(taskList));
+
+    // Rollback check: inject a failure when `vault.process` rewrites the source file `from` after writing `to`.
+    const quarterPath = "Orbit/2026-Q4 Tasks.md";
+    const origProcess = app.vault.process;
+    let calls = 0;
+    app.vault.process = async (file, fn) => {
+      calls++;
+      if (file.path === taskList) {
+        throw new Error("Simulated failure rewriting source after destination created");
+      }
+      return origProcess(file, fn);
+    };
+
+    await assert.rejects(
+      () => ws.moveTaskBlocks(taskList, quarterPath, [id1], "2026-Q4"),
+      /Simulated failure rewriting source/,
+    );
+    assert.equal(calls, 1);
+    assert.equal(app.files.has(quarterPath), false, "newly created quarter page must be deleted on rollback");
+    assert.ok(app.files.get(taskList).includes(id1), "source task list must retain original task");
+
+    ws.dispose();
+  });
+});

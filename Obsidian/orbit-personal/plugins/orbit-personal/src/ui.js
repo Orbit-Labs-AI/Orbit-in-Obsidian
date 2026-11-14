@@ -2,7 +2,7 @@
 // The record service's interface helpers: an error's message in the interface language, and the kit's button and banner
 // (the markup of ui-kit.js).
 const { setIcon } = require("obsidian");
-const { t } = require("../../../core/i18n");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 
 function messageOf(error) {
   if (typeof error === "string") return t(error);

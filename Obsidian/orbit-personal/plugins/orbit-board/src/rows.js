@@ -3,7 +3,7 @@
 // Rows of the Reviews tab: the kit's rows on one grid, a row that opens on click and Enter, its kind mark and its time.
 // The Tasks tab builds its rows in tasks-panel.js, where cells are edited in place.
 const { setIcon } = require("obsidian");
-const kit = require("../../../core/ui-kit");
+const kit = require("../../../../orbit-core/ui/ui-kit");
 
 // The rows of a tab on one grid (`cols`), compact when the tab's density says so.
 function rowList(parent, { cols, compact = false, className = "" } = {}) {

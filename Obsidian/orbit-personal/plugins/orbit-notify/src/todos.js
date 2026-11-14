@@ -3,7 +3,7 @@
 // notices are the delivery's (notifications.js). The person's marks are in Notify's state, so they follow the person
 // to their devices: `t:<id>` a to-do's row read, `a:<key>` a to-do archived at (ms), `z:<key>` a to-do's banner snoozed
 // until (ms), `r:<id>` a notice read.
-const { digest } = require("../../../core/markdown");
+const { digest } = require("../../../../orbit-core/markdown/markdown");
 const { HASH, DAY } = require("./common");
 // A mark of a to-do that is still listed is refreshed when it is this old, so it never expires while the to-do applies.
 const TOUCH_AFTER = 20 * DAY;

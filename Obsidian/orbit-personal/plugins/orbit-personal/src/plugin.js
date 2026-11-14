@@ -4,20 +4,30 @@
 // writes the diagnostics of every Orbit plugin on this device, holds the settings and the text width slider, and answers
 // Orbit Board, Orbit Notify, Orbit Split View and agents through `api`.
 const { Plugin, Notice, setIcon } = require("obsidian");
-const { newId } = require("../../../core/core");
+const { newId } = require("../../../core/constants");
 const { WorkspaceService } = require("./workspace");
 const { ReminderService } = require("./reminders");
 const { ReviewService } = require("./review");
-const { t, configureI18n } = require("../../../core/i18n");
-const { forgetPhysicalPaths } = require("../../../core/markdown");
+const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
+const { forgetPhysicalPaths } = require("../../../../orbit-core/markdown/markdown");
+const { registerCapabilities } = require("../../../../orbit-core/runtime/capabilities");
+const { place, inStore } = require("../../../core/store-layout");
 const properties = require("./properties");
-const textWidth = require("./text-width");
-const { createLogger, sinkOf, fileWriter, diagnosticsFile } = require("../../../core/diagnostics");
+const textWidth = require("../../../../orbit-core/ui/text-width");
+const { createLogger, sinkOf, fileWriter, diagnosticsFile } = require("../../../../orbit-core/runtime/diagnostics");
 const { settled, ensureStore, ensureFolder } = require("./store-start");
 const { migrate } = require("./migrate");
 const maintenance = require("./maintenance");
 const { messageOf } = require("./ui");
 const { PersonalSettingsTab } = require("./settings-tab");
+
+registerCatalogs([
+  require("../../../../orbit-core/locales/personal/common"),
+  require("../../../../orbit-core/locales/personal/personal"),
+  require("../../../../orbit-core/locales/personal/tasks"),
+  require("../../../../orbit-core/locales/personal/reviews"),
+  require("../../../../orbit-core/locales/personal/ui-dialogs"),
+]);
 
 // This device's random ID, per vault, in Obsidian's local storage: never in data.json, so another device of the person
 // that receives the vault never takes it over.
@@ -26,13 +36,23 @@ const DEVICE_KEY = "orbit-personal-device";
 const STARTED_KEY = "orbit-personal-started";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LANGUAGES = Object.freeze(["zh-CN", "en"]);
+function textWidthSettingsFrom(value) {
+  const defaults = textWidth.DEFAULTS;
+  return {
+    textWidthSlider: typeof value.textWidthSlider === "boolean" ? value.textWidthSlider : defaults.textWidthSlider,
+    textWidthDefault: Number.isInteger(value.textWidthDefault) && value.textWidthDefault >= textWidth.MIN && value.textWidthDefault <= textWidth.MAX
+      ? value.textWidthDefault : defaults.textWidthDefault,
+    textWidthSliderLength: Number.isInteger(value.textWidthSliderLength) && value.textWidthSliderLength >= textWidth.SLIDER_LENGTH.min && value.textWidthSliderLength <= textWidth.SLIDER_LENGTH.max
+      ? value.textWidthSliderLength : defaults.textWidthSliderLength,
+  };
+}
 // The settings in data.json. A missing or invalid value is its default.
 function settingsFrom(data) {
   const value = data && typeof data === "object" && !Array.isArray(data) ? data : {};
   return {
     language: LANGUAGES.includes(value.language) ? value.language : "zh-CN",
     remindersEnabled: typeof value.remindersEnabled === "boolean" ? value.remindersEnabled : true,
-    ...textWidth.settingsFrom(value),
+    ...textWidthSettingsFrom(value),
   };
 }
 // scope.set: the folders that are read for checkboxes and the folders skipped inside them, each a list of vault folders.
@@ -66,8 +86,31 @@ class OrbitPersonalPlugin extends Plugin {
     this.reminderService = new ReminderService(this);
     this.reviewService = new ReviewService(this);
     this.api = this.createApi();
+    this.unregisterCapabilities = registerCapabilities(this.app, {
+      mode: "personal",
+      providerId: "orbit-personal",
+      capabilities: {
+        workspace: this.workspaceService,
+        reviews: this.api.reviews,
+        tasks: this.workspaceService,
+        store: {
+          version: 1,
+          inStore,
+          place,
+          deviceId: () => this.disposed ? null : this.deviceId(),
+          ready: () => this.ready(),
+          preferences: () => this.preferences(),
+          properties: this.api.properties,
+        },
+      },
+    });
 
     this.createStatus();
+    // Carry over the legacy per-device text-width key so existing users keep their width across shared TextWidth storage.
+    if (this.localValue(textWidth.STORAGE_KEY) === null) {
+      const legacyWidth = this.localValue("orbit-personal-text-width");
+      if (legacyWidth !== null) this.saveLocalValue(textWidth.STORAGE_KEY, legacyWidth);
+    }
     // Text width: this device's width applies now; the widths of single notes follow the open notes from layout-ready.
     this.textWidth = new textWidth.TextWidth(this);
     this.textWidth.load();
@@ -460,16 +503,17 @@ class OrbitPersonalPlugin extends Plugin {
     const sink = sinkOf(this.app), adapter = this.app.vault.adapter;
     const write = fileWriter({ adapter, folder: () => `${this.pluginFolder()}/diagnostics`,
       mkdir: path => ensureFolder(adapter, path.slice(0, path.lastIndexOf("/"))) });
-    sink.configure({ device: this.device || "", write, base: adapter.getBasePath?.() || "" });
-    sink.orbitWriter = this;
+    sink.configure({ device: this.device || "", write, base: adapter.getBasePath?.() || "", host: this });
   }
 
   onunload() {
     // Diagnostics that wait are written now through this plugin's writer, which is then taken off the shared sink.
     const logger = this.logger, sink = logger?.sink;
-    if (sink) void sink.flush().catch(() => {}).finally(() => { if (sink.orbitWriter === this) { sink.orbitWriter = null; sink.configure({}); } });
+    if (sink) void sink.detachHost(this);
     void logger?.dispose().catch(() => {});
     this.disposed = true;
+    this.unregisterCapabilities?.();
+    this.unregisterCapabilities = null;
     this.reminderService?.dispose();
     this.workspaceService?.dispose();
     this.reviewService?.dispose?.();

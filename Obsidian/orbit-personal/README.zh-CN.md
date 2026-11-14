@@ -6,7 +6,7 @@ Orbit Personal 是给个人笔记库用的五个 Obsidian 插件：任务、对 
 
 里面的每一项任务、审阅和通知都是你自己的，所以任何地方都不出现人名：没有账号，没有负责人或作者，笔记里的 `@名字` 只是普通文字。库不必是 Git 仓库，同步继续用你现有的方案，例如 Obsidian Sync。
 
-**当前版本：0.0.4。** 需要 Obsidian 桌面版 1.14 或更新版本；已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查。
+**当前版本：0.0.5。** 需要 Obsidian 桌面版 1.14 或更新版本；早期版本已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查。
 
 | 插件 | 在 Obsidian 列表中的名称 | 功能 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-也可以从[发布页](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.4)下载 `orbit-personal-0.0.4.zip`，解压后用同样的方式运行其中的 `install.mjs`；没有 Node.js 时，把五个插件文件夹手动复制到 `<库>/.obsidian/plugins/` 再启用即可。
+也可以从[发布页](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.5)下载 `orbit-personal-0.0.5.zip`，解压后用同样的方式运行其中的 `install.mjs`；没有 Node.js 时，把五个插件文件夹手动复制到 `<库>/.obsidian/plugins/` 再启用即可。
 
 安装脚本把每个插件的 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/<id>/`。它保留所有 `data.json`，不改动任何笔记。选项如下：
 
@@ -224,16 +224,17 @@ Orbit/
 
 ## 构建方式
 
-`core/` 放各插件共用的模块，`plugins/<id>/` 放各个插件。`build.mjs` 把它们打包，并拒绝能启动进程的插件包，以及提到人或多人功能的界面文字。Orbit Personal 源自 Orbit Collab 0.1.0-dev.6，从 0.0.2 起有自己的源码，两者不再互相跟随。[docs/design.md](docs/design.md)（英文）记录产品和存储的规则，[docs/development.md](docs/development.md)（英文）说明如何修改、检查和发布。
+`../orbit-core/` 以 `personal` 能力模式提供共享的运行时、界面、Markdown、统计、本地化和构建模块，`core/` 放个人版专用辅助模块，`plugins/<id>/` 放各个插件。`build.mjs` 把它们打包，校验翻译词条覆盖，并拒绝能启动进程的插件包，以及提到人或多人功能的界面文字。Orbit Personal 源自 Orbit Collab 0.1.0-dev.6，在 [docs/design.md](docs/design.md)（英文）记录产品和存储规则，[docs/development.md](docs/development.md)（英文）说明如何修改、检查和发布。
 
 ## 检查
 
 ```sh
 cd "Orbit Tools/Obsidian/orbit-personal"
 npm run check
+npm test
 ```
 
-`npm run check` 检查每个源文件的语法，并在内存里构建：每个模块都能找到，每个插件包都能解析，任何插件包都不能启动进程，每个清单的版本都与 `suite.json` 一致，界面文字里没有禁用词。它不需要 Obsidian，也不需要网络。`npm test` 运行同一项检查；没有单元测试。
+`npm run check` 检查每个源文件的语法，并在内存里构建：每个模块都能找到，每个插件包都能解析，任何插件包都不能启动进程，每个清单的版本都与 `suite.json` 一致，翻译词条覆盖完整，界面文字里没有禁用词。它不需要 Obsidian，也不需要网络。`npm test` 运行上述检查和 `test/*.test.mjs` 单元测试。
 
 0.0.2 的构建还在隔离的 Obsidian 1.15.0 里运行过（独立的配置，不含 Git 的合成库）：先运行已发布的 0.0.1，再用安装脚本升级，然后是本版本的首次启动和重启，共两遍；另有一次只检查设置页的短启动。检查结果：0.0.1 的任务进入 `Orbit/任务.md`，不带记录人名的字段；旧文件夹和导出的画布去了本说明所写的位置；`Orbit/` 下的文件和设置文件里都没有人名；中文和英文界面的每个页面、对话框、设置页和命令都没有禁用词；待审阅的页面一步就能批准；到期任务生成一条待办和一条横幅，升级本身不弹横幅；键入的修改在个人动态里显示为「我」，其他程序的修改和 Obsidian 关闭期间的修改显示为「外部」；超过标题长度的复选框不会被截断；重启时不会重复移动。未检查：Windows 和 Linux、移动端、在运行中的 Obsidian 里接近扫描上限的库，以及多台设备配合真实同步服务的情况。
 

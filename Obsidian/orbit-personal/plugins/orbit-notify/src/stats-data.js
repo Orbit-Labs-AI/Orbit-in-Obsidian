@@ -27,9 +27,9 @@
 // Keywords count notes, not occurrences: core/stats.js rankTerms reads the records' terms (change-stats.js) and keeps a
 // term that a note's name holds or that the text of three different notes holds, within the day or within the period;
 // its value is the sum of the notes it was written on, a note once a day.
-const { t } = require("../../../core/i18n");
-const { dayKey, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf, rankTerms, linkWeight } = require("../../../core/stats");
-const { STATUSES } = require("../../../core/personal-tasks");
+const { t } = require("../../../../orbit-core/runtime/i18n");
+const { dayKey, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics, scoreOf, dayScoreOf, rankTerms, linkWeight } = require("../../../../orbit-core/stats/stats");
+const { STATUSES } = require("../../../core/constants");
 
 const METRICS = Object.freeze(["pages", "created", "deleted", "words", "removed", "agentPages", "agentWords", "agentRemoved", "changes", "files", "tasksCreated", "tasksDone",
   "reviewRequests", "reviews", "activeDays"]);
@@ -118,6 +118,41 @@ function linksOf(keys, records) {
 }
 function emptyTasks() { return { total: 0, open: 0, done: 0, canceled: 0, byStatus: Object.fromEntries(STATUSES.map(status => [status, 0])), created: 0, completed: 0, overdue: 0, rate: 0 }; }
 
+// Sliding 7-day rolling score (`PERF-13`): O(days) instead of calling scoreOf() per day.
+function rollingOf(keys, scored) {
+  if (!keys.length) return [];
+  const lead = dayRange(addDays(keys[0], -6), addDays(keys[0], -1));
+  const span = [...lead, ...keys];
+  const dims = SCORE.dimensions.map(dim => ({
+    weight: dim.weight,
+    reference: dim.reference,
+    cap: Number.isFinite(dim.dailyCap) && dim.dailyCap >= 0 ? dim.dailyCap : null,
+    terms: dim.terms || [],
+    window: new Array(span.length),
+    sum: 0,
+  }));
+  const out = new Array(keys.length);
+  for (let i = 0; i < span.length; i++) {
+    const metrics = scored(span[i]);
+    let total = 0;
+    for (const d of dims) {
+      let amount = 0;
+      for (const [metric, w] of d.terms) amount += w * (Number.isFinite(metrics?.[metric]) ? metrics[metric] : 0);
+      const contrib = d.cap === null ? amount : Math.min(d.cap, amount);
+      d.window[i] = contrib;
+      d.sum += contrib;
+      if (i >= 7) d.sum -= d.window[i - 7];
+      if (i >= 6) {
+        const rate = Math.max(0, d.sum);
+        const share = d.reference > 0 ? Math.min(1, Math.sqrt(rate / d.reference)) : rate > 0 ? 1 : 0;
+        total += d.weight * share;
+      }
+    }
+    if (i >= 6) out[i - 6] = Math.round(total);
+  }
+  return out;
+}
+
 // The result of the dashboard (the statistics contract's buildStats) from day records. range: { days, to? (YYYY-MM-DD,
 // default today) }. project: { build, pages, words, tasks, reviews: { waiting } } of the vault now; the result's project
 // adds `changes` (note changes in the range). known: { from (the first day the records cover), wordsFrom (the first day
@@ -143,14 +178,23 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
   const counted = Math.min(days, Math.max(SCORE_DAYS, reach)), countedFrom = addDays(to, 1 - counted);
   const own = scoreOf(dayRange(countedFrom, to).map(scored), SCORE);
   const previousScore = wordsFrom && previousFrom >= wordsFrom ? { total: scoreOf(dayRange(previousFrom, previousTo).map(scored), SCORE).score, series: {} } : null;
-  // Rolling score of a day: the 7 days that end on it.
-  const rolling = keys.map(key => scoreOf(dayRange(addDays(key, -6), key).map(scored), SCORE).score);
-  const hours = Array.from({ length: 7 }, () => new Array(24).fill(0)), dayTerms = {};
+  // Rolling score of a day: the 7 days that end on it (`PERF-13` sliding window).
+  const rolling = rollingOf(keys, scored);
+  const hours = Array.from({ length: 7 }, () => new Array(24).fill(0)), dayTerms = {}, dayTermsCache = new Map();
   for (const key of kept) {
     const record = byDay.get(key);
     if (Array.isArray(record?.hours)) { const row = hours[weekdayOf(key)]; record.hours.slice(0, 24).forEach((value, hour) => { row[hour] += number(value); }); }
-    const terms = Array.isArray(record?.terms) && record.terms.length ? rankTerms([record.terms], { max: DAY_TERMS }) : [];
-    if (terms.length) dayTerms[key] = { total: terms, series: {} };
+    const rawTerms = record?.terms;
+    if (Array.isArray(rawTerms) && rawTerms.length) {
+      Object.defineProperty(dayTerms, key, {
+        enumerable: true,
+        configurable: true,
+        get() {
+          if (!dayTermsCache.has(key)) dayTermsCache.set(key, { total: rankTerms([rawTerms], { max: DAY_TERMS, allowNamed: true }), series: {} });
+          return dayTermsCache.get(key);
+        },
+      });
+    }
   }
   const heatFrom = [addDays(to, 1 - HEAT_DAYS), first || to].sort(byText).at(-1);
   const tasks = { ...emptyTasks(), ...(project.tasks || {}) };
@@ -163,7 +207,7 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
     scores: { table: SCORE, total: own.score, series: {}, own, previous: previousScore,
       daily: { total: keys.map(key => (real(key) ? dayScoreOf(metricsOf(key), SCORE) : 0)), series: {} }, rolling: { total: rolling, series: {} } },
     folders: { total: foldersOf(kept, byDay), series: {} },
-    keywords: { total: rankTerms(kept.map(key => byDay.get(key)?.terms), { max: TERMS }), series: {}, days: dayTerms },
+    keywords: { total: rankTerms(kept.map(key => byDay.get(key)?.terms), { max: TERMS, allowNamed: true }), series: {}, days: dayTerms },
     hours: { total: hours, series: {} },
     links: linksOf(kept, byDay),
     notices: { series: {} },
@@ -209,15 +253,28 @@ class Stats {
     await collector.start();
     if (fresh) await collector.settle();
     const now = Date.now(), to = dayKey(now), span = Number.isSafeInteger(days) && days > 0 ? Math.min(days, 1000) : 30, from = addDays(to, 1 - span);
-    const records = collector.read({ from: addDays(to, -Math.max(2 * span + 6, HEAT_DAYS)), to }), vault = collector.totals(), api = this.provider();
+    const known = collector.coverage(), vault = collector.totals(), api = this.provider();
     let tasks = emptyTasks(), waiting = 0;
     if (this.current(api)) {
       try { tasks = taskFacts(api.list("task"), { from, to, today: to }); } catch { tasks = emptyTasks(); }
       try { waiting = (api.reviews?.list() || []).filter(row => row?.waiting === true).length; } catch { waiting = 0; }
     }
-    const result = buildStats({ records, range: { days: span, to }, now, known: collector.coverage(),
-      project: { build: this.manifest?.version || "", pages: vault.notes, words: vault.words, tasks, reviews: { waiting } } });
-    if (!keywords) result.keywords = { total: [], series: {}, days: {} };
+    const build = this.manifest?.version || "";
+    const canMemo = !fresh && Number.isFinite(collector.revision) && (!api || Number.isFinite(api?.workspace?.revision));
+    const memoKey = canMemo ? JSON.stringify([span, to, collector.revision, this.epoch || 0, api?.workspace?.revision ?? null, known, vault, tasks, waiting, build]) : "";
+    let result = null;
+    if (memoKey && this.statsMemo?.get(memoKey)) {
+      result = this.statsMemo.get(memoKey);
+    } else {
+      const records = collector.read({ from: addDays(to, -Math.max(2 * span + 6, HEAT_DAYS)), to });
+      result = buildStats({ records, range: { days: span, to }, now, known, project: { build, pages: vault.notes, words: vault.words, tasks, reviews: { waiting } } });
+      if (memoKey) {
+        const cache = this.statsMemo ||= new Map();
+        if (cache.size >= 8) cache.delete(cache.keys().next().value);
+        cache.set(memoKey, result);
+      }
+    }
+    if (!keywords) return { ...result, keywords: { total: [], series: {}, days: {} } };
     return result;
   }
   // notify.stats: { operation, days?: 7 | 30 | 90 | 365 (default 30), keywords?: boolean (default true) }. Messages for

@@ -12,17 +12,17 @@
 // by task and drawn again only when what they show changed, so an edit in place, a scan or a new filter touches only
 // the rows it concerns. An edit shows at once and stays until the task's revision changes.
 const { setIcon } = require("obsidian");
-const kit = require("../../../core/ui-kit");
-const { t, language } = require("../../../core/i18n");
-const { openDatePicker } = require("./date-picker");
-const { PAGE, nextCount, sentinel } = require("../../../core/windowed-list");
-const { STATUSES } = require("../../../core/core");
+const kit = require("../../../../orbit-core/ui/ui-kit");
+const { t, language } = require("../../../../orbit-core/runtime/i18n");
+const { openDatePicker } = require("../../../../orbit-core/ui/date-picker");
+const { PAGE, nextCount, sentinel } = require("../../../../orbit-core/ui/windowed-list");
+const { STATUSES } = require("../../../core/constants");
 const {
   DRAG_TYPE, element, titleCase, same, copy, plainTitleOf, isTodo, between, isOverdue, dueLabel, hierarchy, subtaskProgress, taskLocation,
   openTaskLocation, openMenu, selectionWithin, rank, nextRank, descendantsOf, documentLinks, noteName, missingNote, relationRefusal, relatedTasks, friendly,
 } = require("./ui");
 const { TaskEditorModal } = require("./task-modals");
-const { pickTasks, taskItem } = require("./pickers");
+const { pickTasks, taskItem } = require("../../../../orbit-core/ui/pickers");
 const { NATURAL } = require("./view-options");
 
 // Clicks on these keep their own behavior and never open the task.
@@ -94,9 +94,9 @@ const tasksPanel = {
     return this.state.groupBy === "project" && key ? friendly(label) : t(label);
   },
 
-  renderTasks(tasks, snapshot) {
+  renderTasks(tasks, snapshot, revisions = null) {
     const layout = this.layout;
-    if (layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
+    if (layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot, revisions); return; }
     const groups = this.taskGroups(tasks, snapshot, layout === "table");
     if (layout === "board") this.renderLanes(groups, snapshot);
     else this.renderTaskRows(groups, snapshot, layout);
@@ -532,50 +532,143 @@ const tasksPanel = {
 
   // ---- Board (kanban) ----
   // One column per group, each scrolling on its own; compact cards a page at a time; drag between columns.
+  cardSignature(item, snapshot) {
+    const task = item.record, value = task.values, field = this.state.groupBy, fields = this.opt("fields", "tasks");
+    const lock = this.taskLock(task, snapshot), progress = subtaskProgress(task, snapshot.tasks);
+    return JSON.stringify([task.heads, value.title, value.status, value.archived, value.priority, value.labels, value.project,
+      value.due, isOverdue(value), progress.done, progress.total, lock?.text || "", snapshot.canWrite, field, fields, item.depth, language()]);
+  },
+
   renderLanes(groups, snapshot) {
     this.board.classList.remove("is-scroll"); this.board.classList.add("is-lanes");
     const field = this.state.groupBy;
+    let list = this.laneList;
+    if (!list || list.root !== this.board) {
+      list = this.laneList = { root: this.board, lanes: new Map(),
+        dispose() { for (const entry of this.lanes.values()) entry.end?.disconnect(); this.lanes.clear(); } };
+    }
+    const wanted = new Set(groups.map(group => group.key));
+    for (const [key, entry] of list.lanes) {
+      if (!wanted.has(key)) { entry.end?.disconnect(); entry.el.remove(); list.lanes.delete(key); }
+    }
+    let anchor = this.board.firstChild;
     for (const group of groups) {
-      const lane = element(this.board, "section", "orbit-board-lane");
-      lane.dataset.group = group.key;
-      const header = element(lane, "header", "orbit-board-lane-header");
-      const box = kit.el(header, "span", "orbit-board-lane-icon");
-      if (typeof group.icon === "string") setIcon(box, group.icon); else if (group.icon) box.appendChild(group.icon);
-      const title = kit.el(header, "h3", "orbit-board-lane-title", group.name || t("Tasks"));
-      title.id = `${this.uid}-lane-${this.board.children.length}`; lane.setAttribute("aria-labelledby", title.id);
-      kit.el(header, "span", "orbit-ui-count", String(group.count));
-      kit.el(header, "span", "orbit-ui-spacer");
-      if (group.key !== "archived" && snapshot.canWrite) {
-        const add = kit.iconButton(header, { icon: "plus", label: t("Add task to {label}", { label: group.name || t("Tasks") }), size: "small", onClick: () => this.openEditor(null, this.groupDefaults(group.key)) });
-        add.dataset.focusKey = `add:${field}:${group.key}`;
+      let entry = list.lanes.get(group.key);
+      if (!entry) {
+        const lane = element(this.board, "section", "orbit-board-lane");
+        lane.dataset.group = group.key;
+        const header = element(lane, "header", "orbit-board-lane-header");
+        const box = kit.el(header, "span", "orbit-board-lane-icon");
+        if (typeof group.icon === "string") setIcon(box, group.icon); else if (group.icon) box.appendChild(group.icon);
+        const title = kit.el(header, "h3", "orbit-board-lane-title", group.name || t("Tasks"));
+        this.laneSerial = (this.laneSerial || 0) + 1;
+        title.id = `${this.uid}-lane-${this.laneSerial}`;
+        lane.setAttribute("aria-labelledby", title.id);
+        const countEl = kit.el(header, "span", "orbit-ui-count", String(group.count));
+        kit.el(header, "span", "orbit-ui-spacer");
+        let addBtn = null;
+        if (group.key !== "archived" && snapshot.canWrite) {
+          addBtn = kit.iconButton(header, { icon: "plus", label: t("Add task to {label}", { label: group.name || t("Tasks") }), size: "small",
+            onClick: () => this.openEditor(null, this.groupDefaults(entry.key)) });
+          addBtn.dataset.focusKey = `add:${field}:${group.key}`;
+        }
+        const body = element(lane, "div", "orbit-board-lane-body"); body.setAttribute("role", "list");
+        const pageKey = `tasks:${field}:${group.key}`;
+        entry = {
+          key: group.key, el: lane, titleEl: title, countEl, addBtn, body, pageKey,
+          cards: new Map(), emptyEl: null, group, drawn: Math.max(PAGE, this.pages.get(pageKey) || 0),
+        };
+        entry.end = sentinel(body, {
+          root: this.board,
+          more: () => { entry.drawn = nextCount(entry.drawn, entry.group.items.length); this.fillLane(entry, this.plugin.snapshot()); },
+          label: left => t("Show {count} more", { count: left }),
+        });
+        body.nextHidden = () => entry.nextItem?.record.id || null;
+        this.acceptDrops(lane, body, group.key);
+        list.lanes.set(group.key, entry);
+      } else {
+        entry.group = group;
+        const nextTitle = group.name || t("Tasks");
+        if (entry.titleEl.textContent !== nextTitle) entry.titleEl.textContent = nextTitle;
+        const nextCountText = String(group.count);
+        if (entry.countEl.textContent !== nextCountText) entry.countEl.textContent = nextCountText;
+        if (entry.addBtn) entry.addBtn.setAttribute("aria-label", t("Add task to {label}", { label: nextTitle }));
       }
-      const body = element(lane, "div", "orbit-board-lane-body"); body.setAttribute("role", "list");
-      const pager = this.pageRows(body, `tasks:${field}:${group.key}`, group.items, item => this.renderCard(body, item, snapshot), item => item.record.id);
-      body.nextHidden = () => pager.next()?.record.id || null;
-      if (!group.items.length) element(body, "div", "orbit-board-drop-zone", "Drop here");
-      this.acceptDrops(lane, body, group.key);
+      if (entry.el !== anchor) this.board.insertBefore(entry.el, anchor || null);
+      anchor = entry.el.nextSibling;
+      this.fillLane(entry, snapshot);
+    }
+  },
+
+  fillLane(entry, snapshot) {
+    const items = entry.group.items, targets = this.focusTargets || [];
+    const wantedIdx = targets.length ? items.findIndex(item => targets.some(target => target.startsWith(item.record.id))) : -1;
+    const count = Math.min(items.length, Math.max(PAGE, entry.drawn, wantedIdx + 1));
+    entry.drawn = count;
+    entry.nextItem = items[count] || null;
+    if (count > PAGE) this.pages.set(entry.pageKey, count); else this.pages.delete(entry.pageKey);
+    const shown = items.slice(0, count), keep = new Set(shown.map(item => item.record.id));
+    for (const [id, node] of entry.cards) if (!keep.has(id)) { node.remove(); entry.cards.delete(id); }
+    let index = 0;
+    for (const item of shown) {
+      const sig = this.cardSignature(item, snapshot);
+      let card = entry.cards.get(item.record.id);
+      if (!card) {
+        card = this.makeCard(entry.body);
+        entry.cards.set(item.record.id, card);
+      }
+      if (card.dataset.sig !== sig) this.fillCard(card, item, snapshot, sig);
+      else card.orbitItem = item;
+      const at = entry.body.children[index];
+      if (at !== card) entry.body.insertBefore(card, at || entry.end.el);
+      index++;
+    }
+    entry.end.update(items.length - count);
+    if (!items.length) {
+      if (!entry.emptyEl || !entry.emptyEl.isConnected) entry.emptyEl = element(entry.body, "div", "orbit-board-drop-zone", "Drop here");
+      entry.body.appendChild(entry.emptyEl);
+    } else if (entry.emptyEl) {
+      entry.emptyEl.remove();
+      entry.emptyEl = null;
     }
   },
 
   // A compact card: the title (two lines at most) and one line of marks. A click opens the task's details (a checkbox
   // opens its note); ⋯ and right-click open its menu; it drags between columns.
-  renderCard(parent, item, snapshot) {
-    const task = item.record, value = task.values, field = this.state.groupBy, fields = this.opt("fields", "tasks");
+  makeCard(parent) {
     const card = element(parent, "article", "orbit-board-card orbit-ui-card");
+    card.tabIndex = 0; card.setAttribute("role", "listitem");
+    this.dragSource(card, () => card.orbitItem);
+    card.addEventListener("keydown", event => this.rowKey(event, card));
+    card.addEventListener("click", event => {
+      const task = card.orbitItem?.record;
+      if (!task || event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return;
+      void this.runTask("Open source", () => this.openCard(task));
+    });
+    card.addEventListener("contextmenu", event => {
+      const task = card.orbitItem?.record;
+      if (!task) return;
+      event.preventDefault();
+      openMenu(this.plugin, this.taskMenu(task, this.plugin.snapshot()), event, card, this);
+    });
+    return card;
+  },
+
+  fillCard(card, item, snapshot, sig = "") {
+    const task = item.record, value = task.values, field = this.state.groupBy, fields = this.opt("fields", "tasks");
+    card.dataset.sig = sig || this.cardSignature(item, snapshot);
     card.dataset.taskId = task.id; card.dataset.priority = value.priority || "none"; card.dataset.status = value.status || ""; card.dataset.focusKey = `${task.id}-card`;
-    card.tabIndex = 0; card.setAttribute("role", "listitem"); card.orbitItem = item;
+    card.orbitItem = item;
     card.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
     card.style.setProperty("--orbit-board-depth", String(item.depth));
     const lock = this.taskLock(task, snapshot);
     card.draggable = snapshot.canWrite && !lock && !isTodo(task);
-    this.dragSource(card, () => card.orbitItem);
-    card.addEventListener("keydown", event => this.rowKey(event, card));
-    card.addEventListener("click", event => { if (event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return; void this.runTask("Open source", () => this.openCard(task)); });
-    card.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.taskMenu(task, snapshot), event, card, this); });
+    card.replaceChildren();
     const head = kit.el(card, "div", "orbit-board-card-head");
     if (field !== "status") { const status = value.archived ? null : kit.statusIcon(head, value.status); if (!status) setIcon(kit.el(head, "span", "orbit-ui-status"), "archive"); }
     kit.el(head, "span", "orbit-board-card-title", plainTitleOf(task)).title = plainTitleOf(task);
-    const more = kit.iconButton(head, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => { event.stopPropagation(); openMenu(this.plugin, this.taskMenu(task, snapshot), event, more, this); } });
+    const more = kit.iconButton(head, { icon: "more-horizontal", label: t("More actions"), size: "small",
+      onClick: event => { event.stopPropagation(); openMenu(this.plugin, this.taskMenu(task, this.plugin.snapshot()), event, more, this); } });
     more.classList.add("orbit-board-card-more"); more.dataset.focusKey = `${task.id}-more`; more.setAttribute("aria-haspopup", "menu");
     const meta = kit.el(card, "div", "orbit-board-card-meta");
     if (fields.includes("priority") && field !== "priority" && (value.priority || "none") !== "none") kit.priorityIcon(meta, value.priority).setAttribute("aria-label", t("Priority: {priority}", { priority: t(titleCase(value.priority)) }));
@@ -588,6 +681,10 @@ const tasksPanel = {
     if (fields.includes("labels")) for (const label of (value.labels || []).slice(0, 1)) kit.el(meta, "span", "orbit-ui-chip", friendly(label));
     if (fields.includes("project") && field !== "project" && value.project) kit.el(meta, "span", "orbit-board-card-project", friendly(value.project)).title = friendly(value.project);
     return card;
+  },
+
+  renderCard(parent, item, snapshot) {
+    return this.fillCard(this.makeCard(parent), item, snapshot);
   },
 
   // ---- Menus and actions ----
@@ -670,47 +767,82 @@ const tasksPanel = {
 
   // Groups and columns accept dragged rows and cards; a line shows where one lands. On the middle of a row or card the
   // drop makes the task its subtask; below the last one (the group's free space) a subtask becomes a top-level task.
+  // Caches item geometry across dragover events and invalidates on scroll/leave/dragend (`PERF-12`).
   acceptDrops(container, body, key) {
+    if (this.board && !this.boardDragScrollBound) {
+      this.boardDragScrollBound = true;
+      this.board.addEventListener("scroll", () => { this.dragScrollGen = (this.dragScrollGen || 0) + 1; }, { passive: true });
+    }
     const itemsOf = () => body ? [...body.children].filter(node => node.dataset?.taskId && node.dataset.taskId !== this.plugin.dragged) : [];
-    const slot = event => {
-      const items = itemsOf(), index = items.findIndex(node => { const box = node.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
-      const into = items.find(node => {
-        const box = node.getBoundingClientRect(), edge = box.height * (1 - INTO) / 2;
-        return event.clientX >= box.left && event.clientX <= box.right && event.clientY > box.top + edge && event.clientY < box.bottom - edge;
-      }) || null;
-      const last = items.at(-1)?.getBoundingClientRect(), free = !body || !items.length || (Boolean(last) && event.clientY > last.bottom);
-      return { items, index: index < 0 ? items.length : index, into, free };
+    let cache = null;
+    const invalidate = () => { cache = null; };
+    body?.addEventListener("scroll", invalidate, { passive: true });
+    const measure = () => {
+      if (!body || !body.offsetParent) return null;
+      const items = itemsOf();
+      const boxes = items.map(node => {
+        const box = node.getBoundingClientRect();
+        return {
+          node,
+          top: box.top,
+          bottom: box.bottom,
+          midY: box.top + box.height / 2,
+          left: box.left,
+          right: box.right,
+          edge: box.height * (1 - INTO) / 2,
+          offsetTop: node.offsetTop,
+          offsetHeight: node.offsetHeight,
+        };
+      });
+      const gap = parseFloat(body.ownerDocument?.defaultView?.getComputedStyle?.(body).rowGap) || 0;
+      const lastBottom = boxes.length ? boxes.at(-1).bottom : null;
+      return { items, boxes, gap, lastBottom, dragged: this.plugin.dragged, scrollGen: this.dragScrollGen || 0 };
     };
+    const slot = (event, data = null) => {
+      const geom = data || (cache && cache.dragged === this.plugin.dragged && cache.scrollGen === (this.dragScrollGen || 0)
+        ? cache : (cache = measure()));
+      if (!geom) return { items: [], boxes: [], gap: 0, index: 0, into: null, free: true };
+      const { items, boxes, gap, lastBottom } = geom;
+      const index = boxes.findIndex(box => event.clientY < box.midY);
+      const intoBox = boxes.find(box =>
+        event.clientX >= box.left && event.clientX <= box.right &&
+        event.clientY > box.top + box.edge && event.clientY < box.bottom - box.edge) || null;
+      const free = !body || !boxes.length || (lastBottom !== null && event.clientY > lastBottom);
+      return { items, boxes, gap, index: index < 0 ? items.length : index, into: intoBox?.node || null, free };
+    };
+    container.addEventListener("dragenter", () => { invalidate(); });
     container.addEventListener("dragover", event => {
       if (!this.plugin.dragged || !this.plugin.snapshot().canWrite) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
       container.classList.add("is-drop-target");
       if (!body || !body.offsetParent) return;
-      const { items, index, into } = slot(event), doc = body.ownerDocument;
+      const { items, boxes, gap, index, into } = slot(event), doc = body.ownerDocument;
       this.markDropInto(into);
       if (into) { this.dropLine?.remove(); return; }
       const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });
       if (line.parentNode !== body) body.appendChild(line);
-      const gap = parseFloat(doc.defaultView?.getComputedStyle?.(body).rowGap) || 0, below = items[index], above = items[index - 1];
+      const below = boxes[index], above = boxes[index - 1];
       // Kept inside the scroll box: above the first row the line would otherwise be clipped.
       line.style.top = `${Math.max(2, below ? below.offsetTop - gap / 2 - 1 : above ? above.offsetTop + above.offsetHeight + gap / 2 - 1 : 6)}px`;
     });
     container.addEventListener("dragleave", event => {
       if (container.contains(event.relatedTarget)) return;
+      invalidate();
       container.classList.remove("is-drop-target");
       if (body && this.dropInto && body.contains(this.dropInto)) this.clearDropInto();
       if (body && this.dropLine?.parentNode === body) this.dropLine.remove();
     });
     container.addEventListener("drop", event => {
       event.preventDefault();
+      invalidate();
       container.classList.remove("is-drop-target");
       this.dropLine?.remove();
       this.clearDropInto();
       const id = this.plugin.dragged, expectedHeads = this.plugin.dragHeads;
       this.plugin.dragged = null; this.plugin.dragHeads = null;
       if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
-      const { items, index, into, free } = slot(event);
+      const { items, index, into, free } = slot(event, measure());
       if (into) { void this.runTask("Make subtask", () => this.nestTask(id, into.dataset.taskId, expectedHeads, key)); return; }
       void this.runTask("Move task", () => this.dropTask(id, key, items[index]?.dataset.taskId || body?.nextHidden?.() || null, expectedHeads, free));
     });
