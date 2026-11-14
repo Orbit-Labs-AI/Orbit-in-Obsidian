@@ -49,7 +49,7 @@
 const { Notice } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const w = require("../../orbit-collab-core/ui-widgets");
-const { t, language, registerCatalogs } = require("../../orbit-collab-core/i18n");
+const { t, language, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 registerCatalogs?.([{ "No widgets on the board.": "面板上没有组件。" }]);
 const { addDays } = require("../../orbit-collab-core/stats");
 const { frameBatched } = require("../../orbit-collab-core/schedule");

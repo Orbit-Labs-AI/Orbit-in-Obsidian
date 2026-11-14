@@ -3,7 +3,7 @@
 // in the leaf the member's setting or the click names, comment threads, tasks and decisions in their own views.
 const { revealChange } = require("../../orbit-collab-core/changes");
 const { openPlace, clickMode } = require("../../orbit-collab-core/reveal");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { isNews, CANDIDATES, basename, record, reviewUi } = require("./common");
 // The navigation matrix shared with Identity's reminder service, and the excerpt builder, loaded on first use.
 const navigation = () => require("../../orbit-collab-core/reminders");

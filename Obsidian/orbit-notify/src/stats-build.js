@@ -11,7 +11,7 @@ const {
 } = require("../../orbit-collab-core/stats");
 const { agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { personColor } = require("../../orbit-collab-core/person-style");
-const { validLogin } = require("../../orbit-collab-core/core");
+const { validLogin } = require("../../orbit-core/runtime/login");
 const {
   METRICS, SCORE, LINK_WEIGHTS, ACTIVE, NOTICE_KINDS,
   CREATED, DELETED, TYPED, SMALL, BULK, ASSISTED, AGENT_PAGE, AGENT_KNOWN, FLAGS,

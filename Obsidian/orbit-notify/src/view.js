@@ -3,13 +3,13 @@
 // suite's UI kit (orbit-collab-core/ui-kit.js, 0.1.0-dev.6); its rows keep their cards.
 const { ItemView, Menu, Component, MarkdownRenderer, Keymap } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { sanitizeRenderedDom } = require("../../orbit-core/markdown/safe-markdown");
+const { sanitizeRenderedDom, escapeHtmlOutsideCode } = require("../../orbit-core/markdown/safe-markdown");
 const { displayName, activityText, reminderText, quote, plainText, plainTitle } = require("../../orbit-collab-core/notifications");
 const { MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
 const { mentionSpans } = require("../../orbit-collab-core/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { isPersonalTaskPath } = require("../../orbit-collab-core/personal-tasks");
-const { t, language } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-core/runtime/i18n");
 const { relativeTime } = kit;
 const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-list");
@@ -973,24 +973,24 @@ class ReminderView extends ItemView {
           if (mine.includes(option.id)) { control.classList.add("is-current"); control.setAttribute("aria-pressed", "true"); }
         }
         add("vote", "Cast your vote", (_control, event) => plugin.openDecision(row.targetId, { ballot: true, sourcePath: docPath, event }), { icon: "vote", archive: true });
-      } else if (decisions || !docPath) {
+      } else if (decisions) {
         add("vote", "Cast your vote", (_control, event) => plugin.openDecision(row.targetId, { ballot: true, sourcePath: docPath, event }), { primary: true, archive: true });
-      } else {
+      } else if (docPath) {
         add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
       }
     }
     else if (category === "draft") {
       const docPath = record(api, "decision", row.targetId)?.values?.document || row.sourcePath || "";
-      if (plugin.decisionsApi() || !docPath) add("start", "Start voting", (_control, event) => plugin.openDecision(row.targetId, { sourcePath: docPath, event }), { primary: true });
-      else add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
+      if (plugin.decisionsApi()) add("start", "Start voting", (_control, event) => plugin.openDecision(row.targetId, { sourcePath: docPath, event }), { primary: true });
+      else if (docPath) add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
     }
     // Ending a vote happens in the dialog: decision-close stays until the vote is closed (opening the dialog is not the end).
     else if (["expired", "decision-close"].includes(category) && !facts.archived) {
       const docPath = record(api, "decision", row.targetId)?.values?.document || row.sourcePath || "";
-      if (plugin.decisionsApi() || !docPath) add("close", "End voting", (_control, event) => plugin.openDecision(row.targetId, { sourcePath: docPath, event }), { primary: true, archive: category === "expired" });
-      else add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
+      if (plugin.decisionsApi()) add("close", "End voting", (_control, event) => plugin.openDecision(row.targetId, { sourcePath: docPath, event }), { primary: true, archive: category === "expired" });
+      else if (docPath) add("open", "Open document", (_control, event) => plugin.openPath(docPath, 0, api, event), { primary: true });
     }
-    else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
+    else if (category === "sync-conflict" && typeof plugin.syncApi()?.openConflict === "function") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
     else if (category === "release-update") {
       // Copying the prompt is the step that leads to the update; the button confirms in place.
       const copy = !plugin.releaseOf(row.targetId)?.prompt ? null : add("copy", "Copy update prompt", async control => {
@@ -1059,7 +1059,8 @@ class ReminderView extends ItemView {
       more.addEventListener("click", event => { event.stopPropagation(); if (this.expanded.has(id)) this.expanded.delete(id); else this.expanded.add(id); entry.collapsed = 0; this.measure(entry); });
       this.excerpts.set(key, entry); this.addChild(component); this.bodies.set(body, entry); this.observer?.observe(body);
       const target = doc.createElement("div");
-      entry.ready = this.rendering(() => (this.excerpts.has(key) ? MarkdownRenderer.render(this.app, source.text, target, source.sourcePath || "", component) : null)).then(() => {
+      const safeMarkdown = escapeHtmlOutsideCode(source.text);
+      entry.ready = this.rendering(() => (this.excerpts.has(key) ? MarkdownRenderer.render(this.app, safeMarkdown, target, source.sourcePath || "", component) : null)).then(() => {
         if (!this.excerpts.has(key)) return;
         sanitizeRenderedDom(target);
         // Task checkboxes in an excerpt are pictures of the note, never controls: a click on them opens the row (0.1.0).

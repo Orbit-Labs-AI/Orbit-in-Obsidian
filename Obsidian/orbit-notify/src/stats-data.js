@@ -12,7 +12,8 @@ const { inStore } = require("../../orbit-collab-core/store-layout");
 const { agentFolderOf, spellAs, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { personColor } = require("../../orbit-collab-core/person-style");
 const { reviewPagePath } = require("../../orbit-collab-core/notifications");
-const { decisionState, validLogin } = require("../../orbit-collab-core/core");
+const { decisionState } = require("../../orbit-core/collab/decisions-tally");
+const { validLogin } = require("../../orbit-core/runtime/login");
 
 const records = require("./stats-records");
 const { buildStats, statsView } = require("./stats-build");

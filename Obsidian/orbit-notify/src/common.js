@@ -5,8 +5,8 @@ const paths = require("path");
 const { Platform, setIcon } = require("obsidian");
 const { ACCEPTANCE } = require("../../orbit-collab-core/notifications");
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES } = require("../../orbit-collab-core/notify-sections");
-const { validLogin } = require("../../orbit-collab-core/core");
-const { language } = require("../../orbit-collab-core/i18n");
+const { validLogin } = require("../../orbit-core/runtime/login");
+const { language } = require("../../orbit-core/runtime/i18n");
 const VIEW = "orbit-notify-inbox", DEVICE = "orbit-notify-device", RELEASES = "orbit-notify-releases", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
 // Panes: a section's share of the height stays within these bounds, and an open pane is never dragged below PANE_MIN
 // pixels (the kit's min-height); first-seen times are kept for this many rows.

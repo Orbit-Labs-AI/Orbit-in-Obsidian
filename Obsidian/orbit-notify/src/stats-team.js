@@ -9,8 +9,8 @@
 const { setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const w = require("../../orbit-collab-core/ui-widgets");
-const { t } = require("../../orbit-collab-core/i18n");
-const { STATUSES } = require("../../orbit-collab-core/core");
+const { t } = require("../../orbit-core/runtime/i18n");
+const { STATUSES } = require("../../orbit-core/collab/core-constants");
 const { SMALL_EDIT_WORDS, LINK_WEIGHTS } = require("./stats-data");
 
 // The default board's version: a layout a member saved under another version gives way to the default.

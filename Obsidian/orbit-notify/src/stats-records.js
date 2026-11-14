@@ -16,7 +16,7 @@ const { isPersonalTaskPath, MEMBER_FILE } = require("../../orbit-collab-core/per
 const { agentFolderOf } = require("../../orbit-collab-core/vault-paths");
 const { reviewPagePath } = require("../../orbit-collab-core/notifications");
 const { reviewRequester } = require("../../orbit-collab-core/review-state");
-const { validLogin } = require("../../orbit-collab-core/core");
+const { validLogin } = require("../../orbit-core/runtime/login");
 
 const METRICS = Object.freeze([
   "pages", "created", "deleted", "words", "removed", "agentPages", "agentWords", "agentRemoved",

@@ -4,12 +4,12 @@
 const { Modal } = require("obsidian");
 const { rowId } = require("../../orbit-collab-core/notifications");
 const { archivedPath, protectedPath, safePath } = require("../../orbit-collab-core/markdown");
-const { validLogin } = require("../../orbit-collab-core/core");
+const { validLogin } = require("../../orbit-core/runtime/login");
 const { digest } = require("../../orbit-collab-core/markdown");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { openPlace } = require("../../orbit-collab-core/reveal");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { RELEASES, DAY, HASH, readGitHeadSignature } = require("./common");
 // Release records: `<tool>-v<version>.json` with exactly the fields below (CONTRACT, release records).
 const RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;

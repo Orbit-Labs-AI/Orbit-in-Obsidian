@@ -7,12 +7,13 @@ const { todoSection, activitySection } = require("../../orbit-collab-core/notify
 const { archivedPath, hiddenPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = require("../../orbit-collab-core/markdown");
 const { mayResend, notifyRound, mentionText } = require("../../orbit-collab-core/activity");
 const { configurePermissions } = require("../../orbit-collab-core/permissions");
-const { validLogin, decisionState } = require("../../orbit-collab-core/core");
+const { decisionState } = require("../../orbit-core/collab/decisions-tally");
+const { validLogin } = require("../../orbit-core/runtime/login");
 const { inStore, place, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
 const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
-const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
+const { t, language, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { useGitLogger, GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
@@ -25,6 +26,146 @@ const { Navigation } = require("./navigate");
 const { Releases } = require("./releases");
 const { BulletinView, Bulletin, BULLETIN, bulletinState } = require("./bulletin");
 const { Stats } = require("./stats-data");
+
+// Register only the core catalogs actually used by Orbit Notify (`PERF-03`), plus local strings
+// shared with reminder/trajectory/activity messages outside those eight base catalogs.
+const LOCAL_CATALOG = Object.freeze({
+  "@All": "@所有人",
+  "Admin": "管理员",
+  "All identified members": "所有成员",
+  "All members": "全部成员",
+  "All votes are in: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
+  "Archive": "归档",
+  "Assigned to you": "指派给你",
+  "Broke the tie: {option}": "拍板：{option}",
+  "Change history": "变更历史",
+  "Cleared": "已清空",
+  "Closed decisions": "已结束的决策",
+  "Counting": "计票中",
+  "Deadline needs confirmation": "截止日期待确认",
+  "Decision": "决策",
+  "Decision requested": "请你做决定",
+  "Dismiss": "关闭提示",
+  "Document deleted": "文档已删除",
+  "Document review pending": "文档待审阅",
+  "Documents": "文档",
+  "Draft decision needs owner action": "决策草稿待你处理",
+  "Due soon": "即将到期",
+  "Due {date}": "截止 {date}",
+  "Edited after your vote: review it and vote again": "你投票后已修改，请重新查看并投票",
+  "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
+  "End voting": "结束投票",
+  "Everyone": "所有人",
+  "Folder": "文件夹",
+  "Group by": "分组",
+  "Just now": "刚刚",
+  "Linked task unavailable": "关联任务不可用",
+  "Loading history…": "正在读取记录…",
+  "Local reminders are not ready.": "本机提醒尚未就绪。",
+  "Member": "成员",
+  "Members": "成员",
+  "Mentioned in a comment": "评论中有人提及你",
+  "Mentioned or assigned": "有人提及你或指派给你",
+  "More": "更多",
+  "More actions": "更多操作",
+  "My reminders": "我的提醒",
+  "Name": "名称",
+  "No minimum": "不限",
+  "No pending reminders.": "暂无待处理的提醒。",
+  "No votes by the deadline: the vote now runs until {date}": "截止时无人投票，投票已延长到 {date}",
+  "No votes by the deadline: the vote waits until decision editing is switched on": "截止时无人投票；团队开启决策编辑后才会自动延长",
+  "No widgets on the board.": "面板上没有组件。",
+  "Not set": "未设置",
+  "Open item": "打开条目",
+  "Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.": "Orbit 无法读取 {path} 中旧的提醒已读记录，因此没有迁移到你的账号；该文件保持原样。",
+  "Orbit: {count} new reminder(s). Open Show my reminders to review them.": "Orbit：有 {count} 条新提醒。请运行“查看我的提醒”命令查看。",
+  "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
+  "Other leads, waiting for the owner": "「其他」领先，等待发起人决定",
+  "Overdue": "已逾期",
+  "Reminder changed or disappeared; refresh before acknowledging it.": "提醒已更改或消失；请刷新后再标为已读。",
+  "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
+  "Reminders unavailable": "提醒暂不可用",
+  "Reminders: {count}": "提醒：{count}",
+  "Remove {name}": "移除 {name}",
+  "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
+  "Resolved": "已解决",
+  "Restore": "恢复",
+  "Set due date": "设置截止日期",
+  "Show {count} more": "再显示 {count} 条",
+  "Showing the first 200 reminders. Acknowledge reviewed items to see more.": "当前显示前 200 条提醒。把已查看的提醒标为已读后可查看更多。",
+  "Start voting": "开始投票",
+  "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
+  "This decision was deleted.": "这项决策已被删除。",
+  "This task is no longer available.": "此任务已不可用。",
+  "Tied": "平票",
+  "Tied at the deadline: break the tie": "截止时平票，请你拍板",
+  "Tied at the deadline: you can break the tie once decision editing is switched on": "截止时平票；团队开启决策编辑后你才能拍板",
+  "Tied, waiting for {name}": "平票，等待 {name} 拍板",
+  "Too few voters by the deadline: the vote now runs until {date}": "截止时投票人数未达到最少人数，投票已延长到 {date}",
+  "Too few voters by the deadline: the vote waits until decision editing is switched on": "截止时投票人数未达到最少人数；团队开启决策编辑后才会自动延长",
+  "Unavailable outcome": "未知选项",
+  "Untitled": "未命名",
+  "Update and enable Orbit Identity first.": "请先更新并启用 Orbit Identity。",
+  "Vault root": "仓库根目录",
+  "View on the board": "在看板中查看",
+  "Vote": "投票",
+  "Voting ended at the deadline": "投票已截止",
+  "Voting has ended: open it to see the result": "投票已截止，点击查看结果",
+  "Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.": "你的提醒。标为已读后，你的所有设备同步后都会归档它；其他成员只看到各自的提醒。",
+  "Your vote is requested": "邀请你投票",
+  "Your vote no longer counts after an edit: vote again": "修改后你的投票已失效，请重新投票",
+  "{columns} × {rows}": "{columns} × {rows}",
+  "{count} replies": "{count} 条回复",
+  "{count} votes": "{count} 票",
+  "{field}: {changes}": "{field}：{changes}",
+  "{field}: {from} → {to}": "{field}：{from} → {to}",
+  "{field}: {value}": "{field}：{value}",
+});
+
+const CORE_CATALOGS = [
+  require("../../orbit-core/locales/collab/notify"),
+  require("../../orbit-core/locales/collab/notify-sections"),
+  require("../../orbit-core/locales/collab/stats"),
+  require("../../orbit-core/locales/collab/changes"),
+  require("../../orbit-core/locales/collab/reviews"),
+  require("../../orbit-core/locales/collab/common"),
+  require("../../orbit-core/locales/collab/ui-dialogs"),
+  require("../../orbit-core/locales/collab/ui-widgets"),
+  LOCAL_CATALOG,
+];
+
+function ensureCatalogs() {
+  registerCatalogs(CORE_CATALOGS);
+}
+
+function normalizeLanguageTag(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "";
+  if (raw.startsWith("zh")) return "zh-CN";
+  if (raw.startsWith("en")) return "en";
+  return "en";
+}
+
+function resolveLanguage(app) {
+  try {
+    const resolved = normalizeLanguageTag(app?.plugins?.plugins?.["orbit-identity"]?.settings?.language);
+    if (resolved) return resolved;
+  } catch {}
+  try {
+    const obsidian = require("obsidian");
+    if (typeof obsidian?.getLanguage === "function") {
+      const resolved = normalizeLanguageTag(obsidian.getLanguage());
+      if (resolved) return resolved;
+    }
+  } catch {}
+  try {
+    const resolved = normalizeLanguageTag(app?.vault?.getConfig?.("language"));
+    if (resolved) return resolved;
+  } catch {}
+  return "zh-CN";
+}
+
+ensureCatalogs();
 // A reminder snapshot serves its epoch for at most this long (release records and plugin versions fire no event).
 const SNAPSHOT_MS = 30000;
 // A start (0.1.0-dev.6): until the first background cycle succeeds, and for at most START_QUIET_MS after the layout is
@@ -151,7 +292,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
     // Admins (Identity's list) may edit others' items; the shared permission checks of this bundle ask Identity.
     configurePermissions?.({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
-    configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    ensureCatalogs();
+    configureI18n(() => resolveLanguage(this.app));
     // Account state, release records and event files follow the vault's store layout; a switch redraws the views.
     await followLayout(this, async () => { this.releaseCache?.clear(); await reloadAccountStates(); this.changed(); });
     this.notifier = createNotifier({ Notification: globalThis.Notification, onError: result => { if (this.active) { this.lastError = result.message; this.changed(); } } });
