@@ -22234,7 +22234,8 @@ module.exports = {
   "Enforce the rules": "启用规则",
   "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 会拒绝在那里新建、移动、重命名或删除，Orbit Sync 会把这类修改留在成员的设备上、不同步给团队，这类页面也不能发布到仓库。已设置 {count} 条规则。",
   "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
-  "The index folder, which no build uses any more": "已没有版本使用的索引文件夹"
+  "The index folder, which no build uses any more": "已没有版本使用的索引文件夹",
+  "Retired deleted-document log record": "已停用的已删除文档日志记录"
 };
 
 },

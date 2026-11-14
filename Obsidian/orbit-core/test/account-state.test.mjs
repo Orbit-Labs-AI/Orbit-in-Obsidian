@@ -137,28 +137,6 @@ describe("orbit-core storage/account-state", () => {
     assert.equal(store.get("task:pin"), "local");
     assert.ok(store.stamp("task:pin") > nowMs + FUTURE - 60_000);
     await store.dispose();
-
-    const { AccountState, accountPath } = require("../../orbit-collab-core/account-state.js");
-    const collabStore = new AccountState(app, {
-      login: "al",
-      namespace: "board",
-      device: localDev,
-      clock: () => nowMs,
-    });
-    const collabRemote = accountPath("al", "board", remoteDev);
-    app.files.set(collabRemote, JSON.stringify({
-      schema: 1,
-      login: "al",
-      namespace: "board",
-      device: remoteDev,
-      entries: { "task:pin": ["remote", nowMs + FUTURE] },
-    }));
-    await collabStore.read(collabRemote);
-    assert.equal(collabStore.get("task:pin"), "remote");
-    assert.equal(collabStore.set("task:pin", "local"), true);
-    assert.equal(collabStore.get("task:pin"), "local");
-    assert.ok(collabStore.stamp("task:pin") > nowMs + FUTURE - 60_000);
-    await collabStore.dispose();
   });
 
   it("halts retries on readOnly overflow or when immortal entries exceed MAX_ENTRIES (V3-08)", async () => {

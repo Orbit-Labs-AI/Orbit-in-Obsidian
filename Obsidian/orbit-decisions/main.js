@@ -56,7 +56,17 @@ const DECISION_LOCALES = [
   __orbitUse("orbit-core/locales/collab/reviews.js"),
   __orbitUse("orbit-core/locales/collab/ui-dialogs.js"),
   __orbitUse("orbit-core/locales/collab/ui-widgets.js"),
-  { "Document deleted": "文档已删除" },
+  Object.freeze({
+    "Choose the required number of options.": "请选择规定数量的选项。",
+    "Decision editing is not switched on for this team yet.": "团队尚未开启决策编辑。",
+    "Document deleted": "文档已删除",
+    "Loading…": "正在加载…",
+    "Open task source note": "打开任务原笔记",
+    "Show {count} older decisions": "显示更早的 {count} 项决策",
+    "This decision is archived. Restore it before changing it, voting or commenting.": "该决策已归档。请先恢复，再修改、投票或评论。",
+    "This identity is not eligible for this decision.": "你不在这项决策的可投票成员中。",
+    "Unknown ballot option.": "未知的投票选项。",
+  }),
 ];
 registerCatalogs(DECISION_LOCALES);
 // Ending a vote (results.js), lists as options (lists.js), where a block may go (placement.js) and the quick vote (quick.js).
@@ -18295,7 +18305,8 @@ module.exports = {
   "Enforce the rules": "启用规则",
   "Off: notes show who is in charge and a notice, nothing is locked. On: members who may not edit a note get it read-only, Orbit Split View refuses to create, move, rename or delete there, Orbit Sync holds such a change on their device instead of sharing it, and such a page cannot be published to a repository. {count} rule(s) are set.": "关闭：笔记显示负责人和提示，不锁定任何内容。开启：没有编辑权限的成员打开笔记时为只读，Orbit Split View 会拒绝在那里新建、移动、重命名或删除，Orbit Sync 会把这类修改留在成员的设备上、不同步给团队，这类页面也不能发布到仓库。已设置 {count} 条规则。",
   "Other leads at the deadline: decide the outcome": "截止时“其他”领先：请决定结果",
-  "The index folder, which no build uses any more": "已没有版本使用的索引文件夹"
+  "The index folder, which no build uses any more": "已没有版本使用的索引文件夹",
+  "Retired deleted-document log record": "已停用的已删除文档日志记录"
 };
 
 },

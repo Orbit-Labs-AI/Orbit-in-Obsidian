@@ -2,10 +2,12 @@
 
 // Board-only Chinese translations for strings borrowed from non-board core catalogs or added locally (`PERF-03`).
 const LOCAL_CATALOG = Object.freeze({
+  "1 comment": "1 条评论",
   "Access rules are still loading. Wait a moment and try again.": "权限规则仍在加载中，请稍候再试。",
   "Add": "添加",
   "Admin": "管理员",
   "All identified members": "所有成员",
+  "Authors": "作者",
   "Broke the tie: {option}": "拍板：{option}",
   "Change": "更改",
   "Change history": "变更历史",

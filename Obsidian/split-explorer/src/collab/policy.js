@@ -609,14 +609,28 @@ class PolicyController {
         .onClick(() => access.openDialog(item.path)));
     }
     const projects = this.projectsApi();
-    if (item instanceof TFolder && typeof projects?.projectAt === 'function') {
-      const project = projects.projectAt(item.path);
-      if (project && typeof projects.openWorkspace === 'function') {
+    if (item instanceof TFolder && typeof projects?.projectOf === 'function' && typeof projects?.open === 'function') {
+      let project = null;
+      try {
+        project = projects.projectOf(item.path);
+      } catch {
+        project = null;
+      }
+      if (project && typeof project.folder === 'string' && project.folder.toLowerCase() === item.path.toLowerCase()) {
         menu.addItem((menuItem) => own(menuItem)
           .setSection('action')
           .setTitle(t.projectMenu)
           .setIcon('folder-kanban')
-          .onClick(() => projects.openWorkspace(project)));
+          .onClick(() => {
+            try {
+              const result = projects.open({ project: typeof project.id === 'string' ? project.id : project });
+              if (typeof result?.catch === 'function') {
+                result.catch((error) => this.plugin.suite?.report?.('warn', 'projects.open', undefined, { error: String(error?.message || error || '') }));
+              }
+            } catch (error) {
+              this.plugin.suite?.report?.('warn', 'projects.open', undefined, { error: String(error?.message || error || '') });
+            }
+          }));
       }
     }
   }

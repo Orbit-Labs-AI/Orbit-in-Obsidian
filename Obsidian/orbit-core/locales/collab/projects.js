@@ -6,6 +6,7 @@ module.exports = {
   "Pull requests": "拉取请求",
   "Issues": "议题",
   "Published": "已发布",
+  "Related to me": "与我相关",
   "Everyone": "所有人",
   "Merged": "已合并",
   "Review requested": "请你审阅",

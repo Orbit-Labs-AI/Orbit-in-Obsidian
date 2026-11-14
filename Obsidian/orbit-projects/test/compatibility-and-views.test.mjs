@@ -38,6 +38,17 @@ test("V2-COMP-01: catalog resolves language standalone without orbit-identity an
         if (val === key && key !== "GitHub") missing.push(`${file}: ${key}`);
       }
     }
+    for (const key of [
+      "Pull requests", "Issues", "Published",
+      "Related to me", "Everyone", "All",
+      "GitHub state: Open", "GitHub state: Closed",
+      "a pasted token", "the GitHub CLI", "the Git credential",
+      "GitHub did not accept the token.", "GitHub's rate limit is reached.",
+      "The repository is private or does not exist for this account.",
+      "GitHub refused the request.", "GitHub could not be reached.", "GitHub answered with an error.",
+    ]) {
+      if (t(key) === key) missing.push(`dynamic: ${key}`);
+    }
     assert.deepEqual(missing, [], `Missing zh-CN translations:\n${missing.join("\n")}`);
 
     obsidianState.language = "en";

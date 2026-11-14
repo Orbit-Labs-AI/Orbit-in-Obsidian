@@ -175,6 +175,7 @@ module.exports = Object.assign(
     "Orbit Personal reloaded during this action. Try again.": "操作期间 Orbit Personal 重新加载了，请重试。",
     "No pages wait for your review. Choose All to see the others.": "没有等你审阅的页面。选择“全部”可查看其他页面。",
     "No pages are under review. A page waits for your review when its properties hold status: review.": "没有审阅中的页面。页面属性含有 status: review 时，会在这里等你审阅。",
+    "Rank": "顺序值",
     "Removed the task": "移除了任务",
     "Unarchived": "已取消归档"
   },

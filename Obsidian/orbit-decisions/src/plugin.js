@@ -28,7 +28,17 @@ const DECISION_LOCALES = [
   require("../../orbit-core/locales/collab/reviews"),
   require("../../orbit-core/locales/collab/ui-dialogs"),
   require("../../orbit-core/locales/collab/ui-widgets"),
-  { "Document deleted": "文档已删除" },
+  Object.freeze({
+    "Choose the required number of options.": "请选择规定数量的选项。",
+    "Decision editing is not switched on for this team yet.": "团队尚未开启决策编辑。",
+    "Document deleted": "文档已删除",
+    "Loading…": "正在加载…",
+    "Open task source note": "打开任务原笔记",
+    "Show {count} older decisions": "显示更早的 {count} 项决策",
+    "This decision is archived. Restore it before changing it, voting or commenting.": "该决策已归档。请先恢复，再修改、投票或评论。",
+    "This identity is not eligible for this decision.": "你不在这项决策的可投票成员中。",
+    "Unknown ballot option.": "未知的投票选项。",
+  }),
 ];
 registerCatalogs(DECISION_LOCALES);
 // Ending a vote (results.js), lists as options (lists.js), where a block may go (placement.js) and the quick vote (quick.js).

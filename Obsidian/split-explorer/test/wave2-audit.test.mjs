@@ -1069,3 +1069,68 @@ test("split-explorer E2E parity: createRefusal strings, owner tooltips inheritan
   plugin.applyLanguage();
   plugin.suite.onUnload();
 });
+
+test("split-explorer folder context menu opens exact bound project via orbit-projects api.projectOf/open", () => {
+  const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
+  const tree = vault([
+    "产品与研发/示例项目/设计/接口.md",
+  ]);
+  const projectFolder = tree.get("产品与研发/示例项目");
+  const nestedFolder = tree.get("产品与研发/示例项目/设计");
+
+  const opened = [];
+  const projectsApi = {
+    version: 1,
+    projectOf: (folderPath) => {
+      if (String(folderPath).startsWith("产品与研发/示例项目")) {
+        return { id: "demo", name: "示例项目", folder: "产品与研发/示例项目" };
+      }
+      return null;
+    },
+    open: (opts) => { opened.push(opts); },
+  };
+
+  const plugin = new SplitExplorerPlugin();
+  plugin.app = {
+    vault: {
+      adapter: { exists: async () => false },
+      getRoot: () => tree.root,
+      getAbstractFileByPath: (p) => tree.get(p) ?? null,
+    },
+    plugins: {
+      getPlugin: (id) => (id === "orbit-projects" ? { api: projectsApi } : null),
+    },
+  };
+  plugin.settings = plugin.sanitize({ layout: "panes" });
+  plugin.applyLanguage();
+
+  const collectMenu = (target) => {
+    const items = [];
+    const menu = {
+      addItem(fn) {
+        let onClick = null;
+        let title = "";
+        const entry = {
+          setSection: () => entry,
+          setTitle: (val) => { title = val; return entry; },
+          setIcon: () => entry,
+          onClick: (cb) => { onClick = cb; return entry; },
+        };
+        fn(entry);
+        items.push({ title, onClick });
+        return menu;
+      },
+    };
+    plugin.suite.policy.addSingleItemMenus(menu, target, (x) => x);
+    return items;
+  };
+
+  const exactItems = collectMenu(projectFolder);
+  const projectEntry = exactItems.find((item) => item.title === "打开项目工作区");
+  assert.ok(projectEntry, "Exact bound folder menu should include 打开项目工作区");
+  projectEntry.onClick();
+  assert.deepEqual(opened, [{ project: "demo" }]);
+
+  const nestedItems = collectMenu(nestedFolder);
+  assert.equal(nestedItems.some((item) => item.title === "打开项目工作区"), false, "Nested subfolder inside project should not show 打开项目工作区");
+});

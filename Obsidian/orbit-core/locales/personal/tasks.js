@@ -116,5 +116,16 @@ module.exports = {
   "Invalid personal task priority.": "个人任务的优先级无效。",
   "Invalid personal task related tasks.": "个人任务的关联任务无效。",
   "Invalid task history line.": "任务历史中有一行无效。",
-  "This checkbox is longer than its title shows. Edit it in its note.": "这个复选框的文字比标题能显示的更长，请在它所在的笔记里编辑。"
+  "This checkbox is longer than its title shows. Edit it in its note.": "这个复选框的文字比标题能显示的更长，请在它所在的笔记里编辑。",
+  "Task content has an unclosed code fence.": "任务内容中有未闭合的代码块。",
+  "Invalid title.": "标题无效。",
+  "Invalid description.": "说明无效。",
+  "Invalid project.": "项目无效。",
+  "Invalid cycle.": "周期无效。",
+  "Invalid due.": "截止日期无效。",
+  "Invalid note.": "关联笔记无效。",
+  "Invalid labels.": "标签无效。",
+  "Invalid blockedBy.": "前置任务无效。",
+  "Invalid watchedFolders; use safe vault-relative folder paths.": "扫描范围文件夹无效；请使用安全的库内相对文件夹路径。",
+  "Invalid excludedFolders; use safe vault-relative folder paths.": "排除文件夹无效；请使用安全的库内相对文件夹路径。"
 };

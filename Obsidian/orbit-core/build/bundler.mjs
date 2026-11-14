@@ -776,7 +776,7 @@ function makeObsidianStub() {
   };
 }
 
-async function evaluateBundleTranslators(bundle, { instantiate = true } = {}) {
+export async function evaluateBundleTranslators(bundle, { instantiate = true } = {}) {
   const nodeRequire = createRequire(import.meta.url);
   const obsidianStub = makeObsidianStub();
   const noopProxy = makeNoopProxy();

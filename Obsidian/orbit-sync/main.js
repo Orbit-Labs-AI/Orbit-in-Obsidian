@@ -36,6 +36,7 @@ const LOCAL_CATALOG = Object.freeze({
   "Open full copy to compare": "打开完整副本进行对比",
   "Sync conflict": "同步冲突",
   "the maintainers": "维护者",
+  "untrusted configuration rolled back locally": "不受信任的配置已在本地回退",
 });
 
 const CATALOGS = [

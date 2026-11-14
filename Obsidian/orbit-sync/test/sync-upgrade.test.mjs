@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { execFile, execFileSync } from "node:child_process";
 
 const require = createRequire(import.meta.url);
@@ -1417,7 +1418,7 @@ test("PERF-07 (#93.7): localLogin caches by git config mtime/cycle and ConfigSyn
 });
 
 test("PERF-03: orbit-sync sources use orbit-core/runtime/i18n and cover every literal t(...) key", () => {
-  const srcDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../src");
+  const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
   const files = fs.readdirSync(srcDir).filter(name => name.endsWith(".js"));
   const missing = [];
   configureI18n(() => "zh-CN");

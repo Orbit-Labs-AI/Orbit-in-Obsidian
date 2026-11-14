@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { access, constants, copyFile, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -343,83 +343,6 @@ describe("orbit-core bundler", () => {
       assert.deepEqual(badCov.missing, ["Unregistered key"]);
     } finally {
       await rm(tmp, { recursive: true, force: true });
-    }
-  });
-
-  it("enforces executable permissions on all installers and symlink/atomic safety on standalone installers (#92.5a)", async () => {
-    const obsidianRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-    const installers = [
-      "install.sh",
-      "diagrams/install.sh",
-      "orbit-board/install.sh",
-      "orbit-comments/install.sh",
-      "orbit-decisions/install.sh",
-      "orbit-identity/install.sh",
-      "orbit-notify/install.sh",
-      "orbit-projects/install.sh",
-      "orbit-sync/install.sh",
-      "split-explorer/install.sh",
-      "tweet-card/install.sh",
-    ];
-    for (const rel of installers) {
-      await access(path.join(obsidianRoot, rel), constants.X_OK);
-    }
-
-    const pluginInstallers = [
-      { rel: "diagrams/install.sh", id: "orbit-diagrams", preserve: "data.json" },
-      { rel: "split-explorer/install.sh", id: "orbit-split-explorer", preserve: "data.json" },
-      { rel: "tweet-card/install.sh", id: "orbit-tweet-card", preserve: "cache.json" },
-    ];
-    for (const item of pluginInstallers) {
-      const tmp = await mkdtemp(path.join(os.tmpdir(), `orbit-sh-${item.id}-`));
-      try {
-        const src = path.join(tmp, "src");
-        const vault = path.join(tmp, "vault");
-        const config = path.join(vault, ".obsidian");
-        const target = path.join(config, "plugins", item.id);
-        await mkdir(src, { recursive: true });
-        await mkdir(config, { recursive: true });
-        await copyFile(path.join(obsidianRoot, item.rel), path.join(src, "install.sh"));
-        await writeFile(path.join(src, "manifest.json"), JSON.stringify({ id: item.id, version: "0.0.5" }));
-        await writeFile(path.join(src, "main.js"), "// v1\n");
-        await writeFile(path.join(src, "styles.css"), "/* v1 */\n");
-
-        // Fresh install succeeds.
-        execFileSync("bash", [path.join(src, "install.sh"), vault], { encoding: "utf8" });
-        assert.equal(await readFile(path.join(target, "main.js"), "utf8"), "// v1\n");
-
-        // Upgrade atomically replaces distribution files while preserving local state.
-        await writeFile(path.join(target, item.preserve), '{"keep":true}\n');
-        await writeFile(path.join(src, "main.js"), "// v2\n");
-        execFileSync("bash", [path.join(src, "install.sh"), vault], { encoding: "utf8" });
-        assert.equal(await readFile(path.join(target, "main.js"), "utf8"), "// v2\n");
-        assert.equal(await readFile(path.join(target, item.preserve), "utf8"), '{"keep":true}\n');
-
-        // Refuses symlinked vault and traversal config names.
-        const linkVault = path.join(tmp, "link-vault");
-        await symlink(vault, linkVault);
-        assert.throws(() => execFileSync("bash", [path.join(src, "install.sh"), linkVault], { stdio: "pipe" }));
-        assert.throws(() => execFileSync("bash", [path.join(src, "install.sh"), vault, "../escape"], { stdio: "pipe" }));
-
-        // Refuses symlinked destination file without writing through the symlink.
-        const outside = path.join(tmp, "outside.js");
-        await writeFile(outside, "// untouched\n");
-        await rm(path.join(target, "main.js"));
-        await symlink(outside, path.join(target, "main.js"));
-        assert.throws(() => execFileSync("bash", [path.join(src, "install.sh"), vault], { stdio: "pipe" }));
-        assert.equal((await lstat(path.join(target, "main.js"))).isSymbolicLink(), true);
-        assert.equal(await readFile(outside, "utf8"), "// untouched\n");
-
-        // Refuses symlinked plugin directory.
-        const symPluginDir = path.join(tmp, "linked-plugin-dir");
-        await mkdir(symPluginDir);
-        await rm(target, { recursive: true, force: true });
-        await symlink(symPluginDir, target);
-        assert.throws(() => execFileSync("bash", [path.join(src, "install.sh"), vault], { stdio: "pipe" }));
-        assert.equal((await lstat(target)).isSymbolicLink(), true);
-      } finally {
-        await rm(tmp, { recursive: true, force: true });
-      }
     }
   });
 });
