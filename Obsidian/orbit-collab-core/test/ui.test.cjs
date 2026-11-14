@@ -196,8 +196,9 @@ function decisionFixture() {
   return { child, record, api, plugin };
 }
 
-test("Decision essentials stay visible; properties sit beside them, the tie choice and context editor wait and references stay collapsed, without IDs", () => {
+test("Decision essentials stay visible; properties sit beside them, the tie choice and context editor wait and references stay collapsed, without IDs", async () => {
   const { child, record } = decisionFixture();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(child.bannerEl.hidden, true);
   assert.equal(child.advanced.open, false);
   assert.equal(child.sideEl.contains(child.factsEl), true);
@@ -244,11 +245,12 @@ test("Decision read failures disable Advanced writes while leaving refresh and c
   assert.equal(child.bannerEl.hidden, true); assert.equal(child.closeButton.disabled, false);
 });
 
-test("Outcome application shows the option label instead of its internal ID", () => {
+test("Outcome application shows the option label instead of its internal ID", async () => {
   const { plugin, api, record } = decisionFixture(); const get = api.get;
   record.values.status = "closed"; record.values.outcome = "a"; record.values.taskId = core.newId();
   api.get = (kind, id) => kind === "task" ? { values: { title: "Linked task", status: "todo" } } : get(kind, id);
   const modal = new Decisions.test.ApplyOutcomeModal(plugin, record.id); modal.onOpen();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(modal.contentEl.querySelectorAll("strong")[0].textContent, "Outcome");
   assert.ok(visibleText(modal.contentEl).includes("First approach"));
   assert.equal(visibleText(modal.contentEl).includes(record.id), false);

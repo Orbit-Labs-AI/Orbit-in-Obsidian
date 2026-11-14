@@ -249,7 +249,6 @@ function isSafeLinkUrl(value) {
 // `javascript:`, `vbscript:`, `data:`, etc.) from rendered DOM before insertion into live containers.
 function sanitizeRenderedDom(root) {
   if (!root || typeof root.querySelectorAll !== "function") return;
-  coreSanitizeDom(root, { extraBlockedTags: ["SVG", "MATH", "AUDIO", "VIDEO", "SOURCE", "PICTURE", "CANVAS"] });
   const nodes = [...root.querySelectorAll("*")];
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i], tag = node.tagName?.toLowerCase?.() || "";
@@ -284,6 +283,7 @@ function sanitizeRenderedDom(root) {
       }
     }
   }
+  coreSanitizeDom(root, { extraBlockedTags: ["SVG", "MATH", "AUDIO", "VIDEO", "SOURCE", "PICTURE", "CANVAS"] });
 }
 
 function renderMarkdown(owner, parent, text, app, sourcePath = "") {
@@ -314,6 +314,7 @@ function renderMarkdown(owner, parent, text, app, sourcePath = "") {
       if (owner.markdownViews.get(parent) !== entry) return;
       sanitizeRenderedDom(scratch);
       while (scratch.firstChild) target.appendChild(scratch.firstChild);
+      if (!target.firstChild && scratch.textContent) target.textContent = scratch.textContent;
     }).catch(fail);
   } catch (_) { fail(); }
 }
