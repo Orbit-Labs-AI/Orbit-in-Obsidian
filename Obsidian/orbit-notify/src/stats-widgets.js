@@ -13,7 +13,8 @@
 // speaks of series, scopes, sources, items and nodes only.
 //
 // A tile's context (stats-view.js context()): { stats, model, def, tile, body, scope, day, size, wide, high, choice,
-//   metrics(day?), previous(), values(metric), color(), series(), entry(id), dayIndex(), date(day, form), range(),
+//   metrics(day?), previous(), values(metric) (null on a day the result estimates), estimated(day), color(), series(),
+//   entry(id), dayIndex(), date(day, form), range(),
 //   against(), text(name, values), chart(item), setScope(id), setDay(day), choose(patch), explain(anchor), openFolder(path),
 //   height() }.
 const kit = require("../../orbit-collab-core/ui-kit");
@@ -122,10 +123,12 @@ function figure(ctx) {
   ctx.chart(charts.sparkline(wide ? box : ctx.body, { values: ctx.values(id), x: days.map(item => ctx.date(item.day, "day")), color: ctx.color(), seriesLabel: about.label || "", format: plain,
     height: wide ? null : 28, label: t("{name} per day", { name: about.label || def.title }) }));
 }
+// A day the result estimates counts in no figure: its line and its row have no value ("–"), as in the trend.
+const valueText = value => (value === null || value === undefined ? "–" : plain(value));
 function figureTable(ctx) {
-  const id = ctx.def.metric, about = ctx.model.metrics?.[id] || {};
-  return { columns: [{ id: "day", label: t("Day"), format: day => ctx.date(day, "long"), width: "minmax(0, 1.4fr)" }, { id: "value", label: about.label || ctx.def.title }],
-    rows: (ctx.stats.days || []).map(item => ({ day: item.day, value: num(pick(item, ctx.scope)[id]) })), sort: { id: "day", dir: "desc" } };
+  const id = ctx.def.metric, about = ctx.model.metrics?.[id] || {}, values = ctx.values(id);
+  return { columns: [{ id: "day", label: t("Day"), format: day => ctx.date(day, "long"), width: "minmax(0, 1.4fr)" }, { id: "value", label: about.label || ctx.def.title, align: "end", format: valueText }],
+    rows: (ctx.stats.days || []).map((item, index) => ({ day: item.day, value: values[index] })), sort: { id: "day", dir: "desc" } };
 }
 
 // ---- Score --------------------------------------------------------------------------------------------------------------
@@ -218,8 +221,8 @@ function heatmap(ctx) {
   const inRange = new Set((ctx.stats.days || []).map(item => item.day)), within = days.filter(item => inRange.has(item.day));
   const label = options.find(option => option.id === metric)?.label || "";
   // The busiest day is a day whose cell shows the metric itself: for the score, a day with a score (never one that shows
-  // pages changed); without such a day with a value, the fact is left out.
-  const comparable = metric === "score" ? within.filter(item => item.basis === "score") : within;
+  // pages changed), and never a day the result estimates; without such a day with a value, the fact is left out.
+  const comparable = (metric === "score" ? within.filter(item => item.basis === "score") : within).filter(item => ctx.estimated?.(item.day) !== true);
   const best = comparable.reduce((top, item) => (item.value > (top?.value ?? 0) ? item : top), null), { longest, current } = runs(days);
   const daysText = count => plural(count, "{count} day", "{count} days");
   // A tile wider than a year of cells puts the facts in a column beside the grid, else above it.
@@ -272,16 +275,17 @@ function firstScored(ctx, metric) {
   const index = days.findIndex(item => item.day >= from);
   return index < 0 ? days.length : index;
 }
+// A metric day by day; a day the result estimates has no value (null), as in a figure's line.
 function trendValues(ctx, metric, id) {
-  const days = ctx.stats.days || [];
+  const days = ctx.stats.days || [], estimated = day => ctx.estimated?.(day) === true;
   if (metric === "score") { const rolling = ctx.stats.scores?.rolling; return (id === null ? rolling?.total : rolling?.series?.[id]) || days.map(() => 0); }
-  return days.map(item => num(pick(item, id)[metric]));
+  return days.map(item => (estimated(item.day) ? null : num(pick(item, id)[metric])));
 }
 function meanLine(ctx, metric) {
   if (metric === "score") return ctx.stats.scores?.rolling?.total || null;
   const counted = countedSeries(ctx.series());
   if (!counted.length) return null;
-  return (ctx.stats.days || []).map(item => sum(counted.map(series => item.series?.[series.id]?.[metric])) / counted.length);
+  return (ctx.stats.days || []).map(item => (ctx.estimated?.(item.day) === true ? null : sum(counted.map(series => item.series?.[series.id]?.[metric])) / counted.length));
 }
 function trend(ctx) {
   const options = metricChoices(ctx, ctx.def.metrics), metric = chosen(ctx, options), skip = firstScored(ctx, metric), days = (ctx.stats.days || []).slice(skip), doc = docOf(ctx.body);
@@ -310,8 +314,8 @@ function trendTable(ctx) {
   const lines = ctx.scope ? [{ id: ctx.scope, label: ctx.entry(ctx.scope)?.label || ctx.scope }] : ctx.series().map(item => ({ id: item.id, label: item.label }));
   const list = lines.length ? lines : [{ id: null, label: ctx.text("total") || t("Total") }];
   const values = list.map(line => trendValues(ctx, metric, line.id).slice(skip));
-  return { columns: [{ id: "day", label: t("Day"), format: day => ctx.date(day, "long"), width: "minmax(0, 1.4fr)" }, ...list.map((line, index) => ({ id: `s${index}`, label: line.label }))],
-    rows: days.map((item, row) => Object.fromEntries([["day", item.day], ...values.map((list, index) => [`s${index}`, num(list[row])])])), sort: { id: "day", dir: "desc" } };
+  return { columns: [{ id: "day", label: t("Day"), format: day => ctx.date(day, "long"), width: "minmax(0, 1.4fr)" }, ...list.map((line, index) => ({ id: `s${index}`, label: line.label, align: "end", format: valueText }))],
+    rows: days.map((item, row) => Object.fromEntries([["day", item.day], ...values.map((list, index) => [`s${index}`, list[row] === null || list[row] === undefined ? null : num(list[row])])])), sort: { id: "day", dir: "desc" } };
 }
 
 // ---- Folders ------------------------------------------------------------------------------------------------------------
@@ -620,7 +624,8 @@ const KINDS = {
   hours: { sizes: ["2x2", "4x2"], draw: hours, table: hoursTable, caption: hoursCaption },
   sources: { sizes: ["4x2", "2x2"], days: true, draw: sources, table: sourcesTable, caption: sourcesCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("writtenRuleTitle") || t("How it is computed"), run: ruleAction }] },
   overview: { sizes: ["2x2", "4x2"], draw: overview },
-  breakdown: { sizes: ["4x2", "4x3", "6x2"], draw: breakdown },
+  // Fluid: its table fits its columns to the tile's width (fitColumns), so it draws again when the grid's columns change.
+  breakdown: { sizes: ["4x2", "4x3", "6x2"], fluid: true, draw: breakdown },
   daily: { sizes: ["6x3", "4x3"], days: true, draw: daily, menu: ctx => [{ id: "csv", icon: "clipboard-copy", label: t("Copy as CSV"), run: () => copyCsv(ctx) }] },
   network: { sizes: ["2x2", "3x3", "4x3"], draw: network, table: networkTable, caption: networkCaption },
 };

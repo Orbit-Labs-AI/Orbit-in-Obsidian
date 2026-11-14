@@ -112,7 +112,7 @@ function dayList(days) {
 function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, notify, logger } = {}) {
   const doc = docOf(host), defs = new Map(catalog(model).map(def => [def.id, def])), version = Number.isSafeInteger(model?.version) ? model.version : 0;
   let choices = boardState(state), stats = null, day = null, editing = false, reading = 0, ended = false, filled = false, busy = false, filling = null;
-  let cache = { stats: null, series: [], scopes: [] }, columns = "";
+  let cache = { stats: null, series: [], scopes: [], estimated: new Set() }, columns = "";
   const root = kit.el(host, "div", "orbit-notify-stats");
   const status = kit.el(root, "div", "orbit-notify-stats-status");
   const frame = kit.el(root, "div", "orbit-notify-stats-frame");
@@ -143,13 +143,15 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   function save() { try { saveState?.(snapshot()); } catch { /* The choice holds for this session. */ } }
   function snapshot() { return { range: choices.range, scope: choices.scope, layout: choices.layout ? choices.layout.map(item => ({ ...item })) : null, hidden: [...choices.hidden], choices: JSON.parse(JSON.stringify(choices.choices)), version: choices.version }; }
 
-  // The model's series and scopes of the result on screen, made once per result.
+  // The model's series and scopes of the result on screen, and the days the result estimates (coverage.estimated), made
+  // once per result.
   function lists() {
     if (cache.stats !== stats) {
       let series = [], scopes = [];
       try { series = stats ? model.series?.(stats) || [] : []; } catch { series = []; }
       try { scopes = stats ? model.scopes?.(stats) || [] : []; } catch { scopes = []; }
-      cache = { stats, series, scopes };
+      const estimated = new Set(Array.isArray(stats?.coverage?.estimated) ? stats.coverage.estimated : []);
+      cache = { stats, series, scopes, estimated };
     }
     return cache;
   }
@@ -357,7 +359,9 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       stats, model, def, tile, body, scope, day, size, wide, high, choice: choices.choices[def.id] || EMPTY,
       metrics: at => (at ? pick((stats?.days || []).find(item => item.day === at), scope) : pick(stats?.totals, scope)),
       previous: () => (stats?.previous ? pick(stats.previous, scope) : null),
-      values: metric => (stats?.days || []).map(item => num(pick(item, scope)[metric])),
+      // A day the result estimates (coverage.estimated) counts in no figure, so its line has no value there (null).
+      values: metric => (stats?.days || []).map(item => (lists().estimated.has(item.day) ? null : num(pick(item, scope)[metric]))),
+      estimated: at => lists().estimated.has(at),
       color: () => (scope ? entryOf(scope)?.color : null) || "var(--orbit-ui-data-accent)",
       series: () => lists().series,
       entry: id => entryOf(id),
