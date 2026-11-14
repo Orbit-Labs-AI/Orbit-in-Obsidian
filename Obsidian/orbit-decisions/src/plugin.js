@@ -8,7 +8,7 @@ const permissions = require("../../orbit-core/collab/permissions");
 const { manages } = require("./admin");
 const { safePath, archivedPath } = require("../../orbit-core/collab/markdown");
 const { place, followLayout } = require("../../orbit-core/collab/store-layout");
-const { newId } = require("./core");
+const { newId } = require("../../orbit-core/runtime/ids");
 // Review decisions: the page each one reviews.
 const { reviewsByDecision } = require("../../orbit-core/collab/trajectory");
 

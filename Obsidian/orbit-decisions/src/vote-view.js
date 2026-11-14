@@ -3,7 +3,8 @@
 // The vote as views read it: labels, priorities and links, the computed state of a vote (core decisionState over one
 // listing of ballots per journal revision), its chips and notes, results, deadlines and archive states.
 const { t, language } = require("../../orbit-core/runtime/i18n");
-const { decisionState, VOTE_GRACE_MS } = require("./core");
+const { VOTE_GRACE_MS } = require("../../orbit-core/collab/core-constants");
+const { decisionState } = require("../../orbit-core/collab/decisions-tally");
 const { relativeTime, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
 const { tieBreakerOf } = require("./results");
 const { boundDecision, documentArchived } = require("../../orbit-core/collab/notifications");

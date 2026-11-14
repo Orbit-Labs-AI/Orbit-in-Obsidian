@@ -5,7 +5,8 @@
 const { Modal, Component, Notice } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../orbit-core/runtime/schedule");
-const { newId, validLogin } = require("./core");
+const { newId } = require("../../orbit-core/runtime/ids");
+const { validLogin } = require("../../orbit-core/runtime/login");
 const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
 const { dateField } = require("../../orbit-core/ui/date-picker");
 const { outcomeRationale, GRACE_MS } = require("./results");
@@ -134,13 +135,22 @@ class OpenDecisionModal extends Modal {
     for (const [key, label, list, defaultOpen] of [["active", "Active decisions", active, true], ["closed", "Closed", closed, false], ...(archived.length ? [["archived", "Archived", archived, false]] : [])]) {
       const details = element(this.listEl, "details", undefined, "orbit-ui-section orbit-decisions-group");
       details.open = state.has(key) ? state.get(key) : defaultOpen;
-      details.addEventListener("toggle", () => state.set(key, details.open));
       const summary = element(details, "summary", undefined, "orbit-ui-section-header");
       element(summary, "span", t(label), "orbit-ui-section-title");
       element(summary, "span", String(list.length), "orbit-ui-count");
       const rows = element(details, "div", undefined, "orbit-decisions-rows");
-      for (const record of list.sort(orders[key])) this.renderRow(rows, record, api);
-      if (!list.length) element(rows, "p", t(key === "active" ? "No active decisions." : "No closed decisions yet."), "orbit-decisions-empty");
+      let populated = false;
+      const populate = () => {
+        if (populated || details.parentNode !== this.listEl) return;
+        populated = true;
+        for (const record of list.slice().sort(orders[key])) this.renderRow(rows, record, api);
+        if (!list.length) element(rows, "p", t(key === "active" ? "No active decisions." : "No closed decisions yet."), "orbit-decisions-empty");
+      };
+      if (details.open) populate();
+      details.addEventListener("toggle", () => {
+        state.set(key, details.open);
+        if (details.open) populate();
+      });
     }
   }
 

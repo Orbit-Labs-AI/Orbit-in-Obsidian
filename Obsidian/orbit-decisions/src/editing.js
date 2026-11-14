@@ -2,14 +2,13 @@
 // Decision format 2 in the Decisions plugin (TeamHub decisions D-20261021-2…4): changing a vote's definition in place
 // (option IDs, the changed fields, what a change does to the ballots already cast) and its links to tasks, pages and
 // other decisions. Pure functions shared by the decision dialog and the agent requests decision.edit and decision.link.
-const core = require("./core");
+const { RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS } = require("../../orbit-core/collab/core-constants");
+const { tallyDecision } = require("../../orbit-core/collab/decisions-tally");
 
-// The fields its owner edits in place under format 2 (core.js DEFINITION), and the ones whose change asks the voters to
-// check their vote again (core.js RECHECK_FIELDS: what was voted on).
+// The fields its owner edits in place under format 2 (DEFINITION), and the ones whose change asks the voters to
+// check their vote again (RECHECK_FIELDS: what was voted on).
 const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const RECHECK = core.RECHECK_FIELDS;
-// Links: tasks and pages are plain links; another decision is superseded, followed or related (core.js LINK_RELATIONS).
-const RELATIONS = core.LINK_RELATIONS;
+// Links: tasks and pages are plain links; another decision is superseded, followed or related (LINK_RELATIONS).
 const MAX_LINKS = 50;
 const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const NEW_OPTION_ID = "A new option needs a new ID: the IDs of removed options cannot be used again.";
@@ -67,8 +66,8 @@ function definitionChanges(values, draft) {
 function editEffects(decision, ballots, patch, now = Date.now(), { format = 1 } = {}) {
   const recheck = RECHECK.some(field => has(patch, field));
   try {
-    const before = core.tallyDecision(decision, ballots, now, { format });
-    const after = core.tallyDecision({ ...decision, values: { ...decision.values, ...patch } }, ballots, now, { format });
+    const before = tallyDecision(decision, ballots, now, { format });
+    const after = tallyDecision({ ...decision, values: { ...decision.values, ...patch } }, ballots, now, { format });
     const wasVoid = new Set((before.void || []).map(entry => entry.actor)), isVoid = new Set((after.void || []).map(entry => entry.actor));
     return { recheck, counted: after.ballots || [], voided: (after.void || []).filter(entry => !wasVoid.has(entry.actor)),
       restored: (before.void || []).filter(entry => !isVoid.has(entry.actor)) };

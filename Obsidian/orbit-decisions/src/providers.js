@@ -2,7 +2,7 @@
 
 // The other plugins Decisions talks to (Orbit Identity, Board and Comments), reacquired for every action, the plugin's
 // write queue, and pages linked from a decision at their current paths.
-const { safeNotePath } = require("./core");
+const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const { teamOf } = require("./vote-view");
 
 // Owner writes go through the plugin's write queue, so two actions on the same device never race.

@@ -109,12 +109,22 @@ describe("V3-22: safe Markdown rendering blocks HTML, tracking beacons, and obsi
 describe("V2-ARCH-02, V2-COMP-01, V2-COMP-02: core exports, standalone operation, locales, and CSS bundling", () => {
   const obsidian = createMockObsidian();
 
-  it("src/core.js points directly at orbit-core/collab/core and exposes required exports", () => {
+  it("src/core.js composes leaf orbit-core modules without journal.js and src/*.js import leaves directly", () => {
     const core = require("../src/core.js");
-    const canonical = require("../../orbit-core/collab/core.js");
-    assert.equal(core, canonical);
-    for (const key of ["Journal", "newId", "validLogin", "safeNotePath", "parseDecisionBlock", "decisionState", "VOTE_GRACE_MS"]) {
+    for (const key of ["newId", "validLogin", "safeNotePath", "parseDecisionBlock", "decisionState", "tallyDecision", "VOTE_GRACE_MS", "RECHECK_FIELDS", "LINK_RELATIONS"]) {
       assert.ok(key in core, `Expected export ${key} in src/core.js`);
+    }
+    assert.equal("Journal" in core, false, "src/core.js must not pull Journal");
+    assert.equal("packIndex" in core, false, "src/core.js must not pull pack.js");
+
+    const topJs = fs.readdirSync(DECISIONS_SRC).filter(name => name.endsWith(".js"));
+    for (const name of topJs) {
+      const text = fs.readFileSync(path.join(DECISIONS_SRC, name), "utf8");
+      for (const match of text.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g)) {
+        const spec = match[1];
+        assert.notEqual(spec, "./core", `${name} must import direct orbit-core leaves rather than ./core`);
+        assert.ok(!/orbit-core\/collab\/(?:core|journal|pack)(?:\.js)?$/.test(spec), `${name} must not import ${spec}`);
+      }
     }
   });
 

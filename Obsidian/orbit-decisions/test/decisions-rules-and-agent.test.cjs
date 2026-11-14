@@ -255,6 +255,114 @@ describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", (
       globalThis.clearTimeout = originalClearTimeout;
     }
   });
+
+  it("PERF-10: OpenDecisionModal defers row DOM and renderMarkdown in collapsed closed/archived groups until toggled open", async () => {
+    const renderedTitles = [];
+    const lazyObsidian = createMockObsidian({
+      MarkdownRenderer: {
+        async render(_app, md, el) {
+          renderedTitles.push(md);
+          const p = el.ownerDocument.createElement("p");
+          p.textContent = md;
+          el.appendChild(p);
+        },
+      },
+    });
+    const lazyModals = loadDecisionModule("modals.js", lazyObsidian);
+
+    const activeDec = makeDecisionRecord({
+      id: UUID_1,
+      title: "Active Question",
+      status: "open",
+      closesAt: new Date(Date.now() + 3600000).toISOString(),
+    });
+    const closedDec = makeDecisionRecord({
+      id: UUID_2,
+      title: "Closed Question",
+      status: "closed",
+      outcome: "opt-a",
+    });
+    const archivedDec = {
+      ...makeDecisionRecord({
+        id: "44444444-4444-4444-8444-444444444444",
+        title: "Archived Question",
+        status: "closed",
+        outcome: "opt-b",
+      }),
+      archived: { at: "2026-11-14T02:00:00.000Z", actor: "alice" },
+    };
+
+    const records = [activeDec, closedDec, archivedDec];
+    const api = {
+      version: 1,
+      workspace: { version: 1 },
+      getActor: () => "alice",
+      team: () => ({ decisionFormat: 2, tieBreaker: "" }),
+      list: kind => (kind === "decision" ? records : []),
+      get: (kind, id) => (kind === "decision" ? records.find(r => r.id === id) || null : null),
+      mutate: async () => activeDec,
+      refresh: async () => {},
+      errors: () => [],
+      getMembers: () => [{ login: "alice" }],
+    };
+    const app = {
+      plugins: { plugins: { "orbit-identity": { api } } },
+      workspace: { on: () => () => {} },
+    };
+    const plugin = { app, modals: new Set(), renderers: new Set(), registerEvent() {}, openDecision() {}, resolve() {} };
+
+    const modal = new lazyModals.OpenDecisionModal(plugin);
+    modal.markdownOwner = new lazyObsidian.Component();
+    modal.markdownOwner.load();
+    modal.countEl = createMockDocument().createElement("p");
+    modal.listEl = modal.contentEl;
+    modal.setTitle = () => {};
+    modal.renderList();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const groups = modal.listEl.querySelectorAll("details");
+    assert.equal(groups.length, 3, "expected Active, Closed, and Archived groups");
+    assert.equal(groups[0].open, true);
+    assert.equal(groups[1].open, false);
+    assert.equal(groups[2].open, false);
+
+    assert.equal(groups[0].querySelectorAll(".orbit-decisions-row").length, 1);
+    assert.equal(groups[1].querySelectorAll(".orbit-decisions-row").length, 0, "collapsed Closed group must not render rows eagerly");
+    assert.equal(groups[2].querySelectorAll(".orbit-decisions-row").length, 0, "collapsed Archived group must not render rows eagerly");
+    assert.equal(renderedTitles.includes("Active Question"), true);
+    assert.equal(renderedTitles.includes("Closed Question"), false);
+    assert.equal(renderedTitles.includes("Archived Question"), false);
+
+    const fireToggle = details => {
+      for (const fn of details.listeners.get("toggle") || []) fn({ target: details, currentTarget: details });
+    };
+
+    // Expand Closed group once and verify lazy population + dedupe on re-toggle
+    groups[1].open = true;
+    fireToggle(groups[1]);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(groups[1].querySelectorAll(".orbit-decisions-row").length, 1);
+    assert.equal(renderedTitles.includes("Closed Question"), true);
+    assert.equal(renderedTitles.includes("Archived Question"), false);
+
+    groups[1].open = false;
+    fireToggle(groups[1]);
+    groups[1].open = true;
+    fireToggle(groups[1]);
+    assert.equal(groups[1].querySelectorAll(".orbit-decisions-row").length, 1, "re-expanding Closed group must not duplicate rows");
+
+    // Expand Archived group
+    groups[2].open = true;
+    fireToggle(groups[2]);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(groups[2].querySelectorAll(".orbit-decisions-row").length, 1);
+    assert.equal(renderedTitles.includes("Archived Question"), true);
+
+    modal.onClose();
+  });
 });
 
 describe("S4-12: agent decision.propose validation, defaults, and symmetric taskId binding", () => {
