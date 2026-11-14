@@ -28,10 +28,10 @@ export const SOURCE_PLUGINS = { 'orbit-split-explorer': 'split-explorer', 'orbit
 // the list of the build under test, also when the fixture starts on an older build (createEnv's `from`).
 export let PLUGINS = [...BUNDLED, ...Object.keys(SOURCE_PLUGINS)];
 export const MAINTAINER = 'maint';
-// Orbit Sync trusts a first tools/obsidian/sync.json only from its built-in default maintainers (TeamHub's was written
-// by one of them), so the fixture's bootstrap commit adds sync.json as that login, and sync.json hands the team settings
-// to `maint`. The identity exists only in this temporary repository.
-export const BOOTSTRAP = createRequire(import.meta.url)('../../orbit-sync/src/config-policy.js').DEFAULT_MAINTAINERS[0];
+// Orbit Sync trusts a first tools/obsidian/sync.json whose maintainer commit chain is valid; when running against an
+// older `--from` build that still required its built-in default maintainer on initial bootstrap, `createEnv` honors that
+// build's `DEFAULT_MAINTAINERS[0]` for the temporary fixture seed, and otherwise bootstraps cleanly as `MAINTAINER`.
+export const BOOTSTRAP = createRequire(import.meta.url)('../../orbit-sync/src/config-policy.js').DEFAULT_MAINTAINERS[0] || MAINTAINER;
 export const PREFIX = 'orbit-e2e-';
 // Ports 9350–9359 belong to this harness; device i gets 9350 + i. ORBIT_E2E_PORT_BASE moves the block of ten ports, so
 // parallel runs in separate environments never share a debug port.
@@ -229,7 +229,19 @@ export async function createEnv({ devices = DEFAULT_DEVICES, syncJsonFile = null
   // Plugins first: a build failure leaves no half-made vault behind.
   const build = path.join(root, 'build'), nextBuild = from ? path.join(root, 'next-build') : null;
   const next = from ? await buildPlugins(nextBuild) : null;
-  const { plugins, versions } = from ? await buildPlugins(build, { source: await extractTree(from, path.join(root, 'old-src')), current: false }) : await buildPlugins(build);
+  const oldObsidian = from ? await extractTree(from, path.join(root, 'old-src')) : null;
+  let bootstrapAuthor = BOOTSTRAP;
+  if (oldObsidian) {
+    try {
+      const oldBootstrap = createRequire(import.meta.url)(path.join(oldObsidian, 'orbit-sync', 'src', 'config-policy.js'))?.DEFAULT_MAINTAINERS?.[0];
+      if (oldBootstrap) {
+        bootstrapAuthor = oldBootstrap;
+        if (!Array.isArray(syncJson.maintainers)) syncJson.maintainers = [MAINTAINER];
+        if (!syncJson.maintainers.includes(oldBootstrap)) syncJson.maintainers.push(oldBootstrap);
+      }
+    } catch { /* Older builds without config-policy.js bootstrap cleanly as BOOTSTRAP. */ }
+  }
+  const { plugins, versions } = oldObsidian ? await buildPlugins(build, { source: oldObsidian, current: false }) : await buildPlugins(build);
   const settingsFile = fixture === 'teamhub' ? 'Tools/obsidian/sync.json' : 'tools/obsidian/sync.json';
   await git(root, ['init', '-q', '--bare', '-b', 'collab', remote], seedHome);
   await mkdir(seed, { recursive: true });
@@ -238,7 +250,7 @@ export async function createEnv({ devices = DEFAULT_DEVICES, syncJsonFile = null
   await git(seed, ['init', '-q', '-b', 'collab'], seedHome);
   await writeTree(seed, bootstrap);
   await git(seed, ['add', '-A'], seedHome);
-  await git(seed, ['-c', `user.name=${BOOTSTRAP}`, '-c', `user.email=${noreply(BOOTSTRAP)}`, 'commit', '-q', '-m', `chore: team settings name ${MAINTAINER} as maintainer`], seedHome);
+  await git(seed, ['-c', `user.name=${bootstrapAuthor}`, '-c', `user.email=${noreply(bootstrapAuthor)}`, 'commit', '-q', '-m', `chore: team settings name ${MAINTAINER} as maintainer`], seedHome);
   await writeTree(seed, files);
   for (const id of plugins) await cp(path.join(build, id), path.join(seed, '.obsidian', 'plugins', id), { recursive: true });
   await git(seed, ['config', 'user.name', MAINTAINER], seedHome);
