@@ -3,8 +3,8 @@
 // rebuild forgets the path checks and what the task history reader kept in memory, then reads the vault again (or
 // finishes a start that did not complete). Nothing in the vault changes.
 const { Modal } = require("obsidian");
-const { forgetPhysicalPaths } = require("../../../core/markdown");
-const { t } = require("../../../core/i18n");
+const { forgetPhysicalPaths } = require("../../../../orbit-core/markdown/markdown");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 const { messageOf, button, banner } = require("./ui");
 
 // maintenance.rebuild: resolves with { rebuilt }, the caches that were rebuilt. A rebuild that runs is joined.

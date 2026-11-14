@@ -74,8 +74,9 @@
 // synchronously (at most 1.5 s of reading) and the files are written.
 const fs = require("node:fs");
 const paths = require("node:path");
-const { countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, nameTermsOf, pathKey, dayKey, addDays } = require("../../../core/stats");
-const { archivedPath, protectedPath, safePath } = require("../../../core/markdown");
+const { countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, nameTermsOf, pathKey, dayKey, addDays } = require("../../../../orbit-core/stats/stats");
+const { archivedPath, protectedPath, safePath } = require("../../../../orbit-core/markdown/markdown");
+const { yieldTurn } = require("../../../../orbit-core/runtime/schedule");
 const { LOCAL } = require("./change-log");
 
 // VERSION: the files this build writes; it reads version 1 as well (see the top). A day keeps DAY_TERMS keywords, and a
@@ -115,12 +116,12 @@ function shiftMonth(month, count) {
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
 }
 const utf8Length = text => (typeof Buffer !== "undefined" ? Buffer.byteLength(text, "utf8") : new TextEncoder().encode(text).length);
-// Waits for an idle moment of the window (at most a second), or a turn of the event loop where there is no such signal.
+// Waits for an idle moment of the window (at most a second), or yields via MessageChannel (`PERF-01`).
 function idle() {
   return new Promise(resolve => {
     const request = typeof window !== "undefined" ? window.requestIdleCallback : undefined;
     if (typeof request === "function") request.call(window, () => resolve(), { timeout: 1000 });
-    else setTimeout(resolve, 0);
+    else void yieldTurn().then(resolve);
   });
 }
 
@@ -382,7 +383,7 @@ class ChangeStats {
     this.listeners = new Set(); this.notifyTimer = null; this.notifiedAt = -Infinity; this.writeTimer = null;
     // The marker (backfill.json) and whether it changed; `halted`: a marker of a later version stops the counting.
     this.marker = null; this.markerDirty = false; this.halted = false; this.prunedOn = ""; this.noPrune = false;
-    this.starting = null; this.disposed = false; this.unlisten = null; this.refs = [];
+    this.starting = null; this.disposed = false; this.unlisten = null; this.refs = []; this.revision = 0;
     // Whether the window is going (pagehide came): what the change log writes then is counted and written at once.
     this.closing = false;
   }
@@ -842,6 +843,7 @@ class ChangeStats {
     return month;
   }
   dirty(day) {
+    this.revision++;
     this.unsaved.add(day.day.slice(0, 7)); this.changedDays.add(day.day);
     this.notify(); this.scheduleWrite();
   }

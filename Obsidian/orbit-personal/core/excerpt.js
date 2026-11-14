@@ -7,13 +7,24 @@
 // delimiters. Orbit's own markers stay out. Lines refer to the note text with CRLF turned into LF and without a leading
 // BOM (`normalize`), the text CodeMirror uses. Lines are 0-based.
 
+const { parseFenceOpen, isFenceClose } = require("../../orbit-core/markdown/fences");
+
 const TAB = 4;
 const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/;
-const FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/;
+const QUOTE_PREFIX = /^\s*(?:>\s*)*/;
 const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 const QUOTE = /^\s{0,3}>/;
 const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
+
+function openFenceLine(line) {
+  const m = QUOTE_PREFIX.exec(String(line || ""));
+  return parseFenceOpen(String(line || "").slice(m ? m[0].length : 0));
+}
+function closeFenceLine(line, open) {
+  const m = QUOTE_PREFIX.exec(String(line || ""));
+  return isFenceClose(String(line || "").slice(m ? m[0].length : 0), open);
+}
 
 const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, "");
 // Leading whitespace as columns: a tab moves to the next multiple of four.
@@ -37,7 +48,7 @@ const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
 // "$$ x $$" on one line is a whole block; "$$" or "$$ x" opens one.
 const mathClosedOnLine = line => { const body = line.replace(/^\s*(?:>\s*)*\$\$/, ""); return /\$\$\s*$/.test(body); };
 const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIMITER_ROW.test(lines[i + 1]);
-const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
+const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || Boolean(openFenceLine(lines[i])) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
 
 // The note as blocks: { type, start, end } with inclusive 0-based lines, in order; blank lines belong to no block.
 // Types: frontmatter, code, math, html, comment, quote, table, heading, item (a list item's own lines, not its nested
@@ -54,10 +65,9 @@ function blocks(text) {
   while (i < n) {
     const line = lines[i];
     if (blank(line)) { i++; continue; }
-    const fence = FENCE.exec(line);
+    const fence = openFenceLine(line);
     if (fence) {
-      const marker = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`);
-      let j = i + 1; while (j < n && !close.test(lines[j])) j++;
+      let j = i + 1; while (j < n && !closeFenceLine(lines[j], fence)) j++;
       push("code", i, Math.min(j, n - 1)); continue;
     }
     if (mathOpens(line)) {
@@ -114,12 +124,12 @@ function displayLines(lines, types = []) {
 function balance(markdown) {
   let open = null, math = 0;
   for (const line of markdown.split("\n")) {
-    const fence = FENCE.exec(line);
-    if (open) { if (fence && fence[2][0] === open[0] && fence[2].length >= open.length && !line.slice(fence[0].length).trim()) open = null; continue; }
-    if (fence) { open = fence[2]; continue; }
+    if (open) { if (closeFenceLine(line, open)) open = null; continue; }
+    const fence = openFenceLine(line);
+    if (fence) { open = fence; continue; }
     math += (line.replace(/\\\$/g, "").match(/\$\$/g) || []).length;
   }
-  if (open) return `${markdown}\n${open}`;
+  if (open) return `${markdown}\n${open.char.repeat(open.length)}`;
   return math % 2 ? `${markdown}\n$$` : markdown;
 }
 

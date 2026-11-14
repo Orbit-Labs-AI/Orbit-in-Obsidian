@@ -15,8 +15,9 @@ export const TOOLS = {
   // one version, in its package, in suite.json and in each plugin's manifest.
   'orbit-personal': { directory: 'Obsidian/orbit-personal', branch: 'orbit-personal', baseline: '0.0.0',
     manifests: ['package.json', 'suite.json', 'plugins/orbit-personal/manifest.json', 'plugins/orbit-board/manifest.json', 'plugins/orbit-notify/manifest.json', 'plugins/orbit-split-explorer/manifest.json', 'plugins/orbit-pdf/manifest.json'] },
-  // One suite, Orbit Collab: nine Obsidian plugins released together (six built from the shared
-  // core, plus Split Explorer, Diagrams and Tweet Card, whose main.js is their source). The suite version lives in suite.json,
+  // One suite, Orbit Collab: ten Obsidian plugins released together (eight bundled by the shared
+  // core's build.mjs: the six core plugins, Orbit Projects and, from suite 0.1.0, Orbit Cards in the
+  // tweet-card folder; plus Split Explorer and Diagrams, whose main.js is their source). The suite version lives in suite.json,
   // which also lists the version of each plugin in the release; the core package carries the same
   // version. Each plugin keeps its own version (baseline per plugin) and raises it only when its
   // shipped files change. Identity carries the suite version, and its BUILD constant is the suite's
@@ -26,7 +27,9 @@ export const TOOLS = {
   // split-explorer branch takes no new work), so its baseline is that last separate release. Diagrams
   // was its own tool until diagrams-v0.0.1 and joins the same way from suite 0.0.5 on (the diagrams
   // branch takes no new work). Tweet Card was its own tool until tweet-card-v0.0.4 and joins the same
-  // way from suite 0.0.6 on (the tweet-card branch takes no new work).
+  // way from suite 0.0.6 on (the tweet-card branch takes no new work). Orbit Projects, the tenth plugin,
+  // is new in suite 0.1.0 and was never released on its own, so its baseline is 0.0.0 and its first
+  // release is 0.0.1.
   'orbit-collab': {
     directory: 'Obsidian/orbit-collab-core', branch: 'orbit-collab', baseline: '0.0.1', manifests: ['package.json', 'suite.json'],
     suite: {
@@ -38,6 +41,7 @@ export const TOOLS = {
       'Obsidian/orbit-identity': '0.0.1', 'Obsidian/orbit-board': '0.0.1', 'Obsidian/orbit-decisions': '0.0.1',
       'Obsidian/orbit-comments': '0.0.0', 'Obsidian/orbit-notify': '0.0.0', 'Obsidian/orbit-sync': '0.0.0',
       'Obsidian/split-explorer': '0.0.4', 'Obsidian/diagrams': '0.0.1', 'Obsidian/tweet-card': '0.0.4',
+      'Obsidian/orbit-projects': '0.0.0',
     },
   },
 };
@@ -84,7 +88,7 @@ export function validateRelease({ base, head = 'HEAD', branch, approvals = [], t
   if (changed.length !== 1) throw new Error(`A release must change exactly one tool; found ${changed.length}`);
   const [name, tool] = changed[0];
   if (branch !== tool.branch) throw new Error(`${name} releases must come from ${tool.branch}, not ${branch}`);
-  const shared = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.github\/.*|docs\/.*|scripts\/.*)$/;
+  const shared = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-core\/.*)$/;
   for (const file of files) {
     if (!ownsPath(tool, file) && !shared.test(file)) throw new Error(`Unregistered or unrelated release path: ${file}`);
   }

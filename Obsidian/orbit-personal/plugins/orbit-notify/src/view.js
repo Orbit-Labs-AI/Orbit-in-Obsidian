@@ -4,13 +4,13 @@
 // page or ask for changes, remind later, archive); Notices lists what agents sent with notify.review, unread first. Its
 // header, buttons and tab switch are the UI kit's (core/ui-kit.js); its rows are cards in section panes.
 const { ItemView, Menu } = require("obsidian");
-const kit = require("../../../core/ui-kit");
+const kit = require("../../../../orbit-core/ui/ui-kit");
 const { plainTitle } = require("./notifications");
 const { TABS, todoSection, noticeSection } = require("./notify-sections");
-const { stateChip, performStep, reviewsApi } = require("../../../core/trajectory");
-const { t, language } = require("../../../core/i18n");
+const { stateChip, performStep, reviewsApi } = require("../../../../orbit-core/ui/trajectory");
+const { t, language } = require("../../../../orbit-core/runtime/i18n");
 const { relativeTime } = kit;
-const { PAGE, nextCount, sentinel } = require("../../../core/windowed-list");
+const { PAGE, nextCount, sentinel } = require("../../../../orbit-core/ui/windowed-list");
 const { VIEW, HOUR, DAY, SHARE_MIN, PANE_MIN, PANE_STEP, SETTINGS_URL, node, glyph, basename, folderOf, platform, record, dueText, priorityChip, bannerNeeds, bannerSteps } = require("./common");
 // Rows fold away in LEAVE_MS when they change section. Refreshes wait until the person has not scrolled a list for SETTLE_MS.
 const LEAVE_MS = 200, SETTLE_MS = 400;

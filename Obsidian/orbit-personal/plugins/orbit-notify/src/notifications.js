@@ -9,8 +9,8 @@
 // What the person's devices must agree on (read marks, delivered banners, snoozes, archived to-dos) lives in Notify's
 // state in Orbit/data/state; the plugin passes it in through the `shared` hooks. A notice holds IDs, paths, a time and
 // the agent's summary; no note text is kept.
-const { digest } = require("../../../core/markdown");
-const { t } = require("../../../core/i18n");
+const { digest } = require("../../../../orbit-core/markdown/markdown");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 
 const HASH = /^[a-f0-9]{64}$/;
 const SETTINGS_SCHEMA = 5, STATE_SCHEMA = 1, LIMIT = 20000, MINUTE = 60000, DAY = 86400000;

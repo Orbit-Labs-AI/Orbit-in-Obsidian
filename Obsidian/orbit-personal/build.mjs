@@ -1,112 +1,149 @@
 #!/usr/bin/env node
-// Builds Orbit Personal's plugins from this folder's sources: core/ holds the modules the plugins share, and
-// plugins/<id>/ holds each plugin (src/plugin.js with its modules, or a hand-written main.js, plus manifest.json and
-// styles.css). A bundle is one file of modules keyed by path.
+// Builds Orbit Personal's five plugins onto Obsidian/orbit-core/:
 //
 //   node build.mjs [--out <dir>]   write <dir>/<plugin id>/{main.js,manifest.json,styles.css}, <dir>/agent.mjs and
 //                                  <dir>/suite.json (default: dist/)
-//   node build.mjs --check         build in memory only: every module resolves, every bundle parses, the rules below hold
-//
-// The build stops when a manifest's id or version is wrong, when a bundle names child_process, and when an interface
-// text holds a word that docs/design.md bans.
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+//   node build.mjs --check         build in memory only and verify syntax, child_process absence, and Personal wording
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import vm from 'node:vm';
+import {
+  bundleCommonJs,
+  computeSuiteBuild,
+  styleLayersForModules,
+  collectCoreStyles,
+  stripCoreStyleBlock,
+} from '../orbit-core/build/bundler.mjs';
 
-const tool = path.dirname(fileURLToPath(import.meta.url));
-// The plugins, in the order Obsidian should load them. `bundle: false` ships its main.js as written.
+export const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
+
 const PLUGINS = [
-  { id: 'orbit-personal', bundle: true },
-  { id: 'orbit-board', bundle: true },
-  { id: 'orbit-notify', bundle: true },
-  { id: 'orbit-split-explorer', bundle: false },
-  { id: 'orbit-pdf', bundle: true },
+  { id: 'orbit-personal', entry: 'src/plugin.js' },
+  { id: 'orbit-board', entry: 'src/plugin.js' },
+  { id: 'orbit-notify', entry: 'src/plugin.js' },
+  { id: 'orbit-split-explorer', entry: 'src/plugin.js' },
+  { id: 'orbit-pdf', entry: 'src/plugin.js' },
 ];
-const usage = 'Usage: node build.mjs [--check | --out <dir>]';
-const args = process.argv.slice(2), check = args.includes('--check'), outIndex = args.indexOf('--out');
-if (args.some((arg, index) => arg !== '--check' && arg !== '--out' && index !== outIndex + 1) || (outIndex >= 0 && (!args[outIndex + 1] || check))) throw new Error(usage);
-const out = path.resolve(outIndex >= 0 ? args[outIndex + 1] : path.join(tool, 'dist'));
-const license = (await readFile(path.join(tool, '../../LICENSE'), 'utf8')).trim();
-const suite = JSON.parse(await readFile(path.join(tool, 'suite.json'), 'utf8'));
-const exists = async file => { try { await readFile(file); return true; } catch (error) { if (error.code !== 'ENOENT' && error.code !== 'EISDIR') throw error; return false; } };
-const posix = file => file.split(path.sep).join('/');
 
-// One plugin's bundle: its entry and every module that relative require calls reach, inside this folder.
-async function bundle(entry) {
-  const modules = new Map();
-  async function collect(file) {
-    const key = posix(path.relative(tool, file));
-    if (key.startsWith('../')) throw new Error(`Bundle path escaped the tool folder: ${file}`);
-    if (modules.has(key)) return key;
-    modules.set(key, '');
-    let code = await readFile(file, 'utf8');
-    for (const match of [...code.matchAll(/require\((["'])(\.[^"']+)\1\)/g)].reverse()) {
-      let resolved = path.resolve(path.dirname(file), match[2]);
-      if (!path.extname(resolved)) resolved += '.js';
-      if (!(await exists(resolved))) throw new Error(`${key} requires ${match[2]}, which does not exist.`);
-      const dependency = await collect(resolved);
-      code = code.slice(0, match.index) + `__orbitUse(${JSON.stringify(dependency)})` + code.slice(match.index + match[0].length);
+const AGENT_MAIN_TAIL = "await runCli('auto');";
+const AGENT_PERSONAL_TAIL = "await runCli('personal');";
+
+export async function buildPersonal({ toolDir, outDir = null, check = false } = {}) {
+  const tool = await realpath(toolDir);
+  const obsidianRoot = path.dirname(tool);
+  const coreRoot = path.join(obsidianRoot, 'orbit-core');
+  const repoRoot = path.dirname(obsidianRoot);
+  const stylesRoot = path.join(coreRoot, 'styles');
+  const out = outDir ? path.resolve(outDir) : path.join(tool, 'dist');
+  const license = (await readFile(path.join(repoRoot, 'LICENSE'), 'utf8')).trim();
+  const suite = JSON.parse(await readFile(path.join(tool, 'suite.json'), 'utf8'));
+  const suiteBuild = computeSuiteBuild({ repoRoot, suiteVersion: suite.version, suiteDate: suite.date });
+
+  // Preserve plugins/orbit-pdf/src/** completely untouched while resolving its core imports to orbit-core/.
+  const pdfRoot = path.join(tool, 'plugins', 'orbit-pdf') + path.sep;
+  const fallbackResolve = (specifier, importerFile) => {
+    if (importerFile.startsWith(pdfRoot)) {
+      if (specifier === '../../../core/i18n') return path.join(tool, 'core', 'pdf-i18n.js');
+      if (specifier === '../../../core/ui-kit') return path.join(coreRoot, 'ui', 'ui-kit.js');
     }
-    modules.set(key, code);
-    return key;
+    return null;
+  };
+
+  const built = [];
+  const bundled = new Set();
+
+  for (const plugin of PLUGINS) {
+    const folder = path.join(tool, 'plugins', plugin.id);
+    const entryFile = path.join(folder, plugin.entry);
+    const result = await bundleCommonJs({
+      entryFile,
+      sourceRoot: obsidianRoot,
+      allowedRoots: [tool, coreRoot],
+      fallbackResolve,
+      forbidChildProcess: true,
+      license,
+      banner: `// Generated by orbit-personal/build.mjs: ${suite.name} ${suite.version}. Do not edit this installed copy.`,
+      suiteBuild,
+      validateSyntax: true,
+    });
+    for (const id of result.modules) bundled.add(id);
+
+    const manifest = JSON.parse(await readFile(path.join(folder, 'manifest.json'), 'utf8'));
+    if (manifest.id !== plugin.id) throw new Error(`plugins/${plugin.id}/manifest.json has the id ${manifest.id}`);
+    if (manifest.version !== suite.version) {
+      throw new Error(`plugins/${plugin.id}/manifest.json is ${manifest.version}; suite.json says ${suite.version}`);
+    }
+
+    const layers = styleLayersForModules(result.modules);
+    const coreCss = await collectCoreStyles(stylesRoot, layers);
+    const ownCss = stripCoreStyleBlock(await readFile(path.join(folder, 'styles.css'), 'utf8')).replace(/^\r?\n/, '');
+    const stylesheet = coreCss ? `${coreCss}${ownCss}` : ownCss;
+
+    built.push({
+      id: plugin.id,
+      modules: result.modules,
+      files: {
+        'main.js': result.bundle,
+        'manifest.json': `${JSON.stringify(manifest, null, 2)}\n`,
+        'styles.css': stylesheet,
+      },
+    });
   }
-  const start = await collect(entry);
-  const definitions = [...modules].map(([id, code]) => `${JSON.stringify(id)}: (module, exports) => {\n${code}\n}`).join(',\n');
-  return { modules: [...modules.keys()], code: `// Generated by orbit-personal/build.mjs: ${suite.name} ${suite.version}. Do not edit this installed copy.\n/*\n${license}\n*/\n"use strict";\nconst __orbitModules = {\n${definitions}\n};\nconst __orbitCache = new Map();\nfunction __orbitUse(id) {\n  if (__orbitCache.has(id)) return __orbitCache.get(id).exports;\n  const instance = { exports: {} }; __orbitCache.set(id, instance);\n  __orbitModules[id](instance, instance.exports); return instance.exports;\n}\nmodule.exports = __orbitUse(${JSON.stringify(start)});\n` };
+
+  // Personal wording gate across every bundled module: locale catalogs (every entry), t()/s() calls, and Split View strings.
+  const wording = [];
+  for (const id of bundled) {
+    const file = path.join(obsidianRoot, id);
+    const code = await readFile(file, 'utf8');
+    if (id.includes('/locales/')) {
+      for (const match of code.matchAll(/^\s*(["'])((?:\\.|(?!\1).)*)\1\s*:\s*(["'])((?:\\.|(?!\3).)*)\3/gm)) {
+        const hit = [match[2], match[4]].find(text => BANNED.test(text));
+        if (hit) wording.push(`${id}: ${hit.slice(0, 80)}`);
+      }
+      continue;
+    }
+    if (id === 'orbit-personal/plugins/orbit-split-explorer/src/strings.js') {
+      for (const match of code.matchAll(/^\s*(?:(["'])((?:\\.|(?!\1).)*)\1|([A-Za-z0-9_]+))\s*:\s*(["'])((?:\\.|(?!\4).)*)\4/gm)) {
+        const hit = [match[2] || match[3] || '', match[5]].find(text => BANNED.test(text));
+        if (hit) wording.push(`${id}: ${hit.slice(0, 80)}`);
+      }
+      continue;
+    }
+    for (const match of code.matchAll(/\bt\(\s*(["'`])((?:\\.|(?!\1).)*)\1/g)) {
+      if (BANNED.test(match[2])) wording.push(`${id}: t(${match[1]}${match[2].slice(0, 80)}${match[1]})`);
+    }
+  }
+  if (wording.length) throw new Error(`Interface text holds a word that docs/design.md bans:\n  ${wording.join('\n  ')}`);
+
+  // Standalone agent bridge generated from orbit-core/node/agent.mjs with personal default mode.
+  const coreAgentSource = await readFile(path.join(coreRoot, 'node', 'agent.mjs'), 'utf8');
+  if (!coreAgentSource.includes(AGENT_MAIN_TAIL)) {
+    throw new Error('orbit-core/node/agent.mjs does not contain the expected CLI entry call.');
+  }
+  const distAgent = coreAgentSource.replace(AGENT_MAIN_TAIL, AGENT_PERSONAL_TAIL);
+
+  if (!check) {
+    for (const plugin of built) {
+      const folder = path.join(out, plugin.id);
+      await mkdir(folder, { recursive: true });
+      for (const [name, content] of Object.entries(plugin.files)) await writeFile(path.join(folder, name), content);
+      console.log(`Built ${plugin.id} into ${folder}`);
+    }
+    await mkdir(out, { recursive: true });
+    await writeFile(path.join(out, 'agent.mjs'), distAgent);
+    await writeFile(path.join(out, 'suite.json'), `${JSON.stringify(suite, null, 2)}\n`);
+  }
+
+  return { built, bundled, suite, out };
 }
 
-const built = [], bundled = new Set();
-for (const plugin of PLUGINS) {
-  const folder = path.join(tool, 'plugins', plugin.id);
-  let main;
-  if (plugin.bundle) { const result = await bundle(path.join(folder, 'src/plugin.js')); main = result.code; for (const id of result.modules) bundled.add(id); }
-  else main = await readFile(path.join(folder, 'main.js'), 'utf8');
-  // A syntax check of the result: compiled, never run.
-  new vm.Script(`(function (module, exports, require) {${main}\n})`, { filename: `${plugin.id}/main.js` });
-  const manifest = JSON.parse(await readFile(path.join(folder, 'manifest.json'), 'utf8'));
-  if (manifest.id !== plugin.id) throw new Error(`plugins/${plugin.id}/manifest.json has the id ${manifest.id}`);
-  // Every plugin carries the suite's version.
-  if (manifest.version !== suite.version) throw new Error(`plugins/${plugin.id}/manifest.json is ${manifest.version}; suite.json says ${suite.version}`);
-  // Orbit Personal starts no process: a plugin that names Node's child_process module is refused.
-  if (main.includes('child_process')) throw new Error(`${plugin.id}/main.js names child_process: Orbit Personal must not be able to start a process.`);
-  built.push({ id: plugin.id, files: { 'main.js': main, 'manifest.json': `${JSON.stringify(manifest, null, 2)}\n`, 'styles.css': await readFile(path.join(folder, 'styles.css'), 'utf8') } });
-}
-
-// Orbit Personal serves one person (docs/design.md): no interface text names a person or a shared feature. Checked are
-// the texts passed to t() in every bundled module, both sides of every catalog entry in core/locales/, and Split View's
-// table of texts.
-const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
-const wording = [];
-for (const id of bundled) {
-  if (id.startsWith('core/locales/')) continue;
-  const code = await readFile(path.join(tool, id), 'utf8');
-  for (const match of code.matchAll(/\bt\(\s*(["'`])((?:\\.|(?!\1).)*)\1/g)) if (BANNED.test(match[2])) wording.push(`${id}: t(${match[1]}${match[2].slice(0, 80)}${match[1]})`);
-}
-for (const name of (await readdir(path.join(tool, 'core/locales'))).filter(file => file.endsWith('.js'))) {
-  const code = await readFile(path.join(tool, 'core/locales', name), 'utf8');
-  for (const match of code.matchAll(/^\s*(["'])((?:\\.|(?!\1).)*)\1\s*:\s*(["'])((?:\\.|(?!\3).)*)\3/gm)) {
-    const hit = [match[2], match[4]].find(text => BANNED.test(text));
-    if (hit) wording.push(`core/locales/${name}: ${hit.slice(0, 80)}`);
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  const usage = 'Usage: node build.mjs [--check | --out <dir>]';
+  const args = process.argv.slice(2), check = args.includes('--check'), outIndex = args.indexOf('--out');
+  if (args.some((arg, index) => arg !== '--check' && arg !== '--out' && index !== outIndex + 1) || (outIndex >= 0 && (!args[outIndex + 1] || check))) {
+    throw new Error(usage);
   }
-}
-// Split View keeps its texts in one table of its main.js (const STRINGS = { ... };).
-{
-  const code = await readFile(path.join(tool, 'plugins/orbit-split-explorer/main.js'), 'utf8'), start = code.indexOf('const STRINGS = {'), end = code.indexOf('\n};', start);
-  if (start < 0 || end < 0) throw new Error('plugins/orbit-split-explorer/main.js has no STRINGS table to check.');
-  for (const line of code.slice(start, end).split('\n')) if (BANNED.test(line)) wording.push(`plugins/orbit-split-explorer/main.js: ${line.trim().slice(0, 80)}`);
-}
-if (wording.length) throw new Error(`Interface text holds a word that docs/design.md bans:\n  ${wording.join('\n  ')}`);
-
-if (check) console.log(`Verified ${built.length} plugins from ${bundled.size} modules`);
-else {
-  for (const plugin of built) {
-    // Only the three files are written: <dir> may be a vault's plugins folder, where each plugin keeps its settings.
-    const folder = path.join(out, plugin.id);
-    await mkdir(folder, { recursive: true });
-    for (const [name, content] of Object.entries(plugin.files)) await writeFile(path.join(folder, name), content);
-    console.log(`Built ${plugin.id} into ${folder}`);
-  }
-  await copyFile(path.join(tool, 'agent.mjs'), path.join(out, 'agent.mjs'));
-  await writeFile(path.join(out, 'suite.json'), `${JSON.stringify(suite, null, 2)}\n`);
+  const toolDir = path.dirname(fileURLToPath(import.meta.url));
+  const result = await buildPersonal({ toolDir, outDir: outIndex >= 0 ? args[outIndex + 1] : null, check });
+  if (check) console.log(`Verified ${result.built.length} plugins from ${result.bundled.size} modules`);
 }

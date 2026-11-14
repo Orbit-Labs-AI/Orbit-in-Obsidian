@@ -21,14 +21,14 @@
 // spent in the list counts towards a visit. The mode and the dashboard's choices (range, layout, hidden tiles, each
 // tile's metric and table) are this device's too (fields `view` and `stats` of `activity`).
 const { ItemView, Notice, setIcon } = require("obsidian");
-const kit = require("../../../core/ui-kit");
+const kit = require("../../../../orbit-core/ui/ui-kit");
 const { plainTitle } = require("./notifications");
-const { archivedPath, protectedPath, safePath } = require("../../../core/markdown");
+const { archivedPath, protectedPath, safePath } = require("../../../../orbit-core/markdown/markdown");
 const { inStore } = require("../../../core/store-layout");
 const { isPersonalTaskPath } = require("../../../core/personal-tasks");
 const { openPlace } = require("../../../core/reveal");
-const { t, language } = require("../../../core/i18n");
-const { PAGE, sentinel } = require("../../../core/windowed-list");
+const { t, language } = require("../../../../orbit-core/runtime/i18n");
+const { PAGE, sentinel } = require("../../../../orbit-core/ui/windowed-list");
 const { DAY, record } = require("./common");
 const { LOCAL, OUTSIDE, SOURCES } = require("./change-log");
 const rows = require("./activity-rows");

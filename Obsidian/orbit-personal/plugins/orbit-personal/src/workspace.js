@@ -14,17 +14,61 @@
 const { parseYaml, TFile } = require("obsidian");
 const { randomUUID } = require("node:crypto");
 const { place, stateFile, stateFileOf } = require("../../../core/store-layout");
-const { DEFAULT_SCOPE, digest, safePath, archivedPath, hiddenPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = require("../../../core/markdown");
+const { DEFAULT_SCOPE, digest, safePath, archivedPath, hiddenPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, splitFrontmatter, scanMarkdown, patchBlock, linkChildren, checkState } = require("../../../../orbit-core/markdown/markdown");
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { STATUSES, PRIORITIES, taskDocumentKind, taskData, parsePersonalTasks, appendTask, updatePersonalTask, staleParentLabel, emptyRegion, taskListText, quarterPageText, taskBlock,
   quarterOf, quarterPagePath, periodOfPath, removeBlocks, insertBlocks } = require("../../../core/personal-tasks");
-const { t } = require("../../../core/i18n");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 const { HistoryStore, observedItem, changedPair, changeKey, stable } = require("./history-store");
 const { parse: parseLayout, serialize: serializeLayout, fold: foldLayout, merge: mergeLayout, node: layoutNode, MAX_NODES, STATE_NAME, STATE_EXTENSION } = require("./board-layout");
 const { refusal, REASONS } = require("../../../core/task-graph");
 const clone = value => JSON.parse(JSON.stringify(value));
 const newId = () => randomUUID();
 const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+// Builds per-task records for personal task documents with block-level optimistic concurrency `heads`.
+function personalTaskRecords(path, raw, properties, hashes) {
+  if (!taskDocumentKind(properties)) return null;
+  const parsed = parsePersonalTasks(raw), records = [];
+  for (const task of parsed?.tasks || []) {
+    const { data } = task, text = task.text.replace(/\r\n/g, "\n").replace(/\n$/, "");
+    if (data.note && !safePath(data.note)) throw new Error("Personal task has an unsafe related-note path.");
+    if (Buffer.byteLength(text, "utf8") > 65536) throw new Error("A task block exceeds 64 KiB.");
+    const line = raw.slice(0, task.start).split("\n").length - 1;
+    const blockHash = digest(text);
+    records.push({
+      id: data.id,
+      kind: "task",
+      nativeKind: "task",
+      parentId: data.parentId || "",
+      depth: 0,
+      values: { ...data, description: task.description, rank: data.rank ?? line },
+      source: {
+        path, ...hashes,
+        line, endLine: line + text.split("\n").length - 1,
+        primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1,
+        blockId: `orbit-${data.id}`,
+        text, hash: blockHash, checkbox: task.checkbox, checkStatus: checkState(task.checkbox),
+        managed: true, personal: true, stable: true, structure: "task", section: task.section, headings: [],
+      },
+      heads: [blockHash],
+    });
+  }
+  const byId = new Map(records.map(record => [record.id, record]));
+  for (const record of records) {
+    const seen = new Set([record.id]); let parent = byId.get(record.parentId);
+    while (parent) {
+      if (seen.has(parent.id)) throw new Error("Task parents form a cycle.");
+      seen.add(parent.id); record.depth++; parent = byId.get(parent.parentId);
+    }
+  }
+  return records;
+}
+
+const scanVaultMarkdown = (path, raw) => scanMarkdown(path, raw, parseYaml, {
+  taskRecords: personalTaskRecords,
+  skipKinds: ["personal-tasks", "personal-board"],
+});
 // History: a change is appended FLUSH_DELAY_MS after the latest scan that changed what is pending, at most FLUSH_MAX_MS
 // after the first such scan, and WRITE_FLUSH_MS after a write through Orbit.
 const FLUSH_DELAY_MS = 60000, FLUSH_MAX_MS = 600000, WRITE_FLUSH_MS = 2000;
@@ -404,7 +448,7 @@ class WorkspaceService {
           if (Buffer.byteLength(raw, "utf8") > this.scope.maxFileBytes) throw new Error("Source exceeds 1 MiB; narrow or split it.");
           const properties = splitFrontmatter(raw, parseYaml).properties;
           parse = { stamp, kind: taskDocumentKind(properties), period: typeof properties.orbit_period === "string" ? properties.orbit_period : "",
-            records: scanMarkdown(path, raw, parseYaml), document: { ...this.documentSnapshot(path, raw), file }, signature: digest(raw) };
+            records: scanVaultMarkdown(path, raw), document: { ...this.documentSnapshot(path, raw), file }, signature: digest(raw) };
           // A note read while its stamp changed is parsed again next time.
           if (stamp && stampOf() === stamp) parsed.set(path, parse);
         } else if (vault.getAbstractFileByPath(path) !== file) throw new Error("Source moved or was replaced during scanning; refresh the scope.");
@@ -450,7 +494,9 @@ class WorkspaceService {
         if (this.files.has(path)) signatures.set(path, this.files.get(path)); else signatures.delete(path);
         if (this.documents.has(path)) documents.set(path, this.documents.get(path)); else documents.delete(path);
       };
-      for (const { path, parse } of used) {
+      // Index the active task list before quarter pages and regular notes so a duplicate ID in an archive never quarantines the live list.
+      const rankUsed = entry => entry.path === chosen || entry.parse.kind === "list" ? 0 : entry.parse.kind ? 1 : 2;
+      for (const { path, parse } of [...used].sort((a, b) => rankUsed(a) - rankUsed(b))) {
         // An ID that an earlier note already holds quarantines the later note only.
         const clash = parse.records.find(record => next.has(record.id));
         if (clash) { failed.set(path, { stage: "duplicate-id", message: `Duplicate task/block ID ${clash.id}. Keep both sources and resolve the ID before editing.` }); continue; }
@@ -759,7 +805,7 @@ class WorkspaceService {
       const prepare = current => {
         const next = appendTask(current, data, content, this.taskContext(path, data));
         if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("The task list exceeds 1 MiB; no text was written.");
-        scanMarkdown(path, next, parseYaml); // Checks the blocks before anything is written.
+        scanVaultMarkdown(path, next); // Checks the blocks before anything is written.
         return next;
       };
       if (file) {
@@ -788,61 +834,73 @@ class WorkspaceService {
     for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
       const view = leaf.view;
       if (view.file?.path === record.source.path && view.editor?.getValue) {
-        const text = view.editor.getValue().replace(/\r\n/g, "\n").replace(/^﻿/, "");
-        if (digest(text) !== (record.source.editorHash || record.source.documentHash)) throw new Error("The source editor has unsaved or newer text. Save it and refresh before a board/API edit.");
+        const normalize = text => String(text).replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+        const text = normalize(view.editor.getValue());
+        const cleanDisk = typeof view.data === "string" && view.dirty !== true && text === normalize(view.data);
+        if (!cleanDisk && digest(text) !== (record.source.editorHash || record.source.documentHash)) throw new Error("The source editor has unsaved or newer text. Save it and refresh before a board/API edit.");
       }
     }
   }
   // Writes `patch` into the block of a task of a task document. A write that changes the task also records when it last
   // changed, and stores the current paths of linked documents that moved; a write that changes nothing leaves the note
-  // byte for byte.
+  // byte for byte. Guarded per-task via block-level heads so sibling edits in the same note never cause false conflicts.
   async writeTask(record, patch, beforeWrite = () => {}) {
     this.assertWrite(); validateTaskPatch(patch); patch = clone(patch); this.assertSourceEditor(record);
     const file = this.app.vault.getAbstractFileByPath(record.source.path);
     await this.app.vault.process(file, raw => {
       this.assertSourceEditor(record, file); beforeWrite();
-      if (digest(raw) !== record.source.documentHash) throw new Error("Task note changed; refresh before writing.");
-      const live = scanMarkdown(file.path, raw, parseYaml).find(item => item.id === record.id);
+      const liveRecords = scanVaultMarkdown(file.path, raw);
+      const live = liveRecords.find(item => item.id === record.id);
       if (!live?.source.personal) throw new Error("Task identity changed.");
+      const expectedHead = Array.isArray(record.heads) && record.heads.length ? record.heads[0] : record.source.hash;
+      if (!expectedHead || live.heads?.[0] !== expectedHead) throw new Error("Task changed after display; review before saving.");
       this.validateRelations(record.id, { ...live.values, ...patch }, live.values);
       const base = { ...(this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) || {}), ...patch };
-      let next = updatePersonalTask(raw, record.id, base, this.taskContext(file.path, { ...live.values, ...base }));
-      if (next !== raw) next = updatePersonalTask(raw, record.id, { ...base, updatedAt: new Date().toISOString() }, this.taskContext(file.path, { ...live.values, ...base }));
+      const mergedValues = { ...live.values, ...base };
+      const localParent = mergedValues.parentId ? liveRecords.find(item => item.id === mergedValues.parentId) : null;
+      const context = localParent
+        ? { path: file.path, parent: { title: localParent.values.title, path: file.path, blockId: localParent.source.blockId || "" } }
+        : this.taskContext(file.path, mergedValues);
+      let next = updatePersonalTask(raw, record.id, base, context);
+      if (next !== raw) next = updatePersonalTask(raw, record.id, { ...base, updatedAt: new Date().toISOString() }, context);
       if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("The task list exceeds 1 MiB; no text was written.");
-      scanMarkdown(file.path, next, parseYaml); return next;
+      scanVaultMarkdown(file.path, next); return next;
     });
   }
   // Changes a task: any field of PATCH_FIELDS for a task of a task document, the title and the status for a checkbox of
   // a note. `options`: expectedHeads (the heads shown, refused when the task changed since), beforeWrite.
-  async updateTask(id, patch, options = {}) {
+  updateTask(id, patch, options = {}) {
     this.assertWrite(); validateTaskPatch(patch); patch = clone(patch);
-    options.beforeWrite?.();
-    const record = this.get(id); if (!record) throw new Error("Native task not found; refresh the watched folders.");
-    if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before source edits.");
-    this.assertSourceEditor(record);
-    if (options.expectedHeads && JSON.stringify(options.expectedHeads) !== JSON.stringify(record.heads)) throw new Error("Task changed after display; review before saving.");
-    if (record.source.personal) {
-      this.validateRelations(id, { ...record.values, ...patch }, record.values);
-      await this.writeTask(record, patch, options.beforeWrite);
-      if (record.source.path === this.taskList) await this.rememberTaskList(record.source.path);
-    } else {
-      if (!options.nativeToggle && patch.status && (patch.status === "done") !== (record.values.status === "done")) {
-        if (!["todo", "done"].includes(patch.status)) throw new Error("Reopen this inline task with its checkbox before selecting another workflow status.");
+    return this.enqueue(async () => {
+      this.assertWrite();
+      options.beforeWrite?.();
+      const record = this.get(id); if (!record) throw new Error("Native task not found; refresh the watched folders.");
+      if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before source edits.");
+      this.assertSourceEditor(record);
+      if (options.expectedHeads && JSON.stringify(options.expectedHeads) !== JSON.stringify(record.heads)) throw new Error("Task changed after display; review before saving.");
+      if (record.source.personal) {
+        this.validateRelations(id, { ...record.values, ...patch }, record.values);
+        await this.writeTask(record, patch, options.beforeWrite);
+        if (record.source.path === this.taskList) await this.rememberTaskList(record.source.path);
+      } else {
+        if (!options.nativeToggle && patch.status && (patch.status === "done") !== (record.values.status === "done")) {
+          if (!["todo", "done"].includes(patch.status)) throw new Error("Reopen this inline task with its checkbox before selecting another workflow status.");
+          const changed = Object.keys(patch).filter(key => JSON.stringify(patch[key]) !== JSON.stringify(record.values[key]));
+          if (changed.length > 1) throw new Error("Save the other edits first, then complete this inline task separately so Tasks recurrence stays intact.");
+          return this.toggleTaskCore(id, options.expectedHeads || record.heads, options);
+        }
+        if (patch.note !== undefined && patch.note !== record.source.path) throw new Error("Inline task source paths cannot be changed by a task patch.");
         const changed = Object.keys(patch).filter(key => JSON.stringify(patch[key]) !== JSON.stringify(record.values[key]));
-        if (changed.length > 1) throw new Error("Save the other edits first, then complete this inline task separately so Tasks recurrence stays intact.");
-        return this.toggleTask(id, options.expectedHeads || record.heads, options);
+        if (changed.some(key => !["title", "status", "note"].includes(key))) throw new Error("A checkbox in a note takes a title and a status. Use a task of the task list for other properties.");
+        const file = this.app.vault.getAbstractFileByPath(record.source.path);
+        await this.app.vault.process(file, raw => {
+          this.assertSourceEditor(record, file); options.beforeWrite?.();
+          if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before editing.");
+          return patchBlock(raw, record, patch);
+        });
       }
-      if (patch.note !== undefined && patch.note !== record.source.path) throw new Error("Inline task source paths cannot be changed by a task patch.");
-      const changed = Object.keys(patch).filter(key => JSON.stringify(patch[key]) !== JSON.stringify(record.values[key]));
-      if (changed.some(key => !["title", "status", "note"].includes(key))) throw new Error("A checkbox in a note takes a title and a status. Use a task of the task list for other properties.");
-      const file = this.app.vault.getAbstractFileByPath(record.source.path);
-      await this.app.vault.process(file, raw => {
-        this.assertSourceEditor(record, file); options.beforeWrite?.();
-        if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before editing.");
-        return patchBlock(raw, record, patch);
-      });
-    }
-    this.wrote = true; await this.scan(); return this.get(id);
+      this.wrote = true; await this.scan(); return this.get(id);
+    });
   }
   async toggleTask(id, expectedHeads, options = {}) {
     options.beforeWrite?.();
@@ -850,13 +908,27 @@ class WorkspaceService {
     if (!Array.isArray(expectedHeads) || JSON.stringify(record.heads) !== JSON.stringify(expectedHeads)) throw new Error("Query the task, then provide current expectedHeads before toggling.");
     const status = record.values.status === "done" ? "todo" : "done";
     if (record.source.personal) return this.updateTask(id, { status }, { ...options, expectedHeads });
+    return this.enqueue(() => this.toggleTaskCore(id, expectedHeads, options));
+  }
+  async toggleTaskCore(id, expectedHeads, options = {}) {
+    options.beforeWrite?.();
+    const record = this.get(id); if (!record) throw new Error("Refresh the source task first.");
+    if (!Array.isArray(expectedHeads) || JSON.stringify(record.heads) !== JSON.stringify(expectedHeads)) throw new Error("Query the task, then provide current expectedHeads before toggling.");
+    const status = record.values.status === "done" ? "todo" : "done";
+    if (record.source.personal) throw new Error("Personal tasks use updateTask directly.");
     this.assertWrite(); this.assertSourceEditor(record);
     if (this.diagnostics.length) throw new Error("Source changed or has diagnostics; refresh before toggling.");
     // Obsidian Tasks completes a recurring checkbox itself (it adds the next occurrence); without it Orbit only ticks.
     const tasks = this.app.plugins?.plugins?.["obsidian-tasks-plugin"]?.apiV1;
     if (typeof tasks?.executeToggleTaskDoneCommand !== "function") {
       if (primaryText(record).includes("🔁")) throw new Error("Enable Tasks 7.2+ or toggle this recurring task in its source; Orbit will not approximate recurrence.");
-      return this.updateTask(id, { status }, { ...options, expectedHeads, nativeToggle: true });
+      const file = this.app.vault.getAbstractFileByPath(record.source.path);
+      await this.app.vault.process(file, raw => {
+        this.assertSourceEditor(record, file); options.beforeWrite?.();
+        if (digest(raw) !== record.source.documentHash) throw new Error("Source document changed. Refresh before editing.");
+        return patchBlock(raw, record, { status });
+      });
+      this.wrote = true; await this.scan(); return this.get(id);
     }
     const file = this.app.vault.getAbstractFileByPath(record.source.path);
     await this.app.vault.process(file, raw => {
@@ -957,7 +1029,7 @@ class WorkspaceService {
         if (!blocks.length) continue;
         const next = insertBlocks(base, blocks);
         if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error(t("{path} would exceed 1 MiB with the carried tasks; nothing was written.", { path }));
-        scanMarkdown(path, next, parseYaml); // Checks the blocks before anything is written.
+        scanVaultMarkdown(path, next); // Checks the blocks before anything is written.
         writes.push({ path, file, raw, next, ids: blocks.map(block => block.data.id) });
       }
       let appended = 0;
@@ -1023,7 +1095,7 @@ class WorkspaceService {
               next = updatePersonalTask(next, id, patch, this.taskContext(path, { ...task.data, ...patch }));
             }
             if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("The task list exceeds 1 MiB; no text was written.");
-            scanMarkdown(path, next, parseYaml);
+            scanVaultMarkdown(path, next);
             wrote ||= next !== raw;
             return next;
           });
@@ -1082,14 +1154,67 @@ class WorkspaceService {
     })().finally(() => { this.tidying = null; });
     return this.tidying;
   }
-  // Open tasks in the quarter pages: Map of page → task IDs.
+  // Open tasks in the quarter pages plus their closed ancestor, descendant and related peers: Map of page → task IDs (parents before their subtasks).
   returnPlan(live) {
+    const all = [...this.records.values()].filter(record => record.source?.personal);
+    const byId = new Map(all.map(record => [record.id, record]));
+    const children = new Map(), related = new Map();
+    const relate = (a, b) => {
+      if (!a || !b || a === b) return;
+      if (!related.has(a)) related.set(a, new Set());
+      related.get(a).add(b);
+    };
+    for (const record of all) {
+      const parent = record.values?.parentId;
+      if (parent && byId.has(parent)) {
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(record.id);
+      }
+      for (const id of [...(Array.isArray(record.values?.related) ? record.values.related : []), ...(Array.isArray(record.relatedIds) ? record.relatedIds : [])]) {
+        if (byId.has(id)) { relate(record.id, id); relate(id, record.id); }
+      }
+    }
+    const eligible = record => {
+      const path = record?.source?.path;
+      return Boolean(record?.source?.personal && path && path !== live && !this.quarantine.has(path));
+    };
+    const selected = new Set(), queue = [];
+    for (const record of all) {
+      if (eligible(record) && !["done", "canceled"].includes(record.values.status)) {
+        selected.add(record.id); queue.push(record.id);
+      }
+    }
+    while (queue.length) {
+      const id = queue.shift(), record = byId.get(id);
+      if (!record) continue;
+      const neighbors = [];
+      if (record.values?.parentId) neighbors.push(record.values.parentId);
+      for (const childId of children.get(id) || []) neighbors.push(childId);
+      for (const peerId of related.get(id) || []) neighbors.push(peerId);
+      for (const nextId of neighbors) {
+        if (selected.has(nextId)) continue;
+        if (!eligible(byId.get(nextId))) continue;
+        selected.add(nextId); queue.push(nextId);
+      }
+    }
     const plan = new Map();
-    for (const record of this.records.values()) {
-      const path = record.source?.path;
-      if (!record.source?.personal || path === live || this.quarantine.has(path) || ["done", "canceled"].includes(record.values.status)) continue;
-      if (!plan.has(path)) plan.set(path, []);
-      plan.get(path).push(record.id);
+    if (!selected.size) return plan;
+    const byPage = new Map();
+    for (const id of selected) {
+      const path = byId.get(id).source.path;
+      if (!byPage.has(path)) byPage.set(path, new Set());
+      byPage.get(path).add(id);
+    }
+    for (const [path, pageIds] of byPage) {
+      const ordered = [];
+      const visit = id => {
+        if (!pageIds.has(id) || ordered.includes(id)) return;
+        const parent = byId.get(id)?.values?.parentId;
+        if (parent && pageIds.has(parent)) visit(parent);
+        ordered.push(id);
+      };
+      for (const record of all) if (record.source.path === path && pageIds.has(record.id)) visit(record.id);
+      if (ordered.length) plan.set(path, ordered);
     }
     return plan;
   }
@@ -1148,8 +1273,15 @@ class WorkspaceService {
     const plan = new Map(), linked = await this.linkedBlocks(live);
     if (!linked) return plan;
     const all = [...this.records.values()], own = all.filter(record => record.source.path === live && record.source.personal);
-    const times = await this.changeTimes(own), children = new Map(), byId = new Map(all.map(record => [record.id, record]));
-    for (const record of all) { const parent = record.values?.parentId; if (parent) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); } }
+    const times = await this.changeTimes(own), children = new Map(), related = new Map(), byId = new Map(all.map(record => [record.id, record]));
+    const relate = (a, b) => { if (!a || !b || a === b) return; if (!related.has(a)) related.set(a, new Set()); related.get(a).add(b); };
+    for (const record of all) {
+      const parent = record.values?.parentId;
+      if (parent) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
+      for (const id of [...(Array.isArray(record.values?.related) ? record.values.related : []), ...(Array.isArray(record.relatedIds) ? record.relatedIds : [])]) {
+        if (byId.has(id)) { relate(record.id, id); relate(id, record.id); }
+      }
+    }
     const settled = record => record.source.path === live && record.source.personal === true && ["done", "canceled"].includes(record.values.status)
       && times.get(record.id) > 0 && times.get(record.id) < now - ROLL_AGE_MS && !linked.has(record.source.blockId);
     // A task moves only with its whole subtree: every subtask, however deep, is settled and in the same note.
@@ -1163,21 +1295,58 @@ class WorkspaceService {
       return result;
     };
     const moving = new Set(own.filter(movable).map(record => record.id));
-    // Nothing that stays may wait for a task that leaves: such a task stays, and so do the tasks above it.
+    // Nothing that stays may wait for a task that leaves, and no `related` edge in `live` may be split across notes.
+    const unmarkWithAncestors = startId => {
+      let changed = false;
+      const queue = [startId];
+      while (queue.length) {
+        const cur = queue.shift();
+        for (let up = byId.get(cur); up && moving.has(up.id); up = byId.get(up.values.parentId)) {
+          moving.delete(up.id); changed = true;
+          for (const peerId of related.get(up.id) || []) if (moving.has(peerId)) queue.push(peerId);
+        }
+      }
+      return changed;
+    };
     for (let again = true; again;) {
       again = false;
       for (const record of all) {
         if (moving.has(record.id)) continue;
         for (const id of Array.isArray(record.values?.blockedBy) ? record.values.blockedBy : []) {
-          for (let up = byId.get(id); up && moving.has(up.id); up = byId.get(up.values.parentId)) { moving.delete(up.id); again = true; }
+          if (unmarkWithAncestors(id)) again = true;
+        }
+        if (record.source?.path === live && record.source?.personal) {
+          for (const peerId of related.get(record.id) || []) if (moving.has(peerId) && unmarkWithAncestors(peerId)) again = true;
         }
       }
     }
-    // Each subtree goes to the page of its newest change, so its tasks keep linking each other inside one note. A quarter
-    // page that exists elsewhere is used where it is.
-    for (const root of own.filter(record => moving.has(record.id) && !moving.has(record.values.parentId))) {
-      const ids = [], stack = [root]; let newest = 0;
-      while (stack.length) { const record = stack.pop(); ids.push(record.id); newest = Math.max(newest, times.get(record.id)); stack.push(...(children.get(record.id) || []).filter(child => moving.has(child.id)).reverse()); }
+    // Group moving subtrees and `related` peers into connected components so every linked cluster moves in one batch to one quarter page.
+    const visited = new Set();
+    for (const seed of own) {
+      if (!moving.has(seed.id) || visited.has(seed.id)) continue;
+      const component = new Set([seed.id]), stack = [seed.id];
+      visited.add(seed.id);
+      while (stack.length) {
+        const id = stack.pop(), record = byId.get(id);
+        const neighbors = [];
+        if (record?.values?.parentId && moving.has(record.values.parentId)) neighbors.push(record.values.parentId);
+        for (const child of children.get(id) || []) if (moving.has(child.id)) neighbors.push(child.id);
+        for (const peerId of related.get(id) || []) if (moving.has(peerId)) neighbors.push(peerId);
+        for (const nextId of neighbors) {
+          if (visited.has(nextId)) continue;
+          visited.add(nextId); component.add(nextId); stack.push(nextId);
+        }
+      }
+      const ids = []; let newest = 0;
+      for (const root of own.filter(record => component.has(record.id) && !component.has(record.values.parentId))) {
+        const walk = [root];
+        while (walk.length) {
+          const record = walk.pop();
+          ids.push(record.id);
+          newest = Math.max(newest, times.get(record.id));
+          walk.push(...(children.get(record.id) || []).filter(child => component.has(child.id)).reverse());
+        }
+      }
       const period = quarterOf(newest), page = this.quarterPages.get(period) || quarterPagePath(live, period);
       if (!plan.has(page)) plan.set(page, { ids: [], period });
       plan.get(page).ids.push(...ids);
@@ -1218,7 +1387,7 @@ class WorkspaceService {
     for (const task of parsePersonalTasks(nextFrom)?.tasks || []) if (moved.has(task.data.parentId)) nextFrom = updatePersonalTask(nextFrom, task.data.id, {}, context(from, task.data, () => false));
     for (const [path, text] of [[to, nextTo], [from, nextFrom]]) {
       if (Buffer.byteLength(text, "utf8") > this.scope.maxFileBytes) throw new Error("The task list exceeds 1 MiB; no text was written.");
-      scanMarkdown(path, text, parseYaml); // Checks the blocks before anything is written.
+      scanVaultMarkdown(path, text); // Checks the blocks before anything is written.
     }
     this.assertWrite();
     let created = null;
@@ -1272,7 +1441,8 @@ class WorkspaceService {
       const adapter = this.app.vault.adapter, path = stateFile(STATE_NAME, device, STATE_EXTENSION);
       assertPhysicalPath(adapter.getBasePath?.(), path);
       const before = await adapter.exists(path) ? await adapter.read(path) : "";
-      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.quarantine.size;
+      const blindTaskDoc = [...this.quarantine.keys()].some(qPath => (this.personalPaths.has(qPath) || qPath === this.local?.taskList) && !this.documents.has(qPath));
+      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !blindTaskDoc;
       const exists = id => !complete || this.records.has(id);
       const text = serializeLayout(mergeLayout(parseLayout(before), nodes, exists));
       this.assertWrite();

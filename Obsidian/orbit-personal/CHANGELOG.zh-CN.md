@@ -2,6 +2,32 @@
 
 Orbit Personal 的所有重要变更都记录在这里。版本规则见仓库的[发布流程](../../docs/releases.md)（英文）。
 
+## 0.0.5 — 2026-11-14
+
+Orbit Personal 迁移到共享的 `Obsidian/orbit-core/` 基础层（`personal` 模式），加固了构建脚本与安装器，将 Orbit Split View 拆分为模块化源码，并在五个插件中修复了多项安全、稳定性与界面问题。
+
+### 变更
+
+- **统一 `orbit-core` 基础层。** 移除 `core/` 和插件（`orbit-board` 的选择器/行内编辑器、`orbit-personal` 的正文宽度）中重复的工具、界面、图表、Markdown、统计、诊断、本地化与按设备状态模块，改为以 `personal` 能力模式统一接入 `Obsidian/orbit-core/`。保留个人版常量 `core/constants.js`、供 `orbit-pdf` 使用的 `core/pdf-i18n.js`，以及完全不变的 `plugins/orbit-pdf/src/**` 源码。
+- **确定性构建与词条覆盖校验。** `build.mjs` 改为调用 `orbit-core/build/bundler.mjs`，生成不依赖 Git 提交哈希的可复现 `SUITE_BUILD` 标记（确保 `build.mjs --check` 在多次提交间一致），支持展开运算符 `...require(...)` 词法识别，按模块收集共享 CSS 层，继续禁止 `child_process` 与共享库禁用词，并通过 `evaluateBundleTranslators` 校验每个打包产物注册的翻译词条是否覆盖所有 `t()` 调用（`orbit-split-explorer` 也已接入个人版 `common` 词典，并在 `orbit-core/locales/personal/{board,tasks}.js` 补全了看板 `Rank` 与动态任务/范围校验错误的中文翻译）。
+- **安装器安全加固（`install.mjs`）。** 接入 `orbit-core/build/install-lib.mjs`（以及发布压缩包离线运行的等效逻辑），校验目标路径必须留在库目录规范路径之内，拒绝库目录、配置目录、插件目录及目标文件为符号链接，并通过暂存替换与备份回滚实现原子更新、保留 `data.json`。
+- **Orbit Split View（`orbit-split-explorer`）模块化。** 将原有的单文件 `main.js` 拆分为 17 个 `src/*.js` 模块纳入统一构建，并采用 `orbit-core` 的 frontmatter 与属性排序（`PERSONAL_PROPERTY_ORDER`）。
+- **新增离线单元测试。** 新增 `test/build-and-core.test.mjs`、`test/board-and-notify.test.mjs` 和 `test/split-explorer.test.mjs`，与可独立运行的 `Obsidian/orbit-core/test/*.test.*` 测试集共同覆盖核心逻辑。
+
+### 修复
+
+- **Markdown 与协议安全过滤。** 基于 `orbit-core/markdown/safe-markdown.js` 新增 `core/safe-markdown.js`，转义嵌套围栏代码块外的原始 HTML，并剥离不安全属性与协议（如 `obsidian://`、`javascript:` 与不安全的 `data:`）。
+- **UTF-8 状态体积限制与 Agent 请求桥。** `ReplicatedState`（`orbit-core/storage/account-state.js`）在不要求登录的前提下对中日韩文本按 UTF-8 字节长度执行上限保护，并在只读溢出时停止后台重试。`agent.mjs` 改用加固后的 `orbit-core/node/agent.mjs` 请求桥（`runCli('personal')`）。
+- **任务解析、回滚与乐观检查冲突提示。** `core/personal-tasks.js` 准确屏蔽代码围栏并保留换行符，修复新追加任务后接空行时的 `[ \t]*\r?$` 匹配缺陷，增加任务块头冲突校验和 `rankUsed` 活跃清单优先排序，并在 `moveTaskBlocks` 源列表写入失败时回滚新建的季度归档页；Orbit Board 在乐观检查冲突时保留完整格式的提示文本。
+- **Board、Notify 与 Split View 的渲染与交互修复。**
+  - **Orbit Board：** `renderLanes` 增量复用分组与卡片 DOM 节点，白板连线 SVG 增量更新并在销毁时清理动画帧（`wbCleanup`）。
+  - **Orbit Notify：** 在版本计数不变时缓存 `Stats.statsData`，销毁视图时取消 `resize` 动画帧，使用 `MessageChannel` 让出事件循环，在个人版保留 `allowNamed: true` 关键词规则，并修复 `rollingOf` 缺少 `Math.round(total)` 导致与 `scoreOf(...).score` 不一致的问题。
+  - **Orbit Split View：** `relinkMoved` 安全跳过多反引号代码围栏、行内代码、数学公式与注释；归档优先使用 `vault.rename` 并将批量并发上限控制为 8；增量更新 `paneFolders` 与文件缓存；在 `styles.css` 中补全筛选按钮激活态样式并精确限定统一视图隐藏标签页后的拖拽条选择器；补全 `./constants` 导入；在无界面环境下保护 `Notice` 与 `window` 调用；支持审阅列表 `End` 键分页及历史列表增量刷新。
+
+### 说明
+
+- 已通过语法检查（`npm run check`）、确定性构建校验（`build.mjs --check`）、个人版单元测试（`test/*.test.mjs`）、共享层 `orbit-core` 测试（`Obsidian/orbit-core/test/*.test.*`）和仓库发布策略检查（`scripts/release-policy`）。`0.0.5` 尚未在本轮完成隔离 Obsidian 桌面实机回归。
+
 ## 0.0.4 — 2026-11-14
 
 个人动态增加了第二个视图：库的统计面板，在你自己的设备上统计。

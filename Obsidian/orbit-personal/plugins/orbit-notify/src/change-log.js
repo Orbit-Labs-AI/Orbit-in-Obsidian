@@ -35,7 +35,7 @@ const { createHash } = require("node:crypto");
 const { inStore, within, storeRoot } = require("../../../core/store-layout");
 const { isPersonalTaskPath } = require("../../../core/personal-tasks");
 const { reviewState } = require("../../../core/review-state");
-const { t } = require("../../../core/i18n");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 const { localDevice, pluginFolder } = require("./common");
 
 const LOCAL = "local", OUTSIDE = "outside", SOURCES = Object.freeze([LOCAL, OUTSIDE]);

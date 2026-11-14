@@ -177,3 +177,46 @@ test('repeat patch releases retain changelog and version checks', t => {
   f.tool('wechat-gateway', '0.2.2'); f.commit();
   assert.equal(f.check({ base: released }).level, 'patch');
 });
+
+test('Obsidian/orbit-core/ is shared across orbit-personal and orbit-collab but cannot release alone', t => {
+  const f = fixture(t);
+  f.write('Obsidian/orbit-core/runtime/capabilities.js', 'export const MODE = 1;\n');
+  f.commit();
+  assert.throws(() => f.check({ branch: 'orbit-personal' }), /exactly one tool/);
+
+  f.tool('orbit-personal', '0.0.1');
+  f.commit();
+  const personal = f.check({ branch: 'orbit-personal', tag: 'orbit-personal-v0.0.1' });
+  assert.equal(personal.tool, 'orbit-personal');
+  assert.equal(personal.version, '0.0.1');
+
+  const fCollab = fixture(t);
+  const id = directory => directory === 'Obsidian/split-explorer' ? 'orbit-split-explorer' : path.basename(directory);
+  const versions = { ...Object.fromEntries(Object.entries(TOOLS['orbit-collab'].plugins)), 'Obsidian/orbit-identity': '0.0.2' };
+  const plugin = (directory, version, build) => {
+    versions[directory] = version;
+    for (const manifest of ['package.json', 'manifest.json']) fCollab.write(`${directory}/${manifest}`, JSON.stringify({ id: id(directory), version }));
+    fCollab.write(`${directory}/main.js`, `// ${directory} build ${build}\n`);
+    if (directory === 'Obsidian/orbit-identity') fCollab.write(`${directory}/src/plugin.js`, `const BUILD = "${build}";\n`);
+  };
+  const suite = version => {
+    fCollab.tool('orbit-collab', version);
+    const plugins = Object.fromEntries(Object.entries(versions).map(([directory, value]) => [id(directory), value]));
+    fCollab.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit Collab', version, date: '2026-10-09', plugins }));
+  };
+  for (const [directory, version] of Object.entries(versions)) plugin(directory, version, '2026.10.01');
+  suite('0.0.2');
+  const released = fCollab.commit();
+  fCollab.write('Obsidian/orbit-core/runtime/capabilities.js', 'export const MODE = 2;\n');
+  plugin('Obsidian/orbit-identity', '0.0.3', '2026.10.09');
+  for (const lang of ['', '.zh-CN']) fCollab.write(`Obsidian/orbit-identity/CHANGELOG${lang}.md`, `## 0.0.3 — 2026-10-09\n\n- Shared core update.\n`);
+  suite('0.0.3');
+  fCollab.commit();
+  const collab = fCollab.check({ base: released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' });
+  assert.equal(collab.tool, 'orbit-collab');
+  assert.equal(collab.version, '0.0.3');
+
+  fCollab.tool('orbit-personal', '0.0.1');
+  fCollab.commit();
+  assert.throws(() => fCollab.check({ base: released, branch: 'orbit-collab' }), /exactly one tool/);
+});
