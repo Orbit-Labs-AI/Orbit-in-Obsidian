@@ -1511,6 +1511,7 @@ module.exports = {
   "No words on this day.": "这一天没有关键词。",
   "Word": "词",
   "Pages written on": "页次",
+  "Times": "次数",
   "Weekday": "星期",
   "Hour": "时段",
   "Most often {weekday} {hour}:00": "最常在{weekday} {hour} 点",
