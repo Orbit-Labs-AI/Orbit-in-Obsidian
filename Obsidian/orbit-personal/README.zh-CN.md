@@ -124,9 +124,11 @@ Board 的 **审阅** 标签页、Notify 的待办和 Split View 的审阅列表�
 - **在 Orbit 读到之前就改动了的笔记**（Obsidian 关闭期间，或刚启动时由外部改动）按字数的差值计算一次；之后的改动按上面的方式计算。
 - **绘图**（Excalidraw 笔记）只算作笔记改动，不计字数，也不出关键词。
 
+**关键词** 按页面计数，而不是按一个词写了多少次：同一页同一天不管出现多少次都只算一次，页面名称里的词也算作这一页的。只有页面名称里有它、或者在这一天或这段时间里至少三个不同页面的正文里有它的词才会显示，所以一篇长文或导入的文件自己的内容不会占满词云。泛用词（比如“可以”“问题”）、数字、版本号和文件名里的编号都不会显示。关键词组件的 ⓘ 简要说明了这条规则；它的表格按页次计数，同一页每天只算一次。
+
 每台设备从统计第一次运行起才开始计算字数。更早的日子没有字数：动态日志里有记录的日子来自日志（笔记改动、任务和审阅），再往前、最多一年内的日子来自笔记的文件时间（新建和改动的页面），每日明细用 ≈ 标出。热力图按改动的页面数显示这些日子，活跃度只计算有真实字数的日子。由文件时间估算的日子不计入任何数字和与上一期的比较，也不计入活跃文件夹、活跃时段、关联文件夹和关键词：它们只出现在热力图里，以及每日明细里（标上 ≈）。面板下方的一行会写明活跃度从哪一天算起；统计第一次运行后的一周内，还会写明字数从哪一天起统计。
 
-统计和动态日志一起按设备保存：`<库>/.obsidian/plugins/orbit-notify/activity/<设备>/` 里的 `stats/<YYYY-MM>.json`（每月一个文件：当前月份和它之前的 13 个月）和 `stats/backfill.json`（记下第一次运行和最后统计到的日志记录）。里面有每天的计数、每个页面增删的字数，以及每天最常出现的词：每天最多 400 个，带每个词出现的次数。它们从不保存你的正文。面板显示一天最常出现的 40 个词和一段时间的 60 个，Agent 请求 `notify.stats` 返回的也一样：每天的 40 个和这段时间的 60 个，除非请求里写明 `"keywords": false`。
+统计和动态日志一起按设备保存：`<库>/.obsidian/plugins/orbit-notify/activity/<设备>/` 里的 `stats/<YYYY-MM>.json`（每月一个文件：当前月份和它之前的 13 个月）和 `stats/backfill.json`（记下第一次运行和最后统计到的日志记录）。里面有每天的计数、每个页面增删的字数，以及每天的关键词：每天最多 400 个，每个词带写到它的页面数和这些页面的简短标识（路径的哈希值，这样同一页只算一次）。它们从不保存你的正文。面板显示一天最多 40 个关键词和一段时间的 60 个，Agent 请求 `notify.stats` 返回的也一样，除非请求里写明 `"keywords": false`。
 
 ### Split View
 
@@ -166,7 +168,7 @@ node agent.mjs --vault "<库名>" --path "/path/to/your vault" --input request.j
 | `reminders.list` | 待办 |
 | `review.list`、`review.get`、`review.request`、`review.revised`、`review.approve`、`review.changes` | 审阅：Agent 用 `review.request` 送审，用 `review.revised` 报告已修改 |
 | `notify.review`、`notify.list`、`notify.read` | 通知：Agent 告诉你它做了什么，以及要看哪些页面或任务 |
-| `notify.stats` | 近 7、30、90 或 365 天的统计，与面板显示的相同，包括最常出现的词（`"keywords": false` 时不返回） |
+| `notify.stats` | 近 7、30、90 或 365 天的统计，与面板显示的相同，包括关键词（`"keywords": false` 时不返回） |
 | `diagnostics.recent`、`diagnostics.stats`、`diagnostics.flush`、`maintenance.rebuild` | 诊断和修复 |
 
 请求里不带任何人名：没有别人可以指名。

@@ -124,9 +124,11 @@ Words are counted on the visible text of a note's lines, by comparing the note b
 - **A note that changed before Orbit read it** (while Obsidian was closed, or from outside right after it started) counts the difference of its word count once; its next changes count as above.
 - **Drawings** (Excalidraw notes) count as note changes, without words or keywords.
 
+**Keywords** count pages, not how often a word was written: a word counts once for a page and day, however often the page repeats it, and the words of a page's name count for that page too. A word shows only when a page's name holds it or when the text of at least three different pages holds it within the day or the period, so the subject matter of one long or imported text stays out of the cloud. Words of any subject (such as 可以 or 问题), numbers, version numbers and codes from file names never show. The keywords tile's ⓘ says this in short; its table counts each word's pages, a page once a day.
+
 Word counts start the first time the statistics run on a device. The days before have no word counts: they come from the activity log where it has entries (note changes, tasks and reviews), and before that, up to a year back, from the notes' file times (pages created and changed), which the daily table marks with ≈. The heatmap shows those days by pages changed, and the score counts only days with real word counts. Days estimated from file times count in no figure, no comparison with the period before, and none of active folders, active hours, related folders and keywords: they show in the heatmap and, marked ≈, in the daily table. The line under the board says from which day the score counts and, in the first week after the first run, from which day word counts begin.
 
-The statistics are kept beside the activity log, per device: `stats/<YYYY-MM>.json` (one file per month: the current month and the 13 months before it) and `stats/backfill.json` (the first run and the last entry counted) in `<vault>/.obsidian/plugins/orbit-notify/activity/<device>/`. They hold counts per day, the words added and removed per page, and each day's most frequent words: up to 400 per day, with how often each was written. They never hold your text. The board shows the 40 most frequent words of a day and the 60 of a period, and the request `notify.stats` returns the same: the 40 of each day and the 60 of the period, unless it asks for `"keywords": false`.
+The statistics are kept beside the activity log, per device: `stats/<YYYY-MM>.json` (one file per month: the current month and the 13 months before it) and `stats/backfill.json` (the first run and the last entry counted) in `<vault>/.obsidian/plugins/orbit-notify/activity/<device>/`. They hold counts per day, the words added and removed per page, and each day's keywords: up to 400 per day, each with the number of pages it was written on and short keys of those pages (hashes of their paths, so that a page counts once). They never hold your text. The board shows up to 40 keywords of a day and 60 of a period, and the request `notify.stats` returns the same, unless it asks for `"keywords": false`.
 
 ### Split View
 
@@ -166,7 +168,7 @@ A request is one JSON object, for example `{"operation":"task.create","values":{
 | `reminders.list` | The to-dos |
 | `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes` | Reviews: an agent sends a page with `review.request` and reports a revision with `review.revised` |
 | `notify.review`, `notify.list`, `notify.read` | Notices: an agent tells you what it did and which pages or tasks to look at |
-| `notify.stats` | The statistics of the last 7, 30, 90 or 365 days, as the board shows them, with the most frequent words (`"keywords": false` leaves them out) |
+| `notify.stats` | The statistics of the last 7, 30, 90 or 365 days, as the board shows them, with the keywords (`"keywords": false` leaves them out) |
 | `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild` | Diagnostics and repair |
 
 No request carries a name: there is nobody else to name.
