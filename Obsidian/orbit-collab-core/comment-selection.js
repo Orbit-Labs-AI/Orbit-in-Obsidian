@@ -65,14 +65,30 @@ class SelectionToolbar {
   }
   place() {
     if (!this.snapshot || this.disposed) return;
+    const controlVisible = !this.control.hidden, extraVisible = !this.extra.hidden;
     const rect = rectOf(this.snapshot.anchor), win = this.doc.defaultView, vp = win?.visualViewport;
-    if (!rect) { this.control.hidden = true; this.extra.hidden = true; return; }
     const left = vp?.offsetLeft || 0, top = vp?.offsetTop || 0, width = vp?.width || win?.innerWidth || 1024, height = vp?.height || win?.innerHeight || 768;
-    if (rect.bottom < top || rect.top > top + height) { this.control.hidden = true; this.extra.hidden = true; return; }
-    this.control.hidden = false; this.extra.hidden = !this.extraAction;
-    // Batch all geometry reads before applying fixed style updates so layout runs at most once.
-    const w = Math.min(this.control.offsetWidth || 240, Math.max(1, width - 16)), h = this.control.offsetHeight || 32;
-    const extraWidth = this.extraAction ? this.extra.offsetWidth || 120 : 0;
+    const offscreen = !rect || rect.bottom < top || rect.top > top + height;
+    // Read all currently visible geometry before making any visibility or style writes (avoids forced reflows).
+    let w = this.lastSize?.w ?? 240, h = this.lastSize?.h ?? 32, extraWidth = this.lastSize?.extraWidth ?? 120;
+    if (!offscreen) {
+      if (controlVisible) {
+        w = this.control.offsetWidth || w;
+        h = this.control.offsetHeight || h;
+      }
+      if (this.extraAction && extraVisible) {
+        extraWidth = this.extra.offsetWidth || extraWidth;
+      }
+      this.lastSize = { w, h, extraWidth };
+    }
+    w = Math.min(w, Math.max(1, width - 16));
+    if (offscreen) {
+      this.control.hidden = true; this.extra.hidden = true;
+      return;
+    }
+    const wantExtraHidden = !this.extraAction;
+    if (this.control.hidden) this.control.hidden = false;
+    if (this.extra.hidden !== wantExtraHidden) this.extra.hidden = wantExtraHidden;
     const x = Math.max(left + 8, Math.min(rect.right + 6, left + width - w - 8)), y = Math.max(top + 8, Math.min(rect.top - h - 6, top + height - h - 8));
     // Above the note, below Obsidian's menus, modals and notices (their layers start at --layer-modal).
     Object.assign(this.control.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${x}px`, top: `${y}px` });
@@ -80,6 +96,9 @@ class SelectionToolbar {
       // Beside the main pill when it fits, else just below it.
       const fits = x + w + 6 + extraWidth <= left + width - 8;
       Object.assign(this.extra.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${fits ? x + w + 6 : x}px`, top: `${fits ? y : y + h + 4}px` });
+    }
+    if ((!controlVisible || (this.extraAction && !extraVisible)) && typeof win?.requestAnimationFrame === "function") {
+      this.schedulePlace();
     }
   }
   activate() { if (this.snapshot && !this.disposed) this.snapshot.activate(); }

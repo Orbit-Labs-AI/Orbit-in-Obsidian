@@ -9,11 +9,10 @@ const { Component, MarkdownRenderer } = require("obsidian");
 const { t } = require("../runtime/i18n");
 const { sanitizeRenderedDom } = require("../markdown/safe-markdown");
 
-const BLOCKED_PROTOCOLS = /^(?:obsidian|file|javascript|vbscript|data):/i;
+const ALLOWED_PROTOCOLS = /^(?:https?:|mailto:)/i;
+const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const REMOTE_MEDIA_URL = /^(?:https?:|\/\/)/i;
 const SAFE_AUTOLINK = /^<(?:https?:\/\/|mailto:)[^\s<>]+>$/i;
-const HTML_COMMENT = /<!--[\s\S]*?-->/g;
-const HTML_TAG = /<\/?[a-zA-Z!][^\n<>]*?>|<[^>\s]*(?:obsidian|file|javascript|vbscript|data):[^\s<>]*>/gi;
 const MEDIA_TAGS = new Set(["IMG", "SOURCE", "PICTURE", "VIDEO", "AUDIO", "TRACK"]);
 const URL_ATTRS = ["href", "xlink:href", "src", "action", "formaction", "poster", "data"];
 
@@ -21,10 +20,55 @@ function compactProtocol(value) {
   return String(value ?? "").replace(/[\u0000-\u001f\u007f\s]+/g, "");
 }
 
+function isUnsafeExternalUrl(value) {
+  const decoded = compactProtocol(value);
+  if (!decoded) return false;
+  if (decoded.startsWith("//")) return true;
+  return URL_SCHEME.test(decoded) && !ALLOWED_PROTOCOLS.test(decoded);
+}
+
+function isBlockedMediaUrl(value) {
+  const decoded = compactProtocol(value);
+  return isUnsafeExternalUrl(decoded) || REMOTE_MEDIA_URL.test(decoded);
+}
+
 function escapeTagSegment(segment) {
-  return segment
-    .replace(HTML_COMMENT, match => match.replace(/</g, "&lt;").replace(/>/g, "&gt;"))
-    .replace(HTML_TAG, match => SAFE_AUTOLINK.test(match) ? match : match.replace(/</g, "&lt;").replace(/>/g, "&gt;"));
+  if (!segment.includes("<")) return segment;
+  let out = "", pos = 0, noMoreCommentEnd = false, noMoreGt = false;
+  while (pos < segment.length) {
+    const lt = segment.indexOf("<", pos);
+    if (lt === -1) { out += segment.slice(pos); break; }
+    out += segment.slice(pos, lt);
+    if (segment.startsWith("<!--", lt)) {
+      const end = noMoreCommentEnd ? -1 : segment.indexOf("-->", lt + 4);
+      if (end !== -1) {
+        out += segment.slice(lt, end + 3).replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        pos = end + 3;
+        continue;
+      }
+      noMoreCommentEnd = true;
+      out += "&lt;";
+      pos = lt + 1;
+      continue;
+    }
+    const gt = noMoreGt ? -1 : segment.indexOf(">", lt + 1);
+    if (gt !== -1) {
+      const candidate = segment.slice(lt, gt + 1);
+      if (candidate.indexOf("<", 1) === -1) {
+        if (SAFE_AUTOLINK.test(candidate)) { out += candidate; pos = gt + 1; continue; }
+        if (/^<\/?[a-zA-Z!]|^<[^\s<>]+:[^\s<>]*>$/.test(candidate)) {
+          out += `&lt;${candidate.slice(1, -1)}&gt;`;
+          pos = gt + 1;
+          continue;
+        }
+      }
+    } else {
+      noMoreGt = true;
+    }
+    out += "&lt;";
+    pos = lt + 1;
+  }
+  return out;
 }
 
 /**
@@ -120,38 +164,57 @@ function escapeInlineHtml(markdown) {
   return parts.join("");
 }
 
+function collectElements(root) {
+  const seen = new Set(), out = [];
+  const stack = [...Array.from(root.children || [])].reverse();
+  while (stack.length) {
+    const el = stack.pop();
+    if (!el || seen.has(el)) continue;
+    seen.add(el); out.push(el);
+    const kids = el.children;
+    if (kids?.length) for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+  }
+  if (!out.length && typeof root.querySelectorAll === "function") {
+    for (const el of root.querySelectorAll("*")) if (el && !seen.has(el)) { seen.add(el); out.push(el); }
+  }
+  return out;
+}
+
 /**
- * Strips `obsidian://` / `file:` protocol links and remote tracking image/media beacons
- * from rendered comment DOM after `sanitizeRenderedDom` runs (`V3-22`).
+ * Enforces an `https:` / `http:` / `mailto:` allowlist on external URLs and strips
+ * remote media beacons from rendered comment DOM after `sanitizeRenderedDom` runs (`V3-22`).
  */
 function sanitizeCommentDom(root) {
   sanitizeRenderedDom(root);
-  if (!root || typeof root.querySelectorAll !== "function") return root;
-  const nodes = Array.from(root.querySelectorAll("*"));
+  if (!root || (typeof root.querySelectorAll !== "function" && !root.children)) return root;
+  const nodes = collectElements(root);
   for (const node of nodes) {
     if (!node || !node.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
-    const attrs = node.attributes ? Array.from(node.attributes).map(a => a.name) : URL_ATTRS.filter(a => node.getAttribute?.(a) != null);
+    const rawAttrs = node.attributes;
+    const attrs = rawAttrs && typeof rawAttrs.length === "number"
+      ? Array.from(rawAttrs).map(a => a.name)
+      : rawAttrs && typeof rawAttrs === "object"
+        ? Object.keys(rawAttrs)
+        : [...URL_ATTRS, "srcset"].filter(a => node.getAttribute?.(a) != null);
     let removeMedia = false;
     for (const attrName of attrs) {
       const name = String(attrName || "").toLowerCase();
       const val = String(node.getAttribute?.(attrName) ?? "");
       if (name === "srcset") {
+        const compact = compactProtocol(val);
         const urls = val.split(",").map(part => compactProtocol(part.trim().split(/\s+/)[0])).filter(Boolean);
-        if (urls.some(u => BLOCKED_PROTOCOLS.test(u) || REMOTE_MEDIA_URL.test(u))) {
+        const blocked = isUnsafeExternalUrl(compact) || urls.some(u => isUnsafeExternalUrl(u) || (MEDIA_TAGS.has(tag) && isBlockedMediaUrl(u)));
+        if (blocked) {
           node.removeAttribute?.(attrName);
           if (MEDIA_TAGS.has(tag)) removeMedia = true;
         }
         continue;
       }
       if (!URL_ATTRS.includes(name)) continue;
-      const decoded = compactProtocol(val);
-      if (BLOCKED_PROTOCOLS.test(decoded)) {
+      if (isUnsafeExternalUrl(val) || (MEDIA_TAGS.has(tag) && isBlockedMediaUrl(val))) {
         node.removeAttribute?.(attrName);
         if (MEDIA_TAGS.has(tag)) removeMedia = true;
-      } else if (MEDIA_TAGS.has(tag) && REMOTE_MEDIA_URL.test(decoded)) {
-        node.removeAttribute?.(attrName);
-        removeMedia = true;
       }
     }
     if (removeMedia) node.remove?.();

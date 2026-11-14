@@ -153,23 +153,39 @@ describe("Orbit Comments & Discussion regression suite", () => {
     host.MarkdownRenderer.render = async (_app, md, el) => {
       capturedMarkdown.push(md);
       el.textContent = md;
-      // Inject simulated Markdown-generated malicious DOM nodes to verify sanitizeCommentDom.
+      // Inject simulated Markdown-generated malicious & safe DOM nodes to verify sanitizeCommentDom.
       const badLink = doc.createElement("a");
       badLink.setAttribute("href", "obs\tidian://advanced-uri?commandid=app:delete");
       badLink.textContent = "click";
       const fileLink = doc.createElement("a");
       fileLink.setAttribute("href", "file:///etc/passwd");
+      const vscodeLink = doc.createElement("a");
+      vscodeLink.setAttribute("href", "vscode://file/etc/passwd");
+      const ftpLink = doc.createElement("a");
+      ftpLink.setAttribute("href", "ftp://evil.example/file");
+      const protoRelLink = doc.createElement("a");
+      protoRelLink.setAttribute("href", "//evil.example/bounce");
+      const safeHttpsLink = doc.createElement("a");
+      safeHttpsLink.setAttribute("href", "https://example.com/docs");
+      const safeMailtoLink = doc.createElement("a");
+      safeMailtoLink.setAttribute("href", "mailto:team@example.com");
+      const safeHashLink = doc.createElement("a");
+      safeHashLink.setAttribute("href", "#section-1");
       const beaconImg = doc.createElement("img");
       beaconImg.setAttribute("src", "https://evil.example/pixel.png");
       const srcsetSource = doc.createElement("source");
       srcsetSource.setAttribute("srcset", "http://evil.example/2x.png 2x");
-      el.append(badLink, fileLink, beaconImg, srcsetSource);
+      for (const child of [badLink, fileLink, vscodeLink, ftpLink, protoRelLink, safeHttpsLink, safeMailtoLink, safeHashLink, beaconImg, srcsetSource]) {
+        el.appendChild(child);
+      }
     };
     try {
       const { liveMarkdown, escapeInlineHtml, sanitizeCommentDom } = load("../comment-render.js");
       assert.equal(escapeInlineHtml("**Saved** $x < y$ and `<span>ok</span>`"), "**Saved** $x < y$ and `<span>ok</span>`");
       assert.equal(escapeInlineHtml("```html\n<script>ok</script>\n```\n> quote\n<img src=x onerror=alert(1)>"), "```html\n<script>ok</script>\n```\n> quote\n&lt;img src=x onerror=alert(1)&gt;");
       assert.match(escapeInlineHtml("<obsidian://open> <!-- hide -->"), /^&lt;obsidian:\/\/open&gt; &lt;!-- hide --&gt;$/);
+      assert.equal(escapeInlineHtml("<img\nsrc=\"https://evil.com/p.png\">\n<svg\nonload=\"alert(1)\">\n<iframe\nsrc=\"https://evil.com\">"), "&lt;img\nsrc=\"https://evil.com/p.png\"&gt;\n&lt;svg\nonload=\"alert(1)\"&gt;\n&lt;iframe\nsrc=\"https://evil.com\"&gt;");
+      assert.equal(escapeInlineHtml("<!-- unclosed <img src=1>\n<vscode://file/etc/passwd> <https://example.com/safe>"), "&lt;!-- unclosed &lt;img src=1&gt;\n&lt;vscode://file/etc/passwd&gt; <https://example.com/safe>");
 
       const target = doc.createElement("div"); doc.body.appendChild(target);
       const renderer = liveMarkdown({ workspace: workspaceFixture(doc) }, owner, target, "Notes/a.md");
@@ -178,7 +194,15 @@ describe("Orbit Comments & Discussion regression suite", () => {
       assert.ok(capturedMarkdown[0].includes("`<code>`"));
       assert.ok(capturedMarkdown[0].includes("$$x < y$$"));
       const links = target.querySelectorAll("a");
-      for (const link of links) assert.equal(link.getAttribute("href"), null);
+      assert.equal(links.length, 8);
+      assert.equal(links[0].getAttribute("href"), null); // obsidian:// stripped
+      assert.equal(links[1].getAttribute("href"), null); // file:// stripped
+      assert.equal(links[2].getAttribute("href"), null); // vscode:// stripped
+      assert.equal(links[3].getAttribute("href"), null); // ftp:// stripped
+      assert.equal(links[4].getAttribute("href"), null); // protocol-relative // stripped
+      assert.equal(links[5].getAttribute("href"), "https://example.com/docs");
+      assert.equal(links[6].getAttribute("href"), "mailto:team@example.com");
+      assert.equal(links[7].getAttribute("href"), "#section-1");
       assert.equal(target.querySelectorAll("img").length, 0);
       assert.equal(target.querySelectorAll("source").length, 0);
       assert.equal(typeof sanitizeCommentDom, "function");
@@ -199,11 +223,18 @@ describe("Orbit Comments & Discussion regression suite", () => {
     let anchorCalls = 0;
     const owner = new Component(); owner.load();
     const toolbar = new SelectionToolbar(doc, owner);
+    const ops = [];
+    let ctrlHidden = toolbar.control.hidden;
+    Object.defineProperty(toolbar.control, "hidden", { get: () => ctrlHidden, set: v => { ops.push(`write:hidden=${v}`); ctrlHidden = v; } });
+    Object.defineProperty(toolbar.control, "offsetWidth", { get: () => { ops.push("read:offsetWidth"); return 180; } });
+    Object.defineProperty(toolbar.control, "offsetHeight", { get: () => { ops.push("read:offsetHeight"); return 30; } });
     const btn = doc.createElement("button"); doc.body.appendChild(btn);
     toolbar.show({ source: btn, anchor: () => { anchorCalls++; return { left: 10, right: 50, top: 20, bottom: 40 }; }, activate() {} });
     assert.equal(anchorCalls, 0);
+    ops.length = 0;
     while (rafQueue.length) rafQueue.shift()();
     assert.equal(anchorCalls, 1);
+    assert.deepEqual(ops, ["read:offsetWidth", "read:offsetHeight"]); // zero visibility writes before geometry reads!
     owner.unload();
 
     // 2. Editor extension: embedded .orbit-live-editor skipped; incremental map(); selection dedupe.
@@ -259,13 +290,20 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(mappedCount, 1);
     assert.equal(decorateCalls, 0);
 
-    // Selection dedupe when pointerup & mouseup fire before pending measure flushes.
+    // Selection dedupe when pointerup & mouseup fire before pending measure OR after measure finishes; keyup removed.
+    assert.equal(ext.spec.eventHandlers.keyup, undefined);
     measureCalls = 0;
+    let lastJob = null;
+    noteView.requestMeasure = job => { measureCalls++; lastJob = job; };
     noteView.state.selection.main = { from: 2, to: 8, empty: false };
     inst.selection();
     ext.spec.eventHandlers.pointerup.call(inst);
     ext.spec.eventHandlers.mouseup.call(inst);
     assert.equal(measureCalls, 1);
+    lastJob.write(lastJob.read());
+    inst.selection();
+    ext.spec.eventHandlers.mouseup.call(inst);
+    assert.equal(measureCalls, 1); // deduped even after write() completes for unchanged doc & selection!
     inst.destroy();
 
     // 3. MarginRail height caching, style deduplication & .is-scrolling class.

@@ -193,7 +193,7 @@ function createCommentsExtension(plugin) {
       // underlines and notes move with the text. A mapped range (`mapped`) outranks a service result that is not exact
       // and is reported as a position hint once the text is saved. Capture and comment writes never use them.
       this.anchors = new Map(); this.owners = new Map(); this.hovered = ""; this.draftPos = null; this.rail = null; this.railSource = null;
-      this.pendingSelectionKey = "";
+      this.pendingSelectionKey = ""; this.lastSelectionKey = "";
       if (this.embedded) return;
       instances.add(this);
       this.refresh();
@@ -365,19 +365,20 @@ function createCommentsExtension(plugin) {
       const context = this.current(), selection = this.view.state.selection;
       const toolbar = plugin.toolbar(this.view.dom.ownerDocument);
       if (!context || selection.ranges.length !== 1 || selection.main.empty || (!this.view.hasFocus && this.view.dom.ownerDocument.activeElement !== toolbar.control)) {
-        this.pendingSelectionKey = ""; this.selectionToken = {}; toolbar.hide(this); return;
+        this.pendingSelectionKey = ""; this.lastSelectionKey = ""; this.selectionToken = {}; toolbar.hide(this); return;
       }
       const { from, to } = selection.main, doc = this.view.state.doc;
       const file = context.source.file, path = context.path;
       const key = `${path}|${from}|${to}|${this.view.hasFocus ? 1 : 0}`;
-      if (!force && this.pendingSelectionKey === key && this.lastDoc === doc) return;
+      const alreadyShown = this.lastSelectionKey === key && toolbar.snapshot?.source === this && !toolbar.control.hidden;
+      if (!force && this.lastDoc === doc && (this.pendingSelectionKey === key || alreadyShown)) return;
       this.pendingSelectionKey = key; this.lastDoc = doc;
       const token = this.selectionToken = {};
       // The document is immutable: the selection's text is the same while the state keeps this document object, so a
       // scroll or a held selection never turns the note into a string again.
       // CM positions are LF-normalized; stripping a leading BOM shifts offsets.
       const shift = (typeof doc.sliceString === "function" ? doc.sliceString(0, 1) : doc.toString().slice(0, 1)) === "\uFEFF" ? 1 : 0;
-      if (from < shift) { this.pendingSelectionKey = ""; toolbar.hide(this); return; }
+      if (from < shift) { this.pendingSelectionKey = ""; this.lastSelectionKey = ""; toolbar.hide(this); return; }
       let measuredRect = null, publishingMeasure = false;
       const anchor = () => {
         if (!this.alive || context.source.file !== file || file.path !== path || this.view.state.doc !== doc) return null;
@@ -391,7 +392,8 @@ function createCommentsExtension(plugin) {
       this.view.requestMeasure({ key: this, read: anchor, write: rect => {
         if (this.pendingSelectionKey === key) this.pendingSelectionKey = "";
         if (!this.alive || this.selectionToken !== token) return;
-        if (!rect) { toolbar.hide(this); return; }
+        if (!rect) { this.lastSelectionKey = ""; toolbar.hide(this); return; }
+        this.lastSelectionKey = key;
         measuredRect = rect; publishingMeasure = true;
         try { toolbar.show({ source: this, path, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, doc.toString(), from - shift, to - shift, anchor, { file, path })); } }); }
         finally { publishingMeasure = false; }
@@ -421,7 +423,7 @@ function createCommentsExtension(plugin) {
     }
     destroy() { this.alive = false; this.hovered = ""; clearTimeout(this.flashTimer); instances.delete(this); this.rail?.destroy(); this.rail = null; if (!this.embedded) plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
   }, { decorations: value => value.decorations, eventHandlers: {
-    pointerup() { if (!this.embedded) this.selection(); }, mouseup() { if (!this.embedded) this.selection(); }, keyup() { if (!this.embedded) this.selection(); },
+    pointerup() { if (!this.embedded) this.selection(); }, mouseup() { if (!this.embedded) this.selection(); },
     mouseover(event) {
       if (this.embedded) return false;
       const mark = event.target.closest?.(".orbit-comment-underline, .orbit-comment-point");
