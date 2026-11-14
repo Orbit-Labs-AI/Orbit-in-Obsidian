@@ -20,6 +20,7 @@ const reviewState = require(path.join(coreCollabDir, "review-state.js"));
 const props = require(path.join(coreCollabDir, "properties.js"));
 const { splitFrontmatter } = require(path.join(coreCollabDir, "markdown.js"));
 const core = require(path.join(coreCollabDir, "core.js"));
+const coreStoreLayout = require(path.join(coreCollabDir, "store-layout.js"));
 const i18n = require(path.join(collabDir, "i18n.js"));
 const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT, validLogin, safeNotePath, newId } = core;
 
@@ -1201,4 +1202,88 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
   assert.equal(hasRemoveBtn(), false, "doc owner policy restricts non-owner even when access verdict allows");
 
   ext.dispose();
+});
+
+test("V3-15 (#73): ReviewService closes & reopens review decisions across non-admin actors on real Journal", async () => {
+  const obsidian = makeObsidian();
+  const overrides = makeOverrides();
+  const { ReviewService } = loadLocal(path.join(collabDir, "review.js"), obsidian, { overrides });
+
+  const app = makeMemoryApp({
+    "Agent/spec-a.md": "---\norigin: agent\nAuthor: [alice]\norbit_review: pending\norbit_reviewers: [bob]\norbit_review_round: 1\n---\n\nSpec A body\n",
+    "Agent/spec-b.md": "---\norigin: agent\nAuthor: [alice]\nstatus: review\norbit_review: pending\norbit_reviewers: [bob]\norbit_review_round: 1\n---\n\nSpec B body\n",
+  });
+  app.vault.adapter.rename = async (from, to) => {
+    const raw = app.files.get(from);
+    if (raw === undefined) throw new Error(`ENOENT: ${from}`);
+    app.files.delete(from);
+    app.files.set(to, raw);
+  };
+
+  coreStoreLayout.setStoreRoot("Collaboration");
+  coreStoreLayout.setLayout(2);
+
+  let currentActor = "alice";
+  const journal = new core.Journal({
+    adapter: app.vault.adapter,
+    actor: () => currentActor,
+    isAdmin: () => false,
+    team: () => ({ schema: 1, tieBreaker: "", decisionFormat: 2, decisionFormatBy: "alice", decisionFormatAt: "2026-10-01T00:00:00.000Z" }),
+    checkIgnore: async () => false,
+  });
+  await journal.load();
+
+  const plugin = {
+    app,
+    extension: { sectionOf: () => "agent", locationOf: () => "agent" },
+    validateNotePath: p => p,
+    getActor: () => currentActor,
+    isAdmin: () => false,
+    access: { async ready() {}, can: () => ({ ok: true, reason: "", owners: [], enforced: true }) },
+    api: journal,
+  };
+  const service = new ReviewService(plugin);
+
+  // Case 1: non-admin author alice creates review decision via request(), then non-admin reviewer bob approves & closes it on real Journal
+  const reqA = await service.request("Agent/spec-a.md");
+  assert.ok(reqA.decisionId);
+  const decA0 = journal.get("decision", reqA.decisionId);
+  assert.equal(decA0.values.owner, "alice");
+  assert.equal(decA0.values.status, "open");
+
+  currentActor = "bob";
+  const approvedA = await service.transition("Agent/spec-a.md", "approved", { expected: "pending" });
+  assert.equal(approvedA.state, "approved");
+  const decA1 = journal.get("decision", reqA.decisionId);
+  assert.equal(decA1.values.status, "closed");
+  assert.equal(decA1.values.outcome, "approve");
+  assert.equal([...app.files.keys()].some(p => p.includes("/admin/")), false);
+
+  // Case 2: non-admin reviewer bob starts & approves spec-b (so bob owns the closed decision), then non-admin author alice reopens Round 2 via request()
+  const approvedB = await service.transition("Agent/spec-b.md", "approved", { expected: "pending" });
+  assert.ok(approvedB.decisionId);
+  const decB0 = journal.get("decision", approvedB.decisionId);
+  assert.equal(decB0.values.owner, "bob");
+  assert.equal(decB0.values.status, "closed");
+
+  currentActor = "alice";
+  const round2 = await service.request("Agent/spec-b.md");
+  assert.equal(round2.decisionId, approvedB.decisionId);
+  assert.equal(round2.state, "pending");
+  assert.equal(round2.round, 2);
+  const decB1 = journal.get("decision", approvedB.decisionId);
+  assert.equal(decB1.values.owner, "bob");
+  assert.equal(decB1.values.status, "open");
+  assert.equal(decB1.values.outcome, "");
+  assert.equal([...app.files.keys()].some(p => p.includes("/admin/")), false);
+
+  // Case 3: bob re-approves round 2, then restricts decision to owner; alice's Round-3 reopen rejects from real Journal and does not half-update the note
+  currentActor = "bob";
+  await service.transition("Agent/spec-b.md", "approved", { expected: "pending" });
+  await journal.mutate("decision", approvedB.decisionId, { permission: "owner" }, { expectedHeads: journal.get("decision", approvedB.decisionId).heads });
+  currentActor = "alice";
+  await assert.rejects(() => service.request("Agent/spec-b.md"), /edit only your own/i);
+  assert.equal(props.parse(app.files.get("Agent/spec-b.md")).frontmatter.orbit_review, "approved");
+
+  await journal.dispose();
 });

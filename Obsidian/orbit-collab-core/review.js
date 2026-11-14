@@ -219,19 +219,9 @@ class ReviewService {
   async verdict(info, to, actor, { propose = false } = {}) {
     const api = this.plugin.api;
     let decision = await this.decisionFor(info, { propose });
-    const canMutate = decision.values.owner === actor || this.isAdmin(actor);
     if (decision.values.status !== "open") {
       if (to === "approved" && decision.values.outcome === "approve") return decision.id;
-      if (canMutate) {
-        decision = await api.mutate("decision", decision.id, { status: "open", outcome: "" }, { expectedHeads: decision.heads });
-      } else {
-        try {
-          decision = await api.mutate("decision", decision.id, { status: "open", outcome: "" }, { expectedHeads: decision.heads });
-        } catch (error) {
-          if (to === "pending") return decision.id;
-          throw new Error(`Only @${decision.values.owner} or an admin can reopen this closed review decision.`, { cause: error });
-        }
-      }
+      decision = await api.mutate("decision", decision.id, { status: "open", outcome: "" }, { expectedHeads: decision.heads });
     }
     if (to === "pending") return decision.id;
     const choice = to === "approved" ? "approve" : "revise", ballotId = `${decision.id}--${actor}`, ballot = api.get("ballot", ballotId);
@@ -240,12 +230,7 @@ class ReviewService {
     if (to === "approved") {
       const current = api.get("decision", decision.id);
       if (current && current.values?.status !== "closed") {
-        if (current.values.owner === actor || this.isAdmin(actor)) {
-          await api.mutate("decision", decision.id, { status: "closed", outcome: "approve" }, { expectedHeads: current.heads });
-        } else {
-          try { await api.mutate("decision", decision.id, { status: "closed", outcome: "approve" }, { expectedHeads: current.heads }); }
-          catch (error) { if (!/own record|Only the owner/i.test(error?.message || "")) throw error; }
-        }
+        await api.mutate("decision", decision.id, { status: "closed", outcome: "approve" }, { expectedHeads: current.heads });
       }
     }
     return decision.id;
