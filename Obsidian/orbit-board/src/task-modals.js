@@ -266,9 +266,14 @@ class TaskEditorModal extends BoardModal {
         avatars.replaceChildren();
         const choose = () => {
           const current = this.plugin.provider();
+          const pick = record && !record.source ? current?.pickMember : current?.pickMembers;
+          if (typeof pick !== "function") {
+            void this.attempt("Assigned to", () => this.plugin.readyProvider(true));
+            return;
+          }
           const chosen = selected => { this.selectedAssignees = selected; renderPeople(); this.updateDestination(); this.touch("assignee"); };
-          if (record && !record.source) current?.pickMember(login => chosen(login ? [login] : []), true);
-          else current?.pickMembers(this.selectedAssignees, chosen);
+          if (record && !record.source) pick.call(current, login => chosen(login ? [login] : []), true);
+          else pick.call(current, this.selectedAssignees, chosen);
         };
         for (const id of this.selectedAssignees.length ? this.selectedAssignees : [""]) personChip(this.plugin, avatars, id, editable ? choose : null);
       };
@@ -327,50 +332,73 @@ class TaskEditorModal extends BoardModal {
     }
     this.field("blockedBy", () => [...this.blockedBy], value => { this.blockedBy = [...(value || [])]; this.renderBlocked(); });
     relations.hidden = !relationGrid.children.length;
-    // Rarely used fields stay behind one disclosure; its summary names the ones already filled.
+    // Rarely used fields stay behind one disclosure; its summary names the ones already filled and builds controls lazily.
     const more = element(form, "details", "orbit-ui-section orbit-board-more");
     more.dataset.field = "more";
     const moreSummary = element(more, "summary", "orbit-ui-section-header");
     element(moreSummary, "span", "orbit-ui-section-title", "More fields");
     const moreHint = element(moreSummary, "span", "orbit-board-more-hint");
     grid = element(more, "div", "orbit-ui-form-grid orbit-board-editor-more");
-    if (this.supports("labels")) {
-      kitBlock(grid, "Labels", wrap => {
-        const labels = tokenField(wrap, { value: initial.labels || [], suggestions: () => usedLabels(this.plugin.snapshot()), placeholder: t("Add a label…"), label: t("Labels"),
-          onChange: () => this.touch("labels") });
-        this.field("labels", () => labels.value, value => { labels.value = value || []; }, labels);
-      }, { wide: true, field: "labels" });
-    } else this.field("labels", () => initial.labels || [], () => {});
-    if (this.supports("project")) {
-      kitBlock(grid, "Project", wrap => {
-        const project = comboField(wrap, { value: initial.project || "", options: () => usedProjects(this.plugin, this.plugin.snapshot()), placeholder: t("Choose a project"), label: t("Project"),
-          createLabel: "New project “{name}”", onChange: () => this.touch("project") });
-        this.field("project", () => project.value, value => { project.value = value ?? ""; }, project);
-      }, { field: "project" });
-    } else this.field("project", () => initial.project || "", () => {});
-    if (this.supports("cycle")) {
-      kitBlock(grid, "Cycle", wrap => {
-        const cycle = frequencyField(wrap, { value: initial.cycle || "", label: t("Cycle"), onChange: () => this.touch("cycle") });
-        this.field("cycle", () => cycle.value, value => { cycle.value = value ?? ""; }, cycle);
-      }, { field: "cycle" });
-    } else this.field("cycle", () => initial.cycle || "", () => {});
-    if (this.supports("decisionId")) {
-      this.decisionValue = initial.decisionId || "";
-      this.wraps.decisionId = kitBlock(grid, "Linked decision", wrap => { this.decisionBox = wrap; }, { field: "decisionId" });
-      this.renderDecision();
-    }
-    this.field("decisionId", () => this.supports("decisionId") ? this.decisionValue : initial.decisionId || "", value => { this.decisionValue = value || ""; this.renderDecision(); });
-    // Permissions are the owner's choice (and the team's admins'); other members never see a disabled control.
     const admin = adminState(this.app || this.plugin.app), owner = !record || record.values.owner === snapshot.actor;
-    if (this.supports("permission") && (owner || admin.admin)) {
-      const permission = kitField(grid, "Permissions", wrap => select(wrap, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), initial.permission || "team"), { field: "permission" });
+    const showPermission = this.supports("permission") && (owner || admin.admin);
+    const hasMore = ["labels", "project", "cycle", "decisionId"].some(field => this.supports(field)) || showPermission;
+    more.hidden = !hasMore;
+    const moreValues = {
+      labels: [...(initial.labels || [])],
+      project: initial.project || "",
+      cycle: initial.cycle || "",
+    };
+    this.decisionValue = initial.decisionId || "";
+    this.field("labels", () => moreValues.labels, value => { moreValues.labels = [...(value || [])]; });
+    this.field("project", () => moreValues.project, value => { moreValues.project = value ?? ""; });
+    this.field("cycle", () => moreValues.cycle, value => { moreValues.cycle = value ?? ""; });
+    this.field("decisionId", () => this.supports("decisionId") ? this.decisionValue : initial.decisionId || "", value => { this.decisionValue = value || ""; this.renderDecision(); });
+    let permWrap = null;
+    if (showPermission) {
+      const permission = kitField(grid, "Permissions", wrap => {
+        permWrap = wrap;
+        return select(wrap, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), initial.permission || "team");
+      }, { field: "permission" });
       permission.classList.add("dropdown");
       permission.title = t("Local collaboration rules, not a repository access control.");
       permission.addEventListener("change", () => this.touch("permission"));
       this.field("permission", () => permission.value, value => options(permission, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), value || "team"), permission);
-    } else this.field("permission", () => initial.permission || "team", () => {});
+    } else this.field("permission", () => initial.permission || "team");
     this.field("rank", () => this.rankValue, value => { this.rankValue = value; });
-    more.hidden = !grid.children.length;
+    let moreBuilt = false;
+    const buildMore = () => {
+      if (moreBuilt || !hasMore) return;
+      moreBuilt = true;
+      if (this.supports("labels")) {
+        kitBlock(grid, "Labels", wrap => {
+          const labels = tokenField(wrap, { value: moreValues.labels, suggestions: () => usedLabels(this.plugin.snapshot()), placeholder: t("Add a label…"), label: t("Labels"),
+            onChange: () => this.touch("labels") });
+          if (this.locked && "disabled" in labels) labels.disabled = true;
+          this.field("labels", () => labels.value, value => { moreValues.labels = [...(value || [])]; labels.value = value || []; }, labels);
+        }, { wide: true, field: "labels" });
+      }
+      if (this.supports("project")) {
+        kitBlock(grid, "Project", wrap => {
+          const project = comboField(wrap, { value: moreValues.project, options: () => usedProjects(this.plugin, this.plugin.snapshot()), placeholder: t("Choose a project"), label: t("Project"),
+            createLabel: "New project “{name}”", onChange: () => this.touch("project") });
+          if (this.locked && "disabled" in project) project.disabled = true;
+          this.field("project", () => project.value, value => { moreValues.project = value ?? ""; project.value = value ?? ""; }, project);
+        }, { field: "project" });
+      }
+      if (this.supports("cycle")) {
+        kitBlock(grid, "Cycle", wrap => {
+          const cycle = frequencyField(wrap, { value: moreValues.cycle, label: t("Cycle"), onChange: () => this.touch("cycle") });
+          if (this.locked && "disabled" in cycle) cycle.disabled = true;
+          this.field("cycle", () => cycle.value, value => { moreValues.cycle = value ?? ""; cycle.value = value ?? ""; }, cycle);
+        }, { field: "cycle" });
+      }
+      if (this.supports("decisionId")) {
+        this.wraps.decisionId = kitBlock(grid, "Linked decision", wrap => { this.decisionBox = wrap; }, { field: "decisionId" });
+        this.renderDecision();
+      }
+      if (permWrap) grid.appendChild(permWrap);
+    };
+    more.addEventListener("toggle", () => { if (more.open) buildMore(); });
     const filled = ["labels", "project", "cycle", "decisionId"].filter(field => this.supports(field) && [].concat(initial[field] || []).length);
     moreHint.textContent = filled.map(fieldLabel).join(t(", "));
     if (record?.source?.documentTask) element(form, "p", "orbit-ui-field-help orbit-board-editor-note", "Document tasks edit frontmatter only. Review status and original prose are preserved.");
@@ -380,6 +408,7 @@ class TaskEditorModal extends BoardModal {
     const conflictKeys = Object.keys(this.conflictBase);
     this.unsupported = conflictKeys.filter(key => !TASK_FIELDS.includes(key));
     more.open = conflictKeys.some(key => !["title", "description", "status", "assignee", "priority", "due", "archived", "note"].includes(key));
+    if (more.open) buildMore();
     if (conflictKeys.length) {
       const region = element(form, "section", "orbit-ui-modal-section orbit-board-resolution");
       element(region, "h3", "orbit-ui-modal-section-title", "Choose every conflicting field explicitly");

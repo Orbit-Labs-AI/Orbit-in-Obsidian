@@ -10,12 +10,12 @@
 // Board search narrows by text. A click on a row goes where the topic lives: a document thread to its passage in the
 // note, a task or mention to the task details, a decision to its details.
 const kit = require("../../orbit-collab-core/ui-kit");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-collab-core/i18n");
 const { flashElement } = require("../../orbit-collab-core/reveal");
 const {
   element, conflicted, friendly, errorText, commentsPlaceholder, commentsApi, collator, adminState, MENTION_KINDS, assigneesOf,
 } = require("./ui");
-const { rowList, itemRow, kindIcon, timeCell, threadLast } = require("./rows");
+const { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups } = require("./rows");
 const { olderRow, coldTopics, thawTopics } = require("./decisions-panel");
 const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = require("../../orbit-collab-core/notifications");
 
@@ -160,45 +160,66 @@ const postsPanel = {
     // Older discussions wait in packs; one row loads both threads and decisions. Without a member or search filter
     // the row names how many discussions they add under the chosen kinds (an old task thread joins its task's row).
     const older = this.olderPosts(snapshot, kinds), narrowed = Boolean(filter || this.state.filters.query.trim());
-    if (!shown.length) kit.empty(this.board, { icon: "messages-square", text: t(listed.length ? "No discussions match these filters." : "No discussions match this member or search.") });
-    else {
-      // Kind | what and where (the latest comment below) | people | when; Reply and Resolve show on hover.
-      const list = rowList(this.board, { cols: "20px minmax(0, 1fr) 64px 76px", compact: this.opt("density", "posts") === "compact", className: "is-posts" });
-      list.style.setProperty("--orbit-ui-detail-col", "2 / -1");
-      this.renderPostGroups(list, shown, snapshot, comments);
-    }
-    if (older) olderRow(this, element(this.board, "div", "orbit-board-older-row"), { key: "posts", label: "Show older discussions", countLabel: "Show {count} older discussions",
-      count: narrowed ? 0 : older, items: ".orbit-board-post", narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "thread" }, { kind: "decision" }]) });
-  },
-
-  // One folding group per document (topics without a document: one per kind), newest comment first.
-  renderPostGroups(list, topics, snapshot, comments) {
+    const compact = this.opt("density", "posts") === "compact", lang = language();
+    const olderCount = narrowed ? 0 : older, olderBusy = Boolean(this.olderLoading?.has("posts"));
+    const app = this.app || this.plugin.app, isAdmin = adminState(app).admin;
+    const canResolve = typeof service?.resolve === "function";
+    const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
     const groups = new Map();
-    for (const topic of topics) {
-      const path = documentOf(topic), key = path ? `doc:${path}` : `kind:${topic.section}`;
-      if (!groups.has(key)) groups.set(key, { key, path, section: topic.section, topics: [] });
-      groups.get(key).topics.push(topic);
+    if (shown.length) {
+      for (const topic of shown) {
+        const path = documentOf(topic), key = path ? `doc:${path}` : `kind:${topic.section}`;
+        if (!groups.has(key)) groups.set(key, { key, path, section: topic.section, topics: [] });
+        groups.get(key).topics.push(topic);
+      }
     }
     const names = collator();
-    const ordered = [...groups.values()].map(group => ({ ...group, last: group.topics.reduce((latest, topic) => topic.last > latest ? topic.last : latest, "") }))
+    const orderedGroups = [...groups.values()].map(group => ({ ...group, last: group.topics.reduce((latest, topic) => topic.last > latest ? topic.last : latest, "") }))
       .sort((a, b) => newest(a.last, b.last) || Number(!a.path) - Number(!b.path) || names.compare(fileName(a.path), fileName(b.path)));
-    for (const group of ordered) this.renderPostGroup(list, group, snapshot, comments);
-  },
-
-  renderPostGroup(list, group, snapshot, comments) {
-    const key = `posts:${group.key}`;
-    // Folded until the member unfolds it, or until an opener (Board API openThread) asks for one of its topics.
-    if (this.focusPost && group.topics.some(topic => topic.topicKind === this.focusPost.kind && topic.id === this.focusPost.id)) this.setFolded(key, false, "posts");
-    const title = group.path ? friendly(fileName(group.path)) || t("Untitled document") : t({ decision: "Decisions", mention: "Mentions" }[group.section] || "Tasks");
-    const count = group.topics.filter(topic => !topic.ghost).length;
-    const handle = this.tabGroup(list, { key, title, icon: group.path ? "file-text" : KIND_ICONS[group.section]?.[1] || "list-checks", count, folded: true, build: body => {
-      const placed = group.topics.map(topic => ({ topic, place: placeOf(topic) }))
-        .sort((a, b) => newest(a.topic.last, b.topic.last) || (group.path ? a.place.order - b.place.order : 0));
-      this.pageRows(body, key, placed, ({ topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place), ({ topic }) => `${topic.topicKind}:${topic.id}`);
-    } });
-    handle.el.dataset.group = group.key;
-    const folder = group.path.split("/").slice(0, -1).join("/");
-    if (folder) handle.header.querySelector(".orbit-ui-count")?.before(kit.el(handle.header.querySelector(".orbit-ui-group-toggle"), "span", "orbit-board-group-folder", friendly(folder)));
+    const groupSpecs = orderedGroups.map(group => {
+      const key = `posts:${group.key}`;
+      if (this.focusPost && group.topics.some(topic => topic.topicKind === this.focusPost.kind && topic.id === this.focusPost.id)) this.setFolded(key, false, "posts");
+      const title = group.path ? friendly(fileName(group.path)) || t("Untitled document") : t({ decision: "Decisions", mention: "Mentions" }[group.section] || "Tasks");
+      const count = group.topics.filter(topic => !topic.ghost).length;
+      const folder = group.path.split("/").slice(0, -1).join("/");
+      const icon = group.path ? "file-text" : KIND_ICONS[group.section]?.[1] || "list-checks";
+      return {
+        key,
+        pageKey: key,
+        datasetGroup: group.key,
+        title,
+        icon,
+        iconKey: `post:${icon}`,
+        folder: folder ? friendly(folder) : "",
+        count,
+        folded: true,
+        items: () => group.topics.map(topic => ({ topic, place: placeOf(topic) }))
+          .sort((a, b) => newest(a.topic.last, b.topic.last) || (group.path ? a.place.order - b.place.order : 0)),
+        rowKey: ({ topic }) => `${topic.topicKind}:${topic.id}`,
+        rowSig: ({ topic, place }) => {
+          const latest = latestComment(topic), authors = authorsOf(topic);
+          return JSON.stringify([
+            topic.topicKind, topic.id, topic.title, topic.last, topic.ghost, resolvedOf(topic), place.lost,
+            topic.source?.path, topic.record?.heads, topic.record?.archived, topic.record?.values?.anchor,
+            (topic.comments || []).map(c => [c.id, c.heads, c.values?.deleted, c.values?.resolved, c.values?.text]),
+            snapshot.actor, snapshot.canWrite, isAdmin, canResolve, compact, lang,
+            authors.map(id => memberLabels.get(id) || ""), latest ? [latest.values?.owner, memberLabels.get(latest.values?.owner) || ""] : null,
+          ]);
+        },
+        renderRow: (body, { topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place),
+      };
+    });
+    syncPanelGroups(this, {
+      mode: "posts", cols: "20px minmax(0, 1fr) 64px 76px", compact, className: "is-posts", detailCol: "2 / -1",
+      groups: groupSpecs,
+      empty: !shown.length ? { icon: "messages-square", text: t(listed.length ? "No discussions match these filters." : "No discussions match this member or search.") } : null,
+      older: older ? {
+        key: "posts",
+        sig: JSON.stringify([olderCount, narrowed, olderBusy, lang]),
+        render: host => olderRow(this, host, { key: "posts", label: "Show older discussions", countLabel: "Show {count} older discussions",
+          count: olderCount, items: ".orbit-board-post", narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "thread" }, { kind: "decision" }]) }),
+      } : null,
+    });
   },
 
   // Packed discussions by the row each would add: a decision with comments, a task's comments (a mention's, when the

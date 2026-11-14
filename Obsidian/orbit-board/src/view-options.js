@@ -22,7 +22,6 @@ const { friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTI
 const { SaveViewModal, ScopeModal } = require("./modals");
 const { TaskEditorModal } = require("./task-modals");
 const { INVOLVED } = require("./reviews-panel");
-const { place } = require("../../orbit-collab-core/store-layout");
 
 const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
 // "board" is the kanban (its id since 0.0.1, so data.json of older builds keeps meaning the same).
@@ -196,14 +195,17 @@ const viewOptions = {
   },
   // A folding group of a tab, folded as this device last left it (`folded`: how it starts otherwise); `build(body)`
   // draws its rows the first time it is open.
-  tabGroup(list, { key, title, icon, count, folded = false, actions = [], build }) {
+  tabGroup(list, { key, title, icon, count, folded = false, actions = [], build, onOpen }) {
     const mode = this.mode, closed = this.isFolded(key, mode, folded);
     let built = false;
     const draw = () => { if (!built) { built = true; build?.(handle.body); } };
-    const handle = kit.group(list, { key, title, icon, count, open: !closed, actions, onToggle: open => { this.setFolded(key, !open, mode); if (open) draw(); } });
+    const handle = kit.group(list, { key, title, icon, count, open: !closed, actions, onToggle: open => {
+      this.setFolded(key, !open, mode);
+      if (open) { draw(); onOpen?.(handle.body); }
+    } });
     handle.header.querySelector(".orbit-ui-group-toggle").dataset.focusKey = `group:${key}`;
     handle.body.setAttribute("role", "list");
-    if (!closed) draw();
+    if (!closed) { draw(); onOpen?.(handle.body); }
     return handle;
   },
   activeFilters(tab = this.mode) {
@@ -633,12 +635,12 @@ const viewOptions = {
     new SaveViewModal(this.plugin, { state: this.viewState(), unshared: this.unsharedFilters(), get selectedViewId() { return view.selectedViewId; }, set selectedViewId(id) { view.selectedViewId = id; } }).open();
   },
   openBoardMenu(event) {
-    const snapshot = this.plugin.snapshot(), exportable = ["tasks", "mentions"].includes(this.mode);
+    const snapshot = this.plugin.snapshot(), exportable = ["tasks", "mentions"].includes(this.mode) && snapshot.available;
+    const canScope = Boolean(this.plugin.provider()?.workspace);
     openMenu(this.plugin, [
       { title: "Refresh", icon: "refresh-cw", action: async () => { const api = await this.plugin.readyProvider(); await api.workspace?.scan(); this.renderData(); } },
-      { title: "Open task Bases", icon: "table-2", action: async () => { const api = this.plugin.provider(); await api.workspace.ensureStore(); await this.app.workspace.openLinkText(place("tasksBase"), "", false); } },
       { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
-      { title: "Scan scope…", icon: "folder-search", action: () => new ScopeModal(this.plugin).open() },
+      { title: "Scan scope…", icon: "folder-search", disabled: !canScope, action: () => new ScopeModal(this.plugin).open() },
       "separator",
       ...snapshot.views.map(view => ({ title: "Apply shared view", label: friendly(view.values.name) || t("Unnamed view"), icon: "bookmark",
         checked: view.id === this.selectedViewId, disabled: conflicted(view), action: () => this.applySavedView(view.id) })),
