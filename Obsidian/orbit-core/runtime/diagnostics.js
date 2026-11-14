@@ -33,6 +33,7 @@ const DIAG_STATE = Symbol.for("orbit.diagnostics.state.v2");
 
 const now = () => Date.now();
 const defaultMonoTicks = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : NaN);
+const defaultSuiteBuild = () => (typeof __ORBIT_SUITE_BUILD__ === "string" && __ORBIT_SUITE_BUILD__ ? __ORBIT_SUITE_BUILD__ : undefined);
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi;
@@ -162,6 +163,7 @@ function thin(records) {
   }
   const out = records.filter(record => record?.level !== "perf" || kept.has(record));
   const from = summaries.at(-1) || records.at(-1);
+  const summaryBuild = from?.build || records.find(r => r?.build)?.build || defaultSuiteBuild();
   if (data) {
     const summaryEntry = {
       v: 1,
@@ -172,6 +174,7 @@ function thin(records) {
       event: "perf.summary",
       data,
     };
+    if (summaryBuild) summaryEntry.build = summaryBuild;
     if (from.login) summaryEntry.login = from.login;
     out.push(summaryEntry);
   }
@@ -297,6 +300,7 @@ function createSink(options = {}) {
   let timerAt = 0;
   let flushing = null;
   let dropped = 0;
+  let latestBuild = defaultSuiteBuild();
   const home = homeDirectory();
   let scrub = redactor("", home);
   let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, writtenLocal: 0, dropped: 0 };
@@ -380,13 +384,16 @@ function createSink(options = {}) {
     push(record) {
       const level = LEVELS.includes(record?.level) ? record.level : "info";
       const time = now();
+      const rawBuild = record?.build || defaultSuiteBuild();
+      const build = rawBuild ? cut(String(rawBuild), 64) : undefined;
+      if (build) latestBuild = build;
       const entry = {
         v: 1,
         ts: iso(time),
         login: login || undefined,
         device: device || undefined,
         plugin: cut(String(record?.plugin || "orbit"), 40),
-        build: record?.build ? cut(String(record.build), 64) : undefined,
+        build,
         level,
         event: cut(String(record?.event || "event"), 80),
       };
@@ -439,7 +446,16 @@ function createSink(options = {}) {
       plugins.delete(String(plugin));
       if (!plugins.size) {
         clearTimer();
-        await sink.flush();
+        try {
+          await sink.flush();
+        } finally {
+          if (!plugins.size) {
+            sink.host = null;
+            if ("orbitOwner" in sink) sink.orbitOwner = null;
+            sink.configure({});
+            latestBuild = defaultSuiteBuild();
+          }
+        }
       }
     },
 
@@ -467,7 +483,8 @@ function createSink(options = {}) {
             data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
           }
           summary.clear();
-          waiting.push({
+          const summaryBuild = waiting.find(r => r?.build)?.build || latestBuild || defaultSuiteBuild();
+          const summaryRecord = {
             v: 1,
             ts: iso(time),
             login: login || undefined,
@@ -476,7 +493,9 @@ function createSink(options = {}) {
             level: "perf",
             event: "perf.summary",
             data,
-          });
+          };
+          if (summaryBuild) summaryRecord.build = summaryBuild;
+          waiting.push(summaryRecord);
         }
 
         const thinned = thin(waiting);
@@ -621,13 +640,14 @@ function sinkOf(app) {
 function createLogger(app, { plugin, build } = {}) {
   const sink = sinkOf(app);
   const name = String(plugin || "orbit");
+  const resolvedBuild = build || defaultSuiteBuild();
   const asleep = sleepGuard();
   sink.attach(name);
 
   const push = (level, event, extra = {}) =>
     (level === "perf" && asleep(Number(extra.ms) || 0)
       ? null
-      : sink.push({ plugin: name, build, level, event, ...extra }));
+      : sink.push({ plugin: name, build: resolvedBuild, level, event, ...extra }));
 
   return {
     sink,

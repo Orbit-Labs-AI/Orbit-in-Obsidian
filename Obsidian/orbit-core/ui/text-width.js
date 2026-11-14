@@ -18,7 +18,7 @@ const VARIABLES = Object.freeze(["--file-line-width", "--line-width"]);
 // The front matter key of a note's own width (the same key Editor Width Slider reads, so existing notes keep working).
 const PROPERTY = "editor-width";
 // This device's value in Obsidian's local storage for the vault: never in data.json, Git or sync.
-const STORAGE_KEY = "orbit-identity-text-width";
+const STORAGE_KEY = "orbit-text-width";
 const SLIDER_LENGTH = Object.freeze({ min: 60, max: 240 });
 // Default settings in plugin data.json.
 const DEFAULTS = Object.freeze({ textWidthSlider: true, textWidthDefault: 0, textWidthSliderLength: 100 });
@@ -47,16 +47,17 @@ function setWidth(el, value) { for (const name of VARIABLES) el.style.setPropert
 function clearWidth(el) { for (const name of VARIABLES) el.style.removeProperty?.(name); }
 
 class TextWidth {
-  constructor(plugin) {
+  constructor(plugin, options = {}) {
     this.plugin = plugin;
     this.app = plugin.app;
+    this.storageKey = String(options?.storageKey || STORAGE_KEY);
     this.disposed = false;
     this.started = false;
     this.timer = null;
     this.cancels = [];
     this.docs = new Set();   // documents whose body carries this device's width
     this.views = new Set();  // view containers that carry a note's own width
-    this.device = widthValue(plugin.localValue(STORAGE_KEY));
+    this.device = widthValue(plugin.localValue(this.storageKey));
     this.item = null;
   }
 
@@ -130,7 +131,7 @@ class TextWidth {
   set(value, save = true) {
     if (this.disposed || !Number.isFinite(value)) return;
     this.device = clamp(value);
-    if (save) this.plugin.saveLocalValue(STORAGE_KEY, this.device);
+    if (save) this.plugin.saveLocalValue(this.storageKey, this.device);
     this.applyDevice();
     this.render();
   }
@@ -139,7 +140,7 @@ class TextWidth {
   reset() {
     if (this.disposed) return;
     this.device = null;
-    this.plugin.saveLocalValue(STORAGE_KEY, null);
+    this.plugin.saveLocalValue(this.storageKey, null);
     this.applyDevice();
     this.render();
   }

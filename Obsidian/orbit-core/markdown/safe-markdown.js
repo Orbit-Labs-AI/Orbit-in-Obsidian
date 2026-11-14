@@ -4,21 +4,121 @@
  * Safe Obsidian Markdown rendering and DOM sanitization (`V3-22`).
  */
 
+const { parseFenceOpen, isFenceClose } = require("./fences");
+
 const BLOCKED_TAGS = new Set([
   "SCRIPT", "IFRAME", "OBJECT", "EMBED", "APPLET", "FRAME", "FRAMESET",
   "FORM", "STYLE", "LINK", "META", "BASE", "NOSCRIPT", "TEMPLATE",
 ]);
-const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", "poster", "data"]);
+const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", "poster", "data", "background"]);
+const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
-const DANGEROUS_SCHEME = /^(?:javascript|vbscript|data):/i;
 const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(/i;
 
-function safeUrl(value, attrName, tagName) {
+function safeUrl(value, attrName = "", tagName = "") {
   const raw = String(value ?? "").trim();
   const decoded = raw.replace(/[\u0000-\u001f\u007f\s]+/g, "");
-  if (tagName === "IMG" && attrName === "src" && SAFE_DATA_IMAGE.test(decoded)) return true;
-  if (DANGEROUS_SCHEME.test(decoded)) return false;
+  if (!decoded) return true;
+  const upperTag = String(tagName || "").toUpperCase();
+  const lowerAttr = String(attrName || "").toLowerCase();
+  if ((upperTag === "IMG" || upperTag === "IMAGE") && lowerAttr === "src" && SAFE_DATA_IMAGE.test(decoded)) {
+    return true;
+  }
+  if (decoded.startsWith("//") || decoded.startsWith("\\\\")) return false;
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(decoded);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (!ALLOWED_PROTOCOLS.has(scheme)) return false;
+    return (!lowerAttr || lowerAttr === "href") && (!upperTag || upperTag === "A" || upperTag === "AREA");
+  }
   return true;
+}
+
+function escapeInlineParagraph(text) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "`") {
+      let bs = 0;
+      while (i - 1 - bs >= 0 && text[i - 1 - bs] === "\\") bs++;
+      let end = i;
+      while (end < text.length && text[end] === "`") end++;
+      const ticks = end - i;
+      if (bs % 2 === 1) {
+        out += text.slice(i, end);
+        i = end;
+        continue;
+      }
+      let closeAt = -1;
+      let search = end;
+      while (search < text.length) {
+        const idx = text.indexOf("`", search);
+        if (idx < 0) break;
+        let cEnd = idx;
+        while (cEnd < text.length && text[cEnd] === "`") cEnd++;
+        if (cEnd - idx === ticks) {
+          closeAt = cEnd;
+          break;
+        }
+        search = cEnd;
+      }
+      if (closeAt >= 0) {
+        out += text.slice(i, closeAt);
+        i = closeAt;
+        continue;
+      }
+      out += text.slice(i, end);
+      i = end;
+      continue;
+    }
+    const ch = text[i];
+    out += ch === "<" ? "&lt;" : ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Escapes raw HTML `<` characters outside fenced code blocks and inline backtick code spans (`V3-22`).
+ */
+function escapeHtmlOutsideCode(markdown) {
+  const text = String(markdown ?? "");
+  if (!text.includes("<")) return text;
+  const parts = text.split(/(\r?\n)/);
+  const out = [];
+  let fence = null;
+  let chunk = [];
+
+  const flushChunk = () => {
+    if (!chunk.length) return;
+    out.push(escapeInlineParagraph(chunk.join("")));
+    chunk = [];
+  };
+
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i];
+    const eol = parts[i + 1] || "";
+    if (!fence) {
+      const open = parseFenceOpen(line);
+      if (open) {
+        flushChunk();
+        fence = open;
+        out.push(line, eol);
+        continue;
+      }
+      if (!line.trim()) {
+        chunk.push(line, eol);
+        flushChunk();
+        continue;
+      }
+      chunk.push(line, eol);
+    } else {
+      out.push(line, eol);
+      if (isFenceClose(line, fence)) fence = null;
+    }
+  }
+  flushChunk();
+  return out.join("");
 }
 
 /**
@@ -44,7 +144,7 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
     for (const attr of attrs) {
       const name = String(attr.name || "").toLowerCase();
       const val = String(attr.value || "");
-      if (name.startsWith("on") || name === "srcdoc") {
+      if (name.startsWith("on") || name === "srcdoc" || name === "ping") {
         node.removeAttribute(attr.name);
         continue;
       }
@@ -72,14 +172,15 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
  */
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
   const source = String(markdown ?? "");
+  const escapedSource = escapeHtmlOutsideCode(source);
   let rendered = false;
   try {
     const obsidian = require("obsidian");
     if (typeof obsidian?.MarkdownRenderer?.render === "function") {
-      await obsidian.MarkdownRenderer.render(app, source, container, String(sourcePath || ""), component);
+      await obsidian.MarkdownRenderer.render(app, escapedSource, container, String(sourcePath || ""), component);
       rendered = true;
     } else if (typeof obsidian?.MarkdownRenderer?.renderMarkdown === "function") {
-      await obsidian.MarkdownRenderer.renderMarkdown(source, container, String(sourcePath || ""), component);
+      await obsidian.MarkdownRenderer.renderMarkdown(escapedSource, container, String(sourcePath || ""), component);
       rendered = true;
     }
   } catch {
@@ -162,5 +263,7 @@ module.exports = {
   sanitizeRenderedDom,
   renderSafeMarkdown,
   liveMarkdown,
+  escapeHtmlOutsideCode,
+  safeUrl,
   BLOCKED_TAGS,
 };

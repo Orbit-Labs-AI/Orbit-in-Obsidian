@@ -6,6 +6,7 @@ const require = createRequire(import.meta.url);
 const {
   FUTURE,
   MAX_BYTES,
+  MAX_ENTRIES,
   ReplicatedState,
   utf8Bytes,
   validateStateFile,
@@ -104,6 +105,87 @@ describe("orbit-core storage/account-state", () => {
 
     store.set("key:skewed", "v", nowMs + 365 * 864e5);
     assert.equal(store.stamp("key:skewed"), nowMs + FUTURE);
+    await store.dispose();
+  });
+
+  it("caps inbound remote stamps strictly below local +24h ceiling so local edits beat any device UUID (V3-37)", async () => {
+    const app = makeMemoryApp();
+    const nowMs = 50_000_000;
+    const localDev = "00000000-0000-4000-8000-000000000000";
+    const remoteDev = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const remotePath = `accounts/al/board--${remoteDev}.json`;
+    app.files.set(remotePath, JSON.stringify({
+      schema: 1,
+      login: "al",
+      namespace: "board",
+      device: remoteDev,
+      entries: { "task:pin": ["remote", nowMs + FUTURE] },
+    }));
+
+    const store = new ReplicatedState(app, {
+      login: "al",
+      namespace: "board",
+      device: localDev,
+      folderOf: l => `accounts/${l}`,
+      clock: () => nowMs,
+    });
+    await store.load();
+    assert.equal(store.get("task:pin"), "remote");
+    assert.ok(store.stamp("task:pin") < nowMs + FUTURE);
+
+    store.set("task:pin", "local");
+    assert.equal(store.get("task:pin"), "local");
+    assert.ok(store.stamp("task:pin") > nowMs + FUTURE - 60_000);
+    await store.dispose();
+
+    const { AccountState, accountPath } = require("../../orbit-collab-core/account-state.js");
+    const collabStore = new AccountState(app, {
+      login: "al",
+      namespace: "board",
+      device: localDev,
+      clock: () => nowMs,
+    });
+    const collabRemote = accountPath("al", "board", remoteDev);
+    app.files.set(collabRemote, JSON.stringify({
+      schema: 1,
+      login: "al",
+      namespace: "board",
+      device: remoteDev,
+      entries: { "task:pin": ["remote", nowMs + FUTURE] },
+    }));
+    await collabStore.read(collabRemote);
+    assert.equal(collabStore.get("task:pin"), "remote");
+    assert.equal(collabStore.set("task:pin", "local"), true);
+    assert.equal(collabStore.get("task:pin"), "local");
+    assert.ok(collabStore.stamp("task:pin") > nowMs + FUTURE - 60_000);
+    await collabStore.dispose();
+  });
+
+  it("halts retries on readOnly overflow or when immortal entries exceed MAX_ENTRIES (V3-08)", async () => {
+    const app = makeMemoryApp();
+    const errors = [];
+    const store = new ReplicatedState(app, {
+      login: "alice",
+      namespace: "notify",
+      device: DEV1,
+      folderOf: l => `Collaboration/team/accounts/${l}`,
+      forever: ["visit:"],
+      clock: () => 1_000_000,
+      onError: err => errors.push(err),
+    });
+    for (let i = 0; i <= MAX_ENTRIES; i++) {
+      store.own.set(`visit:${i}`, { value: 1, at: 1_000_000 });
+    }
+    store.dirty = true;
+    await assert.rejects(() => store.flush(), /maximum entry limit/);
+    assert.equal(store.readOnly, true);
+    assert.equal(store.dirty, false);
+    assert.equal(store.retrying, false);
+    assert.equal(store.timer, null);
+    // Subsequent flush is a clean no-op without scheduling background retries.
+    await store.flush();
+    assert.equal(store.timer, null);
+    assert.equal(store.retrying, false);
     await store.dispose();
   });
 });

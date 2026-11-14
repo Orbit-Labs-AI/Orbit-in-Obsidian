@@ -93,4 +93,47 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     }, { title: "Edited" }, false, members);
     assert.match(patchedPrefix, /^> \[!note\]\+ Edited/);
   });
+
+  it("handles list-wrapped code fences (- ```js and - [ ] ```js) with safe anchors and zero duplicates on re-scan (S4-01)", () => {
+    const todoFence = [
+      "- [ ] ```js",
+      "  console.log(1);",
+      "  ```",
+    ].join("\n");
+    const first = md.scanMarkdown("Notes/list-fence.md", todoFence, null, members);
+    assert.equal(first.length, 1);
+    assert.equal(first[0].nativeKind, "todo");
+    assert.equal(first[0].source.anchorLine, 2);
+
+    const pinned = md.patchBlock(todoFence, first[0], {}, false, members);
+    const lines = pinned.split("\n");
+    assert.equal(lines[0], "- [ ] ```js");
+    assert.equal(lines[1], "  console.log(1);");
+    assert.equal(lines[2], "  ```");
+    assert.equal(lines[3], `  ^orbit-${first[0].id}`);
+
+    const rescan = md.scanMarkdown("Notes/list-fence.md", pinned, null, members);
+    assert.equal(rescan.length, 1);
+    assert.equal(rescan[0].id, first[0].id);
+    assert.equal(rescan[0].source.stable, true);
+    assert.equal(rescan[0].source.blockId, `orbit-${first[0].id}`);
+    assert.equal(md.patchBlock(pinned, rescan[0], {}, false, members), pinned);
+
+    const bulletFenceWithProse = [
+      "- ```js",
+      "  @alice ignored-inside-fence",
+      "  ```",
+      "  @alice check outside fence",
+    ].join("\n");
+    const second = md.scanMarkdown("Notes/bullet-fence.md", bulletFenceWithProse, null, members);
+    assert.equal(second.length, 1);
+    assert.equal(second[0].nativeKind, "mention");
+    assert.equal(second[0].source.anchorLine, 3);
+    const pinnedProse = md.patchBlock(bulletFenceWithProse, second[0], {}, false, members);
+    assert.ok(pinnedProse.includes(`  @alice check outside fence ^orbit-${second[0].id}`));
+    const secondRescan = md.scanMarkdown("Notes/bullet-fence.md", pinnedProse, null, members);
+    assert.equal(secondRescan.length, 1);
+    assert.equal(secondRescan[0].id, second[0].id);
+    assert.equal(secondRescan[0].source.stable, true);
+  });
 });

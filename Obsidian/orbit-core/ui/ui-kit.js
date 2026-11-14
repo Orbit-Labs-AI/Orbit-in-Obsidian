@@ -37,7 +37,64 @@ const { t, language } = require("../runtime/i18n");
 const { frameBatched } = require("../runtime/schedule");
 const { uiState } = require("./state");
 
+const CORE_STYLE_ID = "orbit-ui-core-style";
+const CORE_STYLE_VERSION = "2026-11-14-v1";
+const CORE_FALLBACK_CSS = [
+  ":where(.orbit-ui-popover,.orbit-ui-toolbar,.orbit-ui-group,.orbit-ui-rows,.orbit-ui-chart,.orbit-ui-widget){",
+  "--orbit-ui-radius-s:6px;--orbit-ui-radius:8px;--orbit-ui-radius-m:10px;--orbit-ui-radius-l:12px;--orbit-ui-radius-xl:18px;",
+  "--orbit-ui-control:28px;--orbit-ui-control-s:24px;--orbit-ui-control-l:32px;--orbit-ui-row:34px;--orbit-ui-row-compact:28px;",
+  "--orbit-ui-fast:120ms;--orbit-ui-slow:180ms;--orbit-ui-ease:cubic-bezier(.2,.7,.3,1);",
+  "--orbit-ui-border:var(--background-modifier-border);--orbit-ui-hairline:1px solid var(--background-modifier-border);",
+  "--orbit-ui-raised:var(--background-secondary);--orbit-ui-hover:var(--background-modifier-hover);--orbit-ui-press:var(--background-modifier-active-hover);",
+  "--orbit-ui-pop-bg:var(--background-primary);--orbit-ui-focus-color:var(--interactive-accent);--orbit-ui-chart-surface:var(--background-primary);",
+  "}",
+  ":where(.orbit-ui-popover,.orbit-ui-toolbar,.orbit-ui-group,.orbit-ui-chart,.orbit-ui-widget,[class^='orbit-ui-']) [hidden],.orbit-ui-popover[hidden],.orbit-ui-toolbar[hidden],.orbit-ui-group[hidden]{display:none !important;}",
+  ".orbit-ui-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;}",
+  ".orbit-ui-popover{position:fixed;z-index:var(--layer-menu,65);display:flex;flex-direction:column;box-sizing:border-box;min-width:220px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);padding:4px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--orbit-ui-border);border-radius:var(--orbit-ui-radius-m);background:var(--orbit-ui-pop-bg);box-shadow:var(--shadow-s,0 8px 24px rgba(0,0,0,.18));color:var(--text-normal);font:400 13px/1.4 var(--font-interface);text-align:start;}",
+  ".orbit-ui-pop-section{display:flex;flex-direction:column;min-width:0;padding:2px 0;}",
+  ".orbit-ui-pop-title{padding:6px 8px 4px;color:var(--text-muted);font:500 12px/1.3 var(--font-interface);}",
+  ".orbit-ui-pop-row{display:flex;align-items:center;gap:8px;min-width:0;min-height:32px;padding:0 8px;border-radius:var(--orbit-ui-radius-s);color:var(--text-normal);}",
+  ".orbit-ui-toolbar{display:flex;align-items:center;gap:8px;min-width:0;}",
+  ".orbit-ui-toolbar-start,.orbit-ui-toolbar-end{display:flex;align-items:center;gap:6px;min-width:0;}",
+  ".orbit-ui-toolbar-start{flex:1 1 auto;}.orbit-ui-toolbar-end{flex:none;}",
+  ".orbit-ui-group{display:flex;flex-direction:column;min-width:0;}",
+  ".orbit-ui-group-body{display:grid;grid-template-rows:1fr;}",
+  ".orbit-ui-group:not(.is-open)>.orbit-ui-group-body{grid-template-rows:0fr;visibility:hidden;}",
+  ".orbit-ui-group-inner{min-height:0;overflow:clip;}",
+  ".orbit-ui-rows{--orbit-ui-cols:minmax(0,1fr);display:flex;flex-direction:column;min-width:0;}",
+  ".orbit-ui-row{display:grid;grid-template-columns:var(--orbit-ui-cols);align-items:center;column-gap:8px;min-width:0;}",
+  ".orbit-ui-chart{position:relative;display:flex;flex:1 1 auto;flex-direction:column;gap:8px;box-sizing:border-box;width:100%;min-width:0;min-height:0;}",
+  ".orbit-ui-chart-plot{position:relative;flex:1 1 0;min-width:0;min-height:0;}",
+  ".orbit-ui-chart-svg{position:absolute;inset:0;display:block;overflow:visible;}",
+  ".orbit-ui-chart-svg.mod-static{position:static;}",
+].join("\n");
+
+function ensureStyles(doc) {
+  const targetDoc = doc || globalThis.activeDocument || globalThis.document;
+  if (!targetDoc?.head || typeof targetDoc.createElement !== "function") return null;
+  let style = null;
+  if (typeof targetDoc.getElementById === "function") style = targetDoc.getElementById(CORE_STYLE_ID);
+  if (!style && typeof targetDoc.head.querySelector === "function") style = targetDoc.head.querySelector(`#${CORE_STYLE_ID}`);
+  if (style && style.getAttribute?.("data-orbit-version") === CORE_STYLE_VERSION) return style;
+  if (!style) {
+    style = targetDoc.createElement("style");
+    style.id = CORE_STYLE_ID;
+    if (typeof style.setAttribute === "function") style.setAttribute("data-orbit-version", CORE_STYLE_VERSION);
+    style.textContent = CORE_FALLBACK_CSS;
+    if (typeof targetDoc.head.insertBefore === "function") {
+      targetDoc.head.insertBefore(style, targetDoc.head.firstChild || null);
+    } else if (typeof targetDoc.head.appendChild === "function") {
+      targetDoc.head.appendChild(style);
+    }
+    return style;
+  }
+  if (typeof style.setAttribute === "function") style.setAttribute("data-orbit-version", CORE_STYLE_VERSION);
+  style.textContent = CORE_FALLBACK_CSS;
+  return style;
+}
+
 function el(parent, tag, className, text) {
+  ensureStyles(parent?.ownerDocument);
   const node = parent.ownerDocument.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
@@ -368,6 +425,7 @@ function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
 function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app, shared = uiState(doc);
+  ensureStyles(doc);
   if (shared.popover && shared.popover.anchor === anchor) { shared.popover.close(); return shared.popover; }
   shared.popover?.close({ focus: false });
   const panel = doc.createElement("div");
@@ -622,6 +680,6 @@ function relativeTime(ms, now = Date.now()) {
 }
 
 module.exports = {
-  el, button, iconButton, inlineLink, segmented, toolbar, search, filterChip, valueChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
+  el, ensureStyles, button, iconButton, inlineLink, segmented, toolbar, search, filterChip, valueChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
   statusIcon, priorityIcon, spinner, empty, relativeTime,
 };

@@ -74,8 +74,9 @@ class AccountState extends ReplicatedState {
     for (const [key, value] of Object.entries(values)) {
       const currentMerged = this.merged.get(key);
       const ownStamp = this.own.get(key)?.at || 0;
+      const stampNum = explicit && Number.isFinite(Number(at)) ? Math.floor(Number(at)) : nowMs;
       const targetAt = explicit
-        ? Math.max(Math.floor(Number(at)), ownStamp + 1)
+        ? Math.min(Math.max(stampNum, ownStamp + 1), nowMs + FUTURE)
         : Math.min(Math.max(nowMs, ownStamp + 1, (currentMerged?.at || 0) + 1), nowMs + FUTURE);
       if (explicit && currentMerged && currentMerged.at > targetAt) continue;
       if (currentMerged && JSON.stringify(currentMerged.value) === JSON.stringify(value) && targetAt - currentMerged.at < DAY) {
