@@ -2,7 +2,7 @@
 
 // The two-step delete button on its own, so that Orbit Decisions can use it without bundling the comment service that
 // discussion.js brings along. discussion.js re-exports it for older callers.
-const { t } = require("./i18n");
+const { t } = require("../orbit-core/runtime/i18n");
 const { button } = require("./ui-kit");
 
 // An armed button waits ARM_MS for the second click.

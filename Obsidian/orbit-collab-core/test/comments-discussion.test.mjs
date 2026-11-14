@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { stripCoreStyleBlock } from "../../orbit-core/build/bundler.mjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -70,12 +71,15 @@ function makeDiscussionFixture({ docStatus = "attached", docAvailable = true, ow
 describe("Orbit Comments & Discussion regression suite", () => {
   test("V2-COMP-01: orbit-comments CSS keeps standalone --orbit-ui-* fallbacks and scroll transition suppression", () => {
     const css = fs.readFileSync(path.join(REPO_OBS, "orbit-comments/styles.css"), "utf8");
+    assert.ok(css.includes("orbit-core-styles:begin"), "orbit-comments/styles.css must embed shared orbit-core styles");
+    assert.ok(css.includes("orbit-core/styles/tokens.css"), "orbit-comments/styles.css must embed standalone --orbit-ui-* token definitions");
+    const ownCss = stripCoreStyleBlock(css);
     const bareTokens = [];
-    for (const match of css.matchAll(/var\((--orbit-ui-[a-z0-9-]+)([^)]*)\)/g)) {
+    for (const match of ownCss.matchAll(/var\((--orbit-ui-[a-z0-9-]+)([^)]*)\)/g)) {
       if (!match[2].trimStart().startsWith(",")) bareTokens.push(match[0]);
     }
     assert.deepEqual(bareTokens, []);
-    assert.match(css, /\.orbit-comments-margin\.is-scrolling\s+\.orbit-comments-note\s*\{\s*transition:\s*none;/);
+    assert.match(ownCss, /\.orbit-comments-margin\.is-scrolling\s+\.orbit-comments-note\s*\{\s*transition:\s*none;/);
   });
 
   test("V2-COMP-02: degrades cleanly without orbit-identity and orbit-board (UI locale fallback, disabled board controls, zero crashes)", async () => {

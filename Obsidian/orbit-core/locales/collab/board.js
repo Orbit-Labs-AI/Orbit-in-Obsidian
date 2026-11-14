@@ -26,7 +26,6 @@ module.exports = Object.assign(
     "Open personal board": "打开个人看板",
     "Refresh shared tasks": "刷新共享任务",
     "Refresh watched folders": "刷新扫描范围",
-    "Open task Bases": "打开任务 Bases",
     "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
     "Configure watched folders": "设置扫描范围",
     "Workspace lists": "看板标签页",

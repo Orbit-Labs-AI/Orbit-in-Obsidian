@@ -1,3 +1,152 @@
+/* === orbit-core-styles:begin === */
+/* Generated from Obsidian/orbit-core/styles/. Do not edit this shared block here. */
+/* --- orbit-core/styles/tokens.css --- */
+/* ==========================================================================
+   Shared Orbit UI kit tokens.
+   Identity is loaded whenever any of them runs, so the kit lives here once.
+   Theme-native: only Obsidian variables, no remote assets. Content is the hero
+   (14px, normal color); metadata is secondary (12px, muted); controls are quiet
+   until hovered or focused. Kinds and states use tinted "highlighter" pills.
+   orbit-collab-core/ui-kit.js builds this markup (0.1.0-dev.6: buttons, toolbars,
+   popovers, rows and groups); older markup keeps its classes and the new look.
+   ========================================================================== */
+body {
+  --orbit-ui-radius-s: 6px;
+  --orbit-ui-radius-m: 10px;
+  --orbit-ui-radius-l: 14px;
+  --orbit-ui-border: var(--background-modifier-border);
+  --orbit-ui-border-strong: var(--background-modifier-border-hover);
+  --orbit-ui-surface: var(--background-primary);
+  --orbit-ui-surface-alt: var(--background-secondary);
+  --orbit-ui-hover: var(--background-modifier-hover);
+  --orbit-ui-meta-size: 12px;
+  --orbit-ui-body-size: 14px;
+  --orbit-ui-focus: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45);
+  /* One alignment grid for every surface. Spacing comes from the 4/8/12/16/24 scale. Each column has one edge: rows
+     start on it, and boxes (cards, panels, rows, fields) start on it too, insetting their own content by
+     --orbit-ui-inset (border included). Rows that only highlight on hover hang their padding outside the edge. */
+  --orbit-ui-inset: 12px;
+  --orbit-ui-section-gap: 16px;
+  /* Property lists: one label column; a value line is one 28px quiet control and its label centers on that line. */
+  --orbit-ui-label-width: 84px;
+  --orbit-ui-line: 28px;
+  /* Threads: the avatar column, and the indent step (avatar plus 8px) for bodies and each reply level. */
+  --orbit-ui-avatar: 24px;
+  --orbit-ui-indent: 32px;
+  /* Lists in rendered Markdown: markers hang on the text edge; item text indents by this much. */
+  --orbit-ui-list-indent: 1.25em;
+  /* Controls (0.1.0-dev.6): one height per size, one radius, one motion. Motion answers an action: hover and press in
+     --orbit-ui-fast, unfolding, popovers and the segmented thumb in --orbit-ui-slow. */
+  --orbit-ui-row: 34px;
+  --orbit-ui-row-compact: 28px;
+  --orbit-ui-control: 28px;
+  --orbit-ui-control-s: 24px;
+  --orbit-ui-control-l: 32px;
+  --orbit-ui-ease: cubic-bezier(.2, .8, .2, 1);
+  --orbit-ui-fast: 120ms;
+  --orbit-ui-slow: 180ms;
+  --orbit-ui-shadow-xs: 0 1px 1px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .06);
+  --orbit-ui-shadow-pop: 0 8px 24px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .08);
+  --orbit-ui-hairline: 1px solid var(--orbit-ui-border);
+  --orbit-ui-accent-soft: hsla(var(--interactive-accent-hsl), .12);
+  --orbit-ui-accent-soft-hover: hsla(var(--interactive-accent-hsl), .18);
+  /* Kit controls draw their focus ring as an outline with a 1px gap; --orbit-ui-focus stays the box-shadow ring of
+     older markup, whose lists keep only 2px of room for it. */
+  --orbit-ui-focus-color: hsla(var(--interactive-accent-hsl), .7);
+  /* Control surfaces. A light theme raises a control with the page colour and a shadow; a dark theme lifts it with a
+     translucent tint, so the same control reads right on a page, a sidebar, a dialog and a popover. */
+  --orbit-ui-raised: var(--background-primary);
+  --orbit-ui-raised-hover: color-mix(in srgb, var(--background-primary) 95%, var(--text-normal));
+  --orbit-ui-raised-active: color-mix(in srgb, var(--background-primary) 90%, var(--text-normal));
+  --orbit-ui-press: color-mix(in srgb, var(--text-normal) 10%, transparent);
+  --orbit-ui-well: color-mix(in srgb, var(--text-normal) 5%, transparent);
+  --orbit-ui-thumb: var(--background-primary);
+  --orbit-ui-pop-bg: var(--background-primary);
+  --orbit-ui-switch-off: color-mix(in srgb, var(--text-normal) 18%, transparent);
+  --orbit-ui-switch-thumb: var(--background-primary);
+}
+.theme-dark {
+  --orbit-ui-shadow-xs: 0 1px 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(0, 0, 0, .22);
+  --orbit-ui-shadow-pop: 0 12px 32px rgba(0, 0, 0, .44), 0 2px 8px rgba(0, 0, 0, .28);
+  --orbit-ui-raised: color-mix(in srgb, var(--text-normal) 6%, transparent);
+  --orbit-ui-raised-hover: color-mix(in srgb, var(--text-normal) 10%, transparent);
+  --orbit-ui-raised-active: color-mix(in srgb, var(--text-normal) 14%, transparent);
+  --orbit-ui-thumb: color-mix(in srgb, var(--text-normal) 13%, transparent);
+  --orbit-ui-pop-bg: var(--background-secondary);
+  --orbit-ui-switch-thumb: var(--text-normal);
+}
+
+/* --- orbit-core/styles/collab-people.css --- */
+/* Person avatars and mention pills, shared by every Orbit plugin. */
+.orbit-person {
+  --orbit-person-hue: 215;
+  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
+  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;
+  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);
+  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);
+  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;
+  vertical-align: middle; user-select: none; text-decoration: none;
+}
+.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }
+button.orbit-person { cursor: pointer; }
+button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }
+.orbit-person:focus-visible, .orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }
+.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }
+/* A contributor chip: the avatar plus a small remove button that shows on hover or keyboard focus (always on touch). */
+.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }
+.orbit-author-remove {
+  position: absolute; top: -5px; right: -5px; display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary); color: var(--text-muted); box-shadow: none; font: 600 10px / 1 var(--font-interface);
+  cursor: pointer; opacity: 0; transition: opacity 120ms ease;
+}
+.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { opacity: 1; }
+.orbit-author-remove:hover { color: var(--text-error); border-color: var(--text-error); }
+.is-mobile .orbit-author-remove, .orbit-author-remove:focus { opacity: 1; }
+@media (hover: none) { .orbit-author-remove { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .orbit-author-remove { transition: none; } }
+.orbit-author-control[hidden] { display: none !important; }
+.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }
+.orbit-property-person .metadata-property-value { min-height: 30px; }
+/* Member mentions: one pill per member color in Reading view, Live Preview and Source mode. */
+.orbit-mention .orbit-person-mention,
+.cm-content .orbit-mention-live {
+  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;
+  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);
+  border-radius: 999px; vertical-align: baseline; line-height: inherit;
+  background: hsl(var(--orbit-person-hue) 60% 92%);
+  color: hsl(var(--orbit-person-hue) 65% 26%);
+  font: inherit; font-weight: 500; letter-spacing: normal;
+  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+.theme-dark .orbit-mention .orbit-person-mention,
+.theme-dark .cm-content .orbit-mention-live {
+  background: hsl(var(--orbit-person-hue) 30% 26%);
+  color: hsl(var(--orbit-person-hue) 70% 84%);
+}
+.orbit-mention .orbit-person-mention { user-select: text; }
+.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }
+.orbit-mention .orbit-person-mention:hover,
+.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }
+.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }
+.orbit-person.orbit-person-large { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }
+.orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }
+.orbit-member-option small { color: var(--text-muted); }
+
+/* Broadcast mentions (@all) */
+/* One accent pill in Reading view, Live Preview and Source mode, and the picker's avatar. The body prefix outranks
+   the per-theme member colors in either rule order; theme variables keep it legible in light and dark themes. */
+body .orbit-mention .orbit-person-mention.orbit-mention-all,
+body .cm-content .orbit-mention-live.orbit-mention-all,
+body .orbit-person.orbit-mention-all-avatar {
+  border-color: hsla(var(--interactive-accent-hsl), .45);
+  background: hsla(var(--interactive-accent-hsl), .15);
+  color: var(--text-accent);
+}
+body .orbit-mention .orbit-person-mention.orbit-mention-all:hover,
+body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }
+.orbit-mention-all-avatar svg { width: 14px; height: 14px; }
+/* === orbit-core-styles:end === */
 /*
  * Orbit Split View (Orbit Labs). Each pane's row of folder icons (drop targets too) and actions, the label above
  * each list in the Two lists layout, which is also a drop target (Obsidian's drag manager adds

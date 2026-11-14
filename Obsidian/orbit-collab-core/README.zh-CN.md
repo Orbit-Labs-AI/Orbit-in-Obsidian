@@ -61,7 +61,7 @@ Identity 实例化运行中的协作日志、工作区服务和本地 **Reminder
 | `ui-kit.js` | 界面组件库的辅助模块（0.1.0-dev.6）：按钮、图标按钮、分段控件、放不下时收进“更多”的单行工具栏、搜索框、筛选标签和值标签、弹出面板、开关、列表行、可折叠分组、头像组和头像筛选、状态与优先级图标、句中链接和相对时间，以组件库的样式类直接生成 DOM，样式表在 Identity 中（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Identity、Board、Decisions、Comments、Notify、Orbit Sync 和 Orbit Projects。 |
 | `ui-widgets.js`、`ui-charts.js` | 界面组件库的小组件和图表（0.1.0-dev.7）：像手机主屏幕一样由多种尺寸的卡片组成的网格，带可拖动、调整大小和移除卡片的编辑模式；数值、变化标签、条形列表、分段条、进度条、图例、图表提示框和数据表，以及数字格式；还有支持悬停和键盘操作的 SVG 图表（迷你折线图、折线图、柱状图、日历热力图、打卡图、关系网络图、词云）。样式在 Identity 的样式表中。两个模块的代码中都没有“人”的概念，Orbit Personal 原样复制使用（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Orbit Notify，它的[统计面板（英文）](CONTRACT.md#statistics-dashboard-010-dev7)用这两个模块绘制；面板和各类组件（`orbit-notify/src/stats-view.js`、`stats-widgets.js`）同样与 Orbit Personal 共用。 |
 | `stats.js` | Notify [团队统计（英文）](CONTRACT.md#team-statistics-010-dev7)的计算（0.1.0-dev.7）：按可见文字计算字数和行级增减、关键词、本地日期、指标汇总、公开透明的活跃度评分、热力等级和关系权重。纯函数，代码中没有“人”的概念，Orbit Personal 原样复制使用。打包进 Orbit Notify。 |
-| `store-layout.js`、`store-pages.js`、`store-move.js` | 协作存储在两种结构中的位置、仓库当前使用的结构、存储为自身写入的页面（README 页面和 `tasks.base`），以及迁移到结构 2 和整理旧文件夹；迁移会保留有人改过的页面，并修复被移动笔记中的相对链接（[存储结构（英文）](CONTRACT.md#store-layouts)）。`store-pages.js` 和 `store-move.js` 只打包进 Orbit Identity。 |
+| `store-layout.js`、`store-pages.js`、`store-move.js` | 协作存储在两种结构中的位置、仓库当前使用的结构、存储为自身写入的页面（README 页面；旧 `tasks.base` 已在 0.1.0-dev.8 停用），以及迁移到结构 2 和整理旧文件夹；迁移会保留有人改过的页面，并修复被移动笔记中的相对链接（[存储结构（英文）](CONTRACT.md#store-layouts)）。`store-pages.js` 和 `store-move.js` 只打包进 Orbit Identity。 |
 | `diff.js`、`changes.js` | 修改提醒、摘录和改动视图共用的行与词级差异，以及成员在笔记中改了什么：`revealChange` 在笔记中高亮一次修改，`openChanges` 打开改动视图，从 0.1.0-dev.6 起是笔记旁的标签页，带有像 Git 图一样的历史栏和按编辑者筛选；`changes.js` 打包进 Identity、Comments 和 Notify，三者共用一次视图注册（[共享界面模块（英文）](CONTRACT.md#shared-ui-modules)）。 |
 | `notify-sections.js` | Notify 待办和动态标签页的分区（[分区（英文）](CONTRACT.md#to-do-and-activity-sections)）。 |
 | `anchor-hints.js` | 存储中 `anchors/` 文件夹里的共享提示，让每台设备在编辑之后都能重新找到评论的原文段落（[跟随文字（英文）](CONTRACT.md#following-the-text)）。 |
@@ -69,7 +69,7 @@ Identity 实例化运行中的协作日志、工作区服务和本地 **Reminder
 | `account-state.js` | [账号状态（英文）](CONTRACT.md#account-state)：在 `Agent/collaboration/accounts/` 中按账号、插件命名空间和设备各写一个文件，读取时按“最新写入优先”合并，用于同一 GitHub 账号的所有设备必须一致的内容（提醒回执、Notify 的已读和归档、打开的标签页，以及从 0.1.0-dev.5 起新手指南的状态和团队动态的上次查看）。支持按键前缀设置保留期和永不裁剪的前缀、永不过期的键（`forever`，0.1.0-dev.5），文件保持在约 900 KB 以下（先裁剪保留期最短的键），写入失败后自动重试，且本次写入不受设备时钟偏差影响。打包进 Identity、Comments（用于设备 ID）、Notify 和 Orbit Sync。 |
 | `editing.js` | [编辑会话（英文）](CONTRACT.md#editing-sessions-and-presence)：`Orbit-Editing` 提交尾注，以及 Orbit Sync（发送方、在线状态）和 Notify 动态（接收方）共用的暂缓、过期、分组和在线时长。 |
 | `git-history.js`、`activity.js` | Orbit Notify 动态背后的只读 Git 历史读取器和动态分类器；它把提交分组为编辑改动（`groupChanges`），让每台设备得出相同的动态行。`activity.js` 只打包进 Orbit Notify；`git-history.js` 也打包进 Identity（审阅时间线以及负责人与权限的历史）、Comments（他人在笔记中改了什么）和 Decisions（已删除笔记中的决策块）。从 0.1.0-dev.7 起，`git-history.js` 还为 Notify 的统计读取数据（`dayIndex`、以数据流方式读取的 `patchLog`、`addedFiles`、`fileEvents`），并能询问 Git 是否忽略某个路径（`ignored`）。 |
-| `canvas.js`、`bases-view.js` | 白板快照及可选 Bases 视图。 |
+| `canvas.js` | 白板快照。 |
 | `diagnostics.js` | 套件的[诊断记录（英文）](CONTRACT.md#diagnostics)：每个应用一个汇集器（`app.orbitDiagnostics`），以 JSON Lines 收集所有插件的错误、警告和慢操作，不含笔记文本；由 Identity 写入存储中的 `log/diagnostics/<YYYY-MM>/<账号>--<设备>.jsonl`。 |
 | `store-catalog.js` | [存储目录（英文）](CONTRACT.md#store-catalog)（`catalog.json`）：供智能体使用，列出存储中的每个位置及其格式、格式版本、写入者和保留方式。只打包进 Orbit Identity。 |
 | `vault-paths.js` | 团队仓库中[智能体文件夹的名称（英文）](CONTRACT.md#agent-folder-names)（`Tools/`、`Guides/`、`Memory/` 等及其旧的小写名称），按仓库中实际存在的拼写解析。 |
@@ -115,13 +115,12 @@ Identity 自动管理 `团队/成员与分工/<alias> (@<login>)/` 及 `团队/�
 
 - 已有待办保留在原 Markdown 中。结构化标题、嵌套列表、显式提及／唯一别名及 `#decision`、`#decision-needed`、`#决策`、`#待决策` 请求提供候选项上下文。代码／注释／链接及类似邮箱的文本不是指派。**显式提升提及会创建独立任务**：原文的文字和复选框状态保持不变，只多一个稳定的块 ID，这样之后修改提及时任务仍与它保持关联。
 - 提及的归属按结构确定：标题上的 @提及覆盖整个章节，列表项上的覆盖其子列表，段落、标注块首行或整篇文档上的覆盖该块。只是继承提及的子块不再重复列出；其中的待办仍是独立任务，嵌套在该块之下。在已列出的提及块内，又提到其他人的正文也不再单独列出：这些人并入该块的负责人，而待办、已固定的块和 `#decision` 请求仍单独提取。标题会去掉开头提及留下的分隔符（`- @alice ：每天…` 的标题为 `每天…`）。Excalidraw 绘图不被扫描，`@orbit/sdk` 之类的包名也不是提及。记录包含 `source.structure`、`source.headings` 标题路径、`childIds` 及跨文件统计的已完成／总数 `progress`。文档的 `orbit_priority` 会被继承，Tasks 优先级表情（🔺 ⏫ 🔼 🔽 ⏬）设置待办的优先级。
-- 新看板／Agent 任务是 `团队/成员与分工/<alias> (@<login>)/任务与待办.md` 中按状态分节的稳定 ID 受管理块；状态变化会把任务块移到对应标题下。每项任务下有一行易读信息，显示父任务、负责人、优先级、截止日期、关联文档（`文档：`，每项任务最多 20 个）及回到所接受提及的文档和标题的链接；任务评论以 `@login · 时间：内容` 列表项投影在 `评论：` 下，回复缩进。生成的标签使用中文，投影时间在所有设备上都使用团队时间（UTC+08:00）。接受提及时打开看板的“转为任务”对话框（标题、负责人、优先级、截止日期等；Agent 请求 `task.accept` 不经对话框，接受同样的 `values`）；也可以用“关联到任务”把提及关联到已有的成员任务（任务的 `mentions` 列表；请求 `task.link` 和 `task.unlink`），如果接受者是负责人，任务记入其本人文档；未分配的子任务存放在父任务所在的任务文档中。看板编辑器和“转为任务”对话框默认把截止日期设为一周后。带分隔标记的元数据／内容及主锚点保护无关手写正文；格式错误或有歧义时停止写入。早期 `Agent/collaboration/tasks/<uuid>.md` 笔记仍支持 frontmatter／Bases，要求主复选框的 **`^orbit-<uuid>` 与 `orbit_id`** 匹配。两种格式都不能拿无关复选框代替。
+- 新看板／Agent 任务是 `团队/成员与分工/<alias> (@<login>)/任务与待办.md` 中按状态分节的稳定 ID 受管理块；状态变化会把任务块移到对应标题下。每项任务下有一行易读信息，显示父任务、负责人、优先级、截止日期、关联文档（`文档：`，每项任务最多 20 个）及回到所接受提及的文档和标题的链接；任务评论以 `@login · 时间：内容` 列表项投影在 `评论：` 下，回复缩进。生成的标签使用中文，投影时间在所有设备上都使用团队时间（UTC+08:00）。接受提及时打开看板的“转为任务”对话框（标题、负责人、优先级、截止日期等；Agent 请求 `task.accept` 不经对话框，接受同样的 `values`）；也可以用“关联到任务”把提及关联到已有的成员任务（任务的 `mentions` 列表；请求 `task.link` 和 `task.unlink`），如果接受者是负责人，任务记入其本人文档；未分配的子任务存放在父任务所在的任务文档中。看板编辑器和“转为任务”对话框默认把截止日期设为一周后。带分隔标记的元数据／内容及主锚点保护无关手写正文；格式错误或有歧义时停止写入。早期 `Agent/collaboration/tasks/<uuid>.md` 笔记仍支持 frontmatter，要求主复选框的 **`^orbit-<uuid>` 与 `orbit_id`** 匹配。两种格式都不能拿无关复选框代替。
 - 整篇笔记作为任务须显式设置 **`orbit_kind: document-task`**。`orbit_assignees`、`orbit_status`、`orbit_due`、`orbit_decision` 将指派、执行状态、截止日期及决策链接保存在 frontmatter。未显式加入时，指派／审阅可产生候选项，不会静默接受为执行任务。文档任务编辑保留正文及编辑审阅标记 **`status: review`**；缺省执行状态为 `backlog`，审阅、正文或决策链接均不推断执行状态或结果。无需主复选框。参阅 [Board 示例](../orbit-board/README.zh-CN.md#文档任务)。
 - 行内待办支持标题／状态／人员编辑；高级字段属于受管理任务笔记、显式加入的文档任务或旧协作日志任务。受保护的 `document.update` 要求当前完整 `expectedHash`；普通文档可更新指派／优先级／决策链接／权限元数据，但执行状态／截止日期编辑须显式加入文档任务。工作流更新保留 `Author`（包括 `[]`）；操作者只作审计记录，不追加为贡献者。显式追加贡献者使用 `document.author`。受管理复选框／状态协调依据已观察到的变化，不猜测初始不一致的胜出值。
 - 原文编辑检查**完整文档哈希**和选定块。持久任务／提及评论或决策链接（不包括独立文档评论）写入前先固定持久 ID，使用块锚点或整篇文档的 `orbit_document_id`；这是有意的原文编辑，不是整体转换，也不随意改选另一个相同段落。
 - 原文写入在 **`Vault.process` 回调内**重新检查实际 `TFile`、路径／当前路径查找结果、当前扫描范围及捕获的操作者。原文移动、被替换或新被排除，扫描范围无效或操作者变化时停止写入。重复的未固定 ID 不会与已固定的同类项冲突，包括该项移动或文字改变的情况。
-- 行内完成在可用时使用 **Tasks 7.2+ `apiV1.executeToggleTaskDoneCommand`**，由 Tasks 处理重复规则。缺少重复任务 API 时阻止完成重复任务，不做近似实现。Orbit 没有独立重复任务引擎，也绝不猜测缺失日期；截止提醒不会为工作排期。看板／Bases 阻止完成重复任务笔记；请使用行内 Tasks 待办，不复制受管理笔记的身份。
-- `Agent/collaboration/tasks.base` 提供标准任务笔记表格，以及可选、**通过功能检测启用的原生 Bases 自定义视图**。标准 Bases 行是**笔记，不是每个受管理任务块或复选框**；成员文档内的多项任务请使用看板。自定义视图最多显示 500 篇匹配任务笔记；普通看板不需要 Bases。
+- 行内完成在可用时使用 **Tasks 7.2+ `apiV1.executeToggleTaskDoneCommand`**，由 Tasks 处理重复规则。缺少重复任务 API 时阻止完成重复任务，不做近似实现。Orbit 没有独立重复任务引擎，也绝不猜测缺失日期；截止提醒不会为工作排期。看板阻止完成重复任务笔记；请使用行内 Tasks 待办，不复制受管理笔记的身份。
 
 从 0.1.0-dev.6 起，看板以四种布局显示任务：**列表**（默认，34 px 高的行排在可折叠的分组中）、**表格**（表头固定在顶部，点击列标题排序）、**看板**（按分组排成列的紧凑卡片）和**白板**。两行页首依次是页签、搜索、**筛选**、**显示**（布局、分组、排序及顺序、字段、密度、**显示已完成**、**显示已取消**）和该页签的主要操作，第二行是成员头像、**与我相关**、已启用筛选的标签和进度；较窄时收进**更多**，不再换行。状态、优先级、截止日期和负责人可就地修改；拖动行或卡片可更改分组字段并设为子任务，子任务缩进显示在父任务下，并显示已完成／总数进度。每台设备按页签和账号保存自己的显示选择（本地存储），没有选择的项使用团队默认。**任务／提及／审阅／决策／讨论**页分别提供任务、按文档分组的提及（整篇被指派的笔记是一行文档）、按状态分组（待审阅、需修改、已修改·待复审、已通过）的待审阅 Agent 页面、决策（未结束的决策、已结束、已归档）以及讨论主题，都是可折叠分组中的行，常用操作在指针移到行上时出现；每个页签各自保留成员筛选。讨论直接在每一行或卡片下方行内展开并嵌套回复，草稿由内存 Map 持有，共用评论协作日志而不另建存储。受管理 Markdown 评论投影是派生内容，每次协作日志刷新时按任务更新；手动修改后须审阅才能替换。这些是本地索引数据的视图，不是实时在线状态或仓库 ACL。Identity 另行根据这些数据生成本地提醒；视图不提供远程投递。
 
@@ -205,7 +204,6 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 | `Agent/collaboration/canvases/` | 新建的 JSON Canvas 1.0 白板快照，含关联原文文件、说明文字、分组及已纳入项之间的依赖边。 |
 | `Agent/collaboration/members.json` | 可选名册来源的派生快照，不是自行加入证据。 |
 | `Agent/collaboration/settings.json` | 共享扫描范围／名册设置。 |
-| `Agent/collaboration/tasks.base` | 任务笔记的原生 Bases 定义。 |
 | `.orbit-collab/events/` | 仍读取的旧协作日志；已验证事件逐字节镜像到新目录，原件保留。 |
 | `<config>/plugins/orbit-identity/data.json`、`creation-baseline.json` | 偏好（Orbit Sync 共享时是团队设置，即时生效）与创建跟踪路径（只在本机），绝不是共享操作者覆盖。 |
 | `<config>/plugins/orbit-identity/reminders.json` | 早先版本的提醒回执，复制到账号状态一次后保持不变，直到“重建缓存并清理”将其删除（0.1.0-dev.5）；在没有设备 ID 的设备上仍是回执的存放处。不是共享投递或接受证据。 |

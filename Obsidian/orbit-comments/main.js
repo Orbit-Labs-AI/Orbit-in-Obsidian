@@ -23,6 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29.48d6ad1";
 const __orbitModules = {
 "orbit-comments/src/plugin.js": (module, exports) => {
 "use strict";
@@ -62,6 +63,13 @@ const LEAVES = Object.freeze(["tab", "split", "window", "current"]);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // A kit button's visible label (ui-kit.js keeps it in .orbit-ui-btn-label).
 function setLabel(button, text) { const label = button.querySelector(".orbit-ui-btn-label"); if (label) label.textContent = text; else button.textContent = text; }
+function obsidianLanguage(app) {
+  try {
+    const lang = globalThis?.localStorage?.getItem?.("language") || app?.vault?.getConfig?.("language") || (typeof moment === "function" ? moment.locale?.() : "");
+    if (typeof lang === "string" && lang.trim()) return /^zh/i.test(lang.trim()) ? "zh-CN" : lang.trim();
+  } catch { /* Restricted environment. */ }
+  return "en";
+}
 
 class PassageBubble extends MarkdownRenderChild {
   constructor(container, plugin, path, info) { super(container); this.plugin = plugin; this.path = path; this.info = info; this.file = plugin.app.vault.getAbstractFileByPath?.(path); }
@@ -82,15 +90,15 @@ class OrbitCommentsPlugin extends Plugin {
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-comments", build: this.manifest?.version }); useGitLogger(this.logger);
     this.active = true; this.bubbles = new Map(); this.sourceSnapshots = new Map(); this.toolbars = new Map(); this.drafts = new Map(); this.composeDrafts = new Map();
-    this.discussions = new Set(); this.rails = new Set(); this.readingRails = new Map(); this.readingSections = new Map(); this.sectionMemo = new WeakMap();
+    this.discussions = new Set(); this.rails = new Set(); this.readingRails = new Map(); this.readingSections = new Map(); this.sectionMemo = new WeakMap(); this.revivedViews = new WeakMap();
     // The floating composer or thread when the margin cannot show one; a thread waiting for its new passage (the
     // re-select tool, also used to attach a lost thread again).
     this.popover = new CommentPopover(this); this.reattaching = null;
     this.settings = { ...settingsFrom(null), ...deviceSettings(this.app, null) };
     if (typeof permissions.configurePermissions === "function") permissions.configurePermissions({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
-    configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+    configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || obsidianLanguage(this.app));
     // Anchor hints live in the store layout's anchors folder: after a switch they are read again from there.
-    await followLayout(this, () => { const hints = this.service?.hints; if (hints && !hints.disposed) { hints.loading = null; void hints.load(); } });
+    await followLayout(this, () => { const hints = this.service?.hints; if (hints && !hints.disposed) { hints.reset?.(); void hints.load(); } });
     try { if (typeof this.loadData === "function") { const data = await this.loadData(); this.settings = { ...settingsFrom(data), ...deviceSettings(this.app, data) }; } } catch { /* Unreadable local data keeps the defaults. */ }
     if (!this.active) return;
     this.registerEditorExtension(createCommentsExtension(this));
@@ -276,7 +284,7 @@ class OrbitCommentsPlugin extends Plugin {
     Object.defineProperties(tracked, properties); this.discussions.add(tracked);
     return tracked;
   }
-  activeMarkdown() { return this.app.workspace.getActiveViewOfType(MarkdownView) || this.lastMarkdown; }
+  activeMarkdown() { return this.app.workspace?.getActiveViewOfType?.(MarkdownView) || this.lastMarkdown; }
   // Errors of explicit actions show in a popover's own error line when they come from it; otherwise a short notice.
   async run(action) {
     try { await action(); return true; }
@@ -407,6 +415,27 @@ class OrbitCommentsPlugin extends Plugin {
     const snapshot = this.sourceSnapshots.get(anchor.path);
     if (snapshot && snapshot.hash === anchor.documentHash && snapshot.text.slice(anchor.from, anchor.to) === anchor.quote) return quoteMarkdown(snapshot.text, anchor.from, anchor.to) || anchor.quote;
     return quoteMarkdown(anchor.quote, 0, anchor.quote.length) || anchor.quote;
+  }
+  hasBoard() {
+    const board = this.app.plugins?.plugins?.["orbit-board"]?.api;
+    return board?.version === 1 && typeof board.openPosts === "function";
+  }
+  composeDraftKey(anchor) {
+    if (!anchor?.path) return "";
+    if (anchor.kind === "document") return `${anchor.path}::document`;
+    return `${anchor.path}::range::${anchor.from}::${anchor.to}`;
+  }
+  reviveReadingViews(leaves, docs) {
+    for (const { view } of leaves) {
+      const path = view?.file?.path, doc = path && docs.get(path);
+      if (!doc || view?.getMode?.() !== "preview") continue;
+      const sections = this.readingSections?.get(path);
+      const hasSection = sections && [...sections].some(entry => entry.el?.isConnected !== false && (!view.contentEl || view.contentEl.contains?.(entry.el)));
+      if (hasSection) { this.revivedViews?.set(view, doc.documentHash); continue; }
+      if (this.revivedViews?.get(view) === doc.documentHash) continue;
+      this.revivedViews?.set(view, doc.documentHash);
+      try { view.previewMode?.rerender?.(true); } catch { /* Host rerender unavailable. */ }
+    }
   }
   // Every thread of a note lives in Board's Posts, grouped by document (R5).
   async openBoard(path) {
@@ -683,7 +712,7 @@ class OrbitCommentsPlugin extends Plugin {
     clearTimeout(this.viewsTimer); this.viewsTimer = null;
     const api = this.provider(), comments = api?.comments;
     if (comments && typeof comments.healthy === "function" && !comments.healthy()) return;
-    const leaves = this.app.workspace.getLeavesOfType("markdown"), docs = new Map();
+    const leaves = this.app.workspace?.getLeavesOfType?.("markdown") || [], docs = new Map();
     for (const { view } of leaves) { const path = view?.file?.path; if (path && !docs.has(path)) { const doc = documentOf(comments, path); if (doc) docs.set(path, doc); } }
     let members = [];
     try { members = (api?.getMembers?.() || []).map(member => [member?.id, member?.label]); } catch { members = []; }
@@ -696,8 +725,10 @@ class OrbitCommentsPlugin extends Plugin {
     for (const path of this.sourceSnapshots.keys()) if (!docs.has(path)) this.sourceSnapshots.delete(path);
     void this.updateSnapshots(docs, dirty);
     this.syncReadingRails(new Set(docs.keys()), dirty);
+    this.reviveReadingViews(leaves, docs);
     const live = new Set(leaves.map(leaf => leaf.view));
     const current = this.app.workspace.getActiveViewOfType(MarkdownView); if (current?.file) this.lastMarkdown = current;
+    const boardReady = this.hasBoard();
     for (const [view, entry] of this.bubbles) if (!live.has(view) || !docs.has(view.file?.path) || view.file?.path !== entry.path) { entry.button.remove(); entry.host.classList.remove("orbit-comments-source"); this.bubbles.delete(view); }
     for (const { view } of leaves) {
       if (!docs.has(view.file?.path)) continue;
@@ -710,6 +741,8 @@ class OrbitCommentsPlugin extends Plugin {
         const control = kit.button(host, { label: t("Comments ({count})", { count: 0 }), icon: "message-square", onClick: () => { void this.run(() => this.openBoard(path)); } });
         control.classList.add("orbit-comments-bubble"); entry = { path, host, button: control, counted: false }; this.bubbles.set(view, entry);
       }
+      entry.button.disabled = !boardReady; entry.button.setAttribute("aria-disabled", String(!boardReady));
+      entry.button.title = boardReady ? "" : t("Enable Orbit Board to see all comments.");
       if (!entry.counted || dirty.has(entry.path)) {
         const count = api.comments.query({ path: entry.path }).filter(topic => topic.kind === "document" && !topic.resolved).length;
         entry.counted = true; setLabel(entry.button, t("Comments ({count})", { count }));
@@ -740,6 +773,12 @@ module.exports = OrbitCommentsPlugin;
 
 },
 "orbit-collab-core/permissions.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/permissions.js");
+
+},
+"orbit-core/collab/permissions.js": (module, exports) => {
 "use strict";
 
 // Local collaboration guards, not authentication or a repository ACL.
@@ -780,8 +819,90 @@ module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChang
 },
 "orbit-collab-core/ui-kit.js": (module, exports) => {
 "use strict";
-// The Orbit UI kit's helpers (round Feature 12, 0.1.0-dev.6): plain DOM builders for the kit classes in Orbit
-// Identity's stylesheet (`orbit-ui-*`), so every surface draws buttons, toolbars, popovers and rows the same way.
+
+module.exports = __orbitUse("orbit-core/collab/ui-kit.js");
+
+},
+"orbit-core/collab/ui-kit.js": (module, exports) => {
+"use strict";
+
+// Collab extensions to `../ui/ui-kit`: team member avatar stacks and avatar filter pills.
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+
+const { el, button, popover, popSection, popRow } = kit;
+
+function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
+  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
+  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
+  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
+  return stack;
+}
+
+// A filter by member: their avatars in a row, each a toggle (aria-pressed); several may be chosen, and while any is the
+// others dim. Past `max` avatars the first max - 1 show and +n lists the rest in a popover with check marks (it stays
+// open while you choose); Clear ends the filter. onChange gets the chosen logins. update() takes a new list of members
+// and drops the chosen ones that left; set() chooses without calling onChange.
+function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
+  const root = el(parent, "div", "orbit-ui-avatar-filter");
+  root.setAttribute("role", "group");
+  if (title) root.setAttribute("aria-label", title);
+  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
+  const sync = () => {
+    root.classList.toggle("is-filtered", chosen.size > 0);
+    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
+    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
+    if (clear) clear.hidden = chosen.size === 0;
+  };
+  const changed = () => { sync(); onChange?.([...chosen]); };
+  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
+  const render = () => {
+    root.replaceChildren(); avatars = new Map();
+    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
+    rest = list.slice(shown.length);
+    for (const login of shown) {
+      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
+      if (!node) continue;
+      node.removeAttribute("title"); node.dataset.login = login;
+      if (label) node.setAttribute("aria-label", label(login));
+      avatars.set(login, node);
+    }
+    more = null;
+    if (rest.length) {
+      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title || t("Members") });
+      more.classList.add("orbit-ui-avatar-filter-more");
+      const anchor = more;
+      anchor.addEventListener("click", () => popover(anchor, panel => {
+        const section = popSection(panel, title || t("Members"));
+        for (const login of rest) {
+          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
+          item.dataset.login = login;
+        }
+      }, { placement: "bottom-end" }));
+    }
+    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
+    sync();
+  };
+  const update = next => {
+    list = [...new Set((next || []).filter(Boolean))];
+    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
+    render();
+  };
+  update(logins);
+  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
+}
+
+module.exports = {
+  ...kit,
+  avatarStack,
+  avatarFilter,
+};
+
+},
+"orbit-core/ui/ui-kit.js": (module, exports) => {
+"use strict";
+// The Orbit UI kit's helpers: plain DOM builders for the kit classes in the record service's stylesheet (`orbit-ui-*`,
+// plugins/orbit-personal/styles.css), so every surface draws buttons, toolbars, popovers and rows the same way.
 // A helper returns DOM, registers nothing on the window or the document while nothing is open, and leaves cleanup to the
 // caller's view: a popover adds its listeners when it opens and removes them when it closes, and nothing keeps a timer
 // while nothing is shown. Text reaches the helpers translated by the caller's t(); the kit's own words (More, Clear,
@@ -810,18 +931,72 @@ module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChang
 //   switchControl(parent, { value, onChange, label }) → switch
 //   group(parent, { key, title, icon?, count?, open, onToggle, actions? }) → { el, header, body, setCount(n), setOpen(open) }
 //   rows(parent, { cols }) → list; row(list, { selected?, onOpen? }) → row; cell(row, className?, text?) → cell
-//   avatarStack(parent, logins, { renderPerson, max? }) → element
-//   avatarFilter(parent, { logins, selected?, onChange, renderPerson, name?, label?, max?, title? })
-//     → { el, get(), set(logins), update(logins) }: members' avatars that toggle (aria-pressed) to filter a view; past
-//     `max` a +n button lists the rest in a popover; Clear ends the filter. renderPerson(parent, login, { onClick })
-//     draws an avatar button (Identity's renderPerson does).
 //   statusIcon(parent, status), priorityIcon(parent, priority) → element
 //   spinner(parent), empty(parent, { icon, text, action? }) → element
 //   relativeTime(ms, now?) → 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日
 const { setIcon, Scope } = require("obsidian");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
+const { uiState } = __orbitUse("orbit-core/ui/state.js");
+
+const CORE_STYLE_ID = "orbit-ui-core-style";
+const CORE_STYLE_VERSION = "2026-11-14-v1";
+const CORE_FALLBACK_CSS = [
+  ":where(.orbit-ui-popover,.orbit-ui-toolbar,.orbit-ui-group,.orbit-ui-rows,.orbit-ui-chart,.orbit-ui-widget){",
+  "--orbit-ui-radius-s:6px;--orbit-ui-radius:8px;--orbit-ui-radius-m:10px;--orbit-ui-radius-l:12px;--orbit-ui-radius-xl:18px;",
+  "--orbit-ui-control:28px;--orbit-ui-control-s:24px;--orbit-ui-control-l:32px;--orbit-ui-row:34px;--orbit-ui-row-compact:28px;",
+  "--orbit-ui-fast:120ms;--orbit-ui-slow:180ms;--orbit-ui-ease:cubic-bezier(.2,.7,.3,1);",
+  "--orbit-ui-border:var(--background-modifier-border);--orbit-ui-hairline:1px solid var(--background-modifier-border);",
+  "--orbit-ui-raised:var(--background-secondary);--orbit-ui-hover:var(--background-modifier-hover);--orbit-ui-press:var(--background-modifier-active-hover);",
+  "--orbit-ui-pop-bg:var(--background-primary);--orbit-ui-focus-color:var(--interactive-accent);--orbit-ui-chart-surface:var(--background-primary);",
+  "}",
+  ":where(.orbit-ui-popover,.orbit-ui-toolbar,.orbit-ui-group,.orbit-ui-chart,.orbit-ui-widget,[class^='orbit-ui-']) [hidden],.orbit-ui-popover[hidden],.orbit-ui-toolbar[hidden],.orbit-ui-group[hidden]{display:none !important;}",
+  ".orbit-ui-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;}",
+  ".orbit-ui-popover{position:fixed;z-index:var(--layer-menu,65);display:flex;flex-direction:column;box-sizing:border-box;min-width:220px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);padding:4px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--orbit-ui-border);border-radius:var(--orbit-ui-radius-m);background:var(--orbit-ui-pop-bg);box-shadow:var(--shadow-s,0 8px 24px rgba(0,0,0,.18));color:var(--text-normal);font:400 13px/1.4 var(--font-interface);text-align:start;}",
+  ".orbit-ui-pop-section{display:flex;flex-direction:column;min-width:0;padding:2px 0;}",
+  ".orbit-ui-pop-title{padding:6px 8px 4px;color:var(--text-muted);font:500 12px/1.3 var(--font-interface);}",
+  ".orbit-ui-pop-row{display:flex;align-items:center;gap:8px;min-width:0;min-height:32px;padding:0 8px;border-radius:var(--orbit-ui-radius-s);color:var(--text-normal);}",
+  ".orbit-ui-toolbar{display:flex;align-items:center;gap:8px;min-width:0;}",
+  ".orbit-ui-toolbar-start,.orbit-ui-toolbar-end{display:flex;align-items:center;gap:6px;min-width:0;}",
+  ".orbit-ui-toolbar-start{flex:1 1 auto;}.orbit-ui-toolbar-end{flex:none;}",
+  ".orbit-ui-group{display:flex;flex-direction:column;min-width:0;}",
+  ".orbit-ui-group-body{display:grid;grid-template-rows:1fr;}",
+  ".orbit-ui-group:not(.is-open)>.orbit-ui-group-body{grid-template-rows:0fr;visibility:hidden;}",
+  ".orbit-ui-group-inner{min-height:0;overflow:clip;}",
+  ".orbit-ui-rows{--orbit-ui-cols:minmax(0,1fr);display:flex;flex-direction:column;min-width:0;}",
+  ".orbit-ui-row{display:grid;grid-template-columns:var(--orbit-ui-cols);align-items:center;column-gap:8px;min-width:0;}",
+  ".orbit-ui-chart{position:relative;display:flex;flex:1 1 auto;flex-direction:column;gap:8px;box-sizing:border-box;width:100%;min-width:0;min-height:0;}",
+  ".orbit-ui-chart-plot{position:relative;flex:1 1 0;min-width:0;min-height:0;}",
+  ".orbit-ui-chart-svg{position:absolute;inset:0;display:block;overflow:visible;}",
+  ".orbit-ui-chart-svg.mod-static{position:static;}",
+].join("\n");
+
+function ensureStyles(doc) {
+  const targetDoc = doc || globalThis.activeDocument || globalThis.document;
+  if (!targetDoc?.head || typeof targetDoc.createElement !== "function") return null;
+  let style = null;
+  if (typeof targetDoc.getElementById === "function") style = targetDoc.getElementById(CORE_STYLE_ID);
+  if (!style && typeof targetDoc.head.querySelector === "function") style = targetDoc.head.querySelector(`#${CORE_STYLE_ID}`);
+  if (style && style.getAttribute?.("data-orbit-version") === CORE_STYLE_VERSION) return style;
+  if (!style) {
+    style = targetDoc.createElement("style");
+    style.id = CORE_STYLE_ID;
+    if (typeof style.setAttribute === "function") style.setAttribute("data-orbit-version", CORE_STYLE_VERSION);
+    style.textContent = CORE_FALLBACK_CSS;
+    if (typeof targetDoc.head.insertBefore === "function") {
+      targetDoc.head.insertBefore(style, targetDoc.head.firstChild || null);
+    } else if (typeof targetDoc.head.appendChild === "function") {
+      targetDoc.head.appendChild(style);
+    }
+    return style;
+  }
+  if (typeof style.setAttribute === "function") style.setAttribute("data-orbit-version", CORE_STYLE_VERSION);
+  style.textContent = CORE_FALLBACK_CSS;
+  return style;
+}
 
 function el(parent, tag, className, text) {
+  ensureStyles(parent?.ownerDocument);
   const node = parent.ownerDocument.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
@@ -840,7 +1015,7 @@ function glyph(parent, name, className) {
   parent.appendChild(svg);
   return svg;
 }
-// An icon by name, or an element the caller drew (a status icon, an avatar), in a box of its own.
+// An icon by name, or an element the caller drew (a status icon), in a box of its own.
 function iconBox(parent, icon, className) {
   const box = el(parent, "span", className);
   box.setAttribute("aria-hidden", "true");
@@ -956,10 +1131,17 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
     const [id] = event.key === "Home" ? list[0] : event.key === "End" ? list.at(-1) : list[(index + step + list.length) % list.length];
     choose(id, true);
   });
-  const Observer = root.ownerDocument.defaultView?.ResizeObserver;
-  if (Observer) new Observer(place).observe(root);
+  const win = root.ownerDocument.defaultView || globalThis;
+  let observer = null;
+  const schedulePlace = frameBatched(() => {
+    if (!root.isConnected) { observer?.disconnect(); observer = null; return; }
+    place();
+  }, () => win);
+  const Observer = win.ResizeObserver;
+  if (Observer) { observer = new Observer(() => schedulePlace()); observer.observe(root); }
+  const destroy = () => { schedulePlace.cancel(); observer?.disconnect(); observer = null; };
   set(value);
-  return { el: root, set, setCount };
+  return { el: root, set, setCount, destroy };
 }
 
 // One row: what you look at on the left (start), the actions on the right (end). When the row is too narrow, controls
@@ -974,29 +1156,48 @@ function toolbar(parent, { sub = false } = {}) {
   const end = el(root, "div", "orbit-ui-toolbar-end");
   if (sub) return { el: root, start, end, fit() {} };
   const win = root.ownerDocument.defaultView || globalThis;
-  let more = null, folded = [], scheduled = false;
-  // Width still to come: a search field opening or closing (its CSS width), and the widest label that may slide out.
-  const growth = () => {
+  let more = null, folded = [], observer = null;
+  // Measure expandable controls and foldable candidates in one read pass so folding never interleaves writes and reads.
+  const measureToolbar = () => {
+    const startStyle = win.getComputedStyle(start), endStyle = win.getComputedStyle(end);
+    const startGap = parseFloat(startStyle.columnGap || startStyle.gap) || 0;
+    const endGap = parseFloat(endStyle.columnGap || endStyle.gap) || 0;
     let grow = 0, label = 0;
+    const fieldExtra = new Map();
     for (const field of root.querySelectorAll(".orbit-ui-search.mod-expand")) {
       if (field.closest(".is-folded")) continue;
       const style = win.getComputedStyle(field), open = field.matches(":focus-within, .has-value");
       const target = open ? parseFloat(style.getPropertyValue("--orbit-ui-search-width")) || 200 : parseFloat(style.getPropertyValue("--orbit-ui-control")) || 28;
-      grow += target - field.getBoundingClientRect().width;
+      const delta = target - field.getBoundingClientRect().width;
+      fieldExtra.set(field, delta);
+      grow += delta;
     }
-    for (const text of root.querySelectorAll(".orbit-ui-icon-btn.mod-expand:not(.is-folded) > .orbit-ui-btn-label")) label = Math.max(label, text.scrollWidth - text.clientWidth);
-    return grow + label;
+    const labelExtras = [];
+    for (const text of root.querySelectorAll(".orbit-ui-icon-btn.mod-expand:not(.is-folded) > .orbit-ui-btn-label")) {
+      const extra = text.scrollWidth - text.clientWidth;
+      labelExtras.push({ button: text.parentElement, extra });
+      label = Math.max(label, extra);
+    }
+    const candidates = [...start.children, ...end.children]
+      .filter(node => node !== more && node.dataset.fold !== undefined && !node.hidden)
+      .map(node => {
+        const gap = node.parentNode === start ? startGap : endGap;
+        let savedExpand = 0;
+        for (const [field, delta] of fieldExtra) if (node === field || node.contains(field)) savedExpand += delta;
+        return { node, order: Number(node.dataset.fold) || 0, savedWidth: node.getBoundingClientRect().width + gap + savedExpand };
+      })
+      .sort((a, b) => a.order - b.order);
+    return { room: root.clientWidth, total: start.scrollWidth + end.scrollWidth + 8 + grow + label, candidates, labelExtras };
   };
-  const need = () => start.scrollWidth + end.scrollWidth + 8 + growth();
   function fit() {
-    scheduled = false;
+    if (!root.isConnected) { observer?.disconnect(); observer = null; return; }
     // A popover anchored in this row stays where it opened; the row fits again once focus comes back to it.
-    if (!root.isConnected || !root.clientWidth || root.querySelector("[aria-expanded='true']")) return;
+    if (!root.clientWidth || root.querySelector("[aria-expanded='true']")) return;
     for (const node of folded) node.classList.remove("is-folded");
     folded = [];
     if (more) more.hidden = true;
-    const room = root.clientWidth;
-    if (need() <= room) return;
+    const initial = measureToolbar();
+    if (initial.total <= initial.room || !initial.candidates.length) return;
     more ||= moreButton();
     more.hidden = false;
     // More goes last, but before a trailing primary action, which always stays at the row's end. It moves only when it
@@ -1004,15 +1205,26 @@ function toolbar(parent, { sub = false } = {}) {
     // progress on it (a press on More moves the focus into the row, and the row fits again before the button is up).
     const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
     if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
-    const candidates = [...start.children, ...end.children].filter(node => node !== more && node.dataset.fold !== undefined && !node.hidden)
-      .sort((a, b) => (Number(a.dataset.fold) || 0) - (Number(b.dataset.fold) || 0));
-    for (const node of candidates) {
-      if (need() <= room) break;
-      node.classList.add("is-folded"); folded.push(node);
+    const withMore = measureToolbar();
+    const foldedSet = new Set();
+    let remaining = withMore.total;
+    const maxLabel = () => {
+      let best = 0;
+      for (const item of withMore.labelExtras) if (!foldedSet.has(item.button) && !folded.some(f => f.contains(item.button))) best = Math.max(best, item.extra);
+      return best;
+    };
+    const baseLabel = maxLabel();
+    for (const item of withMore.candidates) {
+      if (remaining - (baseLabel - maxLabel()) <= withMore.room) break;
+      foldedSet.add(item.node);
+      folded.push(item.node);
+      remaining -= item.savedWidth;
     }
+    for (const node of folded) node.classList.add("is-folded");
     if (!folded.length) more.hidden = true;
   }
-  const schedule = () => { if (!scheduled) { scheduled = true; win.requestAnimationFrame(fit); } };
+  const batchedFit = frameBatched(() => fit(), () => win);
+  const schedule = () => batchedFit();
   function moreButton() {
     const node = iconButton(end, { icon: "more-horizontal", label: t("More"), onClick: () => openMore(node) });
     node.classList.add("orbit-ui-toolbar-more"); node.setAttribute("aria-haspopup", "dialog");
@@ -1034,10 +1246,10 @@ function toolbar(parent, { sub = false } = {}) {
     if (!actions.childElementCount) actions.remove();
   }, { placement: "bottom-end" });
   const Observer = win.ResizeObserver;
-  if (Observer) new Observer(() => fit()).observe(root);
+  if (Observer) { observer = new Observer(() => schedule()); observer.observe(root); }
   root.addEventListener("focusin", schedule);
   root.addEventListener("focusout", schedule);
-  return { el: root, start, end, fit };
+  return { el: root, start, end, fit, destroy: () => { batchedFit.cancel(); observer?.disconnect(); observer = null; } };
 }
 
 // An icon button that widens into a field while it has focus or text. Typing reports after `delay` ms (none by
@@ -1087,7 +1299,7 @@ function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } =
   remove.addEventListener("click", event => { event.stopPropagation(); onRemove?.(); });
   return chip;
 }
-// [icon value ×] without a field name: a chosen value that shows what it is by itself (a member, a label, a state).
+// [icon value ×] without a field name: a chosen value that shows what it is by itself (a label, a state).
 // The value opens the popover only with onOpen, else it is text; × appears only with onRemove. `title` names the chip
 // (its tooltip, and the name of its buttons).
 function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
@@ -1113,11 +1325,11 @@ function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
 // popover() again for the open anchor closes it, so the anchor's click toggles. A folded toolbar control anchors to
 // More. Listeners and the observer exist only while it is open.
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
-let openPopover = null;
 function popover(anchor, build, { placement = "bottom-start", width } = {}) {
-  if (openPopover && openPopover.anchor === anchor) { openPopover.close(); return openPopover; }
-  openPopover?.close({ focus: false });
-  const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app;
+  const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app, shared = uiState(doc);
+  ensureStyles(doc);
+  if (shared.popover && shared.popover.anchor === anchor) { shared.popover.close(); return shared.popover; }
+  shared.popover?.close({ focus: false });
   const panel = doc.createElement("div");
   panel.className = "orbit-ui-popover"; panel.tabIndex = -1; panel.setAttribute("role", "dialog");
   if (width) panel.style.width = `${width}px`;
@@ -1160,7 +1372,7 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
     if (closed) return;
     const back = target();
     closed = true;
-    if (openPopover === handle) openPopover = null;
+    if (shared.popover === handle) shared.popover = null;
     panel.remove();
     doc.removeEventListener("pointerdown", onPointer, true);
     doc.removeEventListener("scroll", onScroll, true);
@@ -1175,7 +1387,7 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   // Inside a dialog the popover joins its modal container, like the date picker, so the dialog's scrolling body never
   // clips it and the dialog does not treat it as outside.
   (anchor.closest?.(".modal-container") || doc.body).appendChild(panel);
-  openPopover = handle;
+  shared.popover = handle;
   anchor.setAttribute("aria-expanded", "true");
   panel.addEventListener("keydown", onKey);
   panel.addEventListener("compositionstart", () => { composing = true; });
@@ -1233,7 +1445,6 @@ function switchControl(parent, { value = false, onChange, label = "" } = {}) {
 // A collapsible group: the header toggles (chevron, icon, title, count), hover actions sit on its right, and the body
 // folds by its grid row (0fr ↔ 1fr). onToggle(open, key) lets the view remember the state; setOpen() folds or unfolds
 // without calling it, for "fold all".
-let groupSerial = 0;
 function group(parent, { key = "", title = "", icon, count, open = true, onToggle, actions = [] } = {}) {
   const root = el(parent, "section", "orbit-ui-group");
   if (key) root.dataset.key = key;
@@ -1249,7 +1460,7 @@ function group(parent, { key = "", title = "", icon, count, open = true, onToggl
     for (const action of actions) iconButton(bar, { icon: action.icon, label: action.label, size: "small", onClick: action.onClick });
   }
   const outer = el(root, "div", "orbit-ui-group-body"), body = el(outer, "div", "orbit-ui-group-inner");
-  outer.id = `orbit-ui-group-${++groupSerial}`;
+  outer.id = `orbit-ui-group-${++uiState(parent.ownerDocument).groupSerial}`;
   toggle.setAttribute("aria-controls", outer.id);
   const setOpen = next => { root.classList.toggle("is-open", Boolean(next)); toggle.setAttribute("aria-expanded", String(Boolean(next))); };
   const setCount = value => { counter.textContent = countText(value); };
@@ -1283,65 +1494,6 @@ function row(list, { selected = false, onOpen } = {}) {
   return node;
 }
 function cell(rowNode, className, text) { return el(rowNode, "span", `orbit-ui-cell${className ? ` ${className}` : ""}`, text); }
-
-function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
-  const stack = el(parent, "span", "orbit-ui-avatars"), list = [...new Set((logins || []).filter(Boolean))];
-  for (const login of list.slice(0, max)) renderPerson?.(stack, login);
-  if (list.length > max) el(stack, "span", "orbit-ui-avatars-more", `+${list.length - max}`);
-  return stack;
-}
-// A filter by member: their avatars in a row, each a toggle (aria-pressed); several may be chosen, and while any is the
-// others dim. Past `max` avatars the first max - 1 show and +n lists the rest in a popover with check marks (it stays
-// open while you choose); Clear ends the filter. onChange gets the chosen logins. update() takes a new list of members
-// and drops the chosen ones that left; set() chooses without calling onChange.
-function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
-  const root = el(parent, "div", "orbit-ui-avatar-filter");
-  root.setAttribute("role", "group");
-  if (title) root.setAttribute("aria-label", title);
-  let list = [], rest = [], chosen = new Set(selected), avatars = new Map(), more = null, clear = null;
-  const sync = () => {
-    root.classList.toggle("is-filtered", chosen.size > 0);
-    for (const [login, node] of avatars) node.setAttribute("aria-pressed", String(chosen.has(login)));
-    more?.setAttribute("aria-pressed", String(rest.some(login => chosen.has(login))));
-    if (clear) clear.hidden = chosen.size === 0;
-  };
-  const changed = () => { sync(); onChange?.([...chosen]); };
-  const toggle = login => { if (!chosen.delete(login)) chosen.add(login); changed(); };
-  const render = () => {
-    root.replaceChildren(); avatars = new Map();
-    const shown = list.length > max ? list.slice(0, Math.max(0, max - 1)) : list;
-    rest = list.slice(shown.length);
-    for (const login of shown) {
-      const node = renderPerson?.(root, login, { onClick: () => toggle(login) });
-      if (!node) continue;
-      node.removeAttribute("title"); node.dataset.login = login;
-      if (label) node.setAttribute("aria-label", label(login));
-      avatars.set(login, node);
-    }
-    more = null;
-    if (rest.length) {
-      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title || t("Members") });
-      more.classList.add("orbit-ui-avatar-filter-more");
-      const anchor = more;
-      anchor.addEventListener("click", () => popover(anchor, panel => {
-        const section = popSection(panel, title || t("Members"));
-        for (const login of rest) {
-          const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
-          item.dataset.login = login;
-        }
-      }, { placement: "bottom-end" }));
-    }
-    clear = button(root, { label: t("Clear"), size: "small", variant: "quiet", onClick: () => { chosen.clear(); changed(); } });
-    sync();
-  };
-  const update = next => {
-    list = [...new Set((next || []).filter(Boolean))];
-    for (const login of [...chosen]) if (!list.includes(login)) chosen.delete(login);
-    render();
-  };
-  update(logins);
-  return { el: root, get: () => [...chosen], set: next => { chosen = new Set((next || []).filter(login => list.includes(login))); sync(); }, update };
-}
 
 // Status and priority marks: inline 14px SVG drawn in currentColor, one tone each (the stylesheet picks it from
 // data-status or data-priority); the check, cross and exclamation are cut out in --orbit-ui-icon-cut.
@@ -1430,33 +1582,660 @@ function relativeTime(ms, now = Date.now()) {
 }
 
 module.exports = {
-  el, button, iconButton, segmented, toolbar, search, filterChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
-  avatarStack, statusIcon, priorityIcon, spinner, empty, relativeTime,
-  // Added in 0.1.0-dev.6 by the kit sweep.
-  inlineLink, valueChip, avatarFilter,
+  el, ensureStyles, button, iconButton, inlineLink, segmented, toolbar, search, filterChip, valueChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
+  statusIcon, priorityIcon, spinner, empty, relativeTime,
+};
+
+},
+"orbit-core/ui/state.js": (module, exports) => {
+"use strict";
+
+/**
+ * Shared cross-bundle UI state mounted on `document.__orbitUiState` (`V3-35`)
+ * so multiple Orbit plugins coordinate overlay exclusivity and unique DOM/ARIA IDs.
+ */
+function uiState(doc) {
+  const target = doc || globalThis.activeDocument || globalThis.document;
+  if (!target || typeof target !== "object") {
+    return {
+      groupSerial: 0,
+      pickerSerial: 0,
+      widgetSerial: 0,
+      chartSerial: 0,
+      popover: null,
+      datePicker: null,
+    };
+  }
+  if (!target.__orbitUiState || typeof target.__orbitUiState !== "object") {
+    target.__orbitUiState = {
+      groupSerial: 0,
+      pickerSerial: 0,
+      widgetSerial: 0,
+      chartSerial: 0,
+      popover: null,
+      datePicker: null,
+    };
+  } else {
+    target.__orbitUiState.groupSerial ??= 0;
+    target.__orbitUiState.pickerSerial ??= 0;
+    target.__orbitUiState.widgetSerial ??= 0;
+    target.__orbitUiState.chartSerial ??= 0;
+  }
+  return target.__orbitUiState;
+}
+
+module.exports = { uiState };
+
+},
+"orbit-core/runtime/schedule.js": (module, exports) => {
+"use strict";
+
+const HIDDEN_DELAY_MS = 1000;
+const FALLBACK_MS = 16;
+
+function hiddenWindow(win) {
+  try { return win?.document?.hidden === true; } catch { return false; }
+}
+
+/**
+ * Coalesces bursts of updates into a single run per animation frame (or timer when hidden/headless).
+ */
+function frameBatched(fn, getWindow = null) {
+  let frame = null;
+  let timer = null;
+  let win = null;
+
+  const clear = () => {
+    if (frame !== null) {
+      try { win?.cancelAnimationFrame?.(frame); } catch { /* Window may already be closed. */ }
+      frame = null;
+    }
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const run = () => {
+    clear();
+    fn();
+  };
+
+  const call = () => {
+    if (frame !== null || timer !== null) return;
+    win = (typeof getWindow === "function" ? getWindow() : null) || (typeof window !== "undefined" ? window : null);
+    if (win && typeof win.requestAnimationFrame === "function" && !hiddenWindow(win)) {
+      frame = win.requestAnimationFrame(run);
+    } else {
+      timer = setTimeout(run, win && hiddenWindow(win) ? HIDDEN_DELAY_MS : FALLBACK_MS);
+    }
+  };
+
+  call.cancel = clear;
+  call.flush = () => { if (frame !== null || timer !== null) run(); };
+  call.pending = () => frame !== null || timer !== null;
+  return call;
+}
+
+function yieldTurn() {
+  if (typeof globalThis.MessageChannel === "function") {
+    return new Promise(resolve => {
+      const channel = new globalThis.MessageChannel();
+      channel.port1.onmessage = () => {
+        try { channel.port1.close(); channel.port2.close(); } catch { /* Ignore closed ports. */ }
+        resolve();
+      };
+      channel.port2.postMessage(undefined);
+    });
+  }
+  return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+module.exports = { frameBatched, hiddenWindow, yieldTurn };
+
+},
+"orbit-core/runtime/i18n.js": (module, exports) => {
+"use strict";
+
+/**
+ * Lightweight, zero-static-catalog translation engine (`PERF-03`).
+ * Plugins register only the locale catalogs they actually use via `configureI18n` or `registerCatalogs`.
+ */
+
+const catalogs = [];
+let activeLanguage = "zh-CN";
+let activeProvider = null;
+
+function normalizeLanguage(value) {
+  return value === "en" ? "en" : "zh-CN";
+}
+
+function addCatalog(catalog) {
+  if (!catalog || typeof catalog !== "object") return;
+  if (!catalogs.includes(catalog)) catalogs.push(catalog);
+}
+
+function registerCatalogs(nextCatalogs) {
+  for (const catalog of nextCatalogs || []) addCatalog(catalog);
+}
+
+function resetCatalogs(nextCatalogs = []) {
+  catalogs.length = 0;
+  registerCatalogs(nextCatalogs);
+}
+
+function configureI18n(config = {}) {
+  if (typeof config === "function") {
+    activeProvider = config;
+    return;
+  }
+  const { language: nextLanguage, catalogs: nextCatalogs } = config || {};
+  if (typeof nextLanguage === "function") {
+    activeProvider = nextLanguage;
+  } else if (nextLanguage !== undefined) {
+    activeProvider = null;
+    activeLanguage = normalizeLanguage(nextLanguage);
+  }
+  if (Array.isArray(nextCatalogs)) resetCatalogs(nextCatalogs);
+}
+
+function language() {
+  if (typeof activeProvider === "function") {
+    try {
+      return normalizeLanguage(activeProvider());
+    } catch {
+      return activeLanguage;
+    }
+  }
+  return activeLanguage;
+}
+
+function lookup(template) {
+  for (const catalog of catalogs) {
+    if (Object.prototype.hasOwnProperty.call(catalog, template)) return catalog[template];
+  }
+  return template;
+}
+
+function t(template, vars) {
+  const source = String(template ?? "");
+  const text = language() === "en" ? source : lookup(source);
+  if (!vars) return text;
+  return text.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key) => (key in vars ? String(vars[key]) : match));
+}
+
+function hasTranslation(template) {
+  const source = String(template ?? "");
+  return catalogs.some(catalog => Object.prototype.hasOwnProperty.call(catalog, source));
+}
+
+module.exports = {
+  t,
+  language,
+  configureI18n,
+  registerCatalogs,
+  resetCatalogs,
+  hasTranslation,
+};
+
+},
+"orbit-collab-core/store-layout.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/store-layout.js");
+
+},
+"orbit-core/collab/store-layout.js": (module, exports) => {
+"use strict";
+
+/**
+ * Collab store layout paths (layout 1 `Agent/collaboration`, layout 2 `Collaboration/`).
+ * Incorporates `V3-32` fixes: exact-first root resolution, TFolder filtering in `childNames`,
+ * adapter verification in `layoutAt`, and canonical `"Collaboration"` default root spelling.
+ */
+
+const { monthOf: baseMonthOf, monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
+
+const LEGACY_ROOT = "Agent/collaboration";
+const CANONICAL_ROOT = "collaboration";
+const ROOT = "Collaboration";
+const LAYOUTS = Object.freeze([1, 2]);
+const lowerRoot = CANONICAL_ROOT;
+
+let rootName = ROOT;
+
+function resolveStoreRoot(names) {
+  const list = Array.isArray(names) ? names.filter(name => typeof name === "string") : [];
+  const exact = list.find(name => name === ROOT) || list.find(name => name === CANONICAL_ROOT);
+  if (exact) return exact;
+  for (const name of list) {
+    if (name.toLowerCase() === lowerRoot) return name;
+  }
+  return ROOT;
+}
+
+function setStoreRoot(name) {
+  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) {
+    throw new Error(`Invalid Orbit store root ${name}.`);
+  }
+  const changed = name !== rootName;
+  rootName = name;
+  return changed;
+}
+
+const storeRootName = () => rootName;
+
+const childNames = (app) => {
+  try {
+    const children = app?.vault?.getRoot?.()?.children;
+    if (!Array.isArray(children)) return [];
+    return children
+      .filter(child => child && (Array.isArray(child.children) || typeof child.name === "string" && !child.extension))
+      .map(child => child.name)
+      .filter(name => typeof name === "string");
+  } catch {
+    return [];
+  }
+};
+
+function followRoot(app) {
+  const names = childNames(app);
+  return names.length ? setStoreRoot(resolveStoreRoot(names)) : false;
+}
+
+const markerPath = () => `${rootName}/store.json`;
+
+const PLACES = Object.freeze({
+  readme: ["README.md", "README.md"],
+  scope: ["settings.json", "team/scope.json"],
+  team: ["team.json", "team/team.json"],
+  members: ["members.json", "team/members.json"],
+  memberFolders: ["member-folders", "team/folders"],
+  tasks: ["tasks", "records/tasks"],
+  tasksBase: ["tasks.base", "records/tasks.base"],
+  decisions: ["decisions", "records/decisions"],
+  canvases: ["canvases", "records/canvases"],
+  releases: ["releases", "records/releases"],
+  events: ["events", "log/events"],
+  history: ["history", "log/history"],
+  packs: ["packs", "log/packs/events"],
+  historyPacks: ["history/packs", "log/packs/history"],
+  purged: ["purged", "log/purged"],
+  flags: ["flags", "log/flags"],
+  admin: ["admin", "log/admin"],
+  documents: ["documents", "log/documents"],
+  accounts: ["accounts", "state/accounts"],
+  devices: ["devices", "state/devices"],
+  anchors: ["anchors", "state/anchors"],
+  index: ["index", "state/index"],
+  conflicts: ["conflicts", "state/conflicts"],
+  reports: ["reports", "reports"],
+  diagnostics: ["diagnostics", "log/diagnostics"],
+  catalog: ["catalog.json", "catalog.json"],
+  explorer: ["explorer-history", "log/explorer"],
+  boards: ["boards", "state/boards"],
+});
+
+const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
+
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string") return false;
+  if (path === folder || path.startsWith(`${folder}/`)) return true;
+  const cut = folder.indexOf("/");
+  const top = cut < 0 ? folder : folder.slice(0, cut);
+  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
+  const rest = path.slice(top.length);
+  const wanted = folder.slice(top.length);
+  return rest === wanted || rest.startsWith(`${wanted}/`);
+}
+
+function canonicalPath(path) {
+  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot
+    || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) {
+    return path;
+  }
+  return `${CANONICAL_ROOT}${path.slice(lowerRoot.length)}`;
+}
+
+function spelledLike(path, built) {
+  if (typeof path !== "string" || typeof built !== "string") return built;
+  const top = path.split("/")[0];
+  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot
+    ? `${top}${built.slice(lowerRoot.length)}`
+    : built;
+}
+
+function rootOf(layout) {
+  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
+  return layout === 2 ? rootName : LEGACY_ROOT;
+}
+
+function storePath(layout, key) {
+  const entry = PLACES[key];
+  if (!entry) throw new Error(`Unknown Orbit store place ${key}.`);
+  return `${rootOf(layout)}/${entry[layout - 1]}`;
+}
+
+function storePaths(layout) {
+  return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)])));
+}
+
+function monthOf(at) {
+  return typeof at === "string" ? baseMonthOf(at) : "";
+}
+
+function recordPath(layout, key, id, at, extension = "json") {
+  const base = storePath(layout, key);
+  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
+  const month = monthOf(at);
+  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
+  return `${base}/${month}/${id}.${extension}`;
+}
+
+function layoutOf(app) {
+  try {
+    followRoot(app);
+    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
+    return file && file.extension === "json" ? 2 : 1;
+  } catch {
+    return 1;
+  }
+}
+
+async function layoutAt(adapter, names = null) {
+  try {
+    const folders = new Set(Array.isArray(names) ? names.filter(n => typeof n === "string") : []);
+    if (typeof adapter?.list === "function") {
+      try {
+        const listing = await adapter.list("");
+        for (const entry of listing?.folders || []) {
+          const seg = String(entry).split("/").filter(Boolean).at(-1);
+          if (seg) folders.add(seg);
+        }
+      } catch { /* Ignore listing errors and probe candidates directly. */ }
+    }
+    const candidates = [];
+    for (const candidate of folders) {
+      if (candidate.toLowerCase() === lowerRoot) candidates.push(candidate);
+    }
+    candidates.sort((a, b) => (a === ROOT ? -1 : b === ROOT ? 1 : a.localeCompare(b)));
+    for (const candidate of candidates) {
+      if (await adapter.exists(`${candidate}/store.json`)) {
+        setStoreRoot(candidate);
+        return 2;
+      }
+    }
+    for (const fallback of [ROOT, CANONICAL_ROOT]) {
+      if (!candidates.includes(fallback) && await adapter.exists(`${fallback}/store.json`)) {
+        setStoreRoot(fallback);
+        return 2;
+      }
+    }
+    if (candidates.length) setStoreRoot(resolveStoreRoot(candidates));
+    return (await adapter.exists(markerPath())) ? 2 : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function inStore(path) { return within(path, LEGACY_ROOT) || within(path, CANONICAL_ROOT); }
+function inLayout(path, layout) { return within(path, rootOf(layout)); }
+
+function placeOf(path) {
+  if (typeof path !== "string") return null;
+  for (const layout of [2, 1]) {
+    const root = rootOf(layout);
+    if (!within(path, root)) continue;
+    const relative = path === root ? "" : path.slice(root.length + 1);
+    let best = null;
+    for (const [key, entry] of Object.entries(PLACES)) {
+      const folder = entry[layout - 1];
+      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
+      best = { key, folder };
+    }
+    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
+    return { layout, key: "", rest: relative };
+  }
+  return null;
+}
+
+function migratedPath(legacyPath, at = "") {
+  const entry = placeOf(legacyPath);
+  if (!entry || entry.layout !== 1) return "";
+  if (!entry.key) return `${rootOf(2)}/${entry.rest}`;
+  const base = storePath(2, entry.key);
+  if (!entry.rest) return base;
+  if (MONTHLY.includes(entry.key) && /^[^/]+\.json$/.test(entry.rest) && entry.rest !== "README.json") {
+    const month = monthOf(at);
+    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
+    return `${base}/${month}/${entry.rest}`;
+  }
+  return `${base}/${entry.rest}`;
+}
+
+let active = 1;
+const currentLayout = () => active;
+function setLayout(layout) {
+  rootOf(layout);
+  const changed = layout !== active;
+  active = layout;
+  return changed;
+}
+const storeRoot = () => rootOf(active);
+const place = key => storePath(active, key);
+const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
+
+function recordName(key, path) {
+  const base = place(key);
+  if (typeof path !== "string" || path === base || !within(path, base)) return "";
+  const rest = path.slice(base.length + 1);
+  const parts = rest.split("/");
+  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
+  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
+}
+
+function recordFile(app, key, id, extension = "json") {
+  try {
+    const vault = app.vault;
+    const base = place(key);
+    if (active !== 2 || !MONTHLY.includes(key)) {
+      return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
+    }
+    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
+      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
+      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
+      if (file) return file;
+    }
+  } catch { /* An unloading vault has no index. */ }
+  return null;
+}
+
+async function initLayout(app) {
+  setLayout(layoutOf(app));
+  const names = childNames(app);
+  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+  return active;
+}
+
+function watchLayout(plugin, onSwitch = null) {
+  const app = plugin.app;
+  let checking = Promise.resolve();
+  const check = () => (checking = checking.then(async () => {
+    const before = rootName;
+    const names = childNames(app);
+    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+    if (!layoutChanged && before === rootName) return;
+    try {
+      await onSwitch?.(active);
+    } catch (error) {
+      console.error("Orbit: switching the store layout", error);
+    }
+  }));
+  plugin.layoutCheck = check;
+  const relevant = path => typeof path === "string"
+    && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
+  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") {
+    for (const name of ["create", "delete", "rename"]) {
+      plugin.registerEvent(app.vault.on(name, (file, old) => {
+        if (relevant(file?.path) || relevant(old)) void check();
+      }));
+    }
+  }
+  return check;
+}
+
+async function followLayout(plugin, onSwitch = null) {
+  watchLayout(plugin, onSwitch);
+  return initLayout(plugin.app);
+}
+
+module.exports = {
+  LEGACY_ROOT,
+  ROOT,
+  LAYOUTS,
+  resolveStoreRoot,
+  setStoreRoot,
+  storeRootName,
+  followRoot,
+  markerPath,
+  canonicalPath,
+  spelledLike,
+  within,
+  PLACES,
+  GROUPS,
+  MONTHLY,
+  rootOf,
+  storePath,
+  storePaths,
+  monthOf,
+  recordPath,
+  monthFolder,
+  layoutOf,
+  layoutAt,
+  inStore,
+  inLayout,
+  placeOf,
+  migratedPath,
+  currentLayout,
+  setLayout,
+  storeRoot,
+  place,
+  recordAt,
+  recordName,
+  recordFile,
+  initLayout,
+  watchLayout,
+  followLayout,
+};
+Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
+
+},
+"orbit-core/storage/store-layout.js": (module, exports) => {
+"use strict";
+
+/**
+ * Shared suite-agnostic store path helpers (month bucketing and state file naming).
+ */
+
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const STATE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const DEVICE_SEG = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
+const EXTENSION = /^[a-z]+$/;
+const STATE_FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.([a-z]+)$/;
+
+function withinFolder(path, folder) {
+  return typeof path === "string" && typeof folder === "string" && folder !== "" && (path === folder || path.startsWith(`${folder}/`));
+}
+
+function monthOf(at) {
+  const time = at instanceof Date ? at.getTime() : typeof at === "number" ? at : typeof at === "string" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(time)) return "";
+  try {
+    const month = new Date(time).toISOString().slice(0, 7);
+    return MONTH.test(month) ? month : "";
+  } catch {
+    return "";
+  }
+}
+
+function monthFolder(name) {
+  return MONTH.test(String(name || ""));
+}
+
+function validStateName(name) {
+  return typeof name === "string" && name.length <= 32 && STATE_NAME.test(name);
+}
+
+function validDeviceId(device) {
+  return typeof device === "string" && device.length <= 64 && DEVICE_SEG.test(device);
+}
+
+function stateFileIn(folder, name, device, extension = "json") {
+  if (!validStateName(name)) throw new Error(`Invalid state file name ${name}.`);
+  if (!validDeviceId(device)) throw new Error(`Invalid device ID ${device}.`);
+  if (typeof extension !== "string" || !EXTENSION.test(extension)) throw new Error(`Invalid state file extension ${extension}.`);
+  return `${folder}/${name}--${device}.${extension}`;
+}
+
+function parseStateFile(fileName) {
+  const match = STATE_FILE.exec(String(fileName || ""));
+  if (!match || match[1].length > 32 || match[2].length > 64) return null;
+  return { name: match[1], device: match[2], extension: match[3] };
+}
+
+module.exports = {
+  MONTH,
+  withinFolder,
+  monthOf,
+  monthFolder,
+  validStateName,
+  validDeviceId,
+  stateFileIn,
+  parseStateFile,
 };
 
 },
 "orbit-collab-core/i18n.js": (module, exports) => {
 "use strict";
 
-// The first catalog that has a key wins; each key lives in exactly one catalog.
-const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
-  __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
-  __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js"), __orbitUse("orbit-collab-core/locales/storage.js"), __orbitUse("orbit-collab-core/locales/board-links.js"),
-  __orbitUse("orbit-collab-core/locales/notify-sections.js"), __orbitUse("orbit-collab-core/locales/changes.js"), __orbitUse("orbit-collab-core/locales/properties.js"), __orbitUse("orbit-collab-core/locales/projects.js"), __orbitUse("orbit-collab-core/locales/ui-widgets.js"),
-  __orbitUse("orbit-collab-core/locales/stats.js")];
-let localeProvider = () => "zh-CN";
-function configureI18n(provider) { localeProvider = provider; }
-function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
-function t(source, values = {}) {
-  let result = source == null ? "" : String(source);
-  if (language() !== "en") {
-    for (const catalog of catalogs) if (Object.prototype.hasOwnProperty.call(catalog, result)) { result = catalog[result]; break; }
-  }
-  return result.replace(/\{(\w+)\}/g, (match, key) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
-}
-module.exports = { t, language, configureI18n };
+const coreI18n = __orbitUse("orbit-core/runtime/i18n.js");
+
+const legacyCatalogs = [
+  __orbitUse("orbit-collab-core/locales/ui-dialogs.js"),
+  __orbitUse("orbit-collab-core/locales/common.js"),
+  __orbitUse("orbit-collab-core/locales/board.js"),
+  __orbitUse("orbit-collab-core/locales/identity.js"),
+  __orbitUse("orbit-collab-core/locales/decisions.js"),
+  __orbitUse("orbit-collab-core/locales/comments.js"),
+  __orbitUse("orbit-collab-core/locales/discussion.js"),
+  __orbitUse("orbit-collab-core/locales/store.js"),
+  __orbitUse("orbit-collab-core/locales/board-tasks.js"),
+  __orbitUse("orbit-collab-core/locales/board-panels.js"),
+  __orbitUse("orbit-collab-core/locales/board-posts.js"),
+  __orbitUse("orbit-collab-core/locales/reviews.js"),
+  __orbitUse("orbit-collab-core/locales/notify.js"),
+  __orbitUse("orbit-collab-core/locales/sync.js"),
+  __orbitUse("orbit-collab-core/locales/sync-config.js"),
+  __orbitUse("orbit-collab-core/locales/storage.js"),
+  __orbitUse("orbit-collab-core/locales/board-links.js"),
+  __orbitUse("orbit-collab-core/locales/notify-sections.js"),
+  __orbitUse("orbit-collab-core/locales/changes.js"),
+  __orbitUse("orbit-collab-core/locales/properties.js"),
+  __orbitUse("orbit-collab-core/locales/projects.js"),
+  __orbitUse("orbit-collab-core/locales/ui-widgets.js"),
+  __orbitUse("orbit-collab-core/locales/stats.js"),
+];
+
+coreI18n.registerCatalogs(legacyCatalogs);
+
+module.exports = {
+  t: coreI18n.t,
+  language: coreI18n.language,
+  configureI18n: coreI18n.configureI18n,
+  registerCatalogs: coreI18n.registerCatalogs,
+  hasTranslation: coreI18n.hasTranslation,
+};
 
 },
 "orbit-collab-core/locales/stats.js": (module, exports) => {
@@ -1639,7 +2418,7 @@ module.exports = {
     "成员写入：手动输入的改动，加上非 Agent 页面上的小改动。Agent 写入：Agent 协助的改动，加上 Agent 页面上的其他所有改动。批量写入：其他页面上的批量改动，比如导入的文件、脚本的输出、没有标记的 Agent 产出。",
   "How keywords are counted": "关键词怎么算",
   "A word counts by the pages it was written on: once for a page and day, however often the page repeats it. The number of a word is this count of pages.": "一个词按写到它的页面计数：同一页同一天不管出现多少次都只算一次。词的数字就是这个页次。",
-  "A word that the text of fewer than three pages holds is left out, unless a page's name holds it: it is those pages' own subject matter, not a subject of the team's work.": "正文里有它的页面不到三页的词不计入，页面名里有它的除外：它是那几页自己的内容，不是团队在做的事。",
+  "A word that fewer than three pages hold is left out: it is those pages' own subject matter, not a subject of the team's work.": "含有的页面不到三页的词不计入：它是那几页自己的内容，不是团队在做的事。",
   "Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory.": "批量写入（比如导入的文件、脚本的输出）不产生关键词；Agent 自己的文件夹（规则和记忆）也不产生。",
   "Members' names and words of any subject, such as 可以 or 问题, are left out.": "成员的名字和泛用词（比如“可以”“问题”）不计入。",
   "An agent page says origin: agent in its properties or lies in an agent folder.": "Agent 页面：属性里写着 origin: agent，或者位于 Agent 文件夹中。",
@@ -4601,7 +5380,6 @@ module.exports = {
   "Refresh board": "刷新看板",
   "Refresh shared tasks": "刷新共享任务",
   "Refresh watched folders": "刷新扫描范围",
-  "Open task Bases": "打开任务 Bases",
   "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
   "Configure watched folders": "设置扫描范围",
   "Workspace lists": "看板标签页",
@@ -4987,286 +5765,6 @@ module.exports = {
 };
 
 },
-"orbit-collab-core/store-layout.js": (module, exports) => {
-"use strict";
-// Where the suite keeps its records (Orbit Collab 0.0.6). Layout 1 keeps every record flat in Agent/collaboration/, as
-// every build before 0.0.6 does. Layout 2 is the store at the vault root, collaboration/, grouped by what the records are:
-//
-//   collaboration/
-//     store.json        the layout marker (below)
-//     team/             team settings and people: team.json, scope.json (layout 1: settings.json), members.json, folders/
-//     records/          what people open: tasks/ and tasks.base, decisions/, canvases/, releases/
-//     log/              the append-only log: events/<YYYY-MM>/, history/<YYYY-MM>/, packs/events/, packs/history/,
-//                       purged/, flags/, admin/<YYYY-MM>/ (admin receipts; layout 1: admin/), documents/<YYYY-MM>/
-//                       (document lifecycle records, from Orbit Collab 0.1.0; layout 1: documents/), diagnostics/<YYYY-MM>/
-//                       (JSONL diagnostics per device, from 0.1.0), explorer/<YYYY-MM>/ (Orbit Split View's history, JSONL
-//                       per device, from 0.1.0; layout 1: explorer-history/)
-//     catalog.json      a machine-readable map of the store for agents (from 0.1.0)
-//     state/            what devices and accounts know: accounts/<login>/, devices/, anchors/, index/, conflicts/,
-//                       boards/ (whiteboard positions, one JSONL file per device, from 0.1.0)
-//     reports/          agent run reports
-//
-// A vault uses layout 2 once collaboration/store.json exists. The maintainer's device writes it last, after it moved the
-// store (store.migrate), so every build reads the layout from the vault itself and every device agrees after one pull.
-// Builds before 0.0.6 know only layout 1, so the move waits until every member runs a build that reads layout 2.
-// In layout 2 the journal events and the history observations sit in one folder per month: the UTC month of the record's
-// own time (`at`), so every device files a record in the same folder.
-// Pure path helpers with no Obsidian imports: Orbit Sync's engine, the agent bridge and Node tests use them as well.
-
-const LEGACY_ROOT = "Agent/collaboration", ROOT = "collaboration", LAYOUTS = Object.freeze([1, 2]);
-// The store root's spelling in this vault (Orbit Collab 0.1.0). Stage 2 of TeamHub's restructure renames collaboration/ to
-// Collaboration/ (a case-only rename by the maintainer's agent), and a device may keep the old spelling on disk for a while,
-// so code never assumes one: the root is the vault root's child whose name is "collaboration" without regard to case
-// (resolveStoreRoot), else "collaboration", which every build before 0.1.0 reads. Paths are compared with the first
-// segment case-insensitive (within below); exact lookups (Obsidian's index, writes) use the resolved spelling.
-// Nothing in code renames the folder, and store.json keeps its schema.
-let rootName = ROOT;
-const lowerRoot = ROOT.toLowerCase();
-// The root spelling for a vault root's child names (plugins: vault-paths.rootNames(app); Node: fs.readdirSync(vaultRoot)).
-function resolveStoreRoot(names) {
-  for (const name of names || []) if (typeof name === "string" && name.toLowerCase() === lowerRoot) return name;
-  return ROOT;
-}
-// Sets this copy's root spelling; returns whether it changed. Only case variants of "collaboration" are accepted.
-function setStoreRoot(name) {
-  if (typeof name !== "string" || name.toLowerCase() !== lowerRoot) throw new Error(`Invalid Orbit store root ${name}.`);
-  const changed = name !== rootName; rootName = name; return changed;
-}
-const storeRootName = () => rootName;
-// The names of an Obsidian vault root's children, without touching the disk.
-const childNames = app => { try { const children = app?.vault?.getRoot?.()?.children; return Array.isArray(children) ? children.map(child => child?.name) : []; } catch { return []; } };
-// Follows the vault's spelling from Obsidian's index; returns whether it changed.
-function followRoot(app) { const names = childNames(app); return names.length ? setStoreRoot(resolveStoreRoot(names)) : false; }
-const markerPath = () => `${rootName}/store.json`;
-// Every place in the store by key: [layout 1, layout 2], relative to the layout's root. Folders have no trailing slash.
-const PLACES = Object.freeze({
-  readme: ["README.md", "README.md"],
-  scope: ["settings.json", "team/scope.json"],
-  team: ["team.json", "team/team.json"],
-  members: ["members.json", "team/members.json"],
-  memberFolders: ["member-folders", "team/folders"],
-  tasks: ["tasks", "records/tasks"],
-  tasksBase: ["tasks.base", "records/tasks.base"],
-  decisions: ["decisions", "records/decisions"],
-  canvases: ["canvases", "records/canvases"],
-  releases: ["releases", "records/releases"],
-  events: ["events", "log/events"],
-  history: ["history", "log/history"],
-  packs: ["packs", "log/packs/events"],
-  historyPacks: ["history/packs", "log/packs/history"],
-  purged: ["purged", "log/purged"],
-  flags: ["flags", "log/flags"],
-  admin: ["admin", "log/admin"],
-  // Document lifecycle records (document-lifecycle.js): deletions, restorations and moves that rename detection misses.
-  documents: ["documents", "log/documents"],
-  accounts: ["accounts", "state/accounts"],
-  devices: ["devices", "state/devices"],
-  anchors: ["anchors", "state/anchors"],
-  index: ["index", "state/index"],
-  conflicts: ["conflicts", "state/conflicts"],
-  reports: ["reports", "reports"],
-  // Diagnostics (diagnostics.js, from Orbit Collab 0.1.0): <place>/<YYYY-MM>/<login>--<device>.jsonl, one JSONL file per
-  // device and month, appended by that device's Identity. Builds before 0.1.0 never read this folder.
-  diagnostics: ["diagnostics", "log/diagnostics"],
-  // The store catalog (store-catalog.js, from Orbit Collab 0.1.0): a machine-readable map of these places for agents,
-  // written by the maintainers' devices when it differs. Builds before 0.1.0 never read it.
-  catalog: ["catalog.json", "catalog.json"],
-  // Places of Orbit Collab 0.1.0-dev.5. Builds before it never read or list them: they resolve places by key, so a
-  // path below an unknown place is only "inside the store" to them.
-  // Orbit Split View's change history: <place>/<YYYY-MM>/<device>.jsonl, one JSON Lines file per device and month,
-  // appended by that device.
-  explorer: ["explorer-history", "log/explorer"],
-  // Whiteboard positions (Board): <place>/default/<login>--<device>.jsonl, one file per device; a device rewrites only
-  // its own.
-  boards: ["boards", "state/boards"],
-});
-// The group folders of layout 2, each with its README, in the order the store's README lists them.
-const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-// Places whose records layout 2 files by month (admin receipts by the time of the event they name, document lifecycle
-// records by the time of the commit they describe).
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
-const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
-
-// Whether `path` is `folder` or inside it. A layout 2 store path compares its first segment without regard to case, so
-// collaboration/x and Collaboration/x are the same place; everything else compares exactly.
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string") return false;
-  if (path === folder || path.startsWith(`${folder}/`)) return true;
-  const cut = folder.indexOf("/"), top = cut < 0 ? folder : folder.slice(0, cut);
-  if (top.toLowerCase() !== lowerRoot || path.slice(0, top.length).toLowerCase() !== lowerRoot) return false;
-  const rest = path.slice(top.length), wanted = folder.slice(top.length);
-  return rest === wanted || rest.startsWith(`${wanted}/`);
-}
-// The same path with a layout 2 store root spelled the canonical way ("collaboration"), for comparisons with fixed patterns.
-function canonicalPath(path) {
-  if (typeof path !== "string" || path.slice(0, lowerRoot.length).toLowerCase() !== lowerRoot || (path.length > lowerRoot.length && path[lowerRoot.length] !== "/")) return path;
-  return `${ROOT}${path.slice(lowerRoot.length)}`;
-}
-// `built` (a store path) with the root segment spelled like `path`'s, so a path read from Git compares with one built here.
-function spelledLike(path, built) {
-  if (typeof path !== "string" || typeof built !== "string") return built;
-  const top = path.split("/")[0];
-  return top.toLowerCase() === lowerRoot && built.slice(0, lowerRoot.length).toLowerCase() === lowerRoot ? `${top}${built.slice(lowerRoot.length)}` : built;
-}
-function rootOf(layout) {
-  if (!LAYOUTS.includes(layout)) throw new Error(`Unknown Orbit store layout ${layout}.`);
-  return layout === 2 ? rootName : LEGACY_ROOT;
-}
-// The full vault path of a place in a layout.
-function storePath(layout, key) {
-  const place = PLACES[key];
-  if (!place) throw new Error(`Unknown Orbit store place ${key}.`);
-  return `${rootOf(layout)}/${place[layout - 1]}`;
-}
-// Every place of a layout as { key: path }.
-function storePaths(layout) { return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)]))); }
-// The UTC month (YYYY-MM) of an ISO time, or "" when the time is not one.
-function monthOf(at) {
-  const time = typeof at === "string" ? Date.parse(at) : NaN;
-  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 7) : "";
-}
-// Where a record file goes: `<place>/<id>.json`, and in layout 2 `<place>/<YYYY-MM>/<id>.json` for monthly places.
-// A record without a valid time cannot be filed by month and fails.
-function recordPath(layout, key, id, at, extension = "json") {
-  const base = storePath(layout, key);
-  if (layout !== 2 || !MONTHLY.includes(key)) return `${base}/${id}.${extension}`;
-  const month = monthOf(at);
-  if (!month) throw new Error(`A ${key} record needs a valid time to be filed by month.`);
-  return `${base}/${month}/${id}.${extension}`;
-}
-// Whether a folder name is a month folder of a monthly place.
-const monthFolder = name => MONTH.test(String(name || ""));
-// The layout a vault uses, from Obsidian's vault index (synchronous; plugins call it after the vault loaded).
-function layoutOf(app) {
-  try {
-    followRoot(app);
-    const file = app?.vault?.getAbstractFileByPath?.(markerPath());
-    return file && file.extension === "json" ? 2 : 1;
-  } catch { return 1; }
-}
-// The same from the adapter (asynchronous; for code that runs before the vault index, and for Node adapters).
-// `names` (the vault root's children) sets the root spelling first; without them the adapter lists the vault root.
-async function layoutAt(adapter, names = null) {
-  try {
-    let list = names;
-    if (!list && typeof adapter?.list === "function") { try { const listing = await adapter.list(""); list = [...(listing?.folders || []), ...(listing?.files || [])].map(path => String(path).split("/").filter(Boolean).at(-1)); } catch { list = null; } }
-    if (list && list.length) setStoreRoot(resolveStoreRoot(list));
-    return (await adapter.exists(markerPath())) ? 2 : 1;
-  } catch { return 1; }
-}
-// Whether a path lies inside the store, in either layout (both may exist while a vault moves).
-function inStore(path) { return within(path, LEGACY_ROOT) || within(path, ROOT); }
-// Whether a path lies inside the store of one layout.
-function inLayout(path, layout) { return within(path, rootOf(layout)); }
-// Which place a path belongs to: { layout, key, rest } with `rest` the path below the place (month folder included),
-// or null outside the store. Longer places win, so history/packs is not history.
-function placeOf(path) {
-  if (typeof path !== "string") return null;
-  for (const layout of [2, 1]) {
-    const root = rootOf(layout);
-    if (!within(path, root)) continue;
-    const relative = path === root ? "" : path.slice(root.length + 1);
-    let best = null;
-    for (const [key, place] of Object.entries(PLACES)) {
-      const folder = place[layout - 1];
-      if (!within(relative, folder) || (best && best.folder.length >= folder.length)) continue;
-      best = { key, folder };
-    }
-    if (best) return { layout, key: best.key, rest: relative === best.folder ? "" : relative.slice(best.folder.length + 1) };
-    return { layout, key: "", rest: relative };
-  }
-  return null;
-}
-// The layout 2 path of a layout 1 file, for the move. `at` is the record's own time; monthly records (events and
-// history observations) need it, every other file keeps its name below its new place. Files outside the known places
-// keep their path below the new root. Returns "" for paths outside the legacy store.
-function migratedPath(legacyPath, at = "") {
-  const place = placeOf(legacyPath);
-  if (!place || place.layout !== 1) return "";
-  if (!place.key) return `${rootOf(2)}/${place.rest}`;
-  const base = storePath(2, place.key);
-  if (!place.rest) return base;
-  if (MONTHLY.includes(place.key) && /^[^/]+\.json$/.test(place.rest) && place.rest !== "README.json") {
-    const month = monthOf(at);
-    if (!month) throw new Error(`${legacyPath} has no valid time, so it cannot be filed by month.`);
-    return `${base}/${month}/${place.rest}`;
-  }
-  return `${base}/${place.rest}`;
-}
-
-
-// The layout this copy of the core works in. Every plugin bundles its own copy of this module and sets it from the vault
-// when it loads (followLayout), so code that resolves a place at call time (place, recordAt, storeRoot) follows a switch
-// without a reload. Node code (tests, the agent bridge) keeps layout 1 unless it sets another one.
-let active = 1;
-const currentLayout = () => active;
-function setLayout(layout) { rootOf(layout); const changed = layout !== active; active = layout; return changed; }
-const storeRoot = () => rootOf(active);
-const place = key => storePath(active, key);
-const recordAt = (key, id, at, extension) => recordPath(active, key, id, at, extension);
-// Whether a path is a store record of the active layout: `<place>/<id>.<extension>`, and in layout 2 also below a month
-// folder of a monthly place. Returns the file name (`<id>.<extension>`) or "".
-function recordName(key, path) {
-  const base = place(key);
-  if (typeof path !== "string" || path === base || !within(path, base)) return "";
-  const rest = path.slice(base.length + 1), parts = rest.split("/");
-  if (parts.length === 1) return active === 2 && MONTHLY.includes(key) ? "" : rest;
-  return parts.length === 2 && active === 2 && MONTHLY.includes(key) && monthFolder(parts[0]) ? parts[1] : "";
-}
-// The vault file of a record by ID in the active layout (Obsidian's index), or null. In layout 2 a monthly record may sit
-// in any month folder, so the month folders are looked through when the record's time is not known.
-function recordFile(app, key, id, extension = "json") {
-  try {
-    const vault = app.vault, base = place(key);
-    if (active !== 2 || !MONTHLY.includes(key)) return vault.getAbstractFileByPath(`${base}/${id}.${extension}`) || null;
-    for (const folder of vault.getAbstractFileByPath(base)?.children || []) {
-      if (!Array.isArray(folder.children) || !monthFolder(folder.name)) continue;
-      const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
-      if (file) return file;
-    }
-  } catch { /* An unloading vault has no index. */ }
-  return null;
-}
-// Sets the layout from the vault at load and follows it afterwards: when collaboration/store.json appears or goes (the
-// move on this device, or a pull), the layout changes at once and `onSwitch(layout)` refreshes what the plugin cached.
-// The marker is the last file of the move, so every moved file is already there when it appears. A plugin that must not
-// register vault events before the layout is ready calls initLayout in onload and watchLayout later.
-async function initLayout(app) {
-  // Obsidian's index answers at once when it already lists the marker; the adapter confirms it.
-  setLayout(layoutOf(app));
-  const names = childNames(app);
-  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-  return active;
-}
-function watchLayout(plugin, onSwitch = null) {
-  const app = plugin.app;
-  let checking = Promise.resolve();
-  const check = () => (checking = checking.then(async () => {
-    const before = rootName, names = childNames(app);
-    const layoutChanged = setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-    if (!layoutChanged && before === rootName) return;
-    try { await onSwitch?.(active); } catch (error) { console.error("Orbit: switching the store layout", error); }
-  }));
-  plugin.layoutCheck = check;
-  // The marker appearing or going, or the store root itself renamed (a case-only rename in stage 2), checks again.
-  const relevant = path => typeof path === "string" && (path.toLowerCase() === `${lowerRoot}/store.json` || path.toLowerCase() === lowerRoot);
-  if (typeof plugin.registerEvent === "function" && typeof app?.vault?.on === "function") for (const name of ["create", "delete", "rename"]) {
-    plugin.registerEvent(app.vault.on(name, (file, old) => { if (relevant(file?.path) || relevant(old)) void check(); }));
-  }
-  return check;
-}
-async function followLayout(plugin, onSwitch = null) {
-  watchLayout(plugin, onSwitch);
-  return initLayout(plugin.app);
-}
-
-module.exports = { LEGACY_ROOT, ROOT, LAYOUTS, resolveStoreRoot, setStoreRoot, storeRootName, followRoot, markerPath, canonicalPath, spelledLike, within, PLACES, GROUPS, MONTHLY, rootOf, storePath, storePaths, monthOf, recordPath, monthFolder,
-  layoutOf, layoutAt, inStore, inLayout, placeOf, migratedPath, currentLayout, setLayout, storeRoot, place, recordAt, recordName, recordFile, initLayout, watchLayout, followLayout };
-// The marker as this vault spells the root, read at access time (`const { MARKER } = require(...)` keeps the spelling
-// it read; call markerPath() instead).
-Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });
-
-},
 "orbit-comments/src/settings.js": (module, exports) => {
 "use strict";
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
@@ -5388,14 +5886,15 @@ class CommentPopover {
   }
   // The composer for a captured passage. Send posts the thread, then the card shows it.
   compose(capture, anchor) {
-    const plugin = this.plugin, path = capture.anchor.path, kept = plugin.composeDrafts, whole = capture.anchor.kind === "document";
+    const plugin = this.plugin, path = capture.anchor.path, kept = (plugin.composeDrafts ||= new Map()), whole = capture.anchor.kind === "document";
+    const key = typeof plugin.composeDraftKey === "function" ? plugin.composeDraftKey(capture.anchor) : path;
     const current = this.frame(anchor, "New comment", { capture });
     const { content, owner } = current;
     node(content, "p", "orbit-comments-popover-title", "New comment");
     this.quote(content, current, plugin.passageMarkdown(capture.anchor), path, whole);
-    current.editor = createLiveEditor(plugin.app, content, { owner, value: kept.get(path) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
+    current.editor = createLiveEditor(plugin.app, content, { owner, value: kept.get(key) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => kept.set(path, text), onSubmit: () => { void post(); }, onEscape: () => this.close() });
+      onChange: text => kept.set(key, text), onSubmit: () => { void post(); }, onEscape: () => this.close() });
     const actions = node(content, "div", "orbit-discussion-submit orbit-comments-popover-actions");
     node(actions, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
     kit.button(actions, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => this.close() });
@@ -5409,7 +5908,7 @@ class CommentPopover {
       try {
         const result = await plugin.postCapture(capture, current.editor.getValue());
         if (this.current !== current) return;
-        kept.delete(path);
+        kept.delete(key);
         this.thread(result.id, { anchor });
       } catch (failure) {
         if (this.current !== current) return;
@@ -5473,38 +5972,789 @@ module.exports = { CommentPopover };
 },
 "orbit-collab-core/comment-render.js": (module, exports) => {
 "use strict";
+
+module.exports = __orbitUse("orbit-core/collab/comment-render.js");
+
+},
+"orbit-core/collab/comment-render.js": (module, exports) => {
+"use strict";
+
+/**
+ * Off-DOM serialized Markdown renderer for Collab comments and discussion threads (`V3-22`).
+ * Sanitizes all rendered HTML output via `sanitizeRenderedDom`.
+ */
+
 const { Component, MarkdownRenderer } = require("obsidian");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-// Render off-DOM and publish only the newest completed native Markdown/math render.
-// Obsidian has no render AbortSignal: unload superseded children immediately and
-// again after settlement, so late work never installs stale output or resources.
-// The render on screen stays until its successor is published, so a body never flashes empty while it re-renders.
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { sanitizeRenderedDom } = __orbitUse("orbit-core/markdown/safe-markdown.js");
+
+const ALLOWED_PROTOCOLS = /^(?:https?:|mailto:)/i;
+const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const REMOTE_MEDIA_URL = /^(?:https?:|\/\/)/i;
+const SAFE_AUTOLINK = /^<(?:https?:\/\/|mailto:)[^\s<>]+>$/i;
+const MEDIA_TAGS = new Set(["IMG", "SOURCE", "PICTURE", "VIDEO", "AUDIO", "TRACK"]);
+const URL_ATTRS = ["href", "xlink:href", "src", "action", "formaction", "poster", "data"];
+
+function compactProtocol(value) {
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f\s]+/g, "");
+}
+
+function isUnsafeExternalUrl(value) {
+  const decoded = compactProtocol(value);
+  if (!decoded) return false;
+  if (decoded.startsWith("//")) return true;
+  return URL_SCHEME.test(decoded) && !ALLOWED_PROTOCOLS.test(decoded);
+}
+
+function isBlockedMediaUrl(value) {
+  const decoded = compactProtocol(value);
+  return isUnsafeExternalUrl(decoded) || REMOTE_MEDIA_URL.test(decoded);
+}
+
+function escapeTagSegment(segment) {
+  if (!segment.includes("<")) return segment;
+  let out = "", pos = 0, noMoreCommentEnd = false, noMoreGt = false;
+  while (pos < segment.length) {
+    const lt = segment.indexOf("<", pos);
+    if (lt === -1) { out += segment.slice(pos); break; }
+    out += segment.slice(pos, lt);
+    if (segment.startsWith("<!--", lt)) {
+      const end = noMoreCommentEnd ? -1 : segment.indexOf("-->", lt + 4);
+      if (end !== -1) {
+        out += segment.slice(lt, end + 3).replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        pos = end + 3;
+        continue;
+      }
+      noMoreCommentEnd = true;
+      out += "&lt;";
+      pos = lt + 1;
+      continue;
+    }
+    const gt = noMoreGt ? -1 : segment.indexOf(">", lt + 1);
+    if (gt !== -1) {
+      const candidate = segment.slice(lt, gt + 1);
+      if (candidate.indexOf("<", 1) === -1) {
+        if (SAFE_AUTOLINK.test(candidate)) { out += candidate; pos = gt + 1; continue; }
+        if (/^<\/?[a-zA-Z!]|^<[^\s<>]+:[^\s<>]*>$/.test(candidate)) {
+          out += `&lt;${candidate.slice(1, -1)}&gt;`;
+          pos = gt + 1;
+          continue;
+        }
+      }
+    } else {
+      noMoreGt = true;
+    }
+    out += "&lt;";
+    pos = lt + 1;
+  }
+  return out;
+}
+
+/**
+ * Escapes raw inline HTML tags and comments outside fenced code blocks, inline code spans,
+ * and math delimiters (`$...$`, `$$...$$`) before passing comment Markdown to `MarkdownRenderer`.
+ */
+function escapeInlineHtml(markdown) {
+  const source = String(markdown ?? "");
+  if (!source.includes("<")) return source;
+  const parts = [];
+  let i = 0, plainStart = 0;
+  const flushPlain = end => {
+    if (end > plainStart) parts.push(escapeTagSegment(source.slice(plainStart, end)));
+  };
+  while (i < source.length) {
+    // Line-leading code fences (``` or ~~~).
+    if ((i === 0 || source[i - 1] === "\n")) {
+      const fenceMatch = source.slice(i).match(/^[ \t]{0,3}(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        const ch = fenceMatch[1][0], len = fenceMatch[1].length;
+        const firstNl = source.indexOf("\n", i);
+        if (ch !== "`" || !source.slice(i + fenceMatch[0].length, firstNl === -1 ? source.length : firstNl).includes("`")) {
+          flushPlain(i);
+          let pos = firstNl === -1 ? source.length : firstNl + 1;
+          while (pos < source.length) {
+            const nl = source.indexOf("\n", pos), lineEnd = nl === -1 ? source.length : nl;
+            const line = source.slice(pos, lineEnd);
+            const close = line.match(/^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/);
+            if (close && close[1][0] === ch && close[1].length >= len) {
+              pos = nl === -1 ? source.length : nl + 1;
+              break;
+            }
+            pos = nl === -1 ? source.length : nl + 1;
+          }
+          parts.push(source.slice(i, pos));
+          i = pos; plainStart = pos;
+          continue;
+        }
+      }
+    }
+    if (source[i] === "\\" && i + 1 < source.length) { i += 2; continue; }
+    // Inline code span (`...`).
+    if (source[i] === "`") {
+      let n = 1; while (i + n < source.length && source[i + n] === "`") n++;
+      let close = -1;
+      for (let j = i + n; j <= source.length - n; j++) {
+        if (source[j] === "`") {
+          let m = 0; while (j + m < source.length && source[j + m] === "`") m++;
+          if (m === n) { close = j + m; break; }
+          j += m - 1;
+        }
+      }
+      if (close !== -1) {
+        flushPlain(i);
+        parts.push(source.slice(i, close));
+        i = close; plainStart = close;
+        continue;
+      }
+      i += n; continue;
+    }
+    // Display/inline math ($$...$$ or $...$).
+    if (source[i] === "$") {
+      if (source[i + 1] === "$") {
+        let close = -1;
+        for (let j = i + 2; j + 1 < source.length; j++) {
+          if (source[j] === "\\") { j++; continue; }
+          if (source[j] === "$" && source[j + 1] === "$") { close = j + 2; break; }
+        }
+        if (close !== -1) {
+          flushPlain(i);
+          parts.push(source.slice(i, close));
+          i = close; plainStart = close;
+          continue;
+        }
+      } else if (i + 1 < source.length && !/\s/.test(source[i + 1])) {
+        let close = -1;
+        for (let j = i + 1; j < source.length; j++) {
+          if (source[j] === "\n") break;
+          if (source[j] === "\\") { j++; continue; }
+          if (source[j] === "$" && !/\s/.test(source[j - 1])) { close = j + 1; break; }
+        }
+        if (close !== -1) {
+          flushPlain(i);
+          parts.push(source.slice(i, close));
+          i = close; plainStart = close;
+          continue;
+        }
+      }
+    }
+    i++;
+  }
+  flushPlain(source.length);
+  return parts.join("");
+}
+
+function collectElements(root) {
+  const seen = new Set(), out = [];
+  const stack = [...Array.from(root.children || [])].reverse();
+  while (stack.length) {
+    const el = stack.pop();
+    if (!el || seen.has(el)) continue;
+    seen.add(el); out.push(el);
+    const kids = el.children;
+    if (kids?.length) for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+  }
+  if (!out.length && typeof root.querySelectorAll === "function") {
+    for (const el of root.querySelectorAll("*")) if (el && !seen.has(el)) { seen.add(el); out.push(el); }
+  }
+  return out;
+}
+
+/**
+ * Enforces an `https:` / `http:` / `mailto:` allowlist on external URLs and strips
+ * remote media beacons from rendered comment DOM after `sanitizeRenderedDom` runs (`V3-22`).
+ */
+function sanitizeCommentDom(root) {
+  sanitizeRenderedDom(root);
+  if (!root || (typeof root.querySelectorAll !== "function" && !root.children)) return root;
+  const nodes = collectElements(root);
+  for (const node of nodes) {
+    if (!node || !node.parentNode) continue;
+    const tag = String(node.tagName || "").toUpperCase();
+    const rawAttrs = node.attributes;
+    const attrs = rawAttrs && typeof rawAttrs.length === "number"
+      ? Array.from(rawAttrs).map(a => a.name)
+      : rawAttrs && typeof rawAttrs === "object"
+        ? Object.keys(rawAttrs)
+        : [...URL_ATTRS, "srcset"].filter(a => node.getAttribute?.(a) != null);
+    let removeMedia = false;
+    for (const attrName of attrs) {
+      const name = String(attrName || "").toLowerCase();
+      const val = String(node.getAttribute?.(attrName) ?? "");
+      if (name === "srcset") {
+        const compact = compactProtocol(val);
+        const urls = val.split(",").map(part => compactProtocol(part.trim().split(/\s+/)[0])).filter(Boolean);
+        const blocked = isUnsafeExternalUrl(compact) || urls.some(u => isUnsafeExternalUrl(u) || (MEDIA_TAGS.has(tag) && isBlockedMediaUrl(u)));
+        if (blocked) {
+          node.removeAttribute?.(attrName);
+          if (MEDIA_TAGS.has(tag)) removeMedia = true;
+        }
+        continue;
+      }
+      if (!URL_ATTRS.includes(name)) continue;
+      if (isUnsafeExternalUrl(val) || (MEDIA_TAGS.has(tag) && isBlockedMediaUrl(val))) {
+        node.removeAttribute?.(attrName);
+        if (MEDIA_TAGS.has(tag)) removeMedia = true;
+      }
+    }
+    if (removeMedia) node.remove?.();
+  }
+  return root;
+}
+
 function liveMarkdown(app, owner, target, sourcePath = "") {
-  let current = null, shown = null, alive = true;
-  const release = job => { if (job) { owner.removeChild(job.component); job.target.replaceChildren(); } };
-  const replaceShown = job => { if (shown && shown !== job) release(shown); shown = job; };
+  let current = null;
+  let shown = null;
+  let alive = true;
+  const release = job => {
+    if (job) {
+      owner.removeChild(job.component);
+      job.target.replaceChildren();
+    }
+  };
+  const replaceShown = job => {
+    if (shown && shown !== job) release(shown);
+    shown = job;
+  };
   async function update(text) {
     if (!alive) return false;
-    // A render still in flight is superseded at once; the one on screen waits for this one.
     if (current && current !== shown) release(current);
     const job = { component: new Component(), target: target.ownerDocument.createElement("div") };
     job.target.className = "orbit-comment-render markdown-rendered";
-    current = job; owner.addChild(job.component);
+    current = job;
+    owner.addChild(job.component);
     target.setAttribute("aria-busy", "true");
     try {
-      await MarkdownRenderer.render(app, text || "", job.target, typeof sourcePath === "function" ? sourcePath() : sourcePath, job.component);
-      if (!alive || current !== job) { release(job); return false; }
-      target.replaceChildren(); target.appendChild(job.target); replaceShown(job); return true;
+      const path = typeof sourcePath === "function" ? sourcePath() : sourcePath;
+      const safeSource = escapeInlineHtml(text || "");
+      await MarkdownRenderer.render(app, safeSource, job.target, path, job.component);
+      sanitizeCommentDom(job.target);
+      if (!alive || current !== job) {
+        release(job);
+        return false;
+      }
+      target.replaceChildren();
+      target.appendChild(job.target);
+      replaceShown(job);
+      return true;
     } catch {
-      if (alive && current === job) { target.textContent = t("Preview unavailable. Your text is kept."); replaceShown(null); }
-      release(job); return false;
-    } finally { if (alive && current === job) target.setAttribute("aria-busy", "false"); }
+      if (alive && current === job) {
+        target.textContent = t("Preview unavailable. Your text is kept.");
+        replaceShown(null);
+      }
+      release(job);
+      return false;
+    } finally {
+      if (alive && current === job) target.setAttribute("aria-busy", "false");
+    }
   }
-  function dispose() { if (!alive) return; alive = false; if (current !== shown) release(current); release(shown); current = null; shown = null; }
+  function dispose() {
+    if (!alive) return;
+    alive = false;
+    if (current !== shown) release(current);
+    release(shown);
+    current = null;
+    shown = null;
+  }
   owner.register(dispose);
   return { update, dispose };
 }
-module.exports = { liveMarkdown };
+
+module.exports = { liveMarkdown, escapeInlineHtml, sanitizeCommentDom };
+
+},
+"orbit-core/markdown/safe-markdown.js": (module, exports) => {
+"use strict";
+
+/**
+ * Safe Obsidian Markdown rendering and DOM sanitization (`V3-22`).
+ */
+
+const { parseFenceOpen, isFenceClose } = __orbitUse("orbit-core/markdown/fences.js");
+
+const BLOCKED_TAGS = new Set([
+  "SCRIPT", "IFRAME", "OBJECT", "EMBED", "APPLET", "FRAME", "FRAMESET",
+  "FORM", "STYLE", "LINK", "META", "BASE", "NOSCRIPT", "TEMPLATE",
+]);
+const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", "poster", "data", "background"]);
+const ALLOWED_PROTOCOLS = new Set(["https", "http", "mailto"]);
+const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
+const UNSAFE_CSS = /expression\s*\(|javascript:|vbscript:|data:|@import|behavior\s*:|-moz-binding\s*:|url\s*\(/i;
+
+function safeUrl(value, attrName = "", tagName = "") {
+  const raw = String(value ?? "").trim();
+  const decoded = raw.replace(/[\u0000-\u001f\u007f\s]+/g, "");
+  if (!decoded) return true;
+  const upperTag = String(tagName || "").toUpperCase();
+  const lowerAttr = String(attrName || "").toLowerCase();
+  if ((upperTag === "IMG" || upperTag === "IMAGE") && lowerAttr === "src" && SAFE_DATA_IMAGE.test(decoded)) {
+    return true;
+  }
+  if (decoded.startsWith("//") || decoded.startsWith("\\\\")) return false;
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(decoded);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (!ALLOWED_PROTOCOLS.has(scheme)) return false;
+    return (!lowerAttr || lowerAttr === "href") && (!upperTag || upperTag === "A" || upperTag === "AREA");
+  }
+  return true;
+}
+
+function escapeInlineParagraph(text) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "`") {
+      let bs = 0;
+      while (i - 1 - bs >= 0 && text[i - 1 - bs] === "\\") bs++;
+      let end = i;
+      while (end < text.length && text[end] === "`") end++;
+      const ticks = end - i;
+      if (bs % 2 === 1) {
+        out += text.slice(i, end);
+        i = end;
+        continue;
+      }
+      let closeAt = -1;
+      let search = end;
+      while (search < text.length) {
+        const idx = text.indexOf("`", search);
+        if (idx < 0) break;
+        let cEnd = idx;
+        while (cEnd < text.length && text[cEnd] === "`") cEnd++;
+        if (cEnd - idx === ticks) {
+          closeAt = cEnd;
+          break;
+        }
+        search = cEnd;
+      }
+      if (closeAt >= 0) {
+        out += text.slice(i, closeAt);
+        i = closeAt;
+        continue;
+      }
+      out += text.slice(i, end);
+      i = end;
+      continue;
+    }
+    const ch = text[i];
+    out += ch === "<" ? "&lt;" : ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Escapes raw HTML `<` characters outside fenced code blocks and inline backtick code spans (`V3-22`).
+ */
+function escapeHtmlOutsideCode(markdown) {
+  const text = String(markdown ?? "");
+  if (!text.includes("<")) return text;
+  const parts = text.split(/(\r?\n)/);
+  const out = [];
+  let fence = null;
+  let chunk = [];
+
+  const flushChunk = () => {
+    if (!chunk.length) return;
+    out.push(escapeInlineParagraph(chunk.join("")));
+    chunk = [];
+  };
+
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i];
+    const eol = parts[i + 1] || "";
+    if (!fence) {
+      const open = parseFenceOpen(line);
+      if (open) {
+        flushChunk();
+        fence = open;
+        out.push(line, eol);
+        continue;
+      }
+      if (!line.trim()) {
+        chunk.push(line, eol);
+        flushChunk();
+        continue;
+      }
+      chunk.push(line, eol);
+    } else {
+      out.push(line, eol);
+      if (isFenceClose(line, fence)) fence = null;
+    }
+  }
+  flushChunk();
+  return out.join("");
+}
+
+/**
+ * Walks rendered DOM nodes and strips scripts, event handlers, unsafe URI schemes,
+ * and executable CSS expressions in place (`V3-22`).
+ */
+function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
+  if (!root || typeof root.querySelectorAll !== "function") return root;
+  const blocked = extraBlockedTags.length
+    ? new Set([...BLOCKED_TAGS, ...extraBlockedTags.map(t => String(t).toUpperCase())])
+    : BLOCKED_TAGS;
+
+  const nodes = Array.from(root.querySelectorAll("*"));
+  for (const node of nodes) {
+    if (!node || !node.parentNode) continue;
+    const tag = String(node.tagName || "").toUpperCase();
+    if (blocked.has(tag)) {
+      node.remove();
+      continue;
+    }
+
+    const attrs = Array.from(node.attributes || []);
+    for (const attr of attrs) {
+      const name = String(attr.name || "").toLowerCase();
+      const val = String(attr.value || "");
+      if (name.startsWith("on") || name === "srcdoc" || name === "ping") {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+      if (name === "style" && UNSAFE_CSS.test(val)) {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+      if (URL_ATTRS.has(name) && !safeUrl(val, name, tag)) {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+      if (name === "srcset") {
+        const candidates = val.split(",").map(part => part.trim().split(/\s+/)[0]).filter(Boolean);
+        if (candidates.some(url => !safeUrl(url, "src", tag))) {
+          node.removeAttribute(attr.name);
+        }
+      }
+    }
+  }
+  return root;
+}
+
+/**
+ * Renders Markdown via Obsidian's `MarkdownRenderer.render` and immediately sanitizes the DOM.
+ */
+async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
+  const source = String(markdown ?? "");
+  const escapedSource = escapeHtmlOutsideCode(source);
+  let rendered = false;
+  try {
+    const obsidian = require("obsidian");
+    if (typeof obsidian?.MarkdownRenderer?.render === "function") {
+      await obsidian.MarkdownRenderer.render(app, escapedSource, container, String(sourcePath || ""), component);
+      rendered = true;
+    } else if (typeof obsidian?.MarkdownRenderer?.renderMarkdown === "function") {
+      await obsidian.MarkdownRenderer.renderMarkdown(escapedSource, container, String(sourcePath || ""), component);
+      rendered = true;
+    }
+  } catch {
+    rendered = false;
+  }
+
+  if (!rendered && container?.ownerDocument) {
+    const p = container.ownerDocument.createElement("p");
+    p.textContent = source;
+    container.replaceChildren(p);
+  }
+
+  sanitizeRenderedDom(container, options);
+  return container;
+}
+
+/**
+ * Renders Markdown incrementally off-DOM via `renderSafeMarkdown`, cancelling superseded jobs so
+ * stale async renders never overwrite newer text (`V3-22`).
+ */
+function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-markdown-render markdown-rendered", sanitize = {} } = {}) {
+  let latest = 0;
+  let currentJob = null;
+  let disposed = false;
+
+  const dispose = () => {
+    disposed = true;
+    latest++;
+    if (currentJob?.component && owner?.removeChild) {
+      try { owner.removeChild(currentJob.component); } catch { /* Already unloaded. */ }
+    }
+    currentJob = null;
+  };
+
+  async function update(text) {
+    const gen = ++latest;
+    const prev = currentJob;
+    if (prev?.component && owner?.removeChild) {
+      try { owner.removeChild(prev.component); } catch { /* Already unloaded. */ }
+    }
+    const obsidian = (() => { try { return require("obsidian"); } catch { return null; } })();
+    const Comp = obsidian?.Component;
+    const component = typeof Comp === "function" ? new Comp() : null;
+    if (component && owner?.addChild) owner.addChild(component);
+    const doc = target.ownerDocument || globalThis.document;
+    const scratch = doc.createElement("div");
+    scratch.className = className;
+    const job = { gen, target: scratch, component };
+    currentJob = job;
+
+    const resolvedPath = typeof sourcePath === "function" ? sourcePath() : sourcePath;
+    await renderSafeMarkdown(app, text || "", scratch, resolvedPath, component || owner, sanitize);
+
+    if (disposed || gen !== latest) {
+      if (component && owner?.removeChild) {
+        try { owner.removeChild(component); } catch { /* Already unloaded. */ }
+      }
+      return;
+    }
+    if (!target.className && className) target.className = className;
+    const nodes = scratch.childNodes?.length
+      ? [...scratch.childNodes]
+      : (scratch.children?.length ? [...scratch.children] : null);
+    if (nodes) {
+      if (typeof target.replaceChildren === "function") target.replaceChildren(...nodes);
+      else {
+        target.textContent = "";
+        for (const node of nodes) target.appendChild?.(node);
+      }
+    } else {
+      if (typeof target.replaceChildren === "function") target.replaceChildren();
+      target.textContent = scratch.textContent || "";
+    }
+  }
+
+  return { update, dispose };
+}
+
+module.exports = {
+  sanitizeRenderedDom,
+  renderSafeMarkdown,
+  liveMarkdown,
+  escapeHtmlOutsideCode,
+  safeUrl,
+  BLOCKED_TAGS,
+};
+
+},
+"orbit-core/markdown/fences.js": (module, exports) => {
+"use strict";
+
+/**
+ * Shared fenced code, display math, inline code, and HTML remark scanner (`V2-ARCH-07`, `V3-30`).
+ */
+
+function parseFenceOpen(line) {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
+  if (!m) return null;
+  const char = m[1][0];
+  const info = m[2] || "";
+  if (char === "`" && info.includes("`")) return null;
+  return { char, length: m[1].length, info };
+}
+
+function isFenceClose(line, open) {
+  if (!open) return false;
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(String(line || ""));
+  return Boolean(m && m[1][0] === open.char && m[1].length >= open.length);
+}
+
+function isMathFenceLine(line) {
+  return /^ {0,3}\$\$/.test(String(line || ""));
+}
+
+/**
+ * Returns one status object per line (`protected`, `inFence`, `inMath`, `inComment`, `isFenceEdge`).
+ */
+function scanLineProtection(lines) {
+  const flags = Array.from({ length: lines.length }, () => ({
+    protected: false,
+    inFence: false,
+    inMath: false,
+    inComment: false,
+    isFenceEdge: false,
+  }));
+
+  let fence = null;
+  let inMath = false;
+  let inComment = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = String(lines[i] ?? "");
+    const f = flags[i];
+
+    if (fence) {
+      f.protected = true;
+      f.inFence = true;
+      if (isFenceClose(line, fence)) {
+        f.isFenceEdge = true;
+        fence = null;
+      }
+      continue;
+    }
+
+    if (inMath) {
+      f.protected = true;
+      f.inMath = true;
+      if (/^\s*\$\$\s*$/.test(line)) {
+        f.isFenceEdge = true;
+        inMath = false;
+      }
+      continue;
+    }
+
+    if (inComment) {
+      f.protected = true;
+      f.inComment = true;
+      if (line.includes("-->")) inComment = false;
+      continue;
+    }
+
+    const opened = parseFenceOpen(line);
+    if (opened) {
+      f.protected = true;
+      f.inFence = true;
+      f.isFenceEdge = true;
+      fence = opened;
+      continue;
+    }
+
+    if (isMathFenceLine(line)) {
+      f.protected = true;
+      f.inMath = true;
+      f.isFenceEdge = true;
+      if (!/^\s*\$\$.+\$\$\s*$/.test(line)) inMath = true;
+      continue;
+    }
+
+    if (/^\s*<!--/.test(line)) {
+      f.protected = true;
+      f.inComment = true;
+      if (!line.includes("-->")) inComment = true;
+    }
+  }
+
+  return flags;
+}
+
+/**
+ * Scans inline `` `code` ``, `$$...$$`, `$...$`, and `<!-- ... -->` character offsets in a string.
+ */
+function protectedCharRanges(text) {
+  const source = String(text ?? "");
+  const ranges = [];
+  const lineStarts = [0];
+  for (let i = 0; i < source.length; i++) {
+    if (source[i] === "\n") lineStarts.push(i + 1);
+  }
+  const lines = source.split("\n");
+  const lineFlags = scanLineProtection(lines);
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    if (!lineFlags[idx].protected) continue;
+    const start = lineStarts[idx];
+    const end = idx + 1 < lineStarts.length ? lineStarts[idx + 1] - 1 : source.length;
+    ranges.push([start, end]);
+  }
+
+  // Inline code spans and remarks on non-fence lines.
+  const INLINE = /(`+)([^`\n]*?)\1|<!--[\s\S]*?(?:-->|$)|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
+  INLINE.lastIndex = 0;
+  for (let match = INLINE.exec(source); match; match = INLINE.exec(source)) {
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged = [];
+  for (const [s, e] of ranges) {
+    if (!merged.length || s > merged.at(-1)[1]) merged.push([s, e]);
+    else merged.at(-1)[1] = Math.max(merged.at(-1)[1], e);
+  }
+  return merged;
+}
+
+function insideRanges(offset, ranges) {
+  let lo = 0;
+  let hi = ranges.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [s, e] = ranges[mid];
+    if (offset < s) hi = mid - 1;
+    else if (offset >= e) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
+/**
+ * Selects a safe line index within `[startIdx, endIdx]` for placing a `^block-id` anchor (`V3-30`).
+ * Never returns a fenced code delimiter, line inside a code/math block, or multi-line HTML remark.
+ * Returns -1 when no unprotected non-blank line exists inside the slice.
+ */
+function safeAnchorLineIndex(lines, startIdx = 0, endIdx = lines.length - 1, preferIdx = endIdx) {
+  const flags = scanLineProtection(lines);
+  const lo = Math.max(0, startIdx);
+  const hi = Math.min(lines.length - 1, endIdx);
+  const clampedPrefer = Math.max(lo, Math.min(hi, preferIdx));
+  const isSafe = idx => idx >= lo && idx <= hi && !flags[idx]?.protected && String(lines[idx] ?? "").trim().length > 0;
+
+  if (isSafe(clampedPrefer)) return clampedPrefer;
+  for (let i = clampedPrefer - 1; i >= lo; i--) if (isSafe(i)) return i;
+  for (let i = clampedPrefer + 1; i <= hi; i++) if (isSafe(i)) return i;
+  return -1;
+}
+
+const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
+const FENCE_MARKER = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+
+function unquoteFenceLine(line) {
+  const prefix = QUOTE_PREFIX.exec(String(line || ""))[0];
+  return { depth: (prefix.match(/>/g) || []).length, rest: String(line || "").slice(prefix.length) };
+}
+
+function fenceOpener(line) {
+  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
+  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return null;
+  return { depth, indent: match[1].length, marker: match[2], info: match[3].trim() };
+}
+
+function fenceCloses(open, line) {
+  const { depth, rest } = unquoteFenceLine(line), match = FENCE_MARKER.exec(rest);
+  return depth === open.depth && Boolean(match) && match[2][0] === open.marker[0] && match[2].length >= open.marker.length && !match[3].trim();
+}
+
+const fenceLeft = (open, line) => unquoteFenceLine(line).depth < open.depth;
+
+function fencedBlocks(text) {
+  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
+  for (let index = 0; index < lines.length; index++) {
+    const open = fenceOpener(lines[index]);
+    if (!open) continue;
+    const body = [];
+    let end = index + 1;
+    for (; end < lines.length; end++) {
+      if (fenceLeft(open, lines[end])) { end--; break; }
+      if (fenceCloses(open, lines[end])) break;
+      const rest = unquoteFenceLine(lines[end]).rest, indent = /^[ \t]*/.exec(rest)[0].length;
+      body.push(rest.slice(Math.min(indent, open.indent)));
+    }
+    end = Math.min(end, lines.length - 1);
+    blocks.push({ line: index, end, info: open.info, body: body.join("\n") });
+    index = end;
+  }
+  return blocks;
+}
+
+module.exports = {
+  parseFenceOpen,
+  isFenceClose,
+  isMathFenceLine,
+  scanLineProtection,
+  protectedCharRanges,
+  insideRanges,
+  safeAnchorLineIndex,
+  fenceOpener,
+  fenceCloses,
+  fenceLeft,
+  fencedBlocks,
+};
 
 },
 "orbit-collab-core/discussion.js": (module, exports) => {
@@ -5645,6 +6895,20 @@ const memberList = api => { try { return api?.getMembers?.() || []; } catch { re
 const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
 // The receipt hiding a comment ({ receipt, actor, at }), or null; Identity may be reloading.
 const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || null; } catch { return null; } };
+const fallbackDrafts = new WeakMap();
+/** Resolve Obsidian UI locale ("en" | "zh-CN") when Orbit Identity is absent or disabled. */
+function obsidianLanguage() {
+  try {
+    const saved = globalThis.localStorage?.getItem?.("language");
+    if (saved) return String(saved).toLowerCase().startsWith("en") ? "en" : "zh-CN";
+  } catch { /* No storage in tests. */ }
+  try {
+    const { moment } = require("obsidian");
+    const locale = typeof moment?.locale === "function" ? moment.locale() : "";
+    if (locale) return String(locale).toLowerCase().startsWith("en") ? "en" : "zh-CN";
+  } catch { /* No Obsidian moment in tests. */ }
+  return "zh-CN";
+}
 
 // Inline discussion: a toggle (icon + count) and a section in normal flow under its card. Hosts may fold the
 // thread to its latest `peek` comments behind a one-line summary ("summary"), behind a quiet "show all" link
@@ -5663,17 +6927,19 @@ const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || nul
 function renderDiscussion(parent, options = {}) {
   const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onToggle = null, initiallyOpen = false, showComposer = false, placeholder = "" } = options;
   const topicKind = TOPIC_KINDS[options.topicKind];
-  if (!topicKind || !(drafts instanceof Map)) throw new Error("Invalid discussion context.");
-  configureI18n(() => app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+  if (!topicKind) throw new Error("Invalid discussion context.");
+  const draftStore = drafts instanceof Map ? drafts : (fallbackDrafts.get(app) || (() => { const store = new Map(); if (app && typeof app === "object") fallbackDrafts.set(app, store); return store; })());
+  configureI18n(() => app?.plugins?.plugins?.["orbit-identity"]?.settings?.language || obsidianLanguage());
   const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : 1;
   const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : "summary";
   const foldedByDefault = options.collapsed !== false;
   const key = `${topicKind}:${topicId}`;
-  if (!drafts.has(key)) drafts.set(key, { text: "", open: false, parentId: "" });
-  const draft = drafts.get(key), doc = parent.ownerDocument, win = doc.defaultView;
+  if (!draftStore.has(key)) draftStore.set(key, { text: "", open: false, parentId: "" });
+  const draft = draftStore.get(key), doc = parent.ownerDocument, win = doc.defaultView;
   const component = new Component(); owner.addChild(component);
   let alive = true, busy = false, expanded = Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen), actionError = "", rowError = null, count = 0;
   let commentsSignature = "", commentsOwner = null, editOwner = null, editEditor = null, editForm = null, editError = null, pendingRebuild = false;
+  let renderedEditId = "", renderedParentId = "", renderedConfirmId = "", lastRenderedList = [];
   let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null, measurePending = false, refreshTimer = null;
   // Comments rendered last time (a fully deleted one leaves an undo row where it was); confirmation and focus targets.
   let lastShown = new Map(), confirmBox = null, releaseConfirm = () => {}, focusAfter = null;
@@ -5765,7 +7031,23 @@ function renderDiscussion(parent, options = {}) {
   function available(api) {
     if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
     const target = api?.get(topicKind, topicId);
-    return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && !api.errors().length && !(api.workspace?.diagnostics || []).length);
+    const errors = typeof api?.errors === "function" ? api.errors() : [];
+    return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !(topicKind === "decision" && target && boundDecision(app, target)) && !errors.length && !(api.workspace?.diagnostics || []).length);
+  }
+  function healthyLifecycle(api) {
+    if (!api || isArchived(api)) return false;
+    const errors = typeof api.errors === "function" ? api.errors() : [];
+    if (errors.length || (api.workspace?.diagnostics || []).length) return false;
+    if (topicKind === "document" && typeof api.comments?.healthy === "function" && !api.comments.healthy()) return false;
+    return true;
+  }
+  function canWriteLifecycle(api) {
+    if (available(api)) return true;
+    if (topicKind !== "document" || !healthyLifecycle(api)) return false;
+    const rootRecord = api.get("comment", topicId);
+    if (!rootRecord || conflicted(rootRecord)) return false;
+    const actor = api.getActor?.();
+    return Boolean(actor && (rootRecord.values?.owner === actor || adminAccess(api, actor).admin));
   }
   const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
   // What "Resolve discussion" does for the actor now: their own open roots, and whether a closing note is needed (unless
@@ -5804,16 +7086,18 @@ function renderDiscussion(parent, options = {}) {
     return target && draft.parentHeads && revision(target) !== JSON.stringify(draft.parentHeads) ? "topic" : "";
   }
   // `row` scopes the error to the comment that caused it (react, resolve, delete); otherwise it shows at the composer.
-  // Undoing a full deletion needs no writable topic (a document thread's root may be the hidden comment itself).
-  async function write(callback, row = "", { topic = true } = {}) {
+  // Lifecycle writes on a document whose note is deleted/detached/ambiguous stay allowed for the thread owner and admins;
+  // permanent purges and receipt undos only require a healthy provider.
+  async function write(callback, row = "", { topic = true, lifecycle = false } = {}) {
     if (busy || !alive) return false;
     actionError = ""; rowError = null; busy = true; refresh();
     try {
       const api = provider(), actor = api?.getActor();
-      if (!api || (topic && !available(api))) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
+      const canProceed = () => Boolean(api) && (topic ? (lifecycle ? canWriteLifecycle(api) : available(api)) : healthyLifecycle(api));
+      if (!canProceed()) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
       await api.refresh();
       if (!alive || provider() !== api || api.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-      if (topic && !available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
+      if (!canProceed()) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
       await callback(api, actor);
       commentsSignature = "";
       notify();
@@ -5890,12 +7174,21 @@ function renderDiscussion(parent, options = {}) {
     if (focused && !composer.hasFocus()) composer.focus();
   }
   // Rebuilding the thread would replace an editor (or move the reply form under the pointer)
-  // while the member works in it; wait until focus leaves that form or the delete confirmation.
-  function editingInThread() {
+  // while the member works in it; keep active reply/edit forms intact across external refreshes
+  // even if focus temporarily moves into the note body.
+  function editingInThread(list = lastRenderedList, writable = null) {
+    if ((draft.confirm?.id || "") !== renderedConfirmId || (draft.editId || "") !== renderedEditId || (draft.parentId || "") !== renderedParentId) return false;
+    if (writable === false) return false;
     const active = doc.activeElement;
-    const replying = draft.parentId && thread.contains(editorBox) && (editorBox.contains(active) || composer?.hasFocus() || composer?.composing);
-    const editing = draft.editId && editEditor && (editForm?.contains(active) || editEditor.hasFocus() || editEditor.composing);
-    const confirming = draft.confirm && confirmBox?.contains(active);
+    const parentTarget = draft.parentId && renderedParentId === draft.parentId
+      && list.some(record => record.id === draft.parentId && !record.values.deleted && !conflicted(record));
+    const replying = Boolean(parentTarget && thread.contains(editorBox)
+      && (editorBox.contains(active) || composer?.hasFocus() || composer?.composing || (draft.text || "").trim()));
+    const editTarget = draft.editId && renderedEditId === draft.editId
+      && list.some(record => record.id === draft.editId && !record.values.deleted);
+    const editing = Boolean(editTarget && editEditor && editForm?.isConnected
+      && (editForm.contains(active) || editEditor.hasFocus() || editEditor.composing || draft.editId === renderedEditId));
+    const confirming = Boolean(draft.confirm && confirmBox?.contains(active));
     return Boolean(replying || editing || confirming);
   }
 
@@ -5904,7 +7197,10 @@ function renderDiscussion(parent, options = {}) {
     release(editOwner); editOwner = new Component(); component.addChild(editOwner);
     const conflictFields = Object.keys(record.conflicts || {});
     const supported = conflictFields.every(field => ["text", "deleted"].includes(field));
-    const cancelEdit = () => { draft.editId = ""; draft.editText = ""; commentsSignature = ""; actionError = ""; refresh(); };
+    const cancelEdit = () => {
+      if (draft.editDrafts) delete draft.editDrafts[record.id];
+      draft.editId = ""; draft.editText = ""; draft.editOriginal = ""; commentsSignature = ""; actionError = ""; refresh();
+    };
     const save = () => { if (saveButton.disabled) return; void write(async (live, actor) => {
       const current = live.get("comment", record.id);
       if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
@@ -5916,12 +7212,21 @@ function renderDiscussion(parent, options = {}) {
       const editOptions = { ...draft.editContext, expectedHeads: current.heads, resolve: conflictFields.length > 0 };
       if (live.comments) await live.comments.edit(current.id, { text: saved, deleted: false }, editOptions);
       else await live.mutate("comment", current.id, { text: saved, deleted: false }, editOptions);
-      if (draft.editText === saved) { draft.editId = ""; draft.editText = ""; }
+      if (draft.editText === saved) {
+        if (draft.editDrafts) delete draft.editDrafts[record.id];
+        draft.editId = ""; draft.editText = ""; draft.editOriginal = "";
+      }
     }); };
     editEditor = createLiveEditor(app, form, {
       owner: editOwner, value: draft.editText || "", sourcePath: renderPath,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => { draft.editText = text; }, onSubmit: save, onEscape: cancelEdit,
+      onChange: text => {
+        draft.editText = text;
+        if (!draft.editDrafts) draft.editDrafts = {};
+        if (text !== (draft.editOriginal ?? "")) draft.editDrafts[record.id] = text;
+        else delete draft.editDrafts[record.id];
+      },
+      onSubmit: save, onEscape: cancelEdit,
     });
     if (conflictFields.length) {
       node(form, "p", "orbit-discussion-note", "Review every version, then explicitly resolve with your text. History is retained.");
@@ -5991,8 +7296,9 @@ function renderDiscussion(parent, options = {}) {
       if (current && revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
       await setDeleted(live, actor, record.id, true, topicHeads);
       if (draft.parentId === record.id) { draft.parentId = ""; draft.parentHeads = undefined; }
-      if (draft.editId === record.id) { draft.editId = ""; draft.editText = ""; }
-    }, record.id).then(done => { if (done) settleFocus(record.id); });
+      if (draft.editDrafts) delete draft.editDrafts[record.id];
+      if (draft.editId === record.id) { draft.editId = ""; draft.editText = ""; draft.editOriginal = ""; }
+    }, record.id, { lifecycle: true }).then(done => { if (done) settleFocus(record.id); });
   }
   // Restores a soft delete (an undo row or a placeholder's Restore) or removes the actor's own deletion receipt (an
   // admin's: anyone's).
@@ -6009,7 +7315,7 @@ function renderDiscussion(parent, options = {}) {
       if (typeof live.comments?.undo === "function") await live.comments.undo(record.id);
       else if (typeof live.restore === "function") await live.restore(hidden.receipt);
       else throw new Error("Update Orbit Identity to delete comments.");
-    }, record.id, { topic: mode !== "receipt" }).then(done => { if (!done) return; focusAfter = { kind: "more", id: record.id }; if (alive) applyFocus(); });
+    }, record.id, { topic: mode !== "receipt", lifecycle: mode !== "receipt" }).then(done => { if (!done) return; focusAfter = { kind: "more", id: record.id }; if (alive) applyFocus(); });
   }
   // Full deletion after the inline confirmation: a receipt hides the comment, its replies and their reactions.
   function purgeComment(record) {
@@ -6023,8 +7329,8 @@ function renderDiscussion(parent, options = {}) {
       draft.confirm = null;
       const gone = id => id && !live.get("comment", id);
       if (gone(draft.parentId)) { draft.parentId = ""; draft.parentHeads = undefined; }
-      if (gone(draft.editId)) { draft.editId = ""; draft.editText = ""; }
-    }, record.id).then(done => { if (done) settleFocus(record.id); });
+      if (gone(draft.editId)) { if (draft.editDrafts) delete draft.editDrafts[draft.editId]; draft.editId = ""; draft.editText = ""; draft.editOriginal = ""; }
+    }, record.id, { topic: false }).then(done => { if (done) settleFocus(record.id); });
   }
   // After a deletion, focus moves to the row's Undo, else to the control that starts a comment.
   function settleFocus(id) { focusAfter = { kind: "undo", id }; if (alive) applyFocus(); }
@@ -6132,15 +7438,18 @@ function renderDiscussion(parent, options = {}) {
   }
 
   function renderComments(api, list) {
+    lastRenderedList = list;
     let currentTopicRevision = {};
     try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
     const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
     const actor = api?.getActor(), writable = available(api), archived = isArchived(api), access = adminAccess(api, actor);
-    const signature = JSON.stringify([threadSignature(api, list), ghosts.map(record => record.id), [...undo.keys()], renderPath(), actor, writable, archived, currentTopicRevision, access.readiness,
+    const canHealthy = healthyLifecycle(api), canLifecycle = canWriteLifecycle(api);
+    const signature = JSON.stringify([threadSignature(api, list), ghosts.map(record => record.id), [...undo.keys()], renderPath(), actor, writable, canLifecycle, canHealthy, archived, currentTopicRevision, access.readiness,
       draft.editId, draft.confirm, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
     if (signature === commentsSignature) { placeComposer(); return; }
-    if (editingInThread()) { pendingRebuild = true; return; }
+    if (editingInThread(list, writable)) { pendingRebuild = true; return; }
     pendingRebuild = false; commentsSignature = signature;
+    renderedEditId = ""; renderedParentId = ""; renderedConfirmId = "";
     if (thread.contains(editorBox)) moveNode(slot, editorBox);
     if (lastEditor && lastEditor === editEditor) lastEditor = null;
     release(commentsOwner); release(editOwner); editOwner = null; editEditor = null; editForm = null; editError = null;
@@ -6235,12 +7544,15 @@ function renderDiscussion(parent, options = {}) {
       }
       return false;
     };
+    const docRoot = topicKind === "document" ? byId.get(topicId) || api?.get?.("comment", topicId) : null;
+    const lifecycleAllowed = writable || (topicKind === "document" && canHealthy && Boolean(docRoot) && !docRoot.receiptHidden && (docRoot.values?.owner === actor || access.admin));
     const shown = new Map(), readOnly = archived;
     for (const entry of order) {
       const { record, depth, parentRecord, kind } = entry;
       if (!record.receiptHidden) shown.set(record.id, record);
       // An admin manages another member's comment like its owner, except its words: resolve, delete, restore.
       const login = record.values.owner, own = Boolean(login) && login === actor, manage = own || (Boolean(login) && access.admin), placeholderRow = kind !== "live";
+      const purgeAllowed = writable || (canHealthy && !record.receiptHidden && (own || access.admin));
       const row = node(thread, "article", "orbit-discussion-comment");
       if (!record.receiptHidden) articles.set(record.id, row);
       row.classList.toggle("is-reply", depth > 0); row.classList.toggle("is-deep", depth > MAX_DEPTH);
@@ -6266,8 +7578,8 @@ function renderDiscussion(parent, options = {}) {
         if (kind === "deleted" && manage && !readOnly) {
           const tools = node(row, "div", "orbit-discussion-actions");
           const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, [
-            { title: "Restore", icon: "rotate-ccw", disabled: busy || !writable || conflicted(record), action: () => restoreComment(record, "soft") },
-            { title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !writable, action: () => openConfirm(record) },
+            { title: "Restore", icon: "rotate-ccw", disabled: busy || !lifecycleAllowed || conflicted(record), action: () => restoreComment(record, "soft") },
+            { title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !purgeAllowed, action: () => openConfirm(record) },
           ]));
           more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
         }
@@ -6316,7 +7628,14 @@ function renderDiscussion(parent, options = {}) {
         if (own && tools) {
           const contextRevision = currentTopicRevision;
           const edit = action(tools, "pencil", "Edit", () => {
-            draft.editId = record.id; draft.editText = record.values.text || ""; draft.editHeads = revision(record); draft.resolve = false;
+            if (draft.editId === record.id) { editEditor?.focus(); return; }
+            if (draft.editId && draft.editText !== (draft.editOriginal ?? "")) {
+              draft.editDrafts = { ...(draft.editDrafts || {}), [draft.editId]: draft.editText };
+            }
+            const base = record.values.text || "", savedDraft = draft.editDrafts?.[record.id];
+            draft.editId = record.id; draft.editOriginal = base;
+            draft.editText = savedDraft !== undefined ? savedDraft : base;
+            draft.editHeads = revision(record); draft.resolve = false;
             draft.editActor = api.getActor();
             try { draft.editContext = topicRevision(api); } catch { draft.editContext = {}; }
             commentsSignature = ""; actionError = ""; refresh(); editEditor?.focus();
@@ -6328,14 +7647,14 @@ function renderDiscussion(parent, options = {}) {
               const resolveOptions = { ...contextRevision, expectedHeads: record.heads };
               if (live.comments) await live.comments.resolve(record.id, !resolved, resolveOptions);
               else await live.mutate("comment", record.id, { resolved: !resolved }, resolveOptions);
-            }, record.id); });
-            resolve.disabled = busy || !writable || conflicted(record);
+            }, record.id, { lifecycle: true }); });
+            resolve.disabled = busy || !lifecycleAllowed || conflicted(record);
           }
           // ⋯: Delete (soft; replies stay under a placeholder) and, on thread roots, comments with replies or ones
           // below a hidden comment, Delete permanently (inline confirmation; a receipt hides everything it takes).
           const replies = liveReplies(record), entries = [];
-          if (!cut) entries.push({ title: "Delete", icon: "trash", disabled: busy || !writable || conflicted(record), action: () => softDelete(record, contextRevision) });
-          if (!record.values.parentId || replies || cut) entries.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !writable, action: () => openConfirm(record) });
+          if (!cut) entries.push({ title: "Delete", icon: "trash", disabled: busy || !lifecycleAllowed || conflicted(record), action: () => softDelete(record, contextRevision) });
+          if (!record.values.parentId || replies || cut || !writable) entries.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !purgeAllowed, action: () => openConfirm(record) });
           const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, entries));
           more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
           if (editing) editComment(main, record, api);
@@ -6348,14 +7667,14 @@ function renderDiscussion(parent, options = {}) {
             const resolved = Boolean(record.values.resolved);
             const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
               await live.comments.resolve(record.id, !resolved, { ...contextRevision, expectedHeads: record.heads });
-            }, record.id); });
+            }, record.id, { lifecycle: true }); });
             resolve.classList.add("is-admin");
-            resolve.disabled = busy || !writable || conflicted(record);
+            resolve.disabled = busy || !lifecycleAllowed || conflicted(record);
             resolve.title = t("As an admin, you can resolve or reopen {member}'s thread.", { member: labelOf(members, login) });
           }
           const replies = liveReplies(record), entries = [];
-          if (!cut) entries.push({ title: "Delete", icon: "trash", disabled: busy || !writable || conflicted(record), action: () => softDelete(record, contextRevision) });
-          if (!record.values.parentId || replies || cut) entries.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !writable, action: () => openConfirm(record) });
+          if (!cut) entries.push({ title: "Delete", icon: "trash", disabled: busy || !lifecycleAllowed || conflicted(record), action: () => softDelete(record, contextRevision) });
+          if (!record.values.parentId || replies || cut || !writable) entries.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !purgeAllowed, action: () => openConfirm(record) });
           const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, entries));
           more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
           if (draft.confirm?.id === record.id) confirmPanel(main, record, replies);
@@ -6372,6 +7691,9 @@ function renderDiscussion(parent, options = {}) {
     lastShown = shown;
     // A confirmation whose comment is gone (or became read-only) closes.
     if (draft.confirm && !confirmBox) draft.confirm = null;
+    renderedEditId = editForm ? draft.editId || "" : "";
+    renderedParentId = draft.parentId && rows.has(draft.parentId) ? draft.parentId : "";
+    renderedConfirmId = confirmBox ? draft.confirm?.id || "" : "";
     placeComposer();
     scheduleMeasure();
   }
@@ -6614,7 +7936,7 @@ module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, dele
 
 // The two-step delete button on its own, so that Orbit Decisions can use it without bundling the comment service that
 // discussion.js brings along. discussion.js re-exports it for older callers.
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { button } = __orbitUse("orbit-collab-core/ui-kit.js");
 
 // An armed button waits ARM_MS for the second click.
@@ -6657,13 +7979,19 @@ module.exports = { deleteButton, ARM_MS };
 "orbit-collab-core/notifications.js": (module, exports) => {
 "use strict";
 
+module.exports = __orbitUse("orbit-core/collab/notifications.js");
+
+},
+"orbit-core/collab/notifications.js": (module, exports) => {
+"use strict";
+
 // Device-local delivery state for Orbit Notify: receipts, fold times, the Git activity cursor and the activity
 // inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault. What the
 // member's devices must agree on (read marks, delivered banners, snoozes) lives in Notify's account state; the plugin
 // passes it in through the `shared` hooks.
-const { validLogin } = __orbitUse("orbit-collab-core/core.js");
-const { digest } = __orbitUse("orbit-collab-core/markdown.js");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { validLogin } = __orbitUse("orbit-core/collab/core.js");
+const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
 const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 30 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
 // Receipts per identity stay below CAP: beyond it the oldest that no listed reminder or inbox row needs leave first.
@@ -7015,7 +8343,9 @@ class NotificationDelivery {
     const call = (name, fallback) => (...args) => { try { return typeof shared[name] === "function" ? shared[name](...args) : fallback; } catch { return fallback; } };
     // read(row): whether the member read that activity row on any device (the account's read marks); the row's own flag otherwise.
     const read = typeof shared.read === "function" ? call("read", false) : row => row?.read === true;
-    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined), read };
+    const readReminder = typeof shared.readReminder === "function" ? call("readReminder", false) : id => this.shared.seen(id, false);
+    const archived = typeof shared.archived === "function" ? call("archived", false) : () => false;
+    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined), read, readReminder, archived };
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
@@ -7129,7 +8459,7 @@ class NotificationDelivery {
       const banner = [], quiet = [], previous = new Map(), shared = this.shared;
       const reserve = group => { if (!previous.has(group)) previous.set(group, bucket.folds[group]); bucket.folds[group] = now; };
       // Another device of the account that delivered or read a row already told the member: no second banner.
-      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false && !shared.seen(row.id, true) ? banner : quiet).push({ activity: true, row });
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false && !shared.seen(row.id, true) && !shared.read(row) ? banner : quiet).push({ activity: true, row });
       // Snoozes follow the account: a snooze newer than this device's own receipt applies here too.
       for (const row of rows) {
         const snooze = shared.snooze(row.id), entry = bucket.receipts[row.id];
@@ -7149,7 +8479,7 @@ class NotificationDelivery {
         }
         const waiting = row.kind === "page" && entry?.status === "pending";
         if (waiting && entry.until > now) continue;
-        if (row.acknowledged || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
+        if (row.acknowledged || shared.archived(row) || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
         const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
         // An expired snooze is the member's own request, so it fires once per account: not when another device of the
         // account already delivered it after the snooze was set.
@@ -7160,10 +8490,11 @@ class NotificationDelivery {
         const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
         if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
         // Release to-dos stay quiet: their activity row carries the banner.
-        const silent = !snoozed && (announced || row.kind === "release" || shared.seen(row.id, false) || (kind && next.kinds[kind] === false)
-          || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
-          || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now))
-          || (task && this.recent(next, bucket, `task:${row.targetId}`, now)));
+        const silent = row.kind === "release" || shared.readReminder(row.id) || (kind && next.kinds[kind] === false)
+          || (!snoozed && (announced || shared.seen(row.id, false)
+            || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
+            || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now))
+            || (task && this.recent(next, bucket, `task:${row.targetId}`, now))));
         (silent ? quiet : banner).push({ activity: false, row });
         if (!silent && row.kind === "page") reserve(`review:${row.targetId}`);
         // A task reminder that banners first holds the task's group, so the Git feed's assigned-task row for it folds.
@@ -7327,277 +8658,396 @@ module.exports = { ACCEPTANCE, NotificationDelivery, initialState, validateState
   documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
 
 },
-"orbit-collab-core/markdown.js": (module, exports) => {
+"orbit-core/markdown/markdown.js": (module, exports) => {
 "use strict";
+
+/**
+ * Shared Markdown scanner, structural parser, and block patcher (`V2-ARCH-07`, `V3-16`, `V3-30`).
+ * Zero plugin-specific or Node subprocess references; extensible via injected callbacks.
+ */
+
 const { createHash } = require("node:crypto");
-const fs = require("node:fs");
-const paths = require("node:path");
-const { parsePersonalTasks, isPersonalTaskPath } = __orbitUse("orbit-collab-core/personal-tasks.js");
-const { documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/document-metadata.js");
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const {
+  archivedPath,
+  hiddenPath,
+  protectedPath,
+  safePath,
+  assertPhysicalPath,
+  forgetPhysicalPaths,
+  within,
+} = __orbitUse("orbit-core/storage/vault-paths.js");
+const {
+  parseFenceOpen,
+  isFenceClose,
+  isMathFenceLine,
+  scanLineProtection,
+  safeAnchorLineIndex,
+} = __orbitUse("orbit-core/markdown/fences.js");
+const {
+  splitFrontmatter,
+  bodyEquivalent,
+  parseSimpleFrontmatterYaml,
+} = __orbitUse("orbit-core/markdown/frontmatter.js");
+
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const { LEGACY_ROOT, inStore, place, currentLayout } = __orbitUse("orbit-collab-core/store-layout.js");
-const { agentFolderOf, within: withinFolder } = __orbitUse("orbit-collab-core/vault-paths.js");
-// The layout 1 store root, kept for callers that predate layouts. Resolve places through store-layout.js (place, inStore).
-const STORE = LEGACY_ROOT;
-// Applies only while no settings.json exists; a configured scope is never changed automatically.
-const DEFAULT_SCOPE = Object.freeze({ version: 1, rosterSource: "", watchedFolders: [""],
-  excludedFolders: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration", "templates", "attachments", "tools", "memory", "guides", "materials", "collaboration", "Agent/templates", "Agent/attachments"], maxFiles: 5000, maxFileBytes: 1048576 });
-const ARCHIVE_SEGMENT = /^(?:archive|archives|archived|归档)$/i, PROTECTED_SEGMENT = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
-// Archived content is absent for every Orbit plugin: any Archive path segment, or Obsidian's Excluded files
-// (metadataCache.isUserIgnored, e.g. TeamHub's "Archive/"). Only the path is inspected, never the file.
-function archivedPath(path, app = null) {
-  if (typeof path !== "string" || !path) return false;
-  if (path.split("/").some(part => ARCHIVE_SEGMENT.test(part))) return true;
-  try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
+const STATES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+const DEFAULT_SCOPE = Object.freeze({
+  version: 1,
+  watchedFolders: Object.freeze([""]),
+  excludedFolders: Object.freeze([]),
+  maxFiles: 5000,
+  maxFileBytes: 1048576,
+});
+
+function digest(text) {
+  return createHash("sha256").update(String(text ?? "")).digest("hex");
 }
-// Hidden (dot) segments hold tool data such as .orbit-collab, .agents or .github, never collaboration notes.
-function hiddenPath(path) { return typeof path === "string" && path.split("/").some(part => part.startsWith(".")); }
-// Hidden, private and archive segments are protected: no collaboration input, completion or blocks there.
-function protectedPath(path) { return typeof path !== "string" || hiddenPath(path) || path.split("/").some(part => PROTECTED_SEGMENT.test(part)); }
-function digest(text) { return createHash("sha256").update(text).digest("hex"); }
-function stableId(text) { const h = digest(text); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`; }
-function safePath(path, extension = "md") {
-  return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
-    && (!extension || path.toLowerCase().endsWith(`.${extension}`)) && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
-    && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
-      && !/^(private|archive|archives|archived|私有|私人|归档)$/i.test(part));
+
+function stableId(text) {
+  const h = digest(text);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
-// Every check walks the path with synchronous lstat/realpath calls, and one scan, refresh or comment pass asks for the
-// same paths thousands of times. A result (pass, or the outside-the-vault error) is reused per base, path and hidden
-// roots until Identity forgets all of them, which it does on every vault create, delete and rename: a link that Obsidian
-// sees appear is checked again at once, and scans that follow edits (which change no path) check nothing again. Dot
-// folders raise no vault events, so a path through one is reused for PHYSICAL_TTL ms only; PHYSICAL_BACKSTOP bounds
-// every other result, for a change that Obsidian's file watcher missed. Unexpected filesystem errors are never cached.
-const PHYSICAL_TTL = 2000, PHYSICAL_BACKSTOP = 600000, PHYSICAL_MAX = 20000, physicalChecks = new Map();
-function forgetPhysicalPaths() { physicalChecks.clear(); }
-function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
-  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`, now = Date.now(), cached = physicalChecks.get(key);
-  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) { if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path."); return; }
-  let outside = false;
-  try { checkPhysicalPath(base, relative, allowHiddenRoots); }
-  catch (error) { if (error?.physical !== true) throw error; outside = true; }
-  if (physicalChecks.size >= PHYSICAL_MAX) physicalChecks.clear();
-  physicalChecks.set(key, { at: now, outside });
-  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
-}
-function checkPhysicalPath(base, relative, allowHiddenRoots) {
-  if (!base || !fs.existsSync(base)) return; // Synthetic adapters have no filesystem root.
-  const root = fs.realpathSync(base);
-  let candidate = paths.join(base, relative);
-  while (true) {
-    try { fs.lstatSync(candidate); break; }
-    catch (error) { if (error.code !== "ENOENT") throw error; candidate = paths.dirname(candidate); }
-  }
-  const target = fs.realpathSync(candidate); const resolved = paths.relative(root, target);
-  let visible = resolved.split(paths.sep).join("/");
-  for (const prefix of allowHiddenRoots) if (within(visible, prefix)) { visible = `Legacy${visible.slice(prefix.length)}`; break; }
-  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
-    || (resolved && !safePath(`${visible}/probe.md`))) throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
-}
-function within(path, folder) { return folder === "" || path === folder || path.startsWith(`${folder}/`); }
-// A scope folder that names an agent folder (vault-paths.js: Tools, Guides, Collaboration …) matches either spelling of its
-// first segment, so a scope written before TeamHub's 2026-11-09 restructure ("tools") still excludes Tools/; Human folders
-// compare exactly.
-function scopeWithin(path, folder) { return within(path, folder) || (agentFolderOf(folder) !== null && withinFolder(path, folder)); }
-function inScope(path, scope, managed = true) {
+
+function inScope(path, scope, { isStore = null } = {}) {
   if (!safePath(path)) return false;
-  const storeTask = managed && within(path, place("tasks")) && !path.endsWith("/README.md");
-  // Layout 2's root, collaboration/, is a default exclusion; the store's task folder is scanned whatever the scope says.
-  if (storeTask && currentLayout() === 2) return true;
-  if ((scope.excludedFolders || []).some(folder => scopeWithin(path, folder))) return false;
-  if (managed && (storeTask || isPersonalTaskPath(path))) return true;
-  if (inStore(path)) return false;
-  return (scope.watchedFolders || []).some(folder => scopeWithin(path, folder));
+  if (typeof isStore === "function" && isStore(path)) return false;
+  if ((scope?.excludedFolders || []).some(folder => within(path, folder))) return false;
+  return (scope?.watchedFolders || []).some(folder => within(path, folder));
 }
+
 function validateScope(value) {
-  if (!value || value.version !== 1) throw new Error("Unsupported collaboration scope version.");
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== 1) {
+    throw new Error("Unsupported scan scope version.");
+  }
   for (const name of ["watchedFolders", "excludedFolders"]) {
-    if (!Array.isArray(value[name]) || value[name].length > 100 || value[name].some(p => typeof p !== "string" || (p !== "" && !safePath(`${p}/scope.md`)))) throw new Error(`Invalid ${name}; use safe vault-relative folder paths.`);
+    if (!Array.isArray(value[name]) || value[name].length > 100
+      || value[name].some(p => typeof p !== "string" || (p !== "" && !safePath(`${p}/scope.md`)))) {
+      throw new Error(`Invalid ${name}; use safe vault-relative folder paths.`);
+    }
   }
-  if (value.rosterSource && !safePath(value.rosterSource)) throw new Error("Use a safe Markdown roster source path.");
-  return { ...DEFAULT_SCOPE, rosterSource: value.rosterSource || "", watchedFolders: [...new Set(value.watchedFolders)], excludedFolders: [...new Set(value.excludedFolders)] };
-}
-// Broadcast mentions (@all, @所有人, @everyone, also braced) name every roster member; they are never a login or an alias.
-const BROADCAST_TOKENS = Object.freeze(["all", "所有人", "everyone"]);
-function isBroadcastToken(token) {
-  if (typeof token !== "string") return false;
-  return BROADCAST_TOKENS.includes(token.normalize("NFKC").trim().replace(/^@/, "").replace(/^\{([^{}]*)\}$/, "$1").trim().toLowerCase());
-}
-function memberIds(members) { return [...new Set(members.map(member => String(member.id || member.login || "").toLowerCase()).filter(login => LOGIN.test(login)))]; }
-function loginList(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
-  return [...new Set(values.filter(v => typeof v === "string").map(v => v.replace(/^@/, "").toLowerCase()).filter(v => LOGIN.test(v) && !isBroadcastToken(v)))];
-}
-function ownerLogin(value) {
-  const owners = Array.isArray(value) ? value : [value];
-  if (owners.length !== 1 || typeof owners[0] !== "string") return null;
-  const login = owners[0].replace(/^@/, "").toLowerCase();
-  return LOGIN.test(login) ? login : null;
-}
-function maskLiterals(text) {
-  // Preserve UTF-16 offsets for editor/DOM consumers, including astral characters.
-  let fence = null, math = false;
-  const masked = text.split(/(?<=\n)/).map(line => {
-    const plain = line.replace(/^(?:\s{0,3}> ?)+/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
-    const marker = /^\s*(`{3,}|~{3,})(.*)/.exec(plain);
-    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; return line.replace(/[^\r\n]/g, " "); }
-    if (marker) { fence = marker[1]; return line.replace(/[^\r\n]/g, " "); }
-    if (/^\s*\$\$/.test(plain)) { if (!/^\s*\$\$.+\$\$\s*$/.test(plain)) math = !math; return line.replace(/[^\r\n]/g, " "); }
-    return math ? line.replace(/[^\r\n]/g, " ") : line;
-  }).join("");
-  return masked.replace(/(`+)[\s\S]*?\1|<!--[\s\S]*?(?:-->|$)|https?:\/\/\S+|\[\[[^\]]*\]\]|!?\[[^\]]*\]\([^)]*\)|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|(?<!\\)\$(?!\$)(?:\\.|[^$\n])+\$|\\@/g, match => " ".repeat(match.length));
-}
-function memberAliases(members) {
-  const names = new Map();
-  const add = (name, login) => {
-    if (typeof name !== "string" || !name.trim()) return;
-    const key = name.trim().normalize("NFKC").toLowerCase();
-    if (!names.has(key)) names.set(key, new Set()); names.get(key).add(login);
+  return {
+    ...DEFAULT_SCOPE,
+    watchedFolders: [...new Set(value.watchedFolders)],
+    excludedFolders: [...new Set(value.excludedFolders)],
   };
-  for (const member of members) {
-    const login = String(member.id || member.login || "").toLowerCase(); if (!LOGIN.test(login)) continue;
-    for (const name of [login, member.label, member.alias, ...(Array.isArray(member.aliases) ? member.aliases : [])]) add(name, login);
+}
+
+/**
+ * Splits a GFM table row respecting escaped pipes `\|` and inline code spans (`V3-16`).
+ */
+function splitTableCells(line) {
+  const raw = String(line ?? "").trim();
+  let start = raw.startsWith("|") ? 1 : 0;
+  let end = raw.endsWith("|") && !raw.endsWith("\\|") ? raw.length - 1 : raw.length;
+  const cells = [];
+  let current = "";
+  let inCode = false;
+  let tickLen = 0;
+
+  for (let i = start; i < end; i++) {
+    const ch = raw[i];
+    if (ch === "\\" && !inCode && i + 1 < end && raw[i + 1] === "|") {
+      current += "|";
+      i++;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 1;
+      while (i + run < end && raw[i + run] === "`") run++;
+      if (!inCode) { inCode = true; tickLen = run; }
+      else if (run === tickLen) { inCode = false; tickLen = 0; }
+      current += raw.slice(i, i + run);
+      i += run - 1;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
   }
-  return names;
+  cells.push(current.trim());
+  return cells;
 }
-function mentionSpans(text, members = []) {
-  const masked = maskLiterals(text), names = memberAliases(members), result = [];
-  // A token followed by "/" is a package scope or path (@orbit/sdk), never a person.
-  // A token directly followed by "." and a letter or digit is a file name or a domain (@name.md, @name.example), never a
-  // person; a full stop that ends the sentence ("ask @name.") still leaves the mention.
-  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu
-    : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
-  for (const match of masked.matchAll(re)) {
-    const token = members.length ? match[2] || match[3] : match[2], key = token.normalize("NFKC").toLowerCase();
-    const choices = names.get(key), from = match.index + match[1].length, to = match.index + match[0].length;
-    // A broadcast token never resolves through a login or alias. Without a roster the broadcast pass below decides,
-    // so a login-shaped prefix of a longer word (@all中文) is neither.
-    if (isBroadcastToken(token)) { if (members.length) result.push({ login: "", all: true, from, to }); continue; }
-    // An ambiguous alias (including a collision with a login) never picks a person.
-    const login = members.length ? choices ? choices.size === 1 ? [...choices][0] : null : LOGIN.test(key) ? key : null : LOGIN.test(key) ? key : null;
-    if (login) result.push({ login, from, to });
+
+const GFM_TABLE_SEP = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
+
+function isGfmTableStart(headerLine, sepLine) {
+  if (!headerLine || !sepLine) return false;
+  if (!String(headerLine).includes("|")) return false;
+  return GFM_TABLE_SEP.test(String(sepLine));
+}
+
+function calloutHeaderOf(line) {
+  const m = /^ {0,3}>\s*\[!([^\]\n]+)\]([+-]?)(?:\s+(.*))?$/.exec(String(line ?? ""));
+  if (!m) return null;
+  return { type: m[1].trim(), fold: m[2] || "", title: (m[3] || "").trim() };
+}
+
+const QUOTE_PREFIX = /^(?:\s{0,3}> ?)+/;
+const LIST_ITEM_PREFIX = /^(\s*(?:[-*+]|\d+[.)])\s+)(\[[^\]]\]\s+)?(.*)$/;
+
+function stripColumns(line, width) {
+  let col = 0;
+  let pos = 0;
+  const text = String(line ?? "");
+  while (pos < text.length && col < width) {
+    if (text[pos] === " ") {
+      col += 1;
+      pos += 1;
+    } else if (text[pos] === "\t") {
+      col += 4 - (col % 4);
+      pos += 1;
+    } else {
+      break;
+    }
   }
-  if (members.length) return result;
-  // The login pattern cannot see @所有人 or @{all}; this zero-width pass resumes right after each "@", as that pattern does.
-  for (const match of masked.matchAll(/(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu)) {
-    if (!isBroadcastToken(match[2] ?? match[3])) continue;
-    const from = match.index + match[1].length;
-    result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
+  return text.slice(pos);
+}
+
+/**
+ * Strips blockquote (`> `), list item (`- `, `- [ ] `), and continuation indentation prefixes
+ * before running fence/comment protection checks (`S4-01`).
+ */
+function scanContainerProtection(blockLines) {
+  const rawLines = Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/);
+  if (!rawLines.length) return [];
+  const dequoted = rawLines.map(line => String(line ?? "").replace(QUOTE_PREFIX, ""));
+  const listHead = LIST_ITEM_PREFIX.exec(dequoted[0] || "");
+  const listWidth = listHead ? listHead[1].replace(/\t/g, "    ").length : 0;
+  const checkboxExtra = listHead?.[2] ? listHead[2].replace(/\t/g, "    ").length : 0;
+
+  const unwrapped = dequoted.map((line, index) => {
+    if (index === 0) return listHead ? listHead[3] : line;
+    return listWidth ? stripColumns(line, listWidth) : line;
+  });
+
+  const flags = new Array(rawLines.length);
+  let fence = null;
+  let fenceExtraIndent = 0;
+  let inComment = false;
+
+  for (let i = 0; i < unwrapped.length; i++) {
+    const line = unwrapped[i];
+    const flag = {
+      protected: false,
+      fenceOpen: false,
+      fenceClose: false,
+      comment: false,
+      stripped: line,
+    };
+
+    if (fence) {
+      flag.protected = true;
+      let closeCandidate = line;
+      if (!isFenceClose(closeCandidate, fence) && fenceExtraIndent > 0) {
+        closeCandidate = stripColumns(line, fenceExtraIndent);
+      }
+      if (fence.char === "$") {
+        if (/^\s*\$\$\s*$/.test(closeCandidate)) {
+          fence = null;
+          fenceExtraIndent = 0;
+          flag.fenceClose = true;
+        }
+      } else if (isFenceClose(closeCandidate, fence)) {
+        fence = null;
+        fenceExtraIndent = 0;
+        flag.fenceClose = true;
+      }
+      flags[i] = flag;
+      continue;
+    }
+
+    if (inComment) {
+      flag.protected = true;
+      flag.comment = true;
+      if (line.includes("-->")) inComment = false;
+      flags[i] = flag;
+      continue;
+    }
+
+    if (/^\s*<!--/.test(line)) {
+      flag.protected = true;
+      flag.comment = true;
+      if (!line.includes("-->")) inComment = true;
+      flags[i] = flag;
+      continue;
+    }
+
+    let candidate = line;
+    let nextExtra = checkboxExtra;
+    if (!parseFenceOpen(candidate) && !isMathFenceLine(candidate)) {
+      const nestedList = i > 0 ? LIST_ITEM_PREFIX.exec(line) : null;
+      if (nestedList) {
+        candidate = nestedList[3];
+        nextExtra = nestedList[1].replace(/\t/g, "    ").length + (nestedList[2] ? nestedList[2].replace(/\t/g, "    ").length : 0);
+      } else if (checkboxExtra > 0 && i > 0) {
+        const extraStripped = stripColumns(line, checkboxExtra);
+        if (parseFenceOpen(extraStripped) || isMathFenceLine(extraStripped)) {
+          candidate = extraStripped;
+        }
+      }
+    }
+
+    const open = parseFenceOpen(candidate);
+    if (open) {
+      flag.protected = true;
+      flag.fenceOpen = true;
+      fence = open;
+      fenceExtraIndent = nextExtra;
+      flags[i] = flag;
+      continue;
+    }
+
+    if (isMathFenceLine(candidate)) {
+      flag.protected = true;
+      if (!/^\s*\$\$.+\$\$\s*$/.test(candidate)) {
+        flag.fenceOpen = true;
+        fence = { char: "$", length: 2, marker: "$$" };
+        fenceExtraIndent = nextExtra;
+      } else {
+        flag.fenceClose = true;
+      }
+      flags[i] = flag;
+      continue;
+    }
+
+    flags[i] = flag;
   }
-  return result.sort((a, b) => a.from - b.from);
+
+  return flags;
 }
-// A broadcast names every member in roster order, deduplicated with the other logins; without a roster it names nobody.
-function mentions(text, members = []) { return [...new Set(mentionSpans(text, members).flatMap(item => item.all ? memberIds(members) : [item.login]))]; }
-// The people a text names itself: explicit logins in order, and whether it holds a broadcast. A broadcast is never
-// expanded here, so "related to me" (relevance.js) can tell a personal mention from @all.
-function ownPeople(text, members = []) {
-  const logins = []; let all = false;
-  for (const span of mentionSpans(text, members)) { if (span.all) all = true; else if (!logins.includes(span.login)) logins.push(span.login); }
-  return { logins, all };
+
+function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1, allowedIndices = null) {
+  const flags = scanContainerProtection(blockLines);
+  const clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
+  const isSafe = idx => {
+    if (idx < 0 || idx >= blockLines.length) return false;
+    if (allowedIndices && !allowedIndices.has(idx)) return false;
+    if (flags[idx]?.protected) return false;
+    const stripped = String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim();
+    if (!stripped) return false;
+    if (parseFenceOpen(stripped) || isMathFenceLine(stripped) || /^\s*<!--/.test(stripped)) return false;
+    return true;
+  };
+  if (isSafe(clamped)) return clamped;
+  for (let i = clamped - 1; i >= 0; i--) if (isSafe(i)) return i;
+  for (let i = clamped + 1; i < blockLines.length; i++) if (isSafe(i)) return i;
+  return -1;
 }
-// The same for an `orbit_assignees` value, which resolveAssignments expands.
-function ownAssignments(value, members = []) {
-  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
-  const names = memberAliases(members), logins = []; let all = false;
-  for (const item of entries) {
-    if (typeof item !== "string") continue;
-    if (item.startsWith("@")) { const own = ownPeople(item, members); all ||= own.all; logins.push(...own.logins); continue; }
-    if (isBroadcastToken(item)) { all = true; continue; }
-    const tokens = item.trim().split(/\s+/), alias = names.has(item.trim().normalize("NFKC").toLowerCase());
-    if (!alias && tokens.some(isBroadcastToken)) { all = true; logins.push(...resolveAssignments(tokens.filter(token => !isBroadcastToken(token)), members)); }
-    else logins.push(...resolveAssignments([item], members));
-  }
-  return { logins: [...new Set(logins)], all };
-}
-function resolveAssignments(value, members = []) {
-  if (!members.length) return loginList(value);
-  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
-  const names = memberAliases(members), everyone = memberIds(members);
-  return [...new Set(entries.flatMap(item => {
-    if (typeof item !== "string") return [];
-    if (item.startsWith("@")) return mentions(item, members);
-    if (isBroadcastToken(item)) return everyone; // Checked before aliases: a member card can never claim it.
-    const key = item.trim().normalize("NFKC").toLowerCase();
-    if (names.has(key)) return names.get(key).size === 1 ? [...names.get(key)] : [];
-    return item.split(/\s+/).flatMap(login => isBroadcastToken(login) ? everyone : LOGIN.test(login) ? [login] : []);
-  }))];
-}
-function replaceMentions(text, members, roster = []) {
-  let result = text;
-  for (const span of mentionSpans(text, roster).reverse()) result = result.slice(0, span.from) + result.slice(span.to);
-  const anchor = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result);
-  const suffix = anchor?.[0] || "";
-  if (suffix) result = result.slice(0, -suffix.length);
-  return `${result.trimEnd()}${members.length ? ` ${members.map(id => `@${id}`).join(" ")}` : ""}${suffix}`;
-}
-function splitFrontmatter(raw, parseYaml) {
-  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
-  if (!match) return { properties: {}, body: raw, prefix: "", offset: 0 };
-  const properties = parseYaml(match[1]) || {};
-  if (!properties || Array.isArray(properties) || typeof properties !== "object") throw new Error("Frontmatter must be an object.");
-  return { properties, body: raw.slice(match[0].length), prefix: match[0], offset: match[0].split("\n").length - 1 };
-}
-function lineContext(text) {
-  const lines = text.split(/\r?\n/); let fence = null, yaml = lines[0] === "---", comment = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (yaml) { if (i > 0 && line === "---") yaml = false; continue; }
-    const marker = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (marker) { if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; }
-    if (line.includes("<!--")) comment = true;
-    if (line.includes("-->")) comment = false;
-  }
-  return { fence, yaml, comment };
-}
+
+/**
+ * Parses structural blocks (headings, callouts/blockquotes, GFM pipe tables, list items, paragraphs)
+ * while ignoring fenced code, display math, and HTML remarks (`V3-16`, `V3-30`).
+ */
 function structuralBlocks(lines) {
   const nodes = [];
   const indent = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
   const list = line => /^( {0,3})([-*+]|\d+[.)])\s+(.*)$/.exec(line);
   const heading = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
-  const fence = line => /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
   const quote = line => /^ {0,3}> ?/.test(line);
-  const math = line => /^ {0,3}\$\$/.test(line);
-  const trimEnd = (rows, start, end) => { while (end > start && !rows[end].text.trim()) end--; return end; };
+  const trimEnd = (rows, start, end) => {
+    while (end > start && !rows[end].text.trim()) end--;
+    return end;
+  };
   const richEnd = (rows, start) => {
-    const opening = fence(rows[start].text);
-    if (math(rows[start].text) && /^\s*\$\$.+\$\$\s*$/.test(rows[start].text)) return start;
+    const opening = parseFenceOpen(rows[start].text);
+    if (!opening && isMathFenceLine(rows[start].text) && /^\s*\$\$.+\$\$\s*$/.test(rows[start].text)) {
+      return start;
+    }
     for (let end = start + 1; end < rows.length; end++) {
-      if (opening) { const close = fence(rows[end].text); if (close && close[1][0] === opening[1][0] && close[1].length >= opening[1].length && !close[2].trim()) return end; }
-      else if (/^\s*\$\$\s*$/.test(rows[end].text)) return end;
+      if (opening) {
+        if (isFenceClose(rows[end].text, opening)) return end;
+      } else if (/^\s*\$\$\s*$/.test(rows[end].text)) {
+        return end;
+      }
     }
     return rows.length - 1;
   };
+
   const parse = (rows, parent = null) => {
-    const headings = []; let i = 0;
+    const headings = [];
+    let i = 0;
     const context = () => headings.at(-1) || parent;
     const add = (type, start, end, ownText, extra = {}) => {
-      const node = { type, start: rows[start].line, end: rows[end].line, ownText, parent: context(), ...extra }; nodes.push(node); return node;
+      const sliceLines = rows.slice(start, end + 1).map(r => r.text);
+      const localAnchor = safeBlockAnchorIndex(sliceLines, type === "list" ? 0 : sliceLines.length - 1);
+      const anchorLine = localAnchor >= 0 ? rows[start + localAnchor].line : rows[end].line;
+      const node = {
+        type,
+        start: rows[start].line,
+        end: rows[end].line,
+        anchorLine,
+        ownText,
+        parent: context(),
+        ...extra,
+      };
+      nodes.push(node);
+      return node;
     };
+
     while (i < rows.length) {
       const text = rows[i].text;
       if (!text.trim()) { i++; continue; }
-      if (fence(text) || math(text)) { i = richEnd(rows, i) + 1; continue; }
-      if (/^\s*<!--/.test(text)) { while (!rows[i].text.includes("-->") && i + 1 < rows.length) i++; i++; continue; }
-      if (indent(text) >= 4) { i++; continue; } // Standalone indented code, not a nested list.
-      const h = heading(text), setext = !h && i + 1 < rows.length && /^ {0,3}(?:=+|-+)\s*$/.test(rows[i + 1].text) && !list(text) && !quote(text);
+      if (parseFenceOpen(text) || isMathFenceLine(text)) { i = richEnd(rows, i) + 1; continue; }
+      if (/^\s*<!--/.test(text)) {
+        while (!rows[i].text.includes("-->") && i + 1 < rows.length) i++;
+        i++;
+        continue;
+      }
+      if (indent(text) >= 4) { i++; continue; }
+
+      const h = heading(text);
+      const setext = !h && i + 1 < rows.length && /^ {0,3}(?:=+|-+)\s*$/.test(rows[i + 1].text)
+        && !list(text) && !quote(text) && !isGfmTableStart(text, rows[i + 1].text);
       if (h || setext) {
         const level = h ? h[1].length : rows[i + 1].text.trim()[0] === "=" ? 1 : 2;
-        while (headings.length && headings.at(-1).level >= level) headings.pop().end = rows[Math.max(0, i - 1)].line;
-        const node = add("heading", i, rows.length - 1, h ? h[2] : text, { level }); headings.push(node); i += setext ? 2 : 1; continue;
+        while (headings.length && headings.at(-1).level >= level) {
+          headings.pop().end = rows[Math.max(0, i - 1)].line;
+        }
+        const node = add("heading", i, rows.length - 1, h ? h[2] : text, { level });
+        headings.push(node);
+        i += setext ? 2 : 1;
+        continue;
       }
+
+      if (i + 1 < rows.length && isGfmTableStart(text, rows[i + 1].text)) {
+        let end = i + 1;
+        while (end + 1 < rows.length) {
+          const next = rows[end + 1].text;
+          if (!next.trim() || !next.includes("|") || parseFenceOpen(next) || heading(next) || quote(next) || list(next)) break;
+          end++;
+        }
+        const header = splitTableCells(text);
+        add("table", i, end, header.join(" | "), { columns: header.length });
+        i = end + 1;
+        continue;
+      }
+
       if (quote(text)) {
         let end = i;
-        while (end + 1 < rows.length && (quote(rows[end + 1].text) || (!rows[end + 1].text.trim() && quote(rows[end + 2]?.text || "")))) end++;
-        const children = rows.slice(i, end + 1).map(row => ({ ...row, text: row.text.replace(/^ {0,3}> ?/, "") }));
-        const node = add("blockquote", i, end, children[0].text);
-        // A callout/quote's leading assignment is inherited by all of its children.
-        parse(children, node); i = end + 1; continue;
+        while (end + 1 < rows.length && (quote(rows[end + 1].text)
+          || (!rows[end + 1].text.trim() && quote(rows[end + 2]?.text || "")))) {
+          end++;
+        }
+        const callout = calloutHeaderOf(text);
+        const children = rows.slice(i, end + 1).map((row, idx) => ({
+          ...row,
+          text: idx === 0 && callout ? (callout.title || "") : row.text.replace(/^ {0,3}> ?/, ""),
+        }));
+        const node = add("blockquote", i, end, callout ? text.replace(/^ {0,3}> ?/, "") : children[0].text, {
+          callout: callout || null,
+        });
+        parse(callout ? children.slice(1) : children, node);
+        i = end + 1;
+        continue;
       }
+
       const marker = list(text);
       if (marker) {
-        const width = marker[0].length - marker[3].length, base = marker[1].length;
+        const width = marker[0].length - marker[3].length;
+        const base = marker[1].length;
         let end = i;
         while (end + 1 < rows.length) {
           const next = rows[end + 1].text;
@@ -7606,871 +9056,900 @@ function structuralBlocks(lines) {
         }
         end = trimEnd(rows, i, end);
         const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
-        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: row.text.replace(new RegExp(`^ {0,${width}}`), "") }));
+        const children = rows.slice(i + 1, end + 1).map(row => ({
+          ...row,
+          text: row.text.replace(new RegExp(`^ {0,${width}}`), ""),
+        }));
         const childStart = nodes.length;
-        parse(fence(marker[3]) || math(marker[3]) ? [{ text: marker[3], line: rows[i].line }, ...children] : children, node);
-        node.ownText += nodes.slice(childStart).filter(child => child.parent === node && child.type === "paragraph").map(child => `\n${child.ownText}`).join("");
-        i = end + 1; continue;
+        const firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
+        const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);
+        parse(openRich ? [{ text: firstBody, line: rows[i].line }, ...children] : children, node);
+        node.ownText += nodes
+          .slice(childStart)
+          .filter(child => child.parent === node && child.type === "paragraph")
+          .map(child => `\n${child.ownText}`)
+          .join("");
+        i = end + 1;
+        continue;
       }
+
       let end = i;
-      while (end + 1 < rows.length && rows[end + 1].text.trim() && !heading(rows[end + 1].text) && !list(rows[end + 1].text) && !quote(rows[end + 1].text)
-        && !fence(rows[end + 1].text) && !math(rows[end + 1].text) && !/^\s*<!--/.test(rows[end + 1].text)
-        && !/^ {0,3}(?:=+|-+)\s*$/.test(rows[end + 1].text) && indent(rows[end + 1].text) < 4) end++;
+      while (end + 1 < rows.length
+        && rows[end + 1].text.trim()
+        && !heading(rows[end + 1].text)
+        && !list(rows[end + 1].text)
+        && !quote(rows[end + 1].text)
+        && !parseFenceOpen(rows[end + 1].text)
+        && !isMathFenceLine(rows[end + 1].text)
+        && !/^\s*<!--/.test(rows[end + 1].text)
+        && !/^ {0,3}(?:=+|-+)\s*$/.test(rows[end + 1].text)
+        && !(end + 2 < rows.length && isGfmTableStart(rows[end + 1].text, rows[end + 2].text))
+        && indent(rows[end + 1].text) < 4) {
+        end++;
+      }
       const ownEnd = end;
-      // Adjacent display math/code belongs to the rich paragraph, including its blank separator.
       while (end + 1 < rows.length) {
-        let next = end + 1; if (!rows[next].text.trim()) next++;
-        if (next >= rows.length || (!fence(rows[next].text) && !math(rows[next].text))) break;
+        let next = end + 1;
+        if (!rows[next].text.trim()) next++;
+        if (next >= rows.length || (!parseFenceOpen(rows[next].text) && !isMathFenceLine(rows[next].text))) break;
         end = richEnd(rows, next);
       }
-      add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(row => row.text).join("\n")); i = end + 1;
+      add("paragraph", i, end, rows.slice(i, ownEnd + 1).map(row => row.text).join("\n"), { ownEnd: rows[ownEnd].line });
+      i = end + 1;
     }
   };
+
   parse(lines.map((text, line) => ({ text, line })));
-  for (const node of nodes) while (node.end > node.start && !lines[node.end].trim()) node.end--;
+  for (const node of nodes) {
+    while (node.end > node.start && !lines[node.end].trim()) node.end--;
+    const slice = lines.slice(node.start, node.end + 1);
+    const localAnchor = safeBlockAnchorIndex(slice, node.type === "list" ? 0 : node.anchorLine - node.start);
+    node.anchorLine = localAnchor >= 0 ? node.start + localAnchor : node.end;
+  }
   return nodes;
 }
-function checkState(checkbox) { return checkbox === null ? "backlog" : /x/i.test(checkbox) ? "done" : checkbox === "-" ? "canceled" : checkbox === "/" ? "in-progress" : "todo"; }
-const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
-const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
-// Obsidian Tasks priority markers, highest first; "lowest" has no Orbit level below low.
+
+function checkState(checkbox) {
+  return checkbox === null
+    ? "backlog"
+    : /x/i.test(checkbox)
+      ? "done"
+      : checkbox === "-"
+        ? "canceled"
+        : checkbox === "/"
+          ? "in-progress"
+          : "todo";
+}
+
 const PRIORITY_EMOJI = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"], ["🔽", "low"], ["⏬", "low"]];
-function emojiPriority(text) { return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || ""; }
-const TASK_KINDS = new Set(["task", "todo", "document-task"]);
-// Direct children for indentation; progress counts open or done task-like children, never mentions or canceled work.
-// relatedIds (0.1.0-dev.5) are the tasks a task is related to, in both directions: a related edge is stored once
-// (`values.related` of one side), and the other side learns it here. A task keeps what it stores even when the other
-// task is not among the records (a journal task, a note that is not indexed).
+
+function emojiPriority(text) {
+  return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || "";
+}
+
+const plainLine = text => text.replace(
+  /(`+)[^`]*?\1|<!--[\s\S]*?(?:-->|$)|\[\[[^\]]*\]\]|!?\[[^\]]*\]\([^)]*\)/g,
+  match => " ".repeat(match.length),
+);
+
+/**
+ * Extracts block context for a given 0-based file line (`V3-16`, `V3-30`).
+ */
+function lineContext(raw, targetLine, parseYaml = parseSimpleFrontmatterYaml) {
+  const source = String(raw ?? "");
+  const allLines = source.split(/\r?\n/);
+  const { body, offset } = splitFrontmatter(source, parseYaml);
+  const bodyLines = body.split(/\r?\n/);
+  const nodes = structuralBlocks(bodyLines);
+  const rel = Math.max(0, Math.min(bodyLines.length - 1, Math.trunc(targetLine) - offset));
+  const headingText = node => node.ownText
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+    .replace(/\s+\^[\w-]+\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let match = null;
+  for (const node of nodes) {
+    if (node.type === "heading") continue;
+    if (rel >= node.start && rel <= node.end) {
+      if (!match || (node.end - node.start) <= (match.end - match.start)) match = node;
+    }
+  }
+  if (!match) {
+    for (const node of nodes) {
+      if (node.type === "heading" && rel === node.start) {
+        match = { ...node, end: node.start, anchorLine: node.start };
+        break;
+      }
+    }
+  }
+  if (!match) {
+    const start = Math.max(0, rel);
+    return {
+      line: offset + start,
+      endLine: offset + start,
+      primaryLine: offset + start,
+      anchorLine: offset + start,
+      blockId: /\s\^([\w-]+)\s*$/.exec(allLines[offset + start] || "")?.[1] || "",
+      text: allLines[offset + start] || "",
+      hash: digest(allLines[offset + start] || ""),
+      structure: "line",
+      headings: [],
+    };
+  }
+
+  const absStart = offset + match.start;
+  const absEnd = offset + match.end;
+  const absAnchor = offset + Math.min(match.end, Math.max(match.start, match.anchorLine ?? match.end));
+  const slice = allLines.slice(absStart, absEnd + 1);
+  const blockText = slice.join("\n");
+  const trail = [];
+  for (let p = match.parent; p; p = p.parent) {
+    if (p.type === "heading") trail.unshift(p);
+  }
+  const blockId = /\s\^([\w-]+)\s*$/.exec(allLines[absAnchor] || allLines[absStart] || "")?.[1] || "";
+
+  return {
+    line: absStart,
+    endLine: absEnd,
+    primaryLine: absStart,
+    anchorLine: absAnchor,
+    blockId,
+    text: blockText,
+    hash: digest(blockText),
+    structure: match.type,
+    headings: trail.map(headingText).filter(Boolean),
+  };
+}
+
+function todoRecords(path, body, offset, hashes) {
+  const lines = body.split(/\r?\n/);
+  const nodes = structuralBlocks(lines);
+  const records = [];
+  const provisional = [];
+  const duplicate = new Map();
+  const headingText = node => node.ownText
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+    .replace(/\s+\^[\w-]+\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  for (const node of nodes) {
+    if (node.type !== "list" || node.checkbox === null) continue;
+    const checkbox = node.checkbox;
+    const primary = lines[node.start];
+    const nested = nodes.filter(other => other !== node && other.parent === node && (other.type === "list" || other.type === "blockquote"));
+    const inNested = lineIdx => nested.some(other => lineIdx >= other.start && lineIdx <= other.end);
+    const sliceFlags = scanContainerProtection(lines.slice(node.start, node.end + 1));
+    let effectiveEnd = node.end;
+    let foundAnchor = "";
+    let foundAnchorLine = -1;
+    let foundMarkerId = null;
+    for (let idx = node.start; idx <= node.end; idx++) {
+      if (inNested(idx) || sliceFlags[idx - node.start]?.protected) continue;
+      const lineText = lines[idx] || "";
+      const aHit = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(lineText);
+      if (aHit && !foundAnchor) {
+        foundAnchor = aHit[1];
+        foundAnchorLine = idx;
+      }
+      const idHit = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(lineText);
+      if (idHit && !foundMarkerId) foundMarkerId = idHit[1];
+    }
+    if (!foundAnchor && !foundMarkerId) {
+      const nextStandalone = /^\s*\^([A-Za-z0-9-]+)\s*$/.exec(lines[node.end + 1] || "");
+      if (nextStandalone) {
+        foundAnchor = nextStandalone[1];
+        foundAnchorLine = node.end + 1;
+        effectiveEnd = node.end + 1;
+      }
+    }
+    const block = lines.slice(node.start, effectiveEnd + 1).join("\n");
+    const blockAnchorLine = foundAnchorLine >= 0 ? foundAnchorLine : (node.anchorLine ?? node.end);
+    const anchor = foundAnchor;
+    const markerId = foundMarkerId;
+    const explicit = anchor.startsWith("orbit-") && ID.test(anchor.slice(6))
+      ? anchor.slice(6)
+      : ID.test(markerId || "")
+        ? markerId
+        : null;
+    const clean = node.ownText
+      .replace(/^\[[^\]]\]\s+/, "")
+      .replace(/<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g, "")
+      .replace(/\s+\^[\w-]+\s*$/, "");
+    const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`;
+    const nth = duplicate.get(key) || 0;
+    duplicate.set(key, nth + 1);
+    if (Buffer.byteLength(block, "utf8") > 65536) {
+      throw new Error("A checkbox block exceeds 64 KiB; split it before indexing.");
+    }
+    const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1];
+    const checkStatus = checkState(checkbox);
+    const status = /x/i.test(checkbox) ? "done" : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
+    const title = clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim().slice(0, 300) || "Untitled";
+    const trail = [];
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (parent.type === "heading") trail.unshift(parent);
+    }
+
+    const record = {
+      id: explicit || stableId(`${key}\0${nth}`),
+      kind: "task",
+      nativeKind: "todo",
+      parentId: "",
+      depth: 0,
+      values: {
+        title,
+        description: "",
+        status,
+        priority: emojiPriority(plainLine(primary)) || "none",
+        labels: [],
+        project: "",
+        cycle: "",
+        due: /📅\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "",
+        note: path,
+        parentId: "",
+        blockedBy: [],
+        archived: false,
+        rank: offset + node.start,
+      },
+      source: {
+        path,
+        ...hashes,
+        line: offset + node.start,
+        primaryLine: offset + node.start,
+        anchorLine: offset + blockAnchorLine,
+        endLine: offset + effectiveEnd,
+        blockId: anchor,
+        text: block,
+        hash: digest(block),
+        checkbox,
+        checkStatus,
+        managed: false,
+        stable: Boolean(explicit),
+        structure: "list",
+        headings: trail.map(headingText).filter(Boolean),
+      },
+      heads: [hashes.documentHash],
+    };
+    node.record = record;
+    records.push(record);
+    if (!explicit) provisional.push({ record, key, nth });
+  }
+
+  const persistent = records.filter(record => record.source.stable).map(record => record.id);
+  const used = new Set(persistent);
+  if (used.size !== persistent.length) {
+    throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
+  }
+  for (const entry of provisional) {
+    let { nth } = entry;
+    while (used.has(entry.record.id)) entry.record.id = stableId(`${entry.key}\0${++nth}`);
+    used.add(entry.record.id);
+  }
+
+  for (const node of nodes) {
+    if (!node.record) continue;
+    let parent = node.parent;
+    while (parent && !parent.record) parent = parent.parent;
+    node.record.parentId = node.record.values.parentId = parent?.record.id || "";
+    node.record.depth = parent ? parent.record.depth + 1 : 0;
+  }
+
+  return records;
+}
+
 function linkChildren(records) {
+  const TASK_KINDS = new Set(["task", "todo"]);
   const byId = new Map(records.map(record => [record.id, record]));
-  for (const record of records) { record.childIds = []; record.progress = { done: 0, total: 0 }; record.relatedIds = []; }
-  const relate = (record, id) => { if (id !== record.id && !record.relatedIds.includes(id)) record.relatedIds.push(id); };
-  for (const record of records) for (const id of Array.isArray(record.values.related) ? record.values.related : []) {
-    if (typeof id !== "string" || !id) continue;
-    relate(record, id);
-    const other = byId.get(id);
-    if (other && TASK_KINDS.has(other.nativeKind)) relate(other, record.id);
+  for (const record of records) {
+    record.childIds = [];
+    record.progress = { done: 0, total: 0 };
+    record.relatedIds = [];
+  }
+  const relate = (record, id) => {
+    if (id !== record.id && !record.relatedIds.includes(id)) record.relatedIds.push(id);
+  };
+  for (const record of records) {
+    for (const id of Array.isArray(record.values.related) ? record.values.related : []) {
+      if (typeof id !== "string" || !id) continue;
+      relate(record, id);
+      const other = byId.get(id);
+      if (other && TASK_KINDS.has(other.nativeKind)) relate(other, record.id);
+    }
   }
   for (const record of records) {
     const parent = byId.get(record.parentId || record.values.parentId || "");
     if (!parent || parent === record) continue;
     parent.childIds.push(record.id);
     if (TASK_KINDS.has(record.nativeKind) && record.values.status !== "canceled" && !record.values.archived) {
-      parent.progress.total++; if (record.values.status === "done") parent.progress.done++;
+      parent.progress.total++;
+      if (record.values.status === "done") parent.progress.done++;
     }
   }
   return records;
 }
-function scanMarkdown(path, raw, parseYaml, members = []) {
+
+function scanMarkdown(path, raw, parseYaml = parseSimpleFrontmatterYaml, { taskRecords = null, isStore = null, skipKinds = [] } = {}) {
   if (!safePath(path)) return [];
-  if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) throw new Error("Git conflict markers in source; no task edits or index overwrite allowed.");
-  const { properties: fm, body, offset } = splitFrontmatter(raw, parseYaml);
-  // Excalidraw drawings store their labels as Markdown text; they are diagrams, not tasks or mentions.
-  if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(fm, "excalidraw-plugin")) return [];
-  const lines = body.split(/\r?\n/), records = [], provisional = [], duplicate = new Map();
-  const documentHash = digest(raw), editorHash = digest(raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
-  const own = documentOwner(fm), managed = fm.orbit_kind === "task", documentTask = fm.orbit_kind === "document-task";
-  if (managed && !ID.test(fm.orbit_id || "")) throw new Error("Task note has an invalid orbit_id; preserve its source and repair the identity.");
-  if ((managed || documentTask) && fm.orbit_status !== undefined && !STATES.includes(fm.orbit_status)) throw new Error("Task note has an unsupported orbit_status.");
-  if (fm.orbit_due && (typeof fm.orbit_due !== "string" || !/^\d{4}-\d\d-\d\d$/.test(fm.orbit_due) || Number.isNaN(Date.parse(fm.orbit_due)) || new Date(fm.orbit_due).toISOString().slice(0, 10) !== fm.orbit_due)) throw new Error("Use a valid YYYY-MM-DD due date.");
-  if (fm.orbit_permission !== undefined && !["team", "participants", "owner"].includes(fm.orbit_permission)) throw new Error("Unsupported document permission; repair it before editing.");
-  const defaults = { owner: own, authors: documentAuthors(fm), documentReview: fm.status === "review", description: "", status: "backlog", assignee: "", priority: PRIORITIES.includes(fm.orbit_priority) ? fm.orbit_priority : "none",
-    permission: fm.orbit_permission || "team", editors: loginList(fm.orbit_editors), parentId: "", labels: Array.isArray(fm.orbit_labels) ? fm.orbit_labels.filter(v => typeof v === "string") : [],
-    project: String(fm.orbit_project || ""), cycle: String(fm.orbit_cycle || ""), due: String(fm.orbit_due || "").slice(0, 10), note: path,
-    decisionId: ID.test(fm.orbit_decision || "") ? fm.orbit_decision : "", blockedBy: Array.isArray(fm.orbit_blocked_by) ? fm.orbit_blocked_by.filter(v => ID.test(v)) : [], archived: fm.orbit_archived === true };
-  // Related tasks of a task note or a document task (`orbit_related`); inline items store none.
-  const relatedTasks = Array.isArray(fm.orbit_related) ? [...new Set(fm.orbit_related.filter(v => ID.test(v)))] : [];
-  const makeRecord = (id, kind, assignees, values, source) => ({ id, kind: "task", nativeKind: kind, assignees, parentId: values.parentId || "", depth: 0,
-    values: { ...defaults, ...values, assignee: assignees[0] || "" }, source: { path, documentHash, editorHash, ...source }, heads: [documentHash], conflicts: {}, history: [] });
-  const personal = (isPersonalTaskPath(path) || fm.orbit_kind === "personal-tasks" || raw.includes("<!-- orbit-tasks:")) ? parsePersonalTasks(raw) : null;
-  if (personal) {
-    for (const task of personal.tasks) {
-      const { data } = task, text = task.text.replace(/\r\n/g, "\n").replace(/\n$/, "");
-      if (data.note && !safePath(data.note)) throw new Error("Personal task has an unsafe related-note path.");
-      if (Buffer.byteLength(text, "utf8") > 65536) throw new Error("A task block exceeds 64 KiB.");
-      const line = raw.slice(0, task.start).split("\n").length - 1;
-      records.push(makeRecord(data.id, "task", data.assignees, { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line },
-        { line, endLine: line + text.split("\n").length - 1, primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1, blockId: `orbit-${data.id}`, text, hash: digest(text), checkbox: task.checkbox, checkStatus: checkState(task.checkbox), managed: true, personal: true, stable: true, structure: "task", section: task.section, headings: [], headingLink: "" }));
-    }
-    const start = raw.slice(0, personal.begin.start).split("\n").length - 1 - offset, end = raw.slice(0, personal.end.start).split("\n").length - 1 - offset;
-    for (let i = Math.max(0, start); i <= end && i < lines.length; i++) lines[i] = "";
+  if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) {
+    throw new Error("Conflict markers in source; no task edits or index overwrite allowed.");
   }
-  const nodes = structuralBlocks(lines), assignedDocument = resolveAssignments(fm.orbit_assignees, members);
-  const firstLine = lines.findIndex(line => line.trim()), declaration = lines[firstLine] || "";
-  const declared = mentions(declaration, members);
-  const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
-  if (isDeclaration) assignedDocument.push(...declared.filter(login => !assignedDocument.includes(login)));
-  // What the document's own assignment names: `orbit_assignees` and the declaration line, broadcasts not expanded.
-  const documentOwn = ownAssignments(fm.orbit_assignees, members);
-  if (isDeclaration) { const own = ownPeople(declaration, members); documentOwn.all ||= own.all; documentOwn.logins = [...new Set([...documentOwn.logins, ...own.logins])]; }
-  let document = null;
-  if (!managed && !personal && (assignedDocument.length || documentTask) && body.trim()) {
-    document = { type: "document", start: 0, end: lines.length - 1, ownText: String(fm.orbit_title || path.split("/").at(-1).replace(/\.md$/i, "")), parent: null };
-    if (isDeclaration) { const index = nodes.findIndex(node => node.start === firstLine && node.type === "paragraph" && node.end === firstLine); if (index >= 0) nodes.splice(index, 1); }
-    nodes.unshift(document); for (const node of nodes.slice(1)) if (!node.parent) node.parent = document;
+  const { properties, body, offset } = splitFrontmatter(raw, parseYaml);
+  if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(properties, "excalidraw-plugin")) {
+    return [];
   }
-  const maskedBody = maskLiterals(lines.join("\n")); let position = 0;
-  const assignmentLines = lines.map(line => { const masked = maskedBody.slice(position, position + line.length); position += line.length + 1; return masked; });
-  // Lines whose people and #decision tags belong to a node. The document is assigned only by frontmatter or its declaration.
-  for (const node of nodes) node.lines = node.type === "document" ? [] : node.type === "paragraph" ? Array.from({ length: node.end - node.start + 1 }, (_, index) => node.start + index) : [node.start];
-  // A list item owns its continuation paragraphs, so their mentions assign the item instead of adding a duplicate row.
-  for (const node of nodes) if (node.type === "paragraph" && node.parent?.type === "list") node.parent.lines.push(...node.lines);
-  const textOf = numbers => numbers.map(line => assignmentLines[line]).join("\n");
-  const claimed = (node, line) => { for (let parent = node.parent; parent; parent = parent.parent) if (parent.lines.includes(line)) return true; return false; };
-  const headingText = node => replaceMentions(node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " "), [], members).replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
-  const headingLink = node => node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim(); // Raw heading text as Obsidian links it.
-  let primaryFound = false;
-  const folded = new Set();
-  for (const node of nodes) {
-    const inherited = node.parent?.assigned || assignedDocument;
-    const assignmentText = textOf(node.lines), ownText = textOf(node.lines.filter(line => !claimed(node, line)));
-    const assigned = [...new Set([...inherited, ...mentions(assignmentText, members)])]; node.assigned = assigned;
-    const checkbox = node.checkbox ?? null, primary = lines[node.start], block = lines.slice(node.start, node.end + 1).join("\n");
-    const request = DECISION_TAG.test(assignmentText), ownRequest = DECISION_TAG.test(ownText);
-    const ownsAnchor = !["document", "blockquote"].includes(node.type), anchorText = node.type === "paragraph" ? node.ownText : primary;
-    const anchor = ownsAnchor ? /\s\^([A-Za-z0-9-]+)\s*$/.exec(anchorText)?.[1] || "" : "", markerId = ownsAnchor ? /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(anchorText)?.[1] : null;
-    const anchorLine = offset + node.start + (node.type === "paragraph" && anchor ? node.ownText.split("\n").length - 1 : 0);
-    const containerId = node.type === "document" ? fm.orbit_document_id : node.type === "blockquote" ? /<!--\s*orbit-container-id:([0-9a-f-]{36})\s*-->/.exec(primary)?.[1] : null;
-    const explicit = ID.test(containerId || "") ? containerId : anchor.startsWith("orbit-") && ID.test(anchor.slice(6)) ? anchor.slice(6) : ID.test(markerId || "") ? markerId : null;
-    if (managed && (checkbox === null || anchor !== `orbit-${fm.orbit_id}`)) continue;
-    if (managed && primaryFound) throw new Error("Task note has multiple primary anchors; preserve both and resolve before editing.");
-    if (checkbox === null && !assigned.length && !request && !(documentTask && node.type === "document")) continue;
-    const clean = node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "");
-    const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`, nth = duplicate.get(key) || 0; duplicate.set(key, nth + 1);
-    // A listed mention container (assigned document, section, list item or quote) already shows its whole text, so
-    // prose inside it is not listed again: its people join that container instead. Checkbox tasks, pinned blocks and
-    // #decision requests are still extracted, and a task never gains assignees this way. Counted above so surviving
-    // siblings keep their IDs.
-    let container = null;
-    if (!managed && checkbox === null && !explicit && !ownRequest) {
-      let parent = node.parent; while (parent && !parent.record) parent = parent.parent;
-      if (parent && ["mention", "request"].includes(parent.record.nativeKind)) container = parent;
-    }
-    if (container) {
-      for (const login of mentions(ownText, members)) if (!container.record.assignees.includes(login)) folded.add(container), (container.folded ||= new Set()).add(login);
-      // The container shows this prose as its own text, so the people it names are the container's own mentions too.
-      const own = ownPeople(ownText, members);
-      if (own.logins.length || own.all) { folded.add(container); container.foldedOwn = [...(container.foldedOwn || []), ...own.logins]; container.foldedAll ||= own.all; }
-      continue;
-    }
-    // A block that only inherits people is already inside its assigned parent's text. Count it above so surviving
-    // siblings keep their IDs, but list it only when pinned (comments, decisions or history may reference it).
-    if (!managed && checkbox === null && node.type !== "document" && !explicit && !ownRequest && !mentions(ownText, members).length) continue;
-    if (Buffer.byteLength(block, "utf8") > 65536) throw new Error("A candidate block exceeds 64 KiB; split it before indexing.");
-    const id = managed ? fm.orbit_id : explicit || stableId(`${key}\0${nth}`), assignees = managed ? assignedDocument : assigned;
-    const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1], checkStatus = checkState(checkbox);
-    const wholeTask = documentTask && node.type === "document";
-    let status = (managed || wholeTask) && STATES.includes(fm.orbit_status) ? fm.orbit_status : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
-    if (!managed && checkbox !== null && /x/i.test(checkbox)) status = "done";
-    let lead = replaceMentions(clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, ""), [], members);
-    if (node.type === "blockquote" || node.parent?.type === "blockquote") lead = lead.replace(/^\s*\[![^\]\s]+\][+-]?\s+(?=\S)/, ""); // A callout's title, not its [!type] marker.
-    lead = lead.replace(/^[\s:：,，;；、]+/, ""); // "- @alice ：每天…" is titled "每天…", not "：每天…".
-    const title = String(managed ? fm.orbit_title || clean : lead).replace(/\s+/g, " ").trim().slice(0, 300) || "Assignment";
-    const trail = []; for (let parent = node.parent; parent; parent = parent.parent) if (parent.type === "heading") trail.unshift(parent);
-    const target = node.type === "heading" ? node : trail.at(-1), priority = !managed && checkbox !== null ? emojiPriority(assignmentLines[node.start]) : "";
-    const record = makeRecord(id, wholeTask ? "document-task" : managed ? "task" : checkbox !== null ? "todo" : ownRequest || (node.type === "document" && fm.type === "decision") ? "request" : "mention", assignees,
-      { title, status, due: managed || wholeTask ? defaults.due : /📅\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "", description: managed || wholeTask ? String(fm.orbit_description || "") : "",
-        note: managed ? String(fm.orbit_related_note || "") : path, parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "", rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start, ...(priority ? { priority } : {}),
-        ...((managed || wholeTask) && relatedTasks.length ? { related: relatedTasks.filter(other => other !== id) } : {}) },
-      { line: offset + node.start, primaryLine: offset + node.start, anchorLine, endLine: offset + node.end, blockId: anchor, text: block, hash: digest(block), checkbox, managed, documentTask: wholeTask, stable: Boolean(explicit || managed), checkStatus, structure: node.type,
-        headings: trail.map(headingText).filter(Boolean), headingLink: target ? headingLink(target) : "" });
-    // A mention, a request and an inline to-do also say who their own lines name (never inherited people, never the
-    // expansion of a broadcast) and whether they hold a broadcast; `assignees` stays as every build reads it.
-    if (!managed && !wholeTask) {
-      const own = node.type === "document" ? documentOwn : ownPeople(assignmentText, members);
-      record.ownMentions = [...own.logins]; if (own.all) record.broadcast = true;
-    }
-    node.record = record; records.push(record);
-    if (!managed && !explicit) provisional.push({ record, key, nth });
-    if (managed) primaryFound = true;
+  const hashes = {
+    documentHash: digest(raw),
+    editorHash: digest(String(raw).replace(/\r\n/g, "\n").replace(/^\uFEFF/, "")),
+  };
+  if (typeof taskRecords === "function") {
+    const custom = taskRecords(path, raw, properties, hashes);
+    if (Array.isArray(custom)) return linkChildren(custom);
   }
-  if (managed && !primaryFound) throw new Error("Task note is missing its matching primary checkbox anchor; no substitute task was selected.");
-  // People mentioned inside a listed container follow its own assignees, so member filters still find it.
-  for (const node of folded) {
-    node.record.assignees = [...new Set([...node.record.assignees, ...(node.folded || [])])];
-    node.record.ownMentions = [...new Set([...node.record.ownMentions, ...(node.foldedOwn || [])])];
-    if (node.foldedAll) node.record.broadcast = true;
-  }
-  // Reserve pinned IDs before allocating transient siblings, even when they moved or changed text.
-  const persistent = records.filter(record => record.source.stable).map(record => record.id), used = new Set(persistent);
-  if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
-  for (const entry of provisional) {
-    let { nth } = entry; while (used.has(entry.record.id)) entry.record.id = stableId(`${entry.key}\0${++nth}`); used.add(entry.record.id);
-  }
-  for (const node of nodes) if (node.record && !managed && !node.record.source.documentTask) {
-    let parent = node.parent; while (parent && !parent.record) parent = parent.parent;
-    node.record.parentId = node.record.values.parentId = parent?.record.id || "";
-    node.record.depth = parent ? parent.record.depth + 1 : 0;
-  }
-  const byId = new Map(records.map(record => [record.id, record]));
-  for (const record of records) if (record.source.personal || record.source.documentTask) {
-    const seen = new Set([record.id]); let parent = byId.get(record.parentId);
-    while (parent) { if (seen.has(parent.id)) throw new Error("Task parents form a cycle."); seen.add(parent.id); record.depth++; parent = byId.get(parent.parentId); }
-  }
-  return linkChildren(records);
+  if (skipKinds.includes(properties.orbit_kind)) return [];
+  if (typeof isStore === "function" && isStore(path)) return [];
+  return linkChildren(todoRecords(path, body, offset, hashes));
 }
-function patchBlock(raw, record, patch, promote = false, members = []) {
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n"; const lines = raw.split(/\r?\n/);
+
+/**
+ * Patches a structural block (`todo` checkbox or paragraph anchor), preserving callout headers,
+ * non-Orbit inline HTML remarks (`V3-16`), and preventing anchors inside/on fenced code blocks (`V3-30`).
+ */
+function patchBlock(raw, record, patch = {}) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.split(/\r?\n/);
   const source = record.source;
-  if (digest(raw) !== source.documentHash) throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
+  if (digest(raw) !== source.documentHash) {
+    throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
+  }
   const actual = lines.slice(source.line, source.endLine + 1).join("\n");
-  if (actual !== source.text || digest(actual) !== source.hash) throw new Error("Source paragraph changed. Refresh and review before editing.");
-  if (promote) throw new Error("Acceptance creates a separate personal task; original prose is not converted.");
-  if (source.structure === "document") throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
-  if (source.structure === "blockquote") {
-    if (Object.keys(patch).length) throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
-    if (!source.stable) lines[source.line] += ` <!-- orbit-container-id:${record.id} -->`;
-    return lines.join(eol);
+  if (actual !== source.text || digest(actual) !== source.hash) {
+    throw new Error("Source paragraph changed. Refresh and review before editing.");
   }
-  const blockLines = actual.split("\n"), primaryIndex = (source.primaryLine ?? source.line) - source.line;
-  let block = blockLines[primaryIndex];
-  if (patch.title !== undefined) {
-    // Keep the mentions as written: a broadcast stays @all instead of expanding to today's roster.
-    const assigned = [...new Set(mentionSpans(block, members).map(span => span.all ? "all" : span.login))];
-    if (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title)) throw new Error("Task titles must be one nonempty line.");
-    const marker = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || /^(\s*#{1,6}\s+|(?:\s*> ?)+|\s*(?:[-*+]|\d+[.)])\s+)/.exec(block)?.[1] || "";
-    const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
-    const metadata = [...block.matchAll(/\s*<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g)].map(match => match[0]).join("");
-    block = `${marker}${patch.title.trim()}${metadata}${anchor}`;
-    if (!source.managed) block = replaceMentions(block, assigned, members);
+
+  const blockLines = actual.split("\n");
+  const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
+  const checkbox = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/;
+  const isCheckboxLine = checkbox.test(blockLines[primaryIndex]);
+
+  if (patch.title !== undefined || patch.status !== undefined) {
+    if (!isCheckboxLine) throw new Error("Source paragraph changed. Refresh and review before editing.");
   }
-  if (patch.assignees !== undefined || patch.assignee !== undefined) block = replaceMentions(block, loginList(patch.assignees ?? patch.assignee), members);
-  if (patch.status !== undefined) {
-    if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
-    if (!/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/.test(block)) throw new Error("Accept this candidate as a native task before changing status.");
-    block = block.replace(/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, `$1[${patch.status === "done" ? "x" : " "}]`).replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
-    if (!["todo", "done"].includes(patch.status)) {
+
+  if (isCheckboxLine) {
+    let block = blockLines[primaryIndex];
+    if (patch.title !== undefined && (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title))) {
+      throw new Error("Task titles must be one nonempty line.");
+    }
+    if (patch.title !== undefined && patch.title.trim() !== String(record.values?.title ?? "").trim()) {
+      const marker = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
       const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
-      block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`;
+      const annotations = [...block.matchAll(/\s*<!--[\s\S]*?-->/g)];
+      const visibleRaw = block
+        .slice(marker.length, block.length - anchor.length)
+        .replace(/\s*<!--[\s\S]*?-->/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (visibleRaw.length > 300) {
+        throw new Error("This checkbox is longer than its title shows. Edit it in its note.");
+      }
+      const preserved = annotations.map(m => m[0]).join("");
+      block = `${marker}${patch.title.trim()}${preserved}${anchor}`;
+    }
+    if (patch.status !== undefined) {
+      if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
+      block = block.replace(checkbox, `$1[${patch.status === "done" ? "x" : " "}]`).replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
+      if (!["todo", "done"].includes(patch.status)) {
+        const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
+        block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`;
+      }
+    }
+    blockLines[primaryIndex] = block;
+  }
+
+  const preferredAnchor = source.anchorLine !== undefined
+    ? source.anchorLine - source.line
+    : isCheckboxLine ? primaryIndex : blockLines.length - 1;
+  const safeIdx = safeBlockAnchorIndex(blockLines, preferredAnchor);
+  const hasOwnIdAnchor = actual.includes(`^orbit-${record.id}`) || actual.includes(`orbit-id:${record.id}`);
+
+  if (safeIdx >= 0) {
+    let anchored = blockLines[safeIdx];
+    const existingAnchor = /(?:^|\s)\^([\w-]+)\s*$/.exec(anchored);
+    if (!existingAnchor && !hasOwnIdAnchor) {
+      anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
+    } else if (existingAnchor && existingAnchor[1] !== `orbit-${record.id}` && !hasOwnIdAnchor) {
+      const head = anchored.slice(0, existingAnchor.index).trimEnd();
+      const leadIndent = /^(\s*)/.exec(anchored)?.[1] || "";
+      anchored = head
+        ? `${head} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`
+        : `${leadIndent}<!-- orbit-id:${record.id} --> ${existingAnchor[0].trimStart()}`;
+    }
+    blockLines[safeIdx] = anchored;
+  } else {
+    // Entire block is protected (e.g. a standalone code/math block): attach the anchor cleanly on a new trailing line.
+    const trailing = blockLines.at(-1) || "";
+    const existingStandalone = /^\s*\^([\w-]+)\s*$/.exec(trailing);
+    if (!existingStandalone && !hasOwnIdAnchor) {
+      const listLead = (source.structure === "list" || isCheckboxLine)
+        ? /^((?:\s{0,3}> ?)*)(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
+        : null;
+      const prefix = listLead
+        ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
+        : "";
+      blockLines.push(`${prefix}^orbit-${record.id}`);
     }
   }
-  const anchorIndex = source.blockId ? (source.anchorLine ?? source.primaryLine ?? source.line) - source.line : primaryIndex;
-  let anchored = anchorIndex === primaryIndex ? block : blockLines[anchorIndex];
-  const existingAnchor = /\s\^([\w-]+)\s*$/.exec(anchored);
-  if (!existingAnchor) anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
-  else if (existingAnchor[1] !== `orbit-${record.id}` && !actual.includes(`orbit-id:${record.id}`)) anchored = `${anchored.slice(0, existingAnchor.index).trimEnd()} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`;
-  blockLines[primaryIndex] = block; blockLines[anchorIndex] = anchored;
+
   lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
   return lines.join(eol);
 }
-module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, forgetPhysicalPaths, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, ownPeople, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
+
+module.exports = {
+  DEFAULT_SCOPE,
+  STATES,
+  digest,
+  stableId,
+  safePath,
+  archivedPath,
+  hiddenPath,
+  protectedPath,
+  assertPhysicalPath,
+  forgetPhysicalPaths,
+  within,
+  inScope,
+  validateScope,
+  splitFrontmatter,
+  bodyEquivalent,
+  splitTableCells,
+  isGfmTableStart,
+  calloutHeaderOf,
+  structuralBlocks,
+  scanContainerProtection,
+  safeBlockAnchorIndex,
+  lineContext,
+  scanMarkdown,
+  patchBlock,
+  linkChildren,
+  emojiPriority,
+  checkState,
+  scanLineProtection,
+};
 
 },
-"orbit-collab-core/vault-paths.js": (module, exports) => {
+"orbit-core/markdown/frontmatter.js": (module, exports) => {
 "use strict";
-// The agent folders of a team vault and the names they had before (Orbit Collab 0.1.0, TeamHub's restructure of
-// 2026-11-09). TeamHub capitalizes its agent folders like Archive: memory/ became Memory/, guides/ and materials/ became
-// Guides/, tools/ became Tools/, and so on. Members update at different times, and on macOS and Windows a renamed folder
-// can keep its old spelling on a device whose copy still holds an untracked file in it (Git writes the new files into the
-// folder that is already there). So code never assumes one spelling: it asks the vault which folder exists and compares the
-// first segment of a path without regard to case.
-//
-// Pure helpers with no Obsidian imports: plugins pass the names of the vault root's children (`rootNames(app)`), Node tools
-// (Orbit Sync's engine, the agent bridge, tests) pass `fs.readdirSync(vaultRoot)`.
 
-// Every agent folder by key: the current name first, then earlier names that a vault may still use, newest first.
-const AGENT_FOLDERS = Object.freeze({
-  archive: Object.freeze(["Archive"]),
-  attachments: Object.freeze(["Attachments", "attachments"]),
-  store: Object.freeze(["Collaboration", "collaboration"]),
-  guides: Object.freeze(["Guides", "guides", "materials"]),
-  memory: Object.freeze(["Memory", "memory"]),
-  templates: Object.freeze(["Templates", "templates"]),
-  tools: Object.freeze(["Tools", "tools"]),
-});
-// Folders inside an agent folder that code addresses. They keep lowercase technical names in every layout.
-const TEAM_CONFIG = "obsidian"; // <tools>/obsidian: shared plugin settings, team layout, sync.json
-const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]); // <attachments>/Inbox: files dropped into notes wait here
+/**
+ * Linear frontmatter splitter, equivalence checker (`V3-16`), and bounded YAML key scanner (`PERF-04`).
+ */
 
-const lower = value => String(value).toLowerCase();
-const firstSegment = path => String(path || "").split("/")[0];
+const MAX_FRONTMATTER_LINE = 4096;
 
-function namesOf(key) {
-  const names = AGENT_FOLDERS[key];
-  if (!names) throw new Error(`Unknown agent folder ${key}.`);
-  return names;
+/**
+ * Parses a YAML scalar/list line without catastrophic regex backtracking (`PERF-04`).
+ */
+function parseYamlKeyLine(line) {
+  const text = String(line ?? "");
+  if (!text || text.length > MAX_FRONTMATTER_LINE) return null;
+  if (/^\s*(?:#|$)/.test(text) || /^\s+-\s/.test(text)) return null;
+  const colon = text.indexOf(":");
+  if (colon <= 0) return null;
+  const rawKey = text.slice(0, colon);
+  if (/^\s/.test(rawKey)) return null;
+  const key = rawKey.trim().replace(/^["']|["']$/g, "");
+  if (!key) return null;
+  const rest = text.slice(colon + 1).trim();
+  return { key, rest };
 }
-// The spelling this vault uses for an agent folder: the child of the vault root whose name matches one of the folder's
-// names without regard to case (the current name wins over an earlier one), else the current name.
-function resolveTop(rootNames, key) {
-  const names = namesOf(key), present = new Map();
-  for (const name of rootNames || []) if (typeof name === "string" && !present.has(lower(name))) present.set(lower(name), name);
-  for (const name of names) if (present.has(lower(name))) return present.get(lower(name));
-  return names[0];
+
+/**
+ * Bounded linear YAML frontmatter key/scalar parser for environments without external YAML libs.
+ */
+function parseSimpleFrontmatterYaml(yamlText) {
+  const result = {};
+  const lines = String(yamlText ?? "").split(/\r?\n/);
+  let currentListKey = null;
+  for (const line of lines) {
+    if (line.length > MAX_FRONTMATTER_LINE) {
+      currentListKey = null;
+      continue;
+    }
+    const item = /^\s+-\s*(.*)$/.exec(line);
+    if (item && currentListKey) {
+      const val = item[1].trim().replace(/^["']|["']$/g, "");
+      if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
+      result[currentListKey].push(val);
+      continue;
+    }
+    const kv = parseYamlKeyLine(line);
+    if (!kv) {
+      if (!/^\s*(?:#|$)/.test(line)) currentListKey = null;
+      continue;
+    }
+    const { key, rest } = kv;
+    if (rest === "" || rest === "[]") {
+      result[key] = rest === "[]" ? [] : [];
+      currentListKey = rest === "" ? key : null;
+      continue;
+    }
+    currentListKey = null;
+    if (rest === "true") result[key] = true;
+    else if (rest === "false") result[key] = false;
+    else if (rest === "null" || rest === "~") result[key] = null;
+    else if (/^-?\d+(?:\.\d+)?$/.test(rest)) result[key] = Number(rest);
+    else if (rest.startsWith("[") && rest.endsWith("]")) {
+      result[key] = rest
+        .slice(1, -1)
+        .split(",")
+        .map(part => part.trim().replace(/^["']|["']$/g, ""))
+        .filter(Boolean);
+    } else {
+      result[key] = rest.replace(/^["']|["']$/g, "");
+    }
+  }
+  return result;
 }
-// The names of the vault root's children in an Obsidian app (folders and files), without touching the disk.
-function rootNames(app) {
-  const children = app?.vault?.getRoot?.()?.children;
-  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
+
+/**
+ * Splits BOM + YAML frontmatter block cleanly from Markdown body.
+ */
+function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
+  const source = String(raw ?? "");
+  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+  if (!match) {
+    // Handle empty frontmatter block (`---\n---`).
+    const emptyMatch = /^(?:\uFEFF)?---\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+    if (!emptyMatch) {
+      return { properties: {}, frontmatter: "", hasFrontmatter: false, body: source, prefix: "", offset: 0 };
+    }
+    const body = source.slice(emptyMatch[0].length);
+    return {
+      properties: {},
+      frontmatter: "",
+      hasFrontmatter: true,
+      body,
+      prefix: emptyMatch[0],
+      offset: emptyMatch[0].split(/\r?\n/).length - 1,
+    };
+  }
+  const properties = typeof parseYaml === "function" ? parseYaml(match[1]) || {} : {};
+  if (!properties || Array.isArray(properties) || typeof properties !== "object") {
+    throw new Error("Frontmatter must be an object.");
+  }
+  const body = source.slice(match[0].length);
+  return {
+    properties,
+    frontmatter: match[1],
+    hasFrontmatter: true,
+    body,
+    prefix: match[0],
+    offset: match[0].split(/\r?\n/).length - 1,
+  };
 }
-// <tools>/obsidian as this vault spells it.
-function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
-// A file in <tools>/obsidian, for example teamConfigPath(names, "sync.json").
-function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
-// <attachments>/Inbox as this vault spells it (the inbox keeps the spelling of its parent's generation).
-function attachmentInbox(rootNamesList) {
-  const top = resolveTop(rootNamesList, "attachments");
-  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
-}
-// Which agent folder a path is in (its key), or null. Compares the first segment without regard to case.
-// Scope checks ask this for every excluded folder of every path, so the names are looked up in one map.
-const AGENT_KEYS = new Map();
-for (const [key, names] of Object.entries(AGENT_FOLDERS)) for (const name of names) if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
-function agentFolderOf(path) {
-  const top = lower(firstSegment(path));
-  if (!top) return null;
-  return AGENT_KEYS.get(top) ?? null;
-}
-// Whether `path` is `folder` or inside it, with the first segment compared without regard to case and the rest exactly.
-function within(path, folder) {
-  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
-  const [pathTop, ...pathRest] = path.split("/"), [folderTop, ...folderRest] = folder.split("/");
-  if (lower(pathTop) !== lower(folderTop)) return false;
-  const rest = pathRest.join("/"), wanted = folderRest.join("/");
-  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
-}
-// The same path with its first segment spelled as the vault spells that agent folder (for vault lookups by exact path).
-function spellAs(path, rootNamesList) {
-  const key = agentFolderOf(path);
-  if (!key) return path;
-  const segments = String(path).split("/");
-  segments[0] = resolveTop(rootNamesList, key);
-  return segments.join("/");
+
+/**
+ * Compares Markdown bodies modulo frontmatter, BOM, CRLF vs LF, and trailing blank lines (`V3-16`).
+ */
+function bodyEquivalent(a, b, parseYaml = null) {
+  const extract = text => {
+    const { body } = splitFrontmatter(text, parseYaml);
+    return body.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  };
+  return extract(a) === extract(b);
 }
 
 module.exports = {
-  AGENT_FOLDERS, TEAM_CONFIG, ATTACHMENT_INBOX,
-  resolveTop, rootNames, teamConfigFolder, teamConfigPath, attachmentInbox, agentFolderOf, within, spellAs,
+  MAX_FRONTMATTER_LINE,
+  parseYamlKeyLine,
+  parseSimpleFrontmatterYaml,
+  splitFrontmatter,
+  bodyEquivalent,
 };
 
 },
-"orbit-collab-core/document-metadata.js": (module, exports) => {
+"orbit-core/storage/vault-paths.js": (module, exports) => {
 "use strict";
 
-// Keep this module independent of core/markdown: both consume these helpers.
-const { normalizePriority } = __orbitUse("orbit-collab-core/permissions.js");
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
-function normalizedLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(login) ? login : null;
-}
-function authorValues(fm) {
-  // Presence, not truthiness, is authoritative. Author: [] deliberately has no authors.
-  const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
-  return Array.isArray(value) ? value : [value];
-}
-function documentAuthors(fm = {}) {
-  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
-}
-function canonicalAuthors(fm = {}) {
-  // Writers must not silently discard malformed contributors while appending.
-  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
-    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
-  }
-  const values = authorValues(fm);
-  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
-  return [...new Set(values.map(normalizedLogin))];
-}
-function documentOwner(fm = {}) {
-  // Invalid explicit ownership fails closed; contributors never grant ownership.
-  if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
-  if (has(fm, "Author")) return null;
-  return normalizedLogin(fm?.orbit_author);
-}
-function documentLogins(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
-  return [...new Set(values.map(normalizedLogin).filter(Boolean))];
-}
-function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
-// Shared document policy record for canEdit/assertCanEdit. Absent orbit_permission means team, as for tasks;
-// contributor (Author) edits pass "owner" as the stricter fallback.
-function documentPolicy(fm = {}, fallback = "team") {
-  fm = fm || {};
-  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
-    assignees: documentLogins(fm.orbit_assignees) };
+/**
+ * Shared vault path validation and physical symlink-containment guards (`V2-ARCH-07`).
+ */
+
+const PHYSICAL_TTL = 2000;
+const PHYSICAL_BACKSTOP = 600000;
+const PHYSICAL_MAX = 20000;
+const physicalChecks = new Map();
+
+function normalizePath(value) {
+  return String(value ?? "").replace(/\\/g, "/");
 }
 
-module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy };
+function within(target, folder) {
+  if (typeof target !== "string" || typeof folder !== "string") return false;
+  if (folder === "") return true;
+  return target === folder || target.startsWith(`${folder}/`);
+}
 
-},
-"orbit-collab-core/personal-tasks.js": (module, exports) => {
-"use strict";
-// This module owns only delimited task blocks. Text outside those blocks is never regenerated.
-const { createHash } = require("node:crypto");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
-// half-initialized core.
-const safeNotePath = path => __orbitUse("orbit-collab-core/core.js").safeNotePath(path);
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
-const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
-// Generated lines are a shared data format: every member's device must write identical bytes, so these labels
-// and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
-const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
-const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
-// The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
-const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
-const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
-const hash = text => createHash("sha256").update(text).digest("hex");
-const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
-const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
-const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
-function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
-// One readable line under the checkbox; machine data stays in the metadata comment. Same-note parents use a block link
-// that survives status moves; other notes are linked by vault path so Obsidian can update them on rename.
-function metaLine(data, context = {}) {
-  const parts = [], parent = data.parentId ? context.parent : null;
-  if (parent?.title) parts.push(`${LABEL.parent}：${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
-  if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
-  if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
-  if (data.due) parts.push(`${LABEL.due}：${data.due}`);
-  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
-  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
-  if (data.sourceId && data.note) {
-    const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
-    const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
-    // Obsidian matches heading links after replacing its reserved link characters with spaces.
-    const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
-    parts.push(`${LABEL.source}：${noteLink(shown ? `${name} › ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
+const ARCHIVE_FOLDER_SEGMENT = /^(?:archive|archives|archived|归档)$/i;
+const EXCLUDED_FOLDER_SEGMENT = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
+
+function archivedPath(path, app = null) {
+  if (typeof path !== "string" || !path) return false;
+  if (path.split("/").some(part => ARCHIVE_FOLDER_SEGMENT.test(part))) return true;
+  try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
+}
+
+function hiddenPath(path) {
+  return typeof path === "string" && path.split("/").some(part => part.startsWith("."));
+}
+
+function protectedPath(path, { extraProtectedPrefixes = [] } = {}) {
+  if (typeof path !== "string" || hiddenPath(path)) return true;
+  if (path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part))) return true;
+  return extraProtectedPrefixes.some(prefix => within(path, prefix));
+}
+
+function safePath(path, extension = "md") {
+  return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
+    && (!extension || path.toLowerCase().endsWith(`.${extension}`))
+    && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
+    && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
+      && !EXCLUDED_FOLDER_SEGMENT.test(part));
+}
+
+function forgetPhysicalPaths() {
+  physicalChecks.clear();
+}
+
+function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
+  let fs;
+  let paths;
+  try {
+    fs = require("node:fs");
+    paths = require("node:path");
+  } catch {
+    return;
   }
-  return parts.length ? `${parts.join(" · ")} ${META}` : "";
-}
-// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
-function staleParentLabel(text, title) {
-  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
-  if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
-  const shown = line.slice(prefix.length);
-  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
-}
-function parentContext(parsed, data, context = {}) {
-  if (!data.parentId || context.parent !== undefined) return context;
-  const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
-  return { ...context, parent: parent ? { title: parent.data.title, path: context.path || "", blockId: `orbit-${parent.data.id}` } : null };
-}
-// The meta line lives between the checkbox and the first managed region. Insert it only there and never touch a
-// handwritten line; ambiguous copies are left alone.
-function metaEdit(block, task, meta, eol) {
-  const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
-  const to = region ? from + region.index : task.closeStart - task.start;
-  const hits = [...block.slice(from, to).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
-  if (hits.length > 1) return null;
-  if (hits.length) {
-    const start = from + hits[0].index; let end = start + hits[0][0].length; if (block[end] === "\n") end++;
-    const text = meta ? `${meta}${eol}` : "";
-    return block.slice(start, end) === text ? null : { start, end, text };
-  }
-  if (!meta) return null;
-  const previous = block.slice(0, to).replace(/\r?\n$/, ""), blank = !previous.slice(previous.lastIndexOf("\n") + 1).trim();
-  return { start: to, end: to, text: blank ? `${meta}${eol}` : `${eol}${meta}${eol}` };
-}
-function stableJson(value) {
-  const sorted = item => Array.isArray(item) ? item.map(sorted) : item && typeof item === "object"
-    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
-  return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
-}
-// A member's task list: 任务与待办.md directly in a folder named "<alias> (@<login>)", wherever the member root puts it
-// (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
-const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
-const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
-// A period page beside it (0.1.0-dev.5): "已完成任务 <YYYY> Q<n>.md" holds the closed tasks that the owner's device rolled
-// out of the live file, as a whole member task document (`orbit_kind: personal-tasks`, the same region and blocks), so
-// every build indexes them with the same IDs. Vault data, not UI text; the name holds no archive word, because sources
-// under an archive segment are never scanned.
-const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
-function isLiveTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
-function isRolledTaskPath(path) { return typeof path === "string" && ROLLED_FILE.test(path); }
-// A member task document by its path: the live file or one of its period pages.
-function isPersonalTaskPath(path) { return isLiveTaskPath(path) || isRolledTaskPath(path); }
-// The period page of a task last changed at `at` (ms), beside the member task document `path`: by quarter, on the team
-// clock (UTC+08:00), so every device of the member names the same page.
-function rolledTaskPath(path, at) {
-  const time = new Date(at + TEAM_OFFSET_MS), folder = path.slice(0, path.lastIndexOf("/") + 1);
-  return `${folder}${ROLLED_NAME} ${time.getUTCFullYear()} Q${Math.floor(time.getUTCMonth() / 3) + 1}.md`;
-}
-// A period page's own name, for its heading.
-function rolledTitle(path) { return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, ""); }
-function validateMetadata(data) {
-  if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
-  if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
-  if (!LOGIN.test(data.owner || "") || typeof data.title !== "string" || !data.title.trim() || data.title.length > 300 || /[\r\n\0]/.test(data.title)) throw new Error("Invalid personal task owner or title.");
-  for (const field of ["assignees", "editors"]) if (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(login => !LOGIN.test(login))) throw new Error(`Invalid personal task ${field}.`);
-  if (!["team", "participants", "owner"].includes(data.permission) || !["none", "low", "medium", "high", "urgent"].includes(data.priority)) throw new Error("Invalid personal task priority or permission.");
-  if (data.parentId !== undefined && (typeof data.parentId !== "string" || (data.parentId && !ID.test(data.parentId)))) throw new Error("Invalid personal task parentId.");
-  for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
-  for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
-  for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
-  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
-  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
-  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
-  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
-  if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
-  // Optional related tasks (0.1.0-dev.5): task IDs, stored once on the task the member was editing; the index gives both
-  // sides `relatedIds`. The readable meta line never shows them. Builds before 0.1.0-dev.5 do not read the field and
-  // keep it when they rewrite the metadata ({ ...data, ...patch }).
-  if (data.related !== undefined && (!Array.isArray(data.related) || data.related.length > 100 || data.related.some(id => !ID.test(id) || id === data.id) || new Set(data.related).size !== data.related.length)) throw new Error("Invalid personal task related tasks.");
-  if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
-  if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
-  // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
-  // fields and keep them when they rewrite the metadata ({ ...data, ...patch }).
-  for (const field of ["createdAt", "updatedAt"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 40 || !Number.isFinite(Date.parse(data[field])))) throw new Error(`Invalid personal task ${field}.`);
-  for (const field of ["createdBy", "updatedBy"]) if (data[field] !== undefined && !LOGIN.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
-}
-function uniqueLine(raw, text, required = true) {
-  let fence = null;
-  const hits = [...raw.matchAll(/^.*$/gm)].filter(match => {
-    const line = match[0].replace(/\r$/, ""), marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; return false; }
-    if (marker) { fence = marker[1]; return false; }
-    return line === text;
-  });
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
-}
-function contentRange(block) {
-  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false), end = uniqueLine(block, "<!-- orbit-content:end -->", false);
-  if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
-  return begin ? { start: begin.end, end: end.start } : null;
-}
-function commentRange(block, id) {
-  const openings = [...block.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
-  const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false);
-  if (!openings.length && !end) return null;
-  if (openings.length !== 1 || openings[0][1] !== id || !end) throw new Error("Invalid projected comment delimiters.");
-  const match = openings[0], start = match.index, from = start + match[0].length + (block[start + match[0].length] === "\n" ? 1 : 0);
-  if (from > end.start || hash(block.slice(from, end.start)) !== match[2]) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
-  return { start, end: end.end, from, to: end.start };
-}
-function parsePersonalTasks(raw) {
-  const begin = uniqueLine(raw, BEGIN, false), end = uniqueLine(raw, END, false);
-  if (!begin && !end) return null;
-  if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
-  const headings = [...raw.slice(begin.end, end.start).matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
-  if (headings.length !== STATUSES.length || headings.some((heading, index) => heading.status !== STATUSES[index])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
-  const tasks = [], ids = new Set();
-  const markers = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
-  if ([...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
-  for (const match of markers) {
-    const data = JSON.parse(match[1]); validateMetadata(data);
-    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
-    const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`);
-    if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
-    const section = headings.findLast(heading => heading.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
-    const block = raw.slice(start, close.end), inner = raw.slice(metadataEnd, close.start);
-    const anchors = [...inner.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
-    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
-    if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(inner, anchors[0][0].split(/\r?\n/)[0]); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block), primaryOffset = metadataEnd + anchors[0].index - start;
-    if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
-    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
-      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
-  }
-  const endings = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
-  if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
-  return { begin, end, headings, tasks };
-}
-function emptyRegion(eol = "\n") {
-  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
-}
-function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
-function taskBlock(data, content = "", eol = "\n", context = {}) {
-  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(content)) throw new Error("Task content contains reserved managed delimiters.");
-  const meta = metaLine(data, context);
-  return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
-}
-// New blocks and status moves go to the top of their section (0.1.0), below the heading and its blank line, so the
-// newest task reads first. Builds before 0.1.0 append at the end of the section; both orders parse the same.
-function insertBlock(raw, block, status) {
-  const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
-  if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
-  const eol = eolOf(raw), limit = parsed.headings[index + 1]?.start ?? parsed.end.start;
-  let at = Math.min(parsed.headings[index].end, limit);
-  if (raw.startsWith(eol, at) && at + eol.length <= limit) at += eol.length;
-  return raw.slice(0, at) + block + eol + raw.slice(at);
-}
-function appendTask(raw, data, content = "", context = {}) {
-  const eol = eolOf(raw);
-  if (!parsePersonalTasks(raw)) raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
-  const parsed = parsePersonalTasks(raw);
-  if (parsed.tasks.some(task => task.data.id === data.id)) throw new Error("Task already exists; nothing was overwritten.");
-  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status);
-}
-function updatePersonalTask(raw, id, patch, context = {}) {
-  const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(item => item.data.id === id);
-  if (!task) throw new Error("Personal task no longer exists.");
-  const eol = eolOf(raw), data = { ...task.data, ...patch };
-  delete data.description; delete data.assignee;
-  if (patch.assignee !== undefined && patch.assignees === undefined) data.assignees = patch.assignee ? [patch.assignee] : [];
-  let block = task.text; const edits = [];
-  if (patch.description !== undefined) {
-    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(patch.description)) throw new Error("Task content contains reserved managed delimiters.");
-    const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
-    edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
-  }
-  // Replace only the primary checkbox line, never any subordinate checklist or prose.
-  if (patch.title !== undefined || patch.status !== undefined) {
-    const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
-    edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
-  }
-  const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, context)), eol);
-  if (meta) edits.push(meta);
-  for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
-  block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
-  if (data.status !== task.section) {
-    // Take the separator line that insertion added with the block, so repeated moves do not pile up blank lines.
-    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
-    return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
-  }
-  return raw.slice(0, task.start) + block + raw.slice(task.end);
-}
-// Takes whole task blocks out of a member task document: { raw, blocks } with the text that remains and the blocks
-// ({ data, text }) in their order. A block leaves with the separator line that insertion added, like a status move.
-function removeBlocks(raw, ids) {
-  const parsed = parsePersonalTasks(raw), wanted = new Set(ids), tasks = (parsed?.tasks || []).filter(task => wanted.has(task.data.id));
-  if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
-  let next = raw;
-  for (const task of [...tasks].reverse()) {
-    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
-    next = next.slice(0, task.start) + next.slice(end);
-  }
-  return { raw: next, blocks: tasks.map(task => ({ data: task.data, text: task.text })) };
-}
-// Puts whole blocks (from removeBlocks) into a member task document, each in the section of its status, in their order.
-// The text of a block is kept byte for byte: description, comments and their digest move as they are.
-function insertBlocks(raw, blocks) {
-  const parsed = parsePersonalTasks(raw);
-  if (!parsed) throw new Error("Missing task region or invalid status.");
-  const known = new Set(parsed.tasks.map(task => task.data.id));
-  if (blocks.some(block => known.has(block.data.id))) throw new Error("Task already exists; nothing was overwritten.");
-  if (blocks.some(block => block.text.includes("\r\n") !== (eolOf(raw) === "\r\n") && block.text.includes("\n"))) throw new Error("The two task notes use different line endings; nothing was moved.");
-  let next = raw;
-  for (const block of [...blocks].reverse()) next = insertBlock(next, block.text, block.data.status);
-  return next;
-}
-function projectComments(comments, taskId, eol = "\n") {
-  const items = comments.filter(record => record.values.taskId === taskId);
-  if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
-  const byId = new Map(items.map(record => [record.id, record]));
-  const depth = (record, seen = new Set()) => {
-    if (seen.has(record.id)) throw new Error("Comment parents form a cycle."); seen.add(record.id);
-    const parent = record.values.parentId;
-    if (!parent) return 0;
-    if (!byId.has(parent)) throw new Error("Comment parent is missing or belongs to another task.");
-    return 1 + depth(byId.get(parent), seen);
-  };
-  for (const record of items) depth(record);
-  const children = new Map();
-  for (const record of items) { const parent = record.values.parentId || ""; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
-  for (const list of children.values()) list.sort((a, b) => createdAt(a).localeCompare(createdAt(b)) || a.id.localeCompare(b.id));
-  // Deleted comments are omitted; one keeps a bare placeholder only while live replies still hang below it.
-  const visible = new Map(), shown = record => {
-    if (!visible.has(record.id)) visible.set(record.id, !record.values.deleted || (children.get(record.id) || []).some(shown));
-    return visible.get(record.id);
-  };
-  const lines = [];
-  const emit = (parent = "", level = 0) => {
-    for (const record of children.get(parent) || []) {
-      const value = record.values, indent = "  ".repeat(level);
-      if (!LOGIN.test(value.owner || "") || typeof value.text !== "string") throw new Error("Invalid journal comment projection.");
-      if (!shown(record)) continue;
-      if (value.deleted) lines.push(`${indent}- ${LABEL.deleted}`);
-      else {
-        const time = teamTime(createdAt(record)), head = `${indent}- @${value.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(value.text);
-        if (/^\s*(?:`{3,}|~{3,}|\$\$|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(rows[0])) lines.push(head, `${indent}  `, ...rows.map(line => `${indent}  ${line}`));
-        else lines.push(`${head}${rows[0]}`, ...rows.slice(1).map(line => `${indent}  ${line}`));
-      }
-      emit(record.id, level + 1);
+  if (!base || !fs.existsSync(base)) return;
+  const root = fs.realpathSync(base);
+  let candidate = paths.join(base, relative);
+  while (true) {
+    try {
+      fs.lstatSync(candidate);
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      const parent = paths.dirname(candidate);
+      if (parent === candidate) break;
+      candidate = parent;
     }
-  };
-  emit(); return lines.length ? `${LABEL.comments}：${eol}${lines.join(eol)}${eol}` : "";
-}
-function createdAt(record) {
-  const history = Array.isArray(record.history) ? record.history : [];
-  const at = (history.find(event => Array.isArray(event.parents) && !event.parents.length) || history[0])?.at;
-  return typeof at === "string" ? at : "";
-}
-function teamTime(at) { const time = Date.parse(at); return Number.isFinite(time) ? new Date(time + TEAM_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ") : ""; }
-function commentRows(text) {
-  // Escape managed delimiters and this task's anchor; close a dangling fence so it cannot hide the delimiters below.
-  const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
-  let fence = null;
-  for (const row of rows) {
-    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(row); if (!marker) continue;
-    if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
   }
-  if (fence) rows.push(fence);
-  return rows;
+  const target = fs.realpathSync(candidate);
+  const resolved = paths.relative(root, target);
+  let visible = resolved.split(paths.sep).join("/");
+  for (const prefix of allowHiddenRoots) {
+    if (within(visible, prefix)) {
+      visible = `Hidden${visible.slice(prefix.length)}`;
+      break;
+    }
+  }
+  if (resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || (resolved && !safePath(`${visible}/probe.md`))) {
+    throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+  }
 }
-function syncComments(raw, id, comments) {
-  const task = parsePersonalTasks(raw)?.tasks.find(item => item.data.id === id);
-  if (!task) throw new Error("Personal task no longer exists.");
-  const eol = eolOf(raw), projected = projectComments(comments, id, eol), range = commentRange(task.text, id), content = contentRange(task.text);
-  if (range && content && range.start < content.end && range.end > content.start) throw new Error("Projected comments overlap user-editable content; nothing was overwritten.");
-  if (range && task.primaryStart - task.start >= range.start && task.primaryStart - task.start < range.end) throw new Error("Projected comments overlap the primary checkbox.");
-  const next = `<!-- orbit-comments:begin ${id} ${hash(projected)} -->${eol}${projected}<!-- orbit-comments:end ${id} -->${eol}`;
-  if (range && task.text.slice(range.start, range.end) === next) return raw;
-  if (!range && !projected) return raw;
-  const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
-  return raw.slice(0, start) + next + raw.slice(end);
+
+function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`;
+  const now = Date.now();
+  const cached = physicalChecks.get(key);
+  if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) {
+    if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path.");
+    return;
+  }
+  let outside = false;
+  try {
+    checkPhysicalPath(base, relative, allowHiddenRoots);
+  } catch (error) {
+    if (error?.physical !== true) throw error;
+    outside = true;
+  }
+  if (physicalChecks.size >= PHYSICAL_MAX) physicalChecks.clear();
+  physicalChecks.set(key, { at: now, outside });
+  if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };
+
+function safeNotePath(path, excludedPattern = EXCLUDED_FOLDER_SEGMENT) {
+  return safePath(path, "md") && path.length > 3
+    && path.split("/").every(part => !excludedPattern.test(part));
+}
+
+function parentFolders(path) {
+  const parts = String(path || "").split("/").slice(0, -1);
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    out.push(parts.slice(0, i + 1).join("/"));
+  }
+  return out;
+}
+
+module.exports = {
+  normalizePath,
+  within,
+  archivedPath,
+  hiddenPath,
+  protectedPath,
+  safePath,
+  safeNotePath,
+  forgetPhysicalPaths,
+  assertPhysicalPath,
+  parentFolders,
+};
 
 },
-"orbit-collab-core/core.js": (module, exports) => {
+"orbit-core/collab/core.js": (module, exports) => {
 "use strict";
 
-const { randomUUID } = require("node:crypto");
+/**
+ * Focused barrel entry for Orbit Collab journal core (`V2-ARCH-02`).
+ * Re-exports split sub-modules while preserving legacy dynamic path getters.
+ */
+
+const constants = __orbitUse("orbit-core/collab/core-constants.js");
+const tally = __orbitUse("orbit-core/collab/decisions-tally.js");
+const pack = __orbitUse("orbit-core/collab/pack.js");
+const { Journal, gitIgnores, loginFromEmail, readIdentity } = __orbitUse("orbit-core/collab/journal.js");
+const { newId } = __orbitUse("orbit-core/runtime/ids.js");
+
+module.exports = {
+  Journal,
+  newId,
+  validLogin: constants.validLogin,
+  loginFromEmail,
+  readIdentity,
+  safeNotePath: constants.safeNotePath,
+  parseDecisionBlock: tally.parseDecisionBlock,
+  tallyDecision: tally.tallyDecision,
+  definitionChangedAt: tally.definitionChangedAt,
+  STATUSES: constants.STATUSES,
+  PRIORITIES: constants.PRIORITIES,
+  project: constants.project,
+  validateFields: constants.validateFields,
+  receiptEnvelope: constants.receiptEnvelope,
+  flagEnvelope: constants.flagEnvelope,
+  adminReceiptEnvelope: constants.adminReceiptEnvelope,
+  LEGACY_ROOT: constants.LEGACY_ROOT,
+  PURGEABLE: constants.PURGEABLE,
+  FLAGGABLE: constants.FLAGGABLE,
+  MAX_ACTIVE_EVENTS: constants.MAX_ACTIVE_EVENTS,
+  gitIgnores,
+  DEFINITION: constants.DEFINITION,
+  RECHECK_FIELDS: constants.RECHECK_FIELDS,
+  LINK_RELATIONS: constants.LINK_RELATIONS,
+  DECISION_FORMAT: constants.DECISION_FORMAT,
+  TEAM_DEFAULTS: constants.TEAM_DEFAULTS,
+  validateTeam: constants.validateTeam,
+  validateDevice: constants.validateDevice,
+  tiebreakSince: tally.tiebreakSince,
+  latestWith: tally.latestWith,
+  stampAfter: constants.stampAfter,
+  decisionState: tally.decisionState,
+  voteDeadline: tally.voteDeadline,
+  TALLY_FIELDS: constants.TALLY_FIELDS,
+  EXTENSION_DAYS: constants.EXTENSION_DAYS,
+  MAX_EXTENSIONS: constants.MAX_EXTENSIONS,
+  VOTE_GRACE_MS: constants.VOTE_GRACE_MS,
+  eventPath: constants.eventPath,
+  // Expose pack/tally helpers for direct consumers
+  packIndex: pack.packIndex,
+  packBody: pack.packBody,
+  settleTimes: pack.settleTimes,
+};
+
+for (const [name, get] of Object.entries({
+  ROOT: constants.ROOT_OF,
+  PURGED_ROOT: constants.PURGED_OF,
+  FLAGS_ROOT: constants.FLAGS_OF,
+  PACKS_ROOT: constants.PACKS_OF,
+  TEAM_PATH: constants.TEAM_OF,
+  DEVICES_ROOT: constants.DEVICES_OF,
+  ADMIN_ROOT: constants.ADMIN_OF,
+})) {
+  Object.defineProperty(module.exports, name, { get, enumerable: true });
+}
+
+},
+"orbit-core/runtime/ids.js": (module, exports) => {
+"use strict";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * Generates a RFC 4122 v4 UUID using Web Crypto first and Node crypto as fallback.
+ */
+function newId() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  const crypto = require("node:crypto");
+  return crypto.randomUUID();
+}
+
+function isUuid(value) {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
+module.exports = {
+  newId,
+  isUuid,
+  UUID_RE,
+};
+
+},
+"orbit-core/collab/journal.js": (module, exports) => {
+"use strict";
+
+/**
+ * Journal persistence engine for Orbit Collab (`V2-ARCH-02`, `V3-34`).
+ */
+
 const { execFile } = require("node:child_process");
 const fs = require("node:fs");
 const paths = require("node:path");
-const { assertPhysicalPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
-const { PERMISSIONS, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
-const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
+const { newId, isUuid } = __orbitUse("orbit-core/runtime/ids.js");
+const { safePath, safeNotePath, assertPhysicalPath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const { monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
+const { place, currentLayout, within, recordAt, recordName } = __orbitUse("orbit-core/collab/store-layout.js");
+const coreConst = __orbitUse("orbit-core/collab/core-constants.js");
+const { assertCanEdit } = __orbitUse("orbit-core/collab/permissions.js");
+const tallyMod = __orbitUse("orbit-core/collab/decisions-tally.js");
+const packMod = __orbitUse("orbit-core/collab/pack.js");
 
-const { place, recordAt, recordName, currentLayout, monthFolder } = __orbitUse("orbit-collab-core/store-layout.js");
+const {
+  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
+  DECISION_FORMAT, EDITING_OFF, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED, eventPath, parentOf,
+  VERSION, MAX_ACTIVE_EVENTS, MAX_SAFE_EVENTS, MAX_RECORD_EVENTS, MAX_BYTES, MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
+  PACK_MISSING, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
+  UUID, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
+  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS,
+  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, NONE, inBatches,
+  plain, ensure, validLogin, text, array, iso, stampAfter, stable, validId,
+  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
+  TEAM_DEFAULTS, validateTeam, teamOf, validateDevice, project,
+  isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+} = coreConst;
 
-// Store places resolve at call time by the vault's layout (store-layout.js): layout 1 keeps them in Agent/collaboration/,
-// layout 2 in collaboration/log/ and collaboration/team/ (events by month).
-const ROOT_OF = () => place("events");
-const LEGACY_ROOT = ".orbit-collab/events";
-// Deletion receipts: content-free files naming the records hidden from every view. Their events stay in `events/` (or a
-// history pack) and Git, so removing a receipt restores them. Receipts written before 2026-10-21 came with removed events.
-const PURGED_OF = () => place("purged");
-const PURGEABLE = ["comment", "decision"];
-// Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
-// predate flags never read this folder and show the record as before. A "tiebreak" flag (decision format 2) also
-// carries the tie-breaker's `choice`; the owner's device then closes the vote with it.
-const FLAGS_OF = () => place("flags");
-const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
-// Team settings and device readiness (Identity reads and writes both). Builds before decision format 2 never read them.
-const TEAM_OF = () => place("team");
-const DEVICES_OF = () => place("devices");
-// The highest decision format this build reads. Format 2 adds definition edits, decision links and tie-break flags;
-// every build of this core accepts them, and writes them only once team.json switches the team to format 2.
-const DECISION_FORMAT = 2;
-const EDITING_OFF = "Decision editing is not switched on for this team yet.";
-const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
-const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
-// Admins change others' comments in everything but their words.
-const ADMIN_WORDS = "Admins can change others' comments but never their words.";
-// Admin receipts: content-free files naming the admin behind an event written in an owner's name (see Journal.mutate).
-// Builds before this one never read this folder; the event alone is what every build since 0.0.3 accepts.
-const ADMIN_OF = () => place("admin");
-const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
-// History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
-// immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
-// the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
-const PACKS_OF = () => place("packs");
-// Where an event file goes: events/<id>.json in layout 1, log/events/<YYYY-MM>/<id>.json (the UTC month of `at`) in 2.
-const eventPath = (event) => recordAt("events", event.id, event.at);
-const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
-const VERSION = 1;
-// Writes stop only for a runaway active set (loose events of visible records); deleting and packing free room, and the
-// patches that let a topic settle stay allowed.
-const MAX_ACTIVE_EVENTS = 50000;
-const MAX_RECEIPT_ENTITIES = 10000;
-// mutate refuses a record's 1,001st event, and loading flags such a record as read-only; a record above the safety limit
-// is left out on its own. Neither ever blocks the journal.
-const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
-const MAX_BYTES = 65536;
-const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
-// Days before a settled decision or thread, and a deletion, are packed; shorter under pressure (settleTimes).
-const SETTLE_DAYS = 180, HIDDEN_DAYS = 30, DAY = 86400000;
-const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
-const INVALID_PACK = "Invalid history pack.";
-const INVALID_REQUEST = "Invalid request for older history.";
-const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
-const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
-const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
-const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-// Layout-neutral: the diagnostic's path names the folder.
-const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-// A UUID string; RegExp.test alone would accept a one-element array.
-const isUuid = (value) => typeof value === "string" && UUID.test(value);
-const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-const FIELDS = {
-  member: ["label", "aliases"],
-  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
-  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
-  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
-  reaction: ["commentId", "value"],
-  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved"],
-  view: ["name", "filters", "groupBy", "sortBy"],
-};
-// Optional additive fields keep every pre-upgrade event valid and byte-exact.
-const OPTIONAL = {
-  member: { aliases: [] }, task: { parentId: "", permission: "team", editors: [] },
-  decision: { priority: "none", permission: "team", editors: [], links: [] }, comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
-};
-// A decision's definition: its owner may change it in place under decision format 2 (later events may set these fields;
-// kept option IDs never change). Older builds treat these fields as immutable and reject such events.
-const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-// The fields whose change marks earlier ballots pre-edit and asks the voters to look again and vote (the tally, the
-// decision-edited reminder and feed row): what was voted on. A new deadline, quorum or voter list asks nobody to vote
-// again; a ballot that an eligibility or deadline change rejects is void instead.
-const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
-// The definition fields that decide which ballots count and when voting ends (all but the question): a vote changed in
-// them after a deadline step ends at that change at the earliest (voteDeadline).
-const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-// Decision format 2 (rule 7): a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in
-// steps of 3 days. Every device computes the steps; nothing is written for them.
-const EXTENSION_DAYS = 3;
-// Decision format 2 only (0.1.0-dev.5). A vote steps at most this many times; when the last step ends unanswered too, the
-// vote ends and waits for its owner. And a deadline settles only after this grace period, so a ballot cast just before it
-// on another device can sync first: until then the vote is being counted (decisionState `counting`), nothing extends and
-// no ballot is taken. Orbit Decisions waits the same two minutes before a tie-break (results.js GRACE_MS).
-const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
-const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
-// Option IDs, ballot choices and outcomes share one shape.
-const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-// Decision links: tasks and pages are plain links; another decision is superseded, followed or related.
-const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
-const MAX_LINKS = 50;
-const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
-const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-const clone = (value) => JSON.parse(JSON.stringify(value));
-// Freezes a JSON value and everything in it; returns the value.
-function freeze(value) {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
-  }
-  return value;
+const {
+  validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince, extensionOf, latestWith,
+  decisionState, tiebreakSince, tiebreakOf, parseDecisionBlock,
+} = tallyMod;
+
+const {
+  textBytes, packIndex, packBody, references, refKeys, touchKeys, settleTimes,
+} = packMod;
+
+function extensionFlagEnvelope(flag) {
+  const keys = "actor,at,deadline,entities,extensions,flag,id,reason,schema,since";
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && flag.flag === "extension", "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && flag.entities[0][0] === "decision" && validId("decision", flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+  ensure(iso(flag.deadline) && Number.isInteger(flag.extensions) && flag.extensions >= 1 && flag.extensions <= MAX_EXTENSIONS, "Invalid extension flag.");
+  ensure(["empty", "quorum"].includes(flag.reason) && typeof flag.since === "string" && (flag.since === "" || iso(flag.since)), "Invalid extension flag.");
 }
-// The journal reads files that are new, changed or have no stat this many at a time (READ_BATCH). Its device-local cache
-// (Journal.cacheDir) is written a few seconds after the load that changed it, and the files taken from it are read again
-// in the background once a session (Journal.verify).
-const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
-// Runs `work` over `items`, `size` at a time. `work` handles its own failures.
-async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
-const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-function ensure(condition, message) { if (!condition) throw new Error(message); }
-function validLogin(value) { return typeof value === "string" && /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/.test(value); }
+
 function loginFromEmail(email) {
   if (typeof email !== "string") return null;
   const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
   const login = match?.[1]?.toLowerCase();
   return validLogin(login) ? login : null;
 }
+
 function readIdentity(basePath) {
   return new Promise((resolve, reject) => {
     execFile("git", ["-C", basePath, "rev-parse", "--show-toplevel"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (error, stdout) => {
       if (error) return reject(new Error("Cannot read this vault's Git repository. Git must be installed and the vault must be a repository."));
-      // Do not borrow a parent repository's identity for a nested, unrelated vault.
       const { resolve: resolvePath } = require("node:path");
       const { realpathSync } = require("node:fs");
       try { ensure(realpathSync(resolvePath(stdout.trim())) === realpathSync(resolvePath(basePath)), "The vault must be the Git repository root."); }
@@ -8482,597 +9961,7 @@ function readIdentity(basePath) {
     });
   });
 }
-function safeNotePath(path) {
-  return typeof path === "string" && path.length > 3 && path.length <= 1024 && /\.md$/i.test(path)
-    && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path) && path === path.trim()
-    && path.split("/").every((part) => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
-      && !/^(?:private|archive|archives|archived|私有|私人|归档)$/i.test(part));
-}
-function newId() { return randomUUID(); }
-function text(value, max, name, nonempty = false) {
-  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
-}
-function array(value, max, check, name) {
-  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
-}
-function iso(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
-  catch { return false; }
-}
-// Now, or 1 ms after the latest of `times` (ISO times or epoch milliseconds) when that is later. A time more than a day
-// ahead (a device whose clock is far off) is ignored rather than followed.
-function stampAfter(...times) {
-  const now = Date.now();
-  let floor = now;
-  for (const time of times) {
-    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
-    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
-  }
-  return new Date(floor).toISOString();
-}
-function date(value) {
-  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
-  catch { return false; }
-}
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-function validId(kind, id) {
-  if (kind === "member") return validLogin(id);
-  if (["ballot", "reaction"].includes(kind)) {
-    if (typeof id !== "string") return false;
-    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  }
-  return typeof id === "string" && UUID.test(id);
-}
-function validateFields(kind, values, full = false) {
-  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
-  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
-  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
-  for (const [key, value] of Object.entries(values)) {
-    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
-    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? 300 : 120, key, true);
-    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
-    else if (["project", "cycle"].includes(key)) text(value, 120, key);
-    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
-    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
-    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
-    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
-    else if (key === "editors") array(value, 100, validLogin, key);
-    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
-    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
-    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
-    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
-    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
-    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
-    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
-    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
-    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
-    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
-    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
-    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
-    else if (key === "options") {
-      array(value, 20, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
-        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= 200, key);
-      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2–20 distinct options.");
-    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
-    else if (key === "eligible") array(value, 500, validLogin, key);
-    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
-    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
-    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
-    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
-    else if (key === "links") {
-      // Task and decision targets are UUIDs (the scanner's candidate IDs share the shape); pages are note paths.
-      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
-        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
-      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
-    }
-    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
-    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
-    else if (key === "filters") {
-      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
-      Object.values(value).forEach((item) => text(item, 300, "filter"));
-    }
-  }
-  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
-  if (kind === "comment" && full) {
-    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
-    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
-    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
-  }
-}
-// Rules of a complete record that need its ID.
-function validateRecord(kind, id, values) {
-  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
-}
-// A marked admin event (an admin's write into another member's record, written by 0.0.9 only) carries `admin: true`;
-// nothing else may appear there. Later builds never write the mark (builds before 0.0.9 reject it) but keep reading it.
-const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
-// An admin receipt names the admin behind an event that the journal wrote in the record owner's name. Exact keys, no
-// content: logins, IDs and the event's time.
-function adminReceiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
-  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
-    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
-}
-function envelope(event) {
-  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
-  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
-  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
-  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
-  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
-  validateFields(event.entity, event.patch);
-  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
-}
-// A receipt lists [entity, entityId] pairs and never their content. Events of a listed record, including
-// late ones from a device that edited it before syncing the deletion, are ignored instead of blocking writes.
-function receiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
-  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
-}
-// A tiebreak flag alone carries `choice` (an option ID or "other").
-function flagEnvelope(flag) {
-  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
-  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
-    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
-  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
-}
-// Team settings (`team.json`): validated and normalized, or an error that names the problem. Unknown keys are refused.
-// `changedBy` and `changedAt` name who wrote the file last and when (both or neither).
-const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
-const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
-function validateTeam(value) {
-  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
-    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
-  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
-    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
-  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
-  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
-    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
-  const changed = has(value, "changedBy");
-  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
-    "Team settings name who changed them last and when together (changedBy, changedAt).");
-  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
-    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
-}
-// The settings the journal applies (from Identity's `team()`): an invalid value means no tie-breaker and format 1.
-function teamOf(value) {
-  const team = plain(value) ? value : {};
-  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
-}
-// A device's readiness record (`devices/<login>--<device>.json`), written by builds that read decision format 2.
-const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
-function validateDevice(value, file) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
-    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
-    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
-  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
-  return value;
-}
-function project(kind, id, events) {
-  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
-  const byId = new Map(events.map((event) => [event.id, event]));
-  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
-  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
-  const root = roots[0];
-  const owner = root.actor;
-  for (const genesis of roots) {
-    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
-    validateFields(kind, genesis.patch, true);
-    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
-    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
-    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
-  }
-  // Causal order, parents first (every parent present, no cycle), in time linear in the history: records up to the
-  // safety limit project without per-event ancestor sets.
-  const children = new Map(), waiting = new Map();
-  for (const event of events) {
-    for (const parentId of event.parents) {
-      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(event);
-    }
-    waiting.set(event.id, event.parents.length);
-  }
-  const order = [], ready = events.filter((event) => !event.parents.length);
-  while (ready.length) {
-    const event = ready.pop();
-    order.push(event);
-    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
-  }
-  ensure(order.length === events.length, "Cyclic event history.");
-  for (const event of events) {
-    // A marked event never creates a record and exists only for comments, decisions and tasks. Who is an admin is the
-    // write path's guard (Journal.mutate), as for tasks: the projection cannot know the list deterministically.
-    const admin = event.admin === true;
-    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
-    if (kind !== "task") ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
-    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
-    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
-    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
-    if (event.parents.length) {
-      ensure(!has(event.patch, "owner"), "Owner is immutable.");
-      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
-    }
-  }
-  const allParents = new Set(events.flatMap((event) => event.parents));
-  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
-  // The fields written below each event (children first): a write is the latest for its field when no descendant
-  // writes that field again.
-  const below = new Map();
-  for (let index = order.length - 1; index >= 0; index--) {
-    const fields = new Set();
-    for (const child of children.get(order[index].id) || []) {
-      for (const field of Object.keys(child.patch)) fields.add(field);
-      for (const field of below.get(child.id)) fields.add(field);
-    }
-    below.set(order[index].id, fields);
-  }
-  const values = {};
-  const conflicts = {};
-  for (const field of ["owner", ...FIELDS[kind]]) {
-    const latest = events.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
-    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
-    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
-    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
-  }
-  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
-  // Fieldwise convergence may create combinations that never existed in one edit.
-  // Leave them visible but block appending/tallying until an explicit full repair.
-  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
-  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
-}
-// `deadline` is when voting ends (voteDeadline: the stored one, or under decision format 2 a later step).
-function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
-  const values = decision.values;
-  ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
-  ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
-  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
-  ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
-  if (ballot.withdrawn) {
-    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
-    return;
-  }
-  ensure(ballot.choices.length > 0 && (values.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
-  const allowed = new Set([...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])]);
-  ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
-  ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
-}
-// The time of the latest change of `fields` (by default what a decision asks), or "" when they never changed: the
-// latest event (in causal order) that set one of them to a value its parents did not hold. A patch that repeats a value
-// changes nothing.
-function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
-  const events = decision?.history || [], states = new Map(), CONFLICT = {};
-  let latest = "";
-  if (events.length < 2) return latest;
-  for (const event of causalOrder(events)) {
-    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
-    let changed = false;
-    for (const field of fields) {
-      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
-      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
-      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
-    }
-    states.set(event.id, state);
-    if (changed && event.at > latest) latest = event.at;
-  }
-  return latest;
-}
-// Why the current definition rejects a well-formed ballot ("" when it does not). The ballot stays in the journal; it is
-// left out of the counts with this reason until its voter casts it again. A ballot later than `deadline` (when voting
-// ended) is void.
-function voidReason(values, actor, choices, at, deadline = values.closesAt) {
-  if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
-  if (deadline && Date.parse(at) > Date.parse(deadline)) return "deadline";
-  const options = new Set(values.options.map((item) => item.id));
-  if (choices.some((choice) => choice !== "other" && !options.has(choice))) return "option-removed";
-  if (choices.includes("other") && !values.allowOther) return "other-disabled";
-  if (values.mode !== "multiple" && choices.length > 1) return "mode";
-  return "";
-}
-// Counts the valid ballots under the current definition. `ballots` lists the counted ones with their latest time and
-// whether they predate the latest definition change (`preEdit`); `void` lists ballots the definition now rejects, with
-// the reason; `excluded` counts everything not counted (void, withdrawn, conflicted or invalid). `result` is what ending
-// the vote yields: a single-choice vote's unique top option (`winner`) or its top options (`tied`), only when someone
-// voted (`empty`) and the quorum is met (`belowQuorum`); a multiple-choice vote's result is its counts. `deadline` is
-// when voting ends ("" for never), by default the stored one; decisionState passes the computed one (voteDeadline).
-// `format` is the team's decision format (1 by default). Under format 2 "Other" never wins or ties as one answer, because
-// it counts different answers under one key: when it leads a single-choice vote, alone or level with an option, the
-// result has `other: true` and neither `winner` nor `tied`, and the owner decides (decisionState `waiting: "owner"`).
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
-  const values = decision.values;
-  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
-    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
-  if (Object.keys(decision.conflicts).length) return tally;
-  const ends = deadline === undefined ? values.closesAt : deadline;
-  for (const item of values.options) tally.counts[item.id] = 0;
-  if (values.allowOther) tally.counts.other = 0;
-  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
-  tally.editedAt = definitionChangedAt(decision);
-  const seen = new Set();
-  for (const ballot of ballots) {
-    if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
-    let actor, at;
-    try {
-      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
-      actor = ballot.values.owner;
-      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
-      validateFields("ballot", ballot.values, true);
-      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
-      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
-    } catch { tally.excluded++; continue; }
-    seen.add(actor);
-    const { choices, otherText, withdrawn } = ballot.values;
-    // Withdrawn and malformed ballots count nothing, whatever the definition says.
-    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
-    const reason = voidReason(values, actor, choices, at, ends);
-    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
-    tally.voters++;
-    for (const choice of choices) tally.counts[choice]++;
-    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
-  }
-  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
-  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
-  tally.quorumMet = tally.voters >= values.quorum;
-  const result = tally.result;
-  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
-  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
-    // Explicit order (options, then Other): object keys would put numeric option IDs first.
-    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
-    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
-    if (format >= DECISION_FORMAT && leaders.includes("other")) result.other = true;
-    else if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
-  }
-  return tally;
-}
-// When voting ends, as every device computes it from the records it has: the stored deadline; under decision format 2,
-// while nobody or fewer voters than the quorum had voted by a deadline step (each valid ballot counted at its latest
-// change), the next step 3 days later, up to the first step after `now`. A vote whose owner changed what it counts
-// (TALLY_FIELDS) after the step that ends it ends at that change instead, so the ballots cast until then count. Returns
-// `deadline` ("" for none), the number of steps taken (`extensions`) and why the last one was taken (`unanswered`:
-// "empty", "quorum" or ""). A step is decided only once its grace period has passed (VOTE_GRACE_MS): until then the
-// deadline stays where it is, so no ballot of the next step is taken while a ballot cast in time may still arrive. After
-// MAX_EXTENSIONS steps the vote ends at its last deadline, answered or not (`unanswered` then says why it waits).
-function voteDeadline(record, ballots, format, now) {
-  const values = record.values, closesAt = values.closesAt;
-  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
-  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
-  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
-  let at = Date.parse(closesAt), extensions = 0, unanswered = "", counted = 0;
-  while (at + VOTE_GRACE_MS <= now) {
-    while (counted < times.length && times[counted] <= at) counted++;
-    if (counted > 0 && counted >= values.quorum) break;
-    unanswered = counted ? "quorum" : "empty";
-    if (extensions >= MAX_EXTENSIONS) break;
-    // After the last ballot nothing changes any more: straight on to the first step whose grace period has not passed.
-    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
-    at += steps * length; extensions += steps;
-  }
-  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
-}
-// A decision's vote as every device computes it from the records it has (`ballots`: any list that holds its ballots);
-// nothing in it is ever written by itself. `phase` is "draft", "voting" (before `deadline`, or without one until the owner
-// ends it), "ended" (from `deadline` on) or "closed" (ended by its owner). `deadline` and `extensions` come from
-// voteDeadline, for a closed vote as it stood when its owner ended it. `tally` counts the ballots up to the deadline, and
-// `result` is its result. `outcome` is the owner's for a closed vote; for an ended one the top option of a single-choice
-// vote, or for a tie the choice of the tie-break that counts (`record.tiebreak`); a multiple-choice vote's result is its
-// counts (`outcome` ""). `decidedBy` says where the result came from: "votes", "tiebreak", "owner" or "" (none yet).
-// `waiting` names who has to act: "tiebreak" (the tie-breaker, for a tie without a tie-break that counts) or "owner" (for
-// a vote that nobody or too few answered by its deadline under decision format 1, which never moves its deadline, or for
-// a record with unresolved conflicts, `conflicted`; under decision format 2 also for a vote that stayed unanswered through
-// its last step, and for a single-choice vote that "Other" leads, `result.other`). `counting` is true under decision
-// format 2 for the grace period after the deadline (VOTE_GRACE_MS): the phase stays "voting", yet no ballot is taken and
-// nothing is settled or extended until it has passed. `team` is Identity's `team()` (format 1 without one); `now` is a
-// time in milliseconds or a Date.
-function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
-  const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
-  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
-    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
-  if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
-    if (values.status === "draft") state.phase = "draft";
-    else if (values.status === "closed") state.phase = "closed";
-    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
-    if (state.conflicted) state.waiting = "owner";
-    return state;
-  }
-  // A closed vote counts as it stood when its owner ended it, also the ballots of a step then running.
-  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
-  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
-  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
-  const result = state.result = state.tally.result;
-  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
-  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
-  else if (state.deadline && time >= Date.parse(state.deadline)) {
-    state.phase = "ended";
-    if (result.empty || result.belowQuorum) state.waiting = "owner";
-    else if (result.kind === "multiple") state.decidedBy = "votes";
-    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
-    else if (result.other) state.waiting = "owner";
-    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
-    else state.waiting = "tiebreak";
-  }
-  return state;
-}
-// The options tied when voting ended, if it had ended by `time` (voteDeadline at that time); none otherwise.
-function tiedAt(record, ballots, team, time) {
-  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
-  if (!deadline || time < Date.parse(deadline)) return [];
-  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
-}
-// When the current round of voting started: the latest event that set the status to open ("" when none did).
-function openedAt(record) {
-  let latest = "";
-  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
-  return latest;
-}
-// A tie-break answers the vote as it stood after its last opening and its last definition change (any definition field:
-// a new deadline, quorum or voter list can change the tie too); a tiebreak flag counts only when written after both.
-function tiebreakSince(record) {
-  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
-  return opened > changed ? opened : changed;
-}
-// The latest event of a history that wrote `field`, in causal order (an event after its parents; equal depths by
-// time), so events written in the same millisecond or by devices with different clocks never swap; null when none did.
-function latestWith(history, field) {
-  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
-  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
-  let latest = null;
-  for (const event of history || []) {
-    if (!has(event.patch || {}, field)) continue;
-    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
-    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
-  }
-  return latest;
-}
-// The tie-break that counts for a decision: the latest tiebreak flag by its tie-breaker (team.json's, else the
-// decision's owner) written after `tiebreakSince`, once voting had ended by the flag's own time, with one of the options
-// tied then. Each flag is checked at its own time, so the answer never depends on when a device loads. A flag that no
-// longer counts lets the tie-breaker record a new one. While the vote is open, a flag by anyone else is ignored with a
-// notice.
-function tiebreakOf(record, flags, team, notes, ballots = []) {
-  if (record.kind !== "decision") return null;
-  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
-  let found = null;
-  for (const flag of flags) {
-    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
-    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
-    // Flags arrive earliest first, so the last valid one wins.
-    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
-  }
-  return found;
-}
-function parseDecisionBlock(source) {
-  ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
-  const value = JSON.parse(source);
-  ensure(plain(value) && Object.keys(value).length === 1 && UUID.test(value.id), "Expected JSON containing only a UUID id.");
-  return value;
-}
 
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
-// A review decision of an agent page, recognized by its own shape (as in reminders.js).
-const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
-const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-const keyOf = (event) => `${event.entity}/${event.entityId}`;
-const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
-// The topics of a packed record: one name, or an array when it was packed under several.
-const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
-// Byte length of a one-line pack file; a checkout that turned the final newline into CRLF still matches.
-const textBytes = (text) => Buffer.byteLength(text.endsWith("\r\n") ? `${text.slice(0, -2)}\n` : text, "utf8");
-const TOPIC_KINDS = Object.freeze({ decision: ["decision", "ballot", "comment", "reaction"], thread: ["comment", "reaction"], hidden: Object.keys(FIELDS) });
-// Topic entries of a pack: kind, id, last event time and the records whose events the pack holds, plus a decision's
-// status (and review: true for a review decision) or a thread's document path and task. Returns "kind/id" → topic.
-function packTopics(topics) {
-  ensure(Array.isArray(topics) && topics.length > 0 && topics.length <= MAX_PACK_EVENTS, INVALID_PACK);
-  const records = new Map(), names = new Set();
-  for (const topic of topics) {
-    ensure(plain(topic) && has(TOPIC_KINDS, topic.kind), INVALID_PACK);
-    const extra = topic.kind === "decision" ? ["status", ...(has(topic, "review") ? ["review"] : [])] : topic.kind === "thread" ? ["path", "taskId"] : [];
-    ensure(Object.keys(topic).sort().join(",") === ["id", "kind", "last", "records", ...extra].sort().join(",") && isUuid(topic.id) && iso(topic.last), INVALID_PACK);
-    if (topic.kind === "decision") ensure(["draft", "open", "closed"].includes(topic.status) && (!has(topic, "review") || topic.review === true), INVALID_PACK);
-    if (topic.kind === "thread") ensure((topic.path === "" || safePath(topic.path)) && (topic.taskId === "" || (typeof topic.taskId === "string" && UUID.test(topic.taskId))), INVALID_PACK);
-    ensure(Array.isArray(topic.records) && topic.records.length > 0 && topic.records.length <= MAX_PACK_EVENTS && !names.has(`${topic.kind}:${topic.id}`), INVALID_PACK);
-    names.add(`${topic.kind}:${topic.id}`);
-    for (const item of topic.records) {
-      // A record belongs to exactly one topic of a pack.
-      ensure(Array.isArray(item) && item.length === 2 && TOPIC_KINDS[topic.kind].includes(item[0]) && validId(item[0], item[1]) && !records.has(`${item[0]}/${item[1]}`), INVALID_PACK);
-      records.set(`${item[0]}/${item[1]}`, `${topic.kind}:${topic.id}`);
-    }
-  }
-  return records;
-}
-function packHeader(value, file, keys, suffix) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === keys && value.schema === VERSION && isUuid(value.id) && validLogin(value.actor) && iso(value.at), INVALID_PACK);
-  ensure(file === `${value.id}${suffix}`, "History pack ID does not match filename.");
-}
-function packIndex(index, file) {
-  packHeader(index, file, "actor,at,bytes,count,id,schema,topics", ".index.json");
-  ensure(Number.isSafeInteger(index.count) && index.count > 0 && index.count <= MAX_PACK_EVENTS && Number.isSafeInteger(index.bytes) && index.bytes > 0 && index.bytes <= MAX_PACK_BYTES, INVALID_PACK);
-  packTopics(index.topics);
-  return index;
-}
-// A body holds complete events exactly as their loose files did, sorted by ID and unique; its topics list every record
-// it holds exactly once and nothing else. With its index, both must describe the same pack.
-function packBody(body, text, file, index = null) {
-  packHeader(body, file, "actor,at,events,id,schema,topics", ".json");
-  ensure(textBytes(text) <= MAX_PACK_BYTES, "History pack is too large.");
-  ensure(Array.isArray(body.events) && body.events.length > 0 && body.events.length <= MAX_PACK_EVENTS, INVALID_PACK);
-  const listed = packTopics(body.topics), held = new Set();
-  let previous = "";
-  for (const event of body.events) {
-    envelope(event);
-    ensure(typeof event.id === "string" && event.parents.every((parent) => typeof parent === "string") && event.id > previous && listed.has(keyOf(event)), INVALID_PACK);
-    ensure(Buffer.byteLength(`${JSON.stringify(event, null, 2)}\n`, "utf8") <= MAX_BYTES, "Event is too large.");
-    previous = event.id; held.add(keyOf(event));
-  }
-  ensure(held.size === listed.size, INVALID_PACK);
-  if (index) {
-    ensure(index.id === body.id && index.actor === body.actor && index.at === body.at && index.count === body.events.length
-      && index.bytes === textBytes(text) && stable(index.topics) === stable(body.topics), "History pack index does not match its body.");
-  }
-  return body;
-}
-// Records a loose event refers to: a comment's decision, document root and parent, a reaction's comment, a ballot's
-// decision (also encoded in their IDs) and a task's decision.
-function references(event) {
-  const patch = event.patch, refs = [];
-  if (event.entity === "ballot" || event.entity === "reaction") refs.push(`${event.entity === "ballot" ? "decision" : "comment"}/${event.entityId.slice(0, 36)}`);
-  if (patch.decisionId) refs.push(`decision/${patch.decisionId}`);
-  if (patch.commentId) refs.push(`comment/${patch.commentId}`);
-  if (event.entity === "comment" && patch.documentId) refs.push(`comment/${patch.documentId}`);
-  if (event.entity === "comment" && patch.parentId) refs.push(`comment/${patch.parentId}`);
-  return refs;
-}
-// Records a write touches or references: the record itself and its decision, document root, comment, task and parent.
-function refKeys(kind, id, values = {}) {
-  const keys = [`${kind}/${id}`];
-  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
-  for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"], ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"]]) {
-    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
-  }
-  return keys;
-}
-// Records a write touches: the record itself and those it lives under (a comment's decision, document root and parent, a
-// ballot's decision, a reaction's comment). A task's link to a decision is a reference, not a touch.
-function touchKeys(kind, id, values = {}) {
-  const keys = [`${kind}/${id}`];
-  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
-  if (kind === "comment") for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]]) {
-    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
-  }
-  return keys;
-}
-// Settle times shrink under pressure: at 60 % of the active limit 60 and 14 days, at 80 % 14 and 7.
-function settleTimes(active, limit) {
-  const [topics, hidden] = active >= limit * 0.8 ? [14, 7] : active >= limit * 0.6 ? [60, 14] : [SETTLE_DAYS, HIDDEN_DAYS];
-  return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
-}
-// Parents before their children within each record (iterative, for long histories): an interrupted write-back leaves
-// every record's loose events closed under their parents. retireOrder is the reverse, for removals.
-function causalOrder(events) {
-  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
-  for (const start of events) {
-    if (done.has(start.id)) continue;
-    done.add(start.id);
-    const stack = [{ event: start, next: 0 }];
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      if (top.next < top.event.parents.length) {
-        const parent = index.get(top.event.parents[top.next++]);
-        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
-      } else { order.push(top.event); stack.pop(); }
-    }
-  }
-  return order;
-}
-const retireOrder = (events) => causalOrder(events).reverse();
 // Whether Git ignores any of these vault paths (`git check-ignore --no-index -q`): true or false, or null without a vault
 // path, a repository or Git. Packing removes loose files only when its packs reach the team.
 function gitIgnores(base, paths) {
@@ -9136,7 +10025,7 @@ class Journal {
     // Copies for callers by record object (attributed), and the records by kind (list); both follow the projections.
     this.copies = new WeakMap(); this.byKind = null; this.receiptIndex = null;
     // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
-    this.notes = []; this.passNotes = []; this.packFailures = new Map();
+    this.notes = []; this.passNotes = []; this.packFailures = new Map(); this.skippedReceipts = new Set();
     // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
     this.thawed = new Set(); this.thawRequests = new Map();
     // Storage tiers of the last complete load: loaded events by record and by ID, loose events and their files, pack
@@ -9276,6 +10165,11 @@ class Journal {
         ({ purged, receipts, hiddenBy, flagged, packs, adminReceipts } = this.listed);
         notes.push(...this.listed.notes);
         if (written.receipt) adminReceipts = new Map(adminReceipts).set(written.receipt.event, written.receipt);
+        if (written.flag) {
+          const list = [...(flagged.get(written.flagKey) || []), written.flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+          flagged = new Map(flagged).set(written.flagKey, list);
+          this.listed = { ...this.listed, flagged };
+        }
         loose = this.insertLoose(written, load);
       } else {
         this.links = new Set();
@@ -9283,7 +10177,7 @@ class Journal {
         const layout = `${currentLayout()}:${ROOT_OF()}`;
         if (layout !== this.cacheLayout) { this.cacheLayout = layout; this.cacheGroups.clear(); this.cacheListed = false; }
         try {
-          await this.readReceipts(errors, load, receipts, purged, hiddenBy);
+          await this.readReceipts(errors, load, receipts, purged, hiddenBy, notes);
           await this.readFlags(errors, load, flagged);
           await this.readPacks(errors, load, packs, notes);
           await this.readAdminReceipts(load, adminReceipts, notes);
@@ -9575,12 +10469,22 @@ class Journal {
     for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); this.touch(path); gone = true; }
     if (gone) this.generations[generation]++;
   }
-  async readReceipts(errors, load, receipts, purged, hiddenBy) {
-    const list = (await this.listing(PURGED_OF(), "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort();
-    if (list.length) await this.cacheGroup(PURGED_OF(), "purged");
+  async readReceipts(errors, load, receipts, purged, hiddenBy, notes = []) {
+    const root = PURGED_OF();
+    const list = (await this.listing(root, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort();
+    if (list.length) await this.cacheGroup(root, "purged");
+    const skip = (path, message) => {
+      notes.push({ path, message });
+      if (!this.skippedReceipts.has(path)) {
+        this.skippedReceipts.add(path);
+        this.logger?.warn?.("journal.receipt-skipped", { path, message });
+      }
+    };
     const read = await this.metaBatch(list, (path) => {
-      const file = path.slice(PURGED_OF().length + 1);
-      ensure(path.startsWith(`${PURGED_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+      const file = within(path, root) ? path.slice(root.length + 1) : "";
+      if (!within(path, root) || !/^[0-9a-f-]{36}\.json$/.test(file)) {
+        return { skipped: true, message: "Unexpected deletion-receipt filename; keep it for review." };
+      }
       return this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (value) => {
         receiptEnvelope(value);
         ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
@@ -9588,8 +10492,18 @@ class Journal {
       });
     });
     for (const path of list) {
-      const { value: receipt, error } = read.get(path);
-      if (error) { errors.push({ path, message: error.message }); continue; }
+      const entry = read.get(path);
+      if (entry?.error) {
+        const message = entry.error.message || "Malformed deletion receipt; skipped.";
+        if (/conflict/i.test(message)) errors.push({ path, message });
+        else skip(path, message);
+        continue;
+      }
+      if (entry?.value?.skipped) {
+        skip(path, entry.value.message);
+        continue;
+      }
+      const receipt = entry.value;
       receipts.set(receipt.id, receipt);
       for (const [entity, entityId] of receipt.entities) {
         const key = `${entity}/${entityId}`;
@@ -9605,7 +10519,8 @@ class Journal {
       const file = path.slice(FLAGS_OF().length + 1);
       ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
       return this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (value) => {
-        flagEnvelope(value);
+        if (value && value.flag === "extension") extensionFlagEnvelope(value);
+        else flagEnvelope(value);
         ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
         return value;
       });
@@ -9883,9 +10798,12 @@ class Journal {
     for (const [key, flags] of flagged) {
       const record = records.get(key);
       if (!record) continue;
-      const archived = flags.find((flag) => flag.flag === "archived"), tiebreak = flags.some((flag) => flag.flag === "tiebreak") ? tiebreakOf(record, flags, team, notes, ballotsOf(record.id)) : null;
+      const archived = flags.find((flag) => flag.flag === "archived");
+      const extension = flags.some((flag) => flag.flag === "extension") ? extensionOf(record, flags) : null;
+      const base = extension ? { ...record, extension } : record;
+      const tiebreak = flags.some((flag) => flag.flag === "tiebreak") ? tiebreakOf(base, flags, team, notes, ballotsOf(record.id)) : null;
       // Cached projections are shared across loads: per-load fields go on a shallow copy.
-      if (archived || tiebreak) records.set(key, { ...record, ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}) });
+      if (archived || tiebreak || extension) records.set(key, { ...record, ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}), ...(extension ? { extension } : {}) });
     }
     let active = 0, hiddenEvents = 0;
     for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
@@ -10137,8 +11055,9 @@ class Journal {
       // check here runs with the admin as actor; an admin receipt (below) names the admin for builds that read it.
       // Others' tasks stay open to everyone the task allows, in the writer's own name.
       const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
+      const reviewTransition = kind === "decision" && foreign && !admin && canTransitionReviewDecision(previous.values, actor, patch, previous.conflicts);
       const onBehalf = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
-      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind))) ensure(previous.values.owner === actor, "You can edit only your own record.");
+      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind)) && !reviewTransition) ensure(previous.values.owner === actor, "You can edit only your own record.");
       if (onBehalf && kind === "comment") ensure(!has(patch, "text"), ADMIN_WORDS);
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
@@ -10169,16 +11088,37 @@ class Journal {
       // stop counting, and a ballot after the vote's latest change of what it asks, so it is not pre-edit, though never
       // as late as the end of voting (a change stamped that late by a clock ahead leaves the ballot pre-edit, not void).
       const decision = kind === "ballot" ? this.get("decision", values.decisionId) : null, format = this.teamSettings().decisionFormat;
-      const ends = (time) => decision && !Object.keys(decision.conflicts).length ? voteDeadline(decision, this.decisionBallots(decision.id), format, time).deadline : undefined;
+      const voteInfo = decision && !Object.keys(decision.conflicts).length ? (time) => voteDeadline(decision, this.decisionBallots(decision.id), format, time) : null;
+      const ends = (time) => voteInfo?.(time).deadline;
       let ballotFloor = decision ? definitionChangedAt(decision) : "";
       const deadline = ballotFloor ? ends(Date.now()) : "";
       if (ballotFloor && deadline && Date.parse(ballotFloor) >= Date.parse(deadline) - 1) ballotFloor = Date.parse(deadline) - 2;
       const at = stampAfter(notBefore, kind === "decision" && previous && (patch.status === "open" || DEFINITION.some((field) => has(patch, field))) ? this.latestTiebreakAt(id) : "", ballotFloor);
+      let extensionInfo = null, extFlag = null;
       if (kind === "ballot") {
         ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
         ensure(decision && decision.values.status === "open", "Decision missing or closed.");
         // Under decision format 2 voting can run past the stored deadline (voteDeadline), as of the ballot's time.
-        validateBallot(decision, values, actor, at, ends(Date.parse(at)));
+        extensionInfo = voteInfo ? voteInfo(Date.parse(at)) : null;
+        validateBallot(decision, values, actor, at, extensionInfo?.deadline);
+        if (format >= DECISION_FORMAT && extensionInfo && extensionInfo.extensions > 0) {
+          const persisted = extensionOf(decision, this.flagged.get(`decision/${decision.id}`) || []);
+          if (!persisted || persisted.extensions < extensionInfo.extensions) {
+            extFlag = {
+              schema: VERSION,
+              id: newId(),
+              actor,
+              at,
+              flag: "extension",
+              entities: [["decision", decision.id]],
+              deadline: extensionInfo.deadline,
+              extensions: extensionInfo.extensions,
+              reason: extensionInfo.unanswered || "quorum",
+              since: extensionSince(decision),
+            };
+            extensionFlagEnvelope(extFlag);
+          }
+        }
       }
       const requireRecord = (type, target) => {
         const record = this.get(type, target);
@@ -10270,9 +11210,22 @@ class Journal {
         ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
         await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
       }
+      let extPath = "";
+      if (extFlag) {
+        extPath = `${FLAGS_OF()}/${extFlag.id}.json`;
+        await this.ensureFolder(FLAGS_OF());
+        assertPhysicalPath(this.adapter.getBasePath?.(), extPath);
+        ensure(!await this.adapter.exists(extPath), "UUID collision: no file was overwritten. Retry the action.");
+        try { await this.adapter.write(extPath, `${JSON.stringify(extFlag, null, 2)}\n`); }
+        catch (error) {
+          if (receiptPath) { try { await this.adapter.remove?.(receiptPath); } catch { /* Best effort cleanup. */ } }
+          throw error;
+        }
+      }
       try { await this.adapter.write(path, body); }
       catch (error) {
-        if (receiptPath) { try { await this.adapter.remove(receiptPath); } catch { /* An orphan receipt names no loaded event and counts for nothing. */ } }
+        if (receiptPath) { try { await this.adapter.remove?.(receiptPath); } catch { /* An orphan receipt names no loaded event and counts for nothing. */ } }
+        if (extPath) { try { await this.adapter.remove?.(extPath); } catch { /* Best effort cleanup. */ } }
         throw error;
       }
       // The load that validated this write is seconds old at most: the new event joins it without a second listing,
@@ -10280,7 +11233,7 @@ class Journal {
       let info;
       try { info = this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined; } catch { info = undefined; }
       const joins = !unpacked && this.listed && this.lastLoose?.generation === this.generations.loose && !this.looseFiles.has(path);
-      await this.load(joins ? { path, event: JSON.parse(body), info, receipt } : null);
+      await this.load(joins ? { path, event: JSON.parse(body), info, receipt, ...(extFlag ? { flag: extFlag, flagKey: `decision/${decision.id}` } : {}) } : null);
       return this.get(kind, id);
     })();
   }
@@ -10469,6 +11422,51 @@ class Journal {
       return this.get("decision", id);
     });
   }
+  // Persists any active Format 2 quorum auto-extension on `id` as an idempotent flag record so late-syncing offline
+  // votes never retroactively shrink the extended deadline (`S4-05`).
+  persistExtension(id, { now = Date.now(), beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys("decision", id, this.records.get(`decision/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(isUuid(id), "Invalid decision ID.");
+      const team = this.teamSettings();
+      const record = this.get("decision", id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      if (team.decisionFormat < DECISION_FORMAT || record.values.status !== "open" || !record.values.closesAt
+        || record.archived || Object.keys(record.conflicts || {}).length) {
+        return { extended: false, extensions: record.extension?.extensions || 0, deadline: record.values.closesAt || "", record };
+      }
+      const info = voteDeadline(record, this.decisionBallots(id), team.decisionFormat, now);
+      const persisted = extensionOf(record, this.flagged.get(`decision/${id}`) || []);
+      if (info.extensions <= 0 || (persisted && persisted.extensions >= info.extensions)) {
+        return { extended: false, extensions: persisted?.extensions || info.extensions, deadline: info.deadline, record };
+      }
+      const at = new Date(now instanceof Date ? now.getTime() : Number(now)).toISOString();
+      const flag = {
+        schema: VERSION,
+        id: newId(),
+        actor,
+        at,
+        flag: "extension",
+        entities: [["decision", id]],
+        deadline: info.deadline,
+        extensions: info.extensions,
+        reason: info.unanswered || "quorum",
+        since: extensionSince(record),
+      };
+      extensionFlagEnvelope(flag);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before recording the deadline extension.");
+      await this.ensureFolder(FLAGS_OF());
+      const path = `${FLAGS_OF()}/${flag.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
+      await this.load();
+      return { extended: true, extensions: info.extensions, deadline: info.deadline, record: this.get("decision", id) };
+    });
+  }
   // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
   // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
   purge(kind, id, { expectedHeads, beforeWrite } = {}) {
@@ -10582,6 +11580,7 @@ class Journal {
         if (topic.kind === "decision" ? ended === null : head.resolved !== true && head.deleted !== true) continue;
         if (ended > since) since = ended;
         owner = head.owner;
+        if (topic.kind === "decision" && head.status === "draft") threshold = Math.max(settle.topics, 30 * DAY);
         entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
           : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
       }
@@ -10590,20 +11589,18 @@ class Journal {
     }
     return result;
   }
-  // The retirement plan, or null when it is not worth writing yet: the owner retires a topic, or anyone once the owner
-  // has written nothing for the settle time; a pass writes once eligible topics hold 100 loose events or one of them is
-  // 30 days past its threshold. An event that a pack already holds under this same topic only leaves the loose files;
-  // one held only under another topic (a restored deletion) goes into a new pack, so its topic can be found again.
-  retirement(now, settle, actor) {
-    const latest = new Map();
-    for (const event of this.loaded.values()) if ((latest.get(event.actor) || "") < event.at) latest.set(event.actor, event.at);
+  // The retirement plan, or null when it is not worth writing yet: any settled topic past its settle threshold leaves
+  // once eligible topics hold at least 20 loose events, any eligible topic falls in a finished prior calendar month, or
+  // one is 7 days past its threshold (or when `force` is true). An event that a pack already holds under this same topic
+  // only leaves the loose files; one held only under another topic goes into a new pack so its topic can be found again.
+  retirement(now, settle, _actor, { force = false } = {}) {
+    const monthNow = new Date(now).toISOString().slice(0, 7);
     const topics = this.settledTopics(now, settle)
-      .filter((topic) => topic.owner === actor || !latest.has(topic.owner) || Date.parse(latest.get(topic.owner)) <= now - settle.topics)
       .map((topic) => ({ ...topic, loose: topic.events.filter((event) => this.rootPaths.has(event.id)).sort(byId) }))
       .filter((topic) => topic.loose.length)
       .sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
     const count = topics.reduce((sum, topic) => sum + topic.loose.length, 0);
-    if (!topics.length || (count < 100 && !topics.some((topic) => Date.parse(topic.since) <= now - topic.threshold - 30 * DAY))) return null;
+    if (!topics.length || (!force && count < 20 && !topics.some((topic) => topic.since.slice(0, 7) < monthNow || Date.parse(topic.since) <= now - topic.threshold - 7 * DAY))) return null;
     const packed = [], fresh = [];
     for (const topic of topics) {
       const own = new Map();
@@ -10758,7 +11755,7 @@ class Journal {
   }
   // Moves settled topics from loose files into history packs (serialized). Runs only after a load without diagnostics
   // and with a valid actor; returns {packs, topics, events, removed, repaired, healed, temporary, reason?}.
-  compact({ now = Date.now() } = {}) {
+  compact({ now = Date.now(), force = false } = {}) {
     return this.serialize(async () => {
       const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
       try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
@@ -10770,7 +11767,7 @@ class Journal {
         summary.temporary = await this.removeTemporary(now);
         summary.healed = await this.heal();
         summary.repaired = await this.repair();
-        const plan = this.retirement(now, settle, actor);
+        const plan = this.retirement(now, settle, actor, { force });
         if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
         // Every pack of the pass is written and verified before anything is removed; on any failure the pass stops:
         // duplicates are fine, gaps are not.
@@ -10793,22 +11790,549 @@ class Journal {
   }
 }
 
-module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
-  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, adminReceiptEnvelope, LEGACY_ROOT, PURGEABLE, FLAGGABLE,
-  MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_DEFAULTS, validateTeam, validateDevice,
-  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, eventPath };
-// The store paths by the active layout, read at access time; `const { ROOT } = require(...)` keeps the value it read, so
-// code that runs after a plugin loaded calls the functions or reads these properties when it needs them.
-for (const [name, get] of Object.entries({ ROOT: ROOT_OF, PURGED_ROOT: PURGED_OF, FLAGS_ROOT: FLAGS_OF, PACKS_ROOT: PACKS_OF, TEAM_PATH: TEAM_OF, DEVICES_ROOT: DEVICES_OF, ADMIN_ROOT: ADMIN_OF })) {
-  Object.defineProperty(module.exports, name, { get, enumerable: true });
-}
+module.exports = {
+  Journal,
+  gitIgnores,
+  loginFromEmail,
+  readIdentity,
+};
 
 },
-"orbit-collab-core/review-state.js": (module, exports) => {
+"orbit-core/collab/pack.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const {
+  VERSION, MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_BYTES, DAY, INVALID_PACK, UUID,
+  FIELDS, isUuid, safePath, validId, has, plain, ensure, iso, stable, envelope, keyOf,
+} = __orbitUse("orbit-core/collab/core-constants.js");
+
+const TOPIC_KINDS = Object.freeze({ decision: ["decision", "ballot", "comment", "reaction"], thread: ["comment", "reaction"], hidden: Object.keys(FIELDS) });
+
+const textBytes = (text) => {
+  const value = text.endsWith("\r\n") ? `${text.slice(0, -2)}\n` : text;
+  if (typeof Buffer !== "undefined") return Buffer.byteLength(value, "utf8");
+  return new TextEncoder().encode(value).length;
+};
+
+function packTopics(topics) {
+  ensure(Array.isArray(topics) && topics.length > 0 && topics.length <= MAX_PACK_EVENTS, INVALID_PACK);
+  const records = new Map(), names = new Set();
+  for (const topic of topics) {
+    ensure(plain(topic) && has(TOPIC_KINDS, topic.kind), INVALID_PACK);
+    const extra = topic.kind === "decision" ? ["status", ...(has(topic, "review") ? ["review"] : [])] : topic.kind === "thread" ? ["path", "taskId"] : [];
+    ensure(Object.keys(topic).sort().join(",") === ["id", "kind", "last", "records", ...extra].sort().join(",") && isUuid(topic.id) && iso(topic.last), INVALID_PACK);
+    if (topic.kind === "decision") ensure(["draft", "open", "closed"].includes(topic.status) && (!has(topic, "review") || topic.review === true), INVALID_PACK);
+    if (topic.kind === "thread") ensure((topic.path === "" || safePath(topic.path)) && (topic.taskId === "" || (typeof topic.taskId === "string" && UUID.test(topic.taskId))), INVALID_PACK);
+    ensure(Array.isArray(topic.records) && topic.records.length > 0 && topic.records.length <= MAX_PACK_EVENTS && !names.has(`${topic.kind}:${topic.id}`), INVALID_PACK);
+    names.add(`${topic.kind}:${topic.id}`);
+    for (const item of topic.records) {
+      ensure(Array.isArray(item) && item.length === 2 && TOPIC_KINDS[topic.kind].includes(item[0]) && validId(item[0], item[1]) && !records.has(`${item[0]}/${item[1]}`), INVALID_PACK);
+      records.set(`${item[0]}/${item[1]}`, `${topic.kind}:${topic.id}`);
+    }
+  }
+  return records;
+}
+
+function packHeader(value, file, keys, suffix) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === keys && value.schema === VERSION && isUuid(value.id) && validLogin(value.actor) && iso(value.at), INVALID_PACK);
+  ensure(file === `${value.id}${suffix}`, "History pack ID does not match filename.");
+}
+
+function packIndex(index, file) {
+  packHeader(index, file, "actor,at,bytes,count,id,schema,topics", ".index.json");
+  ensure(Number.isSafeInteger(index.count) && index.count > 0 && index.count <= MAX_PACK_EVENTS && Number.isSafeInteger(index.bytes) && index.bytes > 0 && index.bytes <= MAX_PACK_BYTES, INVALID_PACK);
+  packTopics(index.topics);
+  return index;
+}
+
+function packBody(body, text, file, index = null) {
+  packHeader(body, file, "actor,at,events,id,schema,topics", ".json");
+  ensure(textBytes(text) <= MAX_PACK_BYTES, "History pack is too large.");
+  ensure(Array.isArray(body.events) && body.events.length > 0 && body.events.length <= MAX_PACK_EVENTS, INVALID_PACK);
+  const listed = packTopics(body.topics), held = new Set();
+  let previous = "";
+  for (const event of body.events) {
+    envelope(event);
+    ensure(typeof event.id === "string" && event.parents.every((parent) => typeof parent === "string") && event.id > previous && listed.has(keyOf(event)), INVALID_PACK);
+    ensure(textBytes(`${JSON.stringify(event, null, 2)}\n`) <= MAX_BYTES, "Event is too large.");
+    previous = event.id; held.add(keyOf(event));
+  }
+  ensure(held.size === listed.size, INVALID_PACK);
+  if (index) {
+    ensure(index.id === body.id && index.actor === body.actor && index.at === body.at && index.count === body.events.length
+      && index.bytes === textBytes(text) && stable(index.topics) === stable(body.topics), "History pack index does not match its body.");
+  }
+  return body;
+}
+
+function references(event) {
+  const patch = event.patch, refs = [];
+  if (event.entity === "ballot" || event.entity === "reaction") refs.push(`${event.entity === "ballot" ? "decision" : "comment"}/${event.entityId.slice(0, 36)}`);
+  if (patch.decisionId) refs.push(`decision/${patch.decisionId}`);
+  if (patch.commentId) refs.push(`comment/${patch.commentId}`);
+  if (event.entity === "comment" && patch.documentId) refs.push(`comment/${patch.documentId}`);
+  if (event.entity === "comment" && patch.parentId) refs.push(`comment/${patch.parentId}`);
+  return refs;
+}
+
+function refKeys(kind, id, values = {}) {
+  const keys = [`${kind}/${id}`];
+  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
+  for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"], ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"]]) {
+    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  }
+  return keys;
+}
+
+function touchKeys(kind, id, values = {}) {
+  const keys = [`${kind}/${id}`];
+  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
+  if (kind === "comment") for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]]) {
+    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  }
+  return keys;
+}
+
+function settleTimes(active, limit) {
+  const [topics, hidden] = active >= limit * 0.6 ? [7, 3] : [14, 7];
+  return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
+}
+
+module.exports = {
+  TOPIC_KINDS,
+  textBytes,
+  packTopics,
+  packHeader,
+  packIndex,
+  packBody,
+  references,
+  refKeys,
+  touchKeys,
+  settleTimes,
+};
+
+},
+"orbit-core/collab/core-constants.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
+const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
+const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
+
+const ROOT_OF = () => place("events");
+const LEGACY_ROOT = ".orbit-collab/events";
+const PURGED_OF = () => place("purged");
+const PURGEABLE = ["comment", "decision"];
+const FLAGS_OF = () => place("flags");
+const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
+const TEAM_OF = () => place("team");
+const DEVICES_OF = () => place("devices");
+const DECISION_FORMAT = 2;
+const EDITING_OFF = "Decision editing is not switched on for this team yet.";
+const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
+const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+const ADMIN_WORDS = "Admins can change others' comments but never their words.";
+const ADMIN_OF = () => place("admin");
+const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
+const PACKS_OF = () => place("packs");
+const eventPath = (event) => recordAt("events", event.id, event.at);
+const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
+const VERSION = 1;
+const MAX_ACTIVE_EVENTS = 50000;
+const MAX_RECEIPT_ENTITIES = 10000;
+const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
+const MAX_BYTES = 65536;
+const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
+const SETTLE_DAYS = 180, HIDDEN_DAYS = 30, DAY = 86400000;
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.";
+const INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const isUuid = (value) => typeof value === "string" && UUID.test(value);
+const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+
+const FIELDS = {
+  member: ["label", "aliases"],
+  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
+  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
+  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
+  reaction: ["commentId", "value"],
+  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved"],
+  view: ["name", "filters", "groupBy", "sortBy"],
+};
+
+const OPTIONAL = {
+  member: { aliases: [] },
+  task: { parentId: "", permission: "team", editors: [] },
+  decision: { priority: "none", permission: "team", editors: [], links: [] },
+  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
+};
+
+const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
+const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const EXTENSION_DAYS = 3;
+const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
+const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
+const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const MAX_LINKS = 50;
+
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function freeze(value) {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
+  }
+  return value;
+}
+
+const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
+async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
+const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+function ensure(condition, message) { if (!condition) throw new Error(message); }
+
+function text(value, max, name, nonempty = false) {
+  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
+}
+function array(value, max, check, name) {
+  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
+}
+function iso(value) {
+  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
+  catch { return false; }
+}
+function stampAfter(...times) {
+  const now = Date.now();
+  let floor = now;
+  for (const time of times) {
+    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
+    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
+  }
+  return new Date(floor).toISOString();
+}
+function date(value) {
+  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
+  catch { return false; }
+}
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+function validId(kind, id) {
+  if (kind === "member") return validLogin(id);
+  if (["ballot", "reaction"].includes(kind)) {
+    if (typeof id !== "string") return false;
+    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
+  }
+  return typeof id === "string" && UUID.test(id);
+}
+
+function validateFields(kind, values, full = false) {
+  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
+  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
+  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
+  for (const [key, value] of Object.entries(values)) {
+    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
+    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? 300 : 120, key, true);
+    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
+    else if (["project", "cycle"].includes(key)) text(value, 120, key);
+    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
+    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
+    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
+    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
+    else if (key === "editors") array(value, 100, validLogin, key);
+    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
+    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
+    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
+    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
+    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
+    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
+    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
+    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
+    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
+    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
+    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
+    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
+    else if (key === "options") {
+      array(value, 20, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
+        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= 200, key);
+      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2–20 distinct options.");
+    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
+    else if (key === "eligible") array(value, 500, validLogin, key);
+    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
+    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
+    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
+    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
+    else if (key === "links") {
+      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
+        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
+      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
+    }
+    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
+    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
+    else if (key === "filters") {
+      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
+      Object.values(value).forEach((item) => text(item, 300, "filter"));
+    }
+  }
+  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+  if (kind === "comment" && full) {
+    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
+    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
+    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
+  }
+}
+
+function validateRecord(kind, id, values) {
+  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
+}
+
+const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
+
+function adminReceiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
+  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
+    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
+}
+
+function envelope(event) {
+  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
+  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
+  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
+  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
+  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
+  validateFields(event.entity, event.patch);
+  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
+}
+
+function receiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
+  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
+}
+
+function flagEnvelope(flag) {
+  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
+}
+
+const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
+const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
+
+function validateTeam(value) {
+  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
+    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
+  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
+    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
+  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
+  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
+    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
+  const changed = has(value, "changedBy");
+  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
+    "Team settings name who changed them last and when together (changedBy, changedAt).");
+  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
+    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
+}
+
+function teamOf(value) {
+  const team = plain(value) ? value : {};
+  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
+}
+
+const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+function validateDevice(value, file) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
+    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
+    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
+  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
+  return value;
+}
+
+function project(kind, id, events) {
+  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
+  const byId = new Map(events.map((event) => [event.id, event]));
+  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
+  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
+  const root = roots[0];
+  const owner = root.actor;
+  for (const genesis of roots) {
+    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
+    validateFields(kind, genesis.patch, true);
+    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
+    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
+    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
+  }
+  const children = new Map(), waiting = new Map();
+  for (const event of events) {
+    for (const parentId of event.parents) {
+      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(event);
+    }
+    waiting.set(event.id, event.parents.length);
+  }
+  const order = [], ready = events.filter((event) => !event.parents.length);
+  while (ready.length) {
+    const event = ready.pop();
+    order.push(event);
+    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+  }
+  ensure(order.length === events.length, "Cyclic event history.");
+  for (const event of events) {
+    const admin = event.admin === true;
+    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
+    if (kind !== "task") {
+      if (kind === "decision" && event.actor !== owner && !admin) {
+        const ancestors = causalAncestors(event, byId);
+        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
+          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
+          : { values: {}, conflicts: {} };
+        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
+      } else {
+        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
+      }
+    }
+    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
+    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
+    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
+    if (event.parents.length) {
+      ensure(!has(event.patch, "owner"), "Owner is immutable.");
+      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
+      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
+    }
+  }
+  const allParents = new Set(events.flatMap((event) => event.parents));
+  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
+  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
+  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
+  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
+}
+
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
+const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
+const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
+const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
+const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+
+/**
+ * Checks whether a non-owner, non-admin member may apply a review decision
+ * status/outcome transition against an unconflicted metadata snapshot.
+ */
+function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
+  if (!values || !validLogin(actor) || !plain(patch)) return false;
+  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
+  if (!isReviewDecision(values) || values.allowOther !== false) return false;
+  const keys = Object.keys(patch);
+  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
+  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
+  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
+  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
+  return false;
+}
+
+function causalAncestors(event, byId) {
+  const seen = new Set();
+  const queue = [...event.parents];
+  while (queue.length) {
+    const parent = byId.get(queue.pop());
+    if (!parent || seen.has(parent)) continue;
+    seen.add(parent);
+    for (const parentId of parent.parents) queue.push(parentId);
+  }
+  return seen;
+}
+
+function reduceSnapshot(kind, ordered, children, include) {
+  const below = new Map();
+  for (let index = ordered.length - 1; index >= 0; index--) {
+    const current = ordered[index];
+    const fields = new Set();
+    for (const child of children.get(current.id) || []) {
+      if (include && !include.has(child)) continue;
+      for (const field of Object.keys(child.patch)) fields.add(field);
+      for (const field of below.get(child.id)) fields.add(field);
+    }
+    below.set(current.id, fields);
+  }
+  const values = {};
+  const conflicts = {};
+  for (const field of ["owner", ...FIELDS[kind]]) {
+    const latest = ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
+    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
+    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
+    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
+  }
+  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
+  return { values, conflicts };
+}
+const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const keyOf = (event) => `${event.entity}/${event.entityId}`;
+const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
+
+function causalOrder(events) {
+  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
+  for (const start of events) {
+    if (done.has(start.id)) continue;
+    done.add(start.id);
+    const stack = [{ event: start, next: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.next < top.event.parents.length) {
+        const parent = index.get(top.event.parents[top.next++]);
+        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
+      } else { order.push(top.event); stack.pop(); }
+    }
+  }
+  return order;
+}
+
+const retireOrder = (events) => causalOrder(events).reverse();
+
+module.exports = {
+  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
+  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
+  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
+  VERSION, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
+  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, SETTLE_DAYS, HIDDEN_DAYS, DAY,
+  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
+  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
+  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
+  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, NONE, inBatches,
+  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
+  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
+  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
+  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+};
+
+},
+"orbit-core/collab/review-state.js": (module, exports) => {
 "use strict";
 // Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
-const { loginList } = __orbitUse("orbit-collab-core/markdown.js");
-const { documentAuthors } = __orbitUse("orbit-collab-core/document-metadata.js");
+const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
+const { documentAuthors } = __orbitUse("orbit-core/collab/document-metadata.js");
+const { span } = __orbitUse("orbit-core/collab/properties.js");
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -10849,6 +12373,10 @@ function reviewRequester(info, decision, ballot) {
   if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
   const owner = decision.values.owner;
   if (typeof owner !== "string" || !owner) return "";
+  // Explicit proposer marker ("... · @login") written by review.request removes the 60s heuristic blind spot
+  // when a reviewer also asks for review or votes right after creating the request decision.
+  const tagged = /\s·\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
+  if (tagged && tagged === owner) return owner;
   if (!info.reviewers.includes(owner)) return owner;
   const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
   return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
@@ -10862,27 +12390,754 @@ function waitsFor(info, actor, requester = "") {
   if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
   return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
 }
+// Unified review-step permission check shared by ReviewService, waitsFor, and Orbit Sync access-guard.
+function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
+  if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
+  if (to === "pending" && info.state === "approved") {
+    return info.reviewers.includes(actor)
+      || info.authors.includes(actor)
+      || (!info.authors.length && Boolean(requester) && requester === actor)
+      || Boolean(canEditPage);
+  }
+  if (to === "revised" && info.state === "changes-requested") {
+    return info.authors.includes(actor)
+      || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
+  }
+  if (VERDICTS.includes(to)) return info.reviewers.includes(actor);
+  return waitsFor(info, actor, requester);
+}
 function bannerLine(state, reviewers, actor = "") {
   const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
   return `${MARKER} · ${BANNERS[state](who)}`;
 }
-// Replaces the first body line when it is the agent banner, else inserts the banner there. Everything else is kept.
+// Replaces the first body line when it is the agent banner, else inserts the banner there. Uses span() so empty
+// front matter (`---\n---`) never breaks YAML boundaries.
 function withBanner(raw, line) {
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-  const front = /^(?:﻿)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw), start = front ? front[0].length : 0;
+  const front = span(raw);
+  const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
+  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
+  const start = front ? front.to + afterClose : 0;
   const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
   const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
   if (first.startsWith(MARKER)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
-  return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
+  const gap = front && afterClose === 0 ? eol + eol : (lead || eol);
+  return `${raw.slice(0, start)}${gap}${line}${eol}${eol}${rest}`;
 }
 
-module.exports = { reviewState, reviewRequester, waitsFor, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+module.exports = { reviewState, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
 
 },
-"orbit-collab-core/comment-anchor.js": (module, exports) => {
+"orbit-core/collab/properties.js": (module, exports) => {
+"use strict";
+// Document properties (front matter): one model for the whole suite, the same one that TeamHub's Guides/14-metadata.md
+// describes for people and agents. ORDER is the canonical order; keys that it does not list keep their relative order
+// after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under lowercase keys). LEGACY_KEYS
+// are keys that older builds and workflows wrote and that the model replaces; migrate() folds them into the canonical
+// keys. Pure functions only: callers decide when to write. `editor-width` (a note's own text width, 0–100, read by
+// Identity's text width) sits last, where older builds already keep unlisted keys.
+//
+// The canonical text (serialize, plan) is what Obsidian's own writer emits for the same values (Obsidian 1.15 writes
+// front matter with the `yaml` package: block lists indented by two spaces, `[]` for an empty list, plain scalars where
+// YAML reads them back as the same string, double quotes otherwise), so a later Properties-panel edit never flips the
+// format back. TeamHub's tool tests run the same golden cases (orbit-identity/test/properties-golden.json) against its
+// Python writer: a rule changed here changes there too.
+
+const ORDER = Object.freeze([
+  "added", "updated", "created",
+  "Author", "Agent",
+  "origin", "status",
+  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
+  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
+  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
+  "orbit_document_id",
+  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
+  "workspace",
+  "aliases", "tags", "cssclasses",
+  "sources",
+  "editor-width",
+  // Keys added in 0.1.0 go last: builds that do not know them keep unknown keys after every listed one, so any other
+  // place would make two builds reorder a note back and forth.
+  "orbit_related", "orbit_published",
+]);
+const TYPES = Object.freeze({
+  added: "date", updated: "date", created: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
+  orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
+  orbit_kind: "text", orbit_owner: "text", orbit_member: "text", orbit_folder_token: "text",
+  orbit_permission: "text", orbit_editors: "multitext", orbit_assignees: "multitext", orbit_status: "text", orbit_priority: "text",
+  orbit_due: "date", orbit_decision: "text", orbit_document_id: "text",
+  orbit_notify_round: "number", orbit_notify_senders: "multitext", orbit_notify_rewrites: "checkbox", workspace: "text",
+  aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
+  "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
+});
+// Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
+// one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
+const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
+const LATEST_KEYS = Object.freeze(["updated"]);
+// The fields each kind of document carries. `required` are the keys a complete note of that kind has (only reported
+// when missing, never guessed); `optional` may appear. Agent files take only dates (memory facts add `sources`).
+const KINDS = Object.freeze({
+  human: { required: ["added", "updated", "Author"], optional: ["created", "orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "editor-width", "orbit_related", "orbit_published"] },
+  "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["created", "status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_published"] },
+  "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
+  "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
+});
+// Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
+// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
+// page carries no status (other values, such as review or draft, stay).
+const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
+// Value rules of the canonical form, by key.
+const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
+const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
+const LOGIN_VALUES = new Set(["orbit_owner", "orbit_member"]);
+const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
+const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+// A front matter block longer than this is not looked at (the same limit as the editor's front matter scan).
+const MAX_LINES = 2000;
+const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
+const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
+function login(value) {
+  if (typeof value !== "string") return null;
+  const id = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(id) ? id : null;
+}
+// The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
+const rank = key => { const index = ORDER.indexOf(key); return index === -1 ? ORDER.length : index; };
+// A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
+function ordered(frontmatter) {
+  const keys = Object.keys(frontmatter || {});
+  const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
+  const result = {};
+  for (const key of sorted) result[key] = frontmatter[key];
+  return result;
+}
+// Reorders the object that Obsidian's processFrontMatter passes in place (it serializes in insertion order). Returns true
+// when the order changed.
+function reorder(frontmatter) {
+  if (!frontmatter || typeof frontmatter !== "object") return false;
+  const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
+  if (before.every((key, index) => key === after[index])) return false;
+  for (const key of before) delete frontmatter[key];
+  for (const key of after) frontmatter[key] = next[key];
+  return true;
+}
+// The kind of a note from its path and front matter. `section` is Split Explorer's section of the note ("human",
+// "agent" or null when unknown); a note in the Agent section is an agent file unless it is a member board page.
+function kindOf(frontmatter = {}, { section = null } = {}) {
+  if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
+  if (section === "agent") return "agent-file";
+  if (frontmatter?.origin === "agent") return "agent-page";
+  return "human";
+}
+// Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
+// changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
+// modified. Never guesses: valid legacy values join the canonical list (deduplicated in lower case, the canonical list's
+// order first), invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and
+// empty contributor lists go. `location` is the section that the note's location gives without its own `workspace`
+// property: a `workspace` value equal to it says nothing and goes (with an unknown location it stays).
+function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
+  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
+  const fold = (target, sources, valid) => {
+    const present = sources.filter(key => has(fm, key));
+    if (!present.length) return;
+    const values = present.flatMap(key => listOf(fm[key]));
+    if (values.some(value => !valid(value))) { kept.push(...present); return; }
+    const existing = has(fm, target) ? listOf(fm[target]) : null;
+    // Logins compare in lower case, so `Author: [sample-reviewer]` and `author: samplereviewer03` are one person.
+    const base = target === "Author" && existing?.every(value => login(value)) ? existing.map(login) : existing || [];
+    const merged = [...new Set([...base, ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
+    if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
+    for (const key of present) drop(key);
+  };
+  if (kind === "agent-file") {
+    for (const key of ["orbit_author", "author", "authors"]) drop(key);
+    for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
+  } else {
+    // Legacy scalar ownership survives as orbit_owner when nothing else names an owner.
+    if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
+    fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
+  }
+  fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
+  for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
+  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
+  if (kind === "member-board") drop("origin");
+  if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
+  if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
+  // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
+  if (has(fm, "tags")) {
+    const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
+    if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
+  }
+  return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
+}
+// The required keys a note of `kind` lacks (absent, or present without a value).
+function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
+  return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key) || frontmatter[key] === null || frontmatter[key] === undefined);
+}
+
+// ---- Canonical values ----
+
+function validDate(text) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return false;
+  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
+  return date.getUTCFullYear() === +match[1] && date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3];
+}
+// `YYYY-MM-DD`; a time after it goes; `YYYY/MM/DD` and `YYYY.MM.DD` convert; anything else is undefined (kept as written).
+function dateValue(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  if (typeof value !== "string") return undefined;
+  const text = value.trim(), slashed = /^(\d{4})[/.](\d{2})[/.](\d{2})$/.exec(text);
+  const date = slashed ? `${slashed[1]}-${slashed[2]}-${slashed[3]}` : /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : "";
+  return validDate(date) ? date : undefined;
+}
+// Lower-case logins without `@`, first occurrence kept; a text splits on commas and spaces when every part is a login.
+// One invalid entry leaves the whole field as written (undefined).
+function loginListValue(value, key) {
+  const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
+  const ids = items.map(item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all" ? "all" : login(item));
+  return ids.every(Boolean) ? [...new Set(ids)] : undefined;
+}
+// Other lists: a scalar becomes a one-item list; `tags` also splits a text on commas and spaces and drops a leading `#`.
+function textListValue(value, key) {
+  const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
+  if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
+  if (key !== "tags") return items;
+  const tags = items.map(item => item.trim().replace(/^#/, ""));
+  return tags.every(Boolean) ? tags : undefined;
+}
+// The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
+// (the value stays as written).
+function canonicalValue(key, value) {
+  if (value === null || value === undefined || value === "") return SET_KEYS.includes(key) ? [] : null;
+  if (DATE_KEYS.has(key)) return dateValue(value);
+  if (LOGIN_LISTS.has(key)) return loginListValue(value, key);
+  if (SET_KEYS.includes(key)) return textListValue(value, key);
+  if (LOGIN_VALUES.has(key)) return typeof value === "string" ? login(value) || undefined : undefined;
+  if (NUMBER_KEYS.has(key)) {
+    const number = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+    return Number.isSafeInteger(number) ? number : undefined;
+  }
+  if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
+  return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
+}
+// Canonical values for the standard keys of `frontmatter` (other keys pass through). Returns { frontmatter, changes,
+// kept }: `changes` lists { key, what: "value" | "removed" } for keys whose value changed or that went (an empty or null
+// optional key), `kept` the standard keys left as written because a person must look at them. A required list that is
+// empty stays `[]`.
+function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
+  const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
+  for (const key of Object.keys(fm)) {
+    if (!ORDER.includes(key)) continue;
+    const next = canonicalValue(key, fm[key]);
+    if (next === undefined) { kept.push(key); continue; }
+    const empty = next === null || (Array.isArray(next) && !next.length);
+    if (empty && !required.has(key)) { delete fm[key]; changes.push({ key, what: "removed" }); continue; }
+    if (next === null) { kept.push(key); continue; }
+    if (JSON.stringify(next) !== JSON.stringify(fm[key])) { fm[key] = next; changes.push({ key, what: "value" }); }
+  }
+  return { frontmatter: fm, changes, kept };
+}
+
+// ---- Text: the front matter span, a reader for its values, and the canonical writer ----
+
+// The front matter of a note's text: { bom, eol, to, lines }: `to` is the offset right after the closing `---` (its line
+// break and the body follow untouched), `lines` the lines in between without their line breaks, `eol` the opening
+// line's line break. null when the text has no front matter.
+function span(text) {
+  if (typeof text !== "string") return null;
+  const bom = text.startsWith("﻿") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
+  if (!open) return null;
+  const lines = [];
+  for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
+    let end = text.indexOf("\n", at);
+    const last = end < 0;
+    if (last) end = text.length;
+    const line = text.slice(at, end).replace(/\r$/, "");
+    if (line === "---") return { bom: Boolean(bom), eol: open[1], to: at + 3, lines };
+    if (last) return null;
+    lines.push(line);
+    at = end + 1;
+  }
+  return null;
+}
+const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
+const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
+const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/, SPECIAL = /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+const resolves = text => NULL.test(text) || BOOL.test(text) || INT.test(text) || OCT.test(text) || HEX.test(text) || FLOAT.test(text) || SPECIAL.test(text);
+// A plain scalar as YAML 1.2's core schema reads it (Obsidian's reader).
+function plainValue(text) {
+  if (text === "" || NULL.test(text)) return null;
+  if (BOOL.test(text)) return /^t/i.test(text);
+  if (INT.test(text) || FLOAT.test(text)) return Number(text);
+  if (OCT.test(text)) return parseInt(text.slice(2), 8);
+  if (HEX.test(text)) return parseInt(text.slice(2), 16);
+  if (SPECIAL.test(text)) return /nan/i.test(text) ? NaN : text.startsWith("-") ? -Infinity : Infinity;
+  return text;
+}
+// One scalar, in block context or as a flow item: { value, rest } with the text that follows it, or null when this
+// reader does not know its form (anchors, tags, block scalars, nested collections, control characters).
+function scalarOf(text, flow = false) {
+  if (text.startsWith('"')) {
+    let end = 1;
+    while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+    if (end >= text.length) return null;
+    const raw = text.slice(0, end + 1);
+    if (/[\x00-\x1f]/.test(raw) || /\\[^"\\/bfnrtu]/.test(raw)) return null;
+    try { return { value: JSON.parse(raw), rest: text.slice(end + 1) }; } catch { return null; }
+  }
+  if (text.startsWith("'")) {
+    let decoded = "";
+    let end = -1;
+    for (let i = 1; i < text.length; i++) {
+      if (text[i] === "'") {
+        if (text[i + 1] === "'") { decoded += "'"; i++; continue; }
+        end = i;
+        break;
+      }
+      decoded += text[i];
+    }
+    return end >= 0 ? { value: decoded, rest: text.slice(end + 1) } : null;
+  }
+  if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
+  const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
+  const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
+  // `a: b` inside a plain value is not YAML; the value stays as written.
+  if (/:(?:[ \t]|$)/.test(plain)) return null;
+  return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
+}
+const commentOnly = rest => /^[ \t]*#/.test(rest);
+// The value of one entry from the text after its `key:` and its further lines: { value }, { comment: true }, or {} when
+// this reader does not know the form.
+function valueOf(inline, more) {
+  const text = inline.trim();
+  if (!text) {
+    if (!more.length) return { value: null };
+    const items = [];
+    for (const line of more) {
+      const match = /^[ \t]*-(?:[ \t]+(.*))?$/.exec(line);
+      if (!match) return {};
+      const item = match[1] === undefined ? { value: null, rest: "" } : scalarOf(match[1]);
+      if (!item) return {};
+      if (commentOnly(item.rest)) return { comment: true };
+      if (item.rest.trim()) return {};
+      items.push(item.value);
+    }
+    return { value: items };
+  }
+  if (more.length) return {};
+  if (text.startsWith("[")) {
+    const items = [];
+    let rest = text.slice(1).trimStart();
+    if (rest.startsWith("]")) rest = rest.slice(1);
+    else for (;;) {
+      const item = scalarOf(rest, true);
+      if (!item) return {};
+      items.push(item.value);
+      rest = item.rest.trimStart();
+      if (rest.startsWith(",")) { rest = rest.slice(1).trimStart(); continue; }
+      if (!rest.startsWith("]")) return {};
+      rest = rest.slice(1);
+      break;
+    }
+    if (commentOnly(rest)) return { comment: true };
+    return rest.trim() ? {} : { value: items };
+  }
+  const item = scalarOf(text);
+  if (!item) return {};
+  if (commentOnly(item.rest)) return { comment: true };
+  return item.rest.trim() ? {} : { value: item.value };
+}
+// Reads a note's front matter. Returns { span, entries, frontmatter, refused }: `entries` are { key, lines, known } in
+// file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
+// read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
+// comment on a standard or legacy key) or "syntax" (a line that starts no entry).
+function parse(text) {
+  const block = span(text), result = { span: block, entries: [], frontmatter: {}, refused: "" };
+  if (!block) return result;
+  let blank = [];
+  for (const line of block.lines) {
+    if (!line.trim()) { blank.push(line); continue; }
+    const entry = result.entries.at(-1);
+    if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
+      if (!entry) { result.refused = "syntax"; return result; }
+      // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
+      entry.lines.push(...blank, line); blank = [];
+      continue;
+    }
+    blank = [];
+    if (line.startsWith("#")) { result.refused = "comment"; return result; }
+    // A key starts with an ordinary character: linear scan up to ":" avoids quadratic regex backtracking (`PERF-04`).
+    const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
+    if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return result; }
+    const colon = line.indexOf(":");
+    if (colon <= 0) { result.refused = "syntax"; return result; }
+    const key = line.slice(0, colon).replace(/[ \t]+$/, "");
+    if (!key) { result.refused = "syntax"; return result; }
+    const afterColon = line.slice(colon + 1);
+    let inline = "";
+    if (afterColon.length > 0) {
+      if (afterColon[0] !== " " && afterColon[0] !== "\t") { result.refused = "syntax"; return result; }
+      let pos = 1;
+      while (pos < afterColon.length && (afterColon[pos] === " " || afterColon[pos] === "\t")) pos++;
+      inline = afterColon.slice(pos);
+    }
+    result.entries.push({ key, inline, lines: [line], known: false });
+  }
+  const seen = new Set();
+  for (const entry of result.entries) {
+    if (seen.has(entry.key)) { result.refused = "duplicate"; return result; }
+    seen.add(entry.key);
+    const read = valueOf(entry.inline, entry.lines.slice(1).filter(line => line.trim()));
+    delete entry.inline;
+    if (read.comment && (ORDER.includes(entry.key) || LEGACY_KEYS.includes(entry.key))) { result.refused = "comment"; return result; }
+    entry.known = has(read, "value");
+    if (entry.known) result.frontmatter[entry.key] = read.value;
+  }
+  return result;
+}
+// Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
+// and no single quote).
+function scalarText(value) {
+  if (value === null) return "";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  const text = String(value);
+  const plain = text !== "" && !/[\r\n]/.test(text) && !resolves(text)
+    && !/^[\t ,[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|:[ \t]|[ \t]#|[\t :]$/.test(text);
+  if (plain) return text;
+  return text.includes('"') && !text.includes("'") ? `'${text}'` : JSON.stringify(text);
+}
+// The lines of one key in canonical form.
+function entryLines(key, value) {
+  if (value instanceof Date) value = dateValue(value);
+  if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map(item => `  - ${scalarText(item)}`)] : [`${key}: []`];
+  if (value !== null && typeof value === "object") throw new Error(`The property ${key} holds a nested value.`);
+  const text = scalarText(value);
+  return [text ? `${key}: ${text}` : `${key}:`];
+}
+// Canonical front matter for a new note: `---`, the keys in canonical order, `---`, each line ending in `\n`. Values are
+// written as given (creators pass canonical values); a nested object is refused.
+function serialize(frontmatter = {}) {
+  const lines = Object.entries(ordered(frontmatter)).flatMap(([key, value]) => entryLines(key, value));
+  return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
+}
+// Why plan() leaves a note alone, in words for the interface (callers translate them).
+const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
+  syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties" });
+const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
+// The canonical form of a note's text. Options: `section` (Split Explorer's section, "human" or "agent"; null when
+// unknown), `location` (the section the location gives without the note's own `workspace`), `path` (for the report and
+// the drawing rule), `patch` ({ key: value } for standard keys, undefined removes one: a writer's own change, applied
+// before the values become canonical) and `fill` (also add what the note itself proves: `updated` from `added`,
+// `Author: []` on an agent page).
+// Returns { path, kind, changed, text, to, insert, frontmatter, changes, missing, kept, refused }: `insert` followed by
+// the original text from `to` is `text`, so the body after the closing `---` is never touched. `changes` lists
+// { key, what } with what "legacy", "patch", "fill", "value", "removed" or "format" (key null for "order", "bom" and
+// "blank"); `kept` names the standard keys left as written; `refused` why nothing was planned ("duplicate", "comment",
+// "syntax", "drawing", or "value" when a patch would replace a value this reader cannot read). Dates and people are
+// never guessed: missing required keys are only reported. Planning the result again changes nothing.
+function plan(text, { section = null, location = null, path = "", patch = null, fill = false } = {}) {
+  const source = typeof text === "string" ? text : "";
+  const read = parse(source), block = read.span;
+  const result = { path, kind: null, changed: false, text: source, to: 0, insert: "", frontmatter: read.frontmatter, changes: [], missing: [], kept: [], refused: read.refused };
+  if (read.refused) return result;
+  const keys = read.entries.map(entry => entry.key);
+  if (drawing(path, keys)) { result.refused = "drawing"; return result; }
+  const unread = new Set(read.entries.filter(entry => !entry.known).map(entry => entry.key));
+  if (patch && Object.keys(patch).some(key => unread.has(key))) { result.refused = "value"; return result; }
+  const migrated = migrate(read.frontmatter, { kind: kindOf(read.frontmatter, { section }), location });
+  const fm = migrated.frontmatter, changes = migrated.changes.map(key => ({ key, what: "legacy" }));
+  for (const key of Object.keys(patch || {})) {
+    if (!ORDER.includes(key)) throw new Error(`Only standard properties can be patched: ${key}`);
+    const before = JSON.stringify(fm[key]);
+    if (patch[key] === undefined) delete fm[key]; else fm[key] = patch[key];
+    if (JSON.stringify(fm[key]) !== before && !changes.some(item => item.key === key)) changes.push({ key, what: "patch" });
+  }
+  const kind = kindOf(fm, { section });
+  if (fill) {
+    if (!has(fm, "updated") && dateValue(fm.added)) { fm.updated = dateValue(fm.added); changes.push({ key: "updated", what: "fill" }); }
+    if (kind === "agent-page" && !has(fm, "Author")) { fm.Author = []; changes.push({ key: "Author", what: "fill" }); }
+  }
+  const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
+  for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
+  // Standard keys in canonical form (as written when kept or unread), every other key as written, in canonical order.
+  const original = new Map(read.entries.map(entry => [entry.key, entry]));
+  const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
+  const lines = [];
+  for (const key of names) {
+    // A kept value that a legacy fold or a patch replaced is written anew all the same.
+    const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
+    const own = Boolean(entry) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
+    const written = own ? entry.lines : entryLines(key, next[key]);
+    if (entry && !own && !changes.some(item => item.key === key) && written.join("\n") !== entry.lines.join("\n")) changes.push({ key, what: "format" });
+    if (ORDER.includes(key) && (kept.has(key) || unread.has(key))) result.kept.push(key);
+    lines.push(...written);
+  }
+  if (keys.filter(key => names.includes(key)).join("\n") !== names.filter(key => keys.includes(key)).join("\n")) changes.push({ key: null, what: "order" });
+  if (block?.bom) changes.push({ key: null, what: "bom" });
+  if (block && block.lines.length !== read.entries.reduce((sum, entry) => sum + entry.lines.length, 0)) changes.push({ key: null, what: "blank" });
+  Object.assign(result, { kind, frontmatter: next, missing: missing(next, kind) });
+  if (!block && !lines.length) return result;
+  const eol = block ? block.eol : source.includes("\r\n") ? "\r\n" : "\n";
+  result.to = block ? block.to : 0;
+  result.insert = `---${eol}${lines.map(line => `${line}${eol}`).join("")}---${block ? "" : eol}`;
+  result.text = result.insert + source.slice(result.to);
+  result.changed = result.text !== source;
+  result.changes = result.changed ? changes : [];
+  return result;
+}
+
+module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login,
+  dateValue, normalizeValues, span, parse, serialize, plan, REFUSALS };
+
+},
+"orbit-core/collab/document-metadata.js": (module, exports) => {
 "use strict";
 
-const { digest, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+// Keep this module independent of core/markdown: both consume these helpers.
+const { normalizePriority } = __orbitUse("orbit-core/collab/permissions.js");
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
+function normalizedLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(login) ? login : null;
+}
+function authorValues(fm) {
+  // Presence, not truthiness, is authoritative. Author: [] deliberately has no authors.
+  const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
+  return Array.isArray(value) ? value : [value];
+}
+function documentAuthors(fm = {}) {
+  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
+}
+function canonicalAuthors(fm = {}) {
+  // Writers must not silently discard malformed contributors while appending.
+  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
+    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
+  }
+  const values = authorValues(fm);
+  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
+  return [...new Set(values.map(normalizedLogin))];
+}
+function documentOwner(fm = {}) {
+  // Invalid explicit ownership fails closed; contributors never grant ownership.
+  if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
+  if (has(fm, "Author")) return null;
+  return normalizedLogin(fm?.orbit_author);
+}
+function documentLogins(value) {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  return [...new Set(values.map(normalizedLogin).filter(Boolean))];
+}
+function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
+// Shared document policy record for canEdit/assertCanEdit. Absent orbit_permission means team, as for tasks;
+// contributor (Author) edits pass "owner" as the stricter fallback.
+function documentPolicy(fm = {}, fallback = "team") {
+  fm = fm || {};
+  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
+    assignees: documentLogins(fm.orbit_assignees) };
+}
+
+module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy };
+
+},
+"orbit-core/collab/mentions.js": (module, exports) => {
+"use strict";
+
+/**
+ * Collab mention parsing, alias resolution, and assignment rewriting.
+ */
+
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const BROADCAST_TOKENS = Object.freeze(["all", "所有人", "everyone"]);
+
+function isBroadcastToken(token) {
+  if (typeof token !== "string") return false;
+  return BROADCAST_TOKENS.includes(
+    token.normalize("NFKC").trim().replace(/^@/, "").replace(/^\{([^{}]*)\}$/, "$1").trim().toLowerCase()
+  );
+}
+
+function memberIds(members) {
+  return [...new Set(members.map(member => String(member.id || member.login || "").toLowerCase()).filter(login => LOGIN.test(login)))];
+}
+
+function loginList(value) {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  return [...new Set(values.filter(v => typeof v === "string").map(v => v.replace(/^@/, "").toLowerCase()).filter(v => LOGIN.test(v) && !isBroadcastToken(v)))];
+}
+
+function ownerLogin(value) {
+  const owners = Array.isArray(value) ? value : [value];
+  if (owners.length !== 1 || typeof owners[0] !== "string") return null;
+  const login = owners[0].replace(/^@/, "").toLowerCase();
+  return LOGIN.test(login) ? login : null;
+}
+
+function maskLiterals(text) {
+  let fence = null;
+  let math = false;
+  const masked = text.split(/(?<=\n)/).map(line => {
+    const plain = line.replace(/^(?:\s{0,3}> ?)+/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
+    const marker = /^\s*(`{3,}|~{3,})(.*)/.exec(plain);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      return line.replace(/[^\r\n]/g, " ");
+    }
+    if (marker) {
+      fence = marker[1];
+      return line.replace(/[^\r\n]/g, " ");
+    }
+    if (/^\s*\$\$/.test(plain)) {
+      if (!/^\s*\$\$.+\$\$\s*$/.test(plain)) math = !math;
+      return line.replace(/[^\r\n]/g, " ");
+    }
+    return math ? line.replace(/[^\r\n]/g, " ") : line;
+  }).join("");
+  return masked.replace(
+    /(`+)[\s\S]*?\1|<!--[\s\S]*?(?:-->|$)|https?:\/\/\S+|\[\[[^\]]*\]\]|!?\[[^\]]*\]\([^)]*\)|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|(?<!\\)\$(?!\$)(?:\\.|[^$\n])+\$|\\@/g,
+    match => " ".repeat(match.length)
+  );
+}
+
+function memberAliases(members) {
+  const names = new Map();
+  const add = (name, login) => {
+    if (typeof name !== "string" || !name.trim()) return;
+    const key = name.trim().normalize("NFKC").toLowerCase();
+    if (!names.has(key)) names.set(key, new Set());
+    names.get(key).add(login);
+  };
+  for (const member of members) {
+    const login = String(member.id || member.login || "").toLowerCase();
+    if (!LOGIN.test(login)) continue;
+    for (const name of [login, member.label, member.alias, ...(Array.isArray(member.aliases) ? member.aliases : [])]) {
+      add(name, login);
+    }
+  }
+  return names;
+}
+
+function mentionSpans(text, members = []) {
+  const masked = maskLiterals(text);
+  const names = memberAliases(members);
+  const result = [];
+  const re = members.length
+    ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}]))/gu
+    : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-]|\.[\p{L}\p{N}])/gu;
+  for (const match of masked.matchAll(re)) {
+    const token = members.length ? match[2] || match[3] : match[2];
+    const key = token.normalize("NFKC").toLowerCase();
+    const choices = names.get(key);
+    const from = match.index + match[1].length;
+    const to = match.index + match[0].length;
+    if (isBroadcastToken(token)) {
+      if (members.length) result.push({ login: "", all: true, from, to });
+      continue;
+    }
+    const login = members.length
+      ? choices ? (choices.size === 1 ? [...choices][0] : null) : LOGIN.test(key) ? key : null
+      : LOGIN.test(key) ? key : null;
+    if (login) result.push({ login, from, to });
+  }
+  if (members.length) return result;
+  for (const match of masked.matchAll(/(^|[^\w@/])@(?=\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}]))/gu)) {
+    if (!isBroadcastToken(match[2] ?? match[3])) continue;
+    const from = match.index + match[1].length;
+    result.push({ login: "", all: true, from, to: from + 1 + (match[2] === undefined ? match[3].length : match[2].length + 2) });
+  }
+  return result.sort((a, b) => a.from - b.from);
+}
+
+function mentions(text, members = []) {
+  return [...new Set(mentionSpans(text, members).flatMap(item => (item.all ? memberIds(members) : [item.login])))];
+}
+
+function ownPeople(text, members = []) {
+  const logins = [];
+  let all = false;
+  for (const span of mentionSpans(text, members)) {
+    if (span.all) all = true;
+    else if (!logins.includes(span.login)) logins.push(span.login);
+  }
+  return { logins, all };
+}
+
+function ownAssignments(value, members = []) {
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
+  const names = memberAliases(members);
+  const logins = [];
+  let all = false;
+  for (const item of entries) {
+    if (typeof item !== "string") continue;
+    if (item.startsWith("@")) {
+      const own = ownPeople(item, members);
+      all ||= own.all;
+      logins.push(...own.logins);
+      continue;
+    }
+    if (isBroadcastToken(item)) { all = true; continue; }
+    const tokens = item.trim().split(/\s+/);
+    const alias = names.has(item.trim().normalize("NFKC").toLowerCase());
+    if (!alias && tokens.some(isBroadcastToken)) {
+      all = true;
+      logins.push(...resolveAssignments(tokens.filter(token => !isBroadcastToken(token)), members));
+    } else {
+      logins.push(...resolveAssignments([item], members));
+    }
+  }
+  return { logins: [...new Set(logins)], all };
+}
+
+function resolveAssignments(value, members = []) {
+  if (!members.length) return loginList(value);
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/,\s*/) : [];
+  const names = memberAliases(members);
+  const everyone = memberIds(members);
+  return [...new Set(entries.flatMap(item => {
+    if (typeof item !== "string") return [];
+    if (item.startsWith("@")) return mentions(item, members);
+    if (isBroadcastToken(item)) return everyone;
+    const key = item.trim().normalize("NFKC").toLowerCase();
+    if (names.has(key)) return names.get(key).size === 1 ? [...names.get(key)] : [];
+    return item.split(/\s+/).flatMap(login => (isBroadcastToken(login) ? everyone : LOGIN.test(login) ? [login] : []));
+  }))];
+}
+
+function replaceMentions(text, members, roster = []) {
+  let result = text;
+  for (const span of mentionSpans(text, roster).reverse()) {
+    result = result.slice(0, span.from) + result.slice(span.to);
+  }
+  const anchor = /\s+\^[A-Za-z0-9-]+\s*$/.exec(result);
+  const suffix = anchor?.[0] || "";
+  if (suffix) result = result.slice(0, -suffix.length);
+  return `${result.trimEnd()}${members.length ? ` ${members.map(id => `@${id}`).join(" ")}` : ""}${suffix}`;
+}
+
+module.exports = {
+  LOGIN,
+  BROADCAST_TOKENS,
+  isBroadcastToken,
+  loginList,
+  ownerLogin,
+  maskLiterals,
+  mentions,
+  mentionSpans,
+  ownPeople,
+  ownAssignments,
+  resolveAssignments,
+  replaceMentions,
+};
+
+},
+"orbit-core/collab/comment-anchor.js": (module, exports) => {
+"use strict";
+
+const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
+const { safePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
@@ -10919,7 +13174,24 @@ const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
 const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
-const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
+const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+function weightedLength(text) {
+  let score = 0;
+  for (const ch of String(text || "")) score += CJK_CHAR.test(ch) ? 3 : 1;
+  return score;
+}
+function cjkSimilarity(a, b) {
+  const ca = Array.from(String(a || "").replace(/\s+/g, "")), cb = Array.from(String(b || "").replace(/\s+/g, ""));
+  if (!ca.length || !cb.length) return 0;
+  const counts = new Map();
+  for (const ch of ca) counts.set(ch, (counts.get(ch) || 0) + 1);
+  let shared = 0;
+  for (const ch of cb) {
+    const left = counts.get(ch) || 0;
+    if (left > 0) { shared++; counts.set(ch, left - 1); }
+  }
+  return 2 * shared / (ca.length + cb.length);
+}
 // Hint sources: a range a member chose by hand ("selected", the re-select tool) outranks an editor that followed the
 // text, which outranks a passage the owner's device confirmed; all outrank the anchor.
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
@@ -10995,24 +13267,30 @@ function hitsOf(text, needle, keepLast) {
 // there are tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
 function contextEnds(text, prefix) {
   if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
-  for (const skip of SKIPS) for (const size of TAILS) {
+  const tails = CJK_CHAR.test(prefix) ? [...TAILS, 4] : TAILS;
+  for (const skip of SKIPS) for (const size of tails) {
     if (size + skip > prefix.length) continue;
-    const found = hitsOf(text, prefix.slice(prefix.length - size - skip, prefix.length - skip), true);
+    const piece = prefix.slice(prefix.length - size - skip, prefix.length - skip);
+    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
+    const found = hitsOf(text, piece, true);
     // A context piece found everywhere (past the hit cap) locates nothing.
     if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size })), overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size: weightedLength(piece) })), overflow: false };
   }
-  return { list: prefix.length < TAILS.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: prefix.length }] : [], overflow: false };
+  return { list: prefix.length < tails.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: weightedLength(prefix) }] : [], overflow: false };
 }
 function contextStarts(text, suffix) {
   if (!suffix) return { list: [{ at: text.length, size: 0 }], overflow: false };
-  for (const skip of SKIPS) for (const size of TAILS) {
+  const tails = CJK_CHAR.test(suffix) ? [...TAILS, 4] : TAILS;
+  for (const skip of SKIPS) for (const size of tails) {
     if (size + skip > suffix.length) continue;
-    const found = hitsOf(text, suffix.slice(skip, skip + size), false);
+    const piece = suffix.slice(skip, skip + size);
+    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
+    const found = hitsOf(text, piece, false);
     if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size })), overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size: weightedLength(piece) })), overflow: false };
   }
-  return { list: suffix.length < TAILS.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: suffix.length }] : [], overflow: false };
+  return { list: suffix.length < tails.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: weightedLength(suffix) }] : [], overflow: false };
 }
 // A recovered span keeps whitespace at its edges only where the quote had it (a list passage never ends inside the
 // next item's indentation).
@@ -11025,19 +13303,24 @@ function trimmed(text, from, to, quote) {
 // quote's is cut to where the quote's head (tail) occurs in it, as long as the rest keeps most of the quote's length.
 // Edits inside the passage stay inside; a head or tail that was itself edited leaves that edge as it is.
 function aligned(text, from, to, quote) {
-  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP);
-  if (gap === quote || quote.length < ALIGNED) return [from, to];
+  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP), cjkQuote = CJK_CHAR.test(quote);
+  if (gap === quote || (!cjkQuote && quote.length < ALIGNED) || quote.length < 2) return [from, to];
+  const edges = cjkQuote ? [...EDGE, 2] : EDGE;
   let start = 0, end = gap.length;
-  if (commonPrefix(gap, quote) < ALIGNED) for (const size of EDGE) {
+  if (commonPrefix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
     if (size > quote.length) continue;
-    const at = gap.indexOf(quote.slice(0, size));
+    const head = quote.slice(0, size);
+    if (size < 3 && !CJK_CHAR.test(head)) continue;
+    const at = gap.indexOf(head);
     if (at === -1) continue;
     if (at > 0 && gap.length - at >= keep) start = at;
     break;
   }
-  if (commonSuffix(gap, quote) < ALIGNED) for (const size of EDGE) {
+  if (commonSuffix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
     if (size > quote.length) continue;
-    const at = gap.lastIndexOf(quote.slice(-size));
+    const tail = quote.slice(-size);
+    if (size < 3 && !CJK_CHAR.test(tail)) continue;
+    const at = gap.lastIndexOf(tail);
     if (at === -1) continue;
     if (at + size < gap.length && at + size - start >= keep) end = at + size;
     break;
@@ -11048,6 +13331,7 @@ function aligned(text, from, to, quote) {
 // stays linear in the bounded window).
 function approximate(text, basis, quote, edge, forward) {
   if (!quote.size) return null;
+  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   const reach = 2 * basis.quote.length + 200;
   let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
   // A passage never continues into another section.
@@ -11062,7 +13346,12 @@ function approximate(text, basis, quote, edge, forward) {
     const value = tokens[i].value, count = seen.get(value) || 0;
     if (count < (quote.counts.get(value) || 0)) shared++;
     seen.set(value, count + 1);
-    const dice = 2 * shared / (quote.size + i + 1);
+    let dice = 2 * shared / (quote.size + i + 1);
+    if (cjkShort) {
+      const spanFrom = forward ? edge : tokens[i].from, spanTo = forward ? tokens[i].to : edge;
+      const charSim = cjkSimilarity(basis.quote, text.slice(spanFrom, spanTo));
+      if (charSim > dice) dice = charSim;
+    }
     if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
   }
   if (!best || best.dice < SIMILAR) return null;
@@ -11072,7 +13361,8 @@ function approximate(text, basis, quote, edge, forward) {
 function locateBasis(text, basis, matterEnd, memo) {
   // Hints of one thread mostly share their quote and context: each search runs once per resolve.
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = basis.quote.trim().length < SHORT_QUOTE;
+  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   let overflow = false;
   const offer = (from, to, score, strong, exact = false) => {
     const key = `${from}:${to}`, old = candidates.get(key);
@@ -11083,7 +13373,9 @@ function locateBasis(text, basis, matterEnd, memo) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
     for (const at of found.hits) {
       const end = at + basis.quote.length;
-      const context = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at)) + commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
+      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
+      const rawAfter = commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
+      const context = (rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0) + (rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
       // A short quote occurs by chance: it needs some of its context, even when it is unique.
       if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
     }
@@ -11102,9 +13394,13 @@ function locateBasis(text, basis, matterEnd, memo) {
       let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
       if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
       if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
-      const before = Math.max(end.size, commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at)));
-      const after = Math.max(start.size, commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length)));
-      const gap = text.slice(from, to), like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at));
+      const rawAfter = commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length));
+      const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
+      const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
+      const gap = text.slice(from, to);
+      let like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
       offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
     }
   }
@@ -11202,7 +13498,7 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
     if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
     // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way (a point can: the
     // passage may have moved, see below).
-    if (best && found?.found === best && best.to > best.from && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
+    if (best && found?.found === best && best.to > best.from && best.score >= weightedLength(basis.prefix) + weightedLength(basis.suffix) + LIKENESS) break;
   }
   // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
   // found verbatim elsewhere: the paragraph moved.
@@ -11215,7 +13511,315 @@ function commentTopic(values) {
 module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
 
 },
+"orbit-core/runtime/login.js": (module, exports) => {
+"use strict";
+
+const LOGIN_RE = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+
+function normalizeLogin(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function validLogin(value) {
+  return typeof value === "string" && LOGIN_RE.test(value);
+}
+
+function loginFromEmail(email) {
+  if (typeof email !== "string") return null;
+  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
+  const login = match?.[1]?.toLowerCase();
+  return login && validLogin(login) ? login : null;
+}
+
+function safeFileSegment(value, fallback = "unknown") {
+  const clean = String(value || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return clean || fallback;
+}
+
+module.exports = {
+  LOGIN_RE,
+  normalizeLogin,
+  validLogin,
+  loginFromEmail,
+  safeFileSegment,
+};
+
+},
+"orbit-core/collab/decisions-tally.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { fencedBlocks } = __orbitUse("orbit-core/markdown/fences.js");
+const {
+  FLAGS_OF, DECISION_FORMAT, TIEBREAK_IGNORED, UUID,
+  DEFINITION, RECHECK_FIELDS, TALLY_FIELDS, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, DAY,
+  has, plain, ensure, stable, validateFields, teamOf, causalOrder,
+} = __orbitUse("orbit-core/collab/core-constants.js");
+
+function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
+  const values = decision.values;
+  ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
+  ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
+  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
+  ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
+  if (ballot.withdrawn) {
+    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
+    return;
+  }
+  ensure(ballot.choices.length > 0 && (values.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
+  const allowed = new Set([...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])]);
+  ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
+  ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
+}
+
+function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
+  const events = decision?.history || [], states = new Map(), CONFLICT = {};
+  let latest = "";
+  if (events.length < 2) return latest;
+  for (const event of causalOrder(events)) {
+    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
+    let changed = false;
+    for (const field of fields) {
+      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
+      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
+      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
+    }
+    states.set(event.id, state);
+    if (changed && event.at > latest) latest = event.at;
+  }
+  return latest;
+}
+
+function voidReason(values, actor, choices, at, deadline = values.closesAt) {
+  if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
+  if (deadline && Date.parse(at) > Date.parse(deadline)) return "deadline";
+  const options = new Set(values.options.map((item) => item.id));
+  if (choices.some((choice) => choice !== "other" && !options.has(choice))) return "option-removed";
+  if (choices.includes("other") && !values.allowOther) return "other-disabled";
+  if (values.mode !== "multiple" && choices.length > 1) return "mode";
+  return "";
+}
+
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1 } = {}) {
+  const values = decision.values;
+  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
+    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
+  if (Object.keys(decision.conflicts).length) return tally;
+  const ends = deadline === undefined ? values.closesAt : deadline;
+  for (const item of values.options) tally.counts[item.id] = 0;
+  if (values.allowOther) tally.counts.other = 0;
+  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
+  tally.editedAt = definitionChangedAt(decision);
+  const seen = new Set();
+  for (const ballot of ballots) {
+    if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
+    let actor, at;
+    try {
+      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
+      actor = ballot.values.owner;
+      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
+      validateFields("ballot", ballot.values, true);
+      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
+      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+    } catch { tally.excluded++; continue; }
+    seen.add(actor);
+    const { choices, otherText, withdrawn } = ballot.values;
+    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
+    const reason = voidReason(values, actor, choices, at, ends);
+    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
+    tally.voters++;
+    for (const choice of choices) tally.counts[choice]++;
+    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
+  }
+  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.quorumMet = tally.voters >= values.quorum;
+  const result = tally.result;
+  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
+  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
+    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
+    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
+    if (format >= DECISION_FORMAT && leaders.length === 1 && leaders[0] === "other") {
+      const answers = new Set(tally.ballots.filter((ballot) => ballot.choices.includes("other")).map((ballot) => ballot.otherText.trim().replace(/\s+/g, " ")));
+      if (answers.size === 1) {
+        result.winner = "other";
+        result.otherText = [...answers][0];
+      } else {
+        result.other = true;
+      }
+    } else if (leaders.length === 1) result.winner = leaders[0];
+    else result.tied = leaders;
+  }
+  return tally;
+}
+
+function extensionSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, TALLY_FIELDS);
+  return opened > changed ? opened : changed;
+}
+
+function extensionOf(record, flags = []) {
+  if (!record || record.kind !== "decision" || !record.values?.closesAt) return null;
+  const since = extensionSince(record);
+  let best = null;
+  for (const flag of flags) {
+    if (flag.flag !== "extension" || (flag.since || "") !== since) continue;
+    if (!best || flag.extensions > best.extensions || (flag.extensions === best.extensions && flag.at < best.at)) {
+      best = { extensions: flag.extensions, deadline: flag.deadline, reason: flag.reason, since, at: flag.at, actor: flag.actor, flag: flag.id };
+    }
+  }
+  return best;
+}
+
+function voteDeadline(record, ballots, format, now) {
+  const values = record.values, closesAt = values.closesAt;
+  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
+  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
+  const startAt = Date.parse(closesAt);
+  let at = startAt, extensions = 0, unanswered = "", counted = 0;
+  const persisted = record.extension && record.extension.since === extensionSince(record) ? record.extension : null;
+  if (persisted && persisted.extensions > 0 && Number.isFinite(Date.parse(persisted.deadline)) && startAt + VOTE_GRACE_MS <= now) {
+    const capped = Math.min(persisted.extensions, MAX_EXTENSIONS);
+    const floorAt = Math.max(startAt + capped * length, Date.parse(persisted.deadline));
+    if (floorAt > at) {
+      at = floorAt;
+      extensions = capped;
+      const priorWindowEnd = startAt + (extensions - 1) * length;
+      while (counted < times.length && times[counted] <= priorWindowEnd) counted++;
+      unanswered = persisted.reason || (counted ? "quorum" : "empty");
+    }
+  }
+  while (at + VOTE_GRACE_MS <= now) {
+    while (counted < times.length && times[counted] <= at) counted++;
+    if (counted > 0 && counted >= values.quorum) break;
+    unanswered = counted ? "quorum" : "empty";
+    if (extensions >= MAX_EXTENSIONS) break;
+    const steps = Math.min(MAX_EXTENSIONS - extensions, at >= last ? Math.floor((now - VOTE_GRACE_MS - at) / length) + 1 : 1);
+    at += steps * length; extensions += steps;
+  }
+  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
+}
+
+function latestWith(history, field) {
+  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
+  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
+  let latest = null;
+  for (const event of history || []) {
+    if (!has(event.patch || {}, field)) continue;
+    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
+    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
+  }
+  return latest;
+}
+
+function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
+  const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
+    outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
+  if (state.conflicted || values.status === "draft") {
+    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
+    if (values.status === "draft") state.phase = "draft";
+    else if (values.status === "closed") state.phase = "closed";
+    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
+    if (state.conflicted) state.waiting = "owner";
+    return state;
+  }
+  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
+  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
+  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline, format: settings.decisionFormat });
+  const result = state.result = state.tally.result;
+  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
+  else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
+  else if (state.deadline && time >= Date.parse(state.deadline)) {
+    state.phase = "ended";
+    if (result.empty || result.belowQuorum) state.waiting = "owner";
+    else if (result.kind === "multiple") state.decidedBy = "votes";
+    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
+    else if (result.other) state.waiting = "owner";
+    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
+    else state.waiting = "tiebreak";
+  }
+  return state;
+}
+
+function tiedAt(record, ballots, team, time) {
+  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
+  if (!deadline || time < Date.parse(deadline)) return [];
+  return tallyDecision(record, ballots, time, { deadline, format: teamOf(team).decisionFormat }).result.tied || [];
+}
+
+function openedAt(record) {
+  let latest = "";
+  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
+  return latest;
+}
+
+function tiebreakSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
+  return opened > changed ? opened : changed;
+}
+
+function tiebreakOf(record, flags, team, notes, ballots = []) {
+  if (record.kind !== "decision") return null;
+  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
+  let found = null;
+  for (const flag of flags) {
+    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
+    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_OF()}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
+    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
+  }
+  return found;
+}
+
+function parseDecisionBlock(source) {
+  ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
+  const value = JSON.parse(source);
+  ensure(plain(value) && Object.keys(value).length === 1 && UUID.test(value.id), "Expected JSON containing only a UUID id.");
+  return value;
+}
+
+const isDecisionFence = info => String(info || "").split(/\s+/)[0] === "orbit-decision";
+const DECISION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function decisionBlocks(text) {
+  const found = [];
+  for (const block of fencedBlocks(text)) {
+    if (!isDecisionFence(block.info)) continue;
+    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch { /* Not a reference. */ }
+  }
+  return found;
+}
+
+module.exports = {
+  validateBallot,
+  definitionChangedAt,
+  voidReason,
+  tallyDecision,
+  voteDeadline,
+  extensionSince,
+  extensionOf,
+  latestWith,
+  decisionState,
+  tiedAt,
+  openedAt,
+  tiebreakSince,
+  tiebreakOf,
+  parseDecisionBlock,
+  isDecisionFence,
+  decisionBlocks,
+};
+
+},
 "orbit-collab-core/person-style.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/person-style.js");
+
+},
+"orbit-core/collab/person-style.js": (module, exports) => {
 "use strict";
 // Shared by Identity circles, mentions and comment range underlines.
 function personHue(login) { let hue = 0; for (const c of (login || "").toLowerCase()) hue = (hue * 31 + c.charCodeAt(0)) % 360; return hue; }
@@ -11238,6 +13842,18 @@ function personColor(login, members) {
   return slot === undefined ? personHue(id) : PERSON_HUES[slot % PERSON_HUES.length];
 }
 module.exports = { personHue, personColor, PERSON_HUES };
+
+},
+"orbit-collab-core/comment-anchor.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/comment-anchor.js");
+
+},
+"orbit-collab-core/core.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/core.js");
 
 },
 "orbit-collab-core/comment-topics.js": (module, exports) => {
@@ -11309,7 +13925,7 @@ function topicState(kind, record, comments, { admins = [] } = {}) {
 // builds). `adminReadiness` is accepted and ignored.
 // Records are looked up by ID once and a `path` filter applies before people and mentions are computed, so a margin
 // that asks for one note pays for that note's threads only.
-function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false, admins = [] }, { member = "", text = "", path = "" } = {}) {
+function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false, hidden = () => null, admins = [] }, { member = "", text = "", path = "" } = {}) {
   const groups = new Map(), who = member === "@me" ? actor : member, admin = Array.isArray(admins) && admins.includes(actor);
   const roots = new Map(), byId = { task: new Map(tasks.map(record => [record.id, record])), decision: new Map(decisions.map(record => [record.id, record])) };
   for (const comment of comments) {
@@ -11322,6 +13938,7 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
   const query = text.trim().toLocaleLowerCase(), result = [];
   for (const group of groups.values()) {
     const record = group.kind === "document" ? roots.get(group.id) : byId[group.kind].get(group.id);
+    if (!record && hidden(group.kind, group.id)) continue;
     const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
     const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
     if (path && (source.path || originalPath) !== path) continue;
@@ -11370,7 +13987,1173 @@ function adminAccess(api, actor) {
 module.exports = { discussionTopics, topicState, recentDeletion, adminAccess, adminsOf, UNDO_MS };
 
 },
+"orbit-collab-core/markdown.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/markdown.js");
+
+},
+"orbit-core/collab/markdown.js": (module, exports) => {
+"use strict";
+
+/**
+ * Collab Markdown task, mention, table, callout, and block-anchor engine
+ * (`V2-ARCH-02`, `S4-01`, `V3-16`, `V3-30`).
+ */
+
+const { parsePersonalTasks, isPersonalTaskPath } = __orbitUse("orbit-core/collab/personal-tasks.js");
+const { documentAuthors, documentOwner } = __orbitUse("orbit-core/collab/document-metadata.js");
+const { LEGACY_ROOT, inStore, place, currentLayout } = __orbitUse("orbit-core/collab/store-layout.js");
+const { agentFolderOf, within: withinFolder } = __orbitUse("orbit-core/collab/vault-paths.js");
+const {
+  LOGIN,
+  BROADCAST_TOKENS,
+  isBroadcastToken,
+  loginList,
+  ownerLogin,
+  maskLiterals,
+  mentions,
+  mentionSpans,
+  ownPeople,
+  ownAssignments,
+  resolveAssignments,
+  replaceMentions,
+} = __orbitUse("orbit-core/collab/mentions.js");
+const {
+  archivedPath,
+  hiddenPath,
+  protectedPath,
+  safePath,
+  assertPhysicalPath,
+  forgetPhysicalPaths,
+  within,
+} = __orbitUse("orbit-core/storage/vault-paths.js");
+const { parseFenceOpen, isMathFenceLine, scanLineProtection } = __orbitUse("orbit-core/markdown/fences.js");
+const { splitFrontmatter } = __orbitUse("orbit-core/markdown/frontmatter.js");
+const {
+  digest,
+  stableId,
+  splitTableCells,
+  isGfmTableStart,
+  calloutHeaderOf,
+  structuralBlocks,
+  scanContainerProtection,
+  checkState,
+  emojiPriority,
+  linkChildren,
+} = __orbitUse("orbit-core/markdown/markdown.js");
+
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
+const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
+const STORE = LEGACY_ROOT;
+const DEFAULT_SCOPE = Object.freeze({
+  version: 1,
+  rosterSource: "",
+  watchedFolders: [""],
+  excludedFolders: [
+    "Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration",
+    "templates", "attachments", "tools", "memory", "guides", "materials", "collaboration",
+    "Agent/templates", "Agent/attachments",
+  ],
+  maxFiles: 5000,
+  maxFileBytes: 1048576,
+});
+const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
+const STANDALONE_ANCHOR = /^\s*\^([A-Za-z0-9-]+)\s*$/;
+const CONTAINER_COMMENT = /<!--\s*orbit-container-id:([0-9a-f-]{36})\s*-->/;
+
+function scopeWithin(path, folder) {
+  return within(path, folder) || (agentFolderOf(folder) !== null && withinFolder(path, folder));
+}
+
+function inScope(path, scope, managed = true) {
+  if (!safePath(path)) return false;
+  const storeTask = managed && within(path, place("tasks")) && !path.endsWith("/README.md");
+  if (storeTask && currentLayout() === 2) return true;
+  if ((scope.excludedFolders || []).some(folder => scopeWithin(path, folder))) return false;
+  if (managed && (storeTask || isPersonalTaskPath(path))) return true;
+  if (inStore(path)) return false;
+  return (scope.watchedFolders || []).some(folder => scopeWithin(path, folder));
+}
+
+function validateScope(value) {
+  if (!value || value.version !== 1) throw new Error("Unsupported collaboration scope version.");
+  for (const name of ["watchedFolders", "excludedFolders"]) {
+    if (!Array.isArray(value[name]) || value[name].length > 100
+      || value[name].some(p => typeof p !== "string" || (p !== "" && !safePath(`${p}/scope.md`)))) {
+      throw new Error(`Invalid ${name}; use safe vault-relative folder paths.`);
+    }
+  }
+  if (value.rosterSource && !safePath(value.rosterSource)) throw new Error("Use a safe Markdown roster source path.");
+  return {
+    ...DEFAULT_SCOPE,
+    rosterSource: value.rosterSource || "",
+    watchedFolders: [...new Set(value.watchedFolders)],
+    excludedFolders: [...new Set(value.excludedFolders)],
+  };
+}
+
+function lineContext(text) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  let fence = null;
+  let yaml = lines[0] === "---";
+  let comment = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (yaml) {
+      if (i > 0 && line === "---") yaml = false;
+      continue;
+    }
+    const marker = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+    }
+    if (line.includes("<!--")) comment = true;
+    if (line.includes("-->")) comment = false;
+  }
+  return { fence, yaml, comment };
+}
+
+function isProtectedAnchorLine(line, flag) {
+  if (flag?.protected) return true;
+  const stripped = flag?.stripped ?? String(line || "").replace(/^(?:\s{0,3}> ?)*\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
+  return Boolean(parseFenceOpen(stripped) || isMathFenceLine(stripped) || /^\s*<!--/.test(stripped));
+}
+
+function pickSafeAnchorIndex(blockLines, preferredIndex, allowedIndices = null) {
+  const flags = scanContainerProtection(blockLines);
+  const clamped = Math.max(0, Math.min(blockLines.length - 1, preferredIndex));
+  const isList = /^\s*(?:[-*+]|\d+[.)])\s+/.test(String(blockLines[0] || "").replace(/^(?:\s{0,3}> ?)+/, ""));
+  const isSafe = idx => idx >= 0 && idx < blockLines.length
+    && (!allowedIndices || allowedIndices.has(idx))
+    && !(isList && idx > 0 && /^\s*(?:[-*+]|\d+[.)]|>)\s+/.test(flags[idx]?.stripped || ""))
+    && !isProtectedAnchorLine(blockLines[idx], flags[idx])
+    && String(flags[idx]?.stripped ?? blockLines[idx] ?? "").trim().length > 0;
+  if (isSafe(clamped)) return clamped;
+  for (let i = clamped - 1; i >= 0; i--) if (isSafe(i)) return i;
+  for (let i = clamped + 1; i < blockLines.length; i++) if (isSafe(i)) return i;
+  return -1;
+}
+
+function scanMarkdown(path, raw, parseYaml, members = []) {
+  if (!safePath(path)) return [];
+  if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) {
+    throw new Error("Git conflict markers in source; no task edits or index overwrite allowed.");
+  }
+  const { properties: fm, body, offset } = splitFrontmatter(raw, parseYaml);
+  if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(fm, "excalidraw-plugin")) return [];
+  const lines = body.split(/\r?\n/);
+  const records = [];
+  const provisional = [];
+  const duplicate = new Map();
+  const documentHash = digest(raw);
+  const editorHash = digest(raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+  const own = documentOwner(fm);
+  const managed = fm.orbit_kind === "task";
+  const documentTask = fm.orbit_kind === "document-task";
+  if (managed && !ID.test(fm.orbit_id || "")) throw new Error("Task note has an invalid orbit_id; preserve its source and repair the identity.");
+  if ((managed || documentTask) && fm.orbit_status !== undefined && !STATES.includes(fm.orbit_status)) throw new Error("Task note has an unsupported orbit_status.");
+  if (fm.orbit_due && (typeof fm.orbit_due !== "string" || !/^\d{4}-\d\d-\d\d$/.test(fm.orbit_due) || Number.isNaN(Date.parse(fm.orbit_due)) || new Date(fm.orbit_due).toISOString().slice(0, 10) !== fm.orbit_due)) {
+    throw new Error("Use a valid YYYY-MM-DD due date.");
+  }
+  if (fm.orbit_permission !== undefined && !["team", "participants", "owner"].includes(fm.orbit_permission)) {
+    throw new Error("Unsupported document permission; repair it before editing.");
+  }
+
+  const defaults = {
+    owner: own,
+    authors: documentAuthors(fm),
+    documentReview: fm.status === "review",
+    description: "",
+    status: "backlog",
+    assignee: "",
+    priority: PRIORITIES.includes(fm.orbit_priority) ? fm.orbit_priority : "none",
+    permission: fm.orbit_permission || "team",
+    editors: loginList(fm.orbit_editors),
+    parentId: "",
+    labels: Array.isArray(fm.orbit_labels) ? fm.orbit_labels.filter(v => typeof v === "string") : [],
+    project: String(fm.orbit_project || ""),
+    cycle: String(fm.orbit_cycle || ""),
+    due: String(fm.orbit_due || "").slice(0, 10),
+    note: path,
+    decisionId: ID.test(fm.orbit_decision || "") ? fm.orbit_decision : "",
+    blockedBy: Array.isArray(fm.orbit_blocked_by) ? fm.orbit_blocked_by.filter(v => ID.test(v)) : [],
+    archived: fm.orbit_archived === true,
+  };
+  const relatedTasks = Array.isArray(fm.orbit_related) ? [...new Set(fm.orbit_related.filter(v => ID.test(v)))] : [];
+  const makeRecord = (id, kind, assignees, values, source) => ({
+    id,
+    kind: "task",
+    nativeKind: kind,
+    assignees,
+    parentId: values.parentId || "",
+    depth: 0,
+    values: { ...defaults, ...values, assignee: assignees[0] || "" },
+    source: { path, documentHash, editorHash, ...source },
+    heads: [documentHash],
+    conflicts: {},
+    history: [],
+  });
+
+  const personal = (isPersonalTaskPath(path) || fm.orbit_kind === "personal-tasks" || raw.includes("<!-- orbit-tasks:"))
+    ? parsePersonalTasks(raw)
+    : null;
+  if (personal) {
+    for (const task of personal.tasks) {
+      const { data } = task;
+      const text = task.text.replace(/\r\n/g, "\n").replace(/\n$/, "");
+      if (data.note && !safePath(data.note)) throw new Error("Personal task has an unsafe related-note path.");
+      if (Buffer.byteLength(text, "utf8") > 65536) throw new Error("A task block exceeds 64 KiB.");
+      const line = raw.slice(0, task.start).split("\n").length - 1;
+      records.push(makeRecord(
+        data.id,
+        "task",
+        data.assignees,
+        { ...data, description: task.description, note: data.note || "", rank: data.rank ?? line },
+        {
+          line,
+          endLine: line + text.split("\n").length - 1,
+          primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1,
+          blockId: `orbit-${data.id}`,
+          text,
+          hash: digest(text),
+          checkbox: task.checkbox,
+          checkStatus: checkState(task.checkbox),
+          managed: true,
+          personal: true,
+          stable: true,
+          structure: "task",
+          section: task.section,
+          headings: [],
+          headingLink: "",
+        }
+      ));
+    }
+    const start = raw.slice(0, personal.begin.start).split("\n").length - 1 - offset;
+    const end = raw.slice(0, personal.end.start).split("\n").length - 1 - offset;
+    for (let i = Math.max(0, start); i <= end && i < lines.length; i++) lines[i] = "";
+  }
+
+  const nodes = structuralBlocks(lines);
+  const assignedDocument = resolveAssignments(fm.orbit_assignees, members);
+  const firstLine = lines.findIndex(line => line.trim());
+  const declaration = lines[firstLine] || "";
+  const declared = mentions(declaration, members);
+  const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
+  if (isDeclaration) assignedDocument.push(...declared.filter(login => !assignedDocument.includes(login)));
+  const documentOwn = ownAssignments(fm.orbit_assignees, members);
+  if (isDeclaration) {
+    const ownPeopleFound = ownPeople(declaration, members);
+    documentOwn.all ||= ownPeopleFound.all;
+    documentOwn.logins = [...new Set([...documentOwn.logins, ...ownPeopleFound.logins])];
+  }
+  let document = null;
+  if (!managed && !personal && (assignedDocument.length || documentTask) && body.trim()) {
+    document = { type: "document", start: 0, end: lines.length - 1, ownText: String(fm.orbit_title || path.split("/").at(-1).replace(/\.md$/i, "")), parent: null };
+    if (isDeclaration) {
+      const index = nodes.findIndex(node => node.start === firstLine && node.type === "paragraph" && node.end === firstLine);
+      if (index >= 0) nodes.splice(index, 1);
+    }
+    nodes.unshift(document);
+    for (const node of nodes.slice(1)) if (!node.parent) node.parent = document;
+  }
+
+  const maskedBody = maskLiterals(lines.join("\n"));
+  let position = 0;
+  const assignmentLines = lines.map(line => {
+    const masked = maskedBody.slice(position, position + line.length);
+    position += line.length + 1;
+    return masked;
+  });
+
+  for (const node of nodes) {
+    if (node.type === "document") node.lines = [];
+    else if (node.type === "paragraph" || node.type === "table") {
+      node.lines = Array.from({ length: node.end - node.start + 1 }, (_, index) => node.start + index);
+    } else {
+      node.lines = [node.start];
+    }
+  }
+  for (const node of nodes) {
+    if (node.type === "paragraph" && node.parent?.type === "list") node.parent.lines.push(...node.lines);
+  }
+  const textOf = numbers => numbers.map(line => assignmentLines[line]).join("\n");
+  const claimed = (node, line) => {
+    for (let parent = node.parent; parent; parent = parent.parent) if (parent.lines.includes(line)) return true;
+    return false;
+  };
+  const headingText = node => replaceMentions(node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " "), [], members).replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
+  const headingLink = node => node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
+
+  let primaryFound = false;
+  const folded = new Set();
+
+  for (const node of nodes) {
+    const inherited = node.parent?.assigned || assignedDocument;
+    const assignmentText = textOf(node.lines);
+    const ownText = textOf(node.lines.filter(line => !claimed(node, line)));
+    const assigned = [...new Set([...inherited, ...mentions(assignmentText, members)])];
+    node.assigned = assigned;
+    // List items absorb child paragraph lines into `node.lines`; skip child paragraphs so anchors are not claimed twice.
+    if (node.type === "paragraph" && node.parent?.type === "list") continue;
+
+    const checkbox = node.checkbox ?? null;
+    const primary = lines[node.start];
+    let effectiveEnd = node.end;
+    let tableAnchorMatch = null;
+    let listAnchorLine = -1;
+    let listAnchorMatch = null;
+    let listMarkerId = null;
+
+    if (node.type === "table") {
+      const next1 = STANDALONE_ANCHOR.exec(lines[node.end + 1] || "");
+      const next2 = !next1 && lines[node.end + 1] !== undefined && !lines[node.end + 1].trim()
+        ? STANDALONE_ANCHOR.exec(lines[node.end + 2] || "")
+        : null;
+      if (next1) {
+        tableAnchorMatch = next1;
+        effectiveEnd = node.end + 1;
+      } else if (next2) {
+        tableAnchorMatch = next2;
+        effectiveEnd = node.end + 2;
+      }
+    } else if (node.type === "list") {
+      const ownSet = new Set(node.lines);
+      const blockSlice = lines.slice(node.start, node.end + 1);
+      const sliceFlags = scanContainerProtection(blockSlice);
+      for (const lineIdx of [...ownSet].sort((a, b) => a - b)) {
+        const rel = lineIdx - node.start;
+        if (rel < 0 || rel >= blockSlice.length || sliceFlags[rel]?.protected) continue;
+        const textLine = lines[lineIdx] || "";
+        const hit = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/.exec(textLine);
+        if (hit && !listAnchorMatch) {
+          listAnchorMatch = hit;
+          listAnchorLine = lineIdx;
+        }
+        const idHit = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(textLine);
+        if (idHit && !listMarkerId) listMarkerId = idHit[1];
+      }
+      if (!listAnchorMatch && !listMarkerId) {
+        const next1 = STANDALONE_ANCHOR.exec(lines[node.end + 1] || "");
+        if (next1) {
+          listAnchorMatch = next1;
+          listAnchorLine = node.end + 1;
+          effectiveEnd = node.end + 1;
+        }
+      }
+      if (listAnchorLine < 0) {
+        const ownRel = new Set([...ownSet].map(l => l - node.start));
+        const safeRel = pickSafeAnchorIndex(blockSlice, 0, ownRel);
+        listAnchorLine = safeRel >= 0 ? node.start + safeRel : node.end;
+      }
+    }
+    const block = lines.slice(node.start, effectiveEnd + 1).join("\n");
+    const request = DECISION_TAG.test(assignmentText);
+    const ownRequest = DECISION_TAG.test(ownText);
+
+    const ownsAnchor = !["document", "blockquote"].includes(node.type);
+    const anchorText = node.type === "paragraph" ? node.ownText : primary;
+    const anchor = ownsAnchor
+      ? (tableAnchorMatch?.[1] || listAnchorMatch?.[1] || /\s\^([A-Za-z0-9-]+)\s*$/.exec(anchorText)?.[1] || "")
+      : "";
+    const markerId = ownsAnchor
+      ? (listMarkerId || /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/.exec(node.type === "table" ? block : anchorText)?.[1] || null)
+      : null;
+    const anchorLine = node.type === "table"
+      ? offset + (tableAnchorMatch ? effectiveEnd : node.end)
+      : node.type === "list"
+        ? offset + listAnchorLine
+        : node.type === "paragraph"
+          ? offset + (node.ownEnd ?? (node.start + Math.max(0, node.ownText.split("\n").length - 1)))
+          : offset + node.start;
+
+    let containerId = null;
+    if (node.type === "document") containerId = fm.orbit_document_id;
+    else if (node.type === "blockquote") {
+      for (let idx = node.start; idx <= node.end; idx++) {
+        const hit = CONTAINER_COMMENT.exec(lines[idx] || "");
+        if (hit) { containerId = hit[1]; break; }
+      }
+    }
+
+    const explicit = ID.test(containerId || "") ? containerId
+      : anchor.startsWith("orbit-") && ID.test(anchor.slice(6)) ? anchor.slice(6)
+        : ID.test(markerId || "") ? markerId
+          : null;
+
+    if (managed && (checkbox === null || anchor !== `orbit-${fm.orbit_id}`)) continue;
+    if (managed && primaryFound) throw new Error("Task note has multiple primary anchors; preserve both and resolve before editing.");
+    if (checkbox === null && !assigned.length && !request && !(documentTask && node.type === "document")) continue;
+
+    const clean = node.ownText
+      .replace(/^\[[^\]]\]\s+/, "")
+      .replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "")
+      .replace(/\s+\^[\w-]+\s*$/, "");
+    const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`;
+    const nth = duplicate.get(key) || 0;
+    duplicate.set(key, nth + 1);
+
+    let container = null;
+    if (!managed && checkbox === null && !explicit && !ownRequest) {
+      let parent = node.parent;
+      while (parent && !parent.record) parent = parent.parent;
+      if (parent && ["mention", "request"].includes(parent.record.nativeKind)) container = parent;
+    }
+    if (container) {
+      for (const login of mentions(ownText, members)) {
+        if (!container.record.assignees.includes(login)) {
+          folded.add(container);
+          (container.folded ||= new Set()).add(login);
+        }
+      }
+      const ownMentionsFound = ownPeople(ownText, members);
+      if (ownMentionsFound.logins.length || ownMentionsFound.all) {
+        folded.add(container);
+        container.foldedOwn = [...(container.foldedOwn || []), ...ownMentionsFound.logins];
+        container.foldedAll ||= ownMentionsFound.all;
+      }
+      continue;
+    }
+
+    if (!managed && checkbox === null && node.type !== "document" && !explicit && !ownRequest && !mentions(ownText, members).length) continue;
+    if (Buffer.byteLength(block, "utf8") > 65536) throw new Error("A candidate block exceeds 64 KiB; split it before indexing.");
+
+    const id = managed ? fm.orbit_id : explicit || stableId(`${key}\0${nth}`);
+    const assignees = managed ? assignedDocument : assigned;
+    const inlineStatus = /<!--\s*orbit-status:([a-z-]+)\s*-->/.exec(primary)?.[1];
+    const checkStatus = checkState(checkbox);
+    const wholeTask = documentTask && node.type === "document";
+    let status = (managed || wholeTask) && STATES.includes(fm.orbit_status)
+      ? fm.orbit_status
+      : STATES.includes(inlineStatus) ? inlineStatus : checkStatus;
+    if (!managed && checkbox !== null && /x/i.test(checkbox)) status = "done";
+
+    let lead = replaceMentions(clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, ""), [], members);
+    if (node.type === "blockquote" || node.parent?.type === "blockquote") {
+      lead = lead.replace(/^\s*\[![^\]\s]+\][+-]?\s*(?=\S)/, "");
+    }
+    lead = lead.replace(/^[\s:：,，;；、]+/, "");
+    const title = String(managed ? fm.orbit_title || clean : lead).replace(/\s+/g, " ").trim().slice(0, 300) || "Assignment";
+
+    const trail = [];
+    for (let parent = node.parent; parent; parent = parent.parent) if (parent.type === "heading") trail.unshift(parent);
+    const target = node.type === "heading" ? node : trail.at(-1);
+    const priority = !managed && checkbox !== null ? emojiPriority(assignmentLines[node.start]) : "";
+
+    const record = makeRecord(
+      id,
+      wholeTask ? "document-task" : managed ? "task" : checkbox !== null ? "todo" : ownRequest || (node.type === "document" && fm.type === "decision") ? "request" : "mention",
+      assignees,
+      {
+        title,
+        status,
+        due: managed || wholeTask ? defaults.due : /📅\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "",
+        description: managed || wholeTask ? String(fm.orbit_description || "") : "",
+        note: managed ? String(fm.orbit_related_note || "") : path,
+        parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "",
+        rank: Number.isFinite(fm.orbit_rank) ? fm.orbit_rank : offset + node.start,
+        ...(priority ? { priority } : {}),
+        ...((managed || wholeTask) && relatedTasks.length ? { related: relatedTasks.filter(other => other !== id) } : {}),
+      },
+      {
+        line: offset + node.start,
+        primaryLine: offset + node.start,
+        anchorLine,
+        endLine: offset + effectiveEnd,
+        blockId: anchor,
+        text: block,
+        hash: digest(block),
+        checkbox,
+        managed,
+        documentTask: wholeTask,
+        stable: Boolean(explicit || managed),
+        checkStatus,
+        structure: node.type,
+        headings: trail.map(headingText).filter(Boolean),
+        headingLink: target ? headingLink(target) : "",
+      }
+    );
+
+    if (!managed && !wholeTask) {
+      const ownInfo = node.type === "document" ? documentOwn : ownPeople(assignmentText, members);
+      record.ownMentions = [...ownInfo.logins];
+      if (ownInfo.all) record.broadcast = true;
+    }
+    node.record = record;
+    records.push(record);
+    if (!managed && !explicit) provisional.push({ record, key, nth });
+    if (managed) primaryFound = true;
+  }
+
+  if (managed && !primaryFound) throw new Error("Task note is missing its matching primary checkbox anchor; no substitute task was selected.");
+
+  for (const node of folded) {
+    node.record.assignees = [...new Set([...node.record.assignees, ...(node.folded || [])])];
+    node.record.ownMentions = [...new Set([...node.record.ownMentions, ...(node.foldedOwn || [])])];
+    if (node.foldedAll) node.record.broadcast = true;
+  }
+
+  const persistent = records.filter(record => record.source.stable).map(record => record.id);
+  const used = new Set(persistent);
+  if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
+  for (const entry of provisional) {
+    let { nth } = entry;
+    while (used.has(entry.record.id)) entry.record.id = stableId(`${entry.key}\0${++nth}`);
+    used.add(entry.record.id);
+  }
+
+  for (const node of nodes) {
+    if (node.record && !managed && !node.record.source.documentTask) {
+      let parent = node.parent;
+      while (parent && !parent.record) parent = parent.parent;
+      node.record.parentId = node.record.values.parentId = parent?.record.id || "";
+      node.record.depth = parent ? parent.record.depth + 1 : 0;
+    }
+  }
+  const byId = new Map(records.map(record => [record.id, record]));
+  for (const record of records) {
+    if (record.source.personal || record.source.documentTask) {
+      const seen = new Set([record.id]);
+      let parent = byId.get(record.parentId);
+      while (parent) {
+        if (seen.has(parent.id)) throw new Error("Task parents form a cycle.");
+        seen.add(parent.id);
+        record.depth++;
+        parent = byId.get(parent.parentId);
+      }
+    }
+  }
+  return linkChildren(records);
+}
+
+function patchBlock(raw, record, patch, promote = false, members = []) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.split(/\r?\n/);
+  const source = record.source;
+  if (digest(raw) !== source.documentHash) {
+    throw new Error("Source document changed. Refresh before editing; no other identical paragraph was selected.");
+  }
+  const actual = lines.slice(source.line, source.endLine + 1).join("\n");
+  if (actual !== source.text || digest(actual) !== source.hash) {
+    throw new Error("Source paragraph changed. Refresh and review before editing.");
+  }
+  if (promote) throw new Error("Acceptance creates a separate personal task; original prose is not converted.");
+  if (source.structure === "document") throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
+  if (source.structure === "blockquote") {
+    if (Object.keys(patch).length) throw new Error("Edit this structural container in its source; accept it without rewriting the original.");
+    if (!source.stable) {
+      const isCallout = Boolean(calloutHeaderOf(lines[source.line]));
+      if (isCallout) {
+        let bodyLine = -1;
+        for (let idx = source.line + 1; idx <= source.endLine; idx++) {
+          if (/^\s{0,3}>/.test(lines[idx] || "")) {
+            bodyLine = idx;
+            break;
+          }
+        }
+        if (bodyLine >= 0) lines[bodyLine] = `${lines[bodyLine].trimEnd()} <!-- orbit-container-id:${record.id} -->`;
+        else lines.splice(source.line + 1, 0, `> <!-- orbit-container-id:${record.id} -->`);
+      } else {
+        lines[source.line] += ` <!-- orbit-container-id:${record.id} -->`;
+      }
+    }
+    return lines.join(eol);
+  }
+
+  const blockLines = actual.split("\n");
+  const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
+  let block = blockLines[primaryIndex];
+
+  if (source.structure === "table") {
+    if (Object.keys(patch).length) throw new Error("Edit table content in its note; pin the table without rewriting rows.");
+    const lastIdx = blockLines.length - 1;
+    const standalone = STANDALONE_ANCHOR.exec(blockLines[lastIdx] || "");
+    if (!standalone) {
+      blockLines.push("", `^orbit-${record.id}`);
+      if (source.endLine + 1 < lines.length && lines[source.endLine + 1].trim() !== "") blockLines.push("");
+    } else if (standalone[1] !== `orbit-${record.id}` && !actual.includes(`orbit-id:${record.id}`)) {
+      blockLines[lastIdx] = `<!-- orbit-id:${record.id} --> ${blockLines[lastIdx].trim()}`;
+    }
+    lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
+    return lines.join(eol);
+  }
+
+  if (patch.title !== undefined) {
+    const assigned = [...new Set(mentionSpans(block, members).map(span => (span.all ? "all" : span.login)))];
+    if (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title)) {
+      throw new Error("Task titles must be one nonempty line.");
+    }
+    const marker = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1]
+      || /^(\s*#{1,6}\s+|(?:\s*> ?)+\s*\[![^\]\s]+\][+-]?\s*|(?:\s*> ?)+|\s*(?:[-*+]|\d+[.)])\s+)/.exec(block)?.[1]
+      || "";
+    const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
+    const metadata = [...block.matchAll(/\s*<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g)].map(match => match[0]).join("");
+    block = `${marker}${patch.title.trim()}${metadata}${anchor}`;
+    if (!source.managed) block = replaceMentions(block, assigned, members);
+  }
+  if (patch.assignees !== undefined || patch.assignee !== undefined) {
+    block = replaceMentions(block, loginList(patch.assignees ?? patch.assignee), members);
+  }
+  if (patch.status !== undefined) {
+    if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
+    if (!/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/.test(block)) throw new Error("Accept this candidate as a native task before changing status.");
+    block = block
+      .replace(/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, `$1[${patch.status === "done" ? "x" : " "}]`)
+      .replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
+    if (!["todo", "done"].includes(patch.status)) {
+      const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
+      block = `${anchor ? block.slice(0, -anchor.length) : block} <!-- orbit-status:${patch.status} -->${anchor}`;
+    }
+  }
+
+  blockLines[primaryIndex] = block;
+  const preferred = source.anchorLine !== undefined
+    ? source.anchorLine - source.line
+    : primaryIndex;
+  const safeIdx = pickSafeAnchorIndex(blockLines, preferred);
+  const hasOwnIdAnchor = actual.includes(`^orbit-${record.id}`) || actual.includes(`orbit-id:${record.id}`);
+
+  if (safeIdx >= 0) {
+    let anchored = blockLines[safeIdx];
+    const existingAnchor = /(?:^|\s)\^([\w-]+)\s*$/.exec(anchored);
+    if (!existingAnchor && !hasOwnIdAnchor) {
+      anchored = `${anchored.trimEnd()} ^orbit-${record.id}`;
+    } else if (existingAnchor && existingAnchor[1] !== `orbit-${record.id}` && !hasOwnIdAnchor) {
+      const head = anchored.slice(0, existingAnchor.index).trimEnd();
+      const leadIndent = /^(\s*)/.exec(anchored)?.[1] || "";
+      anchored = head
+        ? `${head} <!-- orbit-id:${record.id} -->${existingAnchor[0]}`
+        : `${leadIndent}<!-- orbit-id:${record.id} --> ${existingAnchor[0].trimStart()}`;
+    }
+    blockLines[safeIdx] = anchored;
+  } else {
+    const trailing = blockLines.at(-1) || "";
+    if (!STANDALONE_ANCHOR.test(trailing) && !hasOwnIdAnchor) {
+      const listLead = source.structure === "list"
+        ? /^((?:\s{0,3}> ?)*)(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
+        : null;
+      const prefix = listLead
+        ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
+        : "";
+      blockLines.push(`${prefix}^orbit-${record.id}`);
+    }
+  }
+
+  lines.splice(source.line, source.endLine - source.line + 1, ...blockLines);
+  return lines.join(eol);
+}
+
+module.exports = {
+  STORE,
+  DEFAULT_SCOPE,
+  digest,
+  stableId,
+  safePath,
+  archivedPath,
+  hiddenPath,
+  protectedPath,
+  assertPhysicalPath,
+  forgetPhysicalPaths,
+  within,
+  inScope,
+  validateScope,
+  loginList,
+  ownerLogin,
+  BROADCAST_TOKENS,
+  isBroadcastToken,
+  mentions,
+  mentionSpans,
+  ownPeople,
+  resolveAssignments,
+  replaceMentions,
+  splitFrontmatter,
+  splitTableCells,
+  isGfmTableStart,
+  calloutHeaderOf,
+  lineContext,
+  scanMarkdown,
+  patchBlock,
+  linkChildren,
+  emojiPriority,
+};
+
+},
+"orbit-core/collab/vault-paths.js": (module, exports) => {
+"use strict";
+
+/**
+ * Shared agent-folder resolution for Orbit Collab vaults (`V3-32`).
+ * Prefers exact target case before falling back to case-insensitive matching.
+ */
+
+const AGENT_FOLDERS = Object.freeze({
+  archive: Object.freeze(["Archive"]),
+  attachments: Object.freeze(["Attachments", "attachments"]),
+  store: Object.freeze(["Collaboration", "collaboration"]),
+  guides: Object.freeze(["Guides", "guides", "materials"]),
+  memory: Object.freeze(["Memory", "memory"]),
+  templates: Object.freeze(["Templates", "templates"]),
+  tools: Object.freeze(["Tools", "tools"]),
+});
+
+const TEAM_CONFIG = "obsidian";
+const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]);
+
+const lower = value => String(value).toLowerCase();
+const firstSegment = path => String(path || "").split("/")[0];
+
+function namesOf(key) {
+  const names = AGENT_FOLDERS[key];
+  if (!names) throw new Error(`Unknown agent folder ${key}.`);
+  return names;
+}
+
+/**
+ * Returns the root child spelling used for `key`, preferring exact canonical case first
+ * so residual lowercase folders do not shadow migrated PascalCase folders (`V3-32`).
+ */
+function resolveTop(rootNamesList, key) {
+  const names = namesOf(key);
+  const exact = new Set();
+  const folded = new Map();
+  for (const name of rootNamesList || []) {
+    if (typeof name !== "string" || !name) continue;
+    exact.add(name);
+    if (!folded.has(lower(name))) folded.set(lower(name), name);
+  }
+  for (const name of names) {
+    if (exact.has(name)) return name;
+  }
+  for (const name of names) {
+    if (folded.has(lower(name))) return folded.get(lower(name));
+  }
+  return names[0];
+}
+
+function rootNames(app) {
+  const children = app?.vault?.getRoot?.()?.children;
+  return Array.isArray(children) ? children.map(child => child?.name).filter(name => typeof name === "string") : [];
+}
+
+function teamConfigFolder(rootNamesList) { return `${resolveTop(rootNamesList, "tools")}/${TEAM_CONFIG}`; }
+function teamConfigPath(rootNamesList, file) { return `${teamConfigFolder(rootNamesList)}/${file}`; }
+function attachmentInbox(rootNamesList) {
+  const top = resolveTop(rootNamesList, "attachments");
+  return `${top}/${top === "attachments" ? ATTACHMENT_INBOX[1] : ATTACHMENT_INBOX[0]}`;
+}
+
+const AGENT_KEYS = new Map();
+for (const [key, names] of Object.entries(AGENT_FOLDERS)) {
+  for (const name of names) {
+    if (!AGENT_KEYS.has(lower(name))) AGENT_KEYS.set(lower(name), key);
+  }
+}
+
+function agentFolderOf(path) {
+  const top = lower(firstSegment(path));
+  if (!top) return null;
+  return AGENT_KEYS.get(top) ?? null;
+}
+
+function within(path, folder) {
+  if (typeof path !== "string" || typeof folder !== "string" || !folder) return false;
+  const [pathTop, ...pathRest] = path.split("/");
+  const [folderTop, ...folderRest] = folder.split("/");
+  if (lower(pathTop) !== lower(folderTop)) return false;
+  const rest = pathRest.join("/");
+  const wanted = folderRest.join("/");
+  return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
+}
+
+function spellAs(path, rootNamesList) {
+  const key = agentFolderOf(path);
+  if (!key) return path;
+  const segments = String(path).split("/");
+  segments[0] = resolveTop(rootNamesList, key);
+  return segments.join("/");
+}
+
+module.exports = {
+  AGENT_FOLDERS,
+  TEAM_CONFIG,
+  ATTACHMENT_INBOX,
+  resolveTop,
+  rootNames,
+  teamConfigFolder,
+  teamConfigPath,
+  attachmentInbox,
+  agentFolderOf,
+  within,
+  spellAs,
+};
+
+},
+"orbit-core/collab/personal-tasks.js": (module, exports) => {
+"use strict";
+// This module owns only delimited task blocks. Text outside those blocks is never regenerated.
+const { createHash } = require("node:crypto");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
+// half-initialized core.
+const { safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
+const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
+const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
+// Generated lines are a shared data format: every member's device must write identical bytes, so these labels
+// and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
+const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
+const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
+// The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
+const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
+const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
+const hash = text => createHash("sha256").update(text).digest("hex");
+const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
+const commentHash = text => hash(String(text || "").replace(/\r\n?/g, "\n"));
+function maskCodeFences(raw) {
+  let out = "", fence = null, pos = 0;
+  while (pos <= raw.length) {
+    const nl = raw.indexOf("\n", pos);
+    const lineEnd = nl === -1 ? raw.length : nl;
+    const hasCr = lineEnd > pos && raw[lineEnd - 1] === "\r";
+    const bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
+    const line = raw.slice(pos, bodyEnd);
+    const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
+    let masked = false;
+    if (fence) {
+      masked = true;
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+      masked = true;
+      fence = marker[1];
+    }
+    out += masked ? " ".repeat(line.length) : line;
+    if (hasCr) out += "\r";
+    if (nl === -1) break;
+    out += "\n";
+    pos = nl + 1;
+  }
+  return out;
+}
+const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
+const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
+function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
+// One readable line under the checkbox; machine data stays in the metadata comment. Same-note parents use a block link
+// that survives status moves; other notes are linked by vault path so Obsidian can update them on rename.
+function metaLine(data, context = {}) {
+  const parts = [], parent = data.parentId ? context.parent : null;
+  if (parent?.title) parts.push(`${LABEL.parent}：${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
+  if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
+  if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
+  if (data.due) parts.push(`${LABEL.due}：${data.due}`);
+  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
+  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
+  if (data.sourceId && data.note) {
+    const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
+    const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
+    // Obsidian matches heading links after replacing its reserved link characters with spaces.
+    const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
+    parts.push(`${LABEL.source}：${noteLink(shown ? `${name} › ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
+  }
+  return parts.length ? `${parts.join(" · ")} ${META}` : "";
+}
+// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
+function staleParentLabel(text, title) {
+  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
+  if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
+  const shown = line.slice(prefix.length);
+  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
+}
+function parentContext(parsed, data, context = {}) {
+  if (!data.parentId || context.parent !== undefined) return context;
+  const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
+  return { ...context, parent: parent ? { title: parent.data.title, path: context.path || "", blockId: `orbit-${parent.data.id}` } : null };
+}
+// The meta line lives between the checkbox and the first managed region. Insert it only there and never touch a
+// handwritten line; ambiguous copies are left alone.
+function metaEdit(block, task, meta, eol) {
+  const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
+  const to = region ? from + region.index : task.closeStart - task.start;
+  const hits = [...maskCodeFences(block.slice(from, to)).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
+  if (hits.length > 1) return null;
+  if (hits.length) {
+    const start = from + hits[0].index; let end = start + hits[0][0].length; if (block[end] === "\n") end++;
+    const text = meta ? `${meta}${eol}` : "";
+    return block.slice(start, end) === text ? null : { start, end, text };
+  }
+  if (!meta) return null;
+  const previous = block.slice(0, to).replace(/\r?\n$/, ""), blank = !previous.slice(previous.lastIndexOf("\n") + 1).trim();
+  return { start: to, end: to, text: blank ? `${meta}${eol}` : `${eol}${meta}${eol}` };
+}
+function stableJson(value) {
+  const sorted = item => Array.isArray(item) ? item.map(sorted) : item && typeof item === "object"
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
+  return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+}
+// A member's task list: 任务与待办.md directly in a folder named "<alias> (@<login>)", wherever the member root puts it
+// (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
+const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
+const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
+// A period page beside it (0.1.0-dev.5): "已完成任务 <YYYY> Q<n>.md" holds the closed tasks that the owner's device rolled
+// out of the live file, as a whole member task document (`orbit_kind: personal-tasks`, the same region and blocks), so
+// every build indexes them with the same IDs. Vault data, not UI text; the name holds no archive word, because sources
+// under an archive segment are never scanned.
+const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
+function isLiveTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
+function isRolledTaskPath(path) { return typeof path === "string" && ROLLED_FILE.test(path); }
+// A member task document by its path: the live file or one of its period pages.
+function isPersonalTaskPath(path) { return isLiveTaskPath(path) || isRolledTaskPath(path); }
+// The period page of a task last changed at `at` (ms), beside the member task document `path`: by quarter, on the team
+// clock (UTC+08:00), so every device of the member names the same page.
+function rolledTaskPath(path, at) {
+  const time = new Date(at + TEAM_OFFSET_MS), folder = path.slice(0, path.lastIndexOf("/") + 1);
+  return `${folder}${ROLLED_NAME} ${time.getUTCFullYear()} Q${Math.floor(time.getUTCMonth() / 3) + 1}.md`;
+}
+// A period page's own name, for its heading.
+function rolledTitle(path) { return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, ""); }
+function validateMetadata(data) {
+  if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
+  if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
+  if (!LOGIN.test(data.owner || "") || typeof data.title !== "string" || !data.title.trim() || data.title.length > 300 || /[\r\n\0]/.test(data.title)) throw new Error("Invalid personal task owner or title.");
+  for (const field of ["assignees", "editors"]) if (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(login => !LOGIN.test(login))) throw new Error(`Invalid personal task ${field}.`);
+  if (!["team", "participants", "owner"].includes(data.permission) || !["none", "low", "medium", "high", "urgent"].includes(data.priority)) throw new Error("Invalid personal task priority or permission.");
+  if (data.parentId !== undefined && (typeof data.parentId !== "string" || (data.parentId && !ID.test(data.parentId)))) throw new Error("Invalid personal task parentId.");
+  for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
+  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
+  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
+  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
+  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
+  // Optional related tasks (0.1.0-dev.5): task IDs, stored once on the task the member was editing; the index gives both
+  // sides `relatedIds`. The readable meta line never shows them. Builds before 0.1.0-dev.5 do not read the field and
+  // keep it when they rewrite the metadata ({ ...data, ...patch }).
+  if (data.related !== undefined && (!Array.isArray(data.related) || data.related.length > 100 || data.related.some(id => !ID.test(id) || id === data.id) || new Set(data.related).size !== data.related.length)) throw new Error("Invalid personal task related tasks.");
+  if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
+  if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
+  // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
+  // fields and keep them when they rewrite the metadata ({ ...data, ...patch }).
+  for (const field of ["createdAt", "updatedAt"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 40 || !Number.isFinite(Date.parse(data[field])))) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["createdBy", "updatedBy"]) if (data[field] !== undefined && !LOGIN.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
+}
+function uniqueLine(raw, text, required = true, masked = null) {
+  const source = masked ?? maskCodeFences(raw);
+  const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
+  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+  if (!hits[0]) return null;
+  const end = hits[0].index + hits[0][0].length;
+  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+}
+function contentRange(block, masked = null) {
+  const source = masked ?? maskCodeFences(block);
+  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false, source), end = uniqueLine(block, "<!-- orbit-content:end -->", false, source);
+  if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
+  return begin ? { start: begin.end, end: end.start } : null;
+}
+function commentRange(block, id, masked = null) {
+  const source = masked ?? maskCodeFences(block);
+  const openings = [...source.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
+  const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false, source);
+  if (!openings.length && !end) return null;
+  if (openings.length !== 1 || openings[0][1] !== id || !end) throw new Error("Invalid projected comment delimiters.");
+  const match = openings[0], start = match.index, from = start + match[0].length + (block[start + match[0].length] === "\n" ? 1 : 0);
+  const slice = block.slice(from, end.start);
+  if (from > end.start || (commentHash(slice) !== match[2] && hash(slice) !== match[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
+  return { start, end: end.end, from, to: end.start };
+}
+function parsePersonalTasks(raw) {
+  const masked = maskCodeFences(raw);
+  const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
+  if (!begin && !end) return null;
+  if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
+  const regionMasked = masked.slice(begin.end, end.start);
+  const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
+  if (headings.length !== STATUSES.length || headings.some((heading, index) => heading.status !== STATUSES[index])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
+  const tasks = [], ids = new Set();
+  const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
+  if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  for (const match of markers) {
+    const data = JSON.parse(match[1]); validateMetadata(data);
+    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
+    const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
+    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
+    if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
+    const section = headings.findLast(heading => heading.start < start);
+    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
+    const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
+    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
+    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
+    uniqueLine(raw.slice(metadataEnd, close.start), anchors[0][0].split(/\r?\n/)[0], true, innerMasked); // A code example cannot substitute for the primary checkbox.
+    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
+    if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
+    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
+      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
+  }
+  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
+  if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
+  return { begin, end, headings, tasks };
+}
+function emptyRegion(eol = "\n") {
+  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
+}
+function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
+function taskBlock(data, content = "", eol = "\n", context = {}) {
+  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(maskCodeFences(content))) throw new Error("Task content contains reserved managed delimiters.");
+  const meta = metaLine(data, context);
+  return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
+}
+// New blocks and status moves go to the top of their section (0.1.0), below the heading and its blank line, so the
+// newest task reads first. Builds before 0.1.0 append at the end of the section; both orders parse the same.
+function insertBlock(raw, block, status) {
+  const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
+  if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
+  const eol = eolOf(raw), limit = parsed.headings[index + 1]?.start ?? parsed.end.start;
+  let at = Math.min(parsed.headings[index].end, limit);
+  if (raw.startsWith(eol, at) && at + eol.length <= limit) at += eol.length;
+  return raw.slice(0, at) + block + eol + raw.slice(at);
+}
+function appendTask(raw, data, content = "", context = {}) {
+  const eol = eolOf(raw);
+  if (!parsePersonalTasks(raw)) raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
+  const parsed = parsePersonalTasks(raw);
+  if (parsed.tasks.some(task => task.data.id === data.id)) throw new Error("Task already exists; nothing was overwritten.");
+  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status);
+}
+function updatePersonalTask(raw, id, patch, context = {}) {
+  const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(item => item.data.id === id);
+  if (!task) throw new Error("Personal task no longer exists.");
+  const eol = eolOf(raw), data = { ...task.data, ...patch };
+  delete data.description; delete data.assignee;
+  if (patch.assignee !== undefined && patch.assignees === undefined) data.assignees = patch.assignee ? [patch.assignee] : [];
+  let block = task.text; const edits = [];
+  if (patch.description !== undefined) {
+    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(maskCodeFences(patch.description))) throw new Error("Task content contains reserved managed delimiters.");
+    const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
+    edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
+  }
+  // Replace only the primary checkbox line, never any subordinate checklist or prose.
+  if (patch.title !== undefined || patch.status !== undefined) {
+    const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
+    edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
+  }
+  const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, context)), eol);
+  if (meta) edits.push(meta);
+  for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
+  block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
+  if (data.status !== task.section) {
+    // Take the separator line that insertion added with the block, so repeated moves do not pile up blank lines.
+    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
+  }
+  return raw.slice(0, task.start) + block + raw.slice(task.end);
+}
+// Takes whole task blocks out of a member task document: { raw, blocks } with the text that remains and the blocks
+// ({ data, text }) in their order. A block leaves with the separator line that insertion added, like a status move.
+function removeBlocks(raw, ids) {
+  const parsed = parsePersonalTasks(raw), wanted = new Set(ids), tasks = (parsed?.tasks || []).filter(task => wanted.has(task.data.id));
+  if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
+  let next = raw;
+  for (const task of [...tasks].reverse()) {
+    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    next = next.slice(0, task.start) + next.slice(end);
+  }
+  return { raw: next, blocks: tasks.map(task => ({ data: task.data, text: task.text })) };
+}
+// Puts whole blocks (from removeBlocks) into a member task document, each in the section of its status, in their order.
+// The text of a block is kept byte for byte: description, comments and their digest move as they are.
+function insertBlocks(raw, blocks) {
+  const parsed = parsePersonalTasks(raw);
+  if (!parsed) throw new Error("Missing task region or invalid status.");
+  const known = new Set(parsed.tasks.map(task => task.data.id));
+  if (blocks.some(block => known.has(block.data.id))) throw new Error("Task already exists; nothing was overwritten.");
+  if (blocks.some(block => block.text.includes("\r\n") !== (eolOf(raw) === "\r\n") && block.text.includes("\n"))) throw new Error("The two task notes use different line endings; nothing was moved.");
+  let next = raw;
+  for (const block of [...blocks].reverse()) next = insertBlock(next, block.text, block.data.status);
+  return next;
+}
+function projectComments(comments, taskId, eol = "\n") {
+  const items = comments.filter(record => record.values.taskId === taskId);
+  if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
+  const byId = new Map(items.map(record => [record.id, record]));
+  const depth = (record, seen = new Set()) => {
+    if (seen.has(record.id)) throw new Error("Comment parents form a cycle."); seen.add(record.id);
+    const parent = record.values.parentId;
+    if (!parent) return 0;
+    if (!byId.has(parent)) throw new Error("Comment parent is missing or belongs to another task.");
+    return 1 + depth(byId.get(parent), seen);
+  };
+  for (const record of items) depth(record);
+  const children = new Map();
+  for (const record of items) { const parent = record.values.parentId || ""; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
+  for (const list of children.values()) list.sort((a, b) => createdAt(a).localeCompare(createdAt(b)) || a.id.localeCompare(b.id));
+  // Deleted comments are omitted; one keeps a bare placeholder only while live replies still hang below it.
+  const visible = new Map(), shown = record => {
+    if (!visible.has(record.id)) visible.set(record.id, !record.values.deleted || (children.get(record.id) || []).some(shown));
+    return visible.get(record.id);
+  };
+  const lines = [];
+  const emit = (parent = "", level = 0) => {
+    for (const record of children.get(parent) || []) {
+      const value = record.values, indent = "  ".repeat(level);
+      if (!LOGIN.test(value.owner || "") || typeof value.text !== "string") throw new Error("Invalid journal comment projection.");
+      if (!shown(record)) continue;
+      if (value.deleted) lines.push(`${indent}- ${LABEL.deleted}`);
+      else {
+        const time = teamTime(createdAt(record)), head = `${indent}- @${value.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(value.text);
+        if (/^\s*(?:`{3,}|~{3,}|\$\$|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(rows[0])) lines.push(head, `${indent}  `, ...rows.map(line => `${indent}  ${line}`));
+        else lines.push(`${head}${rows[0]}`, ...rows.slice(1).map(line => `${indent}  ${line}`));
+      }
+      emit(record.id, level + 1);
+    }
+  };
+  emit(); return lines.length ? `${LABEL.comments}：${eol}${lines.join(eol)}${eol}` : "";
+}
+function createdAt(record) {
+  const history = Array.isArray(record.history) ? record.history : [];
+  const at = (history.find(event => Array.isArray(event.parents) && !event.parents.length) || history[0])?.at;
+  return typeof at === "string" ? at : "";
+}
+function teamTime(at) { const time = Date.parse(at); return Number.isFinite(time) ? new Date(time + TEAM_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ") : ""; }
+function commentRows(text) {
+  // Escape managed delimiters and this task's anchor; close a dangling fence so it cannot hide the delimiters below.
+  const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
+  let fence = null;
+  for (const row of rows) {
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(row); if (!marker) continue;
+    if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+  }
+  if (fence) rows.push(fence);
+  return rows;
+}
+function syncComments(raw, id, comments) {
+  const task = parsePersonalTasks(raw)?.tasks.find(item => item.data.id === id);
+  if (!task) throw new Error("Personal task no longer exists.");
+  const eol = eolOf(raw), projected = projectComments(comments, id, eol), range = commentRange(task.text, id), content = contentRange(task.text);
+  if (range && content && range.start < content.end && range.end > content.start) throw new Error("Projected comments overlap user-editable content; nothing was overwritten.");
+  if (range && task.primaryStart - task.start >= range.start && task.primaryStart - task.start < range.end) throw new Error("Projected comments overlap the primary checkbox.");
+  const next = `<!-- orbit-comments:begin ${id} ${commentHash(projected)} -->${eol}${projected}<!-- orbit-comments:end ${id} -->${eol}`;
+  if (range && task.text.slice(range.start, range.end) === next) return raw;
+  if (!range && !projected) return raw;
+  const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
+  return raw.slice(0, start) + next + raw.slice(end);
+}
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };
+
+},
 "orbit-collab-core/reveal.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/reveal.js");
+
+},
+"orbit-core/collab/reveal.js": (module, exports) => {
 "use strict";
 
 // Opens a note at a target and flashes it: the one navigation every Orbit surface uses (Notify rows, Board cards, comment
@@ -11382,8 +15165,8 @@ module.exports = { discussionTopics, topicState, recentDeletion, adminAccess, ad
 // short SHA-256 digests of the text with Orbit markers removed and all whitespace runs collapsed, so indentation, trailing
 // spaces, re-wrapped markers and moves never change them, while any edit of the words does.
 const { createHash } = require("node:crypto");
-const { normalize, lineStarts, lineAt, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { normalize, lineStarts, lineAt, blocks, widenLines } = __orbitUse("orbit-core/collab/excerpt.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
 // The highlight of a document change: longer, in green, lines and words (changes.js).
@@ -11802,7 +15585,7 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
 module.exports = { revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
 
 },
-"orbit-collab-core/excerpt.js": (module, exports) => {
+"orbit-core/collab/excerpt.js": (module, exports) => {
 "use strict";
 
 // Markdown fragments that render as they do in their note. A span of a note is widened to whole Markdown blocks (a list
@@ -12098,11 +15881,31 @@ module.exports = { rectOf, moveNode, reveal, panelLayout, anchoredPanel };
 },
 "orbit-collab-core/live-editor.js": (module, exports) => {
 "use strict";
+
+const core = __orbitUse("orbit-core/ui/live-editor.js");
+
+function createLiveEditor(app, parent, options = {}) {
+  const host = options && typeof options === "object" ? options : {};
+  const forwarded = host.component || host.host || !host.owner
+    ? host
+    : { ...host, component: host.owner };
+  return core.createLiveEditor(app, parent, forwarded);
+}
+
+module.exports = {
+  ...core,
+  createLiveEditor,
+};
+
+},
+"orbit-core/ui/live-editor.js": (module, exports) => {
+"use strict";
 // Obsidian-like Markdown composer. Prefers the host's own embedded Markdown editor (Live
 // Preview, the approach of the Kanban plugin); every internal step is feature-detected.
 // Fallback: an auto-growing textarea with a debounced native MarkdownRenderer preview.
 const obsidian = require("obsidian");
-const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
+const { liveMarkdown } = __orbitUse("orbit-core/markdown/safe-markdown.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const PREVIEW_DELAY = 150;
 const editorClasses = new WeakMap();
@@ -12146,8 +15949,8 @@ function keyScope(app, el) {
   return pop;
 }
 
-// Base look, injected once per document so every host (Board and Decisions dialogs, comment threads) gets the same
-// editor even when the plugin that styles comments is disabled. The editor grows with its text up to
+// Base look, injected once per document so every host (dialogs, embedded cards) gets the same
+// editor look even when standalone stylesheets are absent. The editor grows with its text up to
 // --orbit-live-editor-max (options.maxHeight), then scrolls.
 const CSS = `
 .orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); transition: border-color 120ms ease, box-shadow 120ms ease; }
@@ -12165,13 +15968,43 @@ const CSS = `
 .orbit-live-editor.is-disabled { opacity: .6; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .orbit-live-editor { transition: none; } }
 `;
-const styled = new WeakSet();
+const LIVE_FACET_KEY = Symbol.for("orbit.liveEditorFacet");
+function getLiveEditorFacet() {
+  if (globalThis[LIVE_FACET_KEY]) return globalThis[LIVE_FACET_KEY];
+  try {
+    const cm = require("@codemirror/state");
+    if (typeof cm?.Facet?.define === "function") {
+      globalThis[LIVE_FACET_KEY] = cm.Facet.define({ combine: values => values.some(Boolean) });
+      return globalThis[LIVE_FACET_KEY];
+    }
+  } catch { /* @codemirror/state absent in stub hosts. */ }
+  return null;
+}
+
+function cssHash(value) {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 function ensureStyles(doc) {
-  if (!doc?.head || styled.has(doc)) return;
-  styled.add(doc);
-  if (doc.getElementById("orbit-live-editor-style")) return;
-  const style = doc.createElement("style");
-  style.id = "orbit-live-editor-style"; style.textContent = CSS;
+  if (!doc?.head) return;
+  const hash = cssHash(CSS);
+  let style = doc.getElementById("orbit-live-editor-style");
+  if (style) {
+    if (style.dataset.orbitHash !== hash) {
+      style.textContent = CSS;
+      style.dataset.orbitHash = hash;
+    }
+    return;
+  }
+  style = doc.createElement("style");
+  style.id = "orbit-live-editor-style";
+  style.dataset.orbitHash = hash;
+  style.textContent = CSS;
   // First in <head>, so plugin stylesheets that style the editor further still win.
   doc.head.insertBefore(style, doc.head.firstChild);
 }
@@ -12192,19 +16025,34 @@ function watchEscape(el) {
   return () => { const value = used; used = false; return value; };
 }
 
-function nativeEditor(app, parent, options, Base) {
+function nativeEditor(app, parent, options, Base, comp) {
   // Host externals: never bundle a second CodeMirror; load lazily so stub hosts never need it.
   const { keymap, placeholder } = require("@codemirror/view");
   const { Prec } = require("@codemirror/state");
   const el = container(parent, options, "is-native");
-  let silent = false, finished = false, editor = null, popScope = () => {};
-  const owner = { app, orbitLiveEditor: true, getMode: () => "source", onMarkdownScroll() {}, syncScroll() {}, onMarkdownFold() {}, applyScope() {}, getHoverSource: () => "editor", get path() { return pathOf(options.sourcePath); } };
-  // The @ picker serves a file-less composer only while it is the workspace's active editor. The host sets that on
-  // focus too, but a leaf switch right after a programmatic focus clears it, so typing claims it again.
-  const claim = () => { try { if (!finished && app.workspace && app.workspace.activeEditor !== owner) app.workspace.activeEditor = owner; } catch { /* Read-only host field. */ } };
+  let silent = false, finished = false, editor = null, popScope = () => {}, savedEditor = null;
+  const editorHost = { app, orbitLiveEditor: true, file: null, getMode: () => "source", onMarkdownScroll() {}, syncScroll() {}, onMarkdownFold() {}, applyScope() {}, getHoverSource: () => "editor", get path() { return pathOf(options.sourcePath); } };
+  // The suggestion picker serves a file-less composer only while it is the workspace's active editor. Claim saves the
+  // previous activeEditor and release restores it cleanly when focus leaves, the editor disables, or it tears down.
+  const claim = () => {
+    try {
+      if (finished || !app.workspace || app.workspace.activeEditor === editorHost) return;
+      if (app.workspace.activeEditor && !app.workspace.activeEditor.orbitLiveEditor) savedEditor = app.workspace.activeEditor;
+      app.workspace.activeEditor = editorHost;
+    } catch { /* Read-only host field. */ }
+  };
+  const release = () => {
+    try {
+      if (app.workspace?.activeEditor === editorHost) {
+        const restore = savedEditor && savedEditor._loaded !== false ? savedEditor : null;
+        app.workspace.activeEditor = restore;
+      }
+      savedEditor = null;
+    } catch { /* Read-only host field. */ }
+  };
   const finish = () => {
     if (finished) return; finished = true; popScope();
-    try { if (app.workspace?.activeEditor === owner) app.workspace.activeEditor = null; } catch { /* Read-only host field. */ }
+    release();
     try { editor?.destroy(); } catch { /* Partially constructed editor. */ }
     el.remove();
   };
@@ -12218,6 +16066,8 @@ function nativeEditor(app, parent, options, Base) {
     }
     buildLocalExtensions() {
       const extensions = super.buildLocalExtensions();
+      const facet = getLiveEditorFacet();
+      if (facet) extensions.push(facet.of(true));
       if (options.placeholder && placeholder) extensions.push(placeholder(options.placeholder));
       extensions.push(Prec.highest(keymap.of([
         { key: "Mod-Enter", run: key(options.onSubmit), preventDefault: true, stopPropagation: true },
@@ -12228,20 +16078,24 @@ function nativeEditor(app, parent, options, Base) {
     onunload() { super.onunload(); finish(); }
   }
   try {
-    editor = new OrbitLiveEditor(app, el, owner);
-    owner.editMode = editor; owner.editor = editor.editor;
+    editor = new OrbitLiveEditor(app, el, editorHost);
+    editorHost.editMode = editor; editorHost.editor = editor.editor;
     // Real-time rendering regardless of the vault's default editing mode.
     try { editor.sourceMode = false; } catch { /* Keep the host default. */ }
-    options.owner.addChild(editor);
+    comp.addChild(editor);
     silent = true; try { editor.set(options.value || "", true); } finally { silent = false; }
     popScope = keyScope(app, el);
     el.addEventListener("focusin", claim);
+    el.addEventListener("focusout", event => {
+      if (event.relatedTarget && el.contains(event.relatedTarget)) return;
+      release();
+    });
   } catch (error) {
-    try { if (editor) options.owner.removeChild(editor); } catch { /* Fall through to cleanup. */ }
+    try { if (editor) comp.removeChild(editor); } catch { /* Fall through to cleanup. */ }
     finish(); throw error;
   }
   const api = {
-    el, native: true, input: editor.cm?.contentDOM || el, preview: null,
+    el, native: true, input: editor.cm?.contentDOM || el, preview: null, release,
     focus() { try { editor.focus(); } catch { editor.cm?.focus?.(); } },
     getValue: () => editor.cm.state.doc.toString(),
     setValue(text) { silent = true; try { editor.set(String(text ?? "")); } finally { silent = false; } },
@@ -12249,12 +16103,12 @@ function nativeEditor(app, parent, options, Base) {
     layout() { try { editor.cm?.requestMeasure?.(); } catch { /* Detached. */ } },
     hasFocus: () => Boolean(editor.cm?.hasFocus),
     get composing() { return Boolean(editor.cm?.composing); },
-    destroy() { if (finished) return; try { options.owner.removeChild(editor); } catch { /* Owner already unloaded. */ } finish(); },
+    destroy() { if (finished) return; try { comp.removeChild(editor); } catch { /* Component already unloaded. */ } finish(); },
   };
   return api;
 }
 
-function fallbackEditor(app, parent, options) {
+function fallbackEditor(app, parent, options, comp) {
   const doc = parent.ownerDocument, el = container(parent, options, "is-fallback");
   const input = doc.createElement("textarea");
   input.className = `orbit-live-editor-input ${options.inputClass || ""}`.trim();
@@ -12264,7 +16118,7 @@ function fallbackEditor(app, parent, options) {
   const preview = doc.createElement("div");
   preview.className = `orbit-live-editor-preview markdown-rendered ${options.previewClass || ""}`.trim();
   el.appendChild(preview);
-  const renderer = liveMarkdown(app, options.owner, preview, options.sourcePath ?? "");
+  const renderer = liveMarkdown(app, comp, preview, options.sourcePath ?? "");
   let timer = null, lastInput = 0, composing = false, shown = false, finished = false;
   const popScope = keyScope(app, el);
   const grow = () => {
@@ -12313,121 +16167,160 @@ function fallbackEditor(app, parent, options) {
   };
 }
 
-// options: { value, placeholder, sourcePath (string | () => string), owner (loaded Component),
+// options: { value, placeholder, sourcePath (string | () => string), component (loaded Component),
 // onChange(text), onSubmit() (Mod+Enter), onEscape() (Escape, unless a popup inside the editor took it), className,
 // inputClass, previewClass, rows, native, maxHeight / minHeight (CSS lengths; the editor grows up to maxHeight, then
-// scrolls), autofocus }. The editor is disposed with `owner` (a dialog's render owner disposes it on close).
+// scrolls), autofocus }. The editor is disposed with `component` (a dialog's render component disposes it on close).
 // Returns { el, native, input, preview, focus(), getValue(), setValue(text), refreshPreview(), layout(), hasFocus(),
 // composing, disabled (get/set), destroy() }.
 function createLiveEditor(app, parent, options = {}) {
-  if (!options.owner || typeof options.owner.addChild !== "function") throw new Error("Invalid discussion context.");
+  const comp = options.component || options.host;
+  if (!comp || typeof comp.addChild !== "function") throw new Error("Missing component context for live editor.");
   const Base = options.native === false ? null : markdownEditorClass(app);
   let editor = null;
-  if (Base) { try { editor = nativeEditor(app, parent, options, Base); } catch { editor = null; } }
-  editor ||= fallbackEditor(app, parent, options);
+  if (Base) { try { editor = nativeEditor(app, parent, options, Base, comp); } catch { editor = null; } }
+  editor ||= fallbackEditor(app, parent, options, comp);
   // A disabled editor keeps its text visible but takes no input (read-only dialogs, a save in progress).
   let disabled = false;
   Object.defineProperty(editor, "disabled", { configurable: true, get: () => disabled, set: next => {
     disabled = Boolean(next); editor.el.classList.toggle("is-disabled", disabled); editor.el.inert = disabled;
+    if (disabled) editor.release?.();
     if (!editor.native) editor.input.disabled = disabled;
   } });
-  options.owner.register?.(() => editor.destroy());
+  comp.register?.(() => editor.destroy());
   if (options.autofocus) {
     const win = parent.ownerDocument.defaultView || globalThis;
     (win.requestAnimationFrame || (callback => setTimeout(callback, 0)))(() => { if (editor.el.isConnected && !disabled) editor.focus(); });
   }
   return editor;
 }
-module.exports = { createLiveEditor, markdownEditorClass, SUBMIT_SHORTCUT, PREVIEW_DELAY };
+module.exports = { createLiveEditor, markdownEditorClass, getLiveEditorFacet, SUBMIT_SHORTCUT, PREVIEW_DELAY };
 
 },
 "orbit-collab-core/diagnostics.js": (module, exports) => {
 "use strict";
-// Structured diagnostics that agents can read (Orbit Collab 0.1.0). Every suite plugin reports errors, warnings and slow
-// operations as JSON objects, one per line (JSONL), so an agent can find a defect or a slow path across all devices with
-// one filter instead of a member's description.
-//
-// One sink per Obsidian app (`app.orbitDiagnostics`) collects the records of every suite plugin. Each plugin bundles its
-// own copy of this module, so the sink is a plain versioned object that any copy can use. The sink keeps the last records
-// in memory (a ring that `recent()` returns) and hands the records worth keeping to a writer that the store's owner
-// (Orbit Identity) configures; until then they wait in memory. The writer appends them to
-// <store>/log/diagnostics/<YYYY-MM>/<login>--<device>.jsonl: one file per device and month, one writer per file, so Git
-// merges never meet two writers.
-//
-// Record (JSONL, schema v1):
-//   {"v":1,"ts":"2026-11-09T04:00:00.000Z","login":"yhyfhgs","device":"dd0a0f1d","plugin":"orbit-sync",
-//    "build":"0.0.9+2026.11.09-dev.4","level":"perf","event":"sync.cycle","ms":312,"data":{"phase":"merge"}}
-// Levels: error and warn are always kept; perf is kept when it took at least `slowMs` (250 ms by default) and is among the
-// three slowest records of its event in a flush (SLOWEST), and otherwise counted in the `perf.summary` record of that
-// flush; info stays in memory unless `keep: true`.
-// The files stay bounded (fileWriter): above three quarters of a month file's size limit only errors, warnings and kept
-// info records are written, and the writing device removes its own files of months that ended over three months ago.
-// A perf record never includes time the device slept (sleepGuard).
-// Privacy: callers MUST NOT pass note text, front matter values, tokens or e-mail addresses. Vault paths, counts, timings,
-// error names, messages and stacks are allowed. Strings are cut to 300 characters (messages 500, stacks 2000).
-// Before a record is kept, the sink redacts local details that error messages and stacks carry: the vault's absolute path
-// becomes `<vault>` (configure's `base`), the home directory `~`, and anything shaped like an e-mail address `<email>`.
-// Credentials go too, which a Git error message can carry: the user part of a URL (`https://user:token@host/…`,
-// `https://token@host/…`) becomes `<credentials>`, and a GitHub token (`ghp_…`, `gho_…`, `github_pat_…`) `<token>`.
 
-const SINK_VERSION = 1;
+const core = __orbitUse("orbit-core/runtime/diagnostics.js");
+
+function diagnosticsFile(month, login, device) {
+  const rel = core.diagnosticsFile(month, login, device);
+  return rel.startsWith("diagnostics/") ? rel : `diagnostics/${rel}`;
+}
+
+module.exports = {
+  ...core,
+  diagnosticsFile,
+};
+
+},
+"orbit-core/runtime/diagnostics.js": (module, exports) => {
+"use strict";
+
+/**
+ * Structured diagnostics for Orbit plugins (`V2-ARCH-08`, `V3-33a`, `V3-34`).
+ * Routine `perf` and `perf.summary` entries route to the local `writePerf` tier
+ * (never polluting shared Git diagnostics unless manually exported via `exportToShared`).
+ */
+
+const SINK_VERSION = 2;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
 const DEFAULTS = Object.freeze({
-  slowMs: 250, // a perf record at or above this many milliseconds is kept on its own
-  ringSize: 500, // records kept in memory for recent()
-  flushMs: 30 * 60 * 1000, // regular flush while records wait
-  urgentMs: 60 * 1000, // flush this soon after an error or a warning
-  maxPerFlush: 200, // records written per flush; the rest is counted in one "diagnostics.dropped" record
-  maxPending: 1000, // records waiting for a writer; older ones are dropped first
+  slowMs: 250,
+  ringSize: 500,
+  flushMs: 30 * 60 * 1000,
+  urgentMs: 60 * 1000,
+  maxPerFlush: 200,
+  maxPending: 1000,
 });
-const MAX_STRING = 300, MAX_MESSAGE = 500, MAX_STACK = 2000, MAX_DEPTH = 3, MAX_ITEMS = 20, MAX_KEYS = 30;
-// Per flush and event the slowest perf records are written, the rest only counted. A device's month file takes perf
-// records up to PERF_BYTES and everything else up to FILE_BYTES, so errors and warnings always have room; a device keeps
-// its files of the current month and the KEEP_MONTHS before it. A perf record that spans a sleep of the device (the wall
-// clock ran SLEEP_MS or more ahead of the monotonic one) is dropped.
-const SLOWEST = 3, FILE_BYTES = 4 * 1048576, PERF_BYTES = 3 * 1048576, KEEP_MONTHS = 3, SLEEP_MS = 60 * 1000;
+const MAX_STRING = 300;
+const MAX_MESSAGE = 500;
+const MAX_STACK = 2000;
+const MAX_DEPTH = 3;
+const MAX_ITEMS = 20;
+const MAX_KEYS = 30;
+const SLOWEST = 3;
+const FILE_BYTES = 4 * 1048576;
+const PERF_BYTES = 3 * 1048576;
+const KEEP_MONTHS = 3;
+const SLEEP_MS = 60 * 1000;
+const HEARTBEAT_MS = 15 * 1000;
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const DIAG_STATE = Symbol.for("orbit.diagnostics.state.v2");
 
 const now = () => Date.now();
+const defaultMonoTicks = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : NaN);
+const defaultSuiteBuild = () => (typeof __ORBIT_SUITE_BUILD__ === "string" && __ORBIT_SUITE_BUILD__ ? __ORBIT_SUITE_BUILD__ : undefined);
+
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
-// The user part of a URL's authority (everything between `scheme://` and `@`), and GitHub's token shapes (personal,
-// OAuth, user, server and refresh tokens, and fine-grained personal tokens), also when a cut string holds only a part.
-const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi, TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_[A-Za-z0-9_]{4,})/g;
+const URL_USER = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi;
+const TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_[A-Za-z0-9_]{4,})/g;
+
 function homeDirectory() {
-  try { const home = require("os").homedir(); if (typeof home === "string" && home.length > 1) return home; } catch { /* No os module. */ }
-  try { const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : ""; if (typeof home === "string" && home.length > 1) return home; } catch { /* No process. */ }
+  try {
+    const home = require("os").homedir();
+    if (typeof home === "string" && home.length > 1) return home;
+  } catch { /* Non-Node browser environment. */ }
+  try {
+    const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : "";
+    if (typeof home === "string" && home.length > 1) return home;
+  } catch { /* Ignore missing process env. */ }
   return "";
 }
-// A redactor for strings: each local path (and its forward-slash form) by its placeholder, longest first, then the
-// credentials of URLs (before e-mails, which would take `token@host` and the host with it), tokens and e-mails.
+
+function tryPowerMonitor() {
+  try {
+    const electron = require("electron");
+    const pm = electron?.powerMonitor || electron?.remote?.powerMonitor;
+    if (pm && typeof pm.on === "function") return pm;
+  } catch { /* Electron unavailable in pure Node tests or mobile webview. */ }
+  return null;
+}
+
 function redactor(base, home) {
   const pairs = [];
-  for (const [path, mark] of [[base, "<vault>"], [home, "~"]]) {
-    if (typeof path !== "string" || path.length < 2) continue;
-    const trimmed = path.replace(/[\\/]+$/, "");
-    for (const form of new Set([trimmed, trimmed.replace(/\\/g, "/")])) if (form.length > 1) pairs.push([form, mark]);
+  for (const [p, mark] of [[base, "<vault>"], [home, "~"]]) {
+    if (typeof p !== "string" || p.length < 2) continue;
+    const trimmed = p.replace(/[\\/]+$/, "");
+    for (const form of new Set([trimmed, trimmed.replace(/\\/g, "/")])) {
+      if (form.length > 1) pairs.push([form, mark]);
+    }
   }
   pairs.sort((a, b) => b[0].length - a[0].length);
   return text => {
     let out = text;
-    for (const [path, mark] of pairs) if (out.includes(path)) out = out.split(path).join(mark);
+    for (const [p, mark] of pairs) if (out.includes(p)) out = out.split(p).join(mark);
     if (out.includes("@")) out = out.replace(URL_USER, "$1<credentials>@");
     if (out.includes("_")) out = out.replace(TOKEN, "<token>");
     return out.includes("@") ? out.replace(EMAIL, "<email>") : out;
   };
 }
-// Applies `scrub` to every string of a cleaned value (clean() output: plain JSON within the size limits).
+
 function scrubDeep(value, scrub) {
   if (typeof value === "string") return scrub(value);
   if (Array.isArray(value)) return value.map(item => scrubDeep(item, scrub));
-  if (value && typeof value === "object") { const out = {}; for (const [key, item] of Object.entries(value)) out[key] = scrubDeep(item, scrub); return out; }
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key] = scrubDeep(item, scrub);
+    return out;
+  }
   return value;
 }
+
 const iso = time => new Date(time).toISOString();
 const monthOf = time => iso(time).slice(0, 7);
 const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
 
-// A JSON-safe copy of `value` within the size limits above.
+function errorFields(error) {
+  if (!error || typeof error !== "object") return { message: cut(String(error), MAX_MESSAGE) };
+  const fields = {
+    name: cut(String(error.name || "Error"), 60),
+    message: cut(String(error.message || ""), MAX_MESSAGE),
+  };
+  if (error.code !== undefined) fields.code = cut(String(error.code), 60);
+  if (typeof error.stack === "string") fields.stack = cut(error.stack, MAX_STACK);
+  return fields;
+}
+
 function clean(value, depth = 0) {
   if (value === null || value === undefined) return value === null ? null : undefined;
   if (typeof value === "string") return cut(value, MAX_STRING);
@@ -12450,19 +16343,15 @@ function clean(value, depth = 0) {
   }
   return cut(String(value), MAX_STRING);
 }
-function errorFields(error) {
-  if (!error || typeof error !== "object") return { message: cut(String(error), MAX_MESSAGE) };
-  const fields = { name: cut(String(error.name || "Error"), 60), message: cut(String(error.message || ""), MAX_MESSAGE) };
-  if (error.code !== undefined) fields.code = cut(String(error.code), 60);
-  if (typeof error.stack === "string") fields.stack = cut(error.stack, MAX_STACK);
-  return fields;
-}
 
-// The records worth writing of one flush: every record that is not a perf record, of each event the SLOWEST perf
-// records, and one `perf.summary` that also counts the perf records left out ({n, total, max, slow: how many of them
-// were at or above slowMs}). The order of the kept records stays; applying it twice changes nothing.
+/**
+ * Thins perf records per flush/event to keep at most `SLOWEST` perf records and rolls
+ * remaining perf entries into a single `perf.summary` entry.
+ */
 function thin(records) {
-  const byEvent = new Map(), kept = new Set(), summaries = [];
+  const byEvent = new Map();
+  const kept = new Set();
+  const summaries = [];
   for (const record of records) {
     if (record?.level !== "perf") continue;
     if (record.event === "perf.summary") { summaries.push(record); continue; }
@@ -12473,186 +16362,519 @@ function thin(records) {
   const count = (event, entry) => {
     data ||= {};
     const sum = data[event] || (data[event] = { n: 0, total: 0, max: 0 });
-    sum.n += Number(entry.n) || 0; sum.total += Number(entry.total) || 0; sum.max = Math.max(sum.max, Number(entry.max) || 0);
+    sum.n += Number(entry.n) || 0;
+    sum.total += Number(entry.total) || 0;
+    sum.max = Math.max(sum.max, Number(entry.max) || 0);
     if (entry.slow || sum.slow) sum.slow = (sum.slow || 0) + (Number(entry.slow) || 0);
   };
-  for (const summary of summaries) for (const [event, entry] of Object.entries(summary.data || {})) count(event, entry || {});
+  for (const summary of summaries) {
+    for (const [event, entry] of Object.entries(summary.data || {})) count(event, entry || {});
+  }
   for (const [event, list] of byEvent) {
     const slowest = [...list].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, SLOWEST);
     for (const record of slowest) kept.add(record);
-    for (const record of list) if (!kept.has(record)) count(event, { n: 1, total: record.ms || 0, max: record.ms || 0, slow: 1 });
+    for (const record of list) {
+      if (!kept.has(record)) count(event, { n: 1, total: record.ms || 0, max: record.ms || 0, slow: 1 });
+    }
   }
   const out = records.filter(record => record?.level !== "perf" || kept.has(record));
   const from = summaries.at(-1) || records.at(-1);
-  if (data) out.push({ v: 1, ts: from.ts, login: from.login, device: from.device, plugin: "orbit", level: "perf", event: "perf.summary", data });
+  const summaryBuild = from?.build || records.find(r => r?.build)?.build || defaultSuiteBuild();
+  if (data) {
+    const summaryEntry = {
+      v: 1,
+      ts: from.ts,
+      device: from.device,
+      plugin: "orbit",
+      level: "perf",
+      event: "perf.summary",
+      data,
+    };
+    if (summaryBuild) summaryEntry.build = summaryBuild;
+    if (from.login) summaryEntry.login = from.login;
+    out.push(summaryEntry);
+  }
   return out;
 }
 
-// Whether a perf record of `ms` milliseconds, ending now, spans a sleep of the device. Between two calls a sleep shows as
-// the wall clock running ahead of the monotonic one (performance.now stands still while macOS or Linux sleeps; where it
-// does not, as on Windows, nothing is detected). A caller that measured with the wall clock (Date.now) across the sleep
-// reports a duration at least as long as the sleep, from before it began: that record says nothing about the code.
-function sleepGuard(wallClock = now, ticks = () => (typeof performance !== "undefined" && performance.now ? performance.now() : NaN)) {
-  let wall = wallClock(), mono = ticks(), sleep = null;
-  return ms => {
-    const nextWall = wallClock(), nextMono = ticks(), gap = (nextWall - wall) - (nextMono - mono);
-    if (gap >= SLEEP_MS) sleep = { until: nextWall, ms: gap };
-    wall = nextWall; mono = nextMono;
-    return Boolean(sleep) && ms >= sleep.ms && nextWall - ms <= sleep.until - sleep.ms;
-  };
+/**
+ * Limits a batch cleanly to `limit` items while always reserving a slot for `perf.summary`
+ * so summary stats are never clipped by `maxPerFlush` (`V3-33a`).
+ */
+function capWithSummary(records, limit) {
+  if (records.length <= limit) return { batch: records, droppedCount: 0 };
+  const summaries = records.filter(r => r?.level === "perf" && r?.event === "perf.summary");
+  const lastSummary = summaries.at(-1) || null;
+  const regular = records.filter(r => !(r?.level === "perf" && r?.event === "perf.summary"));
+  const cap = Math.max(0, limit - (lastSummary ? 1 : 0));
+  const batch = regular.slice(0, cap);
+  if (lastSummary) batch.push(lastSummary);
+  const droppedCount = Math.max(0, records.length - batch.length);
+  return { batch, droppedCount };
 }
 
-// The shared sink of an app, created by the first plugin that asks for it.
+/**
+ * Detects whether a perf measurement spanned system sleep, covering both Linux/Windows
+ * wall-vs-monotonic clock drift and macOS `mach_continuous_time()` via Electron `powerMonitor`
+ * suspend/resume events plus a wall-clock interval heartbeat (`V3-34`).
+ */
+function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
+  const sleepMs = Number.isFinite(options?.sleepMs) && options.sleepMs > 0 ? options.sleepMs : SLEEP_MS;
+  const isCustomClock = wallClock !== now || ticks !== defaultMonoTicks;
+  const pm = options?.powerMonitor !== undefined ? options.powerMonitor : (!isCustomClock ? tryPowerMonitor() : null);
+
+  let wall = wallClock();
+  let mono = ticks();
+  let lastBeatWall = wall;
+  let sleep = null;
+  let suspendAt = NaN;
+  let intervalId = null;
+
+  const markSleep = (until, gap) => {
+    const effective = Math.max(sleepMs, Number(gap) || 0);
+    if (!sleep || until >= sleep.until) {
+      sleep = { until, ms: effective };
+    }
+  };
+
+  const onSuspend = () => { suspendAt = wallClock(); };
+  const onResume = () => {
+    const resumed = wallClock();
+    const gap = Number.isFinite(suspendAt) ? resumed - suspendAt : sleepMs;
+    suspendAt = NaN;
+    markSleep(resumed, gap);
+  };
+
+  if (pm && typeof pm.on === "function") {
+    try {
+      pm.on("suspend", onSuspend);
+      pm.on("resume", onResume);
+    } catch { /* Ignore non-standard EventEmitter implementations. */ }
+  }
+
+  const enableHeartbeat = options?.heartbeat ?? !isCustomClock;
+  if (enableHeartbeat && typeof setInterval === "function") {
+    const beatMs = Number.isFinite(options?.heartbeatMs) && options.heartbeatMs > 0 ? options.heartbeatMs : HEARTBEAT_MS;
+    intervalId = setInterval(() => {
+      const current = wallClock();
+      const jumped = current - lastBeatWall;
+      if (jumped >= beatMs + sleepMs) markSleep(current, jumped - beatMs);
+      lastBeatWall = current;
+    }, beatMs);
+    intervalId?.unref?.();
+  }
+
+  const guard = ms => {
+    const nextWall = wallClock();
+    const nextMono = ticks();
+    const gap = (nextWall - wall) - (nextMono - mono);
+    if (gap >= sleepMs) markSleep(nextWall, gap);
+    const beatJump = nextWall - lastBeatWall;
+    if (!intervalId && !isCustomClock && beatJump >= HEARTBEAT_MS + sleepMs) {
+      markSleep(nextWall, beatJump - HEARTBEAT_MS);
+    }
+    wall = nextWall;
+    mono = nextMono;
+    lastBeatWall = nextWall;
+    return Boolean(sleep) && ms >= sleep.ms && nextWall - ms <= sleep.until - sleep.ms;
+  };
+
+  guard.stop = () => {
+    if (intervalId !== null) {
+      clearInterval(intervalId);
+      intervalId = null;
+    }
+    if (pm && typeof pm.removeListener === "function") {
+      try {
+        pm.removeListener("suspend", onSuspend);
+        pm.removeListener("resume", onResume);
+      } catch { /* Ignore cleanup failure. */ }
+    } else if (pm && typeof pm.off === "function") {
+      try {
+        pm.off("suspend", onSuspend);
+        pm.off("resume", onResume);
+      } catch { /* Ignore cleanup failure. */ }
+    }
+  };
+
+  return guard;
+}
+
+function createSink(options = {}) {
+  const settings = { ...DEFAULTS, ...options };
+  const ring = [];
+  const pending = [];
+  const summary = new Map();
+  const plugins = new Set();
+
+  let writer = null;
+  let perfWriter = null;
+  let sharedMode = false;
+  let device = "";
+  let login = "";
+  let timer = null;
+  let timerAt = 0;
+  let flushing = null;
+  let dropped = 0;
+  let latestBuild = defaultSuiteBuild();
+  const home = homeDirectory();
+  let scrub = redactor("", home);
+  let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, writtenLocal: 0, dropped: 0 };
+
+  function clearTimer() {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    timerAt = 0;
+  }
+
+  function hasWriterForPending() {
+    if (writer || perfWriter) return true;
+    return false;
+  }
+
+  function schedule(delay) {
+    if (!hasWriterForPending() || (!pending.length && !summary.size)) return;
+    const at = now() + delay;
+    if (timer && timerAt <= at) return;
+    if (timer) clearTimeout(timer);
+    timerAt = at;
+    timer = setTimeout(() => {
+      timer = null;
+      timerAt = 0;
+      void sink.flush();
+    }, delay);
+    timer?.unref?.();
+  }
+
+  function remember(record) {
+    ring.push(record);
+    if (ring.length > settings.ringSize) ring.splice(0, ring.length - settings.ringSize);
+  }
+
+  function keep(record) {
+    pending.push(record);
+    if (pending.length > settings.maxPending) {
+      dropped += pending.length - settings.maxPending;
+      pending.splice(0, pending.length - settings.maxPending);
+    }
+  }
+
+  function count(event, ms) {
+    const entry = summary.get(event) || { n: 0, total: 0, max: 0 };
+    entry.n += 1;
+    entry.total += ms;
+    entry.max = Math.max(entry.max, ms);
+    summary.set(event, entry);
+  }
+
+  async function writeWith(fn, batch) {
+    if (!fn || !batch.length) return 0;
+    const byMonth = new Map();
+    for (const entry of batch) {
+      const month = monthOf(Date.parse(entry.ts) || now());
+      byMonth.set(month, `${byMonth.get(month) || ""}${JSON.stringify(entry)}\n`);
+    }
+    let written = 0;
+    for (const [month, text] of byMonth) {
+      try {
+        const countWritten = await fn(month, text);
+        written += Number.isInteger(countWritten) ? countWritten : text.split("\n").length - 1;
+      } catch (error) {
+        remember({
+          v: 1,
+          ts: iso(now()),
+          plugin: "orbit",
+          level: "warn",
+          event: "diagnostics.write-failed",
+          data: scrubDeep(errorFields(error), scrub),
+        });
+      }
+    }
+    return written;
+  }
+
+  const sink = {
+    version: SINK_VERSION,
+    settings,
+
+    push(record) {
+      const level = LEVELS.includes(record?.level) ? record.level : "info";
+      const time = now();
+      const rawBuild = record?.build || defaultSuiteBuild();
+      const build = rawBuild ? cut(String(rawBuild), 64) : undefined;
+      if (build) latestBuild = build;
+      const entry = {
+        v: 1,
+        ts: iso(time),
+        login: login || undefined,
+        device: device || undefined,
+        plugin: cut(String(record?.plugin || "orbit"), 40),
+        build,
+        level,
+        event: cut(String(record?.event || "event"), 80),
+      };
+      if (Number.isFinite(record?.ms)) entry.ms = Math.round(record.ms);
+      if (record?.data !== undefined) entry.data = scrubDeep(clean(record.data), scrub);
+      counts[level] += 1;
+      remember(entry);
+      if (level === "error" || level === "warn") {
+        keep(entry);
+        schedule(settings.urgentMs);
+      } else if (level === "perf") {
+        if ((entry.ms || 0) >= settings.slowMs) {
+          keep(entry);
+          schedule(settings.flushMs);
+        } else {
+          count(entry.event, entry.ms || 0);
+        }
+      } else if (record?.keep) {
+        keep(entry);
+        schedule(settings.flushMs);
+      }
+      return entry;
+    },
+
+    configure({ login: actor, device: id, write, writePerf, shared, base, host } = {}) {
+      login = typeof actor === "string" ? actor.trim().slice(0, 40) : "";
+      device = typeof id === "string" ? id.slice(0, 8) : "";
+      writer = typeof write === "function" ? write : null;
+      perfWriter = typeof writePerf === "function" ? writePerf : null;
+      sharedMode = Boolean(shared || perfWriter);
+      if (host !== undefined) sink.host = host || null;
+      if (typeof base === "string" && base) {
+        scrub = redactor(base, home);
+        for (const entry of [...pending, ...ring]) {
+          if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
+        }
+      }
+      for (const entry of pending) {
+        if (login) entry.login ??= login;
+        entry.device ??= device || undefined;
+      }
+      if (hasWriterForPending()) schedule(settings.urgentMs);
+      else clearTimer();
+    },
+
+    configured() { return !!(writer || perfWriter); },
+    attach(plugin) { plugins.add(String(plugin)); },
+
+    async detach(plugin) {
+      plugins.delete(String(plugin));
+      if (!plugins.size) {
+        clearTimer();
+        try {
+          await sink.flush();
+        } finally {
+          if (!plugins.size) {
+            sink.host = null;
+            if ("orbitOwner" in sink) sink.orbitOwner = null;
+            sink.configure({});
+            latestBuild = defaultSuiteBuild();
+          }
+        }
+      }
+    },
+
+    async detachHost(host) {
+      if (host && sink.host && sink.host !== host && sink.orbitOwner && sink.orbitOwner !== host) return 0;
+      clearTimer();
+      const flushed = await sink.flush().catch(() => 0);
+      if (!host || sink.host === host || sink.orbitOwner === host) {
+        sink.host = null;
+        if ("orbitOwner" in sink) sink.orbitOwner = null;
+        sink.configure({});
+      }
+      return flushed;
+    },
+
+    async flush({ includePerf = false } = {}) {
+      if (flushing) return flushing;
+      if (!hasWriterForPending() || (!pending.length && !summary.size && !dropped)) return 0;
+      flushing = (async () => {
+        const time = now();
+        const waiting = pending.splice(0);
+        if (summary.size) {
+          const data = {};
+          for (const [event, entry] of summary) {
+            data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
+          }
+          summary.clear();
+          const summaryBuild = waiting.find(r => r?.build)?.build || latestBuild || defaultSuiteBuild();
+          const summaryRecord = {
+            v: 1,
+            ts: iso(time),
+            login: login || undefined,
+            device: device || undefined,
+            plugin: "orbit",
+            level: "perf",
+            event: "perf.summary",
+            data,
+          };
+          if (summaryBuild) summaryRecord.build = summaryBuild;
+          waiting.push(summaryRecord);
+        }
+
+        const thinned = thin(waiting);
+        for (const entry of thinned) {
+          if (entry.event === "perf.summary") entry.data = clean(entry.data);
+        }
+
+        let sharedQueue = [];
+        let localQueue = [];
+        if (perfWriter || sharedMode) {
+          for (const entry of thinned) {
+            if (entry.level === "perf") {
+              if (perfWriter) localQueue.push(entry);
+              if (includePerf && writer) sharedQueue.push(entry);
+            } else {
+              sharedQueue.push(entry);
+            }
+          }
+        } else if (writer) {
+          sharedQueue = thinned;
+        }
+
+        let writtenShared = 0;
+        let writtenLocal = 0;
+
+        if (writer && (sharedQueue.length || dropped)) {
+          const { batch, droppedCount } = capWithSummary(sharedQueue, settings.maxPerFlush);
+          dropped += droppedCount;
+          if (dropped) {
+            batch.push({
+              v: 1,
+              ts: iso(time),
+              login: login || undefined,
+              device: device || undefined,
+              plugin: "orbit",
+              level: "warn",
+              event: "diagnostics.dropped",
+              data: { count: dropped },
+            });
+            counts.dropped += dropped;
+            dropped = 0;
+          }
+          writtenShared = await writeWith(writer, batch);
+          counts.written += writtenShared;
+        }
+
+        if (perfWriter && localQueue.length) {
+          const { batch, droppedCount } = capWithSummary(localQueue, settings.maxPerFlush);
+          if (droppedCount) counts.dropped += droppedCount;
+          writtenLocal = await writeWith(perfWriter, batch);
+          counts.writtenLocal += writtenLocal;
+        }
+
+        return writtenShared + writtenLocal;
+      })();
+      try { return await flushing; } finally { flushing = null; }
+    },
+
+    async exportToShared() {
+      return sink.flush({ includePerf: true });
+    },
+
+    recent(limit = 100, filter = {}) {
+      const since = filter.since ? Date.parse(filter.since) : NaN;
+      const rows = ring.filter(entry =>
+        (!filter.level || entry.level === filter.level)
+        && (!filter.plugin || entry.plugin === filter.plugin)
+        && (!filter.event || entry.event.startsWith(filter.event))
+        && (!Number.isFinite(since) || Date.parse(entry.ts) >= since));
+      return rows.slice(-Math.max(1, Math.min(Number(limit) || 100, settings.ringSize)));
+    },
+
+    stats() {
+      return {
+        ...counts,
+        pending: pending.length,
+        summarized: summary.size,
+        plugins: [...plugins],
+        configured: !!(writer || perfWriter),
+        localPerfConfigured: !!perfWriter,
+      };
+    },
+  };
+
+  Object.defineProperty(sink, DIAG_STATE, {
+    enumerable: false,
+    configurable: false,
+    value: {
+      ring,
+      pending,
+      summary,
+      plugins,
+      counts,
+      clearTimer,
+      seedFromLegacy(oldSink) {
+        if (!oldSink || typeof oldSink !== "object") return;
+        const legacyState = oldSink[DIAG_STATE];
+        if (legacyState) {
+          for (const item of legacyState.ring || []) remember(item);
+          for (const item of legacyState.pending || []) keep(item);
+          for (const [k, v] of legacyState.summary || []) {
+            const cur = summary.get(k) || { n: 0, total: 0, max: 0 };
+            cur.n += v.n; cur.total += v.total; cur.max = Math.max(cur.max, v.max);
+            summary.set(k, cur);
+          }
+          for (const p of legacyState.plugins || []) plugins.add(p);
+          legacyState.clearTimer?.();
+          return;
+        }
+        try {
+          for (const entry of oldSink.recent?.(settings.ringSize) || []) remember(entry);
+          for (const p of oldSink.stats?.()?.plugins || []) plugins.add(p);
+        } catch { /* Ignore incompatible legacy sink inspection errors. */ }
+      },
+    },
+  });
+
+  return sink;
+}
+
+/**
+ * Returns the app's shared diagnostics sink, transparently upgrading older versions in place (`V3-33a`).
+ */
 function sinkOf(app) {
   const holder = app && typeof app === "object" ? app : null;
   const existing = holder?.orbitDiagnostics;
-  if (existing && existing.version === SINK_VERSION) return existing;
+  if (existing && Number(existing.version) >= SINK_VERSION) return existing;
+
   const sink = createSink();
-  if (holder && !existing) {
+  if (existing && typeof existing === "object") {
+    sink[DIAG_STATE].seedFromLegacy(existing);
+    if (existing.orbitOwner) sink.orbitOwner = existing.orbitOwner;
+    if (existing.host) sink.host = existing.host;
+  }
+  if (holder) {
     try { Object.defineProperty(holder, "orbitDiagnostics", { value: sink, configurable: true, writable: true }); }
     catch { holder.orbitDiagnostics = sink; }
   }
   return sink;
 }
 
-function createSink(options = {}) {
-  const settings = { ...DEFAULTS, ...options };
-  const ring = [], pending = [], summary = new Map(), plugins = new Set();
-  let writer = null, identity = { login: "", device: "" }, timer = null, timerAt = 0, flushing = null, dropped = 0;
-  const home = homeDirectory();
-  let scrub = redactor("", home);
-  let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, dropped: 0 };
-
-  function schedule(delay) {
-    if (!writer || !pending.length && !summary.size) return;
-    const at = now() + delay;
-    if (timer && timerAt <= at) return;
-    if (timer) clearTimeout(timer);
-    timerAt = at;
-    timer = setTimeout(() => { timer = null; timerAt = 0; void sink.flush(); }, delay);
-    timer?.unref?.();
-  }
-  function remember(record) {
-    ring.push(record);
-    if (ring.length > settings.ringSize) ring.splice(0, ring.length - settings.ringSize);
-  }
-  function keep(record) {
-    pending.push(record);
-    if (pending.length > settings.maxPending) { dropped += pending.length - settings.maxPending; pending.splice(0, pending.length - settings.maxPending); }
-  }
-  function count(event, ms) {
-    const entry = summary.get(event) || { n: 0, total: 0, max: 0 };
-    entry.n += 1; entry.total += ms; entry.max = Math.max(entry.max, ms);
-    summary.set(event, entry);
-  }
-
-  const sink = {
-    version: SINK_VERSION,
-    settings,
-    // Adds one record. `record` holds plugin, build, level, event and optionally ms, data and keep.
-    push(record) {
-      const level = LEVELS.includes(record?.level) ? record.level : "info";
-      const time = now();
-      const entry = { v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-        plugin: cut(String(record?.plugin || "orbit"), 40), build: record?.build ? cut(String(record.build), 64) : undefined,
-        level, event: cut(String(record?.event || "event"), 80) };
-      if (Number.isFinite(record?.ms)) entry.ms = Math.round(record.ms);
-      if (record?.data !== undefined) entry.data = scrubDeep(clean(record.data), scrub);
-      counts[level] += 1;
-      remember(entry);
-      if (level === "error" || level === "warn") { keep(entry); schedule(settings.urgentMs); }
-      else if (level === "perf") {
-        if (entry.ms >= settings.slowMs) { keep(entry); schedule(settings.flushMs); }
-        else count(entry.event, entry.ms || 0);
-      } else if (record?.keep) { keep(entry); schedule(settings.flushMs); }
-      return entry;
-    },
-    // The store's owner tells the sink who this device is and how to append lines for a month:
-    // write(month, text) appends `text` (JSONL lines, each ending in "\n") to that month's file of this device.
-    // `base` (optional) is the vault's absolute path (adapter.getBasePath()), redacted from records as `<vault>`.
-    configure({ login, device, write, base } = {}) {
-      identity = { login: typeof login === "string" ? login : "", device: typeof device === "string" ? device.slice(0, 8) : "" };
-      writer = typeof write === "function" ? write : null;
-      if (typeof base === "string" && base) {
-        scrub = redactor(base, home);
-        // Records kept before the vault was known are redacted again.
-        for (const entry of [...pending, ...ring]) if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
-      }
-      for (const entry of pending) { entry.login ??= identity.login || undefined; entry.device ??= identity.device || undefined; }
-      schedule(settings.urgentMs);
-    },
-    configured() { return !!writer; },
-    attach(plugin) { plugins.add(String(plugin)); },
-    // The last plugin that detaches flushes what waits; the sink stays for the next one.
-    async detach(plugin) {
-      plugins.delete(String(plugin));
-      if (!plugins.size) { if (timer) clearTimeout(timer); timer = null; timerAt = 0; await sink.flush(); }
-    },
-    // Writes the waiting records (and the perf summary) through the writer. Never throws.
-    async flush() {
-      if (flushing) return flushing;
-      if (!writer || !pending.length && !summary.size && !dropped) return 0;
-      flushing = (async () => {
-        const time = now(), waiting = pending.splice(0);
-        if (summary.size) {
-          const data = {};
-          for (const [event, entry] of summary) data[event] = { n: entry.n, total: Math.round(entry.total), max: Math.round(entry.max) };
-          summary.clear();
-          waiting.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-            plugin: "orbit", level: "perf", event: "perf.summary", data });
-        }
-        // Of each event only the slowest perf records are written, so slow paths never crowd out errors.
-        const all = thin(waiting), batch = all.slice(0, settings.maxPerFlush);
-        for (const entry of batch) if (entry.event === "perf.summary") entry.data = clean(entry.data);
-        dropped += all.length - batch.length;
-        if (dropped) {
-          batch.push({ v: 1, ts: iso(time), login: identity.login || undefined, device: identity.device || undefined,
-            plugin: "orbit", level: "warn", event: "diagnostics.dropped", data: { count: dropped } });
-          counts.dropped += dropped; dropped = 0;
-        }
-        const byMonth = new Map();
-        for (const entry of batch) {
-          const month = monthOf(Date.parse(entry.ts) || time);
-          byMonth.set(month, `${byMonth.get(month) || ""}${JSON.stringify(entry)}\n`);
-        }
-        let written = 0;
-        for (const [month, text] of byMonth) {
-          // A writer may leave lines out (fileWriter) and then answers with the number it wrote.
-          try { const count = await writer(month, text); written += Number.isInteger(count) ? count : text.split("\n").length - 1; }
-          catch (error) { remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.write-failed", data: scrubDeep(errorFields(error), scrub) }); }
-        }
-        counts.written += written;
-        return written;
-      })();
-      try { return await flushing; } finally { flushing = null; }
-    },
-    // The newest records in memory, newest last. filter: { level, plugin, event (prefix), since (ISO) }.
-    recent(limit = 100, filter = {}) {
-      const since = filter.since ? Date.parse(filter.since) : NaN;
-      const rows = ring.filter(entry => (!filter.level || entry.level === filter.level)
-        && (!filter.plugin || entry.plugin === filter.plugin)
-        && (!filter.event || entry.event.startsWith(filter.event))
-        && (!Number.isFinite(since) || Date.parse(entry.ts) >= since));
-      return rows.slice(-Math.max(1, Math.min(Number(limit) || 100, settings.ringSize)));
-    },
-    stats() { return { ...counts, pending: pending.length, summarized: summary.size, plugins: [...plugins], configured: !!writer }; },
-  };
-  return sink;
-}
-
-// A plugin's logger. `build` is the suite build this plugin reports (Identity's `<version>+<BUILD>`, else the manifest version).
 function createLogger(app, { plugin, build } = {}) {
-  const sink = sinkOf(app), name = String(plugin || "orbit"), asleep = sleepGuard();
+  const sink = sinkOf(app);
+  const name = String(plugin || "orbit");
+  const resolvedBuild = build || defaultSuiteBuild();
+  const asleep = sleepGuard();
   sink.attach(name);
-  // A perf record that spans a sleep of the device is not recorded at all.
-  const push = (level, event, extra = {}) => level === "perf" && asleep(Number(extra.ms) || 0) ? null : sink.push({ plugin: name, build, level, event, ...extra });
-  const logger = {
+
+  const push = (level, event, extra = {}) =>
+    (level === "perf" && asleep(Number(extra.ms) || 0)
+      ? null
+      : sink.push({ plugin: name, build: resolvedBuild, level, event, ...extra }));
+
+  return {
     sink,
     info(event, data, { keep = false } = {}) { return push("info", event, { data, keep }); },
     warn(event, data) { return push("warn", event, { data }); },
-    error(event, error, data) { return push("error", event, { data: data === undefined ? { error: errorFields(error) } : { ...clean(data), error: errorFields(error) } }); },
+    error(event, error, data) {
+      return push("error", event, {
+        data: data === undefined ? { error: errorFields(error) } : { ...clean(data), error: errorFields(error) },
+      });
+    },
     perf(event, ms, data) { return push("perf", event, { ms, data }); },
-    // Measures from now until end(); returns the elapsed milliseconds.
     span(event, data) {
       const start = typeof performance !== "undefined" && performance.now ? performance.now() : now();
       let ended = false;
@@ -12667,82 +16889,142 @@ function createLogger(app, { plugin, build } = {}) {
         },
       };
     },
-    // Runs `work` and records how long it took; an error is recorded and thrown again.
     async time(event, work, data) {
-      const span = logger.span(event, data);
+      const span = this.span(event, data);
       try { return await work(); }
-      catch (error) { logger.error(`${event}.failed`, error, data); throw error; }
+      catch (error) { this.error(`${event}.failed`, error, data); throw error; }
       finally { span.end(); }
     },
-    async dispose() { await sink.detach(name); },
+    async dispose() {
+      asleep.stop?.();
+      await sink.detach(name);
+    },
   };
-  return logger;
 }
 
-// The path of a device's diagnostics file for a month, relative to the store's log folder: diagnostics/<YYYY-MM>/<login>--<device>.jsonl.
+function safeSegment(value, fallback) {
+  const text = String(value || "").trim().replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+  return text || fallback;
+}
+
+/**
+ * Formats relative diagnostics path for either per-account monthly folders (`<month>/<login>--<device>.jsonl`)
+ * or single-device mode (`diagnostics/<month>.jsonl`).
+ */
 function diagnosticsFile(month, login, device) {
   if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
-  const who = String(login || "unknown").toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 39) || "unknown";
-  const id = String(device || "device").replace(/[^A-Za-z0-9-]/g, "").slice(0, 36) || "device";
-  return `diagnostics/${month}/${who}--${id}.jsonl`;
+  if (!login) return `diagnostics/${month}.jsonl`;
+  return `${month}/${safeSegment(login, "user")}--${safeSegment(device, "device")}.jsonl`;
 }
 
-
-// The writer that the store's owner gives the sink (`configure({write})`): it appends a flush's lines to this device's
-// file of a month and keeps the files bounded. `adapter` is the vault's adapter; `folder()` returns the store's
-// diagnostics place now; `check(path)` runs before a path is touched and throws when it must not be (the store is
-// moving, the path leaves the vault); `mkdir(path)` creates the parent folders of a new file. The writer
-// - thins the lines again (thin), for a sink that an earlier build of another plugin created and that is still in use;
-// - writes no perf line once the file has reached PERF_BYTES, and nothing above FILE_BYTES (the write then fails, as
-//   before), so errors and warnings keep their room for the rest of the month;
-// - once per month and session removes this device's own files of months before the KEEP_MONTHS that precede it.
-// It resolves with the number of lines written.
-function fileWriter({ adapter, folder, login, device, check = () => {}, mkdir = async () => {} }) {
+function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {} }) {
   let pruned = "";
-  const own = month => diagnosticsFile(month, login, device).slice("diagnostics/".length);
+  const hasIdentity = Boolean(String(login || "").trim());
+  const relPathFor = month => (hasIdentity
+    ? diagnosticsFile(month, login, device)
+    : diagnosticsFile(month).slice("diagnostics/".length));
+
   return async (month, text) => {
-    const root = folder(), path = `${root}/${own(month)}`;
-    await check(path);
-    const exists = await adapter.exists(path), size = exists && typeof adapter.stat === "function" ? Number((await adapter.stat(path))?.size) || 0 : 0;
+    const root = folder();
+    const target = `${root}/${relPathFor(month)}`;
+    await check(target);
+    const exists = await adapter.exists(target);
+    const size = exists && typeof adapter.stat === "function" ? Number((await adapter.stat(target))?.size) || 0 : 0;
     if (size > FILE_BYTES) throw new Error("This month's diagnostics file is full.");
+
     const parsed = [];
-    for (const line of String(text).split("\n")) { if (!line) continue; try { parsed.push(JSON.parse(line)); } catch { /* A line that is not JSON is not a record. */ } }
-    const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf"), lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
-    if (lines && exists) await adapter.append(path, lines);
-    else if (lines) { await mkdir(path); await adapter.write(path, lines); }
+    for (const line of String(text).split("\n")) {
+      if (!line) continue;
+      try { parsed.push(JSON.parse(line)); } catch { /* Skip corrupted non-JSON lines. */ }
+    }
+    const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf");
+    const lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
+    if (lines && exists) await adapter.append(target, lines);
+    else if (lines) {
+      await mkdir(target);
+      await adapter.write(target, lines);
+    }
+
     if (pruned !== month && typeof adapter.list === "function" && typeof adapter.remove === "function") {
       pruned = month;
       try {
-        const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS, oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
-        for (const sub of (await adapter.list(root)).folders || []) {
-          const name = sub.slice(sub.lastIndexOf("/") + 1), old = `${root}/${name}/${own(month).slice(month.length + 1)}`;
-          if (!MONTH.test(name) || name >= oldest) continue;
-          await check(old);
-          if (await adapter.exists(old)) await adapter.remove(old);
+        const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 - KEEP_MONTHS;
+        const oldest = `${String(Math.floor(index / 12)).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`;
+        if (hasIdentity) {
+          const ownSuffix = `--${safeSegment(device, "device")}.jsonl`;
+          const ownPrefix = `${safeSegment(login, "user")}--`;
+          const listing = await adapter.list(root);
+          for (const dir of listing.folders || []) {
+            const folderName = dir.slice(dir.lastIndexOf("/") + 1);
+            if (!MONTH.test(folderName) || folderName >= oldest) continue;
+            const sub = await adapter.list(dir);
+            for (const file of sub.files || []) {
+              const name = file.slice(file.lastIndexOf("/") + 1);
+              if (!name.startsWith(ownPrefix) || !name.endsWith(ownSuffix)) continue;
+              await check(file);
+              await adapter.remove(file);
+            }
+          }
+        } else {
+          for (const file of (await adapter.list(root)).files || []) {
+            const name = file.slice(file.lastIndexOf("/") + 1);
+            const match = /^(\d{4}-\d{2})\.jsonl$/.exec(name);
+            if (!match || !MONTH.test(match[1]) || match[1] >= oldest) continue;
+            const old = `${root}/${name}`;
+            await check(old);
+            await adapter.remove(old);
+          }
         }
-      } catch { /* Old files are removed with a later month's first write. */ }
+      } catch { /* Retry pruning on a subsequent month's first write. */ }
     }
+
     return records.length;
   };
 }
 
-module.exports = { SINK_VERSION, LEVELS, DEFAULTS, sinkOf, createSink, createLogger, diagnosticsFile, errorFields, clean, thin, sleepGuard, fileWriter, FILE_BYTES, PERF_BYTES, KEEP_MONTHS };
+module.exports = {
+  SINK_VERSION,
+  LEVELS,
+  DEFAULTS,
+  sinkOf,
+  createSink,
+  createLogger,
+  diagnosticsFile,
+  errorFields,
+  clean,
+  thin,
+  capWithSummary,
+  sleepGuard,
+  fileWriter,
+  FILE_BYTES,
+  PERF_BYTES,
+  KEEP_MONTHS,
+};
 
 },
 "orbit-collab-core/git-history.js": (module, exports) => {
 "use strict";
 
-// Read-only Git access for the activity feed: rev-parse, cat-file, merge-base, log, diff and blame only.
+module.exports = __orbitUse("orbit-core/node/git-history.js");
+
+},
+"orbit-core/node/git-history.js": (module, exports) => {
+"use strict";
+
+// Read-only Git access: rev-parse, cat-file, merge-base, rev-list, log, diff, check-ignore and blame only.
 // Revisions are validated hex SHAs (or HEAD); paths follow "--" or "<sha>:". Nothing here writes to the repository.
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const paths = require("node:path");
 const { StringDecoder } = require("node:string_decoder");
-const { loginFromEmail } = __orbitUse("orbit-collab-core/core.js");
+const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
+const { yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MARK = "ORBIT-COMMIT";
 const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200;
+const STORE_EXCLUDES = Object.freeze(["Collaboration/**", "collaboration/**"]);
+
 // A spawned Git must read the vault repository, never one named by Obsidian's inherited environment.
 const INHERITED = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
 function gitEnv() {
@@ -12750,32 +17032,64 @@ function gitEnv() {
   for (const name of INHERITED) delete env[name];
   return env;
 }
+
 function revision(value, head = true) {
   if ((head && value === "HEAD") || (typeof value === "string" && SHA.test(value))) return value;
   throw new TypeError("Invalid Git revision.");
 }
+
 function repoPath(value) {
   if (typeof value !== "string" || !value || value.length > 4096 || /[\0\r\n]/.test(value) || value.startsWith("/")
     || value.split("/").some(part => !part || part === "." || part === "..")) throw new TypeError("Invalid repository path.");
   return value;
 }
+
+function excludePathspec(entry) {
+  if (typeof entry !== "string" || !entry || entry.length > 4096 || /[\0\r\n]/.test(entry) || entry.startsWith("/")) {
+    throw new TypeError("Invalid exclusion path.");
+  }
+  const clean = entry.replace(/\/+$/, "");
+  if (!clean || clean.split("/").some(part => !part || part === "." || part === "..")) {
+    throw new TypeError("Invalid exclusion path.");
+  }
+  return clean.includes("*") ? `:(exclude)${clean}` : `:(exclude,literal,icase)${clean}`;
+}
+
 function blobSpec(value) {
   const at = typeof value === "string" ? value.indexOf(":") : -1;
   if (at < 0) return revision(value, false);
   revision(value.slice(0, at)); repoPath(value.slice(at + 1)); return value;
 }
+
 const statusOf = letter => letter === "C" ? "A" : "ADMRT".includes(letter) ? letter : "";
 const zero = sha => /^0+$/.test(sha) ? "" : sha;
+
+function isSigpipe(error, stderr = "") {
+  if (error?.signal === "SIGPIPE" || error?.code === "EPIPE" || error?.code === 141) return true;
+  return Number.isInteger(error?.code) && error.code > 0 && /sigpipe|broken pipe/i.test(String(stderr || ""));
+}
+
 function gitFailure(command, error, stderr = "") {
   const detail = String(stderr || "").trim().split(/\r?\n/)[0].slice(0, 200);
-  const reason = error?.code === "ENOENT" ? "could not start Git" : error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "exceeded its output limit"
-    : error?.killed || error?.signal ? "timed out" : `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
-  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), { code: error?.code ?? null });
+  let reason;
+  let timedOut = false;
+  if (error?.code === "ENOENT") reason = "could not start Git";
+  else if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") reason = "exceeded its output limit";
+  else if (isSigpipe(error, stderr) && !error?.timedOut) reason = "ended early (SIGPIPE)";
+  else if (error?.timedOut || error?.killed) { reason = "timed out"; timedOut = true; }
+  else if (error?.signal) reason = `ended with signal ${error.signal}`;
+  else reason = `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
+  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), {
+    code: error?.code ?? null,
+    signal: error?.signal ?? null,
+    timedOut,
+  });
 }
+
 const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
 const unexpected = command => new Error(`Unexpected git ${command} output.`);
+
 // -z output is positional: a header or status token is never confused with a path, whatever bytes the path holds.
-// With details, the header also holds the parents and the whole message (Git refuses NUL bytes in messages).
 function parseLog(text, details = false) {
   const tokens = text.split("\0"), commits = []; let current = null;
   for (let i = 0; i < tokens.length; i++) {
@@ -12796,7 +17110,7 @@ function parseLog(text, details = false) {
   }
   return commits;
 }
-// fileLog output: a header of five positional tokens (an empty body stays a token), then status entries of that commit.
+
 function parseFileLog(text) {
   const tokens = text.split("\0"), commits = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -12815,7 +17129,7 @@ function parseFileLog(text) {
   }
   return commits;
 }
-// Numstat with -z: "added\tremoved\tpath", or "added\tremoved\t" followed by the old and new paths of a rename.
+
 function parseNumstat(text) {
   const tokens = text.split("\0"), counts = new Map(); let sha = "";
   for (let i = 0; i < tokens.length; i++) {
@@ -12828,6 +17142,7 @@ function parseNumstat(text) {
   }
   return counts;
 }
+
 function parseRaw(text) {
   const tokens = text.split("\0"), changes = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -12838,7 +17153,6 @@ function parseRaw(text) {
     if (!match || !first || second === undefined || (two && !second)) throw unexpected("diff");
     const status = statusOf(match[5]);
     if (!status) continue;
-    // A copy is an add: its source is never read as the old version.
     const copy = match[5] === "C";
     changes.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first, oldMode: copy ? "000000" : match[1], newMode: match[2],
       oldBlob: copy ? "" : zero(match[3]), newBlob: zero(match[4]) });
@@ -12846,17 +17160,10 @@ function parseRaw(text) {
   return changes;
 }
 
-// Rename detection for move following and document lifecycles. Git skips inexact rename detection in a commit whose
-// added × deleted paths exceed renameLimit² (diff.renameLimit, 1000 by default for log), so a bulk move with edits would
-// read as deletions and additions; 4000 covers a store move or a vault-wide rename batch. Exact renames are found anyway.
 const RENAME_LIMIT = 4000;
-// The empty blob (SHA-1 and SHA-256): two empty notes are no evidence that one became the other.
 const EMPTY_BLOBS = new Set(["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"]);
-// A deleted file whose identical bytes reappear at a new path counts as moved when the add is in the same commit or, by
-// the same author, at most this long after it in Git's order (a cut and paste that Orbit Sync committed in two halves).
 const PASTE_MS = 3600000;
-// log --raw -z output: a header (MARK, sha, email, author time), then ":<old mode> <new mode> <old> <new> <status>"
-// entries followed by one path (two for a rename or copy). Only A, D and R are kept; a copy is an add.
+
 function parseRawLog(text) {
   const tokens = text.split("\0"), commits = []; let current = null;
   for (let i = 0; i < tokens.length; i++) {
@@ -12878,11 +17185,9 @@ function parseRawLog(text) {
   }
   return commits;
 }
-// The moves in raw commits (oldest first), in order: Git's renames, plus a deletion whose identical bytes were added
-// elsewhere in the same commit or, by the same author, within PASTE_MS later (only when the match is unique, never for
-// empty files). Inferred moves carry `inferred: true` and the sha of the commit that added the new path.
+
 function movesOf(commits) {
-  const moves = [], open = new Map(); // blob -> [{ path, login, at, index }] deletions not yet explained
+  const moves = [], open = new Map();
   commits.forEach((commit, index) => {
     const added = new Map(), deleted = new Map();
     for (const change of commit.changes) {
@@ -12891,40 +17196,30 @@ function movesOf(commits) {
       } else if (change.status === "A" && change.newBlob && !EMPTY_BLOBS.has(change.newBlob)) added.set(change.newBlob, [...(added.get(change.newBlob) || []), change.path]);
       else if (change.status === "D" && change.oldBlob && !EMPTY_BLOBS.has(change.oldBlob)) deleted.set(change.oldBlob, [...(deleted.get(change.oldBlob) || []), change.oldPath]);
     }
-    for (const [blob, paths] of added) {
+    for (const [blob, found] of added) {
       const here = deleted.get(blob) || [], earlier = (open.get(blob) || []).filter(item => item.login && item.login === commit.login && commit.at - item.at <= PASTE_MS && commit.at >= item.at - 60000);
       let from = "";
-      if (here.length === 1 && paths.length === 1) { from = here[0]; deleted.delete(blob); }
-      else if (!here.length && earlier.length === 1 && paths.length === 1) { from = earlier[0].path; open.set(blob, open.get(blob).filter(item => item !== earlier[0])); }
-      if (from && from !== paths[0]) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from, to: paths[0], inferred: true });
+      if (here.length === 1 && found.length === 1) { from = here[0]; deleted.delete(blob); }
+      else if (!here.length && earlier.length === 1 && found.length === 1) { from = earlier[0].path; open.set(blob, open.get(blob).filter(item => item !== earlier[0])); }
+      if (from && from !== found[0]) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from, to: found[0], inferred: true });
     }
-    for (const [blob, paths] of deleted) if (paths.length === 1) open.set(blob, [...(open.get(blob) || []), { path: paths[0], login: commit.login, at: commit.at, index }]);
-    // Old candidates expire: a paste comes soon after its cut.
+    for (const [blob, found] of deleted) if (found.length === 1) open.set(blob, [...(open.get(blob) || []), { path: found[0], login: commit.login, at: commit.at, index }]);
     if (index % 200 === 0) for (const [blob, items] of open) { const kept = items.filter(item => commit.at - item.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
   });
   return moves;
 }
 
-// ---- Statistics reads (0.1.0-dev.7, Notify's statistics) ------------------------------------------------------------
-// Markdown paths of the statistics reads; `--full-history` keeps the commits that history simplification would drop with
-// a side branch, so the day index and the patch log list exactly the same commits.
+// ---- Statistics reads & streaming ----
 const MARKDOWN = ":(glob,icase)**/*.md";
-// patchLog bounds its memory: per file at most PATCH_LINES changed lines are kept (the rest are counted as `dropped`),
-// a line keeps at most PATCH_LINE characters (longer ones are cut and counted as `cut`), and Git's output waits while
-// more than PATCH_QUEUE bytes are not parsed yet. The parser yields to the event loop after about PATCH_SLICE ms of work,
-// so Obsidian's interface thread is never held longer than that.
-const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 20;
-const later = () => new Promise(resolve => setTimeout(resolve, 0));
-// --since/--until for a window in ms (0 leaves that end open). Git compares the committer date; callers widen the window
-// and sort commits into days by author time.
+const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 16;
+
 function windowArgs(since, until) {
   const args = [];
   if (Number.isSafeInteger(since) && since > 0) args.push(`--since=${Math.floor(since / 1000)}`);
   if (Number.isSafeInteger(until) && until > 0) args.push(`--until=${Math.ceil(until / 1000)}`);
   return args;
 }
-// A name in a patch header, without Git's C-style quotes: escapes (\t, \", \\, octal bytes …) give their bytes, and
-// the bytes are read as UTF-8.
+
 function unquote(text) {
   if (!text.startsWith("\"")) return text;
   const bytes = [], simple = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
@@ -12938,14 +17233,13 @@ function unquote(text) {
   }
   return Buffer.from(bytes).toString("utf8");
 }
-// The path of a `--- a/…` or `+++ b/…` header (null for /dev/null); Git adds a tab after a name that holds a space.
+
 function headerPath(rest, prefix) {
   const value = unquote(rest.replace(/\t$/, ""));
   if (value === "/dev/null") return null;
   return value.startsWith(prefix) ? value.slice(prefix.length) : value;
 }
-// The path of a `diff --git a/X b/X` line, for a change without ---/+++ lines (a mode change, a binary file): quoted
-// names, or the two equal halves of an unquoted line. "" when the line is ambiguous (a rename names its paths apart).
+
 function diffGitPath(rest) {
   if (rest.startsWith("\"")) { const match = /^("(?:[^"\\]|\\.)*")\s+("(?:[^"\\]|\\.)*"|\S.*)$/.exec(rest); return match ? headerPath(match[2], "b/") || "" : ""; }
   const size = (rest.length - 5) / 2;
@@ -12953,22 +17247,84 @@ function diffGitPath(rest) {
   const first = rest.slice(2, 2 + size), second = rest.slice(5 + size);
   return rest.slice(2 + size, 5 + size) === " b/" && first === second ? first : "";
 }
+
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-// The logger of the plugin whose bundle holds this copy of the module (every plugin bundles its own copy).
+// Cross-bundle shared logger and HEAD commit ring cache registry.
+const SHARED_HEAD_KEY = Symbol.for("orbit.gitHistory.headCache");
+const HEAD_CACHE_TTL_MS = 2000;
+const HEAD_RING_LIMIT = 16;
+
+function sharedHeadRegistry() {
+  return (globalThis[SHARED_HEAD_KEY] ||= new Map());
+}
+
 let gitLogger = null;
 function useGitLogger(logger) { gitLogger = logger || null; }
+
 class GitHistory {
-  // `logger` (diagnostics.js; by default the one this bundle set with useGitLogger) times each Git command (perf
-  // "git.<command>") and records failures. `remember` (0.1.0): keep the answers of isAncestor and mergeBase for two full
-  // SHAs, which never change, for the reader's life (at most 512), so a long-lived reader plans a batch without asking again.
-  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger, remember = false } = {}) {
+  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger, remember = false, shareCache = true } = {}) {
     this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn; this.logger = logger;
     this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
     this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
-    this.children = new Set(); this.disposed = false; this.answers = remember ? new Map() : null;
+    this.children = new Set(); this.disposed = false;
+    this.answers = remember ? new Map() : null;
+    this.shareCache = Boolean(shareCache && execFile === childProcess.execFile && spawn === childProcess.spawn);
+    this._resolvedRoot = null;
   }
-  // A kept answer for two full SHAs, else Git's (a missing commit, HEAD or a short name always asks Git).
+
+  _rootKey() {
+    if (this._resolvedRoot) return this._resolvedRoot;
+    try { this._resolvedRoot = fs.realpathSync(paths.resolve(this.root)); } catch { this._resolvedRoot = paths.resolve(String(this.root || "")); }
+    return this._resolvedRoot;
+  }
+
+  _repoBucket() {
+    if (!this.shareCache) return null;
+    const reg = sharedHeadRegistry();
+    const key = this._rootKey();
+    let bucket = reg.get(key);
+    if (!bucket) {
+      if (reg.size >= 32) reg.clear();
+      bucket = { head: null, headAt: 0, ring: new Map(), inflight: new Map() };
+      reg.set(key, bucket);
+    }
+    return bucket;
+  }
+
+  async _withHeadRing(kind, headArg, paramsKey, produce) {
+    const bucket = this._repoBucket();
+    if (!bucket) return produce();
+    const sha = SHA.test(headArg || "") ? headArg : await this.head();
+    if (!sha) return produce();
+    if (bucket.head !== sha) {
+      bucket.head = sha;
+      bucket.ring.clear();
+    }
+    const cacheKey = `${kind}\0${sha}\0${paramsKey}`;
+    if (bucket.ring.has(cacheKey)) {
+      const value = bucket.ring.get(cacheKey);
+      bucket.ring.delete(cacheKey);
+      bucket.ring.set(cacheKey, value);
+      return value;
+    }
+    if (bucket.inflight.has(cacheKey)) return bucket.inflight.get(cacheKey);
+    const pending = (async () => {
+      const result = await produce();
+      if (!this.disposed && bucket.head === sha) {
+        if (bucket.ring.size >= HEAD_RING_LIMIT) {
+          const oldest = bucket.ring.keys().next().value;
+          if (oldest !== undefined) bucket.ring.delete(oldest);
+        }
+        bucket.ring.set(cacheKey, result);
+      }
+      return result;
+    })();
+    bucket.inflight.set(cacheKey, pending);
+    try { return await pending; }
+    finally { bucket.inflight.delete(cacheKey); }
+  }
+
   async remembered(name, a, b, ask) {
     if (!this.answers || !SHA.test(a || "") || !SHA.test(b || "")) return ask();
     const key = `${name}\0${a}\0${b}`;
@@ -12978,12 +17334,15 @@ class GitHistory {
     this.answers.set(key, answer);
     return answer;
   }
+
   ready() {
     if (this.disposed) throw disposedError();
     if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) throw new TypeError("The Git history root must be an absolute vault path.");
     if (typeof this.gitPath !== "string" || !this.gitPath.trim() || /[\0\r\n]/.test(this.gitPath)) throw new TypeError("Invalid Git binary.");
   }
+
   argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
+
   run(args, { maxBuffer = SMALL, codes = [] } = {}) {
     return new Promise((resolve, reject) => {
       try { this.ready(); } catch (error) { reject(error); return; }
@@ -12993,7 +17352,9 @@ class GitHistory {
         if (child) this.children.delete(child);
         if (this.logger) {
           this.logger.perf?.(`git.${args[0]}`, Date.now() - started);
-          if (error && !(Number.isInteger(error.code) && codes.includes(error.code)) && !this.disposed) this.logger.warn?.("git.failed", { command: args[0], code: error.code ?? null, signal: error.signal ?? null });
+          if (error && !(Number.isInteger(error.code) && codes.includes(error.code)) && !this.disposed) {
+            this.logger.warn?.("git.failed", { command: args[0], code: error.code ?? null, signal: error.signal ?? null });
+          }
         }
         if (this.disposed) return reject(disposedError());
         const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
@@ -13006,26 +17367,45 @@ class GitHistory {
       if (child && !this.disposed) this.children.add(child);
     });
   }
+
   async available() {
     this.ready();
     try {
       const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
-      // Never borrow a parent repository for a nested, unrelated vault.
       if (!top || fs.realpathSync(paths.resolve(top)) !== fs.realpathSync(paths.resolve(this.root))) return false;
       return Boolean(await this.head());
     } catch (error) { if (this.disposed) throw error; return false; }
   }
+
   async head() {
+    const bucket = this._repoBucket();
+    if (bucket && bucket.head && Date.now() - bucket.headAt < HEAD_CACHE_TTL_MS) {
+      return bucket.head;
+    }
     const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
     const sha = code ? "" : stdout.toString("utf8").trim();
-    return SHA.test(sha) ? sha : null;
+    const resolved = SHA.test(sha) ? sha : null;
+    if (bucket && resolved) {
+      if (bucket.head && bucket.head !== resolved) bucket.ring.clear();
+      bucket.head = resolved;
+      bucket.headAt = Date.now();
+    }
+    return resolved;
   }
+
+  invalidateCache() {
+    const bucket = this._repoBucket();
+    if (bucket) { bucket.headAt = 0; bucket.ring.clear(); }
+  }
+
   async exists(sha) {
     return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0;
   }
+
   async isAncestor(a, b) {
     return this.remembered("isAncestor", a, b, async () => (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0);
   }
+
   async mergeBase(a, b) {
     return this.remembered("mergeBase", a, b, async () => {
       const { code, stdout } = await this.run(["merge-base", revision(a), revision(b)], { codes: [1] });
@@ -13033,8 +17413,7 @@ class GitHistory {
       return SHA.test(sha) ? sha : null;
     });
   }
-  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers). paths
-  // (optional, 0.1.0) limits the log to commits that touch those repository paths (both names of a rename keep it paired).
+
   async log(base, head, { details = false, paths: only = [] } = {}) {
     const format = details ? `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B` : `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
     const limit = [...new Set(Array.from(only || [], repoPath))].map(path => `:(literal)${path}`);
@@ -13042,20 +17421,20 @@ class GitHistory {
       format, `${revision(base)}..${revision(head)}`, "--", ...limit], { maxBuffer: LARGE });
     return parseLog(stdout.toString("utf8"), details);
   }
-  // Non-merge commits that touch Markdown files, oldest first, in git.log's details shape without messages ({ sha, email,
-  // login, at, parents, message: "", paths }): those of base..head (base null for all of head's history), committed at or
-  // after `since` (ms, 0 for no limit), at most `max` of the newest. `more` says that older ones were left out (0.1.0:
-  // Notify's team activity, one read when its view opens).
+
   async markdownLog({ base = null, head = "HEAD", since = 0, max = 2000 } = {}) {
-    const count = Number.isSafeInteger(max) && max > 0 ? Math.min(max, 20000) : 2000, range = base ? `${revision(base)}..${revision(head)}` : revision(head);
-    const after = Number.isSafeInteger(since) && since > 0 ? [`--since=${Math.floor(since / 1000)}`] : [];
-    const { stdout } = await this.run(["log", "--no-merges", "--name-status", "-z", "-M", "--no-color", "--no-show-signature", `-n${count + 1}`,
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00`, ...after, range, "--", ":(glob,icase)**/*.md"], { maxBuffer: LARGE });
-    const commits = parseLog(stdout.toString("utf8"), true), more = commits.length > count;
-    return { commits: commits.slice(0, count).reverse(), more };
+    const count = Number.isSafeInteger(max) && max > 0 ? Math.min(max, 20000) : 2000;
+    const rev = revision(head), from = base ? revision(base) : "";
+    return this._withHeadRing("markdownLog", rev, `${from}\0${since}\0${count}`, async () => {
+      const range = from ? `${from}..${rev}` : rev;
+      const after = Number.isSafeInteger(since) && since > 0 ? [`--since=${Math.floor(since / 1000)}`] : [];
+      const { stdout } = await this.run(["log", "--no-merges", "--name-status", "-z", "-M", "--no-color", "--no-show-signature", `-n${count + 1}`,
+        `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00`, ...after, range, "--", MARKDOWN], { maxBuffer: LARGE });
+      const commits = parseLog(stdout.toString("utf8"), true), more = commits.length > count;
+      return { commits: commits.slice(0, count).reverse(), more };
+    });
   }
-  // Every commit of base..head, merges included, with its parents, children before parents (Git's topological order):
-  // Map(sha → [parent SHAs]). One process; callers compute reachability from it instead of asking Git per pair (0.1.0).
+
   async graph(base, head) {
     const { stdout } = await this.run(["rev-list", "--parents", "--topo-order", `${revision(base, false)}..${revision(head, false)}`, "--"], { maxBuffer: LARGE });
     const graph = new Map();
@@ -13065,80 +17444,77 @@ class GitHistory {
     }
     return graph;
   }
-  // Every commit reachable from HEAD that changed one path, oldest first, without following renames or simplifying
-  // history: { sha, email, login, at, status } (A, M, D, R or T; "merge" for a merge whose result for that path differs
-  // from every parent, i.e. a merge that wrote its own content there). Used to check who wrote a release record.
+
   async pathHistory(path) { return (await this.histories(repoPath(path))).get(path) || []; }
-  // pathHistory for every file below `folder` in one pair of walks (0.1.0: the release records are checked together):
-  // Map(path → the same list).
+
   async folderHistory(folder) {
     const spec = repoPath(folder), prefix = `${spec}/`, found = new Map();
     for (const [path, list] of await this.histories(spec)) if (path.startsWith(prefix)) found.set(path, list);
     return found;
   }
+
   async histories(spec) {
-    const format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, found = new Map();
-    const add = (path, entry) => { if (!found.has(path)) found.set(path, []); found.get(path).push(entry); };
-    const [plain, merges] = await Promise.all([
-      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
-      // --cc (dense combined) names a path only for merges that differ from all parents there.
-      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
-    ]);
-    for (const commit of parseLog(plain.stdout.toString("utf8"))) {
-      for (const entry of commit.paths) add(entry.path, { sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: entry.status || "" });
-    }
-    const tokens = merges.stdout.toString("utf8").split("\0");
-    for (let i = 0; i < tokens.length; i++) {
-      if (tokens[i].replace(/^\n+/, "") !== MARK) continue;
-      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
-      if (!SHA.test(sha || "")) throw unexpected("log");
-      const changed = new Set();
-      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { const name = tokens[i + 1].replace(/^\n+/, ""); if (name) changed.add(name); i++; }
-      for (const path of changed) add(path, { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
-    }
-    for (const list of found.values()) list.sort((a, b) => a.at - b.at);
-    return found;
+    return this._withHeadRing("histories", "HEAD", spec, async () => {
+      const format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, found = new Map();
+      const add = (path, entry) => { if (!found.has(path)) found.set(path, []); found.get(path).push(entry); };
+      const [plain, merges] = await Promise.all([
+        this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
+        this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
+      ]);
+      for (const commit of parseLog(plain.stdout.toString("utf8"))) {
+        for (const entry of commit.paths) add(entry.path, { sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: entry.status || "" });
+      }
+      const tokens = merges.stdout.toString("utf8").split("\0");
+      for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i].replace(/^\n+/, "") !== MARK) continue;
+        const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+        if (!SHA.test(sha || "")) throw unexpected("log");
+        const changed = new Set();
+        while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { const name = tokens[i + 1].replace(/^\n+/, ""); if (name) changed.add(name); i++; }
+        for (const path of changed) add(path, { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
+      }
+      for (const list of found.values()) list.sort((a, b) => a.at - b.at);
+      return found;
+    });
   }
-  // Every addition, deletion and rename of non-merge commits, oldest first in Git's topological order, with blob IDs:
-  // [{ sha, email, login, at, changes: [{ status: "A"|"D"|"R", path, oldPath, oldBlob, newBlob }] }]. Rename detection
-  // uses RENAME_LIMIT, so bulk renames pair up. base may be null for the whole history reachable from head.
+
   async changes(base, head) {
-    const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
-    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
-      "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: 4 * LARGE });
-    return parseRawLog(stdout.toString("utf8"));
+    const from = base ? revision(base) : "", to = revision(head);
+    return this._withHeadRing("changes", to, from, async () => {
+      const range = from ? `${from}..${to}` : to;
+      const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
+        "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: 4 * LARGE });
+      return parseRawLog(stdout.toString("utf8"));
+    });
   }
-  // Moves recorded by Git (non-merge commits, rename detection) and identical files deleted and added again (movesOf),
-  // oldest first: [{ sha, login, email, at, from, to, inferred? }]. base may be null for the whole history from head.
+
   async renames(base, head) { return movesOf(await this.changes(base, head)); }
-  // The commit that the current branch's upstream (the shared branch) points to, or null without one.
+
   async upstream() {
     const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"], { codes: [1, 128] });
     const sha = code ? "" : stdout.toString("utf8").trim();
     return SHA.test(sha) ? sha : null;
   }
-  // The non-merge commits reachable from head (and not from base), as a Set of SHAs.
+
   async reachable(base, head) {
     const range = base ? `${revision(base)}..${revision(head)}` : revision(head);
     const { stdout } = await this.run(["rev-list", "--no-merges", range, "--"], { maxBuffer: LARGE });
     return new Set(stdout.toString("utf8").split("\n").map(line => line.trim()).filter(sha => SHA.test(sha)));
   }
-  // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
-  // 30-day activity backfill starts.
+
   async commitBefore(head, atMs) {
     if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
     const { stdout } = await this.run(["log", "-1", "--first-parent", "--no-color", "--no-show-signature", `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
     const sha = stdout.toString("utf8").trim();
     return SHA.test(sha) ? sha : null;
   }
-  // The oldest first-parent ancestor of head (the root commit), or null.
+
   async rootOf(head) {
     const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", "--no-color", "--no-show-signature", "--format=%H", revision(head), "--"]);
     const sha = stdout.toString("utf8").trim().split("\n").at(-1);
     return SHA.test(sha || "") ? sha : null;
   }
-  // One page's history, newest first, following renames: author, time, subject, whether the message carries an
-  // Assisted-by trailer, the page's path in that commit and its added/removed line counts. Used by review histories.
+
   async fileLog(path, limit = 60) {
     const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
     const common = ["log", "--follow", `-n${count}`, "-M", "-z", "--no-color", "--no-show-signature"];
@@ -13150,23 +17526,22 @@ class GitHistory {
     for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
     return commits;
   }
-  // One note's commits, oldest first, following renames, in git.log's details shape ({ sha, email, login, at, parents,
-  // message, paths }; paths holds the note's entry, its earlier name in oldPath): the changes of the diff view. At most
-  // `limit` of the newest commits (up to 500).
+
   async noteLog(path, limit = 200) {
     const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
-    const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B`, "HEAD", "--", file], { maxBuffer: LARGE });
-    return parseLog(stdout.toString("utf8"), true).reverse();
+    return this._withHeadRing("noteLog", "HEAD", `${file}\0${count}`, async () => {
+      const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
+        `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B`, "HEAD", "--", file], { maxBuffer: LARGE });
+      return parseLog(stdout.toString("utf8"), true).reverse();
+    });
   }
-  // paths (optional) limits the diff to those repository paths; give both names of a rename to keep it paired.
-  async diff(base, head, paths = []) {
-    const only = [...new Set(Array.from(paths || [], repoPath))];
-    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...only.map(path => `:(literal)${path}`)], { maxBuffer: LARGE });
+
+  async diff(base, head, only = []) {
+    const list = [...new Set(Array.from(only || [], repoPath))];
+    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...list.map(path => `:(literal)${path}`)], { maxBuffer: LARGE });
     return parseRaw(stdout.toString("utf8"));
   }
-  // A parent chain base -> ... -> head (oldest first, base excluded): consecutive entries are always parent and child,
-  // so a large batch can be analyzed in exact parts at commit boundaries.
+
   async ancestry(base, head) {
     const from = revision(base, false), to = revision(head, false);
     const { stdout } = await this.run(["log", "--ancestry-path", "--topo-order", "-z", "--no-color", "--no-show-signature", "--format=%H %P", `${from}..${to}`, "--"], { maxBuffer: LARGE });
@@ -13182,7 +17557,7 @@ class GitHistory {
     }
     return current === from ? chain.reverse() : [];
   }
-  // One cat-file process per call. check: true uses --batch-check and returns { present: true, size } instead of text.
+
   blobs(specs, { check = false } = {}) {
     return new Promise((resolve, reject) => {
       let list;
@@ -13198,8 +17573,7 @@ class GitHistory {
         if (settled) return; settled = true; clearTimeout(timer); this.children.delete(child);
         if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(error); } else resolve(results);
       };
-      // Inactivity timeout: a large batch may stream for long, but a silent Git process never hangs the run.
-      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { killed: true }, stderr)), this.timeout); };
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { timedOut: true, killed: true }, stderr)), this.timeout); };
       const close = () => {
         const { spec, type, size, keep, parts } = body; body = null; index++;
         results.set(spec, type !== "blob" ? { missing: true } : keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
@@ -13225,55 +17599,48 @@ class GitHistory {
           if (!match) throw unexpected("cat-file");
           const type = match[1], size = Number(match[2]);
           if (check) { results.set(spec, type === "blob" ? { present: true, size } : { missing: true }); index++; continue; }
-          // Read past an oversized object without keeping its bytes.
           body = { spec, type, size, remaining: size + 1, keep: type === "blob" && size <= this.maxBlob, parts: [] };
         }
       };
       child.stdout.on("data", chunk => { if (settled) return; arm(); try { take(chunk); } catch (error) { finish(error); } });
       child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
       child.on("error", error => finish(gitFailure("cat-file", error, stderr)));
-      child.on("close", code => {
+      child.on("close", (code, signal) => {
         if (this.disposed) finish(disposedError());
-        else if (index < list.length || body) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null }, stderr));
+        else if (index < list.length || body) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null, signal: signal || null }, stderr));
         else finish();
       });
       child.stdin.on("error", () => { /* Reported by close. */ });
       arm(); child.stdin.end(`${list.join("\n")}\n`);
     });
   }
-  // ---- Statistics reads (0.1.0-dev.7) -------------------------------------------------------------------------------
-  // Every non-merge commit that touches Markdown, committed in the window (ms; 0 leaves an end open), newest first, in
-  // Git's commit-date order: [{ sha, at }] with `at` the author time (ms), by which callers sort commits into days.
-  async dayIndex({ since = 0, until = 0, head = "HEAD" } = {}) {
-    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--no-color", "--no-show-signature", "--format=%H %at", ...windowArgs(since, until), revision(head), "--", MARKDOWN], { maxBuffer: LARGE });
-    const out = [];
-    for (const line of stdout.toString("utf8").split("\n")) {
-      const match = /^([0-9a-f]{40}|[0-9a-f]{64}) (\d+)$/.exec(line.trim());
-      if (match) out.push({ sha: match[1], at: Number(match[2]) * 1000 });
-    }
-    return out;
+
+  // ---- Statistics reads ----
+  async dayIndex({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
+    const rev = revision(head);
+    const skip = [...new Set(Array.from(exclude || [], excludePathspec))];
+    return this._withHeadRing("dayIndex", rev, `${since}\0${until}\0${skip.join(",")}`, async () => {
+      const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--no-color", "--no-show-signature", "--format=%H %at", ...windowArgs(since, until), rev, "--", MARKDOWN, ...skip], { maxBuffer: LARGE });
+      const out = [];
+      for (const line of stdout.toString("utf8").split("\n")) {
+        const match = /^([0-9a-f]{40}|[0-9a-f]{64}) (\d+)$/.exec(line.trim());
+        if (match) out.push({ sha: match[1], at: Number(match[2]) * 1000 });
+      }
+      return out;
+    });
   }
-  // The patches of the same commits as dayIndex, read as one stream: `git log -p -U0 -M` of Markdown paths, parsed as it
-  // arrives. `onCommit({ sha, email, login, at, message, files })` is called once per commit, newest first (Git's
-  // commit-date order), and awaited before the stream goes on; a callback that throws stops the read with its error.
-  // `files`: [{ path, oldPath, status: "A"|"M"|"D"|"R", hunks: [{ start, oldStart, removed: [lines], added: [lines] }],
-  // oldBlob?, newBlob?, binary?, dropped?, cut? }]: `path` is the path in that commit (the deleted path for "D"),
-  // `oldPath` the earlier name of a rename (the path itself for "M" and "D", "" for "A"), `start` the hunk's first line
-  // in the new file and `oldStart` in the old one, `oldBlob` and `newBlob` the blob IDs of both versions ("" for none;
-  // absent on a change without content, such as a pure rename). Messages end at NUL bytes, which Git never writes into
-  // a message or a patch line, so no text of a message is ever read as a patch. `commits` (optional, full SHAs, as
-  // dayIndex listed them) reads exactly those commits (`--no-walk --stdin`, by commit date like dayIndex) instead of
-  // walking the window: an old window then costs no walk through the newer history. Resolves with { commits }.
-  patchLog({ since = 0, until = 0, head = "HEAD", commits = null } = {}, onCommit) {
+
+  patchLog({ since = 0, until = 0, head = "HEAD", commits = null, exclude = STORE_EXCLUDES } = {}, onCommit) {
     return new Promise((resolve, reject) => {
       let args, child, listed = null;
       try {
         this.ready();
         if (typeof onCommit !== "function") throw new TypeError("patchLog needs a callback.");
         if (commits !== null) listed = [...new Set(Array.from(commits || [], sha => revision(sha, false)))];
+        const skip = [...new Set(Array.from(exclude || [], excludePathspec))];
         const flags = ["-p", "-U0", "-M", `-l${RENAME_LIMIT}`, "--full-index", "--no-merges", "--no-color", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--src-prefix=a/", "--dst-prefix=b/",
           `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%B%x00`];
-        args = this.argv(listed ? ["log", "--no-walk", "--stdin", ...flags, "--", MARKDOWN] : ["log", ...flags, "--full-history", ...windowArgs(since, until), revision(head), "--", MARKDOWN]);
+        args = this.argv(listed ? ["log", "--no-walk", "--stdin", ...flags, "--", MARKDOWN, ...skip] : ["log", ...flags, "--full-history", ...windowArgs(since, until), revision(head), "--", MARKDOWN, ...skip]);
       } catch (error) { reject(error); return; }
       if (listed && !listed.length) { resolve({ commits: 0 }); return; }
       try { child = this.spawn(this.gitPath, args, { env: gitEnv(), windowsHide: true, stdio: [listed ? "pipe" : "ignore", "pipe", "pipe"] }); }
@@ -13282,21 +17649,18 @@ class GitHistory {
       if (listed) { child.stdin.on("error", () => { /* Reported by close. */ }); child.stdin.end(`${listed.join("\n")}\n`); }
       const started = Date.now(), decoder = new StringDecoder("utf8"), queue = [], ready = [];
       let queued = 0, paused = false, working = false, exit = null, settled = false, timer = null, stderr = "", count = 0, slice = Date.now();
-      // Parser state: the line being read (a cut line keeps its head), the header text of a commit until its sixth NUL,
-      // and the commit, file and hunk being filled.
       let partial = "", cutting = false, header = null, commit = null, file = null, hunk = null;
       const finish = error => {
         if (settled) return;
         settled = true; clearTimeout(timer); this.children.delete(child);
         if (this.logger) {
           this.logger.perf?.("git.log-patch", Date.now() - started);
-          if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: "log-patch", code: error.code ?? null });
+          if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: "log-patch", code: error.code ?? null, signal: error.signal ?? null });
         }
         if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(this.disposed ? disposedError() : error); }
         else resolve({ commits: count });
       };
-      // Inactivity timeout while Git owes output; never while the parser holds Git back (paused) or works.
-      const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { killed: true }, stderr)), this.timeout); };
+      const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { timedOut: true, killed: true }, stderr)), this.timeout); };
       const closeFile = () => {
         if (file && commit) {
           const { kept: _kept, ...entry } = file;
@@ -13338,7 +17702,6 @@ class GitHistory {
           if (sign === "-" && hunk.removedLeft > 0) { hunk.removedLeft--; keepLine(hunk.entry.removed, text.slice(1), cut); return; }
           if (sign === "+" && hunk.addedLeft > 0) { hunk.addedLeft--; keepLine(hunk.entry.added, text.slice(1), cut); return; }
           if (sign === "\\" || sign === " ") return;
-          // A hunk that ends early (Git's own output never does): what follows is read as headers.
           hunk = null;
         }
         if (text.startsWith("\\")) return;
@@ -13360,8 +17723,6 @@ class GitHistory {
         else if (text.startsWith("--- ")) { const path = headerPath(text.slice(4), "a/"); if (path && file.status !== "R") file.oldPath = path; if (path && !file.path) file.path = path; }
         else if (text.startsWith("+++ ")) { const path = headerPath(text.slice(4), "b/"); if (path) file.path = path; else if (file.status !== "R") file.status = "D"; }
       };
-      // Text in, whole lines out. A patch line whose text (after its +/- sign) is longer than PATCH_LINE keeps its head
-      // and drops the rest; header lines (they start with a NUL, or continue a message) are never cut, up to PATCH_HEADER.
       const feed = text => {
         let at = 0;
         while (at < text.length) {
@@ -13379,13 +17740,13 @@ class GitHistory {
           line(value, wasCut);
         }
       };
-      const pace = async () => { if (Date.now() - slice >= PATCH_SLICE) { await later(); slice = Date.now(); } if (!paused && !exit) arm(); };
+      const pace = async () => { if (Date.now() - slice >= PATCH_SLICE) { await yieldTurn(); slice = Date.now(); } if (!paused && !exit) arm(); };
       const pump = async () => {
         if (working || settled) return;
         working = true;
         try {
           while (!settled && (queue.length || ready.length)) {
-            if (ready.length) { clearTimeout(timer); await onCommit(ready.shift()); await pace(); continue; }
+            if (ready.length) { clearTimeout(timer); await onCommit(ready.shift()); slice = Date.now(); await pace(); continue; }
             const chunk = queue.shift(); queued -= chunk.length;
             feed(decoder.write(chunk));
             await pace();
@@ -13393,12 +17754,12 @@ class GitHistory {
           }
           if (!settled && exit) {
             if (this.disposed) { finish(disposedError()); return; }
-            if (exit.code !== 0) { finish(gitFailure("log", { code: exit.code, signal: exit.signal, killed: Boolean(exit.signal) }, stderr)); return; }
+            if (exit.code !== 0) { finish(gitFailure("log", { code: exit.code, signal: exit.signal, killed: false }, stderr)); return; }
             feed(decoder.end());
             if (header !== null) throw unexpected("log");
             if (partial) { const value = partial; partial = ""; line(value, cutting); }
             closeCommit();
-            while (!settled && ready.length) { clearTimeout(timer); await onCommit(ready.shift()); await pace(); }
+            while (!settled && ready.length) { clearTimeout(timer); await onCommit(ready.shift()); slice = Date.now(); await pace(); }
             finish(null);
           }
         } catch (error) { finish(error); } finally { working = false; }
@@ -13416,50 +17777,130 @@ class GitHistory {
       arm();
     });
   }
-  // Every addition, deletion and rename of non-merge commits committed in the window (ms; 0 leaves an end open), oldest
-  // first by commit date, in changes()' shape ({ sha, email, login, at, changes: [{ status, path, oldPath, oldBlob,
-  // newBlob }] }), all paths. The output of a window is parsed a slice at a time, yielding to the event loop after
-  // PATCH_SLICE ms, so a busy window never holds the interface thread (0.1.0-dev.7: the statistics' test for moves that
-  // Git did not pair reads the days of one chunk with a lookback).
-  async fileEvents({ since = 0, until = 0, head = "HEAD" } = {}) {
-    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--date-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
-      "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, ...windowArgs(since, until), revision(head), "--"], { maxBuffer: 4 * LARGE });
-    const tokens = stdout.toString("utf8").split("\0"), commits = [];
-    let current = null, slice = Date.now();
-    for (let i = 0; i < tokens.length; i++) {
-      if ((i & 1023) === 0 && Date.now() - slice >= PATCH_SLICE) { await later(); slice = Date.now(); if (this.disposed) throw disposedError(); }
-      const token = tokens[i].replace(/^\n+/, "");
-      if (!token) continue;
-      if (token === MARK) {
-        const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
-        if (!SHA.test(sha || "")) throw unexpected("log");
-        current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, changes: [] };
-        commits.push(current); continue;
-      }
-      const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
-      const first = tokens[++i], second = two ? tokens[++i] : "";
-      if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
-      const letter = match[5] === "C" ? "A" : match[5];
-      if (!"ADR".includes(letter)) continue;
-      current.changes.push({ status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first,
-        oldBlob: letter === "A" ? "" : zero(match[3]), newBlob: letter === "D" ? "" : zero(match[4]) });
-    }
-    return commits;
+
+  // Streaming NUL-delimited --raw parser for addition/deletion/rename events with exclusion pathspecs (`PERF-01`).
+  fileEvents({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
+    return new Promise((resolve, reject) => {
+      let args, child;
+      try {
+        this.ready();
+        const skip = [...new Set(Array.from(exclude || [], excludePathspec))];
+        args = this.argv(["log", "--no-merges", "--full-history", "--date-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
+          "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, ...windowArgs(since, until), revision(head), "--", ...skip]);
+      } catch (error) { reject(error); return; }
+      try { child = this.spawn(this.gitPath, args, { env: gitEnv(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); }
+      catch (error) { reject(gitFailure("log", error)); return; }
+      this.children.add(child);
+      const started = Date.now(), decoder = new StringDecoder("utf8"), queue = [], commits = [];
+      let queued = 0, paused = false, working = false, exit = null, settled = false, timer = null, stderr = "", slice = Date.now();
+      let pending = "", current = null, expectedFields = null;
+
+      const finish = error => {
+        if (settled) return;
+        settled = true; clearTimeout(timer); this.children.delete(child);
+        if (this.logger) {
+          this.logger.perf?.("git.file-events", Date.now() - started);
+          if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: "file-events", code: error.code ?? null, signal: error.signal ?? null });
+        }
+        if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(this.disposed ? disposedError() : error); }
+        else resolve(commits);
+      };
+      const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { timedOut: true, killed: true }, stderr)), this.timeout); };
+
+      const pushToken = raw => {
+        if (expectedFields) {
+          expectedFields.buf.push(raw);
+          if (expectedFields.buf.length < expectedFields.need) return;
+          const kind = expectedFields.kind, buf = expectedFields.buf;
+          expectedFields = null;
+          if (kind === "commit") {
+            const [sha, email = "", time = ""] = buf;
+            if (!SHA.test(sha || "")) throw unexpected("log");
+            current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, changes: [] };
+            commits.push(current);
+          } else {
+            const { match, two } = kind;
+            const first = buf[0], second = two ? buf[1] : "";
+            if (!current || !first || second === undefined || (two && !second)) throw unexpected("log");
+            const letter = match[5] === "C" ? "A" : match[5];
+            if ("ADR".includes(letter)) {
+              current.changes.push({ status: letter, path: two ? second : first, oldPath: letter === "A" ? "" : first,
+                oldBlob: letter === "A" ? "" : zero(match[3]), newBlob: letter === "D" ? "" : zero(match[4]) });
+            }
+          }
+          return;
+        }
+        const token = raw.replace(/^\n+/, "");
+        if (!token) return;
+        if (token === MARK) {
+          expectedFields = { kind: "commit", need: 3, buf: [] };
+          return;
+        }
+        const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token);
+        if (!match || !current) throw unexpected("log");
+        const two = "RC".includes(match[5]);
+        expectedFields = { kind: { match, two }, need: two ? 2 : 1, buf: [] };
+      };
+
+      const feedText = text => {
+        let from = 0;
+        while (from < text.length) {
+          const nul = text.indexOf("\0", from);
+          if (nul < 0) {
+            pending += text.slice(from);
+            if (pending.length > PATCH_HEADER) throw unexpected("log");
+            break;
+          }
+          const token = pending + text.slice(from, nul);
+          pending = "";
+          pushToken(token);
+          from = nul + 1;
+        }
+      };
+
+      const pace = async () => { if (Date.now() - slice >= PATCH_SLICE) { await yieldTurn(); slice = Date.now(); } if (!paused && !exit) arm(); };
+      const pump = async () => {
+        if (working || settled) return;
+        working = true;
+        try {
+          while (!settled && queue.length) {
+            const chunk = queue.shift(); queued -= chunk.length;
+            feedText(decoder.write(chunk));
+            await pace();
+            if (paused && queued < PATCH_QUEUE / 4 && !settled) { paused = false; child.stdout.resume(); arm(); }
+          }
+          if (!settled && exit) {
+            if (this.disposed) { finish(disposedError()); return; }
+            if (exit.code !== 0) { finish(gitFailure("log", { code: exit.code, signal: exit.signal, killed: false }, stderr)); return; }
+            feedText(decoder.end());
+            if (pending) pushToken(pending);
+            pending = "";
+            if (expectedFields) throw unexpected("log");
+            finish(null);
+          }
+        } catch (error) { finish(error); } finally { working = false; }
+        if (!settled && (queue.length || exit)) void pump();
+      };
+      child.stdout.on("data", chunk => {
+        if (settled) return;
+        queue.push(chunk); queued += chunk.length;
+        if (queued > PATCH_QUEUE && !paused) { paused = true; child.stdout.pause(); clearTimeout(timer); } else arm();
+        void pump();
+      });
+      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", error => finish(gitFailure("log", error, stderr)));
+      child.on("close", (code, signal) => { exit = { code: Number.isInteger(code) ? code : signal ? null : 0, signal: signal || null }; clearTimeout(timer); void pump(); });
+      arm();
+    });
   }
-  // Whether Git ignores a repository path on this device (`git check-ignore -q`: the vault's rules, .git/info/exclude
-  // and this device's global excludes, everything that keeps a file out of this device's commits; a tracked path is
-  // never ignored). check-ignore refuses --literal-pathspecs and reads a leading ":" as pathspec magic, so the path goes
-  // in as "./<path>". A path Git cannot judge (exit 128) fails like any Git error.
+
   async ignored(path) {
     const { code } = await this.run(["check-ignore", "-q", "--", `./${repoPath(path)}`], { codes: [1] });
     return code === 0;
   }
-  // Non-Markdown files added by non-merge commits committed in the window, newest first: [{ sha, email, login, at,
-  // paths }], commits without such files left out. A file that arrived by a rename is not added. `exclude` names
-  // folders (repository paths, any letter case) whose files are no one's attachments, such as the store, so Git leaves
-  // them out of its answer.
-  async addedFiles({ since = 0, until = 0, head = "HEAD", exclude = [] } = {}) {
-    const skip = [...new Set(Array.from(exclude || [], repoPath))].map(path => `:(exclude,literal,icase)${path}`);
+
+  async addedFiles({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
+    const skip = [...new Set(Array.from(exclude || [], excludePathspec))];
     const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--diff-filter=A", "-M", `-l${RENAME_LIMIT}`, "--name-only", "-z", "--no-color", "--no-show-signature",
       `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00`, ...windowArgs(since, until), revision(head), "--", ":(exclude,glob,icase)**/*.md", ...skip], { maxBuffer: 4 * LARGE });
     const tokens = stdout.toString("utf8").split("\0"), out = [];
@@ -13477,6 +17918,7 @@ class GitHistory {
     }
     return out.filter(commit => commit.paths.length);
   }
+
   async blame(rev, path, lines) {
     const target = revision(rev), file = repoPath(path);
     const wanted = [...new Set(Array.from(lines || [], Number).filter(line => Number.isSafeInteger(line) && line > 0))].sort((a, b) => a - b);
@@ -13499,6 +17941,7 @@ class GitHistory {
     }
     return result;
   }
+
   dispose() {
     this.disposed = true;
     for (const child of this.children) { try { child.kill(); } catch { /* Already exited. */ } }
@@ -13506,27 +17949,75 @@ class GitHistory {
   }
 }
 
-// Obsidian Git keeps gitPath device-local (app local storage) in current versions and in data.json in older ones.
-// A configured binary must be named git or git.exe and live outside the vault, so a synced setting cannot run a vault file.
 function inside(folder, target) {
   const relative = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
   return !relative || (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative));
 }
+
+const POSIX_GIT_PREFIXES = [
+  "/usr/bin/",
+  "/usr/local/bin/",
+  "/bin/",
+  "/opt/homebrew/bin/",
+  "/opt/homebrew/cellar/git/",
+  "/usr/local/cellar/git/",
+  "/opt/local/bin/",
+  "/library/developer/commandlinetools/",
+  "/applications/xcode.app/",
+  "/run/current-system/sw/bin/",
+  "/nix/store/",
+  "/home/linuxbrew/.linuxbrew/",
+];
+
+const WIN_GIT_PREFIXES = [
+  /^[a-z]:\/program files\/git\//i,
+  /^[a-z]:\/program files \(x86\)\/git\//i,
+  /^[a-z]:\/programdata\/chocolatey\/bin\//i,
+  /^[a-z]:\/windows\/system32\//i,
+];
+
+function isStandardGitLocation(target) {
+  const normalized = String(target || "").replace(/\\/g, "/");
+  if (/^(?:\/\/|\\\\\?\\UNC\/)/i.test(normalized)) return false;
+  if (/(?:^|\/)\.\.(?:$|\/)/.test(normalized)) return false;
+  if (/^[a-z]:\//i.test(normalized)) return WIN_GIT_PREFIXES.some(re => re.test(normalized));
+  if (!normalized.startsWith("/")) return false;
+  const lower = normalized.toLowerCase();
+  return POSIX_GIT_PREFIXES.some(prefix => lower.startsWith(prefix));
+}
+
+/**
+ * Validates that a configured `gitPath` is either bare `git`/`git.exe` or an executable
+ * inside a standard system directory (never a UNC share or Vault-internal script).
+ */
 function trustedGit(value, app) {
   if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
   const candidate = value.trim();
+  // Reject UNC shares and double-slash network paths immediately (`V3-03`).
+  if (/^(?:\\\\|\/\/)/.test(candidate) || /^\\\\\?\\UNC\\/i.test(candidate)) return null;
   if (!/^git(?:\.exe)?$/i.test(candidate.split(/[\\/]/).at(-1))) return null;
   if (/^git(?:\.exe)?$/i.test(candidate)) return candidate;
-  if (!paths.isAbsolute(candidate)) return null;
+  const isAbs = paths.posix.isAbsolute(candidate) || paths.win32.isAbsolute(candidate);
+  if (!isAbs) return null;
+  if (!isStandardGitLocation(candidate)) return null;
+  let resolved = null;
+  try {
+    if (fs.existsSync(candidate)) {
+      resolved = fs.realpathSync(candidate);
+      if (!isStandardGitLocation(resolved)) return null;
+    }
+  } catch { return null; }
   try {
     const base = app?.vault?.adapter?.getBasePath?.();
     if (typeof base === "string" && base) {
-      const real = value => { try { return fs.realpathSync(value); } catch { return value; } };
-      if ([candidate, real(candidate)].some(target => [base, real(base)].some(folder => inside(folder, target)))) return null;
+      const real = entry => { try { return fs.realpathSync(entry); } catch { return entry; } };
+      const targets = resolved ? [candidate, resolved] : [candidate];
+      if (targets.some(target => [base, real(base)].some(folder => inside(folder, target)))) return null;
     }
   } catch { return null; }
   return candidate;
 }
+
 async function gitBinary(app) {
   try {
     let value = null;
@@ -13542,14 +18033,9 @@ async function gitBinary(app) {
   } catch { return "git"; }
 }
 
-// Watches the repository's HEAD and current branch ref and calls onChange when either moves. One poller per repository
-// serves every plugin of the app (0.1.0: Identity's moves, Comments and Notify each watched on their own before): it lives
-// on globalThis under a versioned key, and the last unsubscribe stops it. While the window is hidden (document.hidden)
-// it does not poll; it checks at once when the window shows again. Returns the unsubscribe function.
 const HEAD_WATCHERS = "__orbitHeadWatchers1";
 function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
   const period = Number.isFinite(interval) && interval >= 100 ? interval : 2000;
-  // A custom fs (tests) gets a watcher of its own.
   const shared = files === fs ? (globalThis[HEAD_WATCHERS] ||= new Map()) : null;
   let watcher = shared?.get(root);
   if (!watcher) {
@@ -13558,6 +18044,7 @@ function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
   }
   return watcher.subscribe(onChange, period);
 }
+
 function headPoller({ root, files, interval, onStop }) {
   const io = files.promises || { stat: async file => files.statSync(file), readFile: async (file, encoding) => files.readFileSync(file, encoding) };
   let stopped = false, busy = false, last = null, timer = null, period = interval;
@@ -13570,7 +18057,6 @@ function headPoller({ root, files, interval, onStop }) {
     const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
     return pointer ? paths.resolve(root, pointer) : null;
   };
-  // Ref names come from HEAD; Git forbids "..", but never let a damaged HEAD point the watcher outside the repository.
   const safeRef = ref => /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(part => part && part !== "." && part !== "..");
   const signature = async () => {
     const dir = await gitDir();
@@ -13590,8 +18076,16 @@ function headPoller({ root, files, interval, onStop }) {
       const next = await signature();
       if (stopped) return;
       const changed = last !== null && next !== last; last = next;
-      if (changed) for (const listener of [...subscribers]) {
-        try { const result = listener?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ }
+      if (changed) {
+        const reg = sharedHeadRegistry();
+        try {
+          const resolved = fs.realpathSync(paths.resolve(root));
+          const bucket = reg.get(resolved);
+          if (bucket) { bucket.headAt = 0; bucket.ring.clear(); }
+        } catch { /* Non-fs test poller. */ }
+        for (const listener of [...subscribers]) {
+          try { const result = listener?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ }
+        }
       }
     } catch { /* The watcher never throws. */ } finally { busy = false; }
   };
@@ -13620,10 +18114,26 @@ function headPoller({ root, files, interval, onStop }) {
   };
 }
 
-module.exports = { GitHistory, gitBinary, useGitLogger, watchHead, movesOf, parseRawLog, RENAME_LIMIT };
+module.exports = {
+  GitHistory,
+  gitBinary,
+  trustedGit,
+  useGitLogger,
+  watchHead,
+  movesOf,
+  parseRawLog,
+  RENAME_LIMIT,
+  STORE_EXCLUDES,
+};
 
 },
 "orbit-collab-core/changes.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/changes.js");
+
+},
+"orbit-core/collab/changes.js": (module, exports) => {
 "use strict";
 // Document changes (Orbit Collab 0.0.6; the view redesigned in 0.1.0-dev.6): what members changed in a note, the net
 // diff of one change or of several, and the temporary highlight of changed passages. The contract between Orbit Notify
@@ -13663,14 +18173,17 @@ module.exports = { GitHistory, gitBinary, useGitLogger, watchHead, movesOf, pars
 //
 // Further helpers: listChanges(app, path) reads a note's changes from Git (read-only), lastSeen/markSeen keep when the
 // member last looked at a note's changes (device-local, per account), and readChange(app, change) reads both versions.
-const { normalize } = __orbitUse("orbit-collab-core/excerpt.js");
-const { lineDiff, diffKeys } = __orbitUse("orbit-collab-core/diff.js");
-const { GitHistory, gitBinary, watchHead } = __orbitUse("orbit-collab-core/git-history.js");
-const { parseTrailers } = __orbitUse("orbit-collab-core/editing.js");
-const { revealInNote, flashChanges, flashSections, CHANGE_MS } = __orbitUse("orbit-collab-core/reveal.js");
-const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
-const { sentinel, nextCount } = __orbitUse("orbit-collab-core/windowed-list.js");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { normalize } = __orbitUse("orbit-core/collab/excerpt.js");
+const { lineDiff, diffKeys, hunkWords } = __orbitUse("orbit-core/ui/diff.js");
+const { GitHistory, gitBinary, watchHead } = __orbitUse("orbit-core/node/git-history.js");
+const { parseTrailers } = __orbitUse("orbit-core/collab/editing.js");
+const { revealInNote, flashChanges, flashSections, CHANGE_MS } = __orbitUse("orbit-core/collab/reveal.js");
+const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
+const { sentinel, nextCount } = __orbitUse("orbit-core/ui/windowed-list.js");
+const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
+const { yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
+const { uiState } = __orbitUse("orbit-core/ui/state.js");
+const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 // The diff view groups one editor's consecutive commits to the note less than VIEW_GAP apart into one change, so a
@@ -13976,6 +18489,24 @@ function lineOwners(steps) {
   }
   return { added, removed };
 }
+async function lineOwnersAsync(steps, { budgetMs = 14, shouldStop = () => false } = {}) {
+  const added = new Map(), removed = new Map(), key = line => line.replace(/\s+$/, "");
+  let sliceStart = Date.now();
+  for (const step of steps) {
+    if (shouldStop()) return null;
+    const a = String(step.before ?? "").split("\n"), b = String(step.after ?? "").split("\n");
+    for (const h of diffKeys(a.map(key), b.map(key))) {
+      for (let i = h.a0; i < h.a1; i++) if (a[i].trim()) removed.set(key(a[i]), step.editor || "");
+      for (let j = h.b0; j < h.b1; j++) if (b[j].trim()) added.set(key(b[j]), step.editor || "");
+    }
+    if (Date.now() - sliceStart >= budgetMs) {
+      await yieldTurn();
+      if (shouldStop()) return null;
+      sliceStart = Date.now();
+    }
+  }
+  return { added, removed };
+}
 // The members whose steps made a hunk of the net diff (none for a hunk nobody's steps explain, such as blank lines).
 function hunkOwners(diff, h, owners) {
   const found = new Set(), key = line => line.replace(/\s+$/, "");
@@ -14090,26 +18621,59 @@ async function revealChange(app, change, options = {}) {
 
 // ----- The view's registration, shared by the copies of this module in several bundles -----
 // The copies meet in one record on the app. A record of another version belongs to a later build, which manages it.
+function parseVersionParts(version) {
+  if (typeof version === "number" && Number.isFinite(version)) return [version];
+  const m = String(version || "0.0.0").match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
+  if (!m) return [0, 0, 0, ""];
+  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] || "~"];
+}
+function compareStamps(a, b) {
+  const pa = parseVersionParts(a), pb = parseVersionParts(b);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  if (pa[3] === pb[3]) return 0;
+  return String(pa[3]).localeCompare(String(pb[3]), "en", { numeric: true });
+}
 function hubOf(app) {
   const hub = app[HUB];
-  if (hub === undefined || hub === null) return (app[HUB] = { version: 1, owners: [], active: null });
-  return hub?.version === 1 && Array.isArray(hub.owners) ? hub : null;
+  if (hub === undefined || hub === null) return (app[HUB] = { version: 1, owners: [], active: null, docs: new Set() });
+  if (hub?.version === 1 && Array.isArray(hub.owners)) {
+    hub.docs ||= new Set();
+    return hub;
+  }
+  return null;
 }
-function registerChangesView(plugin) {
+function registerChangesView(plugin, options = {}) {
   const app = plugin?.app, hub = typeof app?.viewRegistry?.registerView === "function" && typeof plugin.register === "function" ? hubOf(app) : null;
   if (!hub) return false;
+  const stamp = options.stamp || plugin?.manifest?.version || "0.0.0";
   let owner = hub.owners.find(item => item.plugin === plugin);
   if (!owner) {
-    owner = { plugin, create: leaf => new (viewClass())(leaf) };
+    owner = { plugin, stamp, create: leaf => new (viewClass())(leaf) };
     hub.owners.push(owner);
     plugin.register(() => release(app, owner));
+  } else {
+    owner.stamp = stamp;
   }
-  if (!hub.active) activate(app, hub, owner);
+  if (!hub.active || compareStamps(owner.stamp, hub.active.stamp) > 0) activate(app, hub, owner);
   return true;
 }
 function activate(app, hub, owner) {
+  const saved = [];
+  for (const leaf of app.workspace?.getLeavesOfType?.(VIEW) || []) {
+    try { saved.push({ leaf, state: leaf.getViewState?.() }); } catch { /* Ignore closed leaf. */ }
+  }
+  if (hub.active && hub.active !== owner) {
+    try { app.viewRegistry.unregisterView?.(VIEW); } catch { /* Already gone. */ }
+  }
   hub.active = owner;
   if (!app.viewRegistry.getViewCreatorByType?.(VIEW)) app.viewRegistry.registerView(VIEW, owner.create);
+  for (const entry of saved) {
+    if (!entry.state) continue;
+    try {
+      const current = entry.leaf.getViewState?.();
+      if (!current?.state?.path && entry.state?.state?.path) void entry.leaf.setViewState?.(entry.state);
+    } catch { /* Replay best effort. */ }
+  }
 }
 // An owner's plugin unloads. The next owner still loaded takes the view over: unregistering turns the open tabs into
 // placeholders that keep their state, and registering again rebuilds them with that plugin's code. The last owner leaves
@@ -14122,9 +18686,16 @@ function release(app, owner) {
   if (hub.active !== owner) return;
   hub.active = null;
   try { app.viewRegistry.unregisterView(VIEW); } catch { /* Already gone. */ }
-  const next = hub.owners.find(item => item.plugin?._loaded !== false);
+  const next = [...hub.owners]
+    .filter(item => item.plugin?._loaded !== false)
+    .sort((a, b) => compareStamps(b.stamp, a.stamp))[0];
   if (next) { activate(app, hub, next); return; }
   if (owner.plugin?._userDisabled) { try { app.workspace.detachLeavesOfType(VIEW); } catch { /* Nothing open. */ } }
+  for (const doc of hub.docs || []) {
+    try { doc?.getElementById?.(STYLE_ID)?.remove(); } catch { /* Detached doc. */ }
+    const state = uiState(doc);
+    state.changesStyleRefs = 0;
+  }
   try { globalThis.document?.getElementById(STYLE_ID)?.remove(); } catch { /* No page. */ }
   delete app[HUB];
 }
@@ -14144,7 +18715,15 @@ function actorOf(app) { try { const login = identityApi(app)?.getActor?.(); retu
 // Where a stored path lives now: the path itself while the note exists or when Identity knows no move.
 function followPath(app, path) {
   if (app?.vault?.getAbstractFileByPath?.(path)) return path;
-  try { const next = identityApi(app)?.moves?.resolve?.(path); return typeof next === "string" && next ? next : path; } catch { return path; }
+  try {
+    const cap = getCapability(app, "moves");
+    if (typeof cap?.resolve === "function") {
+      const moved = cap.resolve(path);
+      if (typeof moved === "string" && moved) return moved;
+    }
+    const next = identityApi(app)?.moves?.resolve?.(path);
+    return typeof next === "string" && next ? next : path;
+  } catch { return path; }
 }
 
 async function openChanges(app, path, options = {}) {
@@ -14169,14 +18748,26 @@ async function openChanges(app, path, options = {}) {
 let kitModule = null;
 // The kit draws with Obsidian's setIcon and Scope, so it loads with the view, not with this module (offline tests and
 // bundles load this module without drawing anything).
-const ui = () => (kitModule ||= __orbitUse("orbit-collab-core/ui-kit.js"));
+const ui = () => (kitModule ||= __orbitUse("orbit-core/collab/ui-kit.js"));
 const separator = () => (language() === "en" ? ", " : "、");
-function ensureStyle(doc) {
+function ensureStyle(app, doc) {
   if (!doc) return;
+  const hub = app?.[HUB];
+  if (hub?.docs) hub.docs.add(doc);
+  const state = uiState(doc);
+  state.changesStyleRefs = (state.changesStyleRefs || 0) + 1;
   let style = doc.getElementById(STYLE_ID);
   if (style?.textContent === STYLE) return;
   if (!style) { style = doc.createElement("style"); style.id = STYLE_ID; (doc.head || doc.documentElement)?.appendChild(style); }
   style.textContent = STYLE;
+}
+function releaseStyle(app, doc) {
+  if (!doc) return;
+  const state = uiState(doc);
+  state.changesStyleRefs = Math.max(0, (state.changesStyleRefs || 0) - 1);
+  if (state.changesStyleRefs === 0 && !app?.[HUB]?.active) {
+    try { doc.getElementById(STYLE_ID)?.remove(); } catch { /* Ignore detached doc. */ }
+  }
 }
 function person(app, parent, login, options = {}) {
   if (login) { try { const node = identityApi(app)?.renderPerson?.(parent, login, options); if (node) return node; } catch { /* Drawn below. */ } }
@@ -14264,7 +18855,9 @@ function viewClass() {
     getDisplayText() { return this.path ? t("Changes to {name}", { name: titleOf(this.path) }) : t("Changes"); }
     getState() { return { path: this.path, since: this.since }; }
     async setState(state, result) {
-      const path = typeof state?.path === "string" ? state.path : "", fresh = path !== this.path, since = Number.isSafeInteger(state?.since);
+      const rawPath = typeof state?.path === "string" ? state.path : "";
+      const path = rawPath ? followPath(this.app, rawPath) : "";
+      const fresh = path !== this.path, since = Number.isSafeInteger(state?.since);
       this.path = path;
       if (since) this.since = state.since;
       this.wanted = validChange(state?.change) ? state.change : null;
@@ -14275,8 +18868,9 @@ function viewClass() {
     async onOpen() {
       const kit = ui(), root = this.contentEl, doc = root.ownerDocument, win = doc.defaultView;
       this.closed = false;
+      this.doc = doc;
       root.replaceChildren(); root.classList.add("orbit-changes-view");
-      ensureStyle(doc);
+      ensureStyle(this.app, doc);
       this.bar = kit.toolbar(kit.el(root, "div", "orbit-changes-head"));
       this.heading = kit.el(this.bar.start, "div", "orbit-ui-toolbar-title orbit-changes-title");
       // The editors' filter is the kit's avatar filter (avatarFilter); renderPeople() gives it the editors. A change
@@ -14312,6 +18906,16 @@ function viewClass() {
         if (old !== this.path) return;
         this.path = file.path; this.retitle(); this.app.workspace.requestSaveLayout?.();
       }));
+      const followMoved = () => {
+        if (this.closed || !this.path) return;
+        const moved = followPath(this.app, this.path);
+        if (moved && moved !== this.path) {
+          this.path = moved; this.retitle(); this.app.workspace.requestSaveLayout?.();
+          void this.read({ keep: true });
+        }
+      };
+      this.registerEvent(this.app.workspace.on("orbit-moves:changed", followMoved));
+      this.registerEvent(this.app.workspace.on("orbit-identity:loaded", followMoved));
       this.renderTitle();
       this.loading();
     }
@@ -14323,6 +18927,8 @@ function viewClass() {
       this.observer?.disconnect(); this.resizer?.disconnect(); this.more?.disconnect(); this.more = null;
       try { this.git?.dispose(); } catch { /* Already closed. */ }
       this.git = null; this.model = null; this.contentEl.replaceChildren();
+      releaseStyle(this.app, this.doc);
+      this.doc = null;
     }
     // The layout switch shows only from WIDE px: below that the diff has one column whatever the setting.
     onResize() {
@@ -14367,6 +18973,12 @@ function viewClass() {
     // read again after HEAD moved, which redraws only when its history differs and keeps the selection.
     async read({ fresh = false, keep = false } = {}) {
       const serial = ++this.serial, started = Date.now();
+      const resolved = this.path ? followPath(this.app, this.path) : "";
+      if (resolved && resolved !== this.path) {
+        this.path = resolved;
+        this.retitle();
+        this.app.workspace?.requestSaveLayout?.();
+      }
       if (fresh) { this.filter.clear(); this.selected = []; this.anchor = ""; this.texts.clear(); this.facts.clear(); this.all = null; this.model = null; }
       let all, head;
       try {
@@ -14560,7 +19172,7 @@ function viewClass() {
       try { texts = await readTexts(await this.reader(), changes); } catch { return; }
       if (this.closed) return;
       for (const [change, pair] of texts) {
-        const key = keyOf(change), diff = lineDiff(pair.before, pair.after), facts = { ...sizes(diff), summary: changeSummary(diff, change) };
+        const key = keyOf(change), diff = lineDiff(pair.before, pair.after, { words: false }), facts = { ...sizes(diff), summary: changeSummary(diff, change) };
         this.facts.set(key, facts);
         const row = this.rowOf(change === this.sinceChange ? "since" : key), num = row?.querySelector(".mod-num"), detail = row?.querySelector(".mod-detail");
         if (num) { num.replaceChildren(); stats(num, facts); }
@@ -14611,13 +19223,38 @@ function viewClass() {
         // The texts of recent selections stay, so going back to one costs no Git read; a long note's texts are large, so
         // at most 64 versions are kept.
         const needed = [chosen.change, ...(editors.size > 1 ? chosen.steps : [])];
-        if (this.texts.size + needed.length > 64) this.texts.clear();
         const wanted = needed.filter(change => !this.texts.has(keyOf(change)));
-        if (wanted.length) for (const [change, pair] of await readTexts(git, wanted)) this.texts.set(keyOf(change), pair);
-        texts = this.texts.get(keyOf(chosen.change)) || await readChange(this.app, chosen.change, { git }).then(read => ({ before: read.before, after: read.after ?? "" }));
-        // Who made which hunk: with one editor everything is theirs; with several the changes are replayed by content.
-        owners = editors.size > 1 ? lineOwners([...chosen.steps].reverse().map(step => ({ ...this.texts.get(keyOf(step)), editor: step.editor || "" })).filter(step => typeof step.after === "string"))
+        const cacheSet = (key, pair) => {
+          this.texts.delete(key);
+          this.texts.set(key, pair);
+          while (this.texts.size > 64) {
+            const oldest = this.texts.keys().next().value;
+            if (oldest === undefined) break;
+            this.texts.delete(oldest);
+          }
+        };
+        for (let i = 0; i < wanted.length; i += 16) {
+          if (serial !== this.diffSerial || this.closed) return;
+          const batch = wanted.slice(i, i + 16);
+          for (const [change, pair] of await readTexts(git, batch)) cacheSet(keyOf(change), pair);
+          if (i + 16 < wanted.length) await yieldTurn();
+        }
+        if (serial !== this.diffSerial || this.closed) return;
+        texts = this.texts.get(keyOf(chosen.change));
+        if (!texts) {
+          const single = await readChange(this.app, chosen.change, { git });
+          texts = { before: single.before, after: single.after ?? "" };
+          cacheSet(keyOf(chosen.change), texts);
+        }
+        if (serial !== this.diffSerial || this.closed) return;
+        // Who made which hunk: with one editor everything is theirs; with several the changes are replayed cooperatively.
+        owners = editors.size > 1
+          ? await lineOwnersAsync(
+            [...chosen.steps].reverse().map(step => ({ ...this.texts.get(keyOf(step)), editor: step.editor || "" })).filter(step => typeof step.after === "string"),
+            { shouldStop: () => serial !== this.diffSerial || this.closed }
+          )
           : { only: [...editors][0] ?? "" };
+        if (!owners || serial !== this.diffSerial || this.closed) return;
       } catch (error) {
         if (serial !== this.diffSerial || this.closed) return;
         this.pane.replaceChildren(); this.pane.classList.remove("is-busy");
@@ -14625,7 +19262,7 @@ function viewClass() {
         return;
       }
       if (serial !== this.diffSerial || this.closed) return;
-      const diff = lineDiff(texts.before, texts.after);
+      const diff = lineDiff(texts.before, texts.after, { words: false });
       this.model = { chosen, diff, owners, size: sizes(diff) };
       report(this.app, "perf", "changes.diff", { ms: Date.now() - started, data: { lines: diff.b.length, hunks: diff.hunks.length, changes: chosen.steps.length } });
       this.renderDiff({ top: true });
@@ -14710,7 +19347,7 @@ function viewClass() {
       const owners = [...new Set(segment.hunks.flatMap(h => this.ownersOf(h)))];
       if (this.model.owners.only === undefined && owners.length) kit.avatarStack(head, owners, { renderPerson: (parent, login) => person(this.app, parent, login, { members }) });
       const added = new Map(), removed = new Map();
-      for (const h of segment.hunks) for (const pair of h.words || []) { added.set(pair.b, pair.added); removed.set(pair.a, pair.removed); }
+      for (const h of segment.hunks) for (const pair of hunkWords(diff, h) || []) { added.set(pair.b, pair.added); removed.set(pair.a, pair.removed); }
       for (const row of segment.rows) {
         if (row.kind === "context") { this.line(box, "context", row.a, row.b, diff.b[row.b]); continue; }
         if (!this.split) {
@@ -14885,11 +19522,161 @@ module.exports = {
 };
 
 },
-"orbit-collab-core/windowed-list.js": (module, exports) => {
+"orbit-core/runtime/capabilities.js": (module, exports) => {
 "use strict";
-// Windowed lists (Orbit Collab 0.1.0). A long list draws its first page of rows and adds the next page when the end of
-// what is drawn comes near the viewport, so opening a pane or a tab never builds hundreds of rows, excerpts and avatars at
-// once. The caller owns the rows and the count of rows it has drawn; this module owns only the end marker:
+
+/**
+ * Frozen 3-mode capability registry (`app.orbit`) for Orbit plugins (`V2-ARCH-01`, `V3-07`).
+ * Never exposes unsafe fallback stubs when a capability domain is not registered.
+ */
+
+const MODES = Object.freeze(["collab", "standalone", "personal"]);
+const REGISTRY_KEY = Symbol.for("orbit.capabilities.registry");
+const REGISTRY = (globalThis[REGISTRY_KEY] ||= new WeakMap());
+
+function validMode(mode) {
+  return MODES.includes(mode);
+}
+
+function freezeCapabilityMap(entries) {
+  const view = {};
+  for (const [name, entry] of entries) {
+    Object.defineProperty(view, name, {
+      enumerable: true,
+      configurable: false,
+      value: entry.value,
+    });
+  }
+  return Object.freeze(view);
+}
+
+function makeOrbitHandle(state) {
+  const handle = {
+    get mode() { return state.mode; },
+    get modes() { return MODES; },
+    get capabilities() { return freezeCapabilityMap(state.entries); },
+    has(name) { return state.entries.has(String(name || "")); },
+    capability(name) { return state.entries.get(String(name || ""))?.value ?? null; },
+    ownerOf(name) { return state.entries.get(String(name || ""))?.providerId ?? ""; },
+    list() { return Object.freeze([...state.entries.keys()]); },
+    isCollab() { return state.mode === "collab"; },
+    isStandalone() { return state.mode === "standalone"; },
+    isPersonal() { return state.mode === "personal"; },
+  };
+  return Object.freeze(handle);
+}
+
+function stateFor(app) {
+  const holder = app && typeof app === "object" ? app : null;
+  if (!holder) {
+    return {
+      mode: "standalone",
+      modeOwner: null,
+      entries: new Map(),
+      handle: null,
+    };
+  }
+  let state = REGISTRY.get(holder);
+  if (!state) {
+    state = {
+      mode: "standalone",
+      modeOwner: null,
+      entries: new Map(),
+      handle: null,
+    };
+    state.handle = makeOrbitHandle(state);
+    REGISTRY.set(holder, state);
+    try {
+      Object.defineProperty(holder, "orbit", {
+        enumerable: true,
+        configurable: false,
+        get() { return state.handle; },
+      });
+    } catch {
+      if (!holder.orbit) holder.orbit = state.handle;
+    }
+  }
+  return state;
+}
+
+/**
+ * Returns the read-only `app.orbit` capability handle for an Obsidian `App` (or standalone object).
+ */
+function orbitOf(app) {
+  if (!app || typeof app !== "object") {
+    const empty = { mode: "standalone", modeOwner: null, entries: new Map(), handle: null };
+    return makeOrbitHandle(empty);
+  }
+  return stateFor(app).handle;
+}
+
+/**
+ * Registers one or more capabilities (and optionally sets the vault mode) for a provider plugin.
+ * Refuses overwriting an active capability held by a different provider until that provider unregisters.
+ */
+function registerCapabilities(app, { mode = "", providerId = "", capabilities = {}, ownerToken = null } = {}) {
+  const state = stateFor(app);
+  const pid = String(providerId || "").trim();
+  if (!pid) throw new Error("registerCapabilities requires a non-empty providerId.");
+  const token = ownerToken || Symbol(pid);
+
+  if (mode) {
+    if (!validMode(mode)) throw new Error(`Invalid Orbit mode: ${String(mode)}`);
+    if (state.modeOwner && state.modeOwner !== token && state.mode !== mode) {
+      throw new Error(`Orbit mode is already owned (${state.mode}); cannot switch to ${mode} from ${pid}.`);
+    }
+    state.mode = mode;
+    state.modeOwner = token;
+  }
+
+  const ownedKeys = [];
+  for (const [rawKey, rawValue] of Object.entries(capabilities || {})) {
+    const key = String(rawKey || "").trim();
+    if (!key) throw new Error("Capability name must not be empty.");
+    if (rawValue === undefined || rawValue === null) continue;
+    const existing = state.entries.get(key);
+    if (existing && existing.token !== token) {
+      throw new Error(`Capability "${key}" is already registered by ${existing.providerId}.`);
+    }
+    const frozenValue = typeof rawValue === "object" && !Object.isFrozen(rawValue)
+      ? Object.freeze({ ...rawValue })
+      : rawValue;
+    state.entries.set(key, { providerId: pid, token, value: frozenValue });
+    ownedKeys.push(key);
+  }
+
+  return function unregister() {
+    for (const key of ownedKeys) {
+      const current = state.entries.get(key);
+      if (current && current.token === token) state.entries.delete(key);
+    }
+    if (state.modeOwner === token) {
+      state.modeOwner = null;
+      state.mode = "standalone";
+    }
+  };
+}
+
+/**
+ * Reads a named capability or returns null when absent. Never creates unsafe fallback stubs.
+ */
+function getCapability(app, name) {
+  return orbitOf(app).capability(name);
+}
+
+module.exports = {
+  MODES,
+  orbitOf,
+  getCapability,
+  registerCapabilities,
+};
+
+},
+"orbit-core/ui/windowed-list.js": (module, exports) => {
+"use strict";
+// Windowed lists. A long list draws its first page of rows and adds the next page when the end of what is drawn comes
+// near the viewport, so opening a pane or a tab never builds hundreds of rows at once. The caller owns the rows and the
+// count of rows it has drawn; this module owns only the end marker:
 //
 //   const end = sentinel(listEl, { root: scrollEl, more: () => drawNextPage(), label: left => t("Show {count} more", { count: left }) });
 //   end.update(total - drawn);   // after every draw: hides the marker when nothing is left, else keeps it last in the list
@@ -14941,7 +19728,7 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
 module.exports = { PAGE, MARGIN, nextCount, sentinel };
 
 },
-"orbit-collab-core/editing.js": (module, exports) => {
+"orbit-core/collab/editing.js": (module, exports) => {
 "use strict";
 
 // Editing sessions: while a member keeps typing in one section of a note, Orbit Sync still commits and pushes every few
@@ -14976,6 +19763,11 @@ const GROUP_GAP_MS = 5 * 60000;
 const PRESENCE_MS = 3 * 60000;
 
 function newSessionId() {
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  }
   const bytes = require("node:crypto").randomBytes(6);
   return bytes.toString("hex");
 }
@@ -15018,61 +19810,137 @@ function parseTrailers(message) {
 module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PRESENCE_MS, newSessionId, formatTrailer, trailerBlock, parseTrailers };
 
 },
-"orbit-collab-core/diff.js": (module, exports) => {
+"orbit-core/ui/diff.js": (module, exports) => {
 "use strict";
 
-// Myers O(ND) diff, shared by the activity classifier (activity.js), Notify's edit excerpts and document changes
-// (changes.js). Inputs are arrays of keys (normalized lines, words); the result is hunks of half-open ranges
-// { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1). Past MAX_EDITS edits, the region between the common prefix and
-// suffix becomes one hunk, so a huge rewrite never costs more than a bounded amount of work.
+// Myers O(ND) linear-space diff, shared across diff views and excerpts (`PERF-06`).
+// Inputs are arrays of keys; the result is hunks of half-open ranges { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1).
+// Past MAX_EDITS edits, the region between the common prefix and suffix becomes one hunk.
 const MAX_EDITS = 1000;
 
-function diffKeys(a, b, maxEdits = MAX_EDITS) {
-  const ids = new Map(), intern = key => { let id = ids.get(key); if (id === undefined) { id = ids.size; ids.set(key, id); } return id; };
-  const A = Int32Array.from(a, intern), B = Int32Array.from(b, intern);
-  let start = 0, endA = A.length, endB = B.length;
-  while (start < endA && start < endB && A[start] === B[start]) start++;
-  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
-  const n = endA - start, m = endB - start, whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
-  if (!n && !m) return [];
-  if (!n || !m) return whole;
-  const max = Math.min(n + m, maxEdits), offset = max + 1, v = new Int32Array(2 * max + 3), trace = [];
-  for (let d = 0; d <= max; d++) {
-    trace.push(v.slice(offset - d - 1, offset + d + 2));
+function findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget) {
+  const n = a1 - a0;
+  const m = b1 - b0;
+  const delta = n - m;
+  const odd = (delta & 1) !== 0;
+  const maxD = Math.min(Math.ceil((n + m) / 2), Math.ceil(budget / 2));
+
+  vf[offset + 1] = 0;
+  vb[offset + 1] = 0;
+
+  for (let d = 0; d <= maxD; d++) {
     for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1, y = x - k;
-      while (x < n && y < m && A[start + x] === B[start + y]) { x++; y++; }
-      v[offset + k] = x;
-      if (x >= n && y >= m) return hunks(trace, d, n, m, start);
+      const down = k === -d || (k !== d && vf[offset + k - 1] < vf[offset + k + 1]);
+      const xs0 = down ? vf[offset + k + 1] : vf[offset + k - 1] + 1;
+      const ys0 = xs0 - k;
+      let x = xs0;
+      let y = ys0;
+      while (x < n && y < m && A[a0 + x] === B[b0 + y]) {
+        x++;
+        y++;
+      }
+      vf[offset + k] = x;
+
+      if (odd) {
+        const c = delta - k;
+        if (c >= -(d - 1) && c <= d - 1 && x >= n - vb[offset + c]) {
+          const total = 2 * d - 1;
+          if (total > budget) return null;
+          return { x0: a0 + xs0, y0: b0 + ys0, x1: a0 + x, y1: b0 + y, leftBudget: d, rightBudget: d - 1 };
+        }
+      }
+    }
+
+    if (2 * d > budget) continue;
+
+    for (let c = -d; c <= d; c += 2) {
+      const up = c === -d || (c !== d && vb[offset + c - 1] < vb[offset + c + 1]);
+      const us0 = up ? vb[offset + c + 1] : vb[offset + c - 1] + 1;
+      const vs0 = us0 - c;
+      let u = us0;
+      let v = vs0;
+      while (u < n && v < m && A[a1 - u - 1] === B[b1 - v - 1]) {
+        u++;
+        v++;
+      }
+      vb[offset + c] = u;
+
+      if (!odd) {
+        const k = delta - c;
+        if (k >= -d && k <= d && vf[offset + k] >= n - u) {
+          return { x0: a0 + n - u, y0: b0 + m - v, x1: a0 + n - us0, y1: b0 + m - vs0, leftBudget: d, rightBudget: d };
+        }
+      }
     }
   }
-  return whole;
-}
-function hunks(trace, edits, n, m, start) {
-  const matches = []; let x = n, y = m;
-  for (let d = edits; d > 0; d--) {
-    const window = trace[d], at = k => window[k + d + 1], k = x - y;
-    const previous = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1, px = at(previous), py = px - previous;
-    const sx = previous === k - 1 ? px + 1 : px, sy = sx - k;
-    while (x > sx && y > sy) { x--; y--; matches.push([x, y]); }
-    x = px; y = py;
-  }
-  while (x > 0 && y > 0) { x--; y--; matches.push([x, y]); }
-  const result = []; let pa = 0, pb = 0;
-  for (const [i, j] of matches.reverse()) {
-    if (i > pa || j > pb) result.push({ a0: start + pa, a1: start + i, b0: start + pb, b1: start + j });
-    pa = i + 1; pb = j + 1;
-  }
-  if (pa < n || pb < m) result.push({ a0: start + pa, a1: start + n, b0: start + pb, b1: start + m });
-  return result;
+  return null;
 }
 
-// Words for word-level highlights: runs of letters or digits, single CJK characters (Chinese has no spaces), runs of
+function pushHunk(out, a0, a1, b0, b1) {
+  if (a0 === a1 && b0 === b1) return;
+  const last = out.at(-1);
+  if (last && last.a1 === a0 && last.b1 === b0) {
+    last.a1 = a1;
+    last.b1 = b1;
+  } else {
+    out.push({ a0, a1, b0, b1 });
+  }
+}
+
+function bisect(A, B, a0, a1, b0, b1, vf, vb, offset, budget, out) {
+  while (a0 < a1 && b0 < b1 && A[a0] === B[b0]) { a0++; b0++; }
+  while (a1 > a0 && b1 > b0 && A[a1 - 1] === B[b1 - 1]) { a1--; b1--; }
+  const n = a1 - a0;
+  const m = b1 - b0;
+  if (!n && !m) return true;
+  if (!n || !m) {
+    if (n + m > budget) return false;
+    pushHunk(out, a0, a1, b0, b1);
+    return true;
+  }
+  const snake = findMiddleSnake(A, B, a0, a1, b0, b1, vf, vb, offset, budget);
+  if (!snake) return false;
+  if (!bisect(A, B, a0, snake.x0, b0, snake.y0, vf, vb, offset, snake.leftBudget, out)) return false;
+  return bisect(A, B, snake.x1, a1, snake.y1, b1, vf, vb, offset, snake.rightBudget, out);
+}
+
+function diffKeys(a, b, maxEdits = MAX_EDITS) {
+  const ids = new Map();
+  const intern = key => {
+    let id = ids.get(key);
+    if (id === undefined) { id = ids.size; ids.set(key, id); }
+    return id;
+  };
+  const A = Int32Array.from(a, intern);
+  const B = Int32Array.from(b, intern);
+  let start = 0;
+  let endA = A.length;
+  let endB = B.length;
+  while (start < endA && start < endB && A[start] === B[start]) start++;
+  while (endA > start && endB > start && A[endA - 1] === B[endB - 1]) { endA--; endB--; }
+  const n = endA - start;
+  const m = endB - start;
+  const whole = [{ a0: start, a1: endA, b0: start, b1: endB }];
+  if (!n && !m) return [];
+  if (!n || !m) return n + m <= maxEdits ? whole : whole;
+  if (maxEdits <= 0) return whole;
+
+  const limit = Math.min(n + m, maxEdits);
+  const half = Math.ceil(limit / 2);
+  const offset = half + 1;
+  const vf = new Int32Array(2 * offset + 3);
+  const vb = new Int32Array(2 * offset + 3);
+  const out = [];
+  if (!bisect(A, B, start, endA, start, endB, vf, vb, offset, limit, out)) return whole;
+  return out;
+}
+
+// Words for word-level highlights: runs of letters or digits, single CJK characters, runs of
 // white space and single other characters. Joined again they give the text back exactly.
 const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
 function words(text) { return String(text ?? "").match(WORD) || []; }
+
 // The changed character ranges of two lines (or blocks): { removed: [[from, to]] in a, added: [[from, to]] in b }.
-// White space never counts as a change on its own.
 function wordRanges(a, b, maxEdits = 400) {
   const left = words(a), right = words(b), removed = [], added = [];
   const offsets = list => { const starts = [0]; for (const word of list) starts.push(starts.at(-1) + word.length); return starts; };
@@ -15085,25 +19953,35 @@ function wordRanges(a, b, maxEdits = 400) {
   for (const h of diffKeys(left, right, maxEdits)) { push(removed, sa, left, h.a0, h.a1); push(added, sb, right, h.b0, h.b1); }
   return { removed, added };
 }
-// A line diff for display: hunks over the raw lines with their word ranges where a hunk replaced lines one for one or
-// a few for a few. Lines compare with trailing white space and CR removed.
-function lineDiff(before, after) {
+
+function hunkWords(diff, h) {
+  if (!diff || !h) return null;
+  if (h.words !== undefined && h.words !== null) return h.words;
+  const gone = h.a1 - h.a0;
+  const fresh = h.b1 - h.b0;
+  if (!(gone && fresh && gone <= 40 && fresh <= 40)) return null;
+  const pairs = [];
+  for (let i = 0; i < Math.min(gone, fresh); i++) {
+    pairs.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(diff.a[h.a0 + i], diff.b[h.b0 + i]) });
+  }
+  h.words = pairs;
+  return pairs;
+}
+
+// A line diff for display: hunks over raw lines. Pass `{ words: false }` to defer wordRanges until render (`PERF-06`).
+function lineDiff(before, after, { words: computeWords = true } = {}) {
   const a = String(before ?? "").replace(/\r\n?/g, "\n").split("\n"), b = String(after ?? "").replace(/\r\n?/g, "\n").split("\n");
   const key = line => line.replace(/\s+$/, "");
   const list = diffKeys(a.map(key), b.map(key));
+  const diff = { a, b, hunks: list };
   for (const h of list) {
-    const gone = h.a1 - h.a0, fresh = h.b1 - h.b0;
     h.words = null;
-    // Pair the replaced lines in order; a long block keeps whole-line highlights (cheap, and clearer).
-    if (gone && fresh && gone <= 40 && fresh <= 40) {
-      h.words = [];
-      for (let i = 0; i < Math.min(gone, fresh); i++) h.words.push({ a: h.a0 + i, b: h.b0 + i, ...wordRanges(a[h.a0 + i], b[h.b0 + i]) });
-    }
+    if (computeWords) hunkWords(diff, h);
   }
-  return { a, b, hunks: list };
+  return diff;
 }
 
-module.exports = { diffKeys, words, wordRanges, lineDiff, MAX_EDITS };
+module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, MAX_EDITS };
 
 },
 "orbit-comments/src/margin.js": (module, exports) => {
@@ -15240,6 +20118,7 @@ class NoteCard {
     el.addEventListener("focus", () => rail.noteFocused(el));
     el.addEventListener("mouseenter", () => rail.hover(id, true));
     el.addEventListener("mouseleave", () => rail.hover(id, false));
+    rail.elToId?.set(el, id); rail.invalidateHeight?.(id);
     rail.observe(el);
   }
   // Rerenders only what changed; the Markdown body renders again only when the headline text changes. The headline
@@ -15270,7 +20149,9 @@ class NoteCard {
         this.el.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
       }
     }
+    let sizeChanged = false;
     if (this.text !== values.text || this.state !== state || this.deleted !== deleted) {
+      sizeChanged = true;
       this.text = values.text; this.state = state; this.deleted = deleted;
       this.status.hidden = !state; this.body.hidden = Boolean(state) || deleted;
       this.status.textContent = state ? t("Comment has conflicting versions.") : "";
@@ -15278,6 +20159,7 @@ class NoteCard {
     }
     const foot = JSON.stringify([replies, reactions.like, reactions.dislike, Boolean(topic.resolved), this.document, live.length, label, language()]);
     if (foot !== this.footSignature) {
+      sizeChanged = true;
       this.footSignature = foot; this.foot.replaceChildren();
       if (this.document) node(this.foot, "span", "orbit-ui-chip", "Whole document").dataset.tone = "accent";
       if (replies) {
@@ -15298,6 +20180,9 @@ class NoteCard {
     const lost = passageState(topic), reattaching = this.rail.plugin.reattaching?.id === this.id;
     let able = false;
     try { able = !this.document && Boolean(api?.comments?.canChangeRange?.(this.id)); } catch { able = false; }
+    const passageSig = `${lost}|${reattaching}|${able}|${Boolean(this.ghost)}`;
+    if (passageSig !== this.passageSignature) { this.passageSignature = passageSig; sizeChanged = true; }
+    if (sizeChanged) this.rail.invalidateHeight?.(this.id);
     this.el.classList.toggle("is-lost", Boolean(lost)); this.el.classList.toggle("is-reselecting", reattaching); this.passage.hidden = !lost && !reattaching;
     this.passageText.textContent = reattaching ? t("Select the new passage in the document, then click “Use as the new range”.") : lost ? t(PASSAGE_STATES[lost]) : "";
     this.reattach.hidden = !able && !reattaching; setLabel(this.reattach, t(reattaching ? "Cancel" : "Change range"));
@@ -15310,6 +20195,7 @@ class NoteCard {
   expand(open, { focus = false } = {}) {
     if (open === this.expanded || (open && !this.rail.alive)) return;
     this.expanded = open; this.el.classList.toggle("is-expanded", open); this.el.setAttribute("aria-expanded", String(open));
+    this.rail.invalidateHeight?.(this.id);
     if (!open) { const cleanup = this.discussion; this.discussion = null; cleanup?.(); return; }
     const rail = this.rail;
     this.discussion = renderDiscussion(this.thread, { app: rail.app, owner: this.owner, topicKind: "document", topicId: this.id, sourcePath: rail.path, drafts: rail.plugin.drafts,
@@ -15318,14 +20204,16 @@ class NoteCard {
     this.discussion.open({ focus: false, scroll: false });
     if (focus) this.fold.focus?.({ preventScroll: true });
   }
-  destroy() { this.expand(false); this.rail.unobserve(this.el); this.rail.owner.removeChild(this.owner); this.el.remove(); }
+  destroy() { this.expand(false); this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(this.id); this.rail.dirtyHeights?.delete(this.id); this.rail.owner.removeChild(this.owner); this.el.remove(); }
 }
 
-// A new comment written in place. Escape or Cancel keeps the text for the next draft on this note.
+// A new comment written in place. Escape or Cancel keeps the text for the next draft on that passage/note.
 class DraftCard {
   constructor(rail, capture) {
     this.rail = rail; this.capture = capture; this.id = DRAFT; this.document = capture.anchor.kind === "document"; this.created = ""; this.busy = false; this.wantsFocus = true;
-    const path = capture.anchor.path, kept = rail.plugin.composeDrafts;
+    const path = capture.anchor.path, kept = (rail.plugin.composeDrafts ||= new Map());
+    const draftKey = typeof rail.plugin.composeDraftKey === "function" ? rail.plugin.composeDraftKey(capture.anchor) : path;
+    this.draftKey = draftKey;
     this.owner = rail.owner.addChild(new Component());
     const el = this.el = node(rail.list, "article", "orbit-comments-note is-draft is-expanded");
     el.setAttribute("aria-label", t("New comment"));
@@ -15334,9 +20222,9 @@ class DraftCard {
     const quote = node(el, "div", `orbit-comments-note-quote${this.document ? " is-document" : ""}`);
     if (this.document) node(quote, "span", "").textContent = t("Whole document");
     else void liveMarkdown(rail.app, this.owner, node(quote, "div", "orbit-comments-quote-render"), path).update(rail.plugin.passageMarkdown(capture.anchor));
-    this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(path) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
+    this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(draftKey) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => kept.set(path, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
+      onChange: text => kept.set(draftKey, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
     const actions = node(el, "div", "orbit-discussion-submit orbit-comments-note-actions");
     node(actions, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
     kit.button(actions, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => rail.cancelDraft() });
@@ -15344,6 +20232,7 @@ class DraftCard {
     this.postButton.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
     this.error = node(el, "p", "orbit-discussion-error"); this.error.setAttribute("role", "alert"); this.error.hidden = true;
     el.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); rail.cancelDraft(); } });
+    rail.elToId?.set(el, DRAFT); rail.invalidateHeight?.(DRAFT);
     rail.observe(el);
   }
   async post() {
@@ -15361,18 +20250,20 @@ class DraftCard {
       this.error.hidden = false;
     } finally { this.busy = false; this.postButton.disabled = false; this.postButton.classList.remove("is-loading"); this.postButton.removeAttribute("aria-busy"); }
   }
-  destroy() { this.rail.unobserve(this.el); this.rail.owner.removeChild(this.owner); this.el.remove(); }
+  destroy() { this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(DRAFT); this.rail.dirtyHeights?.delete(DRAFT); this.rail.owner.removeChild(this.owner); this.el.remove(); }
 }
 
 class MarginRail {
   constructor(plugin, adapter) {
     this.plugin = plugin; this.app = plugin.app; this.adapter = adapter; this.alive = true;
     this.cards = new Map(); this.lines = new Map(); this.topics = []; this.items = [];
+    this.cachedHeights = new Map(); this.dirtyHeights = new Set(); this.elToId = new WeakMap();
+    this.appliedStyles = { cardTops: new WeakMap() };
     this.activeId = ""; this.pendingActive = ""; this.mode = ""; this.modeKey = ""; this.path = ""; this.draft = null; this.frame = null; this.syncFrame = null;
     // Folding state: opened in place, the thread under the text cursor, timers, the last pointer position (client
     // coordinates, from pointer events) and the geometry of the last layout (with the header bar's box), so pointer checks
     // read no layout.
-    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null, bar: null, slide: null }; this.pointerFrame = null; this.listeners = [];
+    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null, bar: null, slide: null, scroll: null }; this.pointerFrame = null; this.listeners = [];
     this.pointer = { x: -1, y: -1, buttons: 0, inside: false, moved: false }; this.scrolledAt = 0; this.scrollTop = 0; this.geometry = null;
     // A move of the text column: requested by a fold change (applied in the next write, after the reader's place was
     // measured), then kept for one more measure that scrolls the reader's line back where it was.
@@ -15430,7 +20321,18 @@ class MarginRail {
     this.olderButton = kit.button(this.older, { label: t("Show {count} older resolved threads", { count: 0 }), icon: "history", variant: "quiet", size: "small", onClick: () => this.showOlder() });
     this.olderLabel = this.olderButton.querySelector(".orbit-ui-btn-label");
     this.olderError = node(this.older, "p", "orbit-discussion-error"); this.olderError.setAttribute("role", "alert"); this.olderError.hidden = true;
-    this.observer = this.win?.ResizeObserver ? new this.win.ResizeObserver(() => this.schedule()) : null;
+    this.observer = this.win?.ResizeObserver ? new this.win.ResizeObserver(entries => {
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          const id = this.elToId.get(entry.target);
+          if (!id) continue;
+          const h = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect?.height;
+          if (Number.isFinite(h) && h > 0) { this.cachedHeights.set(id, h); this.dirtyHeights.delete(id); }
+          else this.dirtyHeights.add(id);
+        }
+      }
+      this.schedule();
+    }) : null;
     // Pointer tracking for folding: at most one check per frame, from cached geometry.
     this.listen(scroller, "pointermove", event => this.pointerMoved(event), { passive: true });
     this.listen(scroller, "pointerleave", () => { this.pointer.inside = false; this.track(); }, { passive: true });
@@ -15448,6 +20350,7 @@ class MarginRail {
   contains(el) { return Boolean(el) && this.adapter.scroller.contains(el); }
   observe(el) { try { this.observer?.observe(el); } catch { /* Old hosts have no observer. */ } }
   unobserve(el) { try { this.observer?.unobserve(el); } catch { /* Disconnected. */ } }
+  invalidateHeight(id) { if (id) this.dirtyHeights.add(id); }
   listen(target, type, callback, options) { target?.addEventListener?.(type, callback, options); this.listeners.push(() => target?.removeEventListener?.(type, callback, options)); }
   defer(callback) { this.win?.setTimeout(() => { if (this.alive) callback(); }, 0); }
   later(ms, callback) { return this.win?.setTimeout ? this.win.setTimeout(() => { if (this.alive) callback(); }, ms) : null; }
@@ -15482,7 +20385,10 @@ class MarginRail {
     for (const item of this.filter.el.querySelectorAll("button[data-id]")) { const label = item.querySelector(".orbit-ui-segmented-label"); if (label) label.textContent = t(item.dataset.id === "all" ? "All" : "Unresolved"); }
     this.filter.set(showResolved ? "all" : "unresolved");
     this.filter.el.setAttribute("aria-label", t("Filter")); this.add.disabled = !api;
-    relabel(this.add, "Comment on the selection or the whole document"); relabel(this.board, "Show all comments on the Board");
+    relabel(this.add, "Comment on the selection or the whole document");
+    const boardReady = typeof plugin.hasBoard === "function" ? plugin.hasBoard() : true;
+    this.board.disabled = !boardReady; this.board.setAttribute("aria-disabled", String(!boardReady));
+    relabel(this.board, boardReady ? "Show all comments on the Board" : "Enable Orbit Board to see all comments.");
     this.el.setAttribute("aria-label", t("Comments"));
     // The folded chip counts unresolved threads (orange while some need attention); the header opens their list.
     this.openCount = open.length; this.chipCount.textContent = open.length ? String(open.length) : "";
@@ -15559,7 +20465,14 @@ class MarginRail {
       headerHeight: this.header.offsetHeight || 0, chip: this.chip.offsetHeight || 0, older: this.older.offsetHeight || 0, inset, scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft,
       // The visible text area in client coordinates (without a scrollbar) for pointer checks between layouts.
       box: { left: box.left, top: box.top, right: box.left + scroller.clientWidth * sx, bottom: box.top + scroller.clientHeight * sy, sx, sy, capTop: cap.top },
-      tops, heights: new Map(this.items.map(item => [item.id, item.el.offsetHeight || 0])) };
+      tops, heights: new Map(this.items.map(item => {
+        let h = !this.dirtyHeights.has(item.id) ? this.cachedHeights.get(item.id) : 0;
+        if (!(h > 0)) {
+          h = item.el.offsetHeight || 0;
+          if (h > 0) { this.cachedHeights.set(item.id, h); this.dirtyHeights.delete(item.id); }
+        }
+        return [item.id, h];
+      })) };
   }
   // Layout writes only. Returns true when the geometry changed and must be measured again.
   write(m) {
@@ -15586,37 +20499,52 @@ class MarginRail {
     const ending = Boolean(this.glide);
     if (ending && Math.abs(m.drift) >= 0.5) this.adapter.scroller.scrollTop += m.drift;
     const railLeft = Math.max(0, Math.round(left)), railWidth = markers ? MARKER : width;
-    this.el.style.left = `${railLeft}px`; this.el.style.width = `${railWidth}px`;
+    const applied = this.appliedStyles;
+    const leftPx = `${railLeft}px`, widthPx = `${railWidth}px`;
+    if (applied.railLeft !== leftPx) { applied.railLeft = leftPx; this.el.style.left = leftPx; }
+    if (applied.railWidth !== widthPx) { applied.railWidth = widthPx; this.el.style.width = widthPx; }
     // The folded chip sits where the text starts; markers stack below it. The changes button sits left of the chip.
     // Both live in the sticky cap, which already rests below the scroller's padding; only in compact mode (static cap)
     // they keep the document top below that padding.
     const capTop = this.mode === "compact" ? `${Math.round(m.inset)}px` : "0px";
-    this.chip.style.top = capTop;
+    if (applied.chipTop !== capTop) { applied.chipTop = capTop; this.chip.style.top = capTop; this.changes.style.top = capTop; }
     const beside = !this.chip.hidden;
-    this.changes.style.top = capTop; this.changes.classList.toggle("is-beside", beside);
-    this.changes.style.height = beside && m.chip ? `${Math.round(m.chip)}px` : "";
+    this.changes.classList.toggle("is-beside", beside);
+    const changesHeight = beside && m.chip ? `${Math.round(m.chip)}px` : "";
+    if (applied.changesHeight !== changesHeight) { applied.changesHeight = changesHeight; this.changes.style.height = changesHeight; }
     // The header bar's box: the open column, or on a folded rail as wide as the open rail and ending left of the chip
     // and the changes button (CSS reads the two variables).
     const cluster = markers ? (!this.chip.hidden && !this.changes.hidden ? 52 : !this.chip.hidden || !this.changes.hidden ? 24 : 0) : 0;
     const barEnd = cluster ? cluster + 4 : 0, barRight = railLeft + railWidth - barEnd, barLeft = markers ? barRight - width : railLeft;
-    this.el.style.setProperty("--orbit-comments-bar-width", `${width}px`); this.el.style.setProperty("--orbit-comments-bar-end", `${barEnd}px`);
+    const barW = `${width}px`, barE = `${barEnd}px`;
+    if (applied.barWidth !== barW) { applied.barWidth = barW; this.el.style.setProperty("--orbit-comments-bar-width", barW); }
+    if (applied.barEnd !== barE) { applied.barEnd = barE; this.el.style.setProperty("--orbit-comments-bar-end", barE); }
     const placed = layoutNotes(this.items.filter(item => m.tops.has(item.id)).map(item => ({ id: item.id, anchor: m.tops.get(item.id), height: m.heights.get(item.id) || (markers ? MARKER : ESTIMATE), document: item.document, created: item.created })),
       { activeId: markers ? "" : this.draft ? DRAFT : this.activeId, gap: markers ? 2 : GAP, top: markers ? (chip ? m.inset + chip + 6 : 0) : m.header + GAP });
     const tops = new Map(placed.map(note => [note.id, note]));
-    let bottom = m.bottom;
+    let bottom = m.bottom, revealedHeight = false;
     for (const item of this.items) {
-      const note = tops.get(item.id); item.el.hidden = !note;
-      if (note) { item.el.style.top = `${Math.round(note.top)}px`; bottom = Math.max(bottom, note.top + note.height + GAP); }
+      const note = tops.get(item.id), wasHidden = item.el.hidden; item.el.hidden = !note;
+      if (note) {
+        if (wasHidden && !(m.heights.get(item.id) > 0)) { this.dirtyHeights.add(item.id); revealedHeight = true; }
+        const noteTop = `${Math.round(note.top)}px`;
+        if (applied.cardTops.get(item.el) !== noteTop) { applied.cardTops.set(item.el, noteTop); item.el.style.top = noteTop; }
+        bottom = Math.max(bottom, note.top + note.height + GAP);
+      }
       const card = this.cards.get(item.id);
       if (card && m.tops.has(item.id)) card.lastTop = m.tops.get(item.id);
     }
+    if (revealedHeight && !this.observer) this.schedule();
     // The older-threads row follows the last note of an open rail (never on markers).
     this.older.hidden = markers || !(this.coldCount > 0 || this.thawing);
     if (!this.older.hidden) {
       const top = placed.reduce((end, note) => Math.max(end, note.top + note.height + GAP), m.header + GAP);
-      this.older.style.top = `${Math.round(top)}px`; bottom = Math.max(bottom, top + (m.older || 30) + GAP);
+      const olderTop = `${Math.round(top)}px`;
+      if (applied.olderTop !== olderTop) { applied.olderTop = olderTop; this.older.style.top = olderTop; }
+      bottom = Math.max(bottom, top + (m.older || 30) + GAP);
     }
-    this.el.style.height = `${Math.ceil(Math.max(0, bottom))}px`;
+    const railHeight = `${Math.ceil(Math.max(0, bottom))}px`;
+    if (applied.railHeight !== railHeight) { applied.railHeight = railHeight; this.el.style.height = railHeight; }
     this.scrollTop = m.scrollTop;
     const clientX = x => m.box.left + (x - m.scrollLeft) * m.box.sx;
     this.geometry = { ...m.box, railLeft, railWidth, scrollLeft: m.scrollLeft, inset: m.inset, headerHeight: m.headerHeight,
@@ -15848,10 +20776,13 @@ class MarginRail {
       if (!this.near().band && !this.header.matches?.(":hover")) this.setHeader(false);
     });
   }
-  // Any scroll hides the header; it returns once the text rests and the pointer moves again in its band.
+  // Any scroll hides the header and disables note transitions; they return once scrolling settles.
   scrolled() {
     this.scrolledAt = Date.now(); this.pointer.moved = false;
     try { this.scrollTop = this.adapter.scroller.scrollTop; } catch { /* Detached. */ }
+    this.el.classList.add("is-scrolling");
+    this.clear("scroll");
+    this.timers.scroll = this.later(SCROLL_QUIET, () => { this.timers.scroll = null; this.el.classList.remove("is-scrolling"); });
     this.setHeader(false);
   }
   activate(id, { focus = false, keep = null } = {}) {
@@ -15901,7 +20832,8 @@ class MarginRail {
     // The provisional range starts at the draft's position, mapped through any edits since capture.
     if (result?.id) { this.adapter.provisional?.(result.id, draft.capture.anchor, this); this.pendingActive = result.id; }
     this.draft = null; draft.destroy(); this.adapter.setDraft(null);
-    this.plugin.composeDrafts.delete(draft.capture.anchor.path);
+    const key = draft.draftKey || (typeof this.plugin.composeDraftKey === "function" ? this.plugin.composeDraftKey(draft.capture.anchor) : draft.capture.anchor.path);
+    this.plugin.composeDrafts?.delete(key);
     this.place(); this.requestSync();
   }
   // A pane narrowed to compact mode moves an open draft to a popover composer; its text is kept per note.
@@ -16129,7 +21061,7 @@ module.exports = { layoutNotes, pickThread, MarginRail, editorRail, readingRail,
 "orbit-comments/src/reading-selection.js": (module, exports) => {
 "use strict";
 const { normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { exactSectionMap, stackedRanges, attachedRanges, documentAnchors, documentOf, lineStarts } = __orbitUse("orbit-collab-core/comment-ranges.js");
+const { exactSectionMap, formattedSectionMap, stackedRanges, attachedRanges, documentAnchors, documentOf, lineStarts } = __orbitUse("orbit-collab-core/comment-ranges.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 function textNodes(container) {
   const doc = container.ownerDocument, walker = doc.createTreeWalker(container, 4), nodes = [];
@@ -16158,8 +21090,10 @@ const mappings = new WeakMap();
 function sectionMap(entry, snapshot, fresh = false) {
   const cached = fresh ? null : mappings.get(entry);
   if (cached && cached.snapshot === snapshot && cached.text === snapshot.text && cached.source === entry.info.text && cached.nodes.every(node => node.isConnected !== false)) return cached;
-  const nodes = textNodes(entry.el), result = { snapshot, text: snapshot.text, source: entry.info.text, nodes,
-    mapping: exactSectionMap(snapshot.text, { ...entry.info, text: normalized(entry.info.text) }, nodes.map(node => node.textContent).join("")) };
+  const nodes = textNodes(entry.el), rendered = nodes.map(node => node.textContent).join(""), info = { ...entry.info, text: normalized(entry.info.text) };
+  const mapping = exactSectionMap(snapshot.text, info, rendered);
+  const renderMapping = mapping || formattedSectionMap(snapshot.text, info, rendered);
+  const result = { snapshot, text: snapshot.text, source: entry.info.text, nodes, mapping, renderMapping };
   mappings.set(entry, result);
   return result;
 }
@@ -16172,7 +21106,7 @@ function sectionMap(entry, snapshot, fresh = false) {
 class ReadingMarks {
   constructor(plugin, doc) {
     this.plugin = plugin; this.doc = doc; this.win = doc.defaultView; this.entries = new Set(); this.source = {};
-    this.frame = null; this.overlay = null; this.drawing = null; this.alive = true;
+    this.frame = null; this.overlay = null; this.drawing = null; this.pool = []; this.alive = true;
     this.toolbar = plugin.toolbar(doc);
     const select = () => this.select();
     this.listeners = [];
@@ -16221,7 +21155,7 @@ class ReadingMarks {
     if (Boolean(this.drawing) === on) return;
     if (!on) {
       for (const off of this.drawing.listeners) off();
-      this.drawing.observer?.disconnect(); this.overlay?.remove(); this.overlay = null; this.drawing = null;
+      this.drawing.observer?.disconnect(); this.overlay?.remove(); this.overlay = null; this.drawing = null; this.pool.length = 0;
       return;
     }
     const overlay = this.overlay = this.doc.createElement("div");
@@ -16252,10 +21186,17 @@ class ReadingMarks {
       if (!segments.length || !entry.el.isConnected) continue;
       const box = entry.el.getBoundingClientRect?.();
       if (box && (box.bottom < 0 || box.top > height)) continue;
-      const ctx = this.context(entry);
-      if (!ctx?.mapping) continue;
+      const ctx = this.context(entry), mapping = ctx?.renderMapping || ctx?.mapping;
+      if (!mapping) continue;
       for (const segment of segments) {
-        const from = Math.max(0, segment.from - ctx.mapping.from), to = Math.min(ctx.mapping.length, segment.to - ctx.mapping.from);
+        let from, to;
+        if (typeof mapping.range === "function") {
+          const mapped = mapping.range(segment.from, segment.to);
+          if (!mapped) continue;
+          from = mapped.from; to = mapped.to;
+        } else {
+          from = Math.max(0, segment.from - mapping.from); to = Math.min(mapping.length, segment.to - mapping.from);
+        }
         if (to <= from) continue;
         const range = domRange(this.doc, ctx.nodes, from, to); if (!range) continue;
         for (const rect of range.getClientRects()) for (const mark of segment.marks) {
@@ -16270,19 +21211,28 @@ class ReadingMarks {
     }
     this.setDrawing([...byPath.values()].some(segments => segments.length));
     if (!this.overlay) return;
-    this.overlay.replaceChildren(...lines.map(spec => {
-      const line = this.doc.createElement("span"); line.className = "orbit-comment-reading-line"; line.dataset.orbitTopics = spec.topicId;
+    const now = Date.now(), flashingId = plugin.flashing && now < plugin.flashing.until ? plugin.flashing.id : "";
+    for (let i = 0; i < lines.length; i++) {
+      const spec = lines[i];
+      let line = this.pool[i];
+      if (!line) { line = this.doc.createElement("span"); line.className = "orbit-comment-reading-line"; this.pool.push(line); }
+      if (line.parentNode !== this.overlay) this.overlay.appendChild(line);
+      line.dataset.orbitTopics = spec.topicId;
       // Bars redrawn (scroll, resize) while a thread is being shown keep its flash.
-      if (plugin.flashing?.id === spec.topicId && Date.now() < plugin.flashing.until) line.classList.add("is-flash");
+      line.classList.toggle("is-flash", flashingId === spec.topicId);
       Object.assign(line.style, { left: `${spec.left}px`, top: `${spec.top}px`, width: `${spec.width}px`, backgroundColor: `hsl(${spec.hue} 65% 50%)` });
-      return line;
-    }));
+    }
+    for (let i = lines.length; i < this.pool.length; i++) {
+      if (this.pool[i].parentNode) this.pool[i].remove();
+    }
+    if (this.pool.length > Math.max(lines.length, 128)) this.pool.length = Math.max(lines.length, 128);
   }
   dispose() {
     if (!this.alive) return;
     this.alive = false;
     if (this.frame !== null) this.win?.cancelAnimationFrame?.(this.frame);
     this.setDrawing(false);
+    this.pool.length = 0;
     for (const off of this.listeners) off();
     for (const ref of this.refs) this.plugin.app.workspace.offref(ref);
     this.plugin.readingRefresh?.delete(this.redraw); this.toolbar.hide(this.source);
@@ -16305,19 +21255,25 @@ function readingThreadsAt(plugin, path, range) {
   const api = plugin.provider?.(), snapshot = plugin.sourceSnapshots?.get(path);
   const entry = api && snapshot && range ? [...(plugin.readingSections?.get(path) || [])].find(item => item.el.contains(range.startContainer)) : null;
   if (!entry) return [];
-  const { nodes, mapping } = sectionMap(entry, snapshot);
-  const start = mapping ? offsetOf(nodes, range.startContainer, range.startOffset) : null;
+  const { nodes, mapping, renderMapping } = sectionMap(entry, snapshot);
+  const activeMap = renderMapping || mapping;
+  const start = activeMap ? offsetOf(nodes, range.startContainer, range.startOffset) : null;
   if (start === null) return [];
   const inside = !range.collapsed && entry.el.contains(range.endContainer) ? offsetOf(nodes, range.endContainer, range.endOffset) : null;
-  const end = range.collapsed ? start : inside ?? mapping.length;
-  const from = mapping.from + start, to = mapping.from + Math.max(start, end);
+  const maxLen = activeMap.renderedLength ?? activeMap.length;
+  const end = range.collapsed ? start : inside ?? maxLen;
+  let from, to;
+  if (typeof activeMap.sourceRange === "function") {
+    const mapped = activeMap.sourceRange(start, Math.max(start, end));
+    if (!mapped) return [];
+    from = mapped.from; to = mapped.to;
+  } else {
+    from = activeMap.from + start; to = activeMap.from + Math.max(start, end);
+  }
   return documentAnchors(api, path, snapshot.hash)
     .filter(anchor => anchor.status === "attached" && !anchor.resolved && anchor.owners.length && (from === to ? anchor.from <= from && from <= anchor.to : anchor.from < to && from < anchor.to))
     .map(anchor => ({ id: anchor.topicId, from: anchor.from, to: anchor.to }));
 }
-// Client top of source offset `from` inside a rendered section, or null unless the section's whole rendered
-// text equals its saved source lines: the same strict rule as Reading capture, never a phrase search. The comparison and
-// the section's text nodes are kept per section and snapshot, so the margin's layout passes only measure.
 const tops = new WeakMap();
 function sectionTop(container, info, snapshot, from) {
   const starts = lineStarts(snapshot.text);
@@ -16327,14 +21283,19 @@ function sectionTop(container, info, snapshot, from) {
   let cached = tops.get(container);
   if (!cached || cached.snapshot !== snapshot || cached.start !== start || cached.end !== end || !cached.nodes.every(node => node.isConnected !== false)) {
     const nodes = textNodes(container), rendered = nodes.map(node => node.textContent).join("");
-    cached = { snapshot, start, end, nodes, exact: rendered.length === end - start && snapshot.text.slice(start, end) === rendered };
+    const exact = rendered.length === end - start && snapshot.text.slice(start, end) === rendered;
+    const formatted = exact ? null : formattedSectionMap(snapshot.text, { lineStart: info.lineStart, lineEnd: info.lineEnd, text: snapshot.text }, rendered);
+    cached = { snapshot, start, end, nodes, exact, formatted, renderedLength: rendered.length };
     tops.set(container, cached);
   }
-  if (!cached.exact) return null;
-  const rect = domRange(container.ownerDocument, cached.nodes, from - start, from - start + 1)?.getClientRects?.()[0];
+  let pos;
+  if (cached.exact) pos = from - start;
+  else if (cached.formatted && cached.renderedLength > 0) pos = Math.max(0, Math.min(cached.renderedLength - 1, cached.formatted.renderedAt(from - start)));
+  else return null;
+  const rect = domRange(container.ownerDocument, cached.nodes, pos, pos + 1)?.getClientRects?.()[0];
   return rect && Number.isFinite(rect.top) ? rect.top : null;
 }
-module.exports = { trackReadingSelection, readingThreadsAt, textNodes, offsetOf, domRange, sectionTop };
+module.exports = { ReadingMarks, trackReadingSelection, readingThreadsAt, textNodes, offsetOf, domRange, sectionTop };
 
 },
 "orbit-collab-core/comment-ranges.js": (module, exports) => {
@@ -16433,7 +21394,425 @@ function exactSectionMap(source, info, rendered) {
   if (end - from !== rendered.length || source.slice(from, end) !== rendered) return null;
   return { from, length: rendered.length };
 }
-module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap, documentOf, lineStarts };
+const WORD_CHAR = /[\p{L}\p{N}_]/u;
+const PUNCT_CHAR = /[\p{P}\p{S}]/u;
+const ESCAPABLE = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
+function isSpace(ch) { return !ch || /\s/.test(ch); }
+function isPunct(ch) { return Boolean(ch && PUNCT_CHAR.test(ch)); }
+function isWord(ch) { return Boolean(ch && WORD_CHAR.test(ch)); }
+function appendSlice(seq, raw, from, to) {
+  for (let i = from; i < to; i++) seq.push({ ch: raw[i], pos: i });
+}
+function extractBlockSlices(raw) {
+  const chunks = [];
+  let current = [], fence = null;
+  for (let lineStart = 0; lineStart <= raw.length;) {
+    const nl = raw.indexOf("\n", lineStart), lineEnd = nl === -1 ? raw.length : nl;
+    const line = raw.slice(lineStart, lineEnd);
+    const fenceMatch = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (fenceMatch && fenceMatch[1][0] === fence.ch && fenceMatch[1].length >= fence.len && !fenceMatch[2].trim()) {
+        fence = null;
+      } else {
+        chunks.push({ code: true, from: lineStart, to: lineEnd });
+      }
+      if (nl === -1) break;
+      lineStart = nl + 1;
+      continue;
+    }
+    if (fenceMatch && (fenceMatch[1][0] !== "`" || !fenceMatch[2].includes("`"))) {
+      if (current.length) { chunks.push({ code: false, lines: current }); current = []; }
+      fence = { ch: fenceMatch[1][0], len: fenceMatch[1].length };
+      if (nl === -1) break;
+      lineStart = nl + 1;
+      continue;
+    }
+    let off = 0;
+    const quote = line.match(/^(?:[ \t]*>[ \t]?)+/);
+    if (quote) off += quote[0].length;
+    const restAfterQuote = line.slice(off);
+    let flushBefore = false, flushAfter = false, stripTrailingHashes = false;
+    if (quote && /^[ \t]*\[![^\]]+\][+-]?[ \t]*/.test(restAfterQuote)) {
+      const callout = restAfterQuote.match(/^[ \t]*\[![^\]]+\][+-]?[ \t]*/);
+      off += callout[0].length;
+      flushBefore = true;
+    } else if (/^[ \t]{0,3}#{1,6}(?:[ \t]+|$)/.test(restAfterQuote)) {
+      const heading = restAfterQuote.match(/^[ \t]{0,3}#{1,6}[ \t]*/);
+      off += heading[0].length;
+      flushBefore = true; flushAfter = true; stripTrailingHashes = true;
+    } else if (/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/.test(restAfterQuote)) {
+      const list = restAfterQuote.match(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX/\-?!]\][ \t]+)?/);
+      off += list[0].length;
+      flushBefore = true;
+    } else if (/^[ \t]*\[\^[^\]]+\]:[ \t]*/.test(restAfterQuote)) {
+      const fn = restAfterQuote.match(/^[ \t]*\[\^[^\]]+\]:[ \t]*/);
+      off += fn[0].length;
+      flushBefore = true;
+    } else if (/^[ \t]{0,3}(?:[-*_])(?:\s*\1){2,}[ \t]*$/.test(restAfterQuote) && !quote) {
+      off = line.length;
+      flushBefore = true;
+    }
+    let bodyEnd = lineEnd;
+    if (stripTrailingHashes) {
+      const trailing = raw.slice(lineStart + off, lineEnd).match(/[ \t]+#+[ \t]*$/);
+      if (trailing) bodyEnd -= trailing[0].length;
+    }
+    if (flushBefore && current.length) { chunks.push({ code: false, lines: current }); current = []; }
+    if (bodyEnd > lineStart + off) current.push({ from: lineStart + off, to: bodyEnd });
+    if (flushAfter && current.length) { chunks.push({ code: false, lines: current }); current = []; }
+    if (nl === -1) break;
+    lineStart = nl + 1;
+  }
+  if (current.length) chunks.push({ code: false, lines: current });
+  return chunks;
+}
+function findClosingBracket(seq, openIdx, endIdx) {
+  let depth = 1;
+  for (let i = openIdx + 1; i < endIdx; i++) {
+    const ch = seq[i].ch;
+    if (ch === "\\" && i + 1 < endIdx) { i++; continue; }
+    if (ch === "`") {
+      let n = 1; while (i + n < endIdx && seq[i + n].ch === "`") n++;
+      let close = -1;
+      for (let j = i + n; j <= endIdx - n; j++) {
+        if (seq[j].ch === "`") {
+          let m = 0; while (j + m < endIdx && seq[j + m].ch === "`") m++;
+          if (m === n) { close = j + m - 1; break; }
+          j += m - 1;
+        }
+      }
+      if (close !== -1) { i = close; continue; }
+    }
+    if (ch === "[") depth++;
+    else if (ch === "]") { depth--; if (depth === 0) return i; }
+  }
+  return -1;
+}
+function findClosingParen(seq, openIdx, endIdx) {
+  let depth = 1;
+  for (let i = openIdx + 1; i < endIdx; i++) {
+    const ch = seq[i].ch;
+    if (ch === "\\" && i + 1 < endIdx) { i++; continue; }
+    if (ch === "(") depth++;
+    else if (ch === ")") { depth--; if (depth === 0) return i; }
+  }
+  return -1;
+}
+function matchInlineSeq(seq, lo, hi, hidden) {
+  const delims = [];
+  for (let i = lo; i < hi;) {
+    const ch = seq[i].ch;
+    if (ch === "\\" && i + 1 < hi && ESCAPABLE.test(seq[i + 1].ch)) {
+      hidden[i] = 1; i += 2; continue;
+    }
+    if (ch === "%" && i + 1 < hi && seq[i + 1].ch === "%") {
+      let close = -1;
+      for (let j = i + 2; j + 1 < hi; j++) {
+        if (seq[j].ch === "%" && seq[j + 1].ch === "%") { close = j; break; }
+      }
+      if (close !== -1) {
+        for (let k = i; k < close + 2; k++) hidden[k] = 1;
+        i = close + 2; continue;
+      }
+    }
+    if (ch === "`") {
+      let n = 1; while (i + n < hi && seq[i + n].ch === "`") n++;
+      let close = -1;
+      for (let j = i + n; j <= hi - n; j++) {
+        if (seq[j].ch === "`") {
+          let m = 0; while (j + m < hi && seq[j + m].ch === "`") m++;
+          if (m === n) { close = j; break; }
+          j += m - 1;
+        }
+      }
+      if (close !== -1) {
+        for (let k = i; k < i + n; k++) hidden[k] = 1;
+        for (let k = close; k < close + n; k++) hidden[k] = 1;
+        if (close - (i + n) >= 3 && seq[i + n].ch === " " && seq[close - 1].ch === " ") {
+          let hasNonSpace = false;
+          for (let k = i + n + 1; k < close - 1; k++) if (seq[k].ch !== " ") { hasNonSpace = true; break; }
+          if (hasNonSpace) { hidden[i + n] = 1; hidden[close - 1] = 1; }
+        }
+        i = close + n; continue;
+      }
+      i += n; continue;
+    }
+    if (ch === "!" && i + 2 < hi && seq[i + 1].ch === "[" && seq[i + 2].ch === "[") {
+      let close = -1;
+      for (let j = i + 3; j + 1 < hi; j++) {
+        if (seq[j].ch === "]" && seq[j + 1].ch === "]") { close = j; break; }
+      }
+      if (close !== -1) { for (let k = i; k < close + 2; k++) hidden[k] = 1; i = close + 2; continue; }
+    }
+    if (ch === "!" && i + 1 < hi && seq[i + 1].ch === "[") {
+      const cb = findClosingBracket(seq, i + 1, hi);
+      if (cb !== -1 && cb + 1 < hi && seq[cb + 1].ch === "(") {
+        const cp = findClosingParen(seq, cb + 1, hi);
+        if (cp !== -1) { for (let k = i; k <= cp; k++) hidden[k] = 1; i = cp + 1; continue; }
+      }
+    }
+    if (ch === "[" && i + 1 < hi && seq[i + 1].ch === "[") {
+      let close = -1, pipe = -1;
+      for (let j = i + 2; j + 1 < hi; j++) {
+        if (seq[j].ch === "|" && pipe === -1) pipe = j;
+        if (seq[j].ch === "]" && seq[j + 1].ch === "]") { close = j; break; }
+      }
+      if (close !== -1) {
+        if (pipe !== -1) {
+          for (let k = i; k <= pipe; k++) hidden[k] = 1;
+        } else {
+          hidden[i] = 1; hidden[i + 1] = 1;
+        }
+        hidden[close] = 1; hidden[close + 1] = 1;
+        matchInlineSeq(seq, pipe !== -1 ? pipe + 1 : i + 2, close, hidden);
+        i = close + 2; continue;
+      }
+    }
+    if (ch === "[") {
+      const cb = findClosingBracket(seq, i, hi);
+      if (cb !== -1 && cb + 1 < hi && seq[cb + 1].ch === "(") {
+        const cp = findClosingParen(seq, cb + 1, hi);
+        if (cp !== -1) {
+          hidden[i] = 1;
+          for (let k = cb; k <= cp; k++) hidden[k] = 1;
+          matchInlineSeq(seq, i + 1, cb, hidden);
+          i = cp + 1; continue;
+        }
+      }
+    }
+    if (ch === "<") {
+      let end = -1, slice = "";
+      for (let j = i + 1; j < hi; j++) {
+        if (seq[j].ch === ">") { end = j; break; }
+        slice += seq[j].ch;
+      }
+      if (end !== -1) {
+        if (/^(?:https?:\/\/|mailto:)[^\s<]+$/i.test(slice)) {
+          hidden[i] = 1; hidden[end] = 1; i = end + 1; continue;
+        }
+        if (/^\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?$/.test(slice)) {
+          for (let k = i; k <= end; k++) hidden[k] = 1; i = end + 1; continue;
+        }
+      }
+    }
+    if (ch === "*" || ch === "_" || ch === "~" || ch === "=") {
+      let len = 1; while (i + len < hi && seq[i + len].ch === ch) len++;
+      if ((ch === "*" || ch === "_") || len === 2) {
+        const prev = i > lo ? seq[i - 1].ch : "";
+        const next = i + len < hi ? seq[i + len].ch : "";
+        const left = !isSpace(next) && (!isPunct(next) || isSpace(prev) || isPunct(prev));
+        const right = !isSpace(prev) && (!isPunct(prev) || isSpace(next) || isPunct(next));
+        const canOpen = ch === "_" ? left && (!right || isPunct(prev)) : left;
+        const canClose = ch === "_" ? right && (!left || isPunct(next)) : right;
+        if (canOpen || canClose) {
+          delims.push({ ch, start: i, origLen: len, len, canOpen, canClose });
+        }
+      }
+      i += len; continue;
+    }
+    i++;
+  }
+  const openers = [];
+  for (const close of delims) {
+    if (!close.canClose || close.len <= 0) {
+      if (close.canOpen && close.len > 0) openers.push(close);
+      continue;
+    }
+    while (close.len > 0) {
+      let idx = -1;
+      for (let s = openers.length - 1; s >= 0; s--) {
+        const open = openers[s];
+        if (open.len <= 0 || open.ch !== close.ch) continue;
+        if ((open.canClose || close.canOpen) && (open.origLen + close.origLen) % 3 === 0 && (open.origLen % 3 !== 0 || close.origLen % 3 !== 0)) continue;
+        idx = s; break;
+      }
+      if (idx === -1) break;
+      const open = openers[idx];
+      const use = (open.ch === "~" || open.ch === "=") ? 2 : (open.len >= 2 && close.len >= 2 ? 2 : 1);
+      if (use > open.len || use > close.len) break;
+      const openEnd = open.start + open.len, closeStart = close.start + close.origLen - close.len;
+      for (let k = openEnd - use; k < openEnd; k++) hidden[k] = 1;
+      for (let k = closeStart; k < closeStart + use; k++) hidden[k] = 1;
+      open.len -= use; close.len -= use;
+      openers.length = open.len > 0 ? idx + 1 : idx;
+    }
+    if (close.canOpen && close.len > 0) openers.push(close);
+  }
+}
+function extractPlainUnits(raw) {
+  const units = [];
+  for (const chunk of extractBlockSlices(raw)) {
+    if (chunk.code) {
+      for (let i = chunk.from; i < chunk.to; i++) if (!isSpace(raw[i])) units.push({ ch: raw[i], from: i, to: i + 1 });
+      continue;
+    }
+    const seq = [];
+    for (let li = 0; li < chunk.lines.length; li++) {
+      if (li > 0) seq.push({ ch: " ", pos: -1 });
+      appendSlice(seq, raw, chunk.lines[li].from, chunk.lines[li].to);
+    }
+    const hidden = new Uint8Array(seq.length);
+    matchInlineSeq(seq, 0, seq.length, hidden);
+    for (let i = 0; i < seq.length; i++) {
+      if (hidden[i] || seq[i].pos < 0) continue;
+      const ch = seq[i].ch;
+      if (!isSpace(ch)) units.push({ ch, from: seq[i].pos, to: seq[i].pos + 1 });
+    }
+  }
+  return units;
+}
+function alignByLCS(P, pLo, pHi, R, rLo, rHi, pairs) {
+  const n = pHi - pLo, m = rHi - rLo;
+  if (n <= 0 || m <= 0) return;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    const ch = P[pLo + i].ch;
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = ch === R[rLo + j].ch ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (P[pLo + i].ch === R[rLo + j].ch && dp[i][j] === 1 + dp[i + 1][j + 1]) {
+      pairs.push([pLo + i, rLo + j]); i++; j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    else j++;
+  }
+}
+function findBestAnchor(P, pLo, pHi, R, rLo, rHi, minLen) {
+  const n = pHi - pLo, m = rHi - rLo;
+  if (n < minLen || m < minLen) return null;
+  const seen = new Map();
+  for (let i = pLo; i <= pHi - minLen; i++) {
+    let key = ""; for (let k = 0; k < minLen; k++) key += P[i + k].ch;
+    const prev = seen.get(key);
+    if (prev === undefined) seen.set(key, i);
+    else if (prev !== -2) seen.set(key, -2);
+  }
+  let best = null;
+  for (let j = rLo; j <= rHi - minLen;) {
+    let key = ""; for (let k = 0; k < minLen; k++) key += R[j + k].ch;
+    const pAt = seen.get(key);
+    if (pAt !== undefined && pAt >= 0) {
+      let len = minLen;
+      while (pAt + len < pHi && j + len < rHi && P[pAt + len].ch === R[j + len].ch) len++;
+      if (!best || len > best.len) best = { pAt, rAt: j, len };
+      j += len;
+    } else j++;
+  }
+  return best;
+}
+function alignSlice(P, pLo, pHi, R, rLo, rHi, pairs) {
+  while (pLo < pHi && rLo < rHi && P[pLo].ch === R[rLo].ch) pairs.push([pLo++, rLo++]);
+  const suffix = [];
+  while (pHi > pLo && rHi > rLo && P[pHi - 1].ch === R[rHi - 1].ch) suffix.push([--pHi, --rHi]);
+  if (pLo < pHi && rLo < rHi) {
+    if ((pHi - pLo) * (rHi - rLo) <= 2500) {
+      alignByLCS(P, pLo, pHi, R, rLo, rHi, pairs);
+    } else {
+      const anchor = findBestAnchor(P, pLo, pHi, R, rLo, rHi, 4) || findBestAnchor(P, pLo, pHi, R, rLo, rHi, 2);
+      if (anchor) {
+        alignSlice(P, pLo, anchor.pAt, R, rLo, anchor.rAt, pairs);
+        for (let k = 0; k < anchor.len; k++) pairs.push([anchor.pAt + k, anchor.rAt + k]);
+        alignSlice(P, anchor.pAt + anchor.len, pHi, R, anchor.rAt + anchor.len, rHi, pairs);
+      }
+    }
+  }
+  for (let k = suffix.length - 1; k >= 0; k--) pairs.push(suffix[k]);
+}
+function buildSectionResult(from, length, renderedLength, anchors) {
+  return {
+    from, length, renderedLength, formatted: true,
+    range(docFrom, docTo) {
+      const sStart = Math.max(0, docFrom - from), sEnd = Math.min(length, docTo - from);
+      if (sEnd <= sStart || !anchors.length) return null;
+      let first = -1, last = -1;
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i];
+        if (a.sFrom < sEnd && a.sTo > sStart) { if (first === -1) first = i; last = i; }
+      }
+      if (first === -1) return null;
+      return { from: anchors[first].rPos, to: anchors[last].rPos + 1 };
+    },
+    sourceRange(rFrom, rTo) {
+      if (!anchors.length) return null;
+      const lo = Math.max(0, Math.min(renderedLength, rFrom)), hi = Math.max(lo, Math.min(renderedLength, rTo));
+      if (lo === hi) {
+        let prev = null, next = null;
+        for (let i = 0; i < anchors.length; i++) {
+          const a = anchors[i];
+          if (a.rPos < lo) prev = a;
+          else { next = a; break; }
+        }
+        if (next && next.rPos === lo) return { from: from + next.sFrom, to: from + next.sFrom };
+        if (prev && prev.rPos + 1 === lo) return { from: from + prev.sTo, to: from + prev.sTo };
+        const pos = prev && next ? (lo - prev.rPos <= next.rPos - lo ? prev.sTo : next.sFrom) : prev ? prev.sTo : next.sFrom;
+        return { from: from + pos, to: from + pos };
+      }
+      let first = -1, last = -1;
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i];
+        if (a.rPos >= lo && a.rPos < hi) { if (first === -1) first = i; last = i; }
+      }
+      if (first === -1) return null;
+      return { from: from + anchors[first].sFrom, to: from + anchors[last].sTo };
+    },
+    renderedAt(srcRel) {
+      if (!anchors.length) return 0;
+      const clamped = Math.max(0, Math.min(length, srcRel));
+      for (let i = 0; i < anchors.length; i++) {
+        if (anchors[i].sTo > clamped) return anchors[i].rPos;
+      }
+      return Math.min(renderedLength, anchors[anchors.length - 1].rPos + 1);
+    },
+  };
+}
+function formattedSectionMap(source, info, rendered) {
+  if (typeof source !== "string" || typeof rendered !== "string" || !info || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)) return null;
+  if (typeof info.text === "string" && source !== info.text) return null;
+  const list = lineStarts(source);
+  if (info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= list.length) return null;
+  const from = list[info.lineStart], end = info.lineEnd + 1 < list.length ? list[info.lineEnd + 1] - 1 : source.length;
+  const raw = source.slice(from, end);
+  if (!raw || !rendered) return null;
+  if (raw === rendered) {
+    const length = raw.length;
+    return {
+      from, length, renderedLength: rendered.length, formatted: false,
+      range(docFrom, docTo) {
+        const sStart = Math.max(0, docFrom - from), sEnd = Math.min(length, docTo - from);
+        return sEnd > sStart ? { from: sStart, to: sEnd } : null;
+      },
+      sourceRange(rFrom, rTo) {
+        const lo = Math.max(0, Math.min(length, rFrom)), hi = Math.max(lo, Math.min(length, rTo));
+        return { from: from + lo, to: from + hi };
+      },
+      renderedAt(srcRel) { return Math.max(0, Math.min(rendered.length, srcRel)); },
+    };
+  }
+  const pUnits = extractPlainUnits(raw), rUnits = [];
+  for (let i = 0; i < rendered.length; i++) if (!isSpace(rendered[i])) rUnits.push({ ch: rendered[i], pos: i });
+  if (!pUnits.length || !rUnits.length) return null;
+  const pairs = [];
+  if (pUnits.length === rUnits.length && pUnits.every((u, i) => u.ch === rUnits[i].ch)) {
+    for (let i = 0; i < pUnits.length; i++) pairs.push([i, i]);
+  } else {
+    alignSlice(pUnits, 0, pUnits.length, rUnits, 0, rUnits.length, pairs);
+    if (!pairs.length) return null;
+    let good = 0;
+    for (let k = 0; k < pairs.length;) {
+      let run = 1;
+      while (k + run < pairs.length && pairs[k + run][0] === pairs[k + run - 1][0] + 1 && pairs[k + run][1] === pairs[k + run - 1][1] + 1) run++;
+      if (run >= 2) good += run;
+      k += run;
+    }
+    if (good < Math.min(2, rUnits.length)) return null;
+    if (pairs.length / rUnits.length < 0.45 && pairs.length / pUnits.length < 0.6) return null;
+  }
+  const anchors = pairs.map(([pi, ri]) => ({ rPos: rUnits[ri].pos, sFrom: pUnits[pi].from, sTo: pUnits[pi].to }));
+  return buildSectionResult(from, raw.length, rendered.length, anchors);
+}
+module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap, formattedSectionMap, documentOf, lineStarts };
 
 },
 "orbit-comments/src/editor-extension.js": (module, exports) => {
@@ -16444,14 +21823,65 @@ const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 const { editorRail, pickThread } = __orbitUse("orbit-comments/src/margin.js");
 // A replacement this much larger than the range, or inserting this much more, is a rewrite of the surrounding text (a
 // reload, a large paste): the range only follows it loosely until the service finds the passage again.
-const SLACK = 64, GROWTH = 400, CONTEXT = 16, MIN_CONTEXT = 4;
+const SLACK = 64, GROWTH = 400, CONTEXT = 16, MIN_CONTEXT = 4, MIN_QUOTE_WEIGHT = 8;
+function weightedLength(text) {
+  let score = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if ((code >= 0x2E80 && code <= 0x9FFF) || (code >= 0xF900 && code <= 0xFAFF)) score += 3;
+    else if (code >= 0x3000) score += 2.5;
+    else score += 1;
+  }
+  return score;
+}
+function cutContext(before, from, to) {
+  if (!before) return {};
+  const quote = before.sliceString(from, to);
+  if (!quote) return {};
+  const cutPrefix = before.sliceString(Math.max(0, from - CONTEXT), from);
+  const cutSuffix = before.sliceString(to, Math.min(before.length, to + CONTEXT));
+  return { quote, ...(cutPrefix ? { cutPrefix } : {}), ...(cutSuffix ? { cutSuffix } : {}) };
+}
 // Transactions that are the member's own typing in this editor (not a reload from disk or another plugin's edit).
 const USER_EVENTS = ["input", "delete", "undo", "redo", "move", "paste", "drop"];
 const localEdit = transactions => (transactions || []).some(tr => typeof tr.isUserEvent === "function" && USER_EVENTS.some(event => tr.isUserEvent(event)));
+function findMovedHit(all, exclude, moving, range, after) {
+  const weighted = weightedLength(moving);
+  if (weighted < MIN_QUOTE_WEIGHT && !range.cutPrefix && !range.cutSuffix) {
+    // Still allow exact full-paste of a short cut phrase (e.g. "ab" cut via Mod+X -> Mod+V).
+    for (const change of all) {
+      if (change === exclude || change.toB <= change.fromB) continue;
+      const text = after.sliceString(change.fromB, change.toB);
+      if (text === moving) return { from: change.fromB, to: change.toB };
+    }
+    return null;
+  }
+  const hasContext = Boolean(range.cutPrefix || range.cutSuffix);
+  const hits = [];
+  for (const change of all) {
+    if (change === exclude || change.toB <= change.fromB) continue;
+    const text = after.sliceString(change.fromB, change.toB);
+    for (let at = text.indexOf(moving); at !== -1 && hits.length < 50; at = text.indexOf(moving, at + 1)) {
+      const abs = change.fromB + at;
+      let score = 0;
+      if (range.cutPrefix) score += weightedLength(commonSuffix(range.cutPrefix, after.sliceString(Math.max(0, abs - CONTEXT), abs)));
+      if (range.cutSuffix) score += weightedLength(commonPrefix(range.cutSuffix, after.sliceString(abs + moving.length, Math.min(after.length, abs + moving.length + CONTEXT))));
+      hits.push({ from: abs, to: abs + moving.length, score, exactPaste: text === moving });
+    }
+  }
+  if (!hits.length) return null;
+  if (hits.length === 1 && (weighted >= MIN_QUOTE_WEIGHT || hits[0].score >= MIN_CONTEXT || hits[0].exactPaste)) return hits[0];
+  if (hasContext) {
+    hits.sort((a, b) => b.score - a.score);
+    if (hits[0].score >= MIN_CONTEXT && (hits.length === 1 || hits[0].score > hits[1].score)) return hits[0];
+  }
+  return null;
+}
 // Follows one display range through a CodeMirror change set (R4). Typing inside extends it and typing at its edges
 // does not, except right after the range took inserted text (`grow`): then typing on at its end extends it, so a
 // retyped passage stays underlined. A change that replaces the whole range gives the range the inserted text; deleting
-// it leaves a point that remembers the deleted text, and inserting that text again (undo) restores exactly that range.
+// it leaves a point that remembers the deleted text, and inserting that text again (undo or two-step Mod+X -> Mod+V)
+// restores exactly that range.
 // `mapped` marks a range this editor followed through the member's own edits (`local`); only such a range is ever kept
 // over the service's result and written as a hint. A reload from disk or another member's synced edit never counts as
 // followed, and a range followed before stops counting once such an edit reaches it.
@@ -16470,17 +21900,23 @@ function mapRange(range, changes, before = null, after = null, local = true) {
     const insertedText = after && inserted ? after.sliceString(whole.fromB, whole.toB) : "";
     // The deleted passage comes back (undo, the same paragraph pasted again, or a drag that moved it in one transaction):
     // exactly its text, not the whole insert. A drag-move deletes it in one change and inserts it in another.
-    const moving = point ? range.quote || "" : length >= 8 && before ? before.sliceString(range.from, range.to) : "";
+    const rawSlice = !point && before ? before.sliceString(range.from, range.to) : "";
+    const moving = point ? range.quote || "" : weightedLength(rawSlice) >= MIN_QUOTE_WEIGHT ? rawSlice : "";
     if (moving && after && !(insertedText && !point && insertedText.includes(moving))) {
-      for (const change of [whole, ...all.filter(item => item !== whole)]) {
+      const candidates = [whole, ...all.filter(item => item !== whole)];
+      for (const change of candidates) {
         const text = change.toB > change.fromB ? (change === whole ? insertedText : after.sliceString(change.fromB, change.toB)) : "";
         const at = text.indexOf(moving);
         if (at !== -1 && text.indexOf(moving, at + 1) === -1) return { from: change.fromB + at, to: change.fromB + at + moving.length, mapped, grow: false };
       }
+      if (range.cutPrefix || range.cutSuffix) {
+        const hit = findMovedHit(candidates, null, moving, range, after);
+        if (hit) return { from: hit.from, to: hit.to, mapped, grow: false };
+      }
     }
     if (whole.toA - whole.fromA <= length + SLACK && inserted <= 4 * length + GROWTH) {
-      const quote = !inserted ? (point ? range.quote || "" : before ? before.sliceString(range.from, range.to) : "") : undefined;
-      return { from: whole.fromB, to: whole.toB, mapped, grow: inserted > 0 && local, ...(quote ? { quote } : {}) };
+      const ctx = !inserted ? (point && range.quote ? { quote: range.quote, ...(range.cutPrefix ? { cutPrefix: range.cutPrefix } : {}), ...(range.cutSuffix ? { cutSuffix: range.cutSuffix } : {}) } : cutContext(before, range.from, range.to)) : {};
+      return { from: whole.fromB, to: whole.toB, mapped, grow: inserted > 0 && local, ...ctx };
     }
     // A file reloaded from disk (a Git pull) arrives as one large replacement: find the old passage in the inserted
     // text where it kept some of its surroundings, so the underline stays put while the service checks it. Otherwise
@@ -16491,7 +21927,7 @@ function mapRange(range, changes, before = null, after = null, local = true) {
       const expected = range.from - whole.fromA, hits = [];
       for (let at = insertedText.indexOf(quote); at !== -1 && hits.length < 50; at = insertedText.indexOf(quote, at + 1)) {
         const absolute = whole.fromB + at;
-        const kept = commonSuffix(oldBefore, after.sliceString(Math.max(0, absolute - CONTEXT), absolute)) + commonPrefix(oldAfter, after.sliceString(absolute + quote.length, Math.min(after.length, absolute + quote.length + CONTEXT)));
+        const kept = weightedLength(commonSuffix(oldBefore, after.sliceString(Math.max(0, absolute - CONTEXT), absolute))) + weightedLength(commonPrefix(oldAfter, after.sliceString(absolute + quote.length, Math.min(after.length, absolute + quote.length + CONTEXT))));
         if (kept >= MIN_CONTEXT) hits.push(at);
       }
       if (hits.length) {
@@ -16500,10 +21936,18 @@ function mapRange(range, changes, before = null, after = null, local = true) {
       }
     }
     const size = after ? after.length : Infinity;
-    return { from: Math.min(range.from, size), to: Math.min(range.to, size), mapped: false, loose: true };
+    const cutExtra = !inserted && local ? cutContext(before, range.from, range.to) : {};
+    return { from: Math.min(range.from, size), to: Math.min(range.to, size), mapped: false, loose: true, ...cutExtra };
+  }
+  // Step 2 of two-step Mod+X -> Mod+V: a cut left a remembered quote on a collapsed or loose anchor; when the
+  // next local paste inserts that quote elsewhere in the document, reattach cleanly instead of leaving it at the cut spot.
+  if (local && (point || range.loose) && range.quote && after) {
+    const pasted = findMovedHit(all, null, range.quote, range, after);
+    if (pasted) return { from: pasted.from, to: pasted.to, mapped: true, grow: false };
   }
   const grow = Boolean(range.grow) && atEnd, from = changes.mapPos(range.from, 1), to = changes.mapPos(range.to, grow ? 1 : -1);
-  return { from, to: Math.max(from, to), mapped: mapped && !range.loose, grow, loose: Boolean(range.loose), ...(range.quote && Math.max(from, to) === from ? { quote: range.quote } : {}) };
+  const keepCut = range.quote && (Math.max(from, to) === from || range.loose) ? { quote: range.quote, ...(range.cutPrefix ? { cutPrefix: range.cutPrefix } : {}), ...(range.cutSuffix ? { cutSuffix: range.cutSuffix } : {}) } : {};
+  return { from, to: Math.max(from, to), mapped: mapped && !range.loose, grow, loose: Boolean(range.loose), ...keepCut };
 }
 // Host externals: never bundle a second CodeMirror instance into Obsidian.
 function createCommentsExtension(plugin) {
@@ -16535,13 +21979,41 @@ function createCommentsExtension(plugin) {
   plugin.flashCommentEditors = topicId => { for (const instance of instances) instance.flash(topicId); };
   // A thread's range was changed by hand: every editor drops the range it followed for it and shows the service's.
   plugin.forgetCommentRange = topicId => { for (const instance of instances) if (instance.anchors.delete(topicId)) instance.send(refresh.of(null)); };
+  function sameAnchorRanges(prevAnchors, nextAnchors, changes) {
+    if (prevAnchors.size !== nextAnchors.size || !changes || typeof changes.mapPos !== "function") return false;
+    const prevList = [], nextList = [];
+    for (const [id, prev] of prevAnchors) {
+      const next = nextAnchors.get(id);
+      if (!next || prev.loose || next.loose || prev.grow || next.grow) return false;
+      const wasPoint = prev.from === prev.to, isPoint = next.from === next.to;
+      if (wasPoint !== isPoint) return false;
+      if (isPoint) {
+        if (next.from !== changes.mapPos(prev.from, 1)) return false;
+      } else {
+        if (next.from !== changes.mapPos(prev.from, 1) || next.to !== changes.mapPos(prev.to, -1)) return false;
+      }
+      prevList.push(prev); nextList.push(next);
+    }
+    for (let i = 0; i < prevList.length; i++) {
+      for (let j = i + 1; j < prevList.length; j++) {
+        const wasOverlap = prevList[i].from < prevList[j].to && prevList[j].from < prevList[i].to;
+        const isOverlap = nextList[i].from < nextList[j].to && nextList[j].from < nextList[i].to;
+        if (wasOverlap !== isOverlap) return false;
+      }
+    }
+    return true;
+  }
   return ViewPlugin.fromClass(class {
     constructor(view) {
-      this.view = view; this.alive = true; instances.add(this); this.decorations = Decoration.none;
+      this.view = view; this.alive = true; this.decorations = Decoration.none;
+      this.embedded = Boolean(view.dom.closest?.(".orbit-live-editor"));
       // Display anchors per thread: offsets proven against a validated snapshot, then mapped through edits so
       // underlines and notes move with the text. A mapped range (`mapped`) outranks a service result that is not exact
       // and is reported as a position hint once the text is saved. Capture and comment writes never use them.
       this.anchors = new Map(); this.owners = new Map(); this.hovered = ""; this.draftPos = null; this.rail = null; this.railSource = null;
+      this.pendingSelectionKey = ""; this.lastSelectionKey = "";
+      if (this.embedded) return;
+      instances.add(this);
       this.refresh();
     }
     send(effect) { try { this.view.dispatch({ effects: effect }); } catch { /* Mid-update or destroyed editor. */ } }
@@ -16611,14 +22083,18 @@ function createCommentsExtension(plugin) {
     }
     // Never drops a thread: a collapsed range stays as a point.
     map(changes, before, after, local) {
+      let prev = null;
       if (this.anchors.size) {
+        prev = this.anchors;
         const next = new Map();
         for (const [id, range] of this.anchors) next.set(id, mapRange(range, changes, before, after, local));
         this.anchors = next;
       }
       if (this.draftPos !== null) this.draftPos = changes.mapPos(this.draftPos, 1);
+      return prev;
     }
     refresh() {
+      if (this.embedded) return;
       const context = this.ctx = this.context();
       if (!context) { this.anchors = new Map(); this.owners = new Map(); }
       else if (this.unhealthy(context.api)) { /* Ranges keep following edits until Identity is healthy again. */ }
@@ -16626,14 +22102,17 @@ function createCommentsExtension(plugin) {
         const valid = this.validated(context);
         if (valid) this.prove(context, valid); else this.reown(context.api);
       }
-      this.syncRail(context); this.decorate(); this.selection();
+      this.syncRail(context); this.decorate(); this.selection(true);
     }
     // A keystroke: anchors were mapped already. The text is proven against the saved file only after a save (the
     // refresh that follows it), never per keystroke.
-    edited() {
+    edited(changes, prevAnchors) {
       const before = this.ctx, context = this.current();
       if (context !== before) { this.refresh(); return; }
-      this.decorate(); this.selection();
+      if (prevAnchors && typeof this.decorations?.map === "function" && (!this.anchors.size || (!this.flashed && sameAnchorRanges(prevAnchors, this.anchors, changes)))) {
+        this.decorations = this.anchors.size ? this.decorations.map(changes) : Decoration.none;
+      } else this.decorate();
+      this.selection(true);
     }
     decorate() {
       const doc = this.view.state.doc, length = Number.isInteger(doc.length) ? doc.length : doc.toString().length, ranges = [];
@@ -16699,17 +22178,25 @@ function createCommentsExtension(plugin) {
       const { from, to } = this.view.state.selection.main;
       this.rail.cursorAt(pickThread(this.threadsAt(from, to)));
     }
-    selection() {
-      const token = this.selectionToken = {}, context = this.current(), selection = this.view.state.selection;
+    selection(force = false) {
+      if (this.embedded) return;
+      const context = this.current(), selection = this.view.state.selection;
       const toolbar = plugin.toolbar(this.view.dom.ownerDocument);
-      if (!context || selection.ranges.length !== 1 || selection.main.empty || (!this.view.hasFocus && this.view.dom.ownerDocument.activeElement !== toolbar.control)) { toolbar.hide(this); return; }
-      // The document is immutable: the selection's text is the same while the state keeps this document object, so a
-      // scroll or a held selection never turns the note into a string again.
+      if (!context || selection.ranges.length !== 1 || selection.main.empty || (!this.view.hasFocus && this.view.dom.ownerDocument.activeElement !== toolbar.control)) {
+        this.pendingSelectionKey = ""; this.lastSelectionKey = ""; this.selectionToken = {}; toolbar.hide(this); return;
+      }
       const { from, to } = selection.main, doc = this.view.state.doc;
       const file = context.source.file, path = context.path;
+      const key = `${path}|${from}|${to}|${this.view.hasFocus ? 1 : 0}`;
+      const alreadyShown = this.lastSelectionKey === key && toolbar.snapshot?.source === this && !toolbar.control.hidden;
+      if (!force && this.lastDoc === doc && (this.pendingSelectionKey === key || alreadyShown)) return;
+      this.pendingSelectionKey = key; this.lastDoc = doc;
+      const token = this.selectionToken = {};
+      // The document is immutable: the selection's text is the same while the state keeps this document object, so a
+      // scroll or a held selection never turns the note into a string again.
       // CM positions are LF-normalized; stripping a leading BOM shifts offsets.
       const shift = (typeof doc.sliceString === "function" ? doc.sliceString(0, 1) : doc.toString().slice(0, 1)) === "\uFEFF" ? 1 : 0;
-      if (from < shift) { toolbar.hide(this); return; }
+      if (from < shift) { this.pendingSelectionKey = ""; this.lastSelectionKey = ""; toolbar.hide(this); return; }
       let measuredRect = null, publishingMeasure = false;
       const anchor = () => {
         if (!this.alive || context.source.file !== file || file.path !== path || this.view.state.doc !== doc) return null;
@@ -16721,42 +22208,49 @@ function createCommentsExtension(plugin) {
       };
       anchor.ownerDocument = this.view.dom.ownerDocument;
       this.view.requestMeasure({ key: this, read: anchor, write: rect => {
+        if (this.pendingSelectionKey === key) this.pendingSelectionKey = "";
         if (!this.alive || this.selectionToken !== token) return;
-        if (!rect) { toolbar.hide(this); return; }
+        if (!rect) { this.lastSelectionKey = ""; toolbar.hide(this); return; }
+        this.lastSelectionKey = key;
         measuredRect = rect; publishingMeasure = true;
         try { toolbar.show({ source: this, path, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, doc.toString(), from - shift, to - shift, anchor, { file, path })); } }); }
         finally { publishingMeasure = false; }
       } });
     }
     update(update) {
+      if (this.embedded) return;
       let refreshed = false, hovered = false;
       for (const tr of update.transactions) for (const effect of tr.effects) {
         if (effect.is(refresh)) refreshed = true;
         else if (effect.is(hover) && this.hovered !== effect.value) { this.hovered = effect.value; hovered = true; }
         else if (effect.is(flash) && this.flashed !== effect.value) { this.flashed = effect.value; hovered = true; }
       }
-      if (update.docChanged) this.map(update.changes, update.startState?.doc, update.state?.doc, localEdit(update.transactions));
+      const prevAnchors = update.docChanged ? this.map(update.changes, update.startState?.doc, update.state?.doc, localEdit(update.transactions)) : null;
       if (refreshed) this.refresh();
-      else if (update.docChanged) this.edited();
+      else if (update.docChanged) this.edited(update.changes, prevAnchors);
       else {
         if (hovered) this.decorate();
-        if (update.selectionSet || update.focusChanged || update.geometryChanged || update.viewportChanged) this.selection();
+        if (update.selectionSet || update.focusChanged || update.geometryChanged || update.viewportChanged) {
+          this.selection(Boolean(update.geometryChanged || update.viewportChanged));
+        }
       }
       // Notes follow document, geometry and viewport changes; plain scrolling moves them with the text.
       if (!refreshed && (update.docChanged || update.geometryChanged || update.viewportChanged || update.heightChanged)) this.rail?.place();
       // The cursor entering, leaving or switching underlined text; typing inside one range keeps the same thread.
       if (refreshed || update.selectionSet || update.docChanged) this.trackCursor();
     }
-    destroy() { this.alive = false; this.hovered = ""; clearTimeout(this.flashTimer); instances.delete(this); this.rail?.destroy(); this.rail = null; plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
+    destroy() { this.alive = false; this.hovered = ""; clearTimeout(this.flashTimer); instances.delete(this); this.rail?.destroy(); this.rail = null; if (!this.embedded) plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
   }, { decorations: value => value.decorations, eventHandlers: {
-    pointerup() { this.selection(); }, mouseup() { this.selection(); }, keyup() { this.selection(); },
+    pointerup() { if (!this.embedded) this.selection(); }, mouseup() { if (!this.embedded) this.selection(); },
     mouseover(event) {
+      if (this.embedded) return false;
       const mark = event.target.closest?.(".orbit-comment-underline, .orbit-comment-point");
       this.rail?.highlight(mark?.getAttribute("data-orbit-topics")?.split(" ").filter(Boolean) || []);
       return false;
     },
-    mouseleave() { this.rail?.highlight([]); return false; },
+    mouseleave() { if (!this.embedded) this.rail?.highlight([]); return false; },
     click(event) {
+      if (this.embedded) return false;
       const mark = event.target.closest?.(".orbit-comment-underline, .orbit-comment-point");
       if (!this.view.state.selection.main.empty) return false;
       // A plain click in the text outside any underline folds a folding margin that is not in use.
@@ -16805,17 +22299,22 @@ class SelectionToolbar {
     this.control.addEventListener("keydown", event => { if (event.key === "Escape") { this.hide(); } });
     // Scrolling moves the pill at most once per frame, and only while it shows.
     const win = doc.defaultView;
-    let frame = null;
-    const reposition = () => {
-      if (!this.snapshot || frame !== null) return;
-      if (typeof win?.requestAnimationFrame !== "function") { this.place(); return; }
-      frame = win.requestAnimationFrame(() => { frame = null; this.place(); });
+    this.placeFrame = null;
+    const cancelPlace = () => {
+      if (this.placeFrame !== null) { win?.cancelAnimationFrame?.(this.placeFrame); this.placeFrame = null; }
     };
+    this.schedulePlace = () => {
+      if (!this.snapshot || this.disposed) return;
+      if (typeof win?.requestAnimationFrame !== "function") { this.place(); return; }
+      if (this.placeFrame !== null) return;
+      this.placeFrame = win.requestAnimationFrame(() => { this.placeFrame = null; this.place(); });
+    };
+    const reposition = () => this.schedulePlace();
     // A context menu opened over the selection takes over: the pill steps aside instead of covering the menu's items.
-    const menu = () => { this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
+    const menu = () => { cancelPlace(); this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
     doc.addEventListener?.("scroll", reposition, true); win?.addEventListener("resize", reposition); doc.addEventListener?.("contextmenu", menu, true);
     this.release = () => {
-      if (frame !== null) win?.cancelAnimationFrame?.(frame);
+      cancelPlace();
       this.control.remove(); this.extra.remove(); doc.removeEventListener?.("scroll", reposition, true); win?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null;
     };
     owner.register(() => this.dispose());
@@ -16831,30 +22330,62 @@ class SelectionToolbar {
     let extra = null;
     try { extra = snapshot.refused ? null : this.owner?.selectionExtra?.(snapshot) || null; } catch { extra = null; }
     this.extraAction = extra; this.extraLabel.textContent = extra ? t(extra.label) : "";
+    this.extra.hidden = !extra;
     if (extra) this.extra.setAttribute("aria-label", t(extra.label));
-    this.place();
+    this.schedulePlace();
   }
   place() {
-    if (!this.snapshot) return;
+    if (!this.snapshot || this.disposed) return;
+    const controlVisible = !this.control.hidden, extraVisible = !this.extra.hidden;
     const rect = rectOf(this.snapshot.anchor), win = this.doc.defaultView, vp = win?.visualViewport;
-    if (!rect) { this.control.hidden = true; this.extra.hidden = true; return; }
     const left = vp?.offsetLeft || 0, top = vp?.offsetTop || 0, width = vp?.width || win?.innerWidth || 1024, height = vp?.height || win?.innerHeight || 768;
-    if (rect.bottom < top || rect.top > top + height) { this.control.hidden = true; this.extra.hidden = true; return; }
-    this.control.hidden = false; this.extra.hidden = !this.extraAction;
-    const w = Math.min(this.control.offsetWidth || 240, Math.max(1, width - 16)), h = this.control.offsetHeight || 32;
-    // Above the note, below Obsidian's menus, modals and notices (their layers start at --layer-modal).
+    const offscreen = !rect || rect.bottom < top || rect.top > top + height;
+    // Read all currently visible geometry before making any visibility or style writes (avoids forced reflows).
+    let w = this.lastSize?.w ?? 240, h = this.lastSize?.h ?? 32, extraWidth = this.lastSize?.extraWidth ?? 120;
+    if (!offscreen) {
+      if (controlVisible) {
+        w = this.control.offsetWidth || w;
+        h = this.control.offsetHeight || h;
+      }
+      if (this.extraAction && extraVisible) {
+        extraWidth = this.extra.offsetWidth || extraWidth;
+      }
+      this.lastSize = { w, h, extraWidth };
+    }
+    w = Math.min(w, Math.max(1, width - 16));
+    if (offscreen) {
+      this.control.hidden = true; this.extra.hidden = true;
+      return;
+    }
+    const wantExtraHidden = !this.extraAction;
+    if (this.control.hidden) this.control.hidden = false;
+    if (this.extra.hidden !== wantExtraHidden) this.extra.hidden = wantExtraHidden;
     const x = Math.max(left + 8, Math.min(rect.right + 6, left + width - w - 8)), y = Math.max(top + 8, Math.min(rect.top - h - 6, top + height - h - 8));
+    // Above the note, below Obsidian's menus, modals and notices (their layers start at --layer-modal).
     Object.assign(this.control.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${x}px`, top: `${y}px` });
     if (this.extraAction) {
       // Beside the main pill when it fits, else just below it.
-      const extraWidth = this.extra.offsetWidth || 120, fits = x + w + 6 + extraWidth <= left + width - 8;
+      const fits = x + w + 6 + extraWidth <= left + width - 8;
       Object.assign(this.extra.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${fits ? x + w + 6 : x}px`, top: `${fits ? y : y + h + 4}px` });
+    }
+    if ((!controlVisible || (this.extraAction && !extraVisible)) && typeof win?.requestAnimationFrame === "function") {
+      this.schedulePlace();
     }
   }
   activate() { if (this.snapshot && !this.disposed) this.snapshot.activate(); }
-  hide(source) { if (source && this.snapshot?.source !== source) return; this.snapshot = null; this.extraAction = null; this.control.hidden = true; this.extra.hidden = true; }
+  hide(source) {
+    if (source && this.snapshot?.source !== source) return;
+    if (this.placeFrame !== null) { this.doc.defaultView?.cancelAnimationFrame?.(this.placeFrame); this.placeFrame = null; }
+    this.snapshot = null; this.extraAction = null; this.control.hidden = true; this.extra.hidden = true;
+  }
 }
 module.exports = { SelectionToolbar };
+
+},
+"orbit-collab-core/excerpt.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/excerpt.js");
 
 },
 "orbit-collab-core/comments.js": (module, exports) => {
@@ -17141,15 +22672,15 @@ class CommentsService {
     })().finally(() => { this.running = null; });
     return this.running;
   }
-  // Which hint files may go. This device's own files go when their thread is gone (deleted or purged, once its undo
-  // window closed), was reattached since (another anchor revision) or is not a range. Any device removes, from every
-  // writer: hints older than the thread's newest hand-chosen ("selected") hint, hints of resolved threads and of packed
-  // threads (found without loading the pack), and hints older than RETIRED_MS of a device that no device record names.
-  // A hint file of another device is removed only by these rules. This device's files first move to its current ID.
+  // Which hint files may go. Any online device removes: hints whose thread is gone (deleted or purged, once its undo
+  // window closed), was reattached since (another anchor revision) or is not a range; hints older than the thread's newest
+  // hand-chosen ("selected") hint; hints of resolved threads and of packed threads (found without loading the pack); and
+  // hints older than RETIRED_MS of a device that no device record names. File removals coalesce into one refresh.
   async cleanHints() {
     const actor = this.plugin.getActor?.(), device = this.deviceId();
     if (this.cleaning || this.disposed || !this.healthy() || !validLogin(actor)) return;
     this.cleaning = true;
+    let removed = false;
     try {
       if (this.formerDevice) await this.adoptHints(actor, device);
       const { records } = this.index(), known = this.knownDevices(), now = Date.now();
@@ -17165,13 +22696,15 @@ class CommentsService {
         // restore finds the passage from its anchor).
         const undoable = Boolean(hidden) && !(Date.parse(hidden.at || "") + UNDO_MS < now);
         for (const hint of hints) {
-          const own = hint.writer === actor && hint.device === device;
-          const stale = own && (root ? !revision || revision !== hint.anchorHash : !cold && !undoable);
+          const obsolete = root ? !revision || revision !== hint.anchorHash : !cold && !undoable;
           const settled = cold || Boolean(root?.values.resolved) || (chosen !== undefined && hint.anchorHash === revision && hint.at < chosen);
           const retired = Boolean(known) && !known.has(`${hint.writer}\0${hint.device}`) && now - Date.parse(hint.at) > RETIRED_MS;
-          if ((stale || settled || retired) && !this.disposed) await this.hints.remove(topicId, hint.writer, hint.device);
+          if ((obsolete || settled || retired) && !this.disposed) {
+            if (await this.hints.remove(topicId, hint.writer, hint.device, { notify: false })) removed = true;
+          }
         }
       }
+      if (removed && !this.disposed) this.schedule();
     } finally { this.cleaning = false; }
   }
   // The devices the device records name (`login\0device`), or null while there are none to go by.
@@ -17186,14 +22719,16 @@ class CommentsService {
   // hand-chosen range keeps its time and so its rank).
   async adoptHints(actor, device) {
     const former = this.formerDevice;
+    let moved = false;
     for (const files of [...this.hints.byTopic.values()]) for (const hint of [...files.values()]) {
       if (hint.writer !== actor || hint.device !== former || this.disposed) continue;
       try {
         await this.hints.write({ ...hint, device });
-        await this.hints.remove(hint.topicId, actor, former);
-      } catch (error) { this.log().error("comments.hints-adopt-failed", error, { topicId: hint.topicId }); return; }
+        if (await this.hints.remove(hint.topicId, actor, former, { notify: false })) moved = true;
+      } catch (error) { this.log().error("comments.hints-adopt-failed", error, { topicId: hint.topicId }); if (moved && !this.disposed) this.schedule(); return; }
     }
     this.formerDevice = "";
+    if (moved && !this.disposed) this.schedule();
   }
   // A hint time after every hint of the thread this device has, so a device whose clock is behind still ranks its newer
   // choice above older ones (never more than a day ahead of this clock, the limit every reader accepts).
@@ -17293,12 +22828,19 @@ class CommentsService {
   }
   // Posts, margins and bubbles. Comments come from the shared index; tasks and decisions are listed only when some
   // comment is about one.
+  /** Deletion receipt hiding a topic root or decision, if any. */
+  topicHidden(kind, id) {
+    try {
+      const entity = kind === "document" ? "comment" : kind;
+      return this.journal.hidden?.(entity, id) || null;
+    } catch { return null; }
+  }
   query(filters = {}) {
     const api = this.plugin.api;
     if (!api || this.disposed) return [];
     const { comments } = this.index(), about = new Set(comments.map(record => commentTopic(record.values).kind));
     return discussionTopics({ tasks: about.has("task") ? api.list("task") : [], decisions: about.has("decision") ? api.list("decision") : [], comments, actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), admins: adminsOf(api) }, filters);
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), hidden: (kind, id) => this.topicHidden(kind, id), admins: adminsOf(api) }, filters);
   }
   // The actor's admin role for views: { admin, ready, waiting } (adminAccess).
   admin() { return adminAccess(this.plugin.api); }
@@ -17307,8 +22849,10 @@ class CommentsService {
   // restored page brings it back. Only paths are compared; archived files are never read.
   archived(kind, id) {
     if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
+    if (kind === "decision") return !this.plugin.api?.get("decision", id) && Boolean(this.topicHidden("decision", id));
     if (kind !== "document") return false;
     const root = this.journal.get("comment", id), anchor = root?.values.anchor;
+    if (!root) return Boolean(this.topicHidden("document", id));
     if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
     const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
     return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))
@@ -17641,62 +23185,229 @@ Object.defineProperty(module.exports, "HINTS_ROOT", { get: () => anchorHints.HIN
 "orbit-collab-core/account-state.js": (module, exports) => {
 "use strict";
 
-// Account state: what one member's devices must agree on (read marks, archived to-dos, snoozes, delivered banners, the
-// start of the activity feed, the last workspace), shared through Git like every collaboration record. Each account,
-// plugin namespace and device writes one file, `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`, so no
-// two devices ever write the same file and Git never conflicts on it. Reading folds the files of one account and
-// namespace key by key: the newest write wins, a tie goes to the greater device ID, and `null` deletes a key (the
-// tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
-// IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
-// collaboration records, not secrets.
-const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const {
+  ReplicatedState,
+  reloadLiveStates,
+  validateStateFile,
+  DEVICE,
+  LOGIN,
+  FUTURE,
+} = __orbitUse("orbit-core/storage/account-state.js");
 const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 
+const DAY = 864e5;
 const ACCOUNTS_ROOT_OF = () => place("accounts");
-const SCHEMA = 1;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
-const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
-const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
-// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
-// account never reaches MAX_BYTES, where readers would ignore the file.
-const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
-// A write that failed is tried again after these delays (the last one repeats) until one succeeds.
-const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
-
 const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
 const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-// JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
-function validValue(value) {
-  // The common values need no round trip: flags, finite numbers and short strings are JSON as they are.
-  if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && value.length * 6 + 2 <= MAX_VALUE)) return true;
-  try {
-    const text = JSON.stringify(value);
-    return typeof text === "string" && text.length <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
-  } catch { return false; }
-}
 
-// Strict: the file's own login, namespace and device (also in its name), and entries `key: [value, atMs]`.
 function validateFile(value, name = "") {
-  const fail = () => { throw new Error("Invalid account state file."); };
-  if (!isObject(value) || value.schema !== SCHEMA || !LOGIN.test(value.login) || !NAMESPACE.test(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
-  if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
-  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.namespace || match[2] !== value.device) fail(); }
-  const entries = Object.entries(value.entries);
-  if (entries.length > MAX_ENTRIES) fail();
-  for (const [key, entry] of entries) {
-    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) fail();
+  validateStateFile(value, name);
+  if (!isObject(value) || !LOGIN.test(value.login || "") || Object.keys(value).length !== 5) {
+    throw new Error("Invalid account state file.");
   }
   return value;
 }
 
-// Newest write wins; the same millisecond goes to the greater device ID, so every device folds to the same value.
-function newer(a, b) { return !b || a.at > b.at || (a.at === b.at && a.device > b.device); }
-// Whether two entries of one device's file are the same write.
-function sameEntry(a, b) { return Boolean(a && b) && a.at === b.at && (a.value === b.value || (typeof a.value === "object" && JSON.stringify(a.value) === JSON.stringify(b.value))); }
-// The keys whose entry differs between two readings of one file (either may be missing).
+class AccountState extends ReplicatedState {
+  constructor(app, options = {}) {
+    const login = String(options?.login || "").trim();
+    if (!LOGIN.test(login)) throw new Error("Account state needs a valid login.");
+    super(app, {
+      ...options,
+      login,
+      folderOf: actor => accountFolder(actor),
+      statePathOf: (actor, namespace, device) => accountPath(actor, namespace, device),
+    });
+  }
+
+  name(path) {
+    return this.nameOf(path);
+  }
+
+  // Legacy Collab callers read `{ value, at, device }` entries instead of raw values.
+  entries(prefix = "") {
+    this.trimMerged();
+    const time = this.clock();
+    const out = new Map();
+    for (const [key, entry] of this.merged) {
+      if ((!prefix || key.startsWith(prefix)) && this.keepEntry(key, entry, time) && entry.value !== null) {
+        out.set(key, entry);
+      }
+    }
+    return out;
+  }
+
+  set(key, value, at) {
+    return this.setMany({ [key]: value }, at);
+  }
+
+  delete(key, at) {
+    return this.setMany({ [key]: null }, at);
+  }
+
+  touch(key) {
+    const value = this.get(key);
+    return value === undefined ? false : this.setMany({ [key]: value });
+  }
+
+  setMany(values, at) {
+    if (this.disposed || !isObject(values)) return false;
+    const explicit = at !== undefined && at !== null;
+    const nowMs = this.clock();
+    const updates = [];
+    for (const [key, value] of Object.entries(values)) {
+      const currentMerged = this.merged.get(key);
+      const ownStamp = this.own.get(key)?.at || 0;
+      const stampNum = explicit && Number.isFinite(Number(at)) ? Math.floor(Number(at)) : nowMs;
+      const targetAt = explicit
+        ? Math.min(Math.max(stampNum, ownStamp + 1), nowMs + FUTURE)
+        : Math.min(Math.max(nowMs, ownStamp + 1, (currentMerged?.at || 0) + 1), nowMs + FUTURE);
+      if (explicit && currentMerged && currentMerged.at > targetAt) continue;
+      if (currentMerged && JSON.stringify(currentMerged.value) === JSON.stringify(value) && targetAt - currentMerged.at < DAY) {
+        continue;
+      }
+      updates.push([key, value, targetAt]);
+    }
+    if (!updates.length) return false;
+    let changed = false;
+    for (const [key, value, targetAt] of updates) {
+      const prev = this.own.get(key);
+      super.setMany([[key, value]], targetAt);
+      if (this.own.get(key) !== prev) changed = true;
+    }
+    return changed;
+  }
+}
+
+function deviceIdOf(app) {
+  try {
+    const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.();
+    if (DEVICE.test(id || "")) return id;
+  } catch { /* Identity not ready. */ }
+  try {
+    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
+    return DEVICE.test(stored || "") ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function reloadAccountStates() {
+  return reloadLiveStates(state => state instanceof AccountState);
+}
+
+module.exports = {
+  AccountState,
+  reloadAccountStates,
+  accountFolder,
+  accountPath,
+  validateFile,
+  deviceIdOf,
+};
+
+Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
+
+},
+"orbit-core/storage/account-state.js": (module, exports) => {
+"use strict";
+
+/**
+ * Per-device replicated key/value state store shared across Personal and Collab (`V2-ARCH-01`, `V3-08`, `V3-32`, `V3-37`).
+ * Each device writes only its own JSON file (`<namespace>--<device>.json`) so sync tools never encounter file conflicts.
+ */
+
+const { assertPhysicalPath, within } = __orbitUse("orbit-core/storage/vault-paths.js");
+
+const SCHEMA = 1;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NAMESPACE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
+const FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)--([0-9a-f-]{36})\.json$/;
+
+const DAY = 864e5;
+const MAX_BYTES = 1048576;
+const FIT_BYTES = 900000;
+const MAX_ENTRIES = 20000;
+const MAX_VALUE = 32768;
+const FUTURE = DAY;
+const REMOTE_CEILING_BUFFER = 60000;
+const DEBOUNCE = 1500;
+const READ_BATCH = 16;
+const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
+
+const textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+
+function utf8Bytes(text) {
+  if (typeof text !== "string") return 0;
+  if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") {
+    return Buffer.byteLength(text, "utf8");
+  }
+  return textEncoder ? textEncoder.encode(text).length : text.length * 3;
+}
+
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+function validNamespace(namespace) {
+  return typeof namespace === "string" && namespace.length > 0 && namespace.length <= 32 && NAMESPACE.test(namespace);
+}
+
+/**
+ * Validates JSON-roundtrippable small values bounded by UTF-8 byte length (`V3-08`).
+ */
+function validValue(value) {
+  if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return true;
+  if (typeof value === "string" && value.length <= 4000 && value.length * 6 + 2 <= MAX_VALUE) return true;
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === "string" && utf8Bytes(text) <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates parsed state JSON structure against expected schema (`login` present vs omitted).
+ */
+function validateStateFile(value, name = "", { requireLogin = null } = {}) {
+  const fail = () => { throw new Error("Invalid state file."); };
+  if (!isObject(value) || value.schema !== SCHEMA || !validNamespace(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) {
+    fail();
+  }
+  const hasLogin = Object.prototype.hasOwnProperty.call(value, "login");
+  if (requireLogin === true && !hasLogin) fail();
+  if (requireLogin === false && hasLogin) fail();
+  if (hasLogin) {
+    if (!LOGIN.test(value.login || "")) fail();
+    if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
+  } else if (Object.keys(value).sort().join(",") !== "device,entries,namespace,schema") {
+    fail();
+  }
+  if (name) {
+    const match = FILE.exec(name);
+    if (!match || match[1] !== value.namespace || match[2] !== value.device) fail();
+  }
+  const entries = Object.entries(value.entries);
+  if (entries.length > MAX_ENTRIES) fail();
+  for (const [key, entry] of entries) {
+    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) {
+      fail();
+    }
+  }
+  return value;
+}
+
+function newer(a, b) {
+  return !b || a.at > b.at || (a.at === b.at && a.device > b.device);
+}
+
+function sameEntry(a, b) {
+  return Boolean(a && b)
+    && a.at === b.at
+    && (a.value === b.value || (typeof a.value === "object" && JSON.stringify(a.value) === JSON.stringify(b.value)));
+}
+
 function changedKeys(before, after) {
   const keys = new Set();
   for (const [key, entry] of after || []) if (!sameEntry(entry, before?.get(key))) keys.add(key);
@@ -17704,301 +23415,649 @@ function changedKeys(before, after) {
   return keys;
 }
 
-class AccountState {
-  // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
-  // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
-  // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
-  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
-  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:"); they
-  // still expire by age. forever: keys and key prefixes that never expire and that trimming never drops (a mark that must
-  // hold for good, such as "onboarding.v1" or "visit:"), with no need to `touch` them. Every store of one namespace must
-  // name the same ones, on every device, because a reader applies its own retention to the other devices' files; a build
-  // that does not know them ignores such an entry once it is older than its own retention.
-  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
-  // until a write succeeds.
-  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], forever = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
-    if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
-    if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
-    if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
-    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
+function clampAt(rawAt, clockNow) {
+  const numeric = Number.isFinite(rawAt) ? Math.trunc(rawAt) : Math.trunc(clockNow);
+  const ceiling = Math.trunc(clockNow) + FUTURE;
+  return Math.max(1, Math.min(numeric, ceiling));
+}
+
+const LIVE = new Set();
+
+class ReplicatedState {
+  constructor(app, options = {}) {
+    const {
+      login = "",
+      actor = "",
+      namespace = "",
+      device = "",
+      folder = null,
+      folderOf = null,
+      statePathOf = null,
+      onChange = () => {},
+      onError = () => {},
+      retentionDays = 180,
+      keep = [],
+      forever = [],
+      clock = () => Date.now(),
+      debounce = DEBOUNCE,
+    } = options || {};
+
+    const accountLogin = String(login || actor || "").trim();
+    if (accountLogin && !LOGIN.test(accountLogin)) throw new Error("Account state needs a valid login.");
+    if (!validNamespace(namespace)) throw new Error("State needs a valid namespace.");
+    if (!DEVICE.test(device || "")) throw new Error("State needs this device's ID.");
+    if (typeof folder !== "function" && typeof folderOf !== "function") {
+      throw new Error("State requires a folder or folderOf resolver.");
+    }
+
+    this.app = app;
+    this.login = accountLogin;
+    this.namespace = namespace;
+    this.device = device;
+    this.folderResolver = typeof folderOf === "function" ? () => folderOf(accountLogin) : folder;
+    this.pathResolver = typeof statePathOf === "function"
+      ? () => statePathOf(accountLogin, namespace, device)
+      : () => `${this.folderResolver()}/${this.fileName}`;
+    this.onChange = onChange;
+    this.onError = onError;
+    this.clock = clock;
+    this.debounce = debounce;
+
     const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
     this.retention = Math.max(1, Number(days.default) || 180) * DAY;
-    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
-      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {})
+      .filter(([prefix, value]) => prefix && Number(value) > 0)
+      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY])
+      .sort((a, b) => b[0].length - a[0].length);
     this.forever = Array.isArray(forever) ? forever.filter(prefix => typeof prefix === "string" && prefix) : [];
     this.keep = [...(Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : []), ...this.forever];
-    this.lastError = null; this.trimmed = false; this.failures = 0; this.retrying = false; this.foldedAt = 0;
-    // The text and stat of this device's file as this device last wrote it: its own write is not read back (read).
-    this.ownText = null; this.ownStat = null;
-    this.own = new Map();      // key -> { value, at } written by this device
-    this.others = new Map();   // file name -> Map(key -> { value, at, device })
-    this.merged = new Map();   // key -> { value, at, device }
+
+    this.lastError = null;
+    this.trimmed = false;
+    this.readOnly = false;
+    this.failures = 0;
+    this.retrying = false;
+    this.foldedAt = 0;
+    this.ownText = null;
+    this.ownStat = null;
+    this.own = new Map();
+    this.others = new Map();
+    this.merged = new Map();
     this.generations = new Map();
-    this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+    this.loading = null;
+    this.timer = null;
+    this.writing = Promise.resolve();
+    this.dirty = false;
+    this.disposed = false;
+    this.refs = [];
     LIVE.add(this);
   }
-  // The store layout switched: Git deleted the legacy files (so `others` lost them) and wrote the new ones before the
-  // marker, while name() still matched layout 1. Every file of the account is read again from the current folder, and
-  // keys whose merged value changed are reported like remote changes.
+
+  get folder() {
+    return this.folderResolver();
+  }
+
+  get fileName() {
+    return `${this.namespace}--${this.device}.json`;
+  }
+
+  get path() {
+    return this.pathResolver();
+  }
+
+  inFolder(path) {
+    return within(path, this.folder);
+  }
+
+  nameOf(path) {
+    if (!this.inFolder(path)) return "";
+    const file = path.slice(this.folder.length + 1);
+    if (file.includes("/")) return "";
+    const match = FILE.exec(file);
+    return match && match[1] === this.namespace ? file : "";
+  }
+
+  retentionFor(key) {
+    for (const [prefix, duration] of this.prefixes) {
+      if (key.startsWith(prefix)) return duration;
+    }
+    return this.retention;
+  }
+
+  isForeverKey(key) {
+    return this.forever.some(prefix => key.startsWith(prefix));
+  }
+
+  /**
+   * Tombstones (`value === null`) MUST expire by retention even when matching `forever` (`V3-32`).
+   */
+  isImmortal(key, entry) {
+    return Boolean(entry) && entry.value !== null && this.isForeverKey(key);
+  }
+
+  keepEntry(key, entry, cutoffTime = this.clock()) {
+    if (!entry) return false;
+    if (this.isImmortal(key, entry)) return true;
+    const age = entry.at >= cutoffTime - this.retentionFor(key);
+    return age;
+  }
+
+  cutoffFor(key, time = this.clock()) {
+    return time - this.retentionFor(key);
+  }
+
+  isKeepPrefix(key) {
+    return this.keep.some(prefix => key.startsWith(prefix));
+  }
+
   async reload() {
     if (this.disposed) return;
-    for (const name of this.others.keys()) this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    for (const name of this.others.keys()) {
+      this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    }
     const before = this.merged;
-    this.others.clear(); this.loading = null;
+    this.others.clear();
+    this.loading = null;
     await this.load();
     if (this.disposed) return;
     const changed = new Set();
-    for (const key of new Set([...before.keys(), ...this.merged.keys()])) if (JSON.stringify(before.get(key)?.value ?? null) !== JSON.stringify(this.merged.get(key)?.value ?? null)) changed.add(key);
-    if (changed.size) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+    for (const [key, entry] of this.merged) {
+      if (!sameEntry(entry, before.get(key)) || entry.device !== before.get(key)?.device) changed.add(key);
+    }
+    for (const key of before.keys()) if (!this.merged.has(key)) changed.add(key);
+    if (changed.size) this.onChange(changed);
   }
-  get adapter() { return this.app.vault.adapter; }
-  get folder() { return accountFolder(this.login); }
-  get path() { return accountPath(this.login, this.namespace, this.device); }
-  get fileName() { return `${this.namespace}--${this.device}.json`; }
-  name(path) {
-    const prefix = `${this.folder}/`;
-    if (typeof path !== "string" || !path.startsWith(prefix)) return "";
-    const name = path.slice(prefix.length), match = FILE.exec(name);
-    return match && match[1] === this.namespace ? name : "";
-  }
-  retentionFor(key) {
-    for (const prefix of this.forever) if (key.startsWith(prefix)) return Infinity;
-    for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms;
-    return this.retention;
-  }
-  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
 
-  // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
-  // the folder through vault events. Safe to call again: it returns the same promise.
-  load() {
-    if (!this.loading) this.loading = (async () => {
-      this.watch();
-      if (this.disposed || !await this.adapter.exists(this.folder)) return;
-      const files = ((await this.adapter.list(this.folder)).files || []).filter(path => this.name(path));
-      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
-      this.fold();
-    })().catch(() => { this.loading = null; });
+  async load() {
+    if (this.disposed) return this;
+    if (!this.loading) {
+      this.loading = (async () => {
+        this.watch();
+        const adapter = this.app?.vault?.adapter;
+        const folder = this.folder;
+        if (!adapter || !(await adapter.exists(folder))) {
+          this.fold();
+          return this;
+        }
+        const listing = await adapter.list(folder);
+        const files = (listing.files || []).filter(file => this.nameOf(file));
+        for (let i = 0; i < files.length; i += READ_BATCH) {
+          await Promise.all(files.slice(i, i + READ_BATCH).map(file => this.read(file, { report: false })));
+          if (this.disposed) return this;
+        }
+        this.fold();
+        return this;
+      })().catch(error => {
+        this.loading = null;
+        throw error;
+      });
+    }
     return this.loading;
   }
+
   watch() {
-    if (this.refs.length || typeof this.app.vault?.on !== "function") return;
-    const changed = (file, oldPath) => {
-      if (this.disposed) return;
-      if (oldPath && this.name(oldPath)) void this.forget(oldPath);
-      if (file?.path && this.name(file.path)) void this.read(file.path);
+    if (this.refs.length || !this.app?.vault?.on) return;
+    const vault = this.app.vault;
+    const changed = path => { if (this.nameOf(path)) void this.read(path, { report: true }); };
+    const renamed = (file, oldPath) => {
+      if (this.nameOf(oldPath)) this.removed(oldPath);
+      if (this.nameOf(file?.path)) void this.read(file.path, { report: true });
     };
-    for (const event of ["create", "modify", "rename"]) this.refs.push(this.app.vault.on(event, changed));
-    this.refs.push(this.app.vault.on("delete", file => { if (!this.disposed && file?.path && this.name(file.path)) void this.forget(file.path); }));
+    this.refs.push(
+      vault.on("create", file => changed(file?.path)),
+      vault.on("modify", file => changed(file?.path)),
+      vault.on("delete", file => { if (this.nameOf(file?.path)) this.removed(file.path); }),
+      vault.on("rename", renamed),
+      vault.on("raw", path => changed(path)),
+    );
   }
-  // An unreadable, oversized or invalid file counts as empty; it never breaks the consumer.
-  async read(path, notify = true) {
-    const name = this.name(path);
-    if (!name || this.disposed) return;
+
+  async read(path, { report = true } = {}) {
+    if (this.disposed) return;
+    const name = this.nameOf(path);
+    const adapter = this.app?.vault?.adapter;
+    if (!name || !adapter) return;
+
     const generation = (this.generations.get(name) || 0) + 1;
     this.generations.set(name, generation);
-    let file = null;
+    const stale = () => this.disposed || this.generations.get(name) !== generation;
+    const isOwn = name === this.fileName;
+
     try {
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
-      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Account state file too large.");
-      // This device's own write comes back as a vault event: the file holds what memory holds, so it is not read
-      // (its stat is the written one) or at least not parsed and folded again (its text is the written one).
-      const own = name === this.fileName && this.ownText !== null;
-      if (own && stat && this.ownStat && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime) return;
-      const raw = await this.adapter.read(path);
-      if (own && raw === this.ownText) return;
-      if (raw.length > MAX_BYTES) throw new Error("Account state file too large.");
-      file = validateFile(JSON.parse(raw), name);
-      if (file.login !== this.login) file = null;
-    } catch { file = null; }
-    if (this.disposed || this.generations.get(name) !== generation) return;
-    const entries = new Map();
-    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
-    if (name === this.fileName) {
-      // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
-      const seeded = new Set();
-      for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) { this.own.set(key, { value: entry.value, at: entry.at }); seeded.add(key); }
-      if (notify) this.fold(false, seeded); return;
+      assertPhysicalPath(adapter.getBasePath?.(), path);
+      if (!(await adapter.exists(path))) {
+        if (!stale()) {
+          if (isOwn) this.readOnly = false;
+          this.removed(path);
+        }
+        return;
+      }
+      const stat = typeof adapter.stat === "function" ? await adapter.stat(path) : null;
+      if (stale()) return;
+      if (isOwn && this.ownStat && stat && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime) return;
+      if (stat && stat.size > MAX_BYTES) {
+        if (isOwn) {
+          this.enterReadOnly("State file exceeds the 1 MiB limit and is now read-only.");
+        }
+        return;
+      }
+      const text = await adapter.read(path);
+      if (stale()) return;
+      if (isOwn && text === this.ownText) return;
+      if (utf8Bytes(text) > MAX_BYTES) {
+        if (isOwn) {
+          this.enterReadOnly("State file exceeds the 1 MiB UTF-8 byte limit and is now read-only.");
+        }
+        return;
+      }
+      const parsed = validateStateFile(JSON.parse(text), name, { requireLogin: Boolean(this.login) });
+      if (this.login && parsed.login !== this.login) return;
+
+      const entries = new Map();
+      const nowMs = this.clock();
+      const ceiling = nowMs + (isOwn ? FUTURE : FUTURE - REMOTE_CEILING_BUFFER);
+      for (const [key, entry] of Object.entries(parsed.entries)) {
+        const at = Math.min(entry[1], ceiling);
+        const item = { value: entry[0], at };
+        if (this.keepEntry(key, item, nowMs)) entries.set(key, item);
+      }
+
+      if (isOwn) {
+        this.ownText = text;
+        this.ownStat = stat || null;
+        this.readOnly = false;
+        const fromOwn = new Map();
+        for (const [key, entry] of entries) {
+          const current = this.own.get(key);
+          if (!current || entry.at > current.at) {
+            this.own.set(key, entry);
+            fromOwn.set(key, entry);
+          }
+        }
+        if (fromOwn.size) {
+          const changed = this.applyFold(fromOwn.keys());
+          if (report && changed.size) this.onChange(changed);
+        }
+        return;
+      }
+
+      const previous = this.others.get(name);
+      this.others.set(name, entries);
+      const changed = this.applyFold(changedKeys(previous, entries));
+      if (report && changed.size) this.onChange(changed);
+    } catch (error) {
+      if (isOwn && report) this.fail(error);
     }
-    const before = this.others.get(name);
-    this.others.set(name, entries);
-    if (notify) this.fold(true, changedKeys(before, entries));
   }
-  async forget(path) {
-    const name = this.name(path);
-    if (!name || name === this.fileName) return;
+
+  removed(path) {
+    const name = this.nameOf(path);
+    if (!name) return;
     this.generations.set(name, (this.generations.get(name) || 0) + 1);
-    const gone = this.others.get(name);
-    if (this.others.delete(name)) this.fold(true, new Set(gone.keys()));
-  }
-  // Recomputes the merged view; reports the keys whose value changed when other files caused it. With `keys` only those
-  // keys are merged again (a write or one changed file touches few of up to 20,000); once a day, and without `keys`,
-  // everything is, which also lets entries that expired meanwhile go.
-  fold(remote = false, keys = null) {
-    const now = this.clock(), changed = new Set();
-    if (keys && now - this.foldedAt < DAY) {
-      for (const key of keys) {
-        const mine = this.own.get(key);
-        let top = mine && !this.expired(key, mine.at) ? { ...mine, device: this.device } : undefined;
-        for (const entries of this.others.values()) { const entry = entries.get(key); if (entry && !this.expired(key, entry.at) && newer(entry, top)) top = entry; }
-        if (JSON.stringify(this.merged.get(key)?.value ?? null) !== JSON.stringify(top?.value ?? null)) changed.add(key);
-        if (top) this.merged.set(key, top); else this.merged.delete(key);
-      }
-    } else {
-      const next = new Map();
-      const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
-      for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
-      for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
-      for (const key of new Set([...this.merged.keys(), ...next.keys()])) {
-        const a = this.merged.get(key), b = next.get(key);
-        if (JSON.stringify(a?.value ?? null) !== JSON.stringify(b?.value ?? null)) changed.add(key);
-      }
-      this.merged = next; this.foldedAt = now;
+    if (name === this.fileName) {
+      this.ownText = null;
+      this.ownStat = null;
+      this.readOnly = false;
+      return;
     }
-    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+    const previous = this.others.get(name);
+    if (!previous) return;
+    this.others.delete(name);
+    const changed = this.applyFold(previous.keys());
+    if (changed.size) this.onChange(changed);
+  }
+
+  fold(time = this.clock()) {
+    this.merged.clear();
+    this.foldedAt = time;
+    this.applyFold(this.allKeys(), time);
+  }
+
+  allKeys() {
+    const keys = new Set(this.own.keys());
+    for (const entries of this.others.values()) {
+      for (const key of entries.keys()) keys.add(key);
+    }
+    return keys;
+  }
+
+  applyFold(keys, time = this.clock()) {
+    const changed = new Set();
+    for (const key of keys) {
+      let winner = null;
+      const own = this.own.get(key);
+      if (own && this.keepEntry(key, own, time)) {
+        winner = { value: own.value, at: own.at, device: this.device };
+      }
+      for (const [name, entries] of this.others) {
+        const entry = entries.get(key);
+        if (!entry || !this.keepEntry(key, entry, time)) continue;
+        const candidate = { value: entry.value, at: entry.at, device: FILE.exec(name)[2] };
+        if (newer(candidate, winner)) winner = candidate;
+      }
+      const previous = this.merged.get(key);
+      if (winner) this.merged.set(key, winner);
+      else this.merged.delete(key);
+      if (!sameEntry(winner, previous) || winner?.device !== previous?.device) changed.add(key);
+    }
     return changed;
   }
 
-  // Merged reads. A deleted key reads as undefined.
-  get(key) { const entry = this.merged.get(key); return entry && entry.value !== null ? entry.value : undefined; }
-  has(key) { return this.get(key) !== undefined; }
-  stamp(key) { return this.merged.get(key)?.at || 0; }
-  // Map(key -> { value, at, device }) of the live keys that start with `prefix`.
+  trimMerged() {
+    const time = this.clock();
+    if (time - this.foldedAt < DAY) return;
+    this.foldedAt = time;
+    for (const [key, entry] of this.merged) {
+      if (!this.keepEntry(key, entry, time)) this.merged.delete(key);
+    }
+  }
+
+  get(key) {
+    this.trimMerged();
+    const entry = this.merged.get(key);
+    if (!entry || !this.keepEntry(key, entry, this.clock())) return undefined;
+    return entry.value === null ? undefined : entry.value;
+  }
+
+  has(key) {
+    return this.get(key) !== undefined;
+  }
+
+  stamp(key) {
+    this.trimMerged();
+    const entry = this.merged.get(key);
+    return entry && this.keepEntry(key, entry, this.clock()) && entry.value !== null ? entry.at : 0;
+  }
+
   entries(prefix = "") {
+    this.trimMerged();
+    const time = this.clock();
     const out = new Map();
-    for (const [key, entry] of this.merged) if (entry.value !== null && key.startsWith(prefix)) out.set(key, entry);
+    for (const [key, entry] of this.merged) {
+      if ((!prefix || key.startsWith(prefix)) && this.keepEntry(key, entry, time) && entry.value !== null) {
+        out.set(key, entry.value);
+      }
+    }
     return out;
   }
 
-  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
-  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
-  // the merged value is ignored, so the newer one stays.
-  set(key, value, at) { return this.setMany({ [key]: value }, at); }
-  delete(key, at) { return this.setMany({ [key]: null }, at); }
-  // Refreshes the time of a live key so retention keeps it (at most once a day).
-  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
+  set(key, value, at) {
+    return this.setMany([[key, value]], at);
+  }
+
   setMany(values, at) {
-    if (this.disposed || !isObject(values)) return false;
-    const explicit = at !== undefined && at !== null, now = this.clock();
-    const changed = new Set();
-    for (const [key, value] of Object.entries(values)) {
-      if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
-      if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
-      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
-      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
-      if (explicit && current && current.at > stamp) continue;
-      if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
-        // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
-        if (stamp - current.at < DAY) continue;
-      }
-      this.own.set(key, { value, at: stamp }); changed.add(key);
+    if (this.disposed) return this;
+    if (this.readOnly) {
+      const err = new Error("State file is read-only because the persisted file exceeds 1 MiB.");
+      this.fail(err);
+      throw err;
     }
-    if (!changed.size) return false;
-    this.fold(false, changed);
-    this.schedule();
-    return true;
-  }
-  schedule() {
-    this.dirty = true;
-    // A new write does not wait for a pending retry: it is written after the usual pause, with what waited.
-    if ((this.timer && !this.retrying) || this.disposed) return;
-    clearTimeout(this.timer); this.retrying = false;
-    this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.debounce);
-  }
-  // Writes this device's file now if anything changed. The text goes to a temporary name first (`*.tmp` stays out of
-  // Git), then replaces the file in one rename, so a reader never sees half a file.
-  // A write that fails is tried again by itself (RETRY_MS), so a mark never waits for the member's next action; the
-  // failure is reported once, not once per attempt.
-  flush() {
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    this.retrying = false;
-    this.writing = this.writing.then(async () => {
-      if (!this.dirty) return;
-      this.dirty = false;
-      const now = this.clock();
-      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
-      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
-      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
-      // once per session through onError, and the newest marks always stay.
-      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
-      const byAge = [...this.own].filter(([key]) => !kept(key))
-        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
-      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
-      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
-      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
-        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
+    const items = values instanceof Map ? [...values] : Array.isArray(values) ? values : Object.entries(values || {});
+    if (!items.length) return this;
+    const explicit = at !== undefined && at !== null;
+    const nowMs = this.clock();
+    const time = clampAt(explicit ? at : nowMs, nowMs);
+
+    for (const [key, value] of items) {
+      if (typeof key !== "string" || !KEY.test(key)) throw new Error("Invalid state key.");
+      if (!validValue(value)) throw new Error("Invalid state value.");
+    }
+    let changed = false;
+    const keys = [];
+    for (const [key, value] of items) {
+      const current = this.own.get(key);
+      const currentMerged = explicit ? null : this.merged.get(key);
+      if (current && current.at >= time && (!currentMerged || current.at >= currentMerged.at) && sameEntry(current, { value, at: current.at })) {
+        continue;
       }
-      const keys = [...this.own.keys()].sort(), entries = {};
-      for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
-      const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
-      // One entry per line, keys sorted: a change touches only its own lines in Git.
-      const lines = keys.map(key => line([key, this.own.get(key)]));
-      const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
-      if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
-      await this.writeText(text);
-      if (dropped) this.fold();
-      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
-      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
-      this.lastError = null; this.failures = 0;
-    }).catch(error => {
-      this.dirty = true;
-      if (!this.failures || this.lastError?.message !== error?.message) this.report(error);
-      this.lastError = error;
-      if (!this.timer && !this.disposed) { this.retrying = true; this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, RETRY_MS[Math.min(this.failures, RETRY_MS.length - 1)]); }
-      this.failures++;
+      const baseline = Math.max(time, current ? current.at + 1 : 0, currentMerged ? currentMerged.at + 1 : 0);
+      const next = { value, at: Math.min(baseline, nowMs + FUTURE) };
+      this.own.set(key, next);
+      keys.push(key);
+      changed = true;
+    }
+    if (!changed) return this;
+    this.applyFold(keys);
+    this.dirty = true;
+    this.failures = 0;
+    this.retrying = false;
+    this.schedule(this.debounce);
+    return this;
+  }
+
+  delete(key, at) {
+    return this.set(key, null, at);
+  }
+
+  touch(key, at) {
+    const value = this.get(key);
+    return value === undefined ? this : this.set(key, value, at);
+  }
+
+  enterReadOnly(message) {
+    this.readOnly = true;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.dirty = false;
+    this.retrying = false;
+    if (message) this.fail(new Error(message));
+  }
+
+  schedule(delay) {
+    if (this.disposed || this.readOnly || this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush().catch(() => {});
+    }, delay);
+    this.timer?.unref?.();
+  }
+
+  async flush() {
+    if (this.disposed) return;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.readOnly) {
+      this.dirty = false;
+      this.retrying = false;
+      await this.writing;
+      return;
+    }
+    if (!this.dirty) return this.writing;
+    this.dirty = false;
+    let failed;
+    let hasError = false;
+    const run = this.writing.then(() => this.write());
+    const queued = run.catch(error => {
+      failed = error;
+      hasError = true;
+      this.fail(error);
+      if (this.readOnly) {
+        this.dirty = false;
+        this.retrying = false;
+      } else {
+        this.dirty = true;
+        this.retrying = true;
+        this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]);
+      }
     });
-    return this.writing;
+    // Keep the serialization chain fulfilled so subsequent retries, no-op flushes, and dispose never inherit a stale failure.
+    this.writing = queued;
+    await queued;
+    if (hasError) throw failed;
   }
-  report(error, level = "error") {
-    console[level]("Orbit account state", error);
-    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
+
+  fail(error) {
+    this.lastError = error instanceof Error ? error : new Error(String(error));
+    try { this.onError(this.lastError); } catch { /* Listener errors never break state writes. */ }
   }
-  async writeText(text) {
-    const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
+
+  pruneOwn(time = this.clock()) {
+    this.trimmed = false;
+    let entries = [...this.own].filter(([key, entry]) => this.keepEntry(key, entry, time));
+    this.own = new Map(entries);
+    if (entries.length > MAX_ENTRIES) {
+      const kept = entries.filter(([key, entry]) => this.isImmortal(key, entry));
+      if (kept.length > MAX_ENTRIES) {
+        this.readOnly = true;
+        throw new Error("Immortal state entries alone exceed the maximum entry limit.");
+      }
+      const candidates = entries
+        .filter(([key, entry]) => !this.isImmortal(key, entry))
+        .sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at);
+      const room = Math.max(0, MAX_ENTRIES - kept.length);
+      entries = [...kept, ...candidates.slice(Math.max(0, candidates.length - room))];
+      this.own = new Map(entries);
+      this.trimmed = true;
+    }
+
+    const encode = list => {
+      const payload = { schema: SCHEMA };
+      if (this.login) payload.login = this.login;
+      payload.namespace = this.namespace;
+      payload.device = this.device;
+      payload.entries = {};
+      const sorted = [...list].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      for (const [k, entry] of sorted) payload.entries[k] = [entry.value, entry.at];
+      return `${JSON.stringify(payload)}\n`;
+    };
+
+    let text = encode(entries);
+    if (utf8Bytes(text) > FIT_BYTES) {
+      const kept = entries.filter(([key, entry]) => this.isImmortal(key, entry));
+      const baseText = encode(kept);
+      let used = utf8Bytes(baseText);
+      if (used > MAX_BYTES) {
+        this.readOnly = true;
+        throw new Error("Immortal state entries alone exceed the 1 MiB file limit.");
+      }
+      const candidates = entries
+        .filter(([key, entry]) => !this.isImmortal(key, entry))
+        .sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at);
+      const selected = [...kept];
+      const rejected = [];
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        const pair = candidates[i];
+        const est = utf8Bytes(JSON.stringify(pair[0])) + utf8Bytes(JSON.stringify([pair[1].value, pair[1].at])) + 2;
+        if (used + est <= FIT_BYTES) {
+          used += est;
+          selected.push(pair);
+        } else {
+          rejected.push(pair);
+          this.trimmed = true;
+        }
+      }
+      while (utf8Bytes(text = encode(selected)) > FIT_BYTES && selected.length > kept.length) {
+        selected.pop();
+        this.trimmed = true;
+      }
+      this.own = new Map(selected);
+    }
+
+    if (utf8Bytes(text) > MAX_BYTES) {
+      this.readOnly = true;
+      throw new Error("Serialized state file exceeds the 1 MiB limit.");
+    }
+    if (this.trimmed) this.fail(new Error("State file exceeded its size budget; old entries were trimmed."));
+    return text;
+  }
+
+  async write() {
+    if (this.readOnly) {
+      throw new Error("State file is read-only because the persisted file exceeds 1 MiB.");
+    }
+    const adapter = this.app?.vault?.adapter;
+    const path = this.path;
+    if (!adapter) return;
+    const base = adapter.getBasePath?.();
     assertPhysicalPath(base, path);
-    for (const folder of [ACCOUNTS_ROOT_OF(), this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
-    try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
-    this.ownText = text; this.ownStat = null;
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const folder = parts.slice(0, i).join("/");
+      if (!(await adapter.exists(folder))) await adapter.mkdir(folder);
+    }
+
+    const text = this.pruneOwn();
+    try {
+      if (await adapter.exists(path) && await adapter.read(path) === text) return;
+    } catch { /* Rewritten below. */ }
+
+    this.ownText = text;
+    this.ownStat = null;
     let written = false;
     if (base) {
-      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
       try {
-        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
+        const fs = require("node:fs");
+        const paths = require("node:path");
+        const target = paths.join(base, ...path.split("/"));
+        const temporary = `${target}.tmp`;
         await fs.promises.writeFile(temporary, text, "utf8");
-        try { await fs.promises.rename(temporary, target); written = true; }
-        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
-      } catch { written = false; }
+        try {
+          await fs.promises.rename(temporary, target);
+          written = true;
+        } finally {
+          if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {});
+        }
+      } catch {
+        written = false;
+      }
     }
     if (!written) await adapter.write(path, text);
     this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
-    try { this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(path) || null : null; } catch { this.ownStat = null; }
+    try {
+      this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(path) || null : null;
+    } catch {
+      this.ownStat = null;
+    }
+    if (!this.trimmed && !this.readOnly) this.lastError = null;
+    this.failures = 0;
+    this.retrying = false;
   }
-  // Writes what is pending, then stops watching. A consumer calls it on unload and when the actor changes.
+
   async dispose() {
     if (this.disposed) return;
-    try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
-    this.disposed = true; LIVE.delete(this);
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
-    this.refs = []; this.others.clear(); this.merged.clear();
+    try {
+      if (this.dirty && !this.readOnly) await this.flush();
+      else await this.writing;
+    } catch { /* Error captured via onError / lastError. */ }
+    this.disposed = true;
+    LIVE.delete(this);
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    for (const ref of this.refs) {
+      try { this.app.vault.offref(ref); } catch { /* Already unregistered. */ }
+    }
+    this.refs = [];
+    this.others.clear();
+    this.merged.clear();
   }
 }
 
-// This device's ID: Orbit Identity's (it also names the device readiness record), else the same local-storage key.
-function deviceIdOf(app) {
-  try { const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* Identity not ready. */ }
-  try {
-    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
-    return DEVICE.test(stored || "") ? stored : null;
-  } catch { return null; }
+function reloadLiveStates(predicate = null) {
+  const list = [...LIVE].filter(state => !predicate || predicate(state));
+  return Promise.all(list.map(state => state.reload().catch(() => {})));
 }
 
-// Every live account state of this bundle, so a store layout switch reloads them all (reloadAccountStates).
-const LIVE = new Set();
-function reloadAccountStates() { return Promise.all([...LIVE].map(state => state.reload().catch(() => {}))); }
-module.exports = { AccountState, reloadAccountStates, accountFolder, accountPath, validateFile, deviceIdOf };
-// Read at access time: the place follows the vault's store layout.
-Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });
+module.exports = {
+  ReplicatedState,
+  reloadLiveStates,
+  validateStateFile,
+  utf8Bytes,
+  SCHEMA,
+  MAX_BYTES,
+  FIT_BYTES,
+  MAX_ENTRIES,
+  MAX_VALUE,
+  FUTURE,
+  DEVICE,
+  LOGIN,
+  NAMESPACE,
+};
 
 },
 "orbit-collab-core/comment-reactions.js": (module, exports) => {
@@ -18041,7 +24100,7 @@ module.exports = { reactionSummary };
 // 0.0.3 of Orbit Comments reject "selected" files and simply keep showing the earlier range. `anchorHash` binds the hint to one revision of the
 // thread's anchor, so a reattach retires every older hint whatever the writers' clocks say.
 const { safePath, digest, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+const { place, within } = __orbitUse("orbit-collab-core/store-layout.js");
 const { normalized, anchorHash } = __orbitUse("orbit-collab-core/comment-anchor.js");
 
 const HINTS_ROOT_OF = () => place("anchors");
@@ -18080,12 +24139,24 @@ function makeHint({ topicId, writer, device, source = "mapped", anchor, path, do
       quote: text.slice(from, to), prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) });
   } catch { return null; }
 }
-const fileName = path => typeof path === "string" && path.startsWith(`${HINTS_ROOT_OF()}/`) ? path.slice(HINTS_ROOT_OF().length + 1) : "";
+const fileName = path => {
+  const root = HINTS_ROOT_OF();
+  return typeof path === "string" && path.length > root.length && within(path, root) ? path.slice(root.length + 1) : "";
+};
+async function ensureDir(adapter, folder) {
+  if (await adapter.exists(folder)) return;
+  let current = "";
+  for (const part of String(folder).split("/").filter(Boolean)) {
+    current = current ? `${current}/${part}` : part;
+    if (!await adapter.exists(current)) { try { await adapter.mkdir(current); } catch { /* Created meanwhile. */ } }
+  }
+}
 
 // The hints of the vault, kept in memory and updated from vault events. `onChange` runs after any change.
 class AnchorHints {
   constructor(app, { onChange = () => {} } = {}) {
     this.app = app; this.onChange = onChange; this.byTopic = new Map(); this.loading = null; this.disposed = false;
+    this.epoch = 0;
     // Reads of one file may finish out of order: only the newest started read may store its result.
     this.generations = new Map();
     // A counter per thread that moves whenever one of its hints changes, so the service re-resolves only those threads.
@@ -18109,19 +24180,26 @@ class AnchorHints {
     this.bump(match[1]);
     return true;
   }
+  /** Drop cached hint state so the next load scans the current store layout cleanly. */
+  reset() {
+    this.epoch++; this.byTopic.clear(); this.revisions.clear(); this.generations.clear(); this.loading = null;
+  }
   // Reads every hint once, a few files at a time; later changes arrive through `changed`.
   load() {
-    if (!this.loading) this.loading = (async () => {
-      if (this.disposed || !await this.adapter.exists(HINTS_ROOT_OF())) return;
-      const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(path => FILE.test(fileName(path)));
-      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
-      if (!this.disposed) this.onChange();
-    })().catch(() => { this.loading = null; });
+    if (!this.loading) {
+      const epoch = this.epoch;
+      this.loading = (async () => {
+        if (this.disposed || this.epoch !== epoch || !await this.adapter.exists(HINTS_ROOT_OF())) return;
+        const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(path => FILE.test(fileName(path)));
+        for (let index = 0; index < files.length && !this.disposed && this.epoch === epoch; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
+        if (!this.disposed && this.epoch === epoch) this.onChange();
+      })().catch(() => { if (this.epoch === epoch) this.loading = null; });
+    }
     return this.loading;
   }
   // An oversized, invalid, unreadable or orphan-named file is ignored (and forgotten if it held a hint before).
   async read(path, notify = true) {
-    const name = fileName(path);
+    const name = fileName(path), epoch = this.epoch;
     if (!FILE.test(name) || this.disposed) return;
     const generation = (this.generations.get(name) || 0) + 1;
     this.generations.set(name, generation);
@@ -18134,7 +24212,7 @@ class AnchorHints {
       if (raw.length > MAX_BYTES) throw new Error("Hint too large.");
       hint = validateHint(JSON.parse(raw), name);
     } catch { hint = null; }
-    if (this.disposed || this.generations.get(name) !== generation) return;
+    if (this.disposed || this.epoch !== epoch || this.generations.get(name) !== generation) return;
     const changed = hint ? this.set(name, hint) : this.drop(name);
     if (changed && notify) this.onChange();
   }
@@ -18152,12 +24230,13 @@ class AnchorHints {
     const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`;
     const base = adapter.getBasePath?.();
     assertPhysicalPath(base, path);
-    if (!await adapter.exists(HINTS_ROOT_OF())) { try { await adapter.mkdir(HINTS_ROOT_OF()); } catch { /* Created meanwhile. */ } }
+    await ensureDir(adapter, HINTS_ROOT_OF());
     let written = false;
     if (base) {
       // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
       try {
         const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
+        await fs.promises.mkdir(paths.dirname(target), { recursive: true });
         await fs.promises.writeFile(temporary, text, "utf8");
         try { await fs.promises.rename(temporary, target); written = true; }
         finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
@@ -18171,14 +24250,16 @@ class AnchorHints {
   }
   // Removes one hint file: this device's own when it no longer serves, or any device's under the service's clean-up rules
   // (comments.js cleanHints).
-  async remove(topicId, writer, device) {
+  async remove(topicId, writer, device, { notify = true } = {}) {
     const path = hintPath(topicId, writer, device), name = fileName(path);
     assertPhysicalPath(this.adapter.getBasePath?.(), path);
     this.generations.set(name, (this.generations.get(name) || 0) + 1);
     if (await this.adapter.exists(path)) await this.adapter.remove(path);
-    if (this.drop(name)) this.onChange();
+    const dropped = this.drop(name);
+    if (dropped && notify) this.onChange();
+    return dropped;
   }
-  dispose() { this.disposed = true; this.byTopic.clear(); this.revisions.clear(); }
+  dispose() { this.disposed = true; this.epoch++; this.byTopic.clear(); this.revisions.clear(); this.generations.clear(); this.loading = null; }
 }
 module.exports = { AnchorHints, hintPath, validateHint, makeHint, canonicalTime };
 // Read at access time: the place follows the vault's store layout.
@@ -18189,7 +24270,9 @@ Object.defineProperty(module.exports, "HINTS_ROOT", { get: HINTS_ROOT_OF, enumer
 const __orbitCache = new Map();
 function __orbitUse(id) {
   if (__orbitCache.has(id)) return __orbitCache.get(id).exports;
-  const instance = { exports: {} }; __orbitCache.set(id, instance);
-  __orbitModules[id](instance, instance.exports); return instance.exports;
+  const instance = { exports: {} };
+  __orbitCache.set(id, instance);
+  __orbitModules[id](instance, instance.exports);
+  return instance.exports;
 }
 module.exports = __orbitUse("orbit-comments/src/plugin.js");

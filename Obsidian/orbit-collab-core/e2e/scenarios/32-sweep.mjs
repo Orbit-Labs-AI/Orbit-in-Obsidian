@@ -141,7 +141,7 @@ function audit(selectors, kit, exceptions, board = false) {
 
 export default {
   name: 'sweep', fixture: 'teamhub', devices: ['maint'], timeout: 900000,
-  title: 'Kit sweep: Decisions, threads, reminders, the Bases view, Projects and Diagrams on the UI kit in light and dark, with the kit-class audit and the hooks',
+  title: 'Kit sweep: Decisions, threads, reminders, Projects and Diagrams on the UI kit in light and dark, with the kit-class audit, retired Bases check and hooks',
   async run(ctx) {
     const host = ctx.hosts.maint;
     await waitSynced(host);
@@ -392,34 +392,15 @@ export default {
       } else ctx.note(`the reminders dialog did not open (${reminders})`);
       await closeAll(host);
 
-      // ----- 7d. The Orbit Board view of a Base (bases-view.js): a Base with the task notes' filters and only that view.
-      // The view lists managed task notes inside the store's tasks folder (records/tasks), as tasks.base does; tasks of
-      // this build live in the members' task files, so in this vault it draws the kit's empty state instead of rows.
-      const based = await host.eval(async folder => {
-        const app = window.app, bases = app.internalPlugins?.plugins?.bases;
-        if (bases && !bases.enabled) await bases.enable?.(true);
-        const source = app.vault.getFiles().find(file => /(^|\/)records\/tasks\.base$/i.test(file.path));
-        if (!source) return 'no tasks.base in the store';
-        const text = (await app.vault.read(source)).replace(/views:[\s\S]*$/, 'views:\n  - type: orbit-board\n    name: Board\n');
-        const path = `${folder}/任务看板.base`;
-        const file = app.vault.getAbstractFileByPath(path) || await app.vault.create(path, text);
-        await app.workspace.getLeaf(false).openFile(file);
-        return true;
-      }, FOLDER);
-      if (based === true && await waitFor(host, '.orbit-bases-view .orbit-bases-row, .orbit-bases-view .orbit-ui-empty')) {
-        await sleep(400);
-        // The pointer on the first row shows its button that opens the task's note.
-        const point = await host.eval(() => { const box = document.querySelector('.orbit-bases-view .orbit-bases-row')?.getBoundingClientRect(); return box ? { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) } : null; });
-        if (point) { await host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' }); await sleep(300); }
-        hooks.bases = await host.eval(() => {
-          const view = document.querySelector('.orbit-bases-view'), row = view.querySelector('.orbit-bases-row');
-          return { rows: view.querySelectorAll('.orbit-bases-row').length, chip: row?.querySelector('.orbit-ui-chip')?.textContent || '', open: Boolean(row?.querySelector('button.orbit-ui-icon-btn')),
-            empty: view.querySelector('.orbit-ui-empty')?.textContent.trim() || '' };
-        });
-        if (!hooks.bases.rows) ctx.note(`the Base lists no task note: tasks of this build live in the members' task files, outside the store's tasks folder that the view and tasks.base read (${hooks.bases.empty})`);
-        await shots(ctx, host, 'bases'); await zoom(ctx, host, 'bases', '.orbit-bases-view');
-        await sweep('bases view', '.orbit-bases-view');
-      } else ctx.note(`the Orbit Board view of a Base did not draw (${based === true ? await host.eval(() => document.querySelector('.workspace-leaf.mod-active .view-content')?.textContent?.slice(0, 120) || 'no view') : based})`);
+      // ----- 7d. S4-04: Bases task view & generated tasks.base are retired; verify neither exists in the vault or Board.
+      hooks.bases = await host.eval(() => {
+        const app = window.app;
+        const tasksBaseFiles = app.vault.getFiles().filter(file => /(^|\/)tasks\.base$/i.test(file.path)).map(file => file.path);
+        const boardBaseCommands = Object.keys(app.commands?.commands || {}).filter(id => id.startsWith('orbit-board:') && /base/i.test(id));
+        const registeredViews = app.internalPlugins?.plugins?.bases?.instance?.views;
+        const hasBoardBaseView = Boolean(registeredViews && typeof registeredViews === 'object' && Object.hasOwn(registeredViews, 'orbit-board'));
+        return { tasksBaseFiles, boardBaseCommands, hasBoardBaseView };
+      });
       await host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4, button: 'none' }).catch(() => {});
 
       // ----- 8. Orbit Projects: the list, an item, Connect GitHub, Publish.
@@ -725,8 +706,10 @@ export default {
       ctx.check('the comment popover\'s close button is a quiet kit button and closes the popover', hooks.popover?.quiet === true && hooks.popoverClosed === true, { ...hooks.popover, closed: hooks.popoverClosed });
       ctx.check('the reminders dialog draws Open item and Acknowledge as small kit buttons (secondary, then quiet)', hooks.reminders?.rows >= 1 && hooks.reminders.buttons.length === 2
         && hooks.reminders.buttons.every(name => /\borbit-ui-btn\b/.test(name) && /\bmod-small\b/.test(name)) && !/\bmod-quiet\b/.test(hooks.reminders.buttons[0]) && /\bmod-quiet\b/.test(hooks.reminders.buttons[1]), hooks.reminders);
-      ctx.check('the Orbit Board view of a Base draws on the kit: rows with the state in words and the note\'s button, or the kit\'s empty state when no task note sits in the store\'s tasks folder',
-        hooks.bases?.rows >= 1 ? Boolean(hooks.bases.chip) && hooks.bases.open : Boolean(hooks.bases?.empty), hooks.bases);
+      ctx.check('retired Bases task view (S4-04): no tasks.base file and no orbit-board Base command or custom view',
+        Array.isArray(hooks.bases?.tasksBaseFiles) && hooks.bases.tasksBaseFiles.length === 0
+          && Array.isArray(hooks.bases?.boardBaseCommands) && hooks.bases.boardBaseCommands.length === 0
+          && hooks.bases?.hasBoardBaseView === false, hooks.bases);
       ctx.check('New decision names its fields with data-field', ['title', 'options', 'mode', 'deadline', 'priority', 'quorum', 'permission'].every(name => hooks.createFields?.includes(name)), hooks.createFields);
       ctx.check('the quick vote\'s primary button carries its shortcut as the kit\'s hint', hooks.kbd === true, hooks.kbd);
       ctx.check('Connect GitHub has data-source on its rows (token, gh, git)', JSON.stringify(hooks.sources) === JSON.stringify(['token', 'gh', 'git']), hooks.sources);
