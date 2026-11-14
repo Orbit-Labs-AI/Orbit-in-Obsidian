@@ -1,5 +1,5 @@
 "use strict";
-const { t } = require("../../orbit-collab-core/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 // Preferences in this plugin's data.json, never written to the journal. Orbit Sync can share them as team settings
 // (tools/obsidian/sync.json); a change it writes applies live through the plugin's onExternalSettingsChange.
 // marginAutoFold folds the margin to markers at the right edge while it is not in use (off: always open, as before).
