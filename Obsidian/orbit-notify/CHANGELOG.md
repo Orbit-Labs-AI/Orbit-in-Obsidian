@@ -3,8 +3,9 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.10).
 
+- **The statistics dashboard comes from the shared core (0.1.0-dev.10).** The board shell and its tiles (`orbit-core/stats/stats-view.js`, `stats-widgets.js`), the charts and widgets (`orbit-core/ui/ui-charts.js`, `ui-widgets.js`) and the windowed list are shared with Orbit Personal; `src/stats-view.js` and `src/stats-widgets.js` only re-export them, and `src/stats-team.js` keeps the team's model. Tiles, numbers, texts and styles are the same as in 0.1.0-dev.9.
 - **8x to 67x faster inbox, activity feed, and statistics interactions, plus startup readiness fixes (0.1.0-dev.9).** Cached row digests and pooled DOM rows in `ReminderView` (10.4x) and `BulletinView` (8.2x), accelerated CJK/Latin `termCounts` in `orbit-core/stats/stats.js` (4.8x), and pooled `scopedChart` instances with in-place row/table patching in `stats-widgets.js` so 365-day heatmap day clicks drop to 0.16 ms (67.1x) and member switches drop to 0.38 ms (27.9x). Extended startup readiness retry across `remindersReady` so fresh sessions log zero false `notify.failed` warnings.
 
 - **Two details of the statistics (after the 0.1.0-dev.7 incremental build, not in an installed build yet).** The count column of the active-hours table reads 次数 in Chinese again: the incremental build showed the English "Times". Obsidian's names for a note that has no name yet, such as Untitled or 未命名, give no keywords.

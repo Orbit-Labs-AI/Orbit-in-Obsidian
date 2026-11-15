@@ -3,8 +3,9 @@
 [English](CHANGELOG.md) | 简体中文
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.9）。开发版在设备记录中的构建号为 `<版本>+<日期>-dev[.N]`；0.1.0-dev.9 为 `0.0.9+2026.11.15-dev.9`。
+面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.10）。开发版在设备记录中的构建号为 `<版本>+<日期>-dev[.N]`；0.1.0-dev.10 为 `0.0.9+2026.11.16-dev.10`。
 
+- **任务关系图改用共享核心（0.1.0-dev.10）。** Identity 的任务关系检查通过 `orbit-collab-core/task-graph.js` 使用与 Orbit Personal 共用的 `Obsidian/orbit-core/tasks/task-graph.js` 引擎，提及和请求仍不进入正式任务关系；长列表使用 `orbit-core/ui/windowed-list.js`。结果和拒绝提示与 0.1.0-dev.9 相同。`BUILD` 为 `2026.11.16-dev.10`。
 - **二级索引日志查询、工作区扫描提速与 `remindersReady` 就绪门控（0.1.0-dev.9）。** 在 `core.js` 引入二级事件索引（`IndexedJournal`），使协作日志查询提速 21.5 倍；记忆化工作区元数据、属性区与目录权限求值（提速 4.1 至 9.0 倍）；并增加 `remindersReady` 就绪状态，消除启动阶段的误报提醒未就绪告警。
 
 - **指针在卡片上时，滚轮也能滚动面板（0.1.0-dev.7 增量构建）。** 在 Orbit Notify 的统计面板中，指针停在卡片上时，鼠标滚轮滚不动面板。组件库的卡片内容区是一个滚动容器，它的 `overscroll-behavior: contain` 把滚轮留在了卡片里。这条规则已经去掉：在卡片上滚动滚轮会滚动面板；卡片自身的内容比卡片长时，先滚动这些内容，再滚动面板。

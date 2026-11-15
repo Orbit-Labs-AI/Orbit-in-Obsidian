@@ -3,8 +3,9 @@
 [English](CHANGELOG.md) | 简体中文
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.9）。
+面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.10）。
 
+- **统计面板改用共享核心（0.1.0-dev.10）。** 面板外壳及各类卡片（`orbit-core/stats/stats-view.js`、`stats-widgets.js`）、图表与小组件（`orbit-core/ui/ui-charts.js`、`ui-widgets.js`）以及长列表与 Orbit Personal 共用；`src/stats-view.js` 和 `src/stats-widgets.js` 只转出这些模块，团队模型仍在 `src/stats-team.js`。卡片、数字、文字和样式与 0.1.0-dev.9 相同。
 - **收件箱、动态流与统计面板交互提速 8 至 67 倍，并消除启动未就绪误告警（0.1.0-dev.9）。** 在 `ReminderView`（提速 10.4 倍）与 `BulletinView`（提速 8.2 倍）中缓存行摘要并复用行节点，在 `orbit-core/stats/stats.js` 优化中英文分词（提速 4.8 倍），并在 `stats-widgets.js` 池化图表实例与就地差分更新表格，使 365 天热力图单日点击降至 0.16 毫秒（提速 67.1 倍）、成员切换降至 0.38 毫秒（提速 27.9 倍）；联动 `remindersReady` 消除启动阶段误报的 `notify.failed` 警告。
 
 - **统计的两处细节（在 0.1.0-dev.7 增量构建之后，尚未进入已安装的构建）。** 活跃时段表格的计数一列在中文界面下重新显示“次数”：增量构建里它显示成了英文“Times”。Obsidian 给还没有名字的笔记起的名字（比如 Untitled、未命名）不再产生关键词。

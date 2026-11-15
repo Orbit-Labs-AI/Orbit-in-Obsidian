@@ -1,5 +1,6 @@
 ---
 added: 2026-11-15
+updated: 2026-11-16
 origin: agent
 status: review
 ---
@@ -9,7 +10,7 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/architecture.md) · [Architecture & contracts reference](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code and is open for team review.
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.10, and is open for team review.
 
 **Orbit Collab** is engineered around two principles that rarely coexist in collaboration software: **instant local plain-text ownership** and **structured, tamper-evident team coordination**. This guide explains how the three-layer architecture keeps ten plugins cohesive without brittle coupling, how Git merges concurrent activity cleanly, and how security boundaries protect shared vaults and external repositories.
 
@@ -20,10 +21,10 @@ How does Orbit Tools share UI components, parsers, and build tooling across ten 
 ```mermaid
 flowchart TB
     accTitle: Orbit Collab three-layer package architecture
-    accDescr: Shows Orbit Core at the foundation feeding both Orbit Collab Core on the collaboration branch and standalone personal editions, with Orbit Collab Core coordinating the ten suite plugins.
+    accDescr: Shows Orbit Core at the foundation feeding both Orbit Collab Core on the collaboration branch and Orbit Personal on its own branch, which use the same Orbit Core files, with Orbit Collab Core coordinating the ten suite plugins.
 
     subgraph Layer1["Layer 1: Shared Foundation"]
-        Core["Orbit Core (runtime, UI, storage, markdown, stats, styles, bundler)"]
+        Core["Orbit Core (runtime, UI kit and charts, statistics dashboard, task graph, Split View core, storage, markdown, styles, bundler)"]
     end
 
     subgraph Layer2["Layer 2: Collaboration Coordinator"]
@@ -39,7 +40,7 @@ flowchart TB
         Content["Diagrams / Orbit Cards"]
     end
 
-    Personal["Orbit Personal (separate standalone branch)"]
+    Personal["Orbit Personal (own branch, same Orbit Core)"]
 
     Core --> CollabCore
     Core --> Personal
@@ -57,13 +58,15 @@ Each layer depends only downward, ensuring shared UI or storage improvements ben
 
 At the base sits **Orbit Core**, a zero-dependency toolkit built exclusively on Node built-ins and Obsidian's desktop APIs. It provides the CommonJS bundler, the capability registry, structured diagnostics with laptop-sleep detection, atomic file helpers, sanitized Markdown renderers, numeric scoring curves, locale catalogs, and modular design-system stylesheets.
 
+From 0.1.0-dev.10, Orbit Core also holds the larger parts that the team suite and Orbit Personal both show: the **Orbit Split View** explorer core and its stylesheet, the statistics dashboard with its widgets and charts, and the task-dependency graph. Each part exists once. The team suite connects it to the team's data through thin adapters, and Orbit Personal through its own. A fix or a speed-up in one of these parts therefore reaches both editions with their next builds, and a sync script (`scripts/sync-orbit-core.mjs`) keeps the `Obsidian/orbit-core/` folder byte-identical on both branches.
+
 ### 2. Orbit Collab Core (Suite Coordinator)
 
 Above the foundation sits **Orbit Collab Core**. Rather than running as an eleventh plugin inside Obsidian, it serves as the compile-time and CLI coordination layer: it defines the lockstep suite manifest, the version-2 collaboration directory schema, three-way prose and YAML helpers, and the local command-line bridge used by AI agents.
 
 ### 3. Ten Suite Plugins and the Orbit Personal Boundary
 
-At the top sit the ten installable Obsidian plugins. Every plugin compiles from modular source files into a single self-contained script with zero external npm packages. Meanwhile, **Orbit Personal** lives on its own branch and reuses **Orbit Core** to ship lightweight standalone plugins for solo vaults—keeping team roster and Git sync machinery completely out of single-user builds.
+At the top sit the ten installable Obsidian plugins. Every plugin compiles from modular source files into a single self-contained script with zero external npm packages. Meanwhile, **Orbit Personal** lives on its own branch and reuses the same **Orbit Core** files to ship lightweight standalone plugins for solo vaults—keeping team roster and Git sync machinery completely out of single-user builds.
 
 ## High Cohesion and Loose Coupling
 

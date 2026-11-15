@@ -1,5 +1,6 @@
 ---
 added: 2026-11-15
+updated: 2026-11-16
 origin: agent
 status: review
 ---
@@ -9,7 +10,7 @@ status: review
 [English](../../en-US/orbit-collab/architecture.md) | 简体中文 · [架构与契约规范（英文）](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，待人工审阅确认。
+> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，并按 0.1.0-dev.10 更新，待人工审阅确认。
 
 **Orbit Collab** 的工程设计围绕两个在传统协作软件中难以兼顾的目标展开：**毫秒级响应的本地纯文本所有权**，以及**结构化、可防篡改的多人协同治理**。本文将说明三层架构如何在十款插件之间保持高内聚与松耦合、本地优先的 Git 事件存储如何消除并发冲突，以及默认拒绝（Fail-Closed）的安全边界如何保护共享知识库与外部代码仓库。
 
@@ -20,10 +21,10 @@ Orbit Tools 如何在十款团队协作插件与独立的个人版产品线之�
 ```mermaid
 flowchart TB
     accTitle: Orbit Collab 三层模块架构图
-    accDescr: 展示底层的 Orbit Core 同时支撑协作分支的 Orbit Collab Core 与独立的个人版产品，再由 Orbit Collab Core 协调上层十款业务插件。
+    accDescr: 展示底层的 Orbit Core 同时支撑协作分支的 Orbit Collab Core 与独立分支的 Orbit Personal（两者共用同一份 Orbit Core），再由 Orbit Collab Core 协调上层十款业务插件。
 
     subgraph Layer1["第一层：共享基础层"]
-        Core["Orbit Core（运行时、UI 组件、存储、Markdown、统计、样式与打包器）"]
+        Core["Orbit Core（运行时、UI 组件与图表、统计面板、任务图、分栏视图核心、存储、Markdown、样式与打包器）"]
     end
 
     subgraph Layer2["第二层：协作协调层"]
@@ -39,7 +40,7 @@ flowchart TB
         Content["Diagrams / Orbit Cards"]
     end
 
-    Personal["Orbit Personal（独立个人版分支）"]
+    Personal["Orbit Personal（独立分支，共用同一份 Orbit Core）"]
 
     Core --> CollabCore
     Core --> Personal
@@ -57,13 +58,15 @@ flowchart TB
 
 最底层是 **Orbit Core**，一套零第三方运行时依赖的基础设施库，仅调用 Node 内置模块与 Obsidian 桌面端原生接口。它提供 CommonJS 单文件打包器、运行期能力注册总线、带休眠唤醒校准的结构化诊断模块、原子文件写入工具、安全脱敏的 Markdown 渲染器、活跃度评分数学模型、多语言词典以及模块化设计系统样式表。
 
+从 0.1.0-dev.10 起，团队套件与 Orbit Personal 都要显示的几大部件也只在 Orbit Core 中保留一份：**Orbit Split View** 的文件浏览核心及其样式表、统计面板及其小组件和图表、任务依赖图。团队套件通过轻量适配层把团队数据接入这些部件，Orbit Personal 也通过自己的适配层接入。因此，对这些部件的一次修复或提速，会随两个版本的下一次构建同时生效；同步脚本（`scripts/sync-orbit-core.mjs`）保证两个分支上的 `Obsidian/orbit-core/` 目录逐字节一致。
+
 ### 2. Orbit Collab Core（协作协调层）
 
 中间层是 **Orbit Collab Core**。它并非安装在 Obsidian 内的第十一款插件，而是编译期与命令行层的协调中枢：负责维护统一版本号的套件清单、第二代协作目录存储规范、正文与 YAML 三路合并辅助逻辑，以及供本地 AI Agent 调用的命令行桥接路由。
 
 ### 3. 十大业务插件与 Orbit Personal 边界
 
-最上层是十款独立安装的 Obsidian 插件。每款插件均由模块化源码直接打包为单一脚本，不引入任何外部 npm 运行时包。与此同时，**Orbit Personal** 位于独立产品分支，直接复用 **Orbit Core** 为单人知识库提供轻量插件，将团队花名册与多人同步逻辑彻底隔离在个人版产物之外。
+最上层是十款独立安装的 Obsidian 插件。每款插件均由模块化源码直接打包为单一脚本，不引入任何外部 npm 运行时包。与此同时，**Orbit Personal** 位于独立产品分支，直接复用同一份 **Orbit Core** 为单人知识库提供轻量插件，将团队花名册与多人同步逻辑彻底隔离在个人版产物之外。
 
 ## 高内聚与松耦合机制
 

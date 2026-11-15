@@ -3,8 +3,9 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.10).
 
+- **The task graph comes from the shared core (0.1.0-dev.10).** Task relations, the whiteboard's edges and layout and the checks of a new relation use the engine in `Obsidian/orbit-core/tasks/task-graph.js`, shared with Orbit Personal, through `orbit-collab-core/task-graph.js`, which keeps mention and request items out of formal relations; long lists use `orbit-core/ui/windowed-list.js`. Relations, layout and refusal texts are the same as in 0.1.0-dev.9.
 - **5.8x faster relevance and task rendering, plus group fold and drop-listener fixes (0.1.0-dev.9).** Memoized per-revision `relevance` sets and task row fingerprints (5.8x benchmark speedup), cleared stale fold attributes when grouped list containers reuse DOM elements, and cleaned up `acceptDrops` listeners cleanly across redraws.
 
 - **An update keeps the board open (0.1.0-dev.4).** Board closed its open tabs whenever it was unloaded, so every update through Orbit Sync closed an open board. The tab now stays and Obsidian opens it again when the plugin loads.

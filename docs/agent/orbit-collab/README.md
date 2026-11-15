@@ -9,7 +9,7 @@ Domain: Orbit Collab. Type: Index.
 
 ## 1. Purpose
 
-This folder defines the architecture boundaries, runtime contracts, local CLI bridge operations, and documentation synchronization rules for the **Orbit Collab** Obsidian suite (`0.1.0-dev.9`) on the `orbit-collab` branch.
+This folder defines the architecture boundaries, runtime contracts, local CLI bridge operations, and documentation synchronization rules for the **Orbit Collab** Obsidian suite (`0.1.0-dev.10`) on the `orbit-collab` branch.
 
 ## 2. Specification Map
 

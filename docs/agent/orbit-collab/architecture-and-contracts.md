@@ -9,7 +9,7 @@ Domain: Orbit Collab. Type: Contract.
 
 ## 1. Suite Topology and Package Layers
 
-Orbit Collab (`0.1.0-dev.9`) uses a three-layer architecture inside `Obsidian/`. Each layer has strict dependency rules so shared foundations remain reusable across product lines while collaboration plugins stay loosely coupled.
+Orbit Collab (`0.1.0-dev.10`) uses a three-layer architecture inside `Obsidian/`. Each layer has strict dependency rules so shared foundations remain reusable across product lines while collaboration plugins stay loosely coupled.
 
 ### 1.1 Layer 1: Shared Foundation (`Obsidian/orbit-core/`)
 
@@ -25,7 +25,7 @@ Orbit Collab (`0.1.0-dev.9`) uses a three-layer architecture inside `Obsidian/`.
 	- `markdown/`: YAML frontmatter splitting (`splitFrontmatter`), mention spans, path visibility rules, and sanitized HTML/Markdown helpers.
 	- `ui/`: modal shells, pickers, date pickers, pooled data tables, incremental `.update()` SVG charts, windowed virtual lists, and trajectory timelines.
 	- `stats/`: pure numeric scoring curves (`sqrt`), daily caps, term ranking, and the shared Statistics dashboard (`stats-view.js`, `stats-widgets.js`).
-	- `tasks/`: parameterized DAG task-dependency engine (`task-graph.js`) with stamp-keyed `WeakMap` caching.
+	- `tasks/`: parameterized task-dependency graph engine (`task-graph.js`: parent, prerequisite and related edges, edge checks, cycle detection and layered layout) with stamp-keyed `WeakMap` caching.
 	- `split-explorer/`: mode-neutral Split View explorer core (`explorer-core.js`, prefix-trie `classifier.js`, rules, hidden filters, history, modals, settings, and hooks) shared by Collab (`Obsidian/split-explorer/src/collab/`) and Personal (`Obsidian/orbit-personal/plugins/orbit-split-explorer/src/`).
 	- `collab/`: shared collaboration data helpers (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `properties.js`, `trajectory.js`).
 	- `locales/` and `styles/`: shared, collaboration, and personal locale catalogs plus modular CSS layers (including `split-explorer.css`).
@@ -34,11 +34,13 @@ Orbit Collab (`0.1.0-dev.9`) uses a three-layer architecture inside `Obsidian/`.
 
 ### 1.2 Layer 2: Collaboration Core (`Obsidian/orbit-collab-core/`)
 
-`Obsidian/orbit-collab-core/` holds the suite manifest (`suite.json`), the build entry (`build.mjs`), the agent CLI router (`agent.mjs`), wire-format schemas (`CONTRACT.md`), and collaboration domain modules (`store-layout.js`, `editing.js`, `notifications.js`, `review-state.js`, `vault-paths.js`, `stats.js`).
+`Obsidian/orbit-collab-core/` holds the suite manifest (`suite.json`), the build entry (`build.mjs`), the agent CLI router (`agent.mjs`), wire-format schemas (`CONTRACT.md`), and the entry files of the collaboration domain modules (`store-layout.js`, `editing.js`, `notifications.js`, `review-state.js`, `vault-paths.js`, `stats.js`), most of which re-export code that lives in `Obsidian/orbit-core/`.
 
 - `orbit-collab-core` is NOT an Obsidian plugin and has no `manifest.json`.
 - `suite.json` is the single source of truth for the suite version and the 10 member plugin IDs. Every plugin `manifest.json` on the `orbit-collab` branch MUST match `suite.json.version`.
-- Compatibility re-export shims in `orbit-collab-core/` (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `trajectory.js`, `ui-charts.js`, `ui-widgets.js`, `windowed-list.js`, `task-graph.js`) forward directly to `../orbit-core/*` and MUST remain thin wrappers rather than shadowing shared implementations.
+- Compatibility re-export shims in `orbit-collab-core/` (for example `changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `stats.js`, `trajectory.js`, `ui-charts.js`, `ui-widgets.js` and `windowed-list.js`; most `.js` files there are three-line re-exports) forward directly to `../orbit-core/*` and MUST remain thin wrappers rather than shadowing shared implementations.
+- `orbit-collab-core/task-graph.js` is the one configuring wrapper: from 0.1.0-dev.10 it creates the team's instance with `createTaskGraph({ nonFormalKinds: ["mention", "request"], inlineReason })`. Collab code MUST import the task graph through this file. The default instance that `orbit-core/tasks/task-graph.js` exports has Orbit Personal's semantics (no non-formal kinds and Personal's inline refusal text), so a direct import would let mention and request items become linkable tasks.
+- The task graph caches per records array, and its stamp covers only `id`, `parentId` and `blockedBy`. Callers MUST pass a new array after any change to a task's other fields (`related`, `conflicts`, `source`, `nativeKind`); Board and `workspace.validateRelations` do.
 
 ### 1.3 Layer 3: Suite Plugins and Product Isolation
 

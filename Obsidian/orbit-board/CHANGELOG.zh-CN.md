@@ -3,8 +3,9 @@
 [English](CHANGELOG.md) | 简体中文
 
 ## Unreleased
-面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.9）。
+面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.10）。
 
+- **任务关系图改用共享核心（0.1.0-dev.10）。** 任务关系、白板的连线与布局以及新关系的检查，通过 `orbit-collab-core/task-graph.js` 使用与 Orbit Personal 共用的 `Obsidian/orbit-core/tasks/task-graph.js` 引擎，提及和请求仍不进入正式关系；长列表使用 `orbit-core/ui/windowed-list.js`。关系、布局和拒绝提示与 0.1.0-dev.9 相同。
 - **“与我相关”与任务重绘提速 5.8 倍，并修复分组折叠与拖放监听清理（0.1.0-dev.9）。** 按日志版本缓存“与我相关”集合与任务行指纹（基准测试提速 5.8 倍），修复复用分组节点时残留旧折叠状态的问题，并在重绘时彻底清理 `acceptDrops` 事件监听。
 
 - **更新后看板保持打开（0.1.0-dev.4）。** 以前 Board 卸载时会关闭打开的看板标签页，所以每次经 Orbit Sync 更新都会关闭看板。现在标签页保留，插件重新加载时由 Obsidian 再次打开。

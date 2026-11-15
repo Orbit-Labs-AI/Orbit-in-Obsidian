@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en-US/orbit-collab/collaboration-workflows.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md)
 
-A compact, theme-native workspace for Markdown tasks, member progress, mentions/requests and decisions in desktop Obsidian. **0.0.9, released with the Orbit collaboration suite 0.0.9 (with 0.1.0-dev.9 updates toward 0.1.0). Update Orbit Identity, Orbit Board, Orbit Decisions, Orbit Comments and Orbit Notify together.** Linear/Notion interaction patterns are references, not a claim of full feature parity or a published Community Plugins listing. See the [changelog](CHANGELOG.md) and [collaboration protocol](../orbit-collab-core/CONTRACT.md).
+A compact, theme-native workspace for Markdown tasks, member progress, mentions/requests and decisions in desktop Obsidian. **0.0.9, released with the Orbit collaboration suite 0.0.9 (with 0.1.0-dev.10 updates toward 0.1.0). Update Orbit Identity, Orbit Board, Orbit Decisions, Orbit Comments and Orbit Notify together.** Linear/Notion interaction patterns are references, not a claim of full feature parity or a published Community Plugins listing. See the [changelog](CHANGELOG.md) and [collaboration protocol](../orbit-collab-core/CONTRACT.md).
 
 ## What it does
 

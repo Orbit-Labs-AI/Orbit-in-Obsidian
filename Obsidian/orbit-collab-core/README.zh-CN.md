@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文 · [产品文档](../../docs/human/zh-CN/orbit-collab/index.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md) · [Orbit Core](../orbit-core/README.zh-CN.md)
 
-基于 [Orbit Core](../orbit-core/README.zh-CN.md)，为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.9 一起发布（Identity、Board、Decisions 0.0.9；Comments、Notify、Sync 0.0.8；Orbit Split View 0.0.7、Diagrams 0.0.2、Orbit Cards 0.0.5——0.0.8 及以前名为 Tweet Card——以及 Orbit Projects 0.0.1，当前包含面向 0.1.0 的 0.1.0-dev.9 开发构建）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
+基于 [Orbit Core](../orbit-core/README.zh-CN.md)，为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.9 一起发布（Identity、Board、Decisions 0.0.9；Comments、Notify、Sync 0.0.8；Orbit Split View 0.0.7、Diagrams 0.0.2、Orbit Cards 0.0.5——0.0.8 及以前名为 Tweet Card——以及 Orbit Projects 0.0.1，当前包含面向 0.1.0 的 0.1.0-dev.10 开发构建）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
 
 | 插件 | 职责 |
 | --- | --- |
@@ -56,11 +56,11 @@ Identity 实例化运行中的协作日志、工作区服务和本地 **Reminder
 | `excerpt.js` | 把笔记片段单独渲染成与笔记中一致的样子：整块、去缩进、补齐代码围栏和公式（`excerptLines`、`excerptRange`），以及精确选区的显示 Markdown（`quoteMarkdown`）。供 Notify、Board 和 Comments 使用。 |
 | `reveal.js` | `revealInNote` 在笔记中打开某个位置；位置移动后按内容键、块 ID、引文、行号或标题重新找到，并短暂高亮；`flashElement` 可高亮任意元素。从 0.1.0-dev.5 起，`newLeaf` 选择打开的位置（`reuse`、`current`、`tab`、`split`、`window`），`clickMode` 和 `openPlace` 按一次点击的方式打开某个位置。套件的[导航规则（英文）](CONTRACT.md#navigation-matrix)以它为基础。 |
 | `pickers.js` | Board 和 Decisions 的字段控件：任务、决策和笔记选择器、标签块、词条、组合框和周期字段，以及状态和优先级标签的色调。 |
-| `task-graph.js` | 任务关系（0.1.0-dev.5）：任务之间的连线（父任务、前置任务、关联任务）、新连线的检查、构成循环的连线和分层布局，供看板的关系和白板布局使用（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Identity 和 Board。 |
-| `windowed-list.js` | 长列表每次显示 30 行，列表末尾进入视野时再显示 30 行（0.1.0-dev.5），用于 Board、Notify、Identity 的对话框、Orbit Projects，以及从 0.1.0-dev.6 起的改动视图（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。 |
+| `task-graph.js` | 任务关系（0.1.0-dev.5）：任务之间的连线（父任务、前置任务、关联任务）、新连线的检查、构成循环的连线和分层布局，供看板的关系和白板布局使用（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Identity 和 Board。从 0.1.0-dev.10 起，本文件只为共享引擎 `../orbit-core/tasks/task-graph.js` 设定团队选项（提及和请求不算正式任务），Orbit Personal 也使用这个引擎。 |
+| `windowed-list.js` | 长列表每次显示 30 行，列表末尾进入视野时再显示 30 行（0.1.0-dev.5），用于 Board、Notify、Identity 的对话框、Orbit Projects，以及从 0.1.0-dev.6 起的改动视图（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。从 0.1.0-dev.10 起，它直接转到 `../orbit-core/ui/windowed-list.js`。 |
 | `ui-kit.js` | 界面组件库的辅助模块（0.1.0-dev.6）：按钮、图标按钮、分段控件、放不下时收进“更多”的单行工具栏、搜索框、筛选标签和值标签、弹出面板、开关、列表行、可折叠分组、头像组和头像筛选、状态与优先级图标、句中链接和相对时间，以组件库的样式类直接生成 DOM，样式表在 Identity 中（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Identity、Board、Decisions、Comments、Notify、Orbit Sync 和 Orbit Projects。 |
-| `ui-widgets.js`、`ui-charts.js` | 界面组件库的小组件和图表（0.1.0-dev.7）：像手机主屏幕一样由多种尺寸的卡片组成的网格，带可拖动、调整大小和移除卡片的编辑模式；数值、变化标签、条形列表、分段条、进度条、图例、图表提示框和数据表，以及数字格式；还有支持悬停和键盘操作的 SVG 图表（迷你折线图、折线图、柱状图、日历热力图、打卡图、关系网络图、词云）。样式在 Identity 的样式表中。两个模块的代码中都没有“人”的概念，Orbit Personal 原样复制使用（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Orbit Notify，它的[统计面板（英文）](CONTRACT.md#statistics-dashboard-010-dev7)用这两个模块绘制；面板和各类组件（`orbit-notify/src/stats-view.js`、`stats-widgets.js`）同样与 Orbit Personal 共用。 |
-| `stats.js` | Notify [团队统计（英文）](CONTRACT.md#team-statistics-010-dev7)的计算（0.1.0-dev.7）：按可见文字计算字数和行级增减、关键词、本地日期、指标汇总、公开透明的活跃度评分、热力等级和关系权重。纯函数，代码中没有“人”的概念，Orbit Personal 原样复制使用。打包进 Orbit Notify。 |
+| `ui-widgets.js`、`ui-charts.js` | 界面组件库的小组件和图表（0.1.0-dev.7）：像手机主屏幕一样由多种尺寸的卡片组成的网格，带可拖动、调整大小和移除卡片的编辑模式；数值、变化标签、条形列表、分段条、进度条、图例、图表提示框和数据表，以及数字格式；还有支持悬停和键盘操作的 SVG 图表（迷你折线图、折线图、柱状图、日历热力图、打卡图、关系网络图、词云）。样式在 Identity 的样式表中。两个模块的代码中都没有“人”的概念；从 0.1.0-dev.10 起，两个文件都直接转到 `../orbit-core/ui/`，Orbit Personal 也使用那里的同一份代码（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Orbit Notify，它的[统计面板（英文）](CONTRACT.md#statistics-dashboard-010-dev7)用这两个模块绘制；面板和各类组件位于 `../orbit-core/stats/stats-view.js` 和 `stats-widgets.js`（Notify 的 `src/` 文件直接转到那里），同样与 Orbit Personal 共用。 |
+| `stats.js` | Notify [团队统计（英文）](CONTRACT.md#team-statistics-010-dev7)的计算（0.1.0-dev.7）：按可见文字计算字数和行级增减、关键词、本地日期、指标汇总、公开透明的活跃度评分、热力等级和关系权重。纯函数，代码中没有“人”的概念；从 0.1.0-dev.8 起，本文件直接转到 `../orbit-core/stats/stats.js`，Orbit Personal 也使用那里的同一份代码。打包进 Orbit Notify。 |
 | `store-layout.js`、`store-pages.js`、`store-move.js` | 协作存储在两种结构中的位置、仓库当前使用的结构、存储为自身写入的页面（README 页面；旧 `tasks.base` 已在 0.1.0-dev.8 停用），以及迁移到结构 2 和整理旧文件夹；迁移会保留有人改过的页面，并修复被移动笔记中的相对链接（[存储结构（英文）](CONTRACT.md#store-layouts)）。`store-pages.js` 和 `store-move.js` 只打包进 Orbit Identity。 |
 | `diff.js`、`changes.js` | 修改提醒、摘录和改动视图共用的行与词级差异，以及成员在笔记中改了什么：`revealChange` 在笔记中高亮一次修改，`openChanges` 打开改动视图，从 0.1.0-dev.6 起是笔记旁的标签页，带有像 Git 图一样的历史栏和按编辑者筛选；`changes.js` 打包进 Identity、Comments 和 Notify，三者共用一次视图注册（[共享界面模块（英文）](CONTRACT.md#shared-ui-modules)）。 |
 | `notify-sections.js` | Notify 待办和动态标签页的分区（[分区（英文）](CONTRACT.md#to-do-and-activity-sections)）。 |

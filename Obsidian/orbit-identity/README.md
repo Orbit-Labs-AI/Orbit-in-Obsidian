@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md)
 
-Local GitHub attribution, a shared member roster, and the journal/Markdown service for Orbit collaboration in desktop Obsidian. **0.0.9, released with the Orbit collaboration suite 0.0.9 (with 0.1.0-dev.9 updates toward 0.1.0). Update all installed Orbit plugins together.** This is attribution, not authenticated identity or a role system.
+Local GitHub attribution, a shared member roster, and the journal/Markdown service for Orbit collaboration in desktop Obsidian. **0.0.9, released with the Orbit collaboration suite 0.0.9 (with 0.1.0-dev.10 updates toward 0.1.0). Update all installed Orbit plugins together.** This is attribution, not authenticated identity or a role system.
 
 ## What it does
 

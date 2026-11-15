@@ -3,8 +3,9 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9). Development builds carry the build stamp `<version>+<date>-dev[.N]` in device records; 0.1.0-dev.9 is `0.0.9+2026.11.15-dev.9`.
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.10). Development builds carry the build stamp `<version>+<date>-dev[.N]` in device records; 0.1.0-dev.10 is `0.0.9+2026.11.16-dev.10`.
 
+- **The task graph comes from the shared core (0.1.0-dev.10).** Identity's task-relation checks use the engine in `Obsidian/orbit-core/tasks/task-graph.js`, shared with Orbit Personal, through `orbit-collab-core/task-graph.js`, which keeps mention and request items out of formal task relations; long lists use `orbit-core/ui/windowed-list.js`. Results and refusal texts are the same as in 0.1.0-dev.9. `BUILD` is `2026.11.16-dev.10`.
 - **Indexed journal queries, faster workspace scans, and `remindersReady` gating (0.1.0-dev.9).** Added secondary event indexes (`IndexedJournal` in `core.js`) for 21.5x faster journal queries, memoized workspace metadata, front-matter, and access rule resolution (4.1x to 9.0x faster), and added explicit `remindersReady` readiness gating so early callers wait cleanly instead of logging false startup warnings.
 
 - **The wheel scrolls the board over a tile (0.1.0-dev.7 incremental build).** In Orbit Notify's statistics the mouse wheel did not scroll the board while the pointer was over a tile. The kit's tile body is a scroll container, and its `overscroll-behavior: contain` kept the wheel in the tile. The rule is gone: the wheel over a tile scrolls the board, and a tile whose content is longer than the tile scrolls that content first and then the board.
