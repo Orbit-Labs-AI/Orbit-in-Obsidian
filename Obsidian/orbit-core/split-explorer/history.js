@@ -1,16 +1,16 @@
 'use strict';
 
-const { HISTORY_DIR, HISTORY_PLACE, HISTORY_KEEP_MONTHS, HISTORY_VERSION, UNDOABLE, VAULT_RULES_FILE } = require('./constants');
-const { safeVaultPath, safePropertyKey, sameLines } = require('./settings');
-const { T } = require('./strings');
-const { splitText, joinText, renameInRuleText, renameInRules } = require('./rules');
-const { traceOps, checkOp, kindAfter } = require('./paths');
+const { HISTORY_DIR, HISTORY_KEEP_MONTHS, HISTORY_VERSION, UNDOABLE, VAULT_RULES_FILE, PULL_SUPPRESS_MS } = require('./constants');
+const { safeVaultPath, safePropertyKey, sameValue, sameLines } = require('./settings-core');
+const { splitText, joinText, renameInRules, renameInRuleText } = require('./rules');
+const { traceOps, kindAfter, checkOp } = require('./disk-move');
+const { getT } = require('./strings-core');
 
-// The file an entry goes to: Orbit/data/explorer/<YYYY-MM>/<device>.jsonl when Orbit's folder exists (`store` is its
-// path), else .split-explorer-history/<YYYY-MM>-<device>.jsonl.
-function historyFile(entry, store = null) {
+// The file an entry goes to: <store>/<historyPlace>/<YYYY-MM>/<device>.jsonl with store layout 2,
+// else .split-explorer-history/<YYYY-MM>-<device>.jsonl.
+function historyFile(entry, store = null, historyPlace = 'log/explorer') {
   const month = entry.time.slice(0, 7);
-  return store ? `${store}/${HISTORY_PLACE}/${month}/${entry.device}.jsonl` : `${HISTORY_DIR}/${month}-${entry.device}.jsonl`;
+  return store ? `${store}/${historyPlace}/${month}/${entry.device}.jsonl` : `${HISTORY_DIR}/${month}-${entry.device}.jsonl`;
 }
 
 // The month and device a history file is for, in either place, or null for another file.
@@ -20,13 +20,10 @@ function historyFileInfo(path) {
 }
 
 // The first month (UTC, as entries are timed) that pruning keeps: HISTORY_KEEP_MONTHS before the month of `date`.
-function keptSince(date = new Date()) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - HISTORY_KEEP_MONTHS, 1)).toISOString().slice(0, 7);
+function keptSince(date = new Date(), months = HISTORY_KEEP_MONTHS) {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - months, 1)).toISOString().slice(0, 7);
 }
 
-// The vault paths that entries name, in lower case: items moved or created, changed properties and folders, renames and
-// the notes a snapshot recorded a property for (its nulls name nothing). A rename is recorded only when one of them, or
-// something inside a renamed folder, is named, because only then does a kept entry need to follow it.
 function namedPaths(entries, names = new Set()) {
   const add = (path) => { if (typeof path === 'string' && path) names.add(path.toLowerCase()); };
   for (const entry of entries) {
@@ -44,7 +41,6 @@ function namedPaths(entries, names = new Set()) {
   return names;
 }
 
-// Whether `names` holds `path` or a path inside it.
 function namesPath(names, path) {
   const lower = String(path).toLowerCase();
   if (names.has(lower)) return true;
@@ -52,11 +48,18 @@ function namesPath(names, path) {
   return false;
 }
 
-// An entry as this device writes it: strip any unexpected creator attribution field left in legacy files.
-function storedEntry(entry) {
-  const copy = { ...entry };
-  delete copy.author;
-  return copy;
+function buildKey(build) {
+  const match = /^(\d+)\.(\d+)\.(\d+)\+(\d{4})\.(\d{2})\.(\d{2})(?:-dev\.(\d+))?$/.exec(String(build ?? '').trim());
+  if (!match) return null;
+  const release = match[7] === undefined;
+  return [...match.slice(1, 7).map(Number), release ? 1 : 0, release ? 0 : Number(match[7])];
+}
+
+function buildAtLeast(build, minimum) {
+  const a = buildKey(build), b = buildKey(minimum);
+  if (!a || !b) return false;
+  for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return a[index] > b[index];
+  return true;
 }
 
 function isEntry(entry) {
@@ -72,8 +75,6 @@ const ruleText = (value) => value === null || typeof value === 'string';
 const propertyRecord = (value) => value === null || (value && !Array.isArray(value)
   && safePropertyKey(value.key) && Object.hasOwn(value, 'value'));
 
-// Synced JSON is untrusted data. An incomplete record is display-only, never an empty
-// snapshot or an instruction to overwrite a note. Unknown versions form a restore barrier.
 function actionableEntry(entry) {
   if (!isEntry(entry) || entry.v !== HISTORY_VERSION) return false;
   if (entry.type === 'rename') return safeVaultPath(entry.from) && safeVaultPath(entry.to);
@@ -97,7 +98,6 @@ function actionableEntry(entry) {
   });
 }
 
-// The entries a history file holds; lines that cannot be read are skipped.
 function parseHistory(text) {
   const entries = [];
   for (const line of String(text ?? '').split(/\r?\n/)) {
@@ -112,13 +112,23 @@ function parseHistory(text) {
   return entries;
 }
 
-// Entries newest first, each once.
-function sortEntries(entries) {
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  return [...byId.values()].sort((a, b) => compareEntries(b, a));
+// Direct parent entry IDs referenced by `entry` (Lamport `refs` plus implicit causal targets `undoes`, `before`, `snapshot`).
+function parentIdsOf(entry) {
+  const refs = [];
+  if (Array.isArray(entry?.refs)) {
+    for (const id of entry.refs) if (typeof id === 'string' && id && id !== entry.id) refs.push(id);
+  }
+  for (const field of ['undoes', 'before', 'snapshot']) {
+    const id = entry?.[field];
+    if (typeof id === 'string' && id && id !== entry.id) refs.push(id);
+  }
+  return refs;
 }
 
 function compareEntries(a, b) {
+  if (a.device === b.device && Number.isInteger(a.clock) && Number.isInteger(b.clock) && a.clock !== b.clock) {
+    return a.clock < b.clock ? -1 : 1;
+  }
   if (a.time !== b.time) return a.time < b.time ? -1 : 1;
   if (a.device === b.device) {
     const sequence = (entry) => entry.sequence ?? Number.parseInt(entry.id.split('-').pop(), 36);
@@ -128,14 +138,133 @@ function compareEntries(a, b) {
   return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
 }
 
-function isNewer(entry, than) {
+// Causal + timestamp ordering newest first, each once (`SLICE7-03`).
+// Honors `refs` / `undoes` / `before` / `snapshot` causal edges first (immune to skewed offline wall clocks) via Kahn's
+// topological emission of tips (children before parents), breaking concurrent ties with `compareEntries`.
+function sortEntries(entries) {
+  const byId = new Map();
+  for (const entry of entries) if (entry?.id) byId.set(entry.id, entry);
+  if (byId.size <= 1) return [...byId.values()];
+  let hasEdges = false;
+  const parents = new Map();
+  const childCount = new Map();
+  for (const id of byId.keys()) childCount.set(id, 0);
+  for (const entry of byId.values()) {
+    const p = [];
+    const seen = new Set();
+    for (const ref of parentIdsOf(entry)) {
+      if (byId.has(ref) && !seen.has(ref)) {
+        seen.add(ref);
+        p.push(ref);
+        childCount.set(ref, childCount.get(ref) + 1);
+        hasEdges = true;
+      }
+    }
+    parents.set(entry.id, p);
+  }
+  if (!hasEdges) return [...byId.values()].sort((a, b) => compareEntries(b, a));
+  const tips = [];
+  for (const [id, count] of childCount) if (count === 0) tips.push(byId.get(id));
+  const out = [];
+  const emitted = new Set();
+  const pushSortedTip = () => tips.sort((a, b) => compareEntries(a, b));
+  pushSortedTip();
+  while (tips.length) {
+    const top = tips.pop();
+    if (emitted.has(top.id)) continue;
+    emitted.add(top.id);
+    out.push(top);
+    let added = false;
+    for (const pid of parents.get(top.id) ?? []) {
+      const next = childCount.get(pid) - 1;
+      childCount.set(pid, next);
+      if (next === 0 && !emitted.has(pid)) {
+        tips.push(byId.get(pid));
+        added = true;
+      }
+    }
+    if (added) pushSortedTip();
+  }
+  if (out.length < byId.size) {
+    // Graceful fallback if corrupt/crafted refs ever form a cycle: emit remaining entries by compareEntries.
+    const rest = [...byId.values()].filter((e) => !emitted.has(e.id)).sort((a, b) => compareEntries(b, a));
+    out.push(...rest);
+  }
+  return out;
+}
+
+// Incrementally updates an already-sorted newest-first history cache when a new local entry arrives (`SLICE7-05`).
+// Avoids rescanning every JSONL file on disk per edit.
+function insertSortedEntry(entries, entry) {
+  if (!Array.isArray(entries) || !entry?.id) return sortEntries(entry ? [entry] : []);
+  const withoutDup = entries.filter((e) => e.id !== entry.id);
+  // Fast path: when the new entry references the current head(s) or is newer than the first item, prepend directly.
+  const parents = new Set(parentIdsOf(entry));
+  if (withoutDup.length === 0 || (parents.has(withoutDup[0].id) || (!parentIdsOf(withoutDup[0]).includes(entry.id) && compareEntries(entry, withoutDup[0]) > 0))) {
+    return [entry, ...withoutDup];
+  }
+  return sortEntries([entry, ...withoutDup]);
+}
+
+// Causal reachability: whether `candidate` causally descends from `target.id` via `refs`/targets.
+function isDescendant(candidate, targetId, byId, memo = new Map(), visiting = new Set()) {
+  if (!candidate || candidate.id === targetId) return false;
+  if (memo.has(candidate.id)) return memo.get(candidate.id);
+  if (visiting.has(candidate.id)) return false;
+  visiting.add(candidate.id);
+  let hit = false;
+  for (const pid of parentIdsOf(candidate)) {
+    if (pid === targetId) { hit = true; break; }
+    const parent = byId?.get(pid);
+    if (parent && isDescendant(parent, targetId, byId, memo, visiting)) { hit = true; break; }
+  }
+  visiting.delete(candidate.id);
+  memo.set(candidate.id, hit);
+  return hit;
+}
+
+function isNewer(entry, than, entries = null) {
+  if (!entry || !than || entry.id === than.id) return false;
+  const directEntryParents = parentIdsOf(entry);
+  if (directEntryParents.includes(than.id)) return true;
+  const directThanParents = parentIdsOf(than);
+  if (directThanParents.includes(entry.id)) return false;
+  if (Array.isArray(entries)) {
+    const byId = new Map(entries.map((e) => [e.id, e]));
+    if (isDescendant(entry, than.id, byId)) return true;
+    if (isDescendant(than, entry.id, byId)) return false;
+  }
   return compareEntries(entry, than) > 0;
 }
 
-// The ids of entries that an undo, not itself undone, has reverted.
+// Returns entries causally or chronologically newer than `than` in newest-first order (`SLICE7-03`).
+function entriesNewerThan(entries, than) {
+  if (!than) return [];
+  const sorted = sortEntries(entries);
+  const index = sorted.findIndex((e) => e.id === than.id);
+  if (index >= 0) return sorted.slice(0, index);
+  const byId = new Map(sorted.map((e) => [e.id, e]));
+  const memo = new Map();
+  return sorted.filter((entry) => isDescendant(entry, than.id, byId, memo) || (!isDescendant(than, entry.id, byId) && compareEntries(entry, than) > 0));
+}
+
+// Whether an incoming synced `rename` event should NOT append another redundant JSONL record (`SLICE7-03`).
+function shouldSuppressPulledRename(entries, from, to, nowMs = Date.now(), windowMs = Math.max(PULL_SUPPRESS_MS * 10, 60e3)) {
+  if (!Array.isArray(entries) || !from || !to) return false;
+  const f = String(from).toLowerCase(), t = String(to).toLowerCase();
+  for (const entry of entries) {
+    if (!entry) continue;
+    const ms = Date.parse(entry.time);
+    if (Number.isFinite(ms) && nowMs - ms > windowMs) break;
+    if (entry.type === 'rename' && String(entry.from).toLowerCase() === f && String(entry.to).toLowerCase() === t) return true;
+    if (Array.isArray(entry.changes) && entry.changes.some((c) => c?.kind === 'path' && String(c.from).toLowerCase() === f && String(c.to).toLowerCase() === t)) return true;
+  }
+  return false;
+}
+
 function undoneIds(entries) {
   const undone = new Set();
-  for (const entry of entries) {                 // newest first
+  for (const entry of entries) {
     if (entry.type === 'undo' && entry.undoes && !undone.has(entry.id)) undone.add(entry.undoes);
   }
   return undone;
@@ -147,7 +276,6 @@ function renamedPath(path, from, to) {
   return path;
 }
 
-// Carries paths, rule texts and rule lines through renames, given oldest first.
 function laterNames(renames) {
   return {
     path: (path) => renames.reduce((current, { from, to }) => renamedPath(current, from, to), path),
@@ -156,7 +284,6 @@ function laterNames(renames) {
   };
 }
 
-// The lines in `a` that no line in `b` accounts for, counting repeats.
 function extraLines(a, b) {
   const counts = new Map();
   for (const line of b) counts.set(line, (counts.get(line) ?? 0) + 1);
@@ -169,9 +296,6 @@ function extraLines(a, b) {
   return extra;
 }
 
-// Reverse an ordered edit at its unchanged surrounding lines. Order is semantic (last
-// rule wins), so never append removed rules at an arbitrary position. Ambiguous or
-// overlapping later edits return null and are left for an explicit restore.
 function revertLines(current, before, after) {
   if (sameLines(current, after)) return [...before];
   if (sameLines(current, before)) return [...current];
@@ -204,16 +328,11 @@ function revertText(current, before, after) {
   return lines === null ? null : joinText(lines, now);
 }
 
-function sameValue(a, b) {
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-}
-
 function compatibleProperty(change, key) {
   return !key || [change.before, change.after].every((value) => value === null
     || value.key.toLowerCase() === key.toLowerCase());
 }
 
-// The changes that turn the current state into `next`.
 function diffState(current, next) {
   const changes = [];
   if ((next.vault ?? '') !== (current.vault ?? '')) changes.push({ kind: 'vault', before: current.vault ?? null, after: next.vault ?? '' });
@@ -225,16 +344,6 @@ function diffState(current, next) {
   return changes;
 }
 
-// Plans undoing the entries whose ids are in `targets`. `entries` holds every entry from
-// the oldest target to now, newest first: the targets are undone in that order, and the
-// renames among them, and the moves of entries that stay in effect, carry older paths forward.
-// `current` describes the vault now: { vault, device, property(path), kind(path) }, where
-// property returns undefined for a missing note and kind 'file', 'folder' or null.
-// Another device's rules are left to that device. A note whose property changed since is
-// skipped, unless `force` is set. Items that a drop moved go back, and folders it created are
-// removed if empty; when an item cannot go back safely (it is gone, or something else is where it
-// was), nothing is planned and `refused` lists why, with or without `force`. Each entry's changes
-// are undone last first, so that paths are read where they were at that point of the change.
 function planRevert(entries, targets, current, { device = null, force = false } = {}) {
   if (entries.some((entry) => !actionableEntry(entry))) {
     return { changes: [], skipped: [], blocked: true };
@@ -246,7 +355,7 @@ function planRevert(entries, targets, current, { device = null, force = false } 
   const skipped = new Map();
   const ops = [], refused = [];
   const kind = typeof current.kind === 'function' ? current.kind : () => null;
-  const real = (path) => traceOps(ops, path).path ?? null;   // where a planned path is now
+  const real = (path) => traceOps(ops, path).path ?? null;
   for (const entry of entries) {
     if (entry.type === 'rename') {
       if (typeof entry.from === 'string' && typeof entry.to === 'string') renames.unshift(entry);
@@ -258,7 +367,7 @@ function planRevert(entries, targets, current, { device = null, force = false } 
       continue;
     }
     const later = laterNames(renames);
-    const notes = [];   // skips and property results, applied in the entry's own order below
+    const notes = [];
     for (const change of [...changes].reverse()) {
       if (change.kind === 'vault') {
         const next = force ? later.text(change.before) : revertText(vault, later.text(change.before), later.text(change.after));
@@ -308,10 +417,6 @@ function planRevert(entries, targets, current, { device = null, force = false } 
   };
 }
 
-// Plans going back to a saved split: this vault's rules as they were, this device's rules
-// when this device saved it, and each note's property as it was; notes that had none lose
-// theirs. `renames` are the renames since, oldest first; `current.notes()` lists the notes
-// that have the property now.
 function planSnapshot(snapshot, renames, current, { device = null } = {}) {
   const move = (entry) => (entry?.kind === 'path' ? safeVaultPath(entry.from) && safeVaultPath(entry.to) : actionableEntry(entry));
   if (!actionableEntry(snapshot) || renames.some((entry) => !move(entry))) {
@@ -323,8 +428,6 @@ function planSnapshot(snapshot, renames, current, { device = null } = {}) {
     return { changes: [], skipped: [], blocked: true };
   }
   const properties = new Map();
-  // Explicit nulls distinguish observed notes without a property from notes this device
-  // never indexed. A sparse snapshot restores only its explicitly recorded paths.
   const wanted = new Map(Object.entries(state.properties).map(([path, value]) => [later.path(path), value]));
   const skipped = [];
   for (const [path, value] of wanted) {
@@ -336,7 +439,6 @@ function planSnapshot(snapshot, renames, current, { device = null } = {}) {
   return { changes: diffState(current, { vault: later.text(state.vault), device: lines, properties }), skipped };
 }
 
-// How many lines a rules change added and removed, blank lines aside.
 function lineCounts(change) {
   const lines = (value) => (Array.isArray(value) ? value : splitText(value)).filter((line) => typeof line === 'string' && line.trim());
   if (!change) return [0, 0];
@@ -346,10 +448,9 @@ function lineCounts(change) {
 
 function formatList(paths, limit = 3) {
   const shown = paths.slice(0, limit);
-  return T.list(shown, paths.length - shown.length);
+  return getT().list(shown, paths.length - shown.length);
 }
 
-// A date and time in the local time zone, as 2026-10-18 14:03.
 function formatTime(iso) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return String(iso);
@@ -357,8 +458,8 @@ function formatTime(iso) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-// A one-line description of an entry, in the reader's language.
 function describeEntry(entry, byId = new Map(), device = null, seen = new Set()) {
+  const T = getT();
   const text = T.entry;
   if (seen.has(entry.id)) return text.unknown;
   seen.add(entry.id);
@@ -380,7 +481,6 @@ function describeEntry(entry, byId = new Map(), device = null, seen = new Set())
     case 'share': return text.share;
     case 'resolve': return text.resolve;
     case 'undo': {
-      // Undoing an undo applies the change again.
       const target = byId.get(entry.undoes);
       if (target?.type === 'undo') {
         const original = byId.get(target.undoes);
@@ -405,26 +505,28 @@ module.exports = {
   keptSince,
   namedPaths,
   namesPath,
-  storedEntry,
+  buildKey,
+  buildAtLeast,
   isEntry,
   actionableEntry,
   parseHistory,
-  sortEntries,
+  parentIdsOf,
   compareEntries,
+  sortEntries,
+  insertSortedEntry,
   isNewer,
+  entriesNewerThan,
+  shouldSuppressPulledRename,
   undoneIds,
-  renamedPath,
   laterNames,
-  extraLines,
   revertLines,
   revertText,
-  sameValue,
-  compatibleProperty,
-  diffState,
   planRevert,
   planSnapshot,
   lineCounts,
-  formatList,
   formatTime,
   describeEntry,
+  renamedPath,
+  compatibleProperty,
+  formatList,
 };

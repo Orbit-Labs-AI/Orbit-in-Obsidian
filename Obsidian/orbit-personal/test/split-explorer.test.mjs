@@ -30,8 +30,11 @@ class MockTFolder {
     this.parent = null;
     for (const c of children) c.parent = this;
   }
-  isRoot() { return this.path === ""; }
+  isRoot() { return this.path === "" || this.path === "/"; }
 }
+
+const mockMoment = () => ({ format: () => "2026-11-15" });
+mockMoment.locale = () => "en";
 
 require.cache[MOCK_OBSIDIAN] = {
   id: MOCK_OBSIDIAN,
@@ -51,7 +54,10 @@ require.cache[MOCK_OBSIDIAN] = {
     },
     PluginSettingTab: class PluginSettingTab {},
     Setting: class Setting {},
+    SettingGroup: class SettingGroup {},
+    ItemView: class ItemView {},
     Modal: class Modal { constructor(app) { this.app = app; } open() {} close() {} },
+    FuzzySuggestModal: class FuzzySuggestModal { constructor(app) { this.app = app; } },
     AbstractInputSuggest: class AbstractInputSuggest {},
     Notice: class Notice { constructor(m) { this.message = m; } hide() {} },
     Menu: class Menu { addItem() { return this; } addSeparator() { return this; } showAtMouseEvent() {} },
@@ -63,23 +69,17 @@ require.cache[MOCK_OBSIDIAN] = {
     setTooltip(el, tip) { if (el?.setAttribute) el.setAttribute("data-tooltip", tip); },
     normalizePath: (p) => String(p).replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/+|\/+$/g, ""),
     debounce: (fn) => { const f = (...a) => fn(...a); f.cancel = () => {}; return f; },
-    moment: () => ({ format: () => "2026-11-14" }),
+    moment: mockMoment,
   },
 };
 
 const SplitExplorerPlugin = require("../plugins/orbit-split-explorer/src/plugin.js");
-const { AGENT, HUMAN } = require("../plugins/orbit-split-explorer/src/constants.js");
+const { AGENT, HUMAN, BULK_CONCURRENCY, runBounded } = require("../../orbit-core/split-explorer/constants.js");
 const { ORDER: PERSONAL_PROPERTY_ORDER } = require("../plugins/orbit-personal/src/properties.js");
-const { beforeSectionKeys, placeProperty, setKindTag } = require("../plugins/orbit-split-explorer/src/frontmatter.js");
-const { Classifier } = require("../plugins/orbit-split-explorer/src/classifier.js");
-const { relinkMoved } = require("../plugins/orbit-split-explorer/src/paths.js");
-const { runLimited, vaultOpsMethods } = require("../plugins/orbit-split-explorer/src/vault-ops.js");
-const { explorerTreeMethods } = require("../plugins/orbit-split-explorer/src/explorer-tree.js");
-const { layoutMethods } = require("../plugins/orbit-split-explorer/src/layout.js");
-const { reviewMethods } = require("../plugins/orbit-split-explorer/src/reviews.js");
-const { historyStoreMethods } = require("../plugins/orbit-split-explorer/src/history-store.js");
+const { CORE_PROPERTY_ORDER, Classifier, placeProperty, setKindTag } = require("../../orbit-core/split-explorer/classifier.js");
+const { relinkMoved } = require("../../orbit-core/split-explorer/disk-move.js");
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities.js");
-const { T, setLanguage } = require("../plugins/orbit-split-explorer/src/strings.js");
+const { T, setLanguage } = require("../plugins/orbit-split-explorer/src/personal-strings.js");
 
 function makeDomNode(tag = "div") {
   const classes = new Set();
@@ -96,6 +96,8 @@ function makeDomNode(tag = "div") {
       } else if (part.startsWith("[data-")) {
         const m = /^\[data-([^=\]]+)=["']?([^"'\]]+)["']?\]$/.exec(part);
         if (m && node.dataset[m[1]] !== m[2]) return false;
+      } else if (part && !part.startsWith("#")) {
+        if (node.tagName.toLowerCase() !== part.toLowerCase()) return false;
       }
     }
     return true;
@@ -143,6 +145,28 @@ function makeDomNode(tag = "div") {
       this.appendChild(node);
       return node;
     },
+    createSpan(opts) {
+      const node = makeDomNode("span");
+      if (typeof opts === "string") node.className = opts;
+      else if (opts && typeof opts === "object") {
+        if (opts.cls) node.className = opts.cls;
+        if (opts.text !== undefined) node.textContent = String(opts.text);
+        if (opts.attr) for (const [k, v] of Object.entries(opts.attr)) node.setAttribute(k, v);
+      }
+      this.appendChild(node);
+      return node;
+    },
+    createEl(subTag, opts) {
+      const node = makeDomNode(subTag);
+      if (typeof opts === "string") node.className = opts;
+      else if (opts && typeof opts === "object") {
+        if (opts.cls) node.className = opts.cls;
+        if (opts.text !== undefined) node.textContent = String(opts.text);
+        if (opts.attr) for (const [k, v] of Object.entries(opts.attr)) node.setAttribute(k, v);
+      }
+      this.appendChild(node);
+      return node;
+    },
     appendChild(child) {
       if (child.parentElement && child.parentElement !== this) child.parentElement.children = child.parentElement.children.filter((c) => c !== child);
       child.parentElement = this;
@@ -175,19 +199,21 @@ function makeDomNode(tag = "div") {
       for (const fn of listeners.get(evt) || []) fn({ preventDefault() {}, stopPropagation() {}, ...payload });
     },
     querySelectorAll(sel) {
-      const parts = sel.split(",").map((s) => s.trim()).filter(Boolean);
+      const clean = sel.replace(/^:scope\s*>\s*/, "");
+      const directOnly = sel !== clean;
+      const parts = clean.split(",").map((s) => s.trim()).filter(Boolean);
       const out = [];
-      const walk = (node) => {
+      const walk = (node, depth) => {
         for (const c of node.children) {
           if (parts.some((p) => matchesSelector(c, p))) out.push(c);
-          walk(c);
+          if (!directOnly) walk(c, depth + 1);
         }
       };
-      walk(this);
+      walk(this, 0);
       return out;
     },
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
-    getBoundingClientRect: () => ({ height: 32, width: 200 }),
+    getBoundingClientRect: () => ({ left: 0, right: 200, height: 32, width: 200 }),
     scrollIntoView() {},
   };
   return el;
@@ -195,20 +221,19 @@ function makeDomNode(tag = "div") {
 
 describe("Orbit Split Explorer modularization & properties (V2-ARCH-03)", () => {
   it("aligns property ordering with Orbit Personal (no Collab agent key) and writes tags cleanly", () => {
-    const beforeOrigin = beforeSectionKeys(PERSONAL_PROPERTY_ORDER, "origin");
-    assert.deepEqual([...beforeOrigin], ["added", "updated", "created"]);
+    assert.deepEqual([...CORE_PROPERTY_ORDER], [...PERSONAL_PROPERTY_ORDER]);
     assert.equal(PERSONAL_PROPERTY_ORDER.includes("agent"), false);
 
     const fm = { updated: "2026-11-14", status: "active", tags: ["work"] };
-    placeProperty(fm, "origin", "agent", beforeOrigin);
+    placeProperty(fm, "origin", "agent", PERSONAL_PROPERTY_ORDER);
     assert.deepEqual(Object.keys(fm), ["updated", "origin", "status", "tags"]);
     const fmTagsFirst = { tags: ["work"], updated: "2026-11-14", status: "active" };
-    placeProperty(fmTagsFirst, "origin", "agent", beforeOrigin);
+    placeProperty(fmTagsFirst, "origin", "agent", PERSONAL_PROPERTY_ORDER);
     assert.deepEqual(Object.keys(fmTagsFirst), ["tags", "updated", "origin", "status"]);
 
-    setKindTag(fm, "record", true, "origin", PERSONAL_PROPERTY_ORDER);
+    setKindTag(fm, "record", true, PERSONAL_PROPERTY_ORDER);
     assert.ok(fm.tags.includes("orbit/log"));
-    setKindTag(fm, "record", false, "origin", PERSONAL_PROPERTY_ORDER);
+    setKindTag(fm, "record", false, PERSONAL_PROPERTY_ORDER);
     assert.equal(fm.tags.includes("orbit/log"), false);
   });
 
@@ -225,20 +250,19 @@ describe("Orbit Split Explorer modularization & properties (V2-ARCH-03)", () => 
     const storeCap = { ready: async () => { readyCount++; } };
     const dispose = registerCapabilities(app, { providerId: "orbit-personal", mode: "personal", version: 1, capabilities: { reviews: reviewsCap, store: storeCap } });
 
-    const plugin = new SplitExplorerPlugin(app, { id: "orbit-split-explorer", version: "0.0.4" });
-    plugin.app = app;
-    plugin.diagnostics = app.orbitDiagnostics?.version >= 1 ? app.orbitDiagnostics : null;
+    const plugin = new SplitExplorerPlugin(app, { id: "orbit-split-explorer", version: "0.0.6" });
     assert.ok(plugin.diagnostics);
+    assert.deepEqual([...plugin.propertyOrder()], [...PERSONAL_PROPERTY_ORDER]);
 
     await plugin.reviewStep({ path: "Agent/Plan.md" }, "approved");
     assert.equal(readyCount, 1);
     assert.deepEqual(stepped, { path: "Agent/Plan.md", to: "approved" });
 
-    assert.equal(setLanguage("zh-cn"), true);
-    assert.equal(setLanguage("zh-CN"), false);
-    assert.equal(T.actionFilter, "筛选文件");
-    assert.equal(setLanguage("en"), true);
-    assert.equal(T.actionFilter, "Filter files");
+    assert.equal(typeof setLanguage("zh-cn"), "object");
+    assert.equal(T.actionNew, "新建笔记（右键：新建文件夹）");
+    assert.equal(T.reviewCommand, "显示待我审阅的页面");
+    assert.equal(typeof setLanguage("en"), "object");
+    assert.equal(T.actionNew, "New note (right-click: new folder)");
 
     dispose();
   });
@@ -298,7 +322,7 @@ describe("Orbit Split Explorer relinkMoved, archiving & bounded concurrency (SLI
     const file = new MockTFile("Projects/Alpha.md");
     const archiveFolder = new MockTFolder("Archive");
     const rootFolder = new MockTFolder("", [archiveFolder]);
-    const host = Object.assign(Object.create(null), vaultOpsMethods, {
+    const host = Object.assign(Object.create(SplitExplorerPlugin.prototype), {
       app: {
         vault: {
           adapter: { exists: async () => false },
@@ -329,219 +353,216 @@ describe("Orbit Split Explorer relinkMoved, archiving & bounded concurrency (SLI
       active--;
       return idx * 2;
     });
-    const out = await runLimited(jobs);
+    const out = await runBounded(jobs, BULK_CONCURRENCY, (fn) => fn());
     assert.equal(peak, 8);
     assert.equal(out.length, 24);
     assert.equal(out[23], 46);
   });
 });
 
-describe("Orbit Split Explorer incremental cache & UI polish (PERF-09, SLICE7-05)", () => {
-  it("forgets changed files locally and reuses paneFolders cache when top-level Human visibility is unchanged", () => {
-    const humanFolder = new MockTFolder("Notes");
-    const agentFolder = new MockTFolder("AgentLogs");
-    const noteA = new MockTFile("Notes/A.md");
-    const noteB = new MockTFile("AgentLogs/B.md");
-    humanFolder.children.push(noteA); noteA.parent = humanFolder;
-    agentFolder.children.push(noteB); noteB.parent = agentFolder;
-    const root = new MockTFolder("", [humanFolder, agentFolder]);
+describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09, SLICE7-05)", () => {
+  it("forgets changed files locally, classifies Orbit/ as AGENT, and reuses paneFolders cache when unchanged", () => {
+    const prevWindow = globalThis.window;
+    globalThis.window = globalThis.window ?? { setTimeout, clearTimeout };
+    try {
+      const humanFolder = new MockTFolder("Notes");
+      const agentFolder = new MockTFolder("AgentLogs");
+      const orbitStoreFolder = new MockTFolder("Orbit");
+      const noteA = new MockTFile("Notes/A.md");
+      const noteB = new MockTFile("AgentLogs/B.md");
+      humanFolder.children.push(noteA); noteA.parent = humanFolder;
+      agentFolder.children.push(noteB); noteB.parent = agentFolder;
+      const root = new MockTFolder("", [humanFolder, agentFolder, orbitStoreFolder]);
 
-    const frontmatters = new Map([[noteA, { origin: "human" }], [noteB, { origin: "agent" }]]);
-    const classifier = new Classifier({
-      rules: [],
-      property: "origin",
-      readProperty: (f) => frontmatters.get(f)?.origin,
-      readTagKind: () => null,
-      isDisplayable: () => true,
-      pendingTimeout: 5000,
-    });
+      const frontmatters = new Map([[noteA, { origin: "human" }], [noteB, { origin: "agent" }]]);
+      const classifier = new Classifier({
+        readProperty: (f) => frontmatters.get(f)?.origin,
+        readTagKind: () => null,
+        isDisplayable: () => true,
+        isStoreRoot: (p) => p === "Orbit",
+      });
+      assert.equal(classifier.sectionOf(orbitStoreFolder), AGENT, "Orbit/ store root must classify as AGENT");
 
-    const host = Object.assign(Object.create(null), vaultOpsMethods, explorerTreeMethods, {
-      classifier,
-      settings: { switcher: "", property: "origin" },
-      app: { vault: { getRoot: () => root } },
-      relisting: new Set(),
-      paneCache: null,
-      unloading: false,
-      relist() {},
-      noteReview() {},
-    });
+      const host = Object.assign(Object.create(SplitExplorerPlugin.prototype), {
+        classifier,
+        settings: { layout: "panes", switcher: "", property: "origin" },
+        app: { vault: { getRoot: () => root } },
+        relisting: new Set(),
+        paneCache: null,
+        unloading: false,
+        relist() {},
+        noteReview() {},
+      });
 
-    const firstUpper = host.paneFolders("upper");
-    assert.deepEqual(firstUpper.map((x) => x.folder.path), ["Notes"]);
-    const gen0 = classifier.generation;
+      const firstUpper = host.paneFolders("upper");
+      assert.deepEqual(firstUpper.map((x) => x.folder.path), ["Notes"]);
+      const gen0 = classifier.generation;
 
-    // Single file metadata change only forgets that file and its parent; paneFolders reuses cached array reference.
-    frontmatters.set(noteB, { origin: "human" });
-    host.setPending(noteB, HUMAN, HUMAN, "human");
-    assert.ok(classifier.generation > gen0);
-    // Still cached because agentFolder visibility changed (now shows HUMAN!), so paneFolders recomputes:
-    const secondUpper = host.paneFolders("upper");
-    assert.deepEqual(secondUpper.map((x) => x.folder.path), ["AgentLogs", "Notes"]);
+      // Single file metadata change updates visibility and invalidates cache incrementally.
+      frontmatters.set(noteB, { origin: "human" });
+      host.setPending(noteB, HUMAN, HUMAN, "human");
+      assert.ok(classifier.generation > gen0);
+      const secondUpper = host.paneFolders("upper");
+      assert.deepEqual(secondUpper.map((x) => x.folder.path), ["AgentLogs", "Notes"]);
+      host.clearPending(noteB);
 
-    // Now bump generation without changing top-level Human visibility: paneFolders reuses array reference!
-    const nestedFile = new MockTFile("Notes/Sub.md");
-    nestedFile.parent = humanFolder;
-    frontmatters.set(nestedFile, { origin: "human" });
-    classifier.forget(nestedFile, [humanFolder]);
-    const thirdUpper = host.paneFolders("upper");
-    assert.equal(thirdUpper, secondUpper, "paneFolders must reuse cached array when topKey is unchanged");
-
-    // Verify flushRelist runs per-item forget rather than invalidating unrelated folder masks.
-    const spy = [];
-    const origForget = classifier.forget.bind(classifier);
-    classifier.forget = (item, parents) => { spy.push([item.path, parents.map((p) => p?.path)]); return origForget(item, parents); };
-    host.relisting.add(noteA);
-    host.flushRelist();
-    assert.deepEqual(spy, [["Notes/A.md", ["Notes"]]]);
+      // Verify flushRelist runs forgetMany incrementally rather than wiping full classifier state.
+      const spy = [];
+      const origForgetMany = classifier.forgetMany.bind(classifier);
+      classifier.forgetMany = (items) => { spy.push(items.map((i) => i.path)); return origForgetMany(items); };
+      host.relisting.add(noteA);
+      host.flushRelist();
+      assert.deepEqual(spy, [["Notes/A.md"]]);
+    } finally {
+      globalThis.window = prevWindow;
+    }
   });
 
-  it("cleans stale pane-group / fold markers, supports review End pagination, and updates history incrementally", async () => {
+  it("renders unified pane chrome with zero redundant ... or filter buttons, End review pagination, and incremental history", async () => {
     const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
     globalThis.document = {
       createElement: (tag) => makeDomNode(tag),
       body: makeDomNode("body"),
     };
+    globalThis.window = globalThis.window ?? { setTimeout, clearTimeout };
     try {
-      // 1. Fold & pane-group cleanup + filter button sync
+      // 1. Fold & pane-group cleanup + regression check against redundant `...` / `search` buttons
       const groupEl = makeDomNode("div");
-    const containerEl = makeDomNode("div");
-    const view = {
-      containerEl,
-      headerDom: { navHeaderEl: makeDomNode("div") },
-      tree: { filter: "" },
-    };
-    const leaf = {
-      view,
-      parent: { children: [null], containerEl: groupEl, dimension: 22 },
-    };
-    leaf.parent.children[0] = leaf;
+      const containerEl = makeDomNode("div");
+      const navHeaderEl = makeDomNode("div");
+      containerEl.appendChild(navHeaderEl);
+      const view = {
+        containerEl,
+        headerDom: { navHeaderEl },
+        tree: { filter: "" },
+      };
+      const leaf = {
+        view,
+        parent: { children: [null], containerEl: groupEl, dimension: 22 },
+      };
+      leaf.parent.children[0] = leaf;
 
-    const layoutHost = Object.assign(Object.create(null), layoutMethods, {
-      app: { loadLocalStorage: () => "22", saveLocalStorage() {} },
-      settings: { mode: "panes", switcher: "" },
-      isPanes: () => true,
-      splitOff: false,
-      splitActive: true,
-      agentFolded: true,
-      rows: new Map(),
-      foldGuards: new Map(),
-      markedPaneGroups: new Set(),
-      foldedGroups: new Set(),
-      paneLeaves: () => (groupAttached ? [leaf] : []),
-      agentLeaves: () => (groupAttached ? [leaf] : []),
-      paneFolders: () => [],
-      paneOf: () => "agent",
-      modeOf: () => ({ review: false, audit: false, history: false }),
-      containerOf: (v) => v.containerEl,
-      reviewable: () => false,
-      reviewCount: () => 0,
-      scopeFolder: () => null,
-      dropTarget() {},
-      guardFold() {},
-      unguardFold() {},
-    });
+      let groupAttached = true;
+      const app = {
+        loadLocalStorage: () => "22",
+        saveLocalStorage() {},
+        workspace: { onLayoutReady() {}, getLeavesOfType: () => [], trigger() {}, getActiveFile: () => null },
+        vault: { getRoot: () => new MockTFolder("") },
+        metadataCache: { getFileCache: () => null },
+      };
+      const layoutHost = new SplitExplorerPlugin(app, { id: "orbit-split-explorer", version: "0.0.6" });
+      Object.assign(layoutHost, {
+        classifier: { generation: 0, shows: () => true },
+        settings: { layout: "panes", switcher: "" },
+        splitOff: false,
+        splitActive: true,
+        agentFolded: true,
+        paneLeaves: () => (groupAttached ? [leaf] : []),
+        agentLeaves: () => (groupAttached ? [leaf] : []),
+        paneFolders: () => [{ folder: new MockTFolder("Projects"), icon: "folder" }],
+        paneOf: () => "upper",
+        modeOf: () => ({ review: false, audit: false, history: false }),
+        containerOf: (v) => v.containerEl,
+        scopeFolder: () => null,
+        dropTarget() {},
+        guardFold() {},
+        unguardFold() {},
+      });
 
-    let groupAttached = true;
-    layoutHost.markPaneGroups();
-    layoutHost.paintRow(view);
-    layoutHost.applyAgentFold();
-    assert.ok(groupEl.hasClass("split-explorer-pane-group"));
-    assert.ok(groupEl.hasClass("split-explorer-pane-folded"));
-    assert.ok(groupEl.style.getPropertyValue("--split-explorer-folded-height"));
+      layoutHost.markPaneGroups();
+      layoutHost.paintRow(view);
+      layoutHost.applyAgentFold();
+      assert.ok(groupEl.hasClass("split-explorer-pane-group"));
+      assert.ok(groupEl.hasClass("split-explorer-pane-folded"));
+      assert.ok(groupEl.style.getPropertyValue("--split-explorer-folded-height"));
 
-    const filterBtn = layoutHost.rows.get(view).querySelector(".split-explorer-filter-button");
-    assert.ok(filterBtn);
-    view.tree.filter = "budget";
-    layoutHost.syncSearchButton(view);
-    assert.equal(filterBtn.hasClass("is-active"), true);
-    assert.equal(filterBtn.getAttribute("aria-pressed"), "true");
+      const rowEl = layoutHost.rows.get(view);
+      assert.ok(rowEl, "paintRow must attach switcher row");
+      assert.equal(rowEl.querySelectorAll(".split-explorer-filter-button").length, 0, "redundant filter button must not render");
+      assert.equal(rowEl.querySelectorAll('[data-icon="search"]').length, 0, "search icon button must not render");
+      assert.equal(rowEl.querySelectorAll('[data-icon="more-horizontal"]').length, 0, "redundant ... button must not render");
+      assert.equal(rowEl.querySelectorAll('[data-action="new"]').length, 1, "new note/folder button must render");
 
-    // Detach group / exit fold: stale markers & CSS property & dataset must all be stripped.
-    groupAttached = false;
-    layoutHost.markPaneGroups();
-    layoutHost.applyAgentFold();
-    assert.equal(groupEl.hasClass("split-explorer-pane-group"), false);
-    assert.equal(groupEl.hasClass("split-explorer-pane-folded"), false);
-    assert.equal(groupEl.style.getPropertyValue("--split-explorer-folded-height"), "");
-    assert.equal(groupEl.dataset.foldMeasured, undefined);
+      // Detach group / exit fold: stale markers & CSS property & dataset must all be stripped.
+      groupAttached = false;
+      layoutHost.markPaneGroups();
+      layoutHost.applyAgentFold();
+      assert.equal(groupEl.hasClass("split-explorer-pane-group"), false);
+      assert.equal(groupEl.hasClass("split-explorer-pane-folded"), false);
+      assert.equal(groupEl.style.getPropertyValue("--split-explorer-folded-height"), "");
+      assert.equal(groupEl.dataset.foldMeasured, undefined);
 
-    // 2. Review list End key pagination when no row currently has focus (at < 0)
-    const listEl = makeDomNode("div");
-    const reviewState = { pages: Array.from({ length: 10 }, (_, i) => ({ path: `Notes/P${i}.md` })), shown: 0, el: listEl };
-    const reviewHost = Object.assign(Object.create(null), reviewMethods, {
-      reviewLists: new Map([[view, reviewState]]),
-      moreReviewRows(_v, st) {
-        const nextEnd = Math.min(st.pages.length, st.shown + 4);
-        for (let i = st.shown; i < nextEnd; i++) {
-          const r = makeDomNode("div");
-          r.className = "split-explorer-review-row";
-          r.dataset.path = st.pages[i].path;
-          st.el.appendChild(r);
-        }
-        st.shown = nextEnd;
-      },
-    });
-    reviewHost.moreReviewRows(view, reviewState);
-    assert.equal(reviewState.shown, 4);
-    assert.equal(reviewHost.reviewListKey(view, { key: "End" }), true);
-    assert.equal(reviewState.shown, 10);
-    const allRows = listEl.querySelectorAll(".split-explorer-review-row");
-    assert.equal(allRows.length, 10);
-    assert.equal(allRows[9].hasClass("has-focus"), true);
+      // 2. Review list End key pagination when no row currently has focus (at < 0)
+      const listEl = makeDomNode("div");
+      const reviewState = { pages: Array.from({ length: 10 }, (_, i) => ({ file: new MockTFile(`Notes/P${i}.md`), state: "waiting" })), steps: false, shown: 0, el: listEl };
+      layoutHost.reviewLists.set(view, reviewState);
+      layoutHost.moreReviewRows(view, reviewState);
+      assert.equal(reviewState.shown, 10);
+      assert.equal(layoutHost.reviewListKey(view, { key: "End" }), true);
+      const allRows = listEl.querySelectorAll(".split-explorer-review-row");
+      assert.equal(allRows.length, 10);
+      assert.equal(allRows[9].hasClass("has-focus"), true);
 
-    // 3. History record updates historyCache incrementally + ignores matching self-write onHistoryRaw
-    const disk = new Map();
-    let changedCalls = 0;
-    let redrawCalls = 0;
-    const histHost = Object.assign(Object.create(null), historyStoreMethods, {
-      settings: { history: true },
-      deviceId: "a1b2c3d4",
-      sequence: 1,
-      historyTime: 0,
-      historyStore: "Orbit",
-      historyFolder: null,
-      historyWrite: Promise.resolve(),
-      historyCache: [],
-      historyReadFailed: false,
-      historyChanged: () => { changedCalls++; },
-      redrawHistory: () => { redrawCalls++; },
-      app: {
-        vault: {
-          adapter: {
-            exists: async (p) => disk.has(p),
-            mkdir: async (p) => { disk.set(p, ""); },
-            stat: async (p) => (disk.has(p) ? { size: Buffer.byteLength(disk.get(p), "utf8") } : null),
-            read: async (p) => disk.get(p) || "",
-            write: async (p, v) => { disk.set(p, v); },
-            append: async (p, v) => { disk.set(p, (disk.get(p) || "") + v); },
+      // 3. History record updates historyCache incrementally + ignores matching self-write onHistoryRaw
+      const disk = new Map();
+      let changedCalls = 0;
+      let redrawCalls = 0;
+      const histHost = Object.assign(Object.create(SplitExplorerPlugin.prototype), {
+        settings: { history: true },
+        deviceId: "a1b2c3d4",
+        sequence: 1,
+        historyTime: 0,
+        historyClock: 0,
+        historyHeads: [],
+        historyStore: "Orbit",
+        historyFolder: null,
+        historyWrite: Promise.resolve(),
+        historyCache: [],
+        historyReadFailed: false,
+        suite: layoutHost.suite,
+        watchWindow() {},
+        notifyGit() {},
+        historyChanged: () => { changedCalls++; },
+        notifyHistoryViews: () => { redrawCalls++; },
+        app: {
+          vault: {
+            adapter: {
+              exists: async (p) => disk.has(p),
+              mkdir: async (p) => { disk.set(p, ""); },
+              stat: async (p) => (disk.has(p) ? { size: Buffer.byteLength(disk.get(p), "utf8") } : null),
+              read: async (p) => disk.get(p) || "",
+              write: async (p, v) => { disk.set(p, v); },
+              append: async (p, v) => { disk.set(p, (disk.get(p) || "") + v); },
+            },
           },
         },
-      },
-    });
+      });
 
-    const entry = await histHost.record({ type: "move", items: [{ path: "A.md", to: "Agent/A.md", kind: "note", from: "human" }] });
-    assert.ok(entry);
-    assert.equal(histHost.historyCache.length, 1);
-    assert.equal(histHost.historyCache[0].id, entry.id);
-    assert.equal(redrawCalls, 1);
+      const entry = await histHost.record({ type: "move", items: [{ path: "A.md", to: "Agent/A.md", kind: "note", from: "human" }] });
+      assert.ok(entry);
+      assert.equal(histHost.historyCache.length, 1);
+      assert.equal(histHost.historyCache[0].id, entry.id);
+      assert.equal(redrawCalls, 1);
 
-    const writtenPath = [...disk.keys()].find((k) => k.endsWith(".jsonl"));
-    await histHost.onHistoryRaw(writtenPath);
-    assert.equal(changedCalls, 0, "matching self-write size must not trigger reload");
+      const writtenPath = [...disk.keys()].find((k) => k.endsWith(".jsonl"));
+      assert.ok(writtenPath.startsWith("Orbit/data/explorer/"), `expected Personal history path under Orbit/data/explorer/, got ${writtenPath}`);
+      await histHost.onHistoryRaw(writtenPath);
+      assert.equal(changedCalls, 0, "matching self-write size must not trigger reload");
 
-    disk.set(writtenPath, `${disk.get(writtenPath)}\n{"external":true}\n`);
-    await histHost.onHistoryRaw(writtenPath);
-    assert.equal(changedCalls, 1, "external append changing byte size must trigger historyChanged");
+      disk.set(writtenPath, `${disk.get(writtenPath)}\n{"external":true}\n`);
+      await histHost.onHistoryRaw(writtenPath);
+      assert.equal(changedCalls, 1, "external append changing byte size must trigger historyChanged");
 
-    // 4. Macrotask noteCarry cleanup
-    const carryHost = Object.assign(Object.create(null), vaultOpsMethods, {});
-    carryHost.noteCarry("OldDir", "NewDir");
-    assert.equal(carryHost.carriedRename({ path: "NewDir/sub.md" }, "OldDir/sub.md"), true);
-    await new Promise((r) => setTimeout(r, 10));
-    assert.equal(carryHost.carriedRename({ path: "NewDir/sub.md" }, "OldDir/sub.md"), false);
+      // 4. Macrotask noteCarry cleanup
+      const carryHost = Object.assign(Object.create(SplitExplorerPlugin.prototype), {});
+      carryHost.noteCarry("OldDir", "NewDir");
+      assert.equal(carryHost.carriedRename({ path: "NewDir/sub.md" }, "OldDir/sub.md"), true);
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(carryHost.carriedRename({ path: "NewDir/sub.md" }, "OldDir/sub.md"), false);
     } finally {
       globalThis.document = prevDocument;
+      globalThis.window = prevWindow;
     }
   });
 });

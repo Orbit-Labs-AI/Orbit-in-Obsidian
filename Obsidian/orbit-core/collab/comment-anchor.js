@@ -4,8 +4,28 @@ const { digest } = require("../markdown/markdown");
 const { safePath } = require("../storage/vault-paths");
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
+const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
+  ? text
+  : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+
+let nextAnchorId = 1;
+const validatedAnchors = new WeakMap();
+
+function getValidatedMeta(anchor) {
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return null;
+  const cached = validatedAnchors.get(anchor);
+  if (cached && cached.keyCount === Object.keys(anchor).length
+    && cached.kind === anchor.kind && cached.path === anchor.path
+    && cached.documentKey === anchor.documentKey && cached.documentHash === anchor.documentHash
+    && cached.textHash === anchor.textHash && cached.from === anchor.from && cached.to === anchor.to
+    && cached.quote === anchor.quote && cached.prefix === anchor.prefix && cached.suffix === anchor.suffix) {
+    return cached;
+  }
+  return null;
+}
+
 function validateAnchor(anchor) {
+  if (getValidatedMeta(anchor)) return anchor;
   if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
     || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
     || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
@@ -15,6 +35,21 @@ function validateAnchor(anchor) {
     || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
   if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
     : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
+  validatedAnchors.set(anchor, {
+    id: nextAnchorId++,
+    keyCount: 10,
+    kind: anchor.kind,
+    path: anchor.path,
+    documentKey: anchor.documentKey,
+    documentHash: anchor.documentHash,
+    textHash: anchor.textHash,
+    from: anchor.from,
+    to: anchor.to,
+    quote: anchor.quote,
+    prefix: anchor.prefix,
+    suffix: anchor.suffix,
+    hash: "",
+  });
   return anchor;
 }
 function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
@@ -40,8 +75,20 @@ const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
 // Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
 function weightedLength(text) {
+  const str = String(text || "");
   let score = 0;
-  for (const ch of String(text || "")) score += CJK_CHAR.test(ch) ? 3 : 1;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x2e80) {
+      score++;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const pair = str.slice(i, i + 2);
+      score += CJK_CHAR.test(pair) ? 3 : 1;
+      i++;
+    } else {
+      score += CJK_CHAR.test(str[i]) ? 3 : 1;
+    }
+  }
   return score;
 }
 function cjkSimilarity(a, b) {
@@ -61,16 +108,89 @@ function cjkSimilarity(a, b) {
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
 // Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
 const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
-// One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
-let cache = { raw: null, text: "", hash: "" };
+const DOC_CACHE_MAX = 32;
+const DOC_CACHE_MAX_LEN = 262144;
+const ANCHOR_RES_CACHE_MAX = 512;
+const docCache = new Map();
+let largeDocEntry = null;
+const lineStartsCache = new Map();
+
+function buildLineStartsArray(text) {
+  let count = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
+  const arr = new Int32Array(count);
+  let idx = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) arr[idx++] = at + 1;
+  return arr;
+}
+
+function getLineStartsFor(text) {
+  if (text.length <= DOC_CACHE_MAX_LEN) {
+    const hit = lineStartsCache.get(text);
+    if (hit) {
+      lineStartsCache.delete(text);
+      lineStartsCache.set(text, hit);
+      return hit;
+    }
+    const built = buildLineStartsArray(text);
+    lineStartsCache.set(text, built);
+    if (lineStartsCache.size > DOC_CACHE_MAX) {
+      const oldest = lineStartsCache.keys().next().value;
+      if (oldest !== undefined) lineStartsCache.delete(oldest);
+    }
+    return built;
+  }
+  return buildLineStartsArray(text);
+}
+
+function docOf(raw) {
+  if (raw.length <= DOC_CACHE_MAX_LEN) {
+    const hit = docCache.get(raw);
+    if (hit) {
+      docCache.delete(raw);
+      docCache.set(raw, hit);
+      return hit;
+    }
+    const text = normalized(raw);
+    const entry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+    docCache.set(raw, entry);
+    if (docCache.size > DOC_CACHE_MAX) {
+      const oldest = docCache.keys().next().value;
+      if (oldest !== undefined) docCache.delete(oldest);
+    }
+    return entry;
+  }
+  if (largeDocEntry && largeDocEntry.raw === raw) return largeDocEntry;
+  const text = normalized(raw);
+  largeDocEntry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+  return largeDocEntry;
+}
+
 function textOf(raw) {
-  if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
-  return cache;
+  return docOf(raw);
 }
 const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 // Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
-const anchorHash = anchor => digest(JSON.stringify(canonical(anchor)));
-function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
+function anchorHash(anchor) {
+  const meta = getValidatedMeta(anchor);
+  if (meta) {
+    if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
+    return meta.hash;
+  }
+  return digest(JSON.stringify(canonical(anchor)));
+}
+function lineAt(text, offset) {
+  if (offset <= 0 || !text) return 0;
+  const starts = getLineStartsFor(text);
+  if (offset >= text.length) return starts.length - 1;
+  let lo = 0, hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] <= offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
 function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
 function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
 // The end of front matter, so a recovered passage never spans the properties and the body.
@@ -225,7 +345,9 @@ function approximate(text, basis, quote, edge, forward) {
 function locateBasis(text, basis, matterEnd, memo) {
   // Hints of one thread mostly share their quote and context: each search runs once per resolve.
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  let quoteBag = null;
+  const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
+  const candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
   const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   let overflow = false;
   const offer = (from, to, score, strong, exact = false) => {
@@ -235,6 +357,22 @@ function locateBasis(text, basis, matterEnd, memo) {
   };
   if (basis.quote) {
     const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
+      const at = found.hits[0], end = at + basis.quote.length;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length)
+        && text.startsWith(basis.suffix, end)
+        && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
+        const pTail = basis.prefix.slice(basis.prefix.length - TAILS[0]);
+        const sHead = basis.suffix.slice(0, TAILS[0]);
+        const pPos = at - TAILS[0];
+        if (text.indexOf(pTail) === pPos && text.indexOf(pTail, pPos + 1) === -1
+          && text.indexOf(sHead) === end && text.indexOf(sHead, end + 1) === -1) {
+          const context = weightedLength(basis.prefix) + weightedLength(basis.suffix);
+          return { found: { from: at, to: end, score: context + LIKENESS, strong: context >= 2 * STRONG, exact: true } };
+        }
+      }
+    }
     for (const at of found.hits) {
       const end = at + basis.quote.length;
       const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
@@ -263,21 +401,22 @@ function locateBasis(text, basis, matterEnd, memo) {
       const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
       const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
       const gap = text.slice(from, to);
-      let like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      let like = basis.quote ? likeness(getQuoteBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
       if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
       offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
     }
   }
   // Only one side survived: match the quote approximately next to it.
   if (!candidates.size && basis.quote) {
+    const qBag = getQuoteBag();
     for (const end of ends.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, end.at, true);
+      const found = approximate(text, basis, qBag, end.at, true);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
     }
     for (const start of starts.list.slice(0, 20)) {
-      const found = approximate(text, basis, quote, start.at, false);
+      const found = approximate(text, basis, qBag, start.at, false);
       if (!found) continue;
       const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
@@ -338,10 +477,29 @@ function afterChoice(text, hash, hints, chosen, order) {
 // { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
 // place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
 // `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
+function hintsCacheKey(hints) {
+  if (!Array.isArray(hints) || !hints.length) return "";
+  let out = "";
+  for (let i = 0; i < hints.length; i++) {
+    const h = hints[i];
+    if (!h || typeof h !== "object") { out += "?;"; continue; }
+    out += `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0};`;
+  }
+  return out;
+}
+
 function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   validateAnchor(anchor);
-  const { text, hash } = textOf(raw);
+  const docEntry = docOf(raw);
+  const { text, hash, matterEnd, resolutions } = docEntry;
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const meta = getValidatedMeta(anchor);
+  const hKey = hintsCacheKey(hints);
+  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
+  if (resKey) {
+    const hit = resolutions.get(resKey);
+    if (hit) return { ...hit };
+  }
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
   let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
@@ -350,9 +508,25 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
   if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
   const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
-  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
-  if (strict) return strictly(text, bases);
-  const matterEnd = frontMatterEnd(text), memo = new Map();
+  for (const basis of bases) {
+    if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
+      const exactRes = attached(text, basis.from, basis.to, true);
+      if (resKey) {
+        if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+        resolutions.set(resKey, exactRes);
+      }
+      return { ...exactRes };
+    }
+  }
+  if (strict) {
+    const strictRes = strictly(text, bases);
+    if (resKey) {
+      if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+      resolutions.set(resKey, strictRes);
+    }
+    return { ...strictRes };
+  }
+  const memo = new Map();
   let ambiguous = false, best = null, verbatim = null;
   for (const basis of bases) {
     const found = locateBasis(text, basis, matterEnd, memo);
@@ -367,7 +541,12 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
   // found verbatim elsewhere: the paragraph moved.
   if (best && best.from === best.to && verbatim) best = verbatim;
-  return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  const computed = best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  if (resKey) {
+    if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+    resolutions.set(resKey, computed);
+  }
+  return { ...computed };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };

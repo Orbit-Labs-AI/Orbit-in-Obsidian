@@ -22,6 +22,7 @@ const STYLE_ORDER = Object.freeze([
   "trajectory.css",
   "windowed-list.css",
   "changes.css",
+  "split-explorer.css",
 ]);
 
 const PATH_STYLE_MAP = new Map([
@@ -30,11 +31,15 @@ const PATH_STYLE_MAP = new Map([
   ["orbit-core/collab/journal.js", ["tokens.css", "collab-people.css"]],
   ["orbit-core/collab/person-style.js", ["tokens.css", "collab-people.css"]],
   ["orbit-core/collab/mentions.js", ["tokens.css", "collab-people.css"]],
+  ["orbit-core/collab/properties.js", ["tokens.css", "collab-people.css"]],
   ["orbit-core/collab/ui-kit.js", ["tokens.css", "collab-people.css", "panel.css", "modals.css", "cards.css", "markdown.css"]],
   ["orbit-core/collab/pickers.js", ["tokens.css", "collab-people.css", "panel.css", "modals.css", "pickers.css"]],
   ["orbit-core/collab/trajectory.js", ["tokens.css", "collab-people.css", "panel.css", "modals.css", "trajectory.css"]],
   ["orbit-core/collab/comment-render.js", ["tokens.css", "collab-people.css", "markdown.css"]],
   ["orbit-core/collab/changes.js", ["tokens.css", "collab-people.css", "panel.css", "changes.css"]],
+  ["orbit-core/stats/stats-view.js", ["tokens.css", "panel.css", "cards.css", "charts.css"]],
+  ["orbit-core/stats/stats-widgets.js", ["tokens.css", "panel.css", "cards.css", "charts.css"]],
+  ["orbit-core/split-explorer/explorer-core.js", ["tokens.css", "cards.css", "split-explorer.css"]],
   ["orbit-core/ui/ui-kit.js", ["tokens.css", "panel.css", "modals.css", "cards.css", "markdown.css"]],
   ["orbit-core/ui/ui-widgets.js", ["tokens.css", "panel.css", "cards.css", "charts.css"]],
   ["orbit-core/ui/ui-charts.js", ["tokens.css", "panel.css", "charts.css"]],

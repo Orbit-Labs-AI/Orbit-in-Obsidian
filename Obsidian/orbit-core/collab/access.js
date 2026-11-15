@@ -15,10 +15,49 @@
 
 const SCHEMA = 1, MAX_RULES = 200, MAX_BYTES = 65536, MAX_DUTY = 200, MAX_PATH = 512;
 const ACTIONS = Object.freeze(["edit", "create", "rename", "move", "delete", "manage"]);
+const ACTION_SET = new Set(ACTIONS);
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const STORE_ROOTS = ["collaboration", "agent/collaboration", ".orbit-collab"];
+const FOLD_LRU_MAX = 1024;
+const FOLD_LRU = new Map();
+const RULES_CACHE = new WeakMap();
+const PROTECTION_CACHE = new WeakMap();
+let nextProtectionId = 1;
+const EMPTY_EFFECTIVE = Object.freeze({
+  owners: Object.freeze([]),
+  editors: null,
+  duty: "",
+  sources: Object.freeze({ owners: Object.freeze([]), editors: null, duty: null }),
+});
+const EMPTY_COMPILED = Object.freeze({
+  hasAny: false,
+  folderMap: new Map(),
+  fileMap: new Map(),
+  effectiveMemo: new Map(),
+  canMemo: new Map(),
+});
+
 // Unicode lowercase and NFC normalization match OS and Obsidian path comparison across scripts.
-const fold = text => String(text).normalize("NFC").toLowerCase();
+function fold(text) {
+  const str = typeof text === "string" ? text : String(text);
+  let needsLower = false;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code > 0x7f) {
+      if (str.length <= MAX_PATH) {
+        const hit = FOLD_LRU.get(str);
+        if (hit !== undefined) return hit;
+        const normalized = str.normalize("NFC").toLowerCase();
+        if (FOLD_LRU.size >= FOLD_LRU_MAX) FOLD_LRU.delete(FOLD_LRU.keys().next().value);
+        FOLD_LRU.set(str, normalized);
+        return normalized;
+      }
+      return str.normalize("NFC").toLowerCase();
+    }
+    if (code >= 0x41 && code <= 0x5a) needsLower = true;
+  }
+  return needsLower ? str.toLowerCase() : str;
+}
 const loginOf = value => typeof value === "string" ? fold(value.trim().replace(/^@/, "")) : "";
 
 // A valid rule key, or "" (`privateFolder`: the vault's private top-level folder, never a rule's place; `folder`:
@@ -89,66 +128,317 @@ function covers(key, path) {
   const k = fold(key), p = fold(path);
   return k.endsWith("/") ? p.startsWith(k) || p === k.slice(0, -1) : p === k;
 }
-// The rules on a path's chain, outermost first: [[key, rule]].
-function chain(rules, path) {
-  return Object.entries(rules || {}).filter(([key]) => covers(key, path)).sort((a, b) => a[0].length - b[0].length);
+
+function sameArray(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
-// What applies at `path`: owners (the union along the chain), editors (the nearest rule's that has the key; null for
-// every member), duty (the nearest one), and the rule keys each comes from.
-function effective(rules, path) {
-  const rows = chain(rules, path), owners = [], ownerSources = [];
+
+function compileRules(rules, revision) {
+  if (!rules || typeof rules !== "object") return EMPTY_COMPILED;
+  const cached = RULES_CACHE.get(rules);
+  if (cached) {
+    if (revision !== undefined && cached.revision === revision) return cached;
+    if (revision === undefined) {
+      const keys = Object.keys(rules);
+      if (keys.length === cached.keys.length) {
+        let same = true;
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i], r = rules[k], snap = cached.snapshots[i];
+          if (k !== cached.keys[i] || r !== snap.ref || r?.duty !== snap.duty
+            || !sameArray(r?.owners, snap.owners) || !sameArray(r?.editors, snap.editors)) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return cached;
+      }
+    }
+  }
+  const keys = Object.keys(rules);
+  if (!keys.length) {
+    const empty = {
+      hasAny: false,
+      revision,
+      keys,
+      snapshots: [],
+      folderMap: new Map(),
+      fileMap: new Map(),
+      effectiveMemo: new Map(),
+      canMemo: new Map(),
+    };
+    RULES_CACHE.set(rules, empty);
+    return empty;
+  }
+  const folderMap = new Map();
+  const fileMap = new Map();
+  const snapshots = new Array(keys.length);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const rule = rules[key];
+    snapshots[i] = {
+      ref: rule,
+      owners: Array.isArray(rule?.owners) ? rule.owners.slice() : rule?.owners,
+      editors: Array.isArray(rule?.editors) ? rule.editors.slice() : rule?.editors,
+      duty: rule?.duty,
+    };
+    if (!rule || typeof rule !== "object") continue;
+    const folded = fold(key);
+    const targetMap = folded.endsWith("/") ? folderMap : fileMap;
+    let bucket = targetMap.get(folded);
+    if (!bucket) {
+      bucket = [];
+      targetMap.set(folded, bucket);
+    }
+    bucket.push([key, rule, i]);
+  }
+  const compiled = {
+    hasAny: folderMap.size > 0 || fileMap.size > 0,
+    revision,
+    keys,
+    snapshots,
+    folderMap,
+    fileMap,
+    effectiveMemo: new Map(),
+    canMemo: new Map(),
+  };
+  RULES_CACHE.set(rules, compiled);
+  return compiled;
+}
+
+function buildEffectiveFromRows(rows) {
+  if (!rows.length) return EMPTY_EFFECTIVE;
+  if (rows.length > 1) rows.sort((a, b) => a[0].length - b[0].length || a[2] - b[2]);
+  const owners = [], ownerSources = [];
   let editors = null, duty = "", editorSource = null, dutySource = null;
-  for (const [key, rule] of rows) {
-    if (rule.owners?.length) { ownerSources.push(key); for (const login of rule.owners) if (!owners.includes(login)) owners.push(login); }
-    if (Array.isArray(rule.editors)) { editors = [...rule.editors]; editorSource = key; }
+  for (let i = 0; i < rows.length; i++) {
+    const [key, rule] = rows[i];
+    if (rule.owners?.length) {
+      ownerSources.push(key);
+      for (let j = 0; j < rule.owners.length; j++) {
+        const login = rule.owners[j];
+        if (!owners.includes(login)) owners.push(login);
+      }
+    }
+    if (Array.isArray(rule.editors)) { editors = rule.editors.slice(); editorSource = key; }
     if (rule.duty) { duty = rule.duty; dutySource = key; }
   }
   return { owners, editors, duty, sources: { owners: ownerSources, editors: editorSource, duty: dutySource } };
 }
 
+function collectPrefixRows(folderMap, prefixSource, extraFolder, extraFile) {
+  const rows = [];
+  let pos = 0;
+  while (pos < prefixSource.length) {
+    const idx = prefixSource.indexOf("/", pos);
+    if (idx < 0) break;
+    const bucket = folderMap.get(prefixSource.slice(0, idx + 1));
+    if (bucket) for (let i = 0; i < bucket.length; i++) rows.push(bucket[i]);
+    pos = idx + 1;
+  }
+  if (extraFolder) for (let i = 0; i < extraFolder.length; i++) rows.push(extraFolder[i]);
+  if (extraFile) for (let i = 0; i < extraFile.length; i++) rows.push(extraFile[i]);
+  return rows;
+}
+
+function effectiveInternal(compiled, foldedPath) {
+  if (!compiled.hasAny) return EMPTY_EFFECTIVE;
+  const specificFile = compiled.fileMap.size ? compiled.fileMap.get(foldedPath) : undefined;
+  const specificFolder = !foldedPath.endsWith("/") && compiled.folderMap.size
+    ? compiled.folderMap.get(`${foldedPath}/`)
+    : undefined;
+  if (!specificFile && !specificFolder) {
+    const lastSlash = foldedPath.lastIndexOf("/");
+    const dirPrefix = lastSlash >= 0 ? foldedPath.slice(0, lastSlash + 1) : "";
+    const cached = compiled.effectiveMemo.get(dirPrefix);
+    if (cached) return cached;
+    const computed = buildEffectiveFromRows(collectPrefixRows(compiled.folderMap, dirPrefix, null, null));
+    if (compiled.effectiveMemo.size >= 2048) compiled.effectiveMemo.clear();
+    compiled.effectiveMemo.set(dirPrefix, computed);
+    return computed;
+  }
+  return buildEffectiveFromRows(collectPrefixRows(compiled.folderMap, foldedPath, specificFolder, specificFile));
+}
+
+// What applies at `path`: owners (the union along the chain), editors (the nearest rule's that has the key; null for
+// every member), duty (the nearest one), and the rule keys each comes from.
+function effective(rules, path, revision) {
+  const found = effectiveInternal(compileRules(rules, revision), fold(path));
+  return {
+    owners: found.owners.slice(),
+    editors: found.editors ? found.editors.slice() : null,
+    duty: found.duty,
+    sources: {
+      owners: found.sources.owners.slice(),
+      editors: found.sources.editors,
+      duty: found.sources.duty,
+    },
+  };
+}
+
 // Whether the rules keep some members from editing at `path`: the nearest rule that names editors does not let every
 // member in. Orbit Sync asks this while it does not know the device's account yet, and holds a change there until it
 // does (orbit-sync/src/engine-access.js); with no such rule every member may edit, as without rules.
-function restricts(rules, path) {
-  const { editors } = effective(rules, path);
+function restricts(rules, path, revision) {
+  const { editors } = effectiveInternal(compileRules(rules, revision), fold(path));
   return editors !== null && !editors.includes("*");
+}
+
+function compileProtectionSet(entries) {
+  const folders = new Set();
+  const exact = new Set();
+  for (let i = 0; i < entries.length; i++) {
+    const text = fold(entries[i]);
+    if (text.endsWith("/")) {
+      folders.add(text);
+      exact.add(text.slice(0, -1));
+    } else {
+      exact.add(text);
+    }
+  }
+  return { folders, exact, empty: folders.size === 0 && exact.size === 0 };
+}
+
+function matchesProtectionSet(set, foldedValue) {
+  if (set.empty) return false;
+  if (set.exact.has(foldedValue)) return true;
+  if (!set.folders.size) return false;
+  let pos = 0;
+  while (pos < foldedValue.length) {
+    const idx = foldedValue.indexOf("/", pos);
+    if (idx < 0) break;
+    if (set.folders.has(foldedValue.slice(0, idx + 1))) return true;
+    pos = idx + 1;
+  }
+  return false;
+}
+
+const EMPTY_PROTECTION = Object.freeze({
+  id: 0,
+  empty: true,
+  pathsSet: { folders: new Set(), exact: new Set(), empty: true },
+  staticAllowSet: { folders: new Set(), exact: new Set(), empty: true },
+  loginTemplates: [],
+});
+
+function compileProtection(protection) {
+  if (!protection || typeof protection !== "object") return EMPTY_PROTECTION;
+  const rawPaths = Array.isArray(protection.paths) ? protection.paths : [];
+  const rawAllow = Array.isArray(protection.allow) ? protection.allow : [];
+  const cached = PROTECTION_CACHE.get(protection);
+  if (cached && sameArray(rawPaths, cached.rawPaths) && sameArray(rawAllow, cached.rawAllow)) return cached;
+  const cleanPaths = rawPaths.filter(entry => typeof entry === "string" && entry);
+  const cleanAllow = rawAllow.filter(entry => typeof entry === "string" && entry);
+  const staticAllow = [];
+  const loginTemplates = [];
+  for (let i = 0; i < cleanAllow.length; i++) {
+    if (cleanAllow[i].includes("{login}")) loginTemplates.push(cleanAllow[i]);
+    else staticAllow.push(cleanAllow[i]);
+  }
+  const pathsSet = compileProtectionSet(cleanPaths);
+  const compiled = {
+    id: nextProtectionId++,
+    empty: pathsSet.empty,
+    rawPaths: rawPaths.slice(),
+    rawAllow: rawAllow.slice(),
+    pathsSet,
+    staticAllowSet: compileProtectionSet(staticAllow),
+    loginTemplates,
+    actorAllowSets: new Map(),
+  };
+  PROTECTION_CACHE.set(protection, compiled);
+  return compiled;
 }
 
 // protection.json's paths and allow entries (Orbit Sync's format): a folder entry ends in "/", `{login}` in an allow
 // entry is the actor. ASCII case and NFC Unicode differences are folded consistently.
-function protectedFor(protection, actor, path) {
-  const list = key => Array.isArray(protection?.[key]) ? protection[key].filter(entry => typeof entry === "string" && entry) : [];
-  const hit = entry => { const text = fold(entry), value = fold(path); return text.endsWith("/") ? value.startsWith(text) || value === text.slice(0, -1) : value === text; };
-  return list("paths").some(hit) && !list("allow").filter(entry => actor || !entry.includes("{login}")).map(entry => entry.replace(/\{login\}/g, actor)).some(hit);
+function protectedForCompiled(prot, actor, foldedValue) {
+  if (prot.empty || !matchesProtectionSet(prot.pathsSet, foldedValue)) return false;
+  if (matchesProtectionSet(prot.staticAllowSet, foldedValue)) return false;
+  if (!actor || !prot.loginTemplates.length) return true;
+  let actorSet = prot.actorAllowSets.get(actor);
+  if (!actorSet) {
+    actorSet = compileProtectionSet(prot.loginTemplates.map(entry => entry.replace(/\{login\}/g, actor)));
+    if (prot.actorAllowSets.size >= 128) prot.actorAllowSets.clear();
+    prot.actorAllowSets.set(actor, actorSet);
+  }
+  return !matchesProtectionSet(actorSet, foldedValue);
 }
 
-// May `actor` do `action` at `path`? `context` = { rules, enforce, protection, admins, loading, managed };
+function protectedFor(protection, actor, path) {
+  return protectedForCompiled(compileProtection(protection), actor, fold(path));
+}
+
+// May `actor` do `action` at `path`? `context` = { rules, enforce, protection, admins, loading, managed, rulesRevision };
 // `options` = { doc, to }: `doc` is the source note's own policy, `to` is checked only against target folder/protection
 // rules (never inheriting `doc` privileges from the source note).
 // → { ok, reason, owners, enforced }: reason "loading", "unknown", "protected", "document", "folder" or "manage".
 function can(context, actor, action, path, { doc = null, to = null } = {}) {
   const admins = Array.isArray(context?.admins) ? context.admins : [], enforce = context?.enforce === true;
-  if (context?.loading === true) return { ok: false, reason: "loading", owners: [...admins], enforced: true };
+  if (context?.loading === true) return { ok: false, reason: "loading", owners: admins.slice(), enforced: true };
+  const prot = compileProtection(context?.protection);
+  if (!actor || !LOGIN.test(actor)) {
+    const protectedTarget = (typeof path === "string" && path && protectedForCompiled(prot, "", fold(path)))
+      || (typeof to === "string" && to && protectedForCompiled(prot, "", fold(to)));
+    const enforcedUnknown = enforce || context?.managed === true || action === "manage" || Boolean(protectedTarget);
+    return { ok: false, reason: "unknown", owners: admins.slice(), enforced: enforcedUnknown };
+  }
   const yes = { ok: true, reason: "", owners: [], enforced: enforce };
-  const protectedTarget = [path, to].some(target => typeof target === "string" && target && protectedFor(context?.protection, "", target));
-  const enforcedUnknown = enforce || context?.managed === true || action === "manage" || protectedTarget;
-  if (!actor || !LOGIN.test(actor)) return { ok: false, reason: "unknown", owners: [...admins], enforced: enforcedUnknown };
   if (admins.includes(actor)) return yes;
-  if (action === "manage") return { ok: false, reason: "manage", owners: [...admins], enforced: true };
-  if (!ACTIONS.includes(action)) throw new TypeError(`Unknown access action: ${action}`);
+  if (action === "manage") return { ok: false, reason: "manage", owners: admins.slice(), enforced: true };
+  if (!ACTION_SET.has(action)) throw new TypeError(`Unknown access action: ${action}`);
+
+  const compiled = compileRules(context?.rules, context?.rulesRevision);
+  if (!doc && !to && typeof path === "string" && path) {
+    const foldedPath = fold(path);
+    const adminsKey = admins.length === 1 ? admins[0] : admins.join(",");
+    const memoKey = `${actor}\0${action}\0${enforce ? 1 : 0}\0${prot.id}\0${adminsKey}\0${foldedPath}`;
+    const memoHit = compiled.canMemo.get(memoKey);
+    if (memoHit) {
+      return {
+        ok: memoHit.ok,
+        reason: memoHit.reason,
+        owners: memoHit.owners.length ? memoHit.owners.slice() : [],
+        enforced: memoHit.enforced,
+      };
+    }
+    let verdict;
+    if (protectedForCompiled(prot, actor, foldedPath)) {
+      verdict = { ok: false, reason: "protected", owners: admins.slice(), enforced: true };
+    } else {
+      const found = effectiveInternal(compiled, foldedPath);
+      if (found.owners.includes(actor) || found.editors === null || found.editors.includes("*") || found.editors.includes(actor)) {
+        verdict = yes;
+      } else {
+        verdict = { ok: false, reason: "folder", owners: found.owners.length ? found.owners.slice() : admins.slice(), enforced: enforce };
+      }
+    }
+    if (compiled.canMemo.size >= 4096) compiled.canMemo.clear();
+    compiled.canMemo.set(memoKey, verdict);
+    return {
+      ok: verdict.ok,
+      reason: verdict.reason,
+      owners: verdict.owners.length ? verdict.owners.slice() : [],
+      enforced: verdict.enforced,
+    };
+  }
+
   const one = (target, docForTarget) => {
     if (typeof target !== "string" || !target) return yes;
-    if (protectedFor(context?.protection, actor, target)) return { ok: false, reason: "protected", owners: [...admins], enforced: true };
-    const found = effective(context?.rules, target);
+    const foldedTarget = fold(target);
+    if (protectedForCompiled(prot, actor, foldedTarget)) return { ok: false, reason: "protected", owners: admins.slice(), enforced: true };
+    const found = effectiveInternal(compiled, foldedTarget);
     if (found.owners.includes(actor)) return yes;
     if (docForTarget && (docForTarget.permission === "owner" || docForTarget.permission === "participants")) {
       const allowed = docForTarget.permission === "owner" ? [docForTarget.owner] : [docForTarget.owner, ...(docForTarget.editors || []), ...(docForTarget.assignees || [])];
-      if (!allowed.includes(actor)) return { ok: false, reason: "document", owners: docForTarget.owner ? [docForTarget.owner] : [...admins], enforced: enforce };
+      if (!allowed.includes(actor)) return { ok: false, reason: "document", owners: docForTarget.owner ? [docForTarget.owner] : admins.slice(), enforced: enforce };
     }
     // A document can add people (on its own path, never transferred to a move/rename destination).
     if (docForTarget && (docForTarget.owner === actor || (docForTarget.editors || []).includes(actor))) return yes;
     if (found.editors === null || found.editors.includes("*") || found.editors.includes(actor)) return yes;
-    return { ok: false, reason: "folder", owners: found.owners.length ? found.owners : [...admins], enforced: enforce };
+    return { ok: false, reason: "folder", owners: found.owners.length ? found.owners.slice() : admins.slice(), enforced: enforce };
   };
   const first = one(path, doc);
   return first.ok && to ? one(to, null) : first;

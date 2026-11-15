@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import Module, { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -167,13 +167,13 @@ function makeMemoryVault() {
 }
 
 describe("Orbit Personal build boundary & core checks", () => {
-  it("passes build.mjs --check and builds valid 0.0.5 bundles without child_process or Collab wording", async () => {
+  it("passes build.mjs --check and builds valid 0.0.6 bundles without child_process or Collab wording", async () => {
     const checkRun = await execFileAsync(process.execPath, [path.join(rootDir, "build.mjs"), "--check"], { cwd: rootDir });
     assert.match(checkRun.stdout, /Verified 5 plugins/);
 
     const suite = JSON.parse(await readFile(path.join(rootDir, "suite.json"), "utf8"));
     const pkg = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8"));
-    assert.equal(suite.version, "0.0.5");
+    assert.equal(suite.version, "0.0.6");
     assert.equal(pkg.version, suite.version);
     assert.deepEqual(suite.plugins, ["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-pdf"]);
 
@@ -200,7 +200,7 @@ describe("Orbit Personal build boundary & core checks", () => {
   });
 
   it("rejects any Collab-only wording inside orbit-split-explorer strings", async () => {
-    const { STRINGS } = require("../plugins/orbit-split-explorer/src/strings.js");
+    const { STRINGS } = require("../plugins/orbit-split-explorer/src/personal-strings.js");
     for (const [lang, table] of Object.entries(STRINGS)) {
       const scan = (obj, trail = "") => {
         for (const [k, v] of Object.entries(obj)) {
@@ -213,6 +213,32 @@ describe("Orbit Personal build boundary & core checks", () => {
       };
       scan(table);
     }
+  });
+
+  it("enforces single-source orbit-core reuse with zero forked UI/stats/explorer shadows", async () => {
+    const wrappers = [
+      ["plugins/orbit-notify/src/stats-view.js", "orbit-core/stats/stats-view"],
+      ["plugins/orbit-notify/src/stats-widgets.js", "orbit-core/stats/stats-widgets"],
+      ["core/task-graph.js", "orbit-core/tasks/task-graph"],
+    ];
+    for (const [rel, target] of wrappers) {
+      const src = await readFile(path.join(rootDir, rel), "utf8");
+      const lines = src.trim().split("\n");
+      assert.ok(lines.length <= 15, `${rel} must stay a thin <=15-line wrapper around ${target} (got ${lines.length} lines)`);
+      assert.ok(src.includes(target), `${rel} must delegate to ${target}`);
+    }
+
+    const splitSrcDir = path.join(rootDir, "plugins/orbit-split-explorer/src");
+    const splitFiles = (await readdir(splitSrcDir)).filter((f) => f.endsWith(".js")).sort();
+    assert.deepEqual(splitFiles, [
+      "personal-reviews.js",
+      "personal-strings.js",
+      "personal-suite.js",
+      "plugin.js",
+    ], "orbit-split-explorer/src must hold only the 4 thin Personal adapter modules");
+
+    const pluginSrc = await readFile(path.join(splitSrcDir, "plugin.js"), "utf8");
+    assert.ok(pluginSrc.includes("orbit-core/split-explorer/explorer-core"), "plugin.js must inherit SplitExplorerCorePlugin from orbit-core");
   });
 
   it("escapes raw HTML outside nested fences and strips disallowed protocols (V3-22)", async () => {

@@ -31,8 +31,9 @@ working-tree changes.
   small pull requests made of focused commits, merged with merge commits.
 - Use independent long-lived branches: `translator`,
   `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`,
-  `orbit-personal` (Orbit Personal, five plugins for one person's vault with their
-  own sources, derived from the collaboration suite and no longer following it) and
+  `orbit-personal` (Orbit Personal, five plugins for one person's vault sharing
+  single-source `Obsidian/orbit-core/` via `scripts/sync-orbit-core.mjs` while
+  keeping its own Personal storage/product contract) and
   `orbit-collab` (the Orbit collaboration suite: its core and nine plugins, Split
   Explorer included from suite 0.0.3, Diagrams from suite 0.0.5 and Tweet Card
   from suite 0.0.6; their former `split-explorer`, `diagrams` and `tweet-card`

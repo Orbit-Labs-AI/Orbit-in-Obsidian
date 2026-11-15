@@ -1,8 +1,6 @@
 'use strict';
 
-let moment;
-try { ({ moment } = require('obsidian')); } catch {}
-
+const { moment } = require('obsidian');
 const { AGENT, HUMAN } = require('./constants');
 
 const STRINGS = {
@@ -47,22 +45,23 @@ const STRINGS = {
     dropOnFolder: 'Drop onto a folder',
     paneMiddle: 'Folders',
     agentFold: { fold: 'Fold the Agent pane', unfold: 'Unfold the Agent pane' },
+    switcherPrev: 'Scroll folders left',
+    switcherNext: 'Scroll folders right',
+    switcherPrevFolders: (names) => `Previous folders: ${names.join(', ')}`,
+    switcherHiddenFolders: (names) => `More folders: ${names.join(', ')}`,
+    showAllPane: 'Show all in this pane',
+    paneOptions: 'Pane options',
     actionNew: 'New note (right-click: new folder)',
     actionNewNote: 'New note',
     actionNewFolder: 'New folder',
     actionFilter: 'Filter files',
+    filterPlaceholder: 'Filter files…',
+    filterClear: 'Clear filter',
     actionMore: 'More',
     newNoteHere: 'New note here',
     newFolderHere: 'New folder here',
     createPlaceholder: 'Choose the folder to create in…',
-    reviewButton: (n) => (n ? `To review: ${n} ${n === 1 ? 'page waits' : 'pages wait'} for you` : 'To review: no page waits for you'),
-    reviewCommand: 'Show the pages waiting for my review',
-    reviewList: 'Pages waiting for your review',
-    reviewEmpty: 'No page waits for your review.',
-    reviewBack: 'Back to the files',
-    reviewRevised: 'Revised',
-    reviewStep: { approved: 'Approve', 'changes-requested': 'Request changes' },
-    reviewStepFailed: (path) => `Orbit Split View couldn't change the review of ${path}.`,
+    projectMenu: 'Open the project workspace',
     sortOrder: {
       alphabetical: 'File name (A to Z)', alphabeticalReverse: 'File name (Z to A)',
       byModifiedTime: 'Modified time (new to old)', byModifiedTimeReverse: 'Modified time (old to new)',
@@ -88,14 +87,14 @@ const STRINGS = {
     unsupported: 'Orbit Split View could not find the file explorer methods it needs in this version of Obsidian, so it stays off and Files is unchanged.',
     coreDisabled: 'Turn on the core Files plugin to use the Agent section.',
     vaultWriteFailed: "Orbit Split View couldn't save .split-explorer at the vault root.",
-    historyWriteFailed: "Orbit Split View couldn't save its change history. The change may have applied without an undo record; check that the vault can be written to, then save a restore point.",
-    settingsWriteFailed: "Orbit Split View couldn't save this device’s settings. Check that the vault’s settings folder can be written to and try again.",
+    historyWriteFailed: "Orbit Split View couldn't save its change history. The change may have applied without an undo record; check disk access and save a restore point after fixing it.",
+    settingsWriteFailed: "Orbit Split View couldn't save this device’s settings. Check disk access and try again.",
     historyBlocked: 'This history is unreadable, contains an incomplete or unsupported record, or uses a different note property. Nothing was restored.',
     stalePlan: 'The split changed after the preview. Nothing from this preview was applied; open Restore again to review the current changes.',
     staleDraft: 'This list changed while you were editing. Copy your draft if needed, then discard it to reload the current list before saving.',
-    draftHelp: 'Edits apply only when you press Save. Discard draft reloads the current values; changes that arrive from your other devices never overwrite your draft.',
+    draftHelp: 'Edits apply only when you press Save. Discard draft reloads the current values; Git pulls never overwrite your draft.',
     discard: 'Discard draft',
-    conflictNotice: '.split-explorer has a merge conflict. Until it is resolved, Orbit Split View uses the lines from both sides; see Settings → Orbit Split View.',
+    conflictNotice: '.split-explorer has a Git merge conflict. Until it is resolved, Orbit Split View uses the lines from both sides; see Settings → Orbit Split View.',
     nothingToUndo: 'This device has no section change left to undo.',
     undid: (summary) => `Undid: ${summary}`,
     alreadyThere: 'Nothing to change: the split is already like that.',
@@ -123,9 +122,9 @@ const STRINGS = {
     switcher: 'Folders of the panes',
     switcherDesc: 'One top-level folder per line, as folder = icon, with a Lucide icon name; a blank line starts the next group. The first group is the upper pane’s, the others the middle pane’s. Folders that do not exist are skipped; top-level Human folders not named here follow in the middle pane with the icon folder. Empty: every top-level Human folder in the upper pane. Click an icon to list that folder in its pane, click it again for all of the pane’s folders.',
     switcherExamples: [
-      ['Projects = folder-kanban', 'The folder Projects with the Lucide icon folder-kanban'],
+      ['Notes = book-open', 'The folder Notes with the Lucide icon book-open'],
       ['(blank line)', 'Ends the upper pane’s group; what follows is in the middle pane'],
-      ['Resources', 'Without an icon: the icon folder'],
+      ['Reference', 'Without an icon: the icon folder'],
     ],
     hiddenExtensions: 'Hidden file types',
     hiddenExtensionsDesc: 'File extensions, without the dot and separated by spaces or commas, that no list shows, such as json. Search, the quick switcher and links still find these files. Empty: every file type Obsidian lists is shown.',
@@ -160,13 +159,13 @@ const STRINGS = {
       ['Projects/**/Specs', 'Specs at any depth below Projects; ** crosses folders'],
       ['Logs/', 'Only folders named Logs: a trailing slash limits a pattern to folders'],
       ['!/00-System/Templates', 'Sends that folder back to Human'],
-      ['# note', 'A note for yourself: a line starting with # does nothing'],
+      ['# note', 'A remark'],
       ['record: Changelog/', 'Every folder named Changelog holds logs: they keep their section and folder and are listed in the Logs view'],
       ['record: !/Changelog/Overview.md', 'Keeps this note an ordinary item, listed with the others'],
       ['audit: AI Audits/', 'Every folder named AI Audits holds agent docs, listed in the Agent docs view'],
     ],
     moves: 'Save moves in',
-    movesDesc: 'Moving a folder or a file that is not a note adds or removes a rule line. In this vault, the line goes into .split-explorer at the vault root, which travels with the vault to your other devices. On this device only, it stays in this device’s rules.',
+    movesDesc: 'Moving a folder or a file that is not a note adds or removes a rule line. In this vault, the line goes into .split-explorer at the vault root, which Git tracks across devices. On this device only, it stays in this device’s rules.',
     movesChoice: { vault: 'This vault (.split-explorer)', device: 'This device only' },
     movesExamples: [
       ['/Projects/Specs', 'Moving the folder Projects/Specs to Agent writes this line: in .split-explorer for This vault, in this device’s rules for This device only'],
@@ -179,18 +178,17 @@ const STRINGS = {
       ['Archive', 'Projects/App goes to Archive/Projects/App; an existing Archive/Projects/App takes its contents'],
       ['Archive', 'Notes.md next to an archived Notes.md becomes Notes (archived 2026-10-23).md'],
     ],
-    languageService: (name) => `Follows Orbit Personal: ${name}. Change it in Orbit Personal’s settings.`,
     vaultRules: 'Agent rules for this vault',
-    vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault to your other devices. Obsidian hides that file, but any editor or agent can open it. Lines starting with record: or audit: name logs and agent docs that have no orbit/log or orbit/agent tag. While this box is empty, no file is created.',
+    vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault across devices, for example through Git. Obsidian hides that file, but any editor or agent can open it. Lines starting with record: or audit: name logs and agent docs that have no orbit/log or orbit/agent tag. While this box is empty, no file is created.',
     vaultNone: 'There is no .split-explorer file yet.',
     vaultCount: (n) => `.split-explorer holds ${n} ${n === 1 ? 'rule' : 'rules'}.`,
-    conflict: '.split-explorer has a merge conflict. Until it is resolved, the lines from both sides apply.',
+    conflict: '.split-explorer has a Git merge conflict. Until it is resolved, the lines from both sides apply.',
     resolve: 'Keep both sides',
     rules: 'Agent rules on this device',
     rulesDesc: 'The same patterns, kept in this device’s plugin settings. They apply after this vault’s rules, so a line here wins. Moves are saved here when Save moves in is set to This device only.',
-    shareName: 'Use this device’s rules on all your devices',
+    shareName: 'Move this device’s rules to vault',
     share: 'Move to this vault’s rules',
-    shareDesc: (n) => `${n} ${n === 1 ? 'line applies' : 'lines apply'} only on this device. Move them to .split-explorer, and your other devices show the same split.`,
+    shareDesc: (n) => `${n} ${n === 1 ? 'line applies' : 'lines apply'} only on this device. Move them to .split-explorer so the vault keeps the same split.`,
     check: 'Check an item',
     checkDesc: 'Type the path of a file or folder to see its section and what decides it.',
     checkPlaceholder: 'Projects/Specs',
@@ -207,8 +205,6 @@ const STRINGS = {
       hiddenFolder: (section, folder) => `${section}, like its hidden folder ${folder}: hidden items shown by default go to ${section} when no property or rule places them.`,
       listed: (section, item) => `${section}: a line under Hidden items lists ${item}, so it follows its folder instead of the default section of hidden items, and no property or rule places it.`,
       default: 'Human: no property or rule places it or a folder above it.',
-      store: (section) => `${section}: Orbit keeps its records in this folder, so it is always listed in ${section}, whatever the rules say.`,
-      storeFolder: (section, folder) => `${section}, like its folder ${folder}: Orbit keeps its records there, and that folder is always listed in ${section}.`,
       kind: (kind, rule, where, line) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, listed only in that view: the line ${rule} in ${where}, line ${line}.`,
       kindFolder: (kind, folder, rule, where, line) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, like its folder ${folder}: the line ${rule} in ${where}, line ${line}.`,
       kindTag: (kind, tag) => `It is ${kind === 'audit' ? 'an agent doc' : 'a log'}, listed only in that view: its front matter has the tag ${tag}.`,
@@ -240,14 +236,23 @@ const STRINGS = {
     groupHistory: 'History',
     history: 'Keep a change history',
     historyDesc: 'On: every move, rules edit, undo and restore is saved in the history, so any device can undo it; off: nothing new is recorded, and undo and restore are unavailable.',
-    historyIntro: 'Changes are recorded one file per device and month: in Orbit’s folder (Orbit/data/explorer) when the vault has one, else in .split-explorer-history at the vault root. Whatever syncs the vault carries them like any other file, so each of your devices can undo a change or restore an earlier split. Each device removes its own files older than 24 months; saved splits with a name are kept.',
+    historyIntro: 'Changes are recorded one file per device and month in .split-explorer-history at the vault root. Git tracks them like any other file, so every device can undo a change or restore an earlier split. Each device removes its own files older than three months; saved splits with a name are kept.',
     historyOpen: 'Show the history',
-    historyOpenDesc: 'Every recorded change, from each of your devices that use this vault.',
+    historyOpenDesc: 'Every recorded change, across devices in this vault.',
     recent: 'Recent changes',
     recentNone: 'No changes have been recorded yet.',
     saveSplitDesc: 'Saves both rule lists and the property of every note that has one. Notes without it, and notes created later, are left untouched when restoring.',
     save: 'Save',
     show: 'Show',
+    groupGit: 'Git',
+    gitOn: 'The Git plugin is on. Include .split-explorer, .split-explorer-history/ and the classified notes in Git; ignored files are not synced. Orbit Split View notifies its edit timer but never enables automatic sync or commits, pulls or pushes itself. Check the Git plugin’s sync settings and changed-file list.',
+    gitOff: 'The Git plugin is installed but turned off. The files are saved in the vault anyway, for the Git plugin or any other Git tool to commit.',
+    gitMissing: 'The Git plugin is not installed. The files are saved in the vault anyway, for any Git tool to commit.',
+    union: 'Merge .split-explorer line by line',
+    unionDesc: 'When two devices change .split-explorer between syncs, Git reports a merge conflict. With the line .split-explorer merge=union in .gitattributes, Git keeps the lines from both sides instead.',
+    unionAdd: 'Add to .gitattributes',
+    unionDone: 'The line is in .gitattributes.',
+    unionFailed: "Orbit Split View couldn't update .gitattributes.",
     modalTitle: 'History of section changes',
     modalDesc: 'Undo reverts one change. Restore brings back the split as it was before a change, or a split that was saved.',
     historyOffNote: 'The history is off: new changes are not recorded. Enable it to undo or restore, so those changes can be undone too.',
@@ -288,7 +293,7 @@ const STRINGS = {
       vaultRules: (added, removed) => `Edited this vault’s rules (+${added} −${removed})`,
       deviceRules: (own, added, removed) => `Edited ${own ? 'this' : 'that'} device’s rules (+${added} −${removed})`,
       share: 'Moved this device’s rules to this vault’s rules',
-      resolve: 'Resolved a merge conflict in .split-explorer',
+      resolve: 'Resolved a Git merge conflict in .split-explorer',
       undo: (summary) => (summary ? `Undid: ${summary}` : 'Undid a change'),
       redo: (summary) => (summary ? `Redid: ${summary}` : 'Redid a change'),
       restoreBefore: (time) => (time ? `Restored the split from before ${time}` : 'Restored an earlier split'),
@@ -332,22 +337,23 @@ const STRINGS = {
     dropOnFolder: '请拖到一个文件夹上',
     paneMiddle: '文件夹',
     agentFold: { fold: '收起智能体', unfold: '展开智能体' },
+    switcherPrev: '向左滚动文件夹',
+    switcherNext: '向右滚动文件夹',
+    switcherPrevFolders: (names) => `前面的文件夹：${names.join('、')}`,
+    switcherHiddenFolders: (names) => `更多文件夹：${names.join('、')}`,
+    showAllPane: '显示本栏全部',
+    paneOptions: '本栏选项',
     actionNew: '新建笔记（右键：新建文件夹）',
     actionNewNote: '新建笔记',
     actionNewFolder: '新建文件夹',
     actionFilter: '筛选文件',
+    filterPlaceholder: '筛选文件…',
+    filterClear: '清除筛选',
     actionMore: '更多',
     newNoteHere: '在此新建笔记',
     newFolderHere: '在此新建文件夹',
     createPlaceholder: '选择要在其中新建的文件夹…',
-    reviewButton: (n) => (n ? `待审阅：${n} 个页面等你审阅` : '待审阅：没有等你审阅的页面'),
-    reviewCommand: '显示待我审阅的页面',
-    reviewList: '等你审阅的页面',
-    reviewEmpty: '没有等你审阅的页面。',
-    reviewBack: '返回文件列表',
-    reviewRevised: '已修改',
-    reviewStep: { approved: '通过', 'changes-requested': '需修改' },
-    reviewStepFailed: (path) => `Orbit Split View 无法更改 ${path} 的审阅状态。`,
+    projectMenu: '打开项目工作区',
     sortOrder: {
       alphabetical: '文件名（A 到 Z）', alphabeticalReverse: '文件名（Z 到 A）',
       byModifiedTime: '修改时间（从新到旧）', byModifiedTimeReverse: '修改时间（从旧到新）',
@@ -373,14 +379,14 @@ const STRINGS = {
     unsupported: 'Orbit Split View 在当前版本的 Obsidian 中找不到所需的文件列表方法，因此保持关闭，文件列表不受影响。',
     coreDisabled: '请先启用核心插件“文件列表”，才能使用智能体区。',
     vaultWriteFailed: 'Orbit Split View 无法保存仓库根目录的 .split-explorer。',
-    historyWriteFailed: 'Orbit Split View 无法保存更改历史。更改可能已生效，但没有撤销记录；请检查仓库能否写入，再保存恢复点。',
-    settingsWriteFailed: 'Orbit Split View 无法保存本设备的设置。请检查仓库的设置文件夹能否写入后重试。',
+    historyWriteFailed: 'Orbit Split View 无法保存更改历史。更改可能已生效，但没有撤销记录；请检查磁盘访问设置，修复后保存恢复点。',
+    settingsWriteFailed: 'Orbit Split View 无法保存本设备的设置。请检查磁盘设置后重试。',
     historyBlocked: '历史无法读取、包含不完整或不支持的记录，或使用不同的笔记属性。本次未恢复任何内容。',
     stalePlan: '预览后分区已发生变化。本次预览未应用任何更改；请重新打开“恢复”查看最新变化。',
     staleDraft: '编辑期间列表已变化。如需保留草稿，请先复制，再放弃草稿以载入最新列表后重新保存。',
-    draftHelp: '编辑内容仅在按下“保存”后生效。“放弃草稿”载入当前值；从你其他设备同步来的更改不会覆盖草稿。',
+    draftHelp: '编辑内容仅在按下“保存”后生效。“放弃草稿”载入当前值；Git 拉取不会覆盖草稿。',
     discard: '放弃草稿',
-    conflictNotice: '.split-explorer 存在合并冲突。解决之前，Orbit Split View 同时使用冲突两侧的行；详见“设置 → Orbit Split View”。',
+    conflictNotice: '.split-explorer 存在 Git 合并冲突。解决之前，Orbit Split View 同时使用冲突两侧的行；详见“设置 → Orbit Split View”。',
     nothingToUndo: '本设备没有可以撤销的分区更改。',
     undid: (summary) => `已撤销：${summary}`,
     alreadyThere: '无需更改：分区已经是这样。',
@@ -408,9 +414,9 @@ const STRINGS = {
     switcher: '各栏的文件夹',
     switcherDesc: '每行一个一级文件夹，写作 文件夹 = 图标，图标为 Lucide 图标名；空行开始下一组。第一组属于上栏，其余各组属于中栏。不存在的文件夹会被跳过；这里没有列出的人工区一级文件夹放在中栏，图标为 folder。留空：所有人工区一级文件夹都在上栏。点击图标在该栏中只列出这个文件夹，再次点击列出该栏的全部文件夹。',
     switcherExamples: [
-      ['项目 = folder-kanban', '文件夹 项目，使用 Lucide 图标 folder-kanban'],
+      ['Notes = book-open', '文件夹 Notes，使用 Lucide 图标 book-open'],
       ['（空行）', '结束上栏的一组；之后的文件夹属于中栏'],
-      ['资料', '不写图标：使用图标 folder'],
+      ['Reference', '不写图标：使用图标 folder'],
     ],
     hiddenExtensions: '隐藏的文件类型',
     hiddenExtensionsDesc: '不在任何列表中显示的文件扩展名，不带点，用空格或逗号分隔，例如 json。搜索、快速切换和链接仍能找到这些文件。留空：显示 Obsidian 列出的所有文件类型。',
@@ -445,13 +451,13 @@ const STRINGS = {
       ['Projects/**/Specs', 'Projects 下任意层级的 Specs；** 可跨文件夹'],
       ['Logs/', '只匹配名为 Logs 的文件夹：末尾的斜杠表示只匹配文件夹'],
       ['!/00-System/Templates', '把这个文件夹送回人工区'],
-      ['# 说明', '写给自己的说明：以 # 开头的行不起作用'],
+      ['# 说明', '注释'],
       ['record: 迭代记录/', '所有名为 迭代记录 的文件夹中都是日志：它们仍在原来的区和文件夹中，在“日志”视图中列出'],
       ['record: !/迭代记录/总览.md', '让这篇笔记作为普通项目，与其他项目一起列出'],
       ['audit: AI 审计/', '所有名为 AI 审计 的文件夹中都是 Agent 文档，在“Agent 文档”视图中列出'],
     ],
     moves: '移动后保存到',
-    movesDesc: '移动文件夹或非笔记文件时，会添加或删除一行规则。选“本仓库”时，这一行写入仓库根目录的 .split-explorer，随仓库一起到达你的其他设备；选“仅本设备”时，它留在本设备的规则中。',
+    movesDesc: '移动文件夹或非笔记文件时，会添加或删除一行规则。选“本仓库”时，这一行写入仓库根目录的 .split-explorer，随仓库通过 Git 同步到各台设备；选“仅本设备”时，它留在本设备的规则中。',
     movesChoice: { vault: '本仓库（.split-explorer）', device: '仅本设备' },
     movesExamples: [
       ['/Projects/Specs', '把文件夹 Projects/Specs 移到智能体区时写入这一行：选“本仓库”写入 .split-explorer，选“仅本设备”写入本设备的规则'],
@@ -464,18 +470,17 @@ const STRINGS = {
       ['Archive', 'Projects/App 移到 Archive/Projects/App；已有的 Archive/Projects/App 会接收它的内容'],
       ['Archive', '已归档过 Notes.md 时，新的 Notes.md 变为 Notes (归档 2026-10-23).md'],
     ],
-    languageService: (name) => `跟随 Orbit Personal：${name}。请在 Orbit Personal 的设置中修改。`,
     vaultRules: '本仓库的智能体规则',
-    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达你的其他设备。Obsidian 会隐藏这个文件，但任何编辑器或智能体都能打开它。以 record: 或 audit: 开头的行标出没有 orbit/log 或 orbit/agent 标签的日志和 Agent 文档。此框为空时不会创建该文件。',
+    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库通过 Git 同步到各台设备。Obsidian 会隐藏这个文件，但任何编辑器或智能体都能打开它。以 record: 或 audit: 开头的行标出没有 orbit/log 或 orbit/agent 标签的日志和 Agent 文档。此框为空时不会创建该文件。',
     vaultNone: '还没有 .split-explorer 文件。',
     vaultCount: (n) => `.split-explorer 中有 ${n} 条规则。`,
-    conflict: '.split-explorer 存在合并冲突。解决之前，冲突两侧的行都会生效。',
+    conflict: '.split-explorer 存在 Git 合并冲突。解决之前，冲突两侧的行都会生效。',
     resolve: '保留两侧',
     rules: '本设备的智能体规则',
     rulesDesc: '写法相同，保存在本设备的插件设置中，在本仓库的规则之后生效，所以这里的行优先。“移动后保存到”选“仅本设备”时，移动会写在这里。',
-    shareName: '把本设备的规则用于你的所有设备',
+    shareName: '移入本仓库的规则',
     share: '移入本仓库的规则',
-    shareDesc: (n) => `有 ${n} 行规则只在本设备生效。把它们移入 .split-explorer 后，你的其他设备也会显示相同的分区。`,
+    shareDesc: (n) => `有 ${n} 行规则只在本设备生效。把它们移入 .split-explorer 后，这个仓库在所有设备上都会使用相同的分区。`,
     check: '检查某一项',
     checkDesc: '输入文件或文件夹的路径，查看它在哪个区、由什么决定。',
     checkPlaceholder: 'Projects/Specs',
@@ -492,8 +497,6 @@ const STRINGS = {
       hiddenFolder: (section, folder) => `${section}，跟随所在的隐藏文件夹 ${folder}：没有属性或规则指定时，默认显示的隐藏项列在${section}区。`,
       listed: (section, item) => `${section}：“隐藏项”中的一行列出了 ${item}，所以它跟随所在文件夹，而不使用隐藏项的默认分区；也没有属性或规则指定它。`,
       default: '人工：没有属性或规则指定它或它上层的文件夹。',
-      store: (section) => `${section}：Orbit 在这个文件夹中保存它的记录，所以无论规则如何，它总是列在${section}区。`,
-      storeFolder: (section, folder) => `${section}，跟随所在文件夹 ${folder}：Orbit 在那里保存它的记录，该文件夹总是列在${section}区。`,
       kind: (kind, rule, where, line) => `它是${kind === 'audit' ? ' Agent 文档' : '日志'}，只在对应视图中列出：${where}第 ${line} 行的 ${rule}。`,
       kindFolder: (kind, folder, rule, where, line) => `它是${kind === 'audit' ? ' Agent 文档' : '日志'}，跟随所在文件夹 ${folder}：${where}第 ${line} 行的 ${rule}。`,
       kindTag: (kind, tag) => `它是${kind === 'audit' ? ' Agent 文档' : '日志'}，只在对应视图中列出：笔记属性中有标签 ${tag}。`,
@@ -525,14 +528,23 @@ const STRINGS = {
     groupHistory: '历史',
     history: '记录更改历史',
     historyDesc: '开启：每次移动、规则编辑、撤销和恢复都保存在历史中，任何设备都能撤销；关闭：不再记录新的更改，也无法撤销或恢复。',
-    historyIntro: '更改按设备和月份各记一个文件：仓库有 Orbit 文件夹时记在其中的 Orbit/data/explorer，否则记在仓库根目录的 .split-explorer-history。同步仓库的工具会像对待其他文件一样同步它们，因此你的每台设备都能撤销更改或恢复以前的分区。每台设备会删除自己 24 个月前的文件，有名称的已保存分区会保留。',
+    historyIntro: '更改按设备和月份各记一个文件，保存在仓库根目录的 .split-explorer-history。Git 会像对待其他文件一样同步它们，因此每台设备都能撤销更改或恢复以前的分区。每台设备会删除自己三个月前的文件，有名称的已保存分区会保留。',
     historyOpen: '查看历史',
-    historyOpenDesc: '你使用此仓库的每台设备记录下的每次更改。',
+    historyOpenDesc: '这个仓库中各设备记录下的每次更改。',
     recent: '最近的更改',
     recentNone: '还没有记录任何更改。',
     saveSplitDesc: '保存两个规则列表和每篇有该属性的笔记的属性。恢复时不会改动没有该属性的笔记或之后新建的笔记。',
     save: '保存',
     show: '显示',
+    groupGit: 'Git',
+    gitOn: 'Git 插件已启用。请将 .split-explorer、.split-explorer-history/ 和已分类的笔记纳入 Git；被忽略的文件不会同步。Orbit Split View 只通知编辑计时器，不会启用自动同步，也不会自行提交、拉取或推送。请检查 Git 插件的同步设置和更改文件列表。',
+    gitOff: 'Git 插件已安装但未启用。这些文件仍保存在仓库中，可以由 Git 插件或其他 Git 工具提交。',
+    gitMissing: '未安装 Git 插件。这些文件仍保存在仓库中，可以用任何 Git 工具提交。',
+    union: '按行合并 .split-explorer',
+    unionDesc: '两台设备在两次同步之间都修改了 .split-explorer 时，Git 会报告合并冲突。在 .gitattributes 中加入 .split-explorer merge=union 这一行后，Git 会改为保留两侧的行。',
+    unionAdd: '添加到 .gitattributes',
+    unionDone: '这一行已在 .gitattributes 中。',
+    unionFailed: 'Orbit Split View 无法更新 .gitattributes。',
     modalTitle: '分区更改历史',
     modalDesc: '“撤销”只撤回一次更改；“恢复”把分区还原到某次更改之前，或还原为一次保存的分区。',
     historyOffNote: '更改历史已关闭：新的更改不会被记录。请开启后再撤销或恢复，以便这些操作本身也可以撤销。',
@@ -573,7 +585,7 @@ const STRINGS = {
       vaultRules: (added, removed) => `编辑了本仓库的规则（+${added} −${removed}）`,
       deviceRules: (own, added, removed) => `编辑了${own ? '本' : '该'}设备的规则（+${added} −${removed}）`,
       share: '把本设备的规则移入了本仓库的规则',
-      resolve: '解决了 .split-explorer 中的合并冲突',
+      resolve: '解决了 .split-explorer 中的 Git 合并冲突',
       undo: (summary) => (summary ? `撤销：${summary}` : '撤销了一次更改'),
       redo: (summary) => (summary ? `重做：${summary}` : '重做了一次更改'),
       restoreBefore: (time) => (time ? `把分区恢复到 ${time} 之前` : '恢复了以前的分区'),
@@ -587,26 +599,40 @@ const STRINGS = {
   },
 };
 
-let current = STRINGS.en;
-const T = Object.assign({}, current);
-
-function isChinese() {
-  return current === STRINGS.zh;
-}
+let T = STRINGS.en;
 
 function setLanguage(locale) {
-  const next = /^zh/i.test(locale || '') ? STRINGS.zh : STRINGS.en;
-  const changed = current !== next;
-  current = next;
-  Object.assign(T, next);
-  return changed;
+  T = /^zh/i.test(locale || '') ? STRINGS.zh : STRINGS.en;
+  return T;
 }
 
-setLanguage(moment?.locale?.());
+function getT() {
+  return T;
+}
+
+// Merges mode-specific strings in place so existing STRINGS.en / STRINGS.zh references (and `T`) stay live.
+function mergeInto(target, patch) {
+  for (const [key, value] of Object.entries(patch)) {
+    const existing = target[key];
+    if (value && typeof value === 'object' && !Array.isArray(value) && existing && typeof existing === 'object' && !Array.isArray(existing)) {
+      Object.assign(existing, value);
+    } else {
+      target[key] = value;
+    }
+  }
+}
+
+function extendStrings(extension) {
+  if (!extension) return;
+  if (extension.en) mergeInto(STRINGS.en, extension.en);
+  if (extension.zh) mergeInto(STRINGS.zh, extension.zh);
+}
+
+setLanguage(moment?.locale());
 
 module.exports = {
   STRINGS,
-  T,
-  isChinese,
   setLanguage,
+  getT,
+  extendStrings,
 };

@@ -2,6 +2,20 @@
 
 All notable changes to Orbit Personal are recorded here. Versions follow the repository's [release workflow](../../docs/releases.md).
 
+## 0.0.6 — 2026-11-15
+
+Orbit Personal completes single-source consolidation with `Obsidian/orbit-core/` so that UI, Split View and performance upgrades automatically apply across collaborative, personal and standalone local offline modes, removes redundant Split View buttons, and speeds up the Statistics dashboard and Orbit Board.
+
+### Changed
+
+- **Single-source `orbit-core` consolidation across all modes.** Unified the Statistics dashboard (`orbit-core/stats/{stats-view,stats-widgets}.js`), shared charts and widgets (`orbit-core/ui/{ui-charts,ui-widgets}.js`), the task-graph DAG engine (`orbit-core/tasks/task-graph.js`), and the Split Explorer core and stylesheet (`orbit-core/split-explorer/*.js`, `orbit-core/styles/split-explorer.css`) into `Obsidian/orbit-core/`. Replaced duplicated plugin copies in `orbit-split-explorer/src/`, `orbit-notify/src/` and `core/task-graph.js` with thin mode adapters, added `scripts/sync-orbit-core.mjs` (`npm run sync:core`) for branch-isolated `orbit-core` synchronization, and added anti-shadow regression tests in `test/build-and-core.test.mjs`.
+
+### Fixed
+
+- **Orbit Split View pane toolbar and folder switcher.** Inherited the latest `SplitExplorerCorePlugin` chrome and prefix-trie classifier from `orbit-core`: removed the redundant `...` (`more-horizontal`) and broken `🔍` (`search` / filter) buttons from Split View panes, added right-click context-menu pane controls and horizontal folder-bar scrolling with overflow indicators, and preserved `CRLF` line endings and `orbit_kind: tasks` protection during `relinkMoved`.
+- **Statistics dashboard and collector speedups (`orbit-notify`).** Upgraded the Statistics view to incremental per-widget updates (`ctx.onUpdate`), `sliceMemo` series caching and scoped `ResizeObserver` chart rendering (`scopedChart`), plus the fast character-code word scanner in `orbit-core/stats/stats.js`. Added zero-clone `ChangeStats.readView()` and memoized `ChangeStats.totals()` (tracked by `ChangeLog.filesVersion`), removed per-day temporary array allocations in `stats-data.js`, memoized `taskFacts` across unchanged workspace revisions, and fast-rejected stale `stat` checks in `noteShown()`.
+- **Orbit Board filtering and grouping speedups (`orbit-board`).** Memoized `OrbitBoardView.visibleTasks()` across `renderData` / `renderCounts` / `renderProgress` passes for identical task snapshots and filters, and replaced `O(G * N)` per-group filtering in `taskGroups()` with single-pass `O(N)` group bucketing.
+
 ## 0.0.5 — 2026-11-14
 
 Orbit Personal moves onto the shared `Obsidian/orbit-core/` foundation in `personal` mode, hardens the build and installer, modularizes Orbit Split View, and ships security, reliability and UI fixes across all five plugins.
