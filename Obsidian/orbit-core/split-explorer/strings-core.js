@@ -611,10 +611,21 @@ function getT() {
 }
 
 // Merges mode-specific strings in place so existing STRINGS.en / STRINGS.zh references (and `T`) stay live.
+function mergeInto(target, patch) {
+  for (const [key, value] of Object.entries(patch)) {
+    const existing = target[key];
+    if (value && typeof value === 'object' && !Array.isArray(value) && existing && typeof existing === 'object' && !Array.isArray(existing)) {
+      Object.assign(existing, value);
+    } else {
+      target[key] = value;
+    }
+  }
+}
+
 function extendStrings(extension) {
   if (!extension) return;
-  if (extension.en) Object.assign(STRINGS.en, extension.en);
-  if (extension.zh) Object.assign(STRINGS.zh, extension.zh);
+  if (extension.en) mergeInto(STRINGS.en, extension.en);
+  if (extension.zh) mergeInto(STRINGS.zh, extension.zh);
 }
 
 setLanguage(moment?.locale());

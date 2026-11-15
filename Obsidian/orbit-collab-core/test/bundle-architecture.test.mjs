@@ -183,6 +183,35 @@ describe("Wave 3.5 bundle architecture invariants (#115.3)", () => {
     );
   });
 
+  it("prevents Collab or Notify from shadowing shared orbit-core UI, stats, task-graph, or Split Explorer modules", async () => {
+    const thinShims = [
+      ["orbit-collab-core/ui-charts.js", "orbit-core/ui/ui-charts"],
+      ["orbit-collab-core/ui-widgets.js", "orbit-core/ui/ui-widgets"],
+      ["orbit-collab-core/windowed-list.js", "orbit-core/ui/windowed-list"],
+      ["orbit-collab-core/task-graph.js", "orbit-core/tasks/task-graph"],
+      ["orbit-notify/src/stats-view.js", "orbit-core/stats/stats-view"],
+      ["orbit-notify/src/stats-widgets.js", "orbit-core/stats/stats-widgets"],
+    ];
+    for (const [relPath, expectedTarget] of thinShims) {
+      const code = await readFile(path.join(obsidianRoot, relPath), "utf8");
+      const lineCount = code.trim().split("\n").length;
+      assert.ok(
+        lineCount <= 15,
+        `${relPath} grew to ${lineCount} lines; keep shared logic in orbit-core/ rather than shadowing it`,
+      );
+      assert.ok(
+        code.includes(expectedTarget),
+        `${relPath} must delegate to ${expectedTarget}`,
+      );
+    }
+
+    const splitPluginCode = await readFile(path.join(obsidianRoot, "split-explorer/src/plugin.js"), "utf8");
+    assert.ok(
+      splitPluginCode.includes("orbit-core/split-explorer/explorer-core"),
+      "split-explorer/src/plugin.js must extend SplitExplorerCorePlugin from orbit-core/split-explorer/explorer-core",
+    );
+  });
+
   it("enforces Collab isolation, i18n coverage, and shared CSS tokens across all 5 Personal bundles", async () => {
     const personalRoot = path.join(obsidianRoot, "orbit-personal");
     const dist = await mkdtemp(path.join(os.tmpdir(), "orbit-personal-arch-"));

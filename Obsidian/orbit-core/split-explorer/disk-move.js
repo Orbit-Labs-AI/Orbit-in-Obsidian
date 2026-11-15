@@ -1,7 +1,7 @@
 'use strict';
 
 const { TFolder } = require('obsidian');
-const { parseFenceOpen, isFenceClose, isMathFenceLine } = require('../../orbit-core/markdown/fences');
+const { parseFenceOpen, isFenceClose, isMathFenceLine } = require('../markdown/fences');
 const { safeVaultPath } = require('./settings-core');
 const { parentOf } = require('./hidden');
 

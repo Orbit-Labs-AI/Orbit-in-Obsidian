@@ -27,6 +27,7 @@ const {
   GIT_ATTRIBUTES,
   GIT_PLUGIN,
   HISTORY_DIR,
+  HISTORY_KEEP_MONTHS,
   HISTORY_PAGE,
   HISTORY_VERSION,
   HOVER_OPEN_MS,
@@ -3637,7 +3638,7 @@ class SplitExplorerCorePlugin extends Plugin {
 
   async pruneHistory() {
     const { adapter } = this.app.vault;
-    const since = keptSince();
+    const since = keptSince(new Date(), this.suite?.historyKeepMonths?.() ?? HISTORY_KEEP_MONTHS);
     const own = (await this.historyFiles()).map((path) => ({ path, ...historyFileInfo(path) }))
       .filter((file) => file.device === this.deviceId);
     const old = own.filter((file) => file.month < since);

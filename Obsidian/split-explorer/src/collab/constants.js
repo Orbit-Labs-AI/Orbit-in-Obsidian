@@ -1,6 +1,6 @@
 'use strict';
 
-const { CORE_MENU_SOURCES, PULL_SUPPRESS_MS } = require('../constants');
+const { CORE_MENU_SOURCES, PULL_SUPPRESS_MS } = require('../../../orbit-core/split-explorer/constants');
 
 const STORE_ROOTS = Object.freeze(['agent/collaboration', 'collaboration']);
 const isStoreRoot = (path) => STORE_ROOTS.includes(String(path).toLowerCase());

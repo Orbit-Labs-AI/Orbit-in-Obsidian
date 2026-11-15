@@ -3,9 +3,9 @@
 const { Notice } = require('obsidian');
 const { createLogger, sinkOf } = require('../../../orbit-core/runtime/diagnostics');
 const { layoutAt, storeRootName, within } = require('../../../orbit-core/collab/store-layout');
-const { HISTORY_DIR, PLUGIN_ID } = require('../constants');
-const { splitText } = require('../rules');
-const { historyFileInfo, parseHistory, shouldSuppressPulledRename } = require('../history');
+const { HISTORY_DIR, PLUGIN_ID } = require('../../../orbit-core/split-explorer/constants');
+const { splitText } = require('../../../orbit-core/split-explorer/rules');
+const { historyFileInfo, parseHistory, shouldSuppressPulledRename } = require('../../../orbit-core/split-explorer/history');
 const {
   HISTORY_MOVE_BUILD,
   HISTORY_MOVED_KEY,
@@ -70,7 +70,7 @@ class CollabSuite {
   }
 
   registerCommands() {
-    const { getT } = require('../strings-core');
+    const { getT } = require('../../../orbit-core/split-explorer/strings-core');
     const t = getT();
     this.plugin.addCommand({
       id: 'show-review',

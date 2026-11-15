@@ -3,12 +3,12 @@
 const { Keymap, Menu, TFile, TFolder, setIcon, setTooltip } = require('obsidian');
 const { orbitOf } = require('../../../orbit-core/runtime/capabilities');
 const { waitsFor } = require('../../../orbit-core/collab/review-state');
-const { getT } = require('../strings-core');
-const { isNote, treeOrder } = require('../classifier');
-const { inside } = require('../disk-move');
-const { parentOf } = require('../hidden');
-const { wrapMethod } = require('../obsidian-hooks');
-const { CORE_VIEW, HUMAN, createDetachedDiv } = require('../constants');
+const { getT } = require('../../../orbit-core/split-explorer/strings-core');
+const { isNote, treeOrder } = require('../../../orbit-core/split-explorer/classifier');
+const { inside } = require('../../../orbit-core/split-explorer/disk-move');
+const { parentOf } = require('../../../orbit-core/split-explorer/hidden');
+const { wrapMethod } = require('../../../orbit-core/split-explorer/obsidian-hooks');
+const { CORE_VIEW, HUMAN, createDetachedDiv } = require('../../../orbit-core/split-explorer/constants');
 const { REVIEW_ICON, REVIEW_MENU, REVIEW_MS, REVIEW_PAGE, IDENTITY_PLUGIN } = require('./constants');
 
 function basenameFrom(path) {

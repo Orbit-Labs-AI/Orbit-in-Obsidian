@@ -28,18 +28,18 @@ const __orbitModules = {
 "split-explorer/src/plugin.js": (module, exports) => {
 'use strict';
 
-const constants = __orbitUse("split-explorer/src/constants.js");
-const settingsCore = __orbitUse("split-explorer/src/settings-core.js");
-const stringsCore = __orbitUse("split-explorer/src/strings-core.js");
-const rules = __orbitUse("split-explorer/src/rules.js");
-const hidden = __orbitUse("split-explorer/src/hidden.js");
-const diskMove = __orbitUse("split-explorer/src/disk-move.js");
-const history = __orbitUse("split-explorer/src/history.js");
-const classifier = __orbitUse("split-explorer/src/classifier.js");
-const obsidianHooks = __orbitUse("split-explorer/src/obsidian-hooks.js");
-const modals = __orbitUse("split-explorer/src/modals.js");
-const { SplitExplorerSettingTab } = __orbitUse("split-explorer/src/settings-tab.js");
-const { SplitExplorerCorePlugin } = __orbitUse("split-explorer/src/explorer-core.js");
+const constants = __orbitUse("orbit-core/split-explorer/constants.js");
+const settingsCore = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const stringsCore = __orbitUse("orbit-core/split-explorer/strings-core.js");
+const rules = __orbitUse("orbit-core/split-explorer/rules.js");
+const hidden = __orbitUse("orbit-core/split-explorer/hidden.js");
+const diskMove = __orbitUse("orbit-core/split-explorer/disk-move.js");
+const history = __orbitUse("orbit-core/split-explorer/history.js");
+const classifier = __orbitUse("orbit-core/split-explorer/classifier.js");
+const obsidianHooks = __orbitUse("orbit-core/split-explorer/obsidian-hooks.js");
+const modals = __orbitUse("orbit-core/split-explorer/modals.js");
+const { SplitExplorerSettingTab } = __orbitUse("orbit-core/split-explorer/settings-tab.js");
+const { SplitExplorerCorePlugin } = __orbitUse("orbit-core/split-explorer/explorer-core.js");
 const collab = __orbitUse("split-explorer/src/collab/index.js");
 
 class SplitExplorerPlugin extends SplitExplorerCorePlugin {
@@ -230,9 +230,9 @@ module.exports = {
 const { Notice } = require('obsidian');
 const { createLogger, sinkOf } = __orbitUse("orbit-core/runtime/diagnostics.js");
 const { layoutAt, storeRootName, within } = __orbitUse("orbit-core/collab/store-layout.js");
-const { HISTORY_DIR, PLUGIN_ID } = __orbitUse("split-explorer/src/constants.js");
-const { splitText } = __orbitUse("split-explorer/src/rules.js");
-const { historyFileInfo, parseHistory, shouldSuppressPulledRename } = __orbitUse("split-explorer/src/history.js");
+const { HISTORY_DIR, PLUGIN_ID } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { splitText } = __orbitUse("orbit-core/split-explorer/rules.js");
+const { historyFileInfo, parseHistory, shouldSuppressPulledRename } = __orbitUse("orbit-core/split-explorer/history.js");
 const {
   HISTORY_MOVE_BUILD,
   HISTORY_MOVED_KEY,
@@ -297,7 +297,7 @@ class CollabSuite {
   }
 
   registerCommands() {
-    const { getT } = __orbitUse("split-explorer/src/strings-core.js");
+    const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
     const t = getT();
     this.plugin.addCommand({
       id: 'show-review',
@@ -584,11 +584,11 @@ module.exports = {
 };
 
 },
-"split-explorer/src/strings-core.js": (module, exports) => {
+"orbit-core/split-explorer/strings-core.js": (module, exports) => {
 'use strict';
 
 const { moment } = require('obsidian');
-const { AGENT, HUMAN } = __orbitUse("split-explorer/src/constants.js");
+const { AGENT, HUMAN } = __orbitUse("orbit-core/split-explorer/constants.js");
 
 const STRINGS = {
   en: {
@@ -1198,10 +1198,21 @@ function getT() {
 }
 
 // Merges mode-specific strings in place so existing STRINGS.en / STRINGS.zh references (and `T`) stay live.
+function mergeInto(target, patch) {
+  for (const [key, value] of Object.entries(patch)) {
+    const existing = target[key];
+    if (value && typeof value === 'object' && !Array.isArray(value) && existing && typeof existing === 'object' && !Array.isArray(existing)) {
+      Object.assign(existing, value);
+    } else {
+      target[key] = value;
+    }
+  }
+}
+
 function extendStrings(extension) {
   if (!extension) return;
-  if (extension.en) Object.assign(STRINGS.en, extension.en);
-  if (extension.zh) Object.assign(STRINGS.zh, extension.zh);
+  if (extension.en) mergeInto(STRINGS.en, extension.en);
+  if (extension.zh) mergeInto(STRINGS.zh, extension.zh);
 }
 
 setLanguage(moment?.locale());
@@ -1214,7 +1225,7 @@ module.exports = {
 };
 
 },
-"split-explorer/src/constants.js": (module, exports) => {
+"orbit-core/split-explorer/constants.js": (module, exports) => {
 'use strict';
 
 const AGENT = 'agent';
@@ -1401,12 +1412,12 @@ module.exports = {
 const { Keymap, Menu, TFile, TFolder, setIcon, setTooltip } = require('obsidian');
 const { orbitOf } = __orbitUse("orbit-core/runtime/capabilities.js");
 const { waitsFor } = __orbitUse("orbit-core/collab/review-state.js");
-const { getT } = __orbitUse("split-explorer/src/strings-core.js");
-const { isNote, treeOrder } = __orbitUse("split-explorer/src/classifier.js");
-const { inside } = __orbitUse("split-explorer/src/disk-move.js");
-const { parentOf } = __orbitUse("split-explorer/src/hidden.js");
-const { wrapMethod } = __orbitUse("split-explorer/src/obsidian-hooks.js");
-const { CORE_VIEW, HUMAN, createDetachedDiv } = __orbitUse("split-explorer/src/constants.js");
+const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
+const { isNote, treeOrder } = __orbitUse("orbit-core/split-explorer/classifier.js");
+const { inside } = __orbitUse("orbit-core/split-explorer/disk-move.js");
+const { parentOf } = __orbitUse("orbit-core/split-explorer/hidden.js");
+const { wrapMethod } = __orbitUse("orbit-core/split-explorer/obsidian-hooks.js");
+const { CORE_VIEW, HUMAN, createDetachedDiv } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { REVIEW_ICON, REVIEW_MENU, REVIEW_MS, REVIEW_PAGE, IDENTITY_PLUGIN } = __orbitUse("split-explorer/src/collab/constants.js");
 
 function basenameFrom(path) {
@@ -2013,7 +2024,7 @@ module.exports = {
 "split-explorer/src/collab/constants.js": (module, exports) => {
 'use strict';
 
-const { CORE_MENU_SOURCES, PULL_SUPPRESS_MS } = __orbitUse("split-explorer/src/constants.js");
+const { CORE_MENU_SOURCES, PULL_SUPPRESS_MS } = __orbitUse("orbit-core/split-explorer/constants.js");
 
 const STORE_ROOTS = Object.freeze(['agent/collaboration', 'collaboration']);
 const isStoreRoot = (path) => STORE_ROOTS.includes(String(path).toLowerCase());
@@ -2066,7 +2077,7 @@ module.exports = {
 };
 
 },
-"split-explorer/src/obsidian-hooks.js": (module, exports) => {
+"orbit-core/split-explorer/obsidian-hooks.js": (module, exports) => {
 'use strict';
 
 const {
@@ -2085,10 +2096,10 @@ const {
   GIT_PLUGIN,
   YIELD_MS,
   yieldToFrame,
-} = __orbitUse("split-explorer/src/constants.js");
-const { parentOf, revealHidden } = __orbitUse("split-explorer/src/hidden.js");
-const { isHiddenPath } = __orbitUse("split-explorer/src/settings-core.js");
-const { isRoot } = __orbitUse("split-explorer/src/classifier.js");
+} = __orbitUse("orbit-core/split-explorer/constants.js");
+const { parentOf, revealHidden } = __orbitUse("orbit-core/split-explorer/hidden.js");
+const { isHiddenPath } = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { isRoot } = __orbitUse("orbit-core/split-explorer/classifier.js");
 
 // Replaces object[name] with factory(original) and returns an uninstaller. If something
 // else wraps the method after us, uninstalling keeps its wrapper and turns ours into a
@@ -2636,12 +2647,12 @@ module.exports = {
 };
 
 },
-"split-explorer/src/classifier.js": (module, exports) => {
+"orbit-core/split-explorer/classifier.js": (module, exports) => {
 'use strict';
 
 const { TFile, TFolder } = require('obsidian');
-const { AGENT, HUMAN, SECTIONS, BIT, KINDS, TAG_KINDS } = __orbitUse("split-explorer/src/constants.js");
-const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = __orbitUse("split-explorer/src/rules.js");
+const { AGENT, HUMAN, SECTIONS, BIT, KINDS, TAG_KINDS } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = __orbitUse("orbit-core/split-explorer/rules.js");
 
 // Core (Personal-safe) property placement order used only when a suite canonical order array is not supplied.
 const CORE_PROPERTY_ORDER = Object.freeze([
@@ -3105,11 +3116,11 @@ module.exports = {
 };
 
 },
-"split-explorer/src/rules.js": (module, exports) => {
+"orbit-core/split-explorer/rules.js": (module, exports) => {
 'use strict';
 
-const { AGENT, HUMAN, KIND_LINE, VAULT_RULES_HEADER, CONFLICT_MARKER, DATED_NAME } = __orbitUse("split-explorer/src/constants.js");
-const { cleanLines, sameLines } = __orbitUse("split-explorer/src/settings-core.js");
+const { AGENT, HUMAN, KIND_LINE, VAULT_RULES_HEADER, CONFLICT_MARKER, DATED_NAME } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { cleanLines, sameLines } = __orbitUse("orbit-core/split-explorer/settings-core.js");
 
 // Turns a glob into an anchored, case-insensitive regular expression: `*` and `?` stay
 // within one path segment, `**` crosses segments and `**/` also matches no folder at all.
@@ -3702,10 +3713,10 @@ module.exports = {
 };
 
 },
-"split-explorer/src/settings-core.js": (module, exports) => {
+"orbit-core/split-explorer/settings-core.js": (module, exports) => {
 'use strict';
 
-const { AGENT, HUMAN, SECTIONS, LAYOUTS } = __orbitUse("split-explorer/src/constants.js");
+const { AGENT, HUMAN, SECTIONS, LAYOUTS } = __orbitUse("orbit-core/split-explorer/constants.js");
 
 const CORE_DEFAULTS = Object.freeze({
   property: 'workspace',
@@ -3836,12 +3847,12 @@ module.exports = {
 };
 
 },
-"split-explorer/src/hidden.js": (module, exports) => {
+"orbit-core/split-explorer/hidden.js": (module, exports) => {
 'use strict';
 
-const { AGENT, HUMAN, HISTORY_DIR, NEVER_SHOWN, TRASH_DIR } = __orbitUse("split-explorer/src/constants.js");
-const { safeVaultPath, isHiddenPath } = __orbitUse("split-explorer/src/settings-core.js");
-const { parseRules, ruleMatch, ruleSection, isLiteralLineFor } = __orbitUse("split-explorer/src/rules.js");
+const { AGENT, HUMAN, HISTORY_DIR, NEVER_SHOWN, TRASH_DIR } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { safeVaultPath, isHiddenPath } = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { parseRules, ruleMatch, ruleSection, isLiteralLineFor } = __orbitUse("orbit-core/split-explorer/rules.js");
 
 // The folder a path is in, or '' at the vault root.
 function parentOf(path) {
@@ -3927,13 +3938,13 @@ module.exports = {
 };
 
 },
-"split-explorer/src/disk-move.js": (module, exports) => {
+"orbit-core/split-explorer/disk-move.js": (module, exports) => {
 'use strict';
 
 const { TFolder } = require('obsidian');
 const { parseFenceOpen, isFenceClose, isMathFenceLine } = __orbitUse("orbit-core/markdown/fences.js");
-const { safeVaultPath } = __orbitUse("split-explorer/src/settings-core.js");
-const { parentOf } = __orbitUse("split-explorer/src/hidden.js");
+const { safeVaultPath } = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { parentOf } = __orbitUse("orbit-core/split-explorer/hidden.js");
 
 // Whether `path` is `folder` or inside it; every path is inside the vault root ('').
 function inside(path, folder) {
@@ -5614,11 +5625,11 @@ const { Notice, TFolder, setTooltip } = require('obsidian');
 const { orbitOf } = __orbitUse("orbit-core/runtime/capabilities.js");
 const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
 const { rootNames, teamConfigPath } = __orbitUse("orbit-core/collab/vault-paths.js");
-const { YIELD_MS, yieldToFrame } = __orbitUse("split-explorer/src/constants.js");
-const { inside } = __orbitUse("split-explorer/src/disk-move.js");
-const { parentOf } = __orbitUse("split-explorer/src/hidden.js");
-const { isRoot } = __orbitUse("split-explorer/src/classifier.js");
-const { getT } = __orbitUse("split-explorer/src/strings-core.js");
+const { YIELD_MS, yieldToFrame } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { inside } = __orbitUse("orbit-core/split-explorer/disk-move.js");
+const { parentOf } = __orbitUse("orbit-core/split-explorer/hidden.js");
+const { isRoot } = __orbitUse("orbit-core/split-explorer/classifier.js");
+const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
 const {
   ACCESS_NOTICE_MS,
   DEFAULT_MAINTAINERS,
@@ -6297,7 +6308,7 @@ module.exports = {
 "split-explorer/src/collab/settings.js": (module, exports) => {
 'use strict';
 
-const { CORE_DEFAULTS, sanitizeCoreSettings, safeVaultPath } = __orbitUse("split-explorer/src/settings-core.js");
+const { CORE_DEFAULTS, sanitizeCoreSettings, safeVaultPath } = __orbitUse("orbit-core/split-explorer/settings-core.js");
 const { DEVICE_KEYS } = __orbitUse("split-explorer/src/collab/constants.js");
 
 const DEFAULTS = Object.freeze({
@@ -6511,14 +6522,14 @@ module.exports = {
 };
 
 },
-"split-explorer/src/history.js": (module, exports) => {
+"orbit-core/split-explorer/history.js": (module, exports) => {
 'use strict';
 
-const { HISTORY_DIR, HISTORY_KEEP_MONTHS, HISTORY_VERSION, UNDOABLE, VAULT_RULES_FILE, PULL_SUPPRESS_MS } = __orbitUse("split-explorer/src/constants.js");
-const { safeVaultPath, safePropertyKey, sameValue, sameLines } = __orbitUse("split-explorer/src/settings-core.js");
-const { splitText, joinText, renameInRules, renameInRuleText } = __orbitUse("split-explorer/src/rules.js");
-const { traceOps, kindAfter, checkOp } = __orbitUse("split-explorer/src/disk-move.js");
-const { getT } = __orbitUse("split-explorer/src/strings-core.js");
+const { HISTORY_DIR, HISTORY_KEEP_MONTHS, HISTORY_VERSION, UNDOABLE, VAULT_RULES_FILE, PULL_SUPPRESS_MS } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { safeVaultPath, safePropertyKey, sameValue, sameLines } = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { splitText, joinText, renameInRules, renameInRuleText } = __orbitUse("orbit-core/split-explorer/rules.js");
+const { traceOps, kindAfter, checkOp } = __orbitUse("orbit-core/split-explorer/disk-move.js");
+const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
 
 // The file an entry goes to: <store>/<historyPlace>/<YYYY-MM>/<device>.jsonl with store layout 2,
 // else .split-explorer-history/<YYYY-MM>-<device>.jsonl.
@@ -6534,8 +6545,8 @@ function historyFileInfo(path) {
 }
 
 // The first month (UTC, as entries are timed) that pruning keeps: HISTORY_KEEP_MONTHS before the month of `date`.
-function keptSince(date = new Date()) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - HISTORY_KEEP_MONTHS, 1)).toISOString().slice(0, 7);
+function keptSince(date = new Date(), months = HISTORY_KEEP_MONTHS) {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - months, 1)).toISOString().slice(0, 7);
 }
 
 function namedPaths(entries, names = new Set()) {
@@ -8249,7 +8260,7 @@ module.exports = {
 "split-explorer/src/collab/strings.js": (module, exports) => {
 'use strict';
 
-const { STRINGS, extendStrings } = __orbitUse("split-explorer/src/strings-core.js");
+const { STRINGS, extendStrings } = __orbitUse("orbit-core/split-explorer/strings-core.js");
 
 // Registers Collab-only localized strings cleanly onto shared STRINGS objects (`V2-ARCH-03`),
 // keeping the shared Personal-capable strings module free of Collab terminology.
@@ -8332,7 +8343,7 @@ if (STRINGS.zh.explain) {
 module.exports = { STRINGS };
 
 },
-"split-explorer/src/explorer-core.js": (module, exports) => {
+"orbit-core/split-explorer/explorer-core.js": (module, exports) => {
 'use strict';
 
 const {
@@ -8362,6 +8373,7 @@ const {
   GIT_ATTRIBUTES,
   GIT_PLUGIN,
   HISTORY_DIR,
+  HISTORY_KEEP_MONTHS,
   HISTORY_PAGE,
   HISTORY_VERSION,
   HOVER_OPEN_MS,
@@ -8391,7 +8403,7 @@ const {
   createDetachedDiv,
   runBounded,
   scheduleTimeout,
-} = __orbitUse("split-explorer/src/constants.js");
+} = __orbitUse("orbit-core/split-explorer/constants.js");
 const {
   CORE_DEFAULTS,
   cleanLines,
@@ -8402,8 +8414,8 @@ const {
   sameLines,
   sameValue,
   sanitizeCoreSettings,
-} = __orbitUse("split-explorer/src/settings-core.js");
-const { getT, setLanguage } = __orbitUse("split-explorer/src/strings-core.js");
+} = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { getT, setLanguage } = __orbitUse("orbit-core/split-explorer/strings-core.js");
 const {
   hasConflict,
   isLiteralLineFor,
@@ -8424,13 +8436,13 @@ const {
   splitText,
   vaultRulesForMove,
   withoutConflict,
-} = __orbitUse("split-explorer/src/rules.js");
+} = __orbitUse("orbit-core/split-explorer/rules.js");
 const {
   hiddenVisibility,
   linesForShow,
   parentOf,
   parseShowList,
-} = __orbitUse("split-explorer/src/hidden.js");
+} = __orbitUse("orbit-core/split-explorer/hidden.js");
 const {
   inside,
   joinPath,
@@ -8439,7 +8451,7 @@ const {
   planDrop,
   relinkMoved,
   traceOps,
-} = __orbitUse("split-explorer/src/disk-move.js");
+} = __orbitUse("orbit-core/split-explorer/disk-move.js");
 const {
   actionableEntry,
   compatibleProperty,
@@ -8461,7 +8473,7 @@ const {
   sortEntries,
   shouldSuppressPulledRename,
   undoneIds,
-} = __orbitUse("split-explorer/src/history.js");
+} = __orbitUse("orbit-core/split-explorer/history.js");
 const {
   CORE_PROPERTY_ORDER,
   Classifier,
@@ -8476,7 +8488,7 @@ const {
   setKindTag,
   tagKindOf,
   toSection,
-} = __orbitUse("split-explorer/src/classifier.js");
+} = __orbitUse("orbit-core/split-explorer/classifier.js");
 const {
   adapterSupported,
   attachIconicPlugin,
@@ -8496,9 +8508,9 @@ const {
   watchPluginEnable,
   watchTreeSearch,
   wrapMethod,
-} = __orbitUse("split-explorer/src/obsidian-hooks.js");
-const { ConfirmModal, HistoryModal, SnapshotModal, UnavailableView } = __orbitUse("split-explorer/src/modals.js");
-const { SplitExplorerSettingTab } = __orbitUse("split-explorer/src/settings-tab.js");
+} = __orbitUse("orbit-core/split-explorer/obsidian-hooks.js");
+const { ConfirmModal, HistoryModal, SnapshotModal, UnavailableView } = __orbitUse("orbit-core/split-explorer/modals.js");
+const { SplitExplorerSettingTab } = __orbitUse("orbit-core/split-explorer/settings-tab.js");
 
 function targetElement(target) {
   if (!target) return null;
@@ -11972,7 +11984,7 @@ class SplitExplorerCorePlugin extends Plugin {
 
   async pruneHistory() {
     const { adapter } = this.app.vault;
-    const since = keptSince();
+    const since = keptSince(new Date(), this.suite?.historyKeepMonths?.() ?? HISTORY_KEEP_MONTHS);
     const own = (await this.historyFiles()).map((path) => ({ path, ...historyFileInfo(path) }))
       .filter((file) => file.device === this.deviceId);
     const old = own.filter((file) => file.month < since);
@@ -12576,7 +12588,7 @@ module.exports = {
 };
 
 },
-"split-explorer/src/settings-tab.js": (module, exports) => {
+"orbit-core/split-explorer/settings-tab.js": (module, exports) => {
 'use strict';
 
 const {
@@ -12593,9 +12605,9 @@ const {
   HUMAN,
   RECENT_CHANGES,
   TRASH_DIR,
-} = __orbitUse("split-explorer/src/constants.js");
-const { protectedPath } = __orbitUse("split-explorer/src/hidden.js");
-const { ruleLinesOf } = __orbitUse("split-explorer/src/rules.js");
+} = __orbitUse("orbit-core/split-explorer/constants.js");
+const { protectedPath } = __orbitUse("orbit-core/split-explorer/hidden.js");
+const { ruleLinesOf } = __orbitUse("orbit-core/split-explorer/rules.js");
 const {
   CORE_DEFAULTS,
   CORE_SWITCHER_EXAMPLES,
@@ -12603,9 +12615,9 @@ const {
   VAULT_EXAMPLES,
   isHiddenPath,
   parseExtensions,
-} = __orbitUse("split-explorer/src/settings-core.js");
-const { STRINGS, getT } = __orbitUse("split-explorer/src/strings-core.js");
-const { HistoryModal, PathSuggest } = __orbitUse("split-explorer/src/modals.js");
+} = __orbitUse("orbit-core/split-explorer/settings-core.js");
+const { STRINGS, getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
+const { HistoryModal, PathSuggest } = __orbitUse("orbit-core/split-explorer/modals.js");
 
 // A titled group of settings; Obsidian 1.11 and later draw it as one card. `cls` marks the
 // group, so that the core features can stand apart.
@@ -12688,7 +12700,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     this.renderClassification(containerEl);
     this.renderHidden(containerEl);
     this.renderHistory(containerEl);
-    this.renderGit(containerEl);
+    if (this.plugin.suite?.showGitSettings?.() !== false) this.renderGit(containerEl);
     this.renderLanguage(containerEl);
     containerEl.scrollTop = scroll;
   }
@@ -13152,7 +13164,7 @@ module.exports = {
 };
 
 },
-"split-explorer/src/modals.js": (module, exports) => {
+"orbit-core/split-explorer/modals.js": (module, exports) => {
 'use strict';
 
 const {
@@ -13162,9 +13174,9 @@ const {
   Setting,
   TFolder,
 } = require('obsidian');
-const { AGENT, HISTORY_PAGE, ICONS } = __orbitUse("split-explorer/src/constants.js");
-const { isRoot } = __orbitUse("split-explorer/src/classifier.js");
-const { getT } = __orbitUse("split-explorer/src/strings-core.js");
+const { AGENT, HISTORY_PAGE, ICONS } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { isRoot } = __orbitUse("orbit-core/split-explorer/classifier.js");
+const { getT } = __orbitUse("orbit-core/split-explorer/strings-core.js");
 
 // Shown in place of the Agent section when the core Files plugin is off.
 class UnavailableView extends ItemView {

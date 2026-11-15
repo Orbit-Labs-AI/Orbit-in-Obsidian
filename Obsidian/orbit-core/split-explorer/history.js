@@ -20,8 +20,8 @@ function historyFileInfo(path) {
 }
 
 // The first month (UTC, as entries are timed) that pruning keeps: HISTORY_KEEP_MONTHS before the month of `date`.
-function keptSince(date = new Date()) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - HISTORY_KEEP_MONTHS, 1)).toISOString().slice(0, 7);
+function keptSince(date = new Date(), months = HISTORY_KEEP_MONTHS) {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - months, 1)).toISOString().slice(0, 7);
 }
 
 function namedPaths(entries, names = new Set()) {

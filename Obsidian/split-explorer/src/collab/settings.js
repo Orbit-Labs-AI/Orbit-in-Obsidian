@@ -1,6 +1,6 @@
 'use strict';
 
-const { CORE_DEFAULTS, sanitizeCoreSettings, safeVaultPath } = require('../settings-core');
+const { CORE_DEFAULTS, sanitizeCoreSettings, safeVaultPath } = require('../../../orbit-core/split-explorer/settings-core');
 const { DEVICE_KEYS } = require('./constants');
 
 const DEFAULTS = Object.freeze({

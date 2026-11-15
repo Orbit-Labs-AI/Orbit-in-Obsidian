@@ -1,6 +1,6 @@
 'use strict';
 
-const { STRINGS, extendStrings } = require('../strings-core');
+const { STRINGS, extendStrings } = require('../../../orbit-core/split-explorer/strings-core');
 
 // Registers Collab-only localized strings cleanly onto shared STRINGS objects (`V2-ARCH-03`),
 // keeping the shared Personal-capable strings module free of Collab terminology.

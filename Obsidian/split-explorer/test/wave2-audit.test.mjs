@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginRoot = path.resolve(__dirname, "..");
 const srcDir = path.join(pluginRoot, "src");
+const coreSrcDir = path.resolve(pluginRoot, "../orbit-core/split-explorer");
 const orbitCoreProperties = require("../../orbit-core/collab/properties.js");
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities.js");
 
@@ -146,11 +147,11 @@ function makeEl(tag = "div", initialClasses = []) {
 // =========================================================================
 
 test("V2-ARCH-03: shared core modules contain zero banned Collab terms, child_process, or collab imports", () => {
-  const sharedFiles = readdirSync(srcDir)
-    .filter((name) => name.endsWith(".js") && name !== "plugin.js");
-  assert.ok(sharedFiles.length >= 10, "expected decomposed src/*.js modules");
+  const sharedFiles = readdirSync(coreSrcDir)
+    .filter((name) => name.endsWith(".js"));
+  assert.ok(sharedFiles.length >= 10, "expected decomposed orbit-core/split-explorer/*.js modules");
   for (const name of sharedFiles) {
-    const content = readFileSync(path.join(srcDir, name), "utf8");
+    const content = readFileSync(path.join(coreSrcDir, name), "utf8");
     assert.equal(BANNED_PERSONAL.exec(content), null, `${name} leaked banned Collab term`);
     assert.equal(/\bchild_process\b/.test(content), false, `${name} imported child_process`);
     assert.equal(/collab/i.test(content), false, `${name} referenced collab`);
@@ -923,10 +924,10 @@ test("V3-07: DEFAULT_MAINTAINERS is empty and unconfigured vaults never treat yh
 });
 
 test("constants imported by every split-explorer module are bound cleanly", () => {
-  const constants = Object.keys(require(path.join(srcDir, "constants.js")));
-  for (const name of readdirSync(srcDir)) {
+  const constants = Object.keys(require(path.join(coreSrcDir, "constants.js")));
+  for (const name of readdirSync(coreSrcDir)) {
     if (!name.endsWith(".js") || name === "constants.js") continue;
-    const text = readFileSync(path.join(srcDir, name), "utf8");
+    const text = readFileSync(path.join(coreSrcDir, name), "utf8");
     const importPos = Math.max(text.indexOf("require('./constants')"), text.indexOf('require("./constants")'));
     if (importPos < 0) continue;
     const header = text.slice(0, importPos);
@@ -1521,14 +1522,13 @@ function loadLiveCoreModules() {
     return origLoad.apply(this, arguments);
   };
   try {
-    const collabPrefix = path.join(srcDir, "collab") + path.sep;
-    const srcPrefix = srcDir + path.sep;
+    const corePrefix = coreSrcDir + path.sep;
     for (const id of Object.keys(require.cache)) {
-      if (id.startsWith(srcPrefix) && !id.startsWith(collabPrefix)) delete require.cache[id];
+      if (id.startsWith(corePrefix)) delete require.cache[id];
     }
-    const { SplitExplorerCorePlugin } = require("../src/explorer-core.js");
-    const stringsCore = require("../src/strings-core.js");
-    const constants = require("../src/constants.js");
+    const { SplitExplorerCorePlugin } = require("../../orbit-core/split-explorer/explorer-core.js");
+    const stringsCore = require("../../orbit-core/split-explorer/strings-core.js");
+    const constants = require("../../orbit-core/split-explorer/constants.js");
     liveCoreCache = {
       SplitExplorerCorePlugin,
       ...stringsCore,
@@ -1584,28 +1584,33 @@ test("Live strings-core keeps EN/ZH parity and Personal purity for switcher nav 
   assert.match(STRINGS.zh.switcherHiddenFolders(["丙", "丁"]), /丙.*丁/);
 });
 
-test("styles.css locks pane icon sizing, horizontal switcher scrolling, edge masks, and nav chrome below core styles", () => {
+test("styles.css locks pane icon sizing, horizontal switcher scrolling, edge masks, and nav chrome in shared core styles", () => {
   const css = readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
+  const beginMarker = "/* === orbit-core-styles:begin === */";
   const marker = "/* === orbit-core-styles:end === */";
+  const beginIdx = css.indexOf(beginMarker);
   const markerIdx = css.indexOf(marker);
-  assert.notEqual(markerIdx, -1, "styles.css must preserve orbit-core-styles boundary");
+  assert.notEqual(beginIdx, -1, "styles.css must include orbit-core-styles begin boundary");
+  assert.notEqual(markerIdx, -1, "styles.css must preserve orbit-core-styles end boundary");
+  const coreCss = css.slice(beginIdx + beginMarker.length, markerIdx);
   const tailCss = css.slice(markerIdx + marker.length);
 
-  assert.equal(/\.split-explorer-switcher[\s\S]*scroll-behavior\s*:\s*smooth/.test(tailCss), false,
+  assert.equal(/\.split-explorer-switcher[\s\S]*scroll-behavior\s*:\s*smooth/.test(css), false,
     "switcher container must not enable smooth scrolling during drag/wheel interactions");
-  assert.ok(tailCss.includes(".split-explorer-row .split-explorer-switcher-wrap"), "must style switcher wrapper");
-  assert.ok(tailCss.includes("overflow-x: auto;"), "switcher must scroll horizontally");
-  assert.ok(tailCss.includes("has-overflow-left") && tailCss.includes("has-overflow-right"), "must render edge overflow masks");
-  assert.ok(/\.split-explorer-row \.clickable-icon\s*\{[^}]*flex:\s*0 0 auto;[^}]*width:\s*26px;[^}]*min-width:\s*26px;/s.test(tailCss),
+  assert.ok(coreCss.includes(".split-explorer-row .split-explorer-switcher-wrap"), "must style switcher wrapper");
+  assert.ok(coreCss.includes("overflow-x: auto;"), "switcher must scroll horizontally");
+  assert.ok(coreCss.includes("has-overflow-left") && coreCss.includes("has-overflow-right"), "must render edge overflow masks");
+  assert.ok(/\.split-explorer-row \.clickable-icon\s*\{[^}]*flex:\s*0 0 auto;[^}]*width:\s*26px;[^}]*min-width:\s*26px;/s.test(coreCss),
     "top-row icons must stay 26px without flex shrinking");
-  assert.ok(/\.split-explorer-row \.clickable-icon svg\s*\{[^}]*width:\s*var\(--icon-size, 16px\);[^}]*height:\s*var\(--icon-size, 16px\);/s.test(tailCss),
+  assert.ok(/\.split-explorer-row \.clickable-icon svg\s*\{[^}]*width:\s*var\(--icon-size, 16px\);[^}]*height:\s*var\(--icon-size, 16px\);/s.test(coreCss),
     "SVG inside clickable icons must lock width and height");
-  assert.ok(/\.split-explorer-row \.split-explorer-review-button\s*\{[^}]*width:\s*auto;\s*min-width:\s*26px;/s.test(tailCss),
+  assert.ok(/\.split-explorer-row \.split-explorer-review-button\s*\{[^}]*width:\s*auto;\s*min-width:\s*26px;/s.test(coreCss),
     "badged review button must allow auto width above min-width");
-  assert.ok(tailCss.includes(".split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after"),
+  assert.ok(coreCss.includes(".split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after"),
     "right overflow button must display +N count badge");
-  assert.ok(tailCss.includes(".split-explorer-switch > * {\n  pointer-events: none;\n}"),
+  assert.ok(coreCss.includes(".split-explorer-switch > * {\n  pointer-events: none;\n}"),
     "preserve child pointer-events rule on folder switches");
+  assert.ok(tailCss.includes(".split-explorer-team"), "Collab-only team badge rules remain below orbit-core-styles");
 });
 
 test("paintRow omits more-horizontal button, handles horizontal switcher overflow/wheel/nav, and disconnects observers cleanly", () => {

@@ -4,11 +4,11 @@ const { Notice, TFolder, setTooltip } = require('obsidian');
 const { orbitOf } = require('../../../orbit-core/runtime/capabilities');
 const { loginFromEmail } = require('../../../orbit-core/runtime/login');
 const { rootNames, teamConfigPath } = require('../../../orbit-core/collab/vault-paths');
-const { YIELD_MS, yieldToFrame } = require('../constants');
-const { inside } = require('../disk-move');
-const { parentOf } = require('../hidden');
-const { isRoot } = require('../classifier');
-const { getT } = require('../strings-core');
+const { YIELD_MS, yieldToFrame } = require('../../../orbit-core/split-explorer/constants');
+const { inside } = require('../../../orbit-core/split-explorer/disk-move');
+const { parentOf } = require('../../../orbit-core/split-explorer/hidden');
+const { isRoot } = require('../../../orbit-core/split-explorer/classifier');
+const { getT } = require('../../../orbit-core/split-explorer/strings-core');
 const {
   ACCESS_NOTICE_MS,
   DEFAULT_MAINTAINERS,

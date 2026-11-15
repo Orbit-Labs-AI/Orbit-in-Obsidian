@@ -109,7 +109,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     this.renderClassification(containerEl);
     this.renderHidden(containerEl);
     this.renderHistory(containerEl);
-    this.renderGit(containerEl);
+    if (this.plugin.suite?.showGitSettings?.() !== false) this.renderGit(containerEl);
     this.renderLanguage(containerEl);
     containerEl.scrollTop = scroll;
   }

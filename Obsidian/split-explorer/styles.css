@@ -146,14 +146,37 @@ body .orbit-person.orbit-mention-all-avatar {
 body .orbit-mention .orbit-person-mention.orbit-mention-all:hover,
 body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }
 .orbit-mention-all-avatar svg { width: 14px; height: 14px; }
-/* === orbit-core-styles:end === */
+
+/* --- orbit-core/styles/cards.css --- */
+/* Cards: the unit of content. A card has a header (title + meta), a body (content) and quiet actions. */
+.orbit-ui-card {
+  position: relative; min-width: 0; padding: calc(var(--orbit-ui-inset) - 1px);
+  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m);
+  background: var(--orbit-ui-surface); transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.orbit-ui-card:hover { border-color: var(--orbit-ui-border-strong); }
+.orbit-ui-card:focus-within { border-color: var(--orbit-ui-border-strong); }
+.orbit-ui-card.is-unread { border-color: hsla(var(--interactive-accent-hsl), .35); background: linear-gradient(hsla(var(--interactive-accent-hsl), .045), hsla(var(--interactive-accent-hsl), .045)), var(--orbit-ui-surface); }
+.orbit-ui-card.is-highlight::before {
+  content: ""; position: absolute; inset-block: 10px; inset-inline-start: -1px; width: 3px; border-radius: 0 3px 3px 0; background: var(--interactive-accent);
+}
+.orbit-ui-card.is-muted { background: var(--orbit-ui-surface-alt); }
+.orbit-ui-card-header { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.orbit-ui-card-heading { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; }
+.orbit-ui-card-title { margin: 0; color: var(--text-normal); font: 600 14px / 1.4 var(--font-interface); overflow-wrap: anywhere; }
+.orbit-ui-card-body { margin-top: 8px; min-width: 0; }
+.orbit-ui-card-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; opacity: .55; transition: opacity 120ms ease; }
+.orbit-ui-card:hover .orbit-ui-card-actions, .orbit-ui-card:focus-within .orbit-ui-card-actions, .orbit-ui-card-actions:focus-within { opacity: 1; }
+@media (hover: none) { .orbit-ui-card-actions { opacity: 1; } }
+
+/* --- orbit-core/styles/split-explorer.css --- */
 /*
  * Orbit Split View (Orbit Labs). Each pane's row of folder icons (drop targets too) and actions, the label above
  * each list in the Two lists layout, which is also a drop target (Obsidian's drag manager adds
  * is-drop-target while items hover over it), the hint the Agent section shows while it is empty, the
  * records and audit buttons, the 待审阅 list, the settings page and the history window. The
  * lists themselves are Obsidian's own file explorer and keep the theme's styles. Colours and
- * sizes come from Obsidian's variables, and the Orbit suite's where it is loaded, so that light
+ * sizes come from Obsidian's variables, and Orbit's own where they are loaded, so that light
  * and dark themes both apply.
  */
 
@@ -416,35 +439,6 @@ body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var
 .split-explorer-history-list {
   max-height: 60vh;
   overflow-y: auto;
-}
-
-/* A setting the team shares: a quiet chip after its name, in the Orbit suite's pill style when it is loaded. */
-.split-explorer-team {
-  display: inline-flex;
-  align-items: center;
-  margin-inline-start: var(--size-4-2);
-  padding: 0 var(--size-4-2);
-  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
-  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
-  color: var(--text-accent);
-  font-size: var(--font-ui-smaller);
-  font-weight: var(--font-medium);
-  line-height: 1.6;
-  vertical-align: middle;
-}
-
-.split-explorer-team-note {
-  margin-top: var(--size-4-2);
-  padding-top: var(--size-4-2);
-  border-top: var(--border-width) solid var(--orbit-ui-border, var(--background-modifier-border));
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-  line-height: var(--line-height-tight);
-}
-
-/* Team settings that only maintainers may change. */
-.split-explorer-locked .setting-item-control {
-  opacity: 0.6;
 }
 
 /* The Undo button in the notice after a drop. */
@@ -710,8 +704,8 @@ body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explore
   color: var(--icon-color-active, var(--text-accent));
 }
 
-/* The 待审阅 switch: a small count while pages wait for the member's review, dimmed while none does, hidden while Orbit
-   Identity does not run. While its list shows, the Logs and Agent docs switches do not apply and look disabled. */
+/* The 待审阅 switch: a small count while pages wait for review, dimmed while none does, hidden where the switch does not
+   apply. While its list shows, the Logs and Agent docs switches do not apply and look disabled. */
 .split-explorer-review-button {
   position: relative;
 }
@@ -749,7 +743,7 @@ body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explore
 
 /* The 待审阅 list stands in for the pane's tree, which stays as it is underneath (hidden), and
    scrolls on its own like the tree. Its rows are Files' own rows (tree-item-self): the page's name, then its folder in a
-   muted second line, and a chip at the end when changes were requested or the review is in a later round. */
+   muted second line, an optional status chip, and optional review step buttons. */
 .split-explorer-reviewing > .nav-files-container,
 .split-explorer-reviewing > .nav-header {
   display: none;
@@ -792,6 +786,62 @@ body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explore
   color: var(--text-muted);
 }
 
+.split-explorer-review-steps {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 1px;
+}
+
+.split-explorer-review-step {
+  padding: var(--size-2-1) var(--size-2-2);
+  color: var(--text-faint);
+  --icon-size: var(--icon-xs);
+  --icon-stroke: var(--icon-xs-stroke-width);
+}
+
+.split-explorer-review-row:hover .split-explorer-review-step,
+.split-explorer-review-row.has-focus .split-explorer-review-step {
+  color: var(--icon-color);
+}
+
+.split-explorer-review-step:hover {
+  color: var(--icon-color-hover);
+}
+
+.split-explorer-review-step > * {
+  pointer-events: none;
+}
+
 .split-explorer-review-more {
   height: 1px;
+}
+/* === orbit-core-styles:end === */
+/* A setting the team shares: a quiet chip after its name, in the Orbit suite's pill style when it is loaded. */
+.split-explorer-team {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: var(--size-4-2);
+  padding: 0 var(--size-4-2);
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
+  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  line-height: 1.6;
+  vertical-align: middle;
+}
+
+.split-explorer-team-note {
+  margin-top: var(--size-4-2);
+  padding-top: var(--size-4-2);
+  border-top: var(--border-width) solid var(--orbit-ui-border, var(--background-modifier-border));
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: var(--line-height-tight);
+}
+
+/* Team settings that only maintainers may change. */
+.split-explorer-locked .setting-item-control {
+  opacity: 0.6;
 }

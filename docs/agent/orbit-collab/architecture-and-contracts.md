@@ -23,11 +23,14 @@ Orbit Collab (`0.1.0-dev.9`) uses a three-layer architecture inside `Obsidian/`.
 	- `runtime/`: `app.orbit` capability bus (`capabilities.js`), structured diagnostics (`diagnostics.js`), GitHub login validation (`login.js`), and secret storage wrappers.
 	- `storage/`: atomic vault writes, JSON Lines readers, mtime+size caches, and cold compaction helpers.
 	- `markdown/`: YAML frontmatter splitting (`splitFrontmatter`), mention spans, path visibility rules, and sanitized HTML/Markdown helpers.
-	- `ui/`: modal shells, pickers, date pickers, windowed virtual lists, and trajectory timelines.
-	- `stats/`: pure numeric scoring curves (`sqrt`), daily caps, and term ranking.
-	- `collab/`: shared collaboration data helpers (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `trajectory.js`).
-	- `locales/` and `styles/`: shared, collaboration, and personal locale catalogs plus modular CSS layers.
+	- `ui/`: modal shells, pickers, date pickers, pooled data tables, incremental `.update()` SVG charts, windowed virtual lists, and trajectory timelines.
+	- `stats/`: pure numeric scoring curves (`sqrt`), daily caps, term ranking, and the shared Statistics dashboard (`stats-view.js`, `stats-widgets.js`).
+	- `tasks/`: parameterized DAG task-dependency engine (`task-graph.js`) with stamp-keyed `WeakMap` caching.
+	- `split-explorer/`: mode-neutral Split View explorer core (`explorer-core.js`, prefix-trie `classifier.js`, rules, hidden filters, history, modals, settings, and hooks) shared by Collab (`Obsidian/split-explorer/src/collab/`) and Personal (`Obsidian/orbit-personal/plugins/orbit-split-explorer/src/`).
+	- `collab/`: shared collaboration data helpers (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `properties.js`, `trajectory.js`).
+	- `locales/` and `styles/`: shared, collaboration, and personal locale catalogs plus modular CSS layers (including `split-explorer.css`).
 	- `node/`: temp-file CLI bridge transport (`agent.mjs`).
+- `scripts/sync-orbit-core.mjs` synchronizes `Obsidian/orbit-core/` cleanly across the `orbit-collab` and `orbit-personal` release branches while respecting `scripts/release-policy.mjs` single-tool isolation.
 
 ### 1.2 Layer 2: Collaboration Core (`Obsidian/orbit-collab-core/`)
 
@@ -35,7 +38,7 @@ Orbit Collab (`0.1.0-dev.9`) uses a three-layer architecture inside `Obsidian/`.
 
 - `orbit-collab-core` is NOT an Obsidian plugin and has no `manifest.json`.
 - `suite.json` is the single source of truth for the suite version and the 10 member plugin IDs. Every plugin `manifest.json` on the `orbit-collab` branch MUST match `suite.json.version`.
-- Compatibility re-export shims in `orbit-collab-core/` (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `trajectory.js`) forward directly to `../orbit-core/collab/*` and MUST remain intact while plugins import them.
+- Compatibility re-export shims in `orbit-collab-core/` (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `trajectory.js`, `ui-charts.js`, `ui-widgets.js`, `windowed-list.js`, `task-graph.js`) forward directly to `../orbit-core/*` and MUST remain thin wrappers rather than shadowing shared implementations.
 
 ### 1.3 Layer 3: Suite Plugins and Product Isolation
 
@@ -87,7 +90,7 @@ Product-line isolation rules:
 
 ### 3.2 Standalone `orbit-core-styles` Injection
 
-`Obsidian/orbit-core/build/bundler.mjs` inspects each plugin's module graph via `styleLayersForModules()` and injects required shared CSS layers from `Obsidian/orbit-core/styles/` (`tokens.css`, `collab-people.css`, `panel.css`, `modals.css`, `cards.css`, `markdown.css`, `charts.css`, `date-picker.css`, `pickers.css`, `trajectory.css`, `windowed-list.css`, `changes.css`) into the plugin's `styles.css` between deterministic markers:
+`Obsidian/orbit-core/build/bundler.mjs` inspects each plugin's module graph via `styleLayersForModules()` and injects required shared CSS layers from `Obsidian/orbit-core/styles/` (`tokens.css`, `collab-people.css`, `panel.css`, `modals.css`, `cards.css`, `markdown.css`, `charts.css`, `date-picker.css`, `pickers.css`, `trajectory.css`, `windowed-list.css`, `changes.css`, `split-explorer.css`) into the plugin's `styles.css` between deterministic markers:
 
 ```css
 /* === orbit-core-styles:begin === */

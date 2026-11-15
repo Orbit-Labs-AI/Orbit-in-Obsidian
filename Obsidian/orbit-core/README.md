@@ -20,11 +20,13 @@ Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers
 | `runtime/` | Frozen `app.orbit` capability registry (`capabilities.js`: `collab`, `standalone`, `personal` modes), structured two-tier diagnostics with laptop-sleep detection (`diagnostics.js`, `SINK_VERSION = 2`), GitHub login validation (`login.js`), localization (`i18n.js`), and secret storage wrappers. |
 | `storage/` | Atomic file writes, JSON Lines stream readers, `mtime + size` caches, and cold archive helpers. |
 | `markdown/` | YAML frontmatter parsing (`splitFrontmatter`), mention span extraction, hidden/archived/protected path checks, and sanitized DOM/Markdown helpers. |
-| `ui/` | Shared UI kit (`ui-kit.js`), dashboard tiles and SVG charts (`ui-widgets.js`, `ui-charts.js`), modals, pickers, date picker, virtualized windowed lists (`windowed-list.js`), and trajectory timelines. |
-| `stats/` | Pure numeric scoring curves (`sqrt`), daily caps, heat levels, and keyword term ranking. |
-| `collab/` | Shared collaboration primitives (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `trajectory.js`, `vault-paths.js`). |
+| `ui/` | Shared UI kit (`ui-kit.js`), dashboard tiles and incremental `.update()` SVG charts (`ui-widgets.js`, `ui-charts.js`), modals, pickers, date picker, virtualized windowed lists (`windowed-list.js`), and trajectory timelines. |
+| `stats/` | Pure numeric scoring curves (`sqrt`), daily caps, heat levels, keyword term ranking, and the shared Statistics dashboard (`stats-view.js`, `stats-widgets.js`). |
+| `tasks/` | Parameterized directed acyclic task-dependency graph engine (`task-graph.js`) with stamp-keyed `WeakMap` memoization. |
+| `split-explorer/` | Shared Split View file explorer core (`explorer-core.js`, prefix-trie `classifier.js`, context-menu pane options, horizontal folder bar, disk moves, hidden path filters, and JSONL history) extended by thin Collab and Personal mode adapters. |
+| `collab/` | Shared collaboration primitives (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `properties.js`, `trajectory.js`, `vault-paths.js`). |
 | `locales/` | Interface string catalogs split cleanly into `shared/`, `collab/`, and `personal/`. |
-| `styles/` | Modular design-system CSS layers (`tokens.css`, `collab-people.css`, `panel.css`, `modals.css`, `cards.css`, `markdown.css`, `charts.css`, `date-picker.css`, `pickers.css`, `trajectory.css`, `windowed-list.css`, `changes.css`). |
+| `styles/` | Modular design-system CSS layers (`tokens.css`, `collab-people.css`, `panel.css`, `modals.css`, `cards.css`, `markdown.css`, `charts.css`, `date-picker.css`, `pickers.css`, `trajectory.css`, `windowed-list.css`, `changes.css`, `split-explorer.css`). |
 | `node/` | Verified temp-file SHA-256 CLI bridge transport (`agent.mjs`, max 128 KiB, `0700` temp directory) avoiding `obsidian eval` inline chunk truncation. |
 | `test/` | Node unit tests covering bundler resolution, capability boundaries, diagnostics redaction/sleep-guard, and core utilities. |
 
@@ -37,6 +39,7 @@ node Obsidian/orbit-collab-core/build.mjs
 node Obsidian/orbit-collab-core/build.mjs --check
 node --test Obsidian/orbit-core/test/*.test.*
 pnpm --dir Obsidian/orbit-collab-core test
+node scripts/sync-orbit-core.mjs --from orbit-collab --check
 ```
 
 ## License

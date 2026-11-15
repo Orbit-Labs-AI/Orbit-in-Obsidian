@@ -14098,6 +14098,7 @@ module.exports = {
   "The table could not be copied.": "表格无法复制。",
   "Widgets to add": "可添加的组件",
   "Every widget is on the board.": "所有组件都已在面板上。",
+  "No widgets on the board.": "面板上没有组件。",
   "How it is computed": "计算方法",
   "{name} per day": "每日{name}",
   "Day": "日期",
@@ -21043,168 +21044,7 @@ module.exports = { teamModel, hueColor };
 "orbit-collab-core/ui-widgets.js": (module, exports) => {
 "use strict";
 
-const coreWidgets = __orbitUse("orbit-core/ui/ui-widgets.js");
-const { el, rows: kitRows, row: kitRow, cell: kitCell } = __orbitUse("orbit-core/ui/ui-kit.js");
-const { language } = __orbitUse("orbit-core/runtime/i18n.js");
-
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort, onSort, decorate } = {}) {
-  const doc = parent?.doc || parent?.ownerDocument || globalThis.activeDocument || globalThis.document;
-  const tracks = columns.map((column, index) => (typeof column.width === "number" ? `${column.width}px` : column.width) || (index ? "minmax(52px, 1fr)" : "minmax(0, 1.6fr)"));
-  const list = kitRows(parent, { cols: tracks.join(" ") });
-  list.classList.add("orbit-ui-table", "orbit-ui-data-table", "mod-compact");
-  list.classList.toggle("mod-static", !sticky);
-  list.setAttribute("role", "table");
-  const head = el(list, "div", "orbit-ui-thead");
-  head.setAttribute("role", "row");
-  let data = [];
-  let order = sort?.id !== undefined ? { id: sort.id, dir: /^asc/.test(sort.dir) ? "asc" : "desc" } : null;
-  const numeric = column => (column.align ? column.align === "end" : data.some(row => typeof row[column.id] === "number"));
-  const headers = new Map();
-  for (const column of columns) {
-    const cell = el(head, "div", "orbit-ui-th-cell");
-    cell.setAttribute("role", "columnheader");
-    const th = el(cell, "button", "orbit-ui-th");
-    el(th, "span", "orbit-ui-th-label", column.label ?? "");
-    th.type = "button";
-    th.dataset.column = String(column.id);
-    th.addEventListener("click", () => {
-      const dir = order?.id === column.id ? (order.dir === "asc" ? "desc" : "asc") : numeric(column) ? "desc" : "asc";
-      order = { id: column.id, dir };
-      render();
-      onSort?.(column.id, dir);
-    });
-    headers.set(column.id, { cell, th });
-  }
-
-  let collatorLang = "";
-  let cachedCollator = null;
-  const getCollator = () => {
-    const lang = language();
-    if (lang !== collatorLang || !cachedCollator) {
-      collatorLang = lang;
-      cachedCollator = new Intl.Collator(lang, { numeric: true, sensitivity: "base" });
-    }
-    return cachedCollator;
-  };
-
-  function sorted() {
-    if (!order || data.length <= 1) return data;
-    const sign = order.dir === "asc" ? 1 : -1;
-    const id = order.id;
-    let allIso = true;
-    let allNum = true;
-    for (let i = 0; i < data.length; i++) {
-      const v = data[i][id];
-      if (v === undefined || v === null || v === "") continue;
-      if (typeof v === "number") { allIso = false; }
-      else if (typeof v === "string" && v.length === 10 && ISO_DAY.test(v)) { allNum = false; }
-      else { allIso = false; allNum = false; break; }
-    }
-    if (allIso) {
-      let alreadySorted = true;
-      for (let i = 1; i < data.length; i++) {
-        const a = data[i - 1][id], b = data[i][id];
-        const ae = a === undefined || a === null || a === "", be = b === undefined || b === null || b === "";
-        const ok = (ae || be) ? (!ae || be) : (sign > 0 ? a <= b : a >= b);
-        if (!ok) { alreadySorted = false; break; }
-      }
-      if (alreadySorted) return data;
-    }
-    const compare = (!allNum && !allIso) ? getCollator() : null;
-    return data.map((row, index) => ({ row, index })).sort((a, b) => {
-      const x = a.row[id], y = b.row[id];
-      const xe = x === undefined || x === null || x === "", ye = y === undefined || y === null || y === "";
-      if (xe || ye) return xe === ye ? a.index - b.index : xe ? 1 : -1;
-      let result;
-      if (typeof x === "number" && typeof y === "number") result = x - y;
-      else if (allIso) result = x < y ? -1 : x > y ? 1 : 0;
-      else result = compare.compare(String(x), String(y));
-      return result ? result * sign : a.index - b.index;
-    }).map(item => item.row);
-  }
-
-  const pool = [];
-  const SENTINEL = Symbol("unset");
-
-  function render() {
-    const curLang = language();
-    const numbers = columns.map(column => numeric(column));
-    for (let c = 0; c < columns.length; c++) {
-      const column = columns[c];
-      const { cell, th } = headers.get(column.id);
-      cell.classList.toggle("mod-num", numbers[c]);
-      th.classList.toggle("mod-num", numbers[c]);
-      if (order?.id === column.id) cell.setAttribute("aria-sort", order.dir === "asc" ? "ascending" : "descending");
-      else cell.removeAttribute("aria-sort");
-    }
-    const items = sorted();
-    const frag = items.length > pool.length && typeof doc?.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      let rec = pool[i];
-      if (!rec) {
-        rec = { item, line: null, baseClass: "", cells: [], prevValues: new Array(columns.length).fill(SENTINEL), prevNum: new Array(columns.length).fill(null), lang: "" };
-        const host = frag || list;
-        const line = kitRow(host, { onOpen: onRow ? () => onRow(rec.item) : undefined });
-        line.setAttribute("role", "row");
-        rec.line = line;
-        rec.baseClass = line.className;
-        for (let c = 0; c < columns.length; c++) {
-          const cell = kitCell(line, numbers[c] ? "mod-num" : c === 0 ? "mod-title" : "");
-          cell.setAttribute("role", "cell");
-          rec.cells.push(cell);
-          rec.prevNum[c] = numbers[c];
-        }
-        pool.push(rec);
-      } else {
-        rec.item = item;
-        if (rec.line.className !== rec.baseClass) rec.line.className = rec.baseClass;
-        rec.line.removeAttribute("aria-current");
-        if (!rec.line.parentNode) list.appendChild(rec.line);
-      }
-      for (let c = 0; c < columns.length; c++) {
-        const column = columns[c];
-        const cell = rec.cells[c];
-        if (rec.prevNum[c] !== numbers[c]) {
-          cell.classList.toggle("mod-num", numbers[c]);
-          rec.prevNum[c] = numbers[c];
-        }
-        const value = item[column.id];
-        const pureFormat = !column.format || column.format.length <= 1;
-        if (pureFormat && rec.prevValues[c] === value && rec.lang === curLang) continue;
-        rec.prevValues[c] = value;
-        const shown = column.format
-          ? column.format(value, item)
-          : typeof value === "number"
-            ? coreWidgets.formatNumber(value, { compact: false })
-            : value;
-        const isNode = Boolean(shown && (shown.nodeType || typeof shown.tagName === "string"));
-        if (isNode) {
-          cell.replaceChildren(shown);
-        } else {
-          const str = String(shown ?? "");
-          if (cell.firstChild && (cell.firstChild.nodeType === 1 || typeof cell.firstChild.tagName === "string")) cell.replaceChildren();
-          if (cell.textContent !== str) cell.textContent = str;
-        }
-        cell.classList.toggle("is-zero", value === 0);
-      }
-      rec.lang = curLang;
-      decorate?.(rec.line, item);
-    }
-    if (frag) list.appendChild(frag);
-    for (let i = items.length; i < pool.length; i++) {
-      if (pool[i].line.parentNode) pool[i].line.remove();
-    }
-  }
-
-  const set = next => { data = Array.isArray(next) ? next : []; render(); };
-  set(rows);
-  return { el: list, set };
-}
-
-module.exports = { ...coreWidgets, dataTable };
+module.exports = __orbitUse("orbit-core/ui/ui-widgets.js");
 
 },
 "orbit-core/ui/ui-widgets.js": (module, exports) => {
@@ -21641,7 +21481,10 @@ function legend(parent, { items = [], onToggle } = {}) {
 // text or a node); numbers align at the end in tabular figures, zeros in faint ink. Every header sorts: a header cell is
 // the columnheader (with aria-sort) around a sort button; the table sorts its rows itself (numbers by value, text by the
 // language's order, empty cells last) and tells onSort(id, dir).
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort, onSort, decorate } = {}) {
+  const doc = docOf(parent);
   const tracks = columns.map((column, index) => (typeof column.width === "number" ? `${column.width}px` : column.width) || (index ? "minmax(52px, 1fr)" : "minmax(0, 1.6fr)"));
   const list = kitRows(parent, { cols: tracks.join(" ") });
   list.classList.add("orbit-ui-table", "orbit-ui-data-table", "mod-compact");
@@ -21649,7 +21492,8 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
   list.setAttribute("role", "table");
   const head = el(list, "div", "orbit-ui-thead");
   head.setAttribute("role", "row");
-  let data = [], order = sort?.id !== undefined ? { id: sort.id, dir: /^asc/.test(sort.dir) ? "asc" : "desc" } : null;
+  let data = [];
+  let order = sort?.id !== undefined ? { id: sort.id, dir: /^asc/.test(sort.dir) ? "asc" : "desc" } : null;
   const numeric = column => (column.align ? column.align === "end" : data.some(row => typeof row[column.id] === "number"));
   // Each header cell is the column header (it carries aria-sort) and holds a real button that sorts.
   const headers = new Map();
@@ -21667,38 +21511,128 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
     });
     headers.set(column.id, { cell, th });
   }
-  const collator = () => new Intl.Collator(language(), { numeric: true, sensitivity: "base" });
+
+  let collatorLang = "";
+  let cachedCollator = null;
+  const getCollator = () => {
+    const lang = language();
+    if (lang !== collatorLang || !cachedCollator) {
+      collatorLang = lang;
+      cachedCollator = new Intl.Collator(lang, { numeric: true, sensitivity: "base" });
+    }
+    return cachedCollator;
+  };
+
   function sorted() {
-    if (!order) return data;
-    const compare = collator(), sign = order.dir === "asc" ? 1 : -1, id = order.id;
+    if (!order || data.length <= 1) return data;
+    const sign = order.dir === "asc" ? 1 : -1;
+    const id = order.id;
+    let allIso = true;
+    let allNum = true;
+    for (let i = 0; i < data.length; i++) {
+      const v = data[i][id];
+      if (v === undefined || v === null || v === "") continue;
+      if (typeof v === "number") { allIso = false; }
+      else if (typeof v === "string" && v.length === 10 && ISO_DAY.test(v)) { allNum = false; }
+      else { allIso = false; allNum = false; break; }
+    }
+    if (allIso) {
+      let alreadySorted = true;
+      for (let i = 1; i < data.length; i++) {
+        const a = data[i - 1][id], b = data[i][id];
+        const ae = a === undefined || a === null || a === "", be = b === undefined || b === null || b === "";
+        const ok = (ae || be) ? (!ae || be) : (sign > 0 ? a <= b : a >= b);
+        if (!ok) { alreadySorted = false; break; }
+      }
+      if (alreadySorted) return data;
+    }
+    const compare = (!allNum && !allIso) ? getCollator() : null;
     return data.map((row, index) => ({ row, index })).sort((a, b) => {
-      const x = a.row[id], y = b.row[id], xe = x === undefined || x === null || x === "", ye = y === undefined || y === null || y === "";
+      const x = a.row[id], y = b.row[id];
+      const xe = x === undefined || x === null || x === "", ye = y === undefined || y === null || y === "";
       if (xe || ye) return xe === ye ? a.index - b.index : xe ? 1 : -1;
-      const result = typeof x === "number" && typeof y === "number" ? x - y : compare.compare(String(x), String(y));
+      let result;
+      if (typeof x === "number" && typeof y === "number") result = x - y;
+      else if (allIso) result = x < y ? -1 : x > y ? 1 : 0;
+      else result = compare.compare(String(x), String(y));
       return result ? result * sign : a.index - b.index;
     }).map(item => item.row);
   }
+
+  const pool = [];
+  const SENTINEL = Symbol("unset");
+
   function render() {
-    for (const node of [...list.children]) if (node !== head) node.remove();
-    const numbers = new Map(columns.map(column => [column.id, numeric(column)]));
-    for (const column of columns) {
+    const curLang = language();
+    const numbers = columns.map(column => numeric(column));
+    for (let c = 0; c < columns.length; c++) {
+      const column = columns[c];
       const { cell, th } = headers.get(column.id);
-      cell.classList.toggle("mod-num", numbers.get(column.id)); th.classList.toggle("mod-num", numbers.get(column.id));
-      if (order?.id === column.id) cell.setAttribute("aria-sort", order.dir === "asc" ? "ascending" : "descending"); else cell.removeAttribute("aria-sort");
+      cell.classList.toggle("mod-num", numbers[c]);
+      th.classList.toggle("mod-num", numbers[c]);
+      if (order?.id === column.id) cell.setAttribute("aria-sort", order.dir === "asc" ? "ascending" : "descending");
+      else cell.removeAttribute("aria-sort");
     }
-    for (const item of sorted()) {
-      const line = kitRow(list, { onOpen: onRow ? () => onRow(item) : undefined });
-      line.setAttribute("role", "row");
-      for (const column of columns) {
-        const value = item[column.id], shown = column.format ? column.format(value, item) : typeof value === "number" ? formatNumber(value, { compact: false }) : value;
-        const cell = kitCell(line, numbers.get(column.id) ? "mod-num" : column === columns[0] ? "mod-title" : "");
-        cell.setAttribute("role", "cell");
-        if (shown?.nodeType) cell.appendChild(shown); else cell.textContent = shown ?? "";
-        if (value === 0) cell.classList.add("is-zero");
+    const items = sorted();
+    const frag = items.length > pool.length && typeof doc?.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      let rec = pool[i];
+      if (!rec) {
+        rec = { item, line: null, baseClass: "", cells: [], prevValues: new Array(columns.length).fill(SENTINEL), prevNum: new Array(columns.length).fill(null), lang: "" };
+        const host = frag || list;
+        const line = kitRow(host, { onOpen: onRow ? () => onRow(rec.item) : undefined });
+        line.setAttribute("role", "row");
+        rec.line = line;
+        rec.baseClass = line.className;
+        for (let c = 0; c < columns.length; c++) {
+          const cell = kitCell(line, numbers[c] ? "mod-num" : c === 0 ? "mod-title" : "");
+          cell.setAttribute("role", "cell");
+          rec.cells.push(cell);
+          rec.prevNum[c] = numbers[c];
+        }
+        pool.push(rec);
+      } else {
+        rec.item = item;
+        if (rec.line.className !== rec.baseClass) rec.line.className = rec.baseClass;
+        rec.line.removeAttribute("aria-current");
+        if (!rec.line.parentNode) list.appendChild(rec.line);
       }
-      decorate?.(line, item);
+      for (let c = 0; c < columns.length; c++) {
+        const column = columns[c];
+        const cell = rec.cells[c];
+        if (rec.prevNum[c] !== numbers[c]) {
+          cell.classList.toggle("mod-num", numbers[c]);
+          rec.prevNum[c] = numbers[c];
+        }
+        const value = item[column.id];
+        const pureFormat = !column.format || column.format.length <= 1;
+        if (pureFormat && rec.prevValues[c] === value && rec.lang === curLang) continue;
+        rec.prevValues[c] = value;
+        const shown = column.format
+          ? column.format(value, item)
+          : typeof value === "number"
+            ? formatNumber(value, { compact: false })
+            : value;
+        const isNode = Boolean(shown && (shown.nodeType || typeof shown.tagName === "string"));
+        if (isNode) {
+          cell.replaceChildren(shown);
+        } else {
+          const str = String(shown ?? "");
+          if (cell.firstChild && (cell.firstChild.nodeType === 1 || typeof cell.firstChild.tagName === "string")) cell.replaceChildren();
+          if (cell.textContent !== str) cell.textContent = str;
+        }
+        cell.classList.toggle("is-zero", value === 0);
+      }
+      rec.lang = curLang;
+      decorate?.(rec.line, item);
+    }
+    if (frag) list.appendChild(frag);
+    for (let i = items.length; i < pool.length; i++) {
+      if (pool[i].line.parentNode) pool[i].line.remove();
     }
   }
+
   const set = next => { data = Array.isArray(next) ? next : []; render(); };
   set(rows);
   return { el: list, set };
@@ -22055,6 +21989,12 @@ module.exports = {
 },
 "orbit-notify/src/stats-view.js": (module, exports) => {
 "use strict";
+
+module.exports = __orbitUse("orbit-core/stats/stats-view.js");
+
+},
+"orbit-core/stats/stats-view.js": (module, exports) => {
+"use strict";
 // Orbit Notify: the statistics dashboard, the second view of the activity tab. A board
 // of tiles on the UI kit's home-screen grid (ui-widgets.js widgetGrid and widget): the key figures first and largest, one
 // hero (the score), then the charts; each tile makes one point in one of a few sizes, and an edit mode lets the reader
@@ -22078,38 +22018,14 @@ module.exports = {
 //     openGallery(anchor), openScopes(anchor), scopeEntry(), destroy(); range, scope, day, editing, busy, stats
 //   boardState(value) → the reader's choices as stored, field by field (a field that does not check out falls back)
 //   RANGES: the ranges in days (7, 30, 90, 365)
-//
-// The model (each suite brings its own, in the module beside this one):
-//   version                     the default layout's version: a layout saved under another one gives way to the default
-//   metrics: { [id]: { label, short?, unit?, icon?, good? } }   the result's metric ids as the suite names them; `good`
-//                               ("up", "down", "none") colours a change, `short` heads a table column
-//   sources: [{ id, label, color, words, removed?, pages? }]     the kinds of writing in order, with their metric ids
-//   dimensions: { [id]: { label, color } }                        the score table's parts
-//   statuses: [{ id, label, color }]                              task states, in the overview's order
-//   widgets: [{ id, kind?, title, icon, describe, sizes?, size?, metric?, metrics?, detail?(metrics, ctx), draw?, … }]
-//                               the tiles this board may show (stats-widgets.js has the kinds; an entry with a draw of its
-//                               own is a kind of its own); `metrics` lists a tile's choices or columns ("score" included)
-//   layout: [{ id, size }]      the default board, in order
-//   scopes(result) → [{ id, label, icon?(parent), hint? }]       what the board can narrow to (none: the host offers no
-//                               scope control); scopeIcon?: the icon of the scope list's first row, the whole
-//   series(result) → [{ id, label, color, icon?(parent), counted? }]   the lines and rows without a scope; the series
-//                               marked `counted` make the whole (their mean); with none marked, every named series does
-//   graph?(result, scope) → { nodes, links, kinds }; pick?(id, ctx)    the network tile's graph and a node's click
-//   overview: [{ id, label, value(result), format? }]; overviewNotes?(result) → [text]
-//   texts: { board, all, scopes, score, scoreNote, overall, rank, notCounted, average, total, root, tasks, heatScore,
-//     heatPages, writtenRule, writtenRuleTitle, keywordRule, keywordRuleTitle, seriesName, estimated, estimatedDays, counted, release, … }: the suite's
-//     words, with {placeholders}. A text the model leaves out leaves out what it names: `all` the scope list's first row
-//     (back to the whole), `rank` a scope's place in the score's caption ({rank}, {count}), `release` the overview's
-//     optional line, `counted` the line on the days the score reads ({day} and {count} of `coverage.counted`; {words}, the
-//     first day with word counts when it comes later, else ""; `whole`, whether the score reads the whole range)
 const { Notice } = require("obsidian");
-const kit = __orbitUse("orbit-collab-core/ui-kit.js");
-const w = __orbitUse("orbit-collab-core/ui-widgets.js");
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+const w = __orbitUse("orbit-core/ui/ui-widgets.js");
 const { t, language, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
 registerCatalogs?.([{ "No widgets on the board.": "面板上没有组件。" }]);
-const { addDays } = __orbitUse("orbit-collab-core/stats.js");
-const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
-const { catalog } = __orbitUse("orbit-notify/src/stats-widgets.js");
+const { addDays } = __orbitUse("orbit-core/stats/stats.js");
+const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
+const { catalog } = __orbitUse("orbit-core/stats/stats-widgets.js");
 
 const RANGES = Object.freeze([7, 30, 90, 365]);
 const ID = /^[A-Za-z][\w-]{0,47}$/, SIZE = /^(?:[1-9]|1[0-2])x[1-6]$/, MAX = 48;
@@ -22121,9 +22037,6 @@ const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node
 const fill = (template, values = {}) => String(template ?? "").replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(values, key) ? String(values[key]) : match));
 
 // ---- The stored choices -------------------------------------------------------------------------------------------------
-// { range, scope, layout, hidden, choices, version }: the range in days; the scope's id (null: everything); the board's
-// tiles in order with their sizes (null until the reader changed it: the model's default); the default tiles the reader
-// took off (so a later build does not add them again); per tile the chosen metric and whether it shows its table.
 function boardState(value) {
   const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   const seen = new Set(), layout = [];
@@ -22146,8 +22059,6 @@ function boardState(value) {
 }
 
 // ---- Dates --------------------------------------------------------------------------------------------------------------
-// "short" 11/13 (axes), "day" 11月13日 (chips, captions), "long" with the weekday, and the year when it is not this one
-// or when `year` asks for it (both ends of a span across two years).
 const dateFormats = new Map(), dateTextCache = new Map(), DATE_TEXT_MAX = 4096;
 function dateText(key, form = "day", year = false) {
   const raw = String(key || "");
@@ -22175,7 +22086,6 @@ function dateText(key, form = "day", year = false) {
   return out;
 }
 const rangeName = days => (days === 365 ? t("1 year") : t("{count} days", { count: days }));
-// A few days in a line: consecutive days as one span ("11月2日–11月5日"), at most four spans.
 function dayList(days) {
   const spans = [];
   for (const key of [...new Set(days)].sort()) { const last = spans.at(-1); if (last && addDays(last[1], 1) === key) last[1] = key; else spans.push([key, key]); }
@@ -22196,8 +22106,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   const note = kit.el(frame, "p", "orbit-notify-stats-coverage");
   note.hidden = true;
   const entries = new Map();
-  // When the grid's column count changes, tiles that fill their body by measuring it (rows that fit, columns that fit)
-  // draw again on the next animation frame; the kit's grid batches its resize updates on frames too.
   const Observer = doc.defaultView?.ResizeObserver;
   const scheduleResize = frameBatched(() => {
     if (ended) return;
@@ -22215,13 +22123,10 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     return typeof value === "function" ? value(values || {}) : value ? fill(value, values) : "";
   }
   function changed() { try { onState?.(api); } catch { /* The host's toolbar follows on the next change. */ } }
-  // A word to the reader in passing: through the host's notify, else Obsidian's notice.
   function tell(message) { try { if (typeof notify === "function") notify(message); else new Notice(message); } catch { /* Nothing to show it in. */ } }
   function save() { try { saveState?.(snapshot()); } catch { /* The choice holds for this session. */ } }
   function snapshot() { return { range: choices.range, scope: choices.scope, layout: choices.layout ? choices.layout.map(item => ({ ...item })) : null, hidden: [...choices.hidden], choices: JSON.parse(JSON.stringify(choices.choices)), version: choices.version }; }
 
-  // The model's series and scopes of the result on screen, and the days the result estimates (coverage.estimated), made
-  // once per result.
   function lists() {
     if (cache.stats !== stats) {
       let series = [], scopes = [];
@@ -22246,7 +22151,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     return slice;
   }
   const entryOf = id => lists().byId.get(id) || null;
-  // The scope on screen: the stored one while the result knows it, else everything.
   const scopeOf = () => (choices.scope && lists().scopeIds.has(choices.scope) ? choices.scope : null);
 
   // ---- Reading ----
@@ -22262,7 +22166,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     catch (error) {
       if (generation !== reading || ended) return null;
       busy = false; root.classList.remove("is-reloading");
-      // A failure may pass (a store that is not ready yet): a board that shows a result keeps it.
       if (!stats) failed(error);
       else if (quiet) logger?.warn?.("notify.stats-read", { error: error?.name || "Error" });
       else kept(error);
@@ -22285,7 +22188,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     if (!filled && typeof backfill === "function" && stats) fillIn();
     return stats;
   }
-  // The first read waits with the kit's spinner and the engine's progress; later reads keep the board, dimmed.
   function loading(progress) {
     frame.hidden = true;
     let box = status.querySelector(":scope > .orbit-notify-stats-loading");
@@ -22302,15 +22204,12 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     status.replaceChildren();
     kit.empty(status, { icon: "circle-alert", text: t(error?.message || "Statistics are unavailable."), action: { label: t("Refresh"), icon: "refresh-cw", size: "small", onClick: () => { void read(); } } });
   }
-  // A read the reader asked for failed while the board showed a result: the board stays as it is, with the range it shows
-  // (a new range goes back) and without a focused day it does not hold; a notice says why.
   function kept(error) {
     const shown = stats?.range?.days;
     if (RANGES.includes(shown) && shown !== choices.range) { choices = { ...choices, range: shown }; save(); }
     if (day && !(stats?.days || []).some(item => item.day === day)) { day = null; redraw(def => def.days); }
     tell(t(error?.message || "Statistics are unavailable."));
   }
-  // After the first result, once: the backfill fills the days the heatmap reaches; new days bring a quiet read.
   function fillIn() {
     filled = true;
     Promise.resolve().then(() => backfill({ onProgress: progress => { if (ended) return; filling = progress; captions(def => (def.kind || def.id) === "heatmap"); } }))
@@ -22319,8 +22218,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   }
 
   // ---- Layout ----
-  // The tiles in order: the saved layout of this version (unknown tiles dropped, default tiles of a later build that the
-  // reader never took off appended), else the model's default.
   function placed() {
     const saved = choices.layout && choices.version === version ? choices.layout : null, hidden = new Set(saved ? choices.hidden : []), out = [], seen = new Set();
     const take = item => { const def = defs.get(item?.id); if (!def || seen.has(def.id)) return; seen.add(def.id); out.push({ id: def.id, size: def.sizes.includes(item.size) ? item.size : def.size }); };
@@ -22343,7 +22240,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     entries.set(def.id, entry);
     return entry;
   }
-  // Puts the tiles of the layout on the grid in its order (tiles that left are released first).
   function arrange() {
     const want = placed(), ids = new Set(want.map(item => item.id));
     for (const [id, entry] of [...entries]) if (!ids.has(id)) { release(entry); entries.delete(id); grid.remove(id); }
@@ -22382,7 +22278,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     grid.setEditing(editing); root.classList.toggle("is-editing", editing);
     changed();
   }
-  // The default layout again (tile choices stay).
   function reset() {
     choices = { ...choices, layout: null, hidden: [], version };
     save();
@@ -22403,7 +22298,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     redraw();
     coverage();
   }
-  // A range in which nothing happened says so, with the next longer range as the way out.
   const quiet = result => (result.days || []).every(item => Object.values(item.total || {}).every(value => !value));
   function nothing() {
     const wider = RANGES.find(span => span > choices.range);
@@ -22464,13 +22358,11 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       logger?.warn?.("notify.stats-widget", { widget: def.id, error: error?.name || "Error" });
     }
   }
-  // Every tile (or those `only` picks) again; their bodies are measured first, in one layout, before any of them changes.
   function redraw(only) {
     const list = [...entries.values()].filter(entry => !only || only(entry.def));
     for (const entry of list) measure(entry);
     for (const entry of list) draw(entry, { measured: true });
   }
-  // A body keeps its size while its content changes (the grid sizes the tile), so a draw reads the size taken before.
   function measure(entry) { entry.box = { width: entry.tile.body.clientWidth, height: entry.tile.body.clientHeight }; }
   function captions(only) {
     for (const entry of entries.values()) {
@@ -22478,9 +22370,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       try { entry.tile.setCaption(entry.def.caption?.(context(entry)) || ""); } catch { /* The caption stays. */ }
     }
   }
-  // One quiet line under the grid: days of the range that are not counted, the days the score reads (and from which day
-  // word counts exist, when that comes later), estimated days, and what the engine could not read. A list of days cut
-  // short ends with "…" and takes no full stop after it.
   function coverage() {
     const info = stats?.coverage || {}, inRange = new Set((stats?.days || []).map(item => item.day)), parts = [];
     const missing = (info.missing || []).filter(key => inRange.has(key)), estimated = (info.estimated || []).filter(key => inRange.has(key));
@@ -22503,7 +22392,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       stats, model, def, tile, body, scope, day, size, wide, high, choice: choices.choices[def.id] || EMPTY,
       metrics: at => (at ? pick(c.dayMap.get(at)?.item, scope) : pick(stats?.totals, scope)),
       previous: () => (stats?.previous ? pick(stats.previous, scope) : null),
-      // A day the result estimates (coverage.estimated) counts in no figure, so its line has no value there (null).
       values: metric => {
         let arr = slice.values.get(metric);
         if (!arr) {
@@ -22574,7 +22462,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     try { onScope?.(next); } catch { /* The host follows on the next change. */ }
     changed();
   }
-  // A day of the range is focused (again: unfocused); a day before the range widens the range to the shortest that holds it.
   function setDay(value) {
     if (!value || !stats) { if (day === null) return; day = null; redraw(def => def.days); changed(); return; }
     if (lists().dayMap.has(value)) { day = day === value ? null : value; redraw(def => def.days); changed(); return; }
@@ -22599,7 +22486,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     for (const item of def.menu?.(ctx) || []) kit.popRow(actions, { label: item.label, icon: item.icon, onClick: () => { close(); void Promise.resolve().then(item.run).catch(() => {}); } }).dataset.action = item.id;
     kit.popRow(actions, { label: t("Remove widget"), icon: "circle-minus", onClick: () => { close(); removeTile(def.id); } }).dataset.action = "remove";
   }
-  // Every tile of the catalog that is not on the board: icon, name, one line on what it shows, its sizes.
   function openGallery(anchor) {
     return kit.popover(anchor, (panel, close) => {
       panel.classList.add("orbit-notify-stats-gallery");
@@ -22613,7 +22499,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       }
     }, { placement: "bottom-end", width: 360 });
   }
-  // The whole (when the model names it), then each scope with its hint (the host's scope button opens this).
   function openScopes(anchor) {
     if (!stats) return null;
     const scope = scopeOf(), list = lists().scopes, all = text("all");
@@ -22640,7 +22525,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     if (node) { node.removeAttribute("title"); node.removeAttribute("aria-label"); }
     return node || undefined;
   }
-  // The open formula: the breakdown tile when it is on the board, else the same table in a popover.
   function explain(anchor) {
     const kindOf = def => def.kind || def.id;
     const shown = [...entries.values()].find(entry => kindOf(entry.def) === "breakdown");
@@ -22683,7 +22567,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
 module.exports = { createStatsBoard, boardState, RANGES, dateText };
 
 },
-"orbit-notify/src/stats-widgets.js": (module, exports) => {
+"orbit-core/stats/stats-widgets.js": (module, exports) => {
 "use strict";
 // Orbit Notify: the kinds of tile of the statistics dashboard. figure: one key number with
 // its change against the period before and, two cells wide, its daily sparkline; score: the hero figure, its parts as thin
@@ -22691,22 +22575,12 @@ module.exports = { createStatsBoard, boardState, RANGES, dateText };
 // lines over the range; folders: where the writing went, split by kind of writing; keywords: the word cloud of the range or
 // of the focused day; hours: weekday × hour; sources: the kinds of writing per day; overview: the whole now; breakdown:
 // the open formula with this period's numbers; daily: the table of days; network: the graph of links between nodes.
-// stats-view.js places the tiles and passes each draw a context (below); the model names the metrics, the sources, the
-// dimensions and the statuses, lists the tiles with their texts and sizes, and may bring kinds of its own. Every chart can
-// show its numbers as a table (table()), and every number is the result's own: a tile picks the scope's entries (`total`
-// without a scope) and the focused day, and derives only what the dashboard's contract names (net words, a share) and,
-// without a scope, the mean of the counted series' score parts (scoreOf). Both suites share this file verbatim, so it
-// speaks of series, scopes, sources, items and nodes only.
-//
-// A tile's context (stats-view.js context()): { stats, model, def, tile, body, scope, day, size, wide, high, choice,
-//   metrics(day?), previous(), values(metric) (null on a day the result estimates), estimated(day), color(), series(),
-//   entry(id), dayIndex(), date(day, form), range(),
-//   against(), text(name, values), chart(item), setScope(id), setDay(day), choose(patch), explain(anchor), openFolder(path),
-//   height() }.
-const kit = __orbitUse("orbit-collab-core/ui-kit.js");
-const w = __orbitUse("orbit-collab-core/ui-widgets.js");
-const charts = __orbitUse("orbit-collab-core/ui-charts.js");
-const { levelsOf, levelOf, addDays } = __orbitUse("orbit-collab-core/stats.js");
+// stats-view.js places the tiles and passes each draw a context; the model names the metrics, the sources, the
+// dimensions and the statuses, lists the tiles with their texts and sizes, and may bring kinds of its own.
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+const w = __orbitUse("orbit-core/ui/ui-widgets.js");
+const charts = __orbitUse("orbit-core/ui/ui-charts.js");
+const { levelsOf, levelOf, addDays } = __orbitUse("orbit-core/stats/stats.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const EMPTY = Object.freeze({});
@@ -22714,15 +22588,12 @@ const SIZE = /^(?:[1-9]|1[0-2])x[1-6]$/;
 const num = value => (Number.isFinite(value) ? value : 0);
 const sum = list => list.reduce((total, value) => total + num(value), 0);
 const round1 = value => Math.round(num(value) * 10) / 10;
-// The scope's entry of a day or of a period's metrics: `total` without a scope.
 const pick = (item, scope) => (scope ? item?.series?.[scope] : item?.total) || EMPTY;
 const fmt = (value, options) => w.formatNumber(value, options);
-// A count in words: the singular key for one (English needs it; other languages may say both the same way).
 const plural = (count, one, many, values = {}) => t(Number(count) === 1 ? one : many, { count, ...values });
-// A node's document: Obsidian's node.doc follows popout windows; else the document that holds it.
 const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
 const plain = value => w.formatNumber(value, { compact: false });
-// An element the model draws (an icon of a series or a node), made in a holder that is not in the document.
+
 function made(draw, doc) {
   if (typeof draw !== "function") return undefined;
   const holder = doc.createElement("span");
@@ -22733,9 +22604,6 @@ function made(draw, doc) {
 }
 
 // ---- Scores -----------------------------------------------------------------------------------------------------------
-// The score of a scope: that series' Score, else the result's own Score (a suite with one series), else the period's
-// total with each part the mean of the counted series' parts, as the total itself is their mean. The series that make
-// the whole are the model's series marked `counted`; with none marked, every named series.
 function countedSeries(series) {
   const list = Array.isArray(series) ? series : [], marked = list.filter(item => item.counted);
   return marked.length ? marked : list.filter(item => item.id !== "");
@@ -22758,7 +22626,6 @@ function previousScore(stats, scope) {
   const value = scope ? before?.series?.[scope] : before?.total;
   return Number.isFinite(value) ? value : null;
 }
-// The parts of a Score in the table's order, named and coloured by the model.
 function partsOf(ctx, score) {
   return (ctx.stats.scores?.table?.dimensions || []).map(dimension => {
     const found = (score?.dimensions || []).find(item => item.id === dimension.id) || {}, about = ctx.model.dimensions?.[dimension.id] || {};
@@ -22767,17 +22634,14 @@ function partsOf(ctx, score) {
 }
 
 // ---- Shared pieces ------------------------------------------------------------------------------------------------------
-// The metric a tile shows: the reader's choice when the tile offers it, else the tile's first choice.
 function chosen(ctx, options) {
   const ids = options.map(option => option.id);
   return ids.includes(ctx.choice.metric) ? ctx.choice.metric : ids[0];
 }
-// Metric choices of a tile (score first when listed): [{ id, label }].
 function metricChoices(ctx, ids) {
   return (ids || []).map(id => ({ id, label: id === "score" ? ctx.text("score") : ctx.model.metrics?.[id]?.label || id })).filter(option => option.label);
 }
 const valueOf = (ctx, metric, value) => (metric === "score" ? String(Math.round(num(value))) : fmt(value));
-// Small figures in a row (label above, value below), the kit's small stat.
 function factList(parent, items) {
   const row = kit.el(parent, "div", "orbit-notify-stats-facts"), refs = [];
   for (const item of items) {
@@ -22803,10 +22667,6 @@ function syncFacts(holder, state, items) {
 }
 
 // ---- Figure -------------------------------------------------------------------------------------------------------------
-// One metric of the scope: the period's value; under it one line with its change against the period before (none when
-// that period is unknown, a grey dash when it held nothing) and the model's detail (detail(metrics, ctx)); at the foot
-// the daily shape as a sparkline. With a focused day, that day's value and detail. Two cells wide, the sparkline takes
-// the right half at the tile's full height.
 const sliceMemo = (ctx, key, compute) => (typeof ctx.memo === "function" ? ctx.memo(key, compute) : compute());
 const STATS_MEMO = new WeakMap();
 function statsMemo(stats, key, compute) {
@@ -22928,7 +22788,6 @@ function figure(ctx) {
     return true;
   });
 }
-// A day the result estimates counts in no figure: its line and its row have no value ("–"), as in the trend.
 const valueText = value => (value === null || value === undefined ? "–" : plain(value));
 function figureTable(ctx) {
   const id = ctx.def.metric, about = ctx.model.metrics?.[id] || {}, values = ctx.values(id);
@@ -22937,9 +22796,6 @@ function figureTable(ctx) {
 }
 
 // ---- Score --------------------------------------------------------------------------------------------------------------
-// The hero: the scope's score of 100 and its change in points against the period before; each part as a thin meter of its
-// points against its weight; four cells wide, the parts also as one tall bar of 100 (what is not scored stays faint); the
-// model's one line on what the score measures at the foot.
 function score(ctx) {
   const value = scoreOf(ctx.stats, ctx.scope, ctx.series());
   if (!value) { ctx.tile.setEmpty(t("No data")); return; }
@@ -22995,8 +22851,6 @@ function score(ctx) {
     return true;
   });
 }
-// With a scope: its place among the counted series in the model's words (`rank`; without them, the range), or the model's
-// note that it is not counted; without one: the range for a suite with one series, else the model's line on the whole.
 function scoreCaption(ctx) {
   const counted = countedSeries(ctx.series());
   if (ctx.scope) {
@@ -23015,14 +22869,6 @@ function scoreTable(ctx) {
 }
 
 // ---- Heatmap ------------------------------------------------------------------------------------------------------------
-// Every known day of the result's heat (a day score each) or, for a metric, the range's days. A cell may say what its
-// value counts (`basis`: "score", or "pages" for a day before real word counts began); each basis gets its own quartiles
-// (stats.js levelsOf) and the chart receives the levels themselves (thresholds 1.5, 2.5, 3.5), so two scales share the
-// five steps. The cells are as large as the tile's height allows, up to 18 px, and the grid shows as many whole weeks as
-// its width holds (a year at most). Beside it on a wide tile, else above it, the facts: active days of the range, the
-// longest and the current run of active days, and the range's busiest day (the highest value). A day is active when its
-// heat entry says so (`active`: the whole's flag, or the scope's), whatever metric the cells show; a day whose entry has
-// no flag is active when its value is above 0.
 function activeOf(ctx, entry, value) {
   const flags = entry?.active;
   if (!flags || typeof flags !== "object") return value > 0;
@@ -23036,8 +22882,6 @@ function heatValues(ctx, metric) {
   const entries = new Map(heat.map(item => [item.day, item]));
   return (ctx.stats.days || []).map(item => { const value = num(pick(item, ctx.scope)[metric]); return { day: item.day, value, basis: metric, active: activeOf(ctx, entries.get(item.day), value) }; });
 }
-// Runs of active days (ascending days; a day the result does not know breaks a run). The current run ends on the last
-// day, or the day before while the last (today) has nothing yet.
 function runs(days) {
   let longest = 0, run = 0, previous = "";
   for (const item of days) {
@@ -23106,7 +22950,6 @@ function heatmap(ctx) {
     return true;
   });
 }
-// The cell's measure; a metric other than the score is known for the range's days only, and the caption says so.
 function heatCaption(ctx) {
   if (ctx.filling()?.total > 0) return t("Filling in day {done} of {total}…", { done: Math.min(ctx.filling().done, ctx.filling().total), total: ctx.filling().total });
   const options = metricChoices(ctx, ctx.def.metrics || ["score"]), metric = chosen(ctx, options), label = options.find(option => option.id === metric)?.label || "";
@@ -23119,10 +22962,6 @@ function heatTable(ctx) {
 }
 
 // ---- Trend --------------------------------------------------------------------------------------------------------------
-// Lines over the range: the score (seven days rolling) or a metric. Without a scope one line per series that has any
-// value (the model's series, with their keys and icons), or the total when the model lists none; with a scope, its line
-// and the counted series' mean, dashed in the muted ink. A day before the first day the result scores (its
-// `coverage.counted.from`, when it names one) has no score: the score's line starts on that day.
 function scoredFrom(ctx) { const from = ctx.stats.coverage?.counted?.from || ctx.stats.coverage?.from; return typeof from === "string" ? from : ""; }
 function firstScored(ctx, metric) {
   const from = metric === "score" ? scoredFrom(ctx) : "", days = ctx.stats.days || [];
@@ -23130,7 +22969,6 @@ function firstScored(ctx, metric) {
   const index = days.findIndex(item => item.day >= from);
   return index < 0 ? days.length : index;
 }
-// A metric day by day; a day the result estimates has no value (null), as in a figure's line.
 function trendValues(ctx, metric, id) {
   const days = ctx.stats.days || [], estimated = day => ctx.estimated?.(day) === true;
   if (metric === "score") { const rolling = ctx.stats.scores?.rolling; return (id === null ? rolling?.total : rolling?.series?.[id]) || days.map(() => 0); }
@@ -23209,9 +23047,6 @@ function trendTable(ctx) {
 }
 
 // ---- Folders ------------------------------------------------------------------------------------------------------------
-// The scope's folders by words added, as many as fit: each row its path and the words, and under it a thin bar split by
-// the model's sources (the same colours as the sources tile), as long as its share of the busiest folder. A row opens
-// the folder in the file explorer when the host can.
 function folderRows(ctx) {
   return sliceMemo(ctx, `folders:${language()}`, () => {
     const list = (ctx.scope ? ctx.stats.folders?.series?.[ctx.scope] : ctx.stats.folders?.total) || [], sources = ctx.model.sources || [];
@@ -23284,7 +23119,6 @@ function folders(ctx) {
   }
   function renderRows(targetRows, height) {
     const top = Math.max(1, targetRows[0]?.total || 0);
-    // Measure row 0 first so we only build the visible `fit` rows instead of all folders.
     ensureSlot(0, targetRows[0], top);
     const rowHeight = pool[0]?.line.offsetHeight || 34;
     const fit = Math.max(3, Math.floor((height - (key ? key.offsetHeight + 8 : 0) + 2) / rowHeight));
@@ -23337,7 +23171,6 @@ const keywordTable = ctx => ({ columns: [{ id: "text", label: t("Word"), width: 
 
 function hourMatrix(ctx) { return (ctx.scope ? ctx.stats.hours?.series?.[ctx.scope] : ctx.stats.hours?.total) || []; }
 const hasAnyHour = matrix => matrix.some(row => Array.isArray(row) && row.some(value => value > 0));
-// Monday first, as the result's hours are.
 const WEEKDAY_DATES = [0, 1, 2, 3, 4, 5, 6].map(i => new Date(2024, 0, 1 + i, 12));
 const WEEKDAY_FORMATTERS = new Map();
 const WEEKDAY_NAMES = new Map();
@@ -23383,8 +23216,6 @@ function hoursTable(ctx) {
 }
 
 // ---- Sources ------------------------------------------------------------------------------------------------------------
-// The model's kinds of writing as stacked columns per day, the legend with the period's totals; the caption gives the first
-// kind's share of all words. An action shows the model's rule of where a change came from.
 function sourceSeries(ctx) {
   const totals = ctx.metrics();
   return (ctx.model.sources || []).map(source => ({ id: source.id, label: source.label, color: source.color, values: ctx.values(source.words), value: fmt(num(totals[source.words])) }));
@@ -23420,7 +23251,6 @@ function sourcesTable(ctx) {
     rows: (ctx.stats.days || []).map(item => { const metrics = pick(item, ctx.scope), row = { day: item.day }; for (const source of list) row[source.id] = num(metrics[source.words]); row.total = sum(list.map(source => row[source.id])); return row; }),
     sort: { id: "day", dir: "desc" } };
 }
-// A tile's rule in a popover: the model's text `<name>` (one paragraph per line) under its title `<name>Title`.
 function showRule(ctx, anchor, name) {
   const rule = ctx.text(name);
   if (!rule) return;
@@ -23432,9 +23262,6 @@ function showRule(ctx, anchor, name) {
 }
 
 // ---- Overview -----------------------------------------------------------------------------------------------------------
-// The whole now: the model's small figures, the tasks by status as one tall bar with the completion rate, the model's
-// notes and an optional line the model names (its text `release`, with the result's `project.release`); four cells wide,
-// the tasks take the right half.
 function overviewFacts(ctx) {
   return (ctx.model.overview || []).map(item => {
     let value;
@@ -23494,10 +23321,6 @@ function overview(ctx) {
 }
 
 // ---- Breakdown ----------------------------------------------------------------------------------------------------------
-// The open formula. One sentence of how a part scores, built from the score table; then, for a scope (or a suite with one
-// series), each part with its weight, what it counts (the table's terms in the model's names), its weekly reference and
-// daily cap, this period's amount (with what the caps let count), the weekly rate and the points; without a scope, the
-// points of every series by part with the total, the counted series first.
 function formulaText(ctx) {
   const table = ctx.stats.scores?.table || {};
   return table.curve === "linear" ? t("Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.")
@@ -23512,13 +23335,10 @@ function breakdownRows(ctx) {
     cap: Number.isFinite(part.dimension.dailyCap) ? part.dimension.dailyCap : null, raw: num(part.found.raw), quantity: num(part.found.quantity), rate: num(part.found.rate), points: round1(part.points) }));
 }
 const small = value => (Math.abs(num(value)) < 100 ? fmt(round1(value), { compact: false }) : fmt(Math.round(num(value))));
-// An amount the daily caps cut, with what counted; in full digits when the short forms would read the same.
 function cappedText(raw, counted) {
   const short = [small(raw), small(counted)], full = short[0] === short[1] ? [raw, counted].map(value => fmt(Math.round(num(value)), { compact: false })) : short;
   return t("{raw} ({counted} counted)", { raw: full[0], counted: full[1] });
 }
-// The columns a table can show in `width` px, each at least its `min`, with the row's padding (16 px) and gaps (8 px):
-// columns with a `drop` rank give way, the lowest rank first, until the rest fit.
 function fitColumns(columns, width) {
   const need = list => list.reduce((total, column) => total + column.min, 0) + 8 * (list.length - 1) + 16;
   let shown = columns;
@@ -23546,8 +23366,6 @@ function breakdown(ctx) {
   function buildScopeState(target) {
     const doc = docOf(target.body), titled = text => { const span = doc.createElement("span"); span.textContent = text; span.title = text; return span; };
     const capText = cap => (cap === null ? "–" : small(cap));
-    // In a narrow tile "what counts" gives way first, then the weekly reference and the daily cap, then the weekly rate and
-    // the weight; a row's tooltip holds what its line leaves out. The part, this period's amount and the points always show.
     const all = [
       { id: "label", label: t("Dimension"), width: "minmax(72px, 0.9fr)", min: 72, format: (label, row) => keyed(live, label, row.color) },
       { id: "weight", label: t("Weight"), width: "52px", min: 52, drop: 5, tip: row => String(row.weight) },
@@ -23567,7 +23385,6 @@ function breakdown(ctx) {
 
   function buildMatrixState(target) {
     const parts = partsOf(target, null), rows = matrixRows(target, parts);
-    // A part's column takes what the name and the total leave, between 36 and 44 px, so a narrow tile still shows the total.
     const each = Math.max(36, Math.min(44, Math.floor((width - 16 - 8 * (parts.length + 1) - 72 - 44) / Math.max(1, parts.length))));
     const table = w.dataTable(ctx.body, { sticky: true, rows, sort: { id: "total", dir: "desc" }, onRow: row => live.setScope(row.id || null),
       decorate: (node, row) => { node.dataset.series = row.id; node.classList.toggle("is-muted", !row.counted); },
@@ -23624,9 +23441,6 @@ function keyed(ctx, label, color) {
 }
 
 // ---- Daily table --------------------------------------------------------------------------------------------------------
-// The range's days, newest first: the score of the day and the model's columns, as many as the width holds (the CSV has
-// them all). The focused day is marked, a row focuses its day, a day the result calls estimated wears "≈", and a day
-// before the first scored day has no score ("–", empty in the CSV).
 function dailyColumns(ctx) {
   return (ctx.def.metrics || []).map(id => (id === "score" ? { id, label: ctx.text("score"), format: value => (Number.isFinite(value) ? fastPlain(value) : "–") }
     : { id, label: ctx.model.metrics?.[id]?.short || ctx.model.metrics?.[id]?.label || id, format: fastPlain }));
@@ -23732,14 +23546,12 @@ function daily(ctx) {
     return true;
   });
 }
-// The CSV has every column; when the range holds estimated days, a column after the day marks them with "≈".
 function csvOf(ctx) {
   const estimated = new Set(ctx.stats.coverage?.estimated || []), quote = value => { const text = String(value ?? ""); return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
   const columns = [{ id: "day", label: t("Day") }, ...(estimated.size ? [{ id: "estimated", label: ctx.text("estimated") || "≈" }] : []), ...dailyColumns(ctx)];
   const rows = dailyRows(ctx).map(row => ({ ...row, estimated: estimated.has(row.day) ? "≈" : "" })).sort((a, b) => (a.day < b.day ? 1 : -1));
   return [columns.map(column => quote(column.label)).join(","), ...rows.map(row => columns.map(column => quote(row[column.id])).join(","))].join("\n") + "\n";
 }
-// "Copied" once the clipboard took the text; without a clipboard, or when it refuses the text, the table was not copied.
 function copyCsv(ctx) {
   const text = csvOf(ctx), clipboard = (docOf(ctx.body).defaultView || globalThis).navigator?.clipboard;
   const write = typeof clipboard?.writeText === "function" ? Promise.resolve().then(() => clipboard.writeText(text)) : Promise.reject(new Error("No clipboard"));
@@ -23747,8 +23559,6 @@ function copyCsv(ctx) {
 }
 
 // ---- Network ------------------------------------------------------------------------------------------------------------
-// The model's graph ({ nodes, links, kinds }) as the kit's network; a node picks what the model says (pick). The caption
-// names the strongest link.
 function graphOf(ctx) { try { return ctx.model.graph?.(ctx.stats, ctx.scope) || null; } catch { return null; } }
 function network(ctx) {
   let curGraph = graphOf(ctx);
@@ -23782,12 +23592,7 @@ function networkTable(ctx) {
 }
 
 // ---- The catalog --------------------------------------------------------------------------------------------------------
-// Each kind: the sizes it offers (the first is its default), whether the focused day changes it (days), its draw, caption,
-// table twin, metric choices, menu entries and head actions. A model entry { id, kind?, title, icon, describe, sizes?,
-// size?, … } takes a kind's parts (kind defaults to the id) and may replace any of them; an entry with its own draw is a
-// kind of its own.
 const KINDS = {
-  // A figure one cell wide leaves the focused day to the host's toolbar: its head has no room for the date.
   figure: { sizes: ["1x1", "2x1"], days: true, draw: figure, table: figureTable, caption: ctx => (ctx.day && ctx.wide >= 2 ? ctx.date(ctx.day, "day") : "") },
   score: { sizes: ["2x2", "4x2"], draw: score, table: scoreTable, caption: scoreCaption, tone: "accent", actions: [{ id: "explain", icon: "help-circle", label: () => t("How it is computed"), run: (ctx, anchor) => ctx.explain(anchor) }] },
   heatmap: { sizes: ["6x2", "4x2"], days: true, fluid: true, draw: heatmap, table: heatTable, caption: heatCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics || ["score"]) },
@@ -23797,7 +23602,6 @@ const KINDS = {
   hours: { sizes: ["2x2", "4x2"], draw: hours, table: hoursTable, caption: hoursCaption },
   sources: { sizes: ["4x2", "2x2"], days: true, draw: sources, table: sourcesTable, caption: sourcesCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("writtenRuleTitle") || t("How it is computed"), run: (ctx, anchor) => showRule(ctx, anchor, "writtenRule") }] },
   overview: { sizes: ["2x2", "4x2"], draw: overview },
-  // Fluid: its table fits its columns to the tile's width (fitColumns), so it draws again when the grid's columns change.
   breakdown: { sizes: ["4x2", "4x3", "6x2"], fluid: true, draw: breakdown },
   daily: { sizes: ["6x3", "4x3"], days: true, draw: daily, menu: ctx => [{ id: "csv", icon: "clipboard-copy", label: t("Copy as CSV"), run: () => copyCsv(ctx) }] },
   network: { sizes: ["2x2", "3x3", "4x3"], draw: network, table: networkTable, caption: networkCaption },
@@ -23817,678 +23621,6 @@ function catalog(model) {
 }
 
 module.exports = { catalog, scoreOf, previousScore, countedSeries, partsOf, KINDS };
-
-},
-"orbit-collab-core/ui-charts.js": (module, exports) => {
-"use strict";
-
-const coreCharts = __orbitUse("orbit-core/ui/ui-charts.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
-const { el } = __orbitUse("orbit-core/ui/ui-kit.js");
-const { chartTip, tipRow, tipTitle, formatNumber, legend } = __orbitUse("orbit-core/ui/ui-widgets.js");
-const { uiState } = __orbitUse("orbit-core/ui/state.js");
-const { levelsOf, levelOf } = __orbitUse("orbit-core/stats/levels.js");
-
-const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
-const winOf = node => node?.win || docOf(node).defaultView || globalThis;
-const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-const num = value => { const number = Number(value); return Number.isFinite(number) ? number : 0; };
-const round = value => Math.round(value * 10) / 10;
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function svgNode(doc, tag, attributes = {}, className = "") {
-  const node = doc.createElementNS(SVG_NS, tag);
-  if (className) node.setAttribute("class", className);
-  for (const [name, value] of Object.entries(attributes)) {
-    if (value !== undefined && value !== null) node.setAttribute(name, typeof value === "number" ? String(round(value)) : String(value));
-  }
-  return node;
-}
-
-const contexts = new WeakMap(), MEASURED = 4000;
-function measurer(root) {
-  const doc = docOf(root), family = winOf(root).getComputedStyle(root).fontFamily || "sans-serif";
-  let state = contexts.get(doc);
-  if (!state) { state = { context: doc.createElement("canvas").getContext?.("2d") || null, widths: new Map(), font: "" }; contexts.set(doc, state); }
-  return (content, size = 11, weight = 400) => {
-    const text = String(content ?? ""), key = `${weight}\u0000${family}\u0000${text}`;
-    let width = state.widths.get(key);
-    if (width === undefined) {
-      if (state.context) {
-        const font = `${weight} 100px ${family}`;
-        if (state.font !== font) { state.context.font = font; state.font = font; }
-        width = state.context.measureText(text).width;
-      } else {
-        width = text.length * 56;
-      }
-      if (state.widths.size >= MEASURED) state.widths.clear();
-      state.widths.set(key, width);
-    }
-    return (width * size) / 100;
-  };
-}
-
-function curve(points) {
-  const n = points.length;
-  if (!n) return "";
-  if (n < 3) return points.map(([x, y], index) => `${index ? "L" : "M"}${round(x)},${round(y)}`).join("");
-  const sign = value => (value < 0 ? -1 : 1);
-  const slope3 = ([x0, y0], [x1, y1], [x2, y2]) => {
-    const h0 = x1 - x0, h1 = x2 - x1, s0 = (y1 - y0) / (h0 || (h1 < 0 && -0)), s1 = (y2 - y1) / (h1 || (h0 < 0 && -0)), p = (s0 * h1 + s1 * h0) / (h0 + h1);
-    return (sign(s0) + sign(s1)) * Math.min(Math.abs(s0), Math.abs(s1), 0.5 * Math.abs(p)) || 0;
-  };
-  const slope2 = ([x0, y0], [x1, y1], tangent) => { const h = x1 - x0; return h ? ((3 * (y1 - y0)) / h - tangent) / 2 : tangent; };
-  const tangents = new Array(n);
-  tangents[0] = 0; tangents[n - 1] = 0;
-  for (let i = 1; i < n - 1; i++) tangents[i] = slope3(points[i - 1], points[i], points[i + 1]);
-  tangents[0] = slope2(points[0], points[1], tangents[1]);
-  tangents[n - 1] = slope2(points[n - 2], points[n - 1], tangents[n - 2]);
-  const parts = [`M${round(points[0][0])},${round(points[0][1])}`];
-  for (let i = 1; i < n; i++) {
-    const [x0, y0] = points[i - 1], [x1, y1] = points[i], dx = (x1 - x0) / 3;
-    parts.push(`C${round(x0 + dx)},${round(y0 + dx * tangents[i - 1])},${round(x1 - dx)},${round(y1 - dx * tangents[i])},${round(x1)},${round(y1)}`);
-  }
-  return parts.join("");
-}
-
-function niceScale(min, max, count, whole) {
-  const low0 = Math.min(0, min), high0 = Math.max(0, max) === Math.min(0, min) ? Math.min(0, min) + 1 : Math.max(0, max);
-  const raw = (high0 - low0) / Math.max(1, count), power = 10 ** Math.floor(Math.log10(raw)), unit = raw / power;
-  let step = (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
-  if (whole) step = Math.max(1, Math.round(step));
-  const bottom = low0 < 0 ? Math.floor(low0 / step + 1e-9) * step : 0;
-  const top = high0 > 0 ? Math.max(step, Math.ceil(high0 / step - 1e-9) * step) : 0;
-  const ticks = [];
-  for (let value = bottom; value <= top + step / 2; value += step) ticks.push(Math.round(value * 1e6) / 1e6);
-  return { bottom, top, ticks };
-}
-
-function sparkline(parent, options = {}) {
-  const doc = docOf(parent);
-  const root = el(parent, "div", "orbit-ui-chart mod-spark");
-  root.setAttribute("role", "group");
-  const plot = el(root, "div", "orbit-ui-chart-plot");
-  const tip = chartTip(root);
-  const uid = ++uiState(doc).chartSerial;
-  const win = winOf(root);
-  const o = { area: true, height: 32, highlightLast: true, ...options };
-  let width = 0, height = 0, observer = null, done = false, live = null, shown = -1;
-
-  const dress = () => {
-    if (o.label) { root.setAttribute("aria-label", o.label); plot.setAttribute("aria-label", o.label); }
-    else { root.removeAttribute("aria-label"); plot.removeAttribute("aria-label"); }
-    plot.setAttribute("role", "img");
-    if (num(o.height) > 0) { root.style.height = `${num(o.height)}px`; root.classList.add("has-height"); }
-  };
-
-  function computePoints(values, w, h) {
-    const n = values.length, pad = o.highlightLast ? 6 : 2;
-    let high = 0, low = 0;
-    for (let i = 0; i < n; i++) { if (values[i] > high) high = values[i]; if (values[i] < low) low = values[i]; }
-    const spanY = high - low || 1, spanX = w - 2 * pad, innerH = h - 2 * pad;
-    const pts = new Array(n);
-    for (let i = 0; i < n; i++) pts[i] = [pad + (i * spanX) / (n - 1), h - pad - ((values[i] - low) / spanY) * innerH];
-    return { pts, pad };
-  }
-
-  function applyGeometry(values) {
-    const { pts, pad } = computePoints(values, width, height);
-    const n = values.length, color = o.color || "var(--orbit-ui-data-accent)", d = curve(pts);
-    live.values = values; live.points = pts; live.pad = pad; live.color = color; shown = -1;
-    live.linePath.setAttribute("d", d);
-    live.linePath.style.stroke = color;
-    if (live.areaPath) {
-      live.areaPath.setAttribute("d", `${d}L${round(pts[n - 1][0])},${height}L${round(pts[0][0])},${height}Z`);
-      live.stop0.style.cssText = `stop-color: ${color}; stop-opacity: .22`;
-      live.stop1.style.cssText = `stop-color: ${color}; stop-opacity: 0`;
-    }
-    if (live.endDot) {
-      live.endDot.setAttribute("cx", String(round(pts[n - 1][0])));
-      live.endDot.setAttribute("cy", String(round(pts[n - 1][1])));
-      live.endDot.style.fill = color;
-    }
-    live.hoverDot.style.fill = color;
-    live.hoverDot.classList.remove("is-shown");
-  }
-
-  function draw() {
-    const values = (o.values || []).map(num), n = values.length;
-    if (live && n >= 2 && live.area === Boolean(o.area) && live.highlightLast === Boolean(o.highlightLast) && live.w === width && live.h === height && live.layer.parentNode === plot) {
-      applyGeometry(values);
-      return;
-    }
-    plot.replaceChildren();
-    live = null;
-    const layer = svgNode(doc, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
-    if (n < 2) { plot.appendChild(layer); return; }
-    const frag = typeof doc.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
-    const dst = frag || layer;
-    let areaPath = null, stop0 = null, stop1 = null, endDot = null;
-    if (o.area) {
-      const id = `orbit-ui-chart-${uid}-wash`, defs = svgNode(doc, "defs"), grad = svgNode(doc, "linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
-      stop0 = svgNode(doc, "stop", { offset: 0 }); stop1 = svgNode(doc, "stop", { offset: 1 });
-      grad.appendChild(stop0); grad.appendChild(stop1); defs.appendChild(grad); dst.appendChild(defs);
-      areaPath = svgNode(doc, "path", { fill: `url(#${id})` }, "orbit-ui-chart-area");
-      dst.appendChild(areaPath);
-    }
-    const linePath = svgNode(doc, "path", {}, "orbit-ui-chart-line");
-    dst.appendChild(linePath);
-    if (o.highlightLast) {
-      endDot = svgNode(doc, "circle", { r: 4 }, "orbit-ui-chart-dot mod-spark");
-      dst.appendChild(endDot);
-    }
-    const hoverDot = svgNode(doc, "circle", { cx: 0, cy: 0, r: 4 }, "orbit-ui-chart-dot mod-spark is-hover");
-    const hit = svgNode(doc, "rect", { x: 0, y: 0, width, height }, "orbit-ui-chart-hit");
-    dst.appendChild(hoverDot);
-    dst.appendChild(hit);
-    if (frag) layer.appendChild(frag);
-    plot.appendChild(layer);
-    live = { layer, areaPath, stop0, stop1, linePath, endDot, hoverDot, area: Boolean(o.area), highlightLast: Boolean(o.highlightLast), w: width, h: height, values: [], points: [], pad: 6, color: "" };
-    applyGeometry(values);
-    hit.addEventListener("pointermove", event => {
-      if (!live || live.values.length < 2) return;
-      const box = plot.getBoundingClientRect(), px = event.clientX - box.left, len = live.values.length;
-      const index = clamp(Math.round(((px - live.pad) / Math.max(1, width - 2 * live.pad)) * (len - 1)), 0, len - 1);
-      live.hoverDot.setAttribute("cx", String(round(live.points[index][0])));
-      live.hoverDot.setAttribute("cy", String(round(live.points[index][1])));
-      live.hoverDot.classList.add("is-shown");
-      tip.show(event.clientX, event.clientY, index === shown ? null : panel => {
-        if (o.x?.[index] !== undefined) tipTitle(panel, String(o.x[index]));
-        tipRow(panel, { color: live.color, label: o.seriesLabel ?? "", value: (o.format || (v => formatNumber(v, { compact: false })))(live.values[index]) });
-      });
-      shown = index;
-    });
-    hit.addEventListener("pointerleave", () => { if (live) live.hoverDot.classList.remove("is-shown"); tip.hide(); shown = -1; });
-  }
-
-  function redraw(force) {
-    const w = plot.clientWidth;
-    let h = plot.clientHeight;
-    if (w && !h && !root.classList.contains("has-height") && !root.style.height) { root.style.height = "32px"; h = 32; }
-    if (!force && w === width && h === height) return;
-    width = w; height = h;
-    if (width > 0 && height > 0) draw();
-  }
-  const scheduleRedraw = frameBatched(() => { if (!root.isConnected) { pause(); return; } redraw(false); }, () => win);
-  const arm = () => { if (!observer && !done && win.ResizeObserver) { observer = new win.ResizeObserver(() => scheduleRedraw()); observer.observe(plot); } };
-  const pause = () => { scheduleRedraw.cancel(); observer?.disconnect(); observer = null; tip.hide(); };
-  dress(); arm();
-  const api = {
-    el: root,
-    update(next = {}) {
-      const sameValues = next.values !== undefined && next.values === o.values;
-      const sameColor = (next.color ?? o.color) === o.color;
-      const sameHeight = (next.height ?? o.height) === o.height;
-      const sameArea = (next.area ?? o.area) === o.area && (next.highlightLast ?? o.highlightLast) === o.highlightLast;
-      Object.assign(o, next);
-      dress(); arm();
-      if (sameValues && sameColor && sameHeight && sameArea && live && plot.clientWidth === width && plot.clientHeight === height) return api;
-      redraw(true);
-      return api;
-    },
-    destroy() { done = true; pause(); root.remove(); },
-  };
-  return api;
-}
-
-function columnChart(parent, options = {}) {
-  const doc = docOf(parent), root = el(parent, "div", "orbit-ui-chart mod-columns");
-  root.setAttribute("role", "group"); root.tabIndex = 0;
-  const plot = el(root, "div", "orbit-ui-chart-plot"), tip = chartTip(root), win = winOf(root);
-  const o = { stacked: true, ...options };
-  let width = 0, height = 0, observer = null, done = false, active = null, layout = null;
-  const hidden = new Set();
-  let keys = null;
-
-  const syncKeys = () => {
-    const list = o.series || [], want = o.legend ?? list.length >= 2;
-    if (!want) { keys?.el.remove(); keys = null; return; }
-    if (!keys) {
-      keys = legend(root, { items: [], onToggle: (id, on) => { if (on) hidden.delete(id); else hidden.add(id); redraw(true); } });
-      root.insertBefore(keys.el, plot);
-    }
-    keys.set(list.map(item => ({ id: item.id, label: item.label, color: item.color, shape: item.dashed ? "dash" : "square", icon: item.icon, value: item.value, on: !hidden.has(item.id) })));
-  };
-  const dress = () => {
-    if (o.label) { root.setAttribute("aria-label", o.label); plot.setAttribute("aria-label", o.label); }
-    else { root.removeAttribute("aria-label"); plot.removeAttribute("aria-label"); }
-    plot.setAttribute("role", "img");
-    if (num(o.height) > 0) { root.style.height = `${num(o.height)}px`; root.classList.add("has-height"); }
-  };
-  syncKeys();
-
-  const valueText = value => (o.format || o.yFormat || (v => formatNumber(v, { compact: false })))(value);
-  const colPath = (x, y, w, h, r) => {
-    const rad = Math.min(r, w / 2, h);
-    return `M${round(x)},${round(y + h)}V${round(y + rad)}Q${round(x)},${round(y)} ${round(x + rad)},${round(y)}H${round(x + w - rad)}Q${round(x + w)},${round(y)} ${round(x + w)},${round(y + rad)}V${round(y + h)}Z`;
-  };
-
-  function syncSelected() {
-    if (!layout) return;
-    const sel = o.selected;
-    if (Number.isInteger(sel) && sel >= 0 && sel < layout.n) {
-      if (!layout.selectedRect) {
-        layout.selectedRect = svgNode(doc, "rect", { y: layout.top - 4, height: layout.bottom - layout.top + 4, width: layout.band, rx: 4 }, "orbit-ui-chart-band is-selected");
-        layout.bands.appendChild(layout.selectedRect);
-      }
-      layout.selectedRect.setAttribute("x", String(round(layout.left + sel * layout.band)));
-      layout.selectedRect.setAttribute("width", String(round(layout.band)));
-    } else if (layout.selectedRect) {
-      layout.selectedRect.remove();
-      layout.selectedRect = null;
-    }
-  }
-
-  function draw() {
-    const all = o.series || [], series = all.filter(item => !hidden.has(item.id));
-    const n = Math.max(o.x?.length || 0, ...all.map(item => item.values?.length || 0));
-    plot.replaceChildren(); layout = null;
-    const layer = svgNode(doc, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
-    if (!n || !series.length) { plot.appendChild(layer); el(plot, "div", "orbit-ui-chart-empty", t("No data")); return; }
-    const kCount = series.length, values = new Array(kCount), totals = new Array(n).fill(0);
-    let maxVal = 0, whole = true;
-    for (let k = 0; k < kCount; k++) {
-      const src = series[k].values, arr = new Array(n);
-      for (let i = 0; i < n; i++) {
-        const v = Math.max(0, num(src?.[i]));
-        arr[i] = v; totals[i] += v;
-        if (v > maxVal) maxVal = v;
-        if (whole && !Number.isInteger(v)) whole = false;
-      }
-      values[k] = arr;
-    }
-    const stacked = o.stacked !== false;
-    let max = stacked ? 0 : maxVal;
-    if (stacked) for (let i = 0; i < n; i++) if (totals[i] > max) max = totals[i];
-
-    const measure = measurer(root), scale = niceScale(0, max, clamp(Math.floor((height - 30) / 30), 1, 5), whole);
-    const maxAbs = Math.max(Math.abs(scale.bottom), Math.abs(scale.top));
-    const yFmt = o.yFormat || (maxAbs >= 10000 ? v => formatNumber(v, { compact: "always" }) : v => formatNumber(v, { compact: false }));
-    const texts = scale.ticks.map(v => yFmt(v));
-    let maxTickW = 0;
-    for (let i = 0; i < texts.length; i++) { const tw = measure(texts[i], 11); if (tw > maxTickW) maxTickW = tw; }
-    const left = Math.ceil(maxTickW) + 10, top = 8, bottom = height - 22, right = width - 4, span = Math.max(1, right - left);
-    const scaleSpan = Math.max(1e-9, scale.top - scale.bottom);
-    const xAt = index => left + ((index + 0.5) * span) / n;
-    const yAt = value => bottom - ((value - scale.bottom) / scaleSpan) * (bottom - top);
-
-    const grid = svgNode(doc, "g", {}, "orbit-ui-chart-grid"), gridFrag = doc.createDocumentFragment();
-    for (let i = 0; i < scale.ticks.length; i++) {
-      const value = scale.ticks[i], at = Math.round(yAt(value)) + 0.5;
-      gridFrag.appendChild(svgNode(doc, "line", { x1: left, x2: right, y1: at, y2: at }, value === 0 ? "orbit-ui-chart-base" : "orbit-ui-chart-rule"));
-      const lbl = svgNode(doc, "text", { x: left - 8, y: at, "text-anchor": "end", dy: ".32em" }, "orbit-ui-chart-tick");
-      lbl.textContent = texts[i] ?? "";
-      gridFrag.appendChild(lbl);
-    }
-    const labels = o.x || [];
-    let marks = [];
-    if (typeof o.xTicks === "function") {
-      for (let i = 0; i < n; i++) { const txt = o.xTicks(i); if (txt !== null && txt !== undefined && txt !== false && txt !== "") marks.push([i, String(txt)]); }
-    } else if (Array.isArray(o.xTicks)) {
-      marks = o.xTicks.filter(i => i >= 0 && i < n).map(i => [i, String(labels[i] ?? "")]);
-    } else {
-      let widest = 0;
-      const sampleStep = Math.max(1, Math.floor(labels.length / 24));
-      for (let i = 0; i < labels.length; i += sampleStep) { const w = measure(labels[i] ?? "", 11); if (w > widest) widest = w; }
-      if (labels.length) widest = Math.max(widest, measure(labels[labels.length - 1] ?? "", 11));
-      const pitch = span / Math.max(1, n);
-      let step = Math.max(1, Math.ceil((widest + 16) / Math.max(1, pitch)));
-      if (num(o.xTicks) > 0) step = Math.max(step, Math.ceil(n / num(o.xTicks)));
-      for (let i = n - 1; i >= 0; i -= step) marks.push([i, String(labels[i] ?? "")]);
-    }
-    let limit = Infinity;
-    for (const [index, text] of marks.sort((a, b) => b[0] - a[0])) {
-      const wide = measure(text, 11), centre = clamp(xAt(index), wide / 2, width - wide / 2);
-      if (centre + wide / 2 + 8 > limit) continue;
-      const lbl = svgNode(doc, "text", { x: centre, y: height - 6, "text-anchor": "middle" }, "orbit-ui-chart-tick mod-x");
-      lbl.textContent = text;
-      gridFrag.appendChild(lbl);
-      limit = centre - wide / 2;
-    }
-    grid.appendChild(gridFrag);
-
-    const band = span / n, bands = svgNode(doc, "g", {}, "orbit-ui-chart-bands");
-    const hover = svgNode(doc, "rect", { y: top - 4, height: bottom - top + 4, width: band, rx: 4 }, "orbit-ui-chart-band");
-    bands.appendChild(hover);
-
-    // Batch all columns of each series into a single compound <path> element.
-    const marksGroup = svgNode(doc, "g", {}, "orbit-ui-chart-columns"), gap = 2;
-    const dParts = Array.from({ length: kCount }, () => []);
-    if (stacked) {
-      const wide = clamp(band * 0.62, 1, 24);
-      for (let i = 0; i < n; i++) {
-        if (!(totals[i] > 0)) continue;
-        const x = xAt(i) - wide / 2;
-        let base = 0, last = -1;
-        for (let k = 0; k < kCount; k++) if (values[k][i] > 0) last = k;
-        for (let k = 0; k < kCount; k++) {
-          const val = values[k][i];
-          if (!(val > 0)) continue;
-          const y0 = yAt(base), y1 = yAt(base + val), lift = base > 0 ? gap : 0;
-          base += val;
-          const high = Math.max(1, y0 - y1 - lift);
-          dParts[k].push(colPath(x, y0 - lift - high, wide, high, k === last ? 4 : 0));
-        }
-      }
-    } else {
-      const wide = clamp((band * 0.8 - gap * (kCount - 1)) / kCount, 1, 24);
-      for (let i = 0; i < n; i++) {
-        const start = xAt(i) - (wide * kCount + gap * (kCount - 1)) / 2;
-        for (let k = 0; k < kCount; k++) {
-          const val = values[k][i];
-          if (!(val > 0)) continue;
-          const high = Math.max(1, bottom - yAt(val));
-          dParts[k].push(colPath(start + k * (wide + gap), bottom - high, wide, high, 4));
-        }
-      }
-    }
-    for (let k = 0; k < kCount; k++) {
-      if (!dParts[k].length) continue;
-      const p = svgNode(doc, "path", { d: dParts[k].join("") }, "orbit-ui-chart-column");
-      p.style.fill = series[k].color || "var(--orbit-ui-data-accent)";
-      marksGroup.appendChild(p);
-    }
-
-    const hit = svgNode(doc, "rect", { x: left, y: 0, width: span, height: bottom + 4 }, "orbit-ui-chart-hit");
-    layer.appendChild(grid);
-    layer.appendChild(bands);
-    layer.appendChild(marksGroup);
-    layer.appendChild(hit);
-    plot.appendChild(layer);
-    layout = { n, left, right, top, bottom, xAt, yAt, band, bands, selectedRect: null, series, values, totals, hover, shown: -1 };
-    syncSelected();
-
-    const nearest = event => { const box = plot.getBoundingClientRect(); return clamp(Math.floor((event.clientX - box.left - left) / band), 0, n - 1); };
-    hit.addEventListener("pointermove", event => {
-      if (active !== null && doc.activeElement !== root) active = null;
-      show(nearest(event), event.clientX, event.clientY);
-    });
-    hit.addEventListener("pointerleave", () => { if (active === null) clear(); else show(active); });
-    hit.addEventListener("click", event => o.onPick?.(nearest(event)));
-  }
-
-  function show(index, clientX, clientY) {
-    if (!layout) return;
-    const { left, xAt, yAt, band, series, values, totals, hover } = layout;
-    hover.setAttribute("x", String(round(left + index * band))); hover.classList.add("is-shown");
-    if (clientX === undefined) {
-      const box = plot.getBoundingClientRect();
-      const topVal = o.stacked === false ? Math.max(...values.map(list => list[index])) : totals[index];
-      clientX = box.left + xAt(index); clientY = box.top + yAt(topVal);
-    }
-    tip.show(clientX, clientY, index === layout.shown ? null : panel => {
-      tipTitle(panel, o.tipTitle ? o.tipTitle(index) : String(o.x?.[index] ?? ""));
-      series.forEach((item, k) => tipRow(panel, { color: item.color || "var(--orbit-ui-data-accent)", shape: "square", label: item.label ?? "", value: valueText(values[k][index]) }));
-      if (o.stacked !== false && series.length > 1) tipRow(panel, { label: t("Total"), value: valueText(totals[index]) }).classList.add("is-total");
-    });
-    layout.shown = index;
-  }
-  function clear() {
-    tip.hide();
-    if (!layout) return;
-    layout.hover.classList.remove("is-shown");
-    layout.shown = -1;
-  }
-
-  root.addEventListener("keydown", event => {
-    const total = layout?.n || 0;
-    if (!total) return;
-    if (event.key === "Escape") { if (active !== null) { event.stopPropagation(); active = null; clear(); } return; }
-    if ((event.key === "Enter" || event.key === " ") && active !== null) { event.preventDefault(); o.onPick?.(active); return; }
-    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key] ?? (event.key === "Home" ? -Infinity : event.key === "End" ? Infinity : null);
-    if (step === null || step === undefined) return;
-    event.preventDefault();
-    const start = Number.isInteger(o.selected) ? o.selected : total - 1;
-    active = clamp((active ?? start) + (active === null && Number.isFinite(step) ? 0 : step), 0, total - 1);
-    show(active);
-  });
-  root.addEventListener("focus", () => { if (root.matches(":focus-visible") && layout?.n) { active ??= Number.isInteger(o.selected) ? o.selected : layout.n - 1; show(active); } });
-  root.addEventListener("blur", () => { active = null; clear(); });
-
-  function redraw(force) {
-    const w = plot.clientWidth;
-    let h = plot.clientHeight;
-    if (w && !h && !root.classList.contains("has-height") && !root.style.height) { root.style.height = "220px"; h = 220; }
-    if (!force && w === width && h === height) return;
-    width = w; height = h;
-    if (width > 0 && height > 0) draw();
-  }
-  const scheduleRedraw = frameBatched(() => { if (!root.isConnected) { pause(); return; } redraw(false); }, () => win);
-  const arm = () => { if (!observer && !done && win.ResizeObserver) { observer = new win.ResizeObserver(() => scheduleRedraw()); observer.observe(plot); } };
-  const pause = () => { scheduleRedraw.cancel(); observer?.disconnect(); observer = null; tip.hide(); };
-  dress(); arm();
-
-  let lastX = o.x, lastSeries = o.series, lastStacked = o.stacked, lastLegend = o.legend, lastXTicks = o.xTicks, lastYFormat = o.yFormat, lastHeight = o.height;
-  const api = {
-    el: root,
-    update(next = {}) {
-      const fastSelected = layout && plot.clientWidth === width && plot.clientHeight === height
-        && (next.x === undefined || next.x === lastX)
-        && (next.series === undefined || next.series === lastSeries)
-        && (next.stacked === undefined || next.stacked === lastStacked)
-        && (next.legend === undefined || next.legend === lastLegend)
-        && (next.xTicks === undefined || next.xTicks === lastXTicks)
-        && (next.yFormat === undefined || next.yFormat === lastYFormat)
-        && (next.height === undefined || next.height === lastHeight);
-      Object.assign(o, next);
-      dress(); arm();
-      if (fastSelected) {
-        syncSelected();
-        return api;
-      }
-      if ("series" in next || "legend" in next) syncKeys();
-      lastX = o.x; lastSeries = o.series; lastStacked = o.stacked; lastLegend = o.legend; lastXTicks = o.xTicks; lastYFormat = o.yFormat; lastHeight = o.height;
-      redraw(true);
-      return api;
-    },
-    destroy() { done = true; pause(); root.remove(); },
-  };
-  return api;
-}
-
-function lineChart(parent, options = {}) {
-  const doc = docOf(parent), state = { area: false, endLabels: "auto", ...options };
-  const forwarded = () => ({
-    ...state,
-    onPick: index => state.onPick?.(index),
-    tipTitle: index => (state.tipTitle ? state.tipTitle(index) : String(state.x?.[index] ?? "")),
-    format: state.format ? value => state.format(value) : undefined,
-  });
-  const inner = coreCharts.lineChart(parent, forwarded());
-  const plot = inner.el.querySelector(".orbit-ui-chart-plot");
-  let lastX = state.x, lastSeries = state.series, lastArea = state.area, lastEndLabels = state.endLabels, lastLegend = state.legend, lastXTicks = state.xTicks, lastYFormat = state.yFormat, lastHeight = state.height;
-  let lastW = plot?.clientWidth || 0, lastH = plot?.clientHeight || 0;
-
-  function syncLineSelected() {
-    const svgEl = plot?.querySelector(".orbit-ui-chart-svg");
-    const cross = svgEl?.querySelector(".orbit-ui-chart-crosshair");
-    const rule = svgEl?.querySelector(".orbit-ui-chart-grid line");
-    if (!svgEl || !cross || !rule) return false;
-    const all = state.series || [], n = Math.max(state.x?.length || 0, ...all.map(item => item.values?.length || 0));
-    let selLine = svgEl.querySelector(".orbit-ui-chart-selected");
-    const sel = state.selected;
-    if (Number.isInteger(sel) && sel >= 0 && sel < n) {
-      const left = Number(rule.getAttribute("x1")), right = Number(rule.getAttribute("x2"));
-      const axisX = n <= 1 ? left + (right - left) / 2 : left + (sel * (right - left)) / (n - 1);
-      const xStr = String(round(Math.round(axisX) + 0.5));
-      if (!selLine) {
-        selLine = svgNode(doc, "line", { x1: xStr, x2: xStr, y1: cross.getAttribute("y1"), y2: cross.getAttribute("y2") }, "orbit-ui-chart-selected");
-        const defs = svgEl.querySelector("defs");
-        svgEl.insertBefore(selLine, defs || cross);
-      } else {
-        selLine.setAttribute("x1", xStr);
-        selLine.setAttribute("x2", xStr);
-      }
-    } else if (selLine) {
-      selLine.remove();
-    }
-    return true;
-  }
-
-  return {
-    el: inner.el,
-    update(next = {}) {
-      const w = plot?.clientWidth || 0, h = plot?.clientHeight || 0;
-      const fast = w > 0 && h > 0 && w === lastW && h === lastH
-        && (next.x === undefined || next.x === lastX)
-        && (next.series === undefined || next.series === lastSeries)
-        && (next.area === undefined || next.area === lastArea)
-        && (next.endLabels === undefined || next.endLabels === lastEndLabels)
-        && (next.legend === undefined || next.legend === lastLegend)
-        && (next.xTicks === undefined || next.xTicks === lastXTicks)
-        && (next.yFormat === undefined || next.yFormat === lastYFormat)
-        && (next.height === undefined || next.height === lastHeight);
-      Object.assign(state, next);
-      if (state.label) { inner.el.setAttribute("aria-label", state.label); plot?.setAttribute("aria-label", state.label); }
-      if (fast && syncLineSelected()) return this;
-      inner.update(forwarded());
-      lastX = state.x; lastSeries = state.series; lastArea = state.area; lastEndLabels = state.endLabels; lastLegend = state.legend; lastXTicks = state.xTicks; lastYFormat = state.yFormat; lastHeight = state.height;
-      lastW = plot?.clientWidth || 0; lastH = plot?.clientHeight || 0;
-      return this;
-    },
-    destroy() { inner.destroy(); },
-  };
-}
-
-function calendarHeatmap(parent, options = {}) {
-  const doc = docOf(parent), state = { weeks: "fit", weekStart: 1, ...options };
-  let dayMap = new Map();
-  const rebuildDayMap = days => {
-    const m = new Map();
-    for (const item of days || []) if (item && item.day) m.set(String(item.day), num(item.value));
-    dayMap = m;
-  };
-  rebuildDayMap(state.days);
-
-  const forwarded = () => ({
-    ...state,
-    onPick: day => state.onPick?.(day),
-    tip: state.tip ? day => state.tip(day, dayMap.has(day) ? dayMap.get(day) : null) : undefined,
-  });
-  const inner = coreCharts.calendarHeatmap(parent, forwarded());
-  const plot = inner.el.querySelector(".orbit-ui-chart-plot");
-  let cellMap = null, firstKey = "", endKey = "";
-  let lastDaysRef = state.days;
-  let lastGeom = "";
-
-  const geomKey = () => `${plot?.clientWidth || 0}x${plot?.clientHeight || 0}:${state.end || ""}:${state.weeks}:${state.cell || ""}:${state.weekStart}:${Array.isArray(state.thresholds) ? state.thresholds.join(",") : ""}`;
-
-  function ensureCells() {
-    if (cellMap) return cellMap;
-    const svgEl = plot?.querySelector(".orbit-ui-chart-svg");
-    if (!svgEl) return null;
-    const rects = svgEl.querySelectorAll(".orbit-ui-heat-cell[data-day]");
-    if (!rects.length) return null;
-    cellMap = new Map();
-    firstKey = ""; endKey = "";
-    for (const rect of rects) {
-      const k = rect.dataset.day;
-      cellMap.set(k, rect);
-      if (!firstKey || k < firstKey) firstKey = k;
-      if (!endKey || k > endKey) endKey = k;
-    }
-    return cellMap;
-  }
-
-  function syncHeatSelected() {
-    const map = ensureCells();
-    const svgEl = plot?.querySelector(".orbit-ui-chart-svg");
-    if (!map || !svgEl) return false;
-    let selRing = svgEl.querySelector(".orbit-ui-heat-ring.is-selected");
-    const selKey = state.selected ? String(state.selected) : "";
-    const target = selKey ? map.get(selKey) : null;
-    if (target) {
-      const x = Number(target.getAttribute("x")) - 1.5, y = Number(target.getAttribute("y")) - 1.5, cellW = Number(target.getAttribute("width")) + 3;
-      if (!selRing) {
-        selRing = svgNode(doc, "rect", { x, y, width: cellW, height: cellW, rx: 3.5 }, "orbit-ui-heat-ring is-selected");
-        const hoverRing = svgEl.querySelector(".orbit-ui-heat-ring:not(.is-selected)");
-        svgEl.insertBefore(selRing, hoverRing || svgEl.lastElementChild);
-      } else {
-        selRing.setAttribute("x", String(round(x)));
-        selRing.setAttribute("y", String(round(y)));
-      }
-    } else if (selRing) {
-      selRing.remove();
-    }
-    return true;
-  }
-
-  lastGeom = geomKey();
-
-  return {
-    el: inner.el,
-    update(next = {}) {
-      const prevGeom = lastGeom;
-      const prevDaysRef = lastDaysRef;
-      Object.assign(state, next);
-      if (state.color) inner.el.style.setProperty("--orbit-ui-heat", state.color);
-      else inner.el.style.removeProperty("--orbit-ui-heat");
-      if (state.label) { inner.el.setAttribute("aria-label", state.label); plot?.setAttribute("aria-label", state.label); }
-
-      const nowGeom = geomKey();
-      if (nowGeom === prevGeom && (plot?.clientWidth || 0) > 0 && !next.labels) {
-        if (state.days === prevDaysRef && syncHeatSelected()) return this;
-        const map = ensureCells();
-        if (map) {
-          const prevMap = dayMap;
-          rebuildDayMap(state.days);
-          let samePresence = true;
-          for (const k of map.keys()) {
-            if (prevMap.has(k) !== dayMap.has(k)) { samePresence = false; break; }
-          }
-          if (samePresence) {
-            let thresholds = state.thresholds;
-            if (!Array.isArray(thresholds)) {
-              const winVals = [];
-              for (const [k, v] of dayMap) if (k >= firstKey && k <= endKey) winVals.push(v);
-              thresholds = levelsOf(winVals);
-            }
-            for (const [k, rect] of map) {
-              const lvl = dayMap.has(k) ? String(levelOf(dayMap.get(k), thresholds)) : "none";
-              if (rect.dataset.level !== lvl) rect.dataset.level = lvl;
-            }
-            lastDaysRef = state.days;
-            syncHeatSelected();
-            return this;
-          }
-        }
-      }
-
-      rebuildDayMap(state.days);
-      cellMap = null;
-      inner.update(forwarded());
-      lastDaysRef = state.days;
-      lastGeom = geomKey();
-      return this;
-    },
-    destroy() { cellMap = null; inner.destroy(); },
-  };
-}
-
-function punchCard(parent, options = {}) {
-  const state = { ...options };
-  const inner = coreCharts.punchCard(parent, state);
-  const plot = inner.el.querySelector(".orbit-ui-chart-plot");
-  let lastMatrix = state.matrix, lastColor = state.color, lastW = plot?.clientWidth || 0, lastH = plot?.clientHeight || 0;
-  return {
-    el: inner.el,
-    update(next = {}) {
-      const w = plot?.clientWidth || 0, h = plot?.clientHeight || 0;
-      if (w > 0 && w === lastW && h === lastH && (next.matrix === undefined || next.matrix === lastMatrix) && (next.color ?? lastColor) === lastColor && !next.labels) {
-        Object.assign(state, next);
-        return this;
-      }
-      Object.assign(state, next);
-      inner.update(state);
-      lastMatrix = state.matrix; lastColor = state.color; lastW = plot?.clientWidth || 0; lastH = plot?.clientHeight || 0;
-      return this;
-    },
-    destroy() { inner.destroy(); },
-  };
-}
-
-module.exports = { ...coreCharts, sparkline, columnChart, lineChart, calendarHeatmap, punchCard };
 
 },
 "orbit-core/ui/ui-charts.js": (module, exports) => {
@@ -24540,10 +23672,16 @@ const num = value => { const number = Number(value); return Number.isFinite(numb
 const round = value => Math.round(value * 10) / 10;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-function svg(parent, tag, attributes = {}, className) {
-  const node = docOf(parent).createElementNS(SVG_NS, tag);
+function svgNode(doc, tag, attributes = {}, className = "") {
+  const node = doc.createElementNS(SVG_NS, tag);
   if (className) node.setAttribute("class", className);
-  for (const [name, value] of Object.entries(attributes)) if (value !== undefined && value !== null) node.setAttribute(name, typeof value === "number" ? String(round(value)) : String(value));
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value !== undefined && value !== null) node.setAttribute(name, typeof value === "number" ? String(round(value)) : String(value));
+  }
+  return node;
+}
+function svg(parent, tag, attributes = {}, className) {
+  const node = svgNode(docOf(parent), tag, attributes, className);
   parent.appendChild(node);
   return node;
 }
@@ -24560,7 +23698,7 @@ const contexts = new WeakMap(), MEASURED = 4000;
 function measurer(root) {
   const doc = docOf(root), family = winOf(root).getComputedStyle(root).fontFamily || "sans-serif";
   let state = contexts.get(doc);
-  if (!state) { state = { context: doc.createElement("canvas").getContext("2d"), widths: new Map(), font: "" }; contexts.set(doc, state); }
+  if (!state) { state = { context: doc.createElement("canvas").getContext?.("2d") || null, widths: new Map(), font: "" }; contexts.set(doc, state); }
   return (content, size = 11, weight = 400) => {
     const text = String(content ?? ""), key = `${weight}\u0000${family}\u0000${text}`;
     let width = state.widths.get(key);
@@ -24709,15 +23847,17 @@ function curve(points) {
     return (sign(s0) + sign(s1)) * Math.min(Math.abs(s0), Math.abs(s1), 0.5 * Math.abs(p)) || 0;
   };
   const slope2 = ([x0, y0], [x1, y1], tangent) => { const h = x1 - x0; return h ? ((3 * (y1 - y0)) / h - tangent) / 2 : tangent; };
-  const tangents = points.map((point, index) => (index && index < n - 1 ? slope3(points[index - 1], point, points[index + 1]) : 0));
+  const tangents = new Array(n);
+  tangents[0] = 0; tangents[n - 1] = 0;
+  for (let i = 1; i < n - 1; i++) tangents[i] = slope3(points[i - 1], points[i], points[i + 1]);
   tangents[0] = slope2(points[0], points[1], tangents[1]);
   tangents[n - 1] = slope2(points[n - 2], points[n - 1], tangents[n - 2]);
-  let path = `M${round(points[0][0])},${round(points[0][1])}`;
-  for (let index = 1; index < n; index++) {
-    const [x0, y0] = points[index - 1], [x1, y1] = points[index], dx = (x1 - x0) / 3;
-    path += `C${round(x0 + dx)},${round(y0 + dx * tangents[index - 1])},${round(x1 - dx)},${round(y1 - dx * tangents[index])},${round(x1)},${round(y1)}`;
+  const parts = [`M${round(points[0][0])},${round(points[0][1])}`];
+  for (let i = 1; i < n; i++) {
+    const [x0, y0] = points[i - 1], [x1, y1] = points[i], dx = (x1 - x0) / 3;
+    parts.push(`C${round(x0 + dx)},${round(y0 + dx * tangents[i - 1])},${round(x1 - dx)},${round(y1 - dx * tangents[i])},${round(x1)},${round(y1)}`);
   }
-  return path;
+  return parts.join("");
 }
 function dot(parent, x, y, color, className = "") {
   const node = svg(parent, "circle", { cx: x, cy: y, r: 4 }, `orbit-ui-chart-dot ${className}`.trim());
@@ -24761,44 +23901,135 @@ function keyboard(chart, { steps, count, start, show, pick, clear }) {
 // A tiny line (2px) with a soft wash under it and the newest value marked by a dot; zero is its floor. Hover shows the
 // nearest value (titled by x[index] when given).
 function sparkline(parent, options = {}) {
-  const chart = frame(parent, "spark", { area: true, height: 32, highlightLast: true, ...options }, { draw, fallback: 32 });
-  const { plot, tip } = chart;
-  function draw() {
-    const o = chart.options, { width, height } = chart, values = (o.values || []).map(num), n = values.length;
-    plot.replaceChildren();
-    const layer = svg(plot, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
-    chart.layout = null;
-    if (n < 2) return;
-    const color = o.color || "var(--orbit-ui-data-accent)", pad = o.highlightLast ? 6 : 2, high = Math.max(...values, 0), low = Math.min(0, ...values);
-    const x = index => pad + (index * (width - 2 * pad)) / (n - 1), y = value => height - pad - ((value - low) / (high - low || 1)) * (height - 2 * pad);
-    const points = values.map((value, index) => [x(index), y(value)]);
-    if (o.area) {
-      const id = `orbit-ui-chart-${chart.uid}-wash`, gradient = svg(svg(layer, "defs"), "linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
-      svg(gradient, "stop", { offset: 0 }).style.cssText = `stop-color: ${color}; stop-opacity: .22`;
-      svg(gradient, "stop", { offset: 1 }).style.cssText = `stop-color: ${color}; stop-opacity: 0`;
-      svg(layer, "path", { d: `${curve(points)}L${round(points[n - 1][0])},${height}L${round(points[0][0])},${height}Z`, fill: `url(#${id})` }, "orbit-ui-chart-area");
+  const doc = docOf(parent);
+  const root = el(parent, "div", "orbit-ui-chart mod-spark");
+  root.setAttribute("role", "group");
+  const plot = el(root, "div", "orbit-ui-chart-plot");
+  const tip = chartTip(root);
+  const uid = ++uiState(doc).chartSerial;
+  const win = winOf(root);
+  const o = { area: true, height: 32, highlightLast: true, ...options };
+  let width = 0, height = 0, observer = null, done = false, live = null, shown = -1;
+
+  const dress = () => {
+    if (o.label) { root.setAttribute("aria-label", o.label); plot.setAttribute("aria-label", o.label); }
+    else { root.removeAttribute("aria-label"); plot.removeAttribute("aria-label"); }
+    plot.setAttribute("role", "img");
+    if (num(o.height) > 0) { root.style.height = `${num(o.height)}px`; root.classList.add("has-height"); }
+  };
+
+  function computePoints(values, w, h) {
+    const n = values.length, pad = o.highlightLast ? 6 : 2;
+    let high = 0, low = 0;
+    for (let i = 0; i < n; i++) { if (values[i] > high) high = values[i]; if (values[i] < low) low = values[i]; }
+    const spanY = high - low || 1, spanX = w - 2 * pad, innerH = h - 2 * pad;
+    const pts = new Array(n);
+    for (let i = 0; i < n; i++) pts[i] = [pad + (i * spanX) / (n - 1), h - pad - ((values[i] - low) / spanY) * innerH];
+    return { pts, pad };
+  }
+
+  function applyGeometry(values) {
+    const { pts, pad } = computePoints(values, width, height);
+    const n = values.length, color = o.color || "var(--orbit-ui-data-accent)", d = curve(pts);
+    live.values = values; live.points = pts; live.pad = pad; live.color = color; shown = -1;
+    live.linePath.setAttribute("d", d);
+    live.linePath.style.stroke = color;
+    if (live.areaPath) {
+      live.areaPath.setAttribute("d", `${d}L${round(pts[n - 1][0])},${height}L${round(pts[0][0])},${height}Z`);
+      live.stop0.style.cssText = `stop-color: ${color}; stop-opacity: .22`;
+      live.stop1.style.cssText = `stop-color: ${color}; stop-opacity: 0`;
     }
-    svg(layer, "path", { d: curve(points) }, "orbit-ui-chart-line").style.stroke = color;
-    if (o.highlightLast) dot(layer, points[n - 1][0], points[n - 1][1], color, "mod-spark");
-    const mark = dot(layer, 0, 0, color, "mod-spark is-hover");
-    const hit = svg(layer, "rect", { x: 0, y: 0, width, height }, "orbit-ui-chart-hit");
-    let shown = -1;
+    if (live.endDot) {
+      live.endDot.setAttribute("cx", String(round(pts[n - 1][0])));
+      live.endDot.setAttribute("cy", String(round(pts[n - 1][1])));
+      live.endDot.style.fill = color;
+    }
+    live.hoverDot.style.fill = color;
+    live.hoverDot.classList.remove("is-shown");
+  }
+
+  function draw() {
+    const values = (o.values || []).map(num), n = values.length;
+    if (live && n >= 2 && live.area === Boolean(o.area) && live.highlightLast === Boolean(o.highlightLast) && live.w === width && live.h === height && live.layer.parentNode === plot) {
+      applyGeometry(values);
+      return;
+    }
+    plot.replaceChildren();
+    live = null;
+    const layer = svgNode(doc, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
+    if (n < 2) { plot.appendChild(layer); return; }
+    const frag = typeof doc.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
+    const dst = frag || layer;
+    let areaPath = null, stop0 = null, stop1 = null, endDot = null;
+    if (o.area) {
+      const id = `orbit-ui-chart-${uid}-wash`, defs = svgNode(doc, "defs"), grad = svgNode(doc, "linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+      stop0 = svgNode(doc, "stop", { offset: 0 }); stop1 = svgNode(doc, "stop", { offset: 1 });
+      grad.appendChild(stop0); grad.appendChild(stop1); defs.appendChild(grad); dst.appendChild(defs);
+      areaPath = svgNode(doc, "path", { fill: `url(#${id})` }, "orbit-ui-chart-area");
+      dst.appendChild(areaPath);
+    }
+    const linePath = svgNode(doc, "path", {}, "orbit-ui-chart-line");
+    dst.appendChild(linePath);
+    if (o.highlightLast) {
+      endDot = svgNode(doc, "circle", { r: 4 }, "orbit-ui-chart-dot mod-spark");
+      dst.appendChild(endDot);
+    }
+    const hoverDot = svgNode(doc, "circle", { cx: 0, cy: 0, r: 4 }, "orbit-ui-chart-dot mod-spark is-hover");
+    const hit = svgNode(doc, "rect", { x: 0, y: 0, width, height }, "orbit-ui-chart-hit");
+    dst.appendChild(hoverDot);
+    dst.appendChild(hit);
+    if (frag) layer.appendChild(frag);
+    plot.appendChild(layer);
+    live = { layer, areaPath, stop0, stop1, linePath, endDot, hoverDot, area: Boolean(o.area), highlightLast: Boolean(o.highlightLast), w: width, h: height, values: [], points: [], pad: 6, color: "" };
+    applyGeometry(values);
     hit.addEventListener("pointermove", event => {
-      const [px] = pointerIn(chart, event), index = clamp(Math.round(((px - pad) / Math.max(1, width - 2 * pad)) * (n - 1)), 0, n - 1);
-      mark.setAttribute("cx", String(round(points[index][0]))); mark.setAttribute("cy", String(round(points[index][1]))); mark.classList.add("is-shown");
+      if (!live || live.values.length < 2) return;
+      const box = plot.getBoundingClientRect(), px = event.clientX - box.left, len = live.values.length;
+      const index = clamp(Math.round(((px - live.pad) / Math.max(1, width - 2 * live.pad)) * (len - 1)), 0, len - 1);
+      live.hoverDot.setAttribute("cx", String(round(live.points[index][0])));
+      live.hoverDot.setAttribute("cy", String(round(live.points[index][1])));
+      live.hoverDot.classList.add("is-shown");
       tip.show(event.clientX, event.clientY, index === shown ? null : panel => {
         if (o.x?.[index] !== undefined) tipTitle(panel, String(o.x[index]));
-        tipRow(panel, { color, label: o.seriesLabel ?? "", value: (o.format || (value => formatNumber(value, { compact: false })))(values[index]) });
+        tipRow(panel, { color: live.color, label: o.seriesLabel ?? "", value: (o.format || (v => formatNumber(v, { compact: false })))(live.values[index]) });
       });
       shown = index;
     });
-    hit.addEventListener("pointerleave", () => { mark.classList.remove("is-shown"); tip.hide(); shown = -1; });
+    hit.addEventListener("pointerleave", () => { if (live) live.hoverDot.classList.remove("is-shown"); tip.hide(); shown = -1; });
   }
-  return chart.api;
+
+  function redraw(force) {
+    const w = plot.clientWidth;
+    let h = plot.clientHeight;
+    if (w && !h && !root.classList.contains("has-height") && !root.style.height) { root.style.height = "32px"; h = 32; }
+    if (!force && w === width && h === height) return;
+    width = w; height = h;
+    if (width > 0 && height > 0) draw();
+  }
+  const scheduleRedraw = frameBatched(() => { if (!root.isConnected) { pause(); return; } redraw(false); }, () => win);
+  const arm = () => { if (!observer && !done && win.ResizeObserver) { observer = new win.ResizeObserver(() => scheduleRedraw()); observer.observe(plot); } };
+  const pause = () => { scheduleRedraw.cancel(); observer?.disconnect(); observer = null; tip.hide(); };
+  dress(); arm();
+  const api = {
+    el: root,
+    update(next = {}) {
+      const sameValues = next.values !== undefined && next.values === o.values;
+      const sameColor = (next.color ?? o.color) === o.color;
+      const sameHeight = (next.height ?? o.height) === o.height;
+      const sameArea = (next.area ?? o.area) === o.area && (next.highlightLast ?? o.highlightLast) === o.highlightLast;
+      Object.assign(o, next);
+      dress(); arm();
+      if (sameValues && sameColor && sameHeight && sameArea && live && plot.clientWidth === width && plot.clientHeight === height) return api;
+      redraw(true);
+      return api;
+    },
+    destroy() { done = true; pause(); root.remove(); },
+  };
+  return api;
 }
 
 // --- Line chart -----------------------------------------------------------------------------------------------------
-function lineChart(parent, options = {}) {
+function baseLineChart(parent, options = {}) {
   const chart = frame(parent, "line", { area: false, endLabels: "auto", ...options }, { draw, fallback: 220, focusable: true, changed: next => { if ("series" in next || "legend" in next) keys(); } });
   const { root, plot, tip } = chart;
   const keys = seriesKeys(chart, "line");
@@ -24880,91 +24111,323 @@ function lineChart(parent, options = {}) {
   return chart.api;
 }
 
+function lineChart(parent, options = {}) {
+  const doc = docOf(parent), state = { area: false, endLabels: "auto", ...options };
+  const forwarded = () => ({
+    ...state,
+    onPick: index => state.onPick?.(index),
+    tipTitle: index => (state.tipTitle ? state.tipTitle(index) : String(state.x?.[index] ?? "")),
+    format: state.format ? value => state.format(value) : undefined,
+  });
+  const inner = baseLineChart(parent, forwarded());
+  const plot = inner.el.querySelector(".orbit-ui-chart-plot");
+  let lastX = state.x, lastSeries = state.series, lastArea = state.area, lastEndLabels = state.endLabels, lastLegend = state.legend, lastXTicks = state.xTicks, lastYFormat = state.yFormat, lastHeight = state.height;
+  let lastW = plot?.clientWidth || 0, lastH = plot?.clientHeight || 0;
+
+  function syncLineSelected() {
+    const svgEl = plot?.querySelector(".orbit-ui-chart-svg");
+    const cross = svgEl?.querySelector(".orbit-ui-chart-crosshair");
+    const rule = svgEl?.querySelector(".orbit-ui-chart-grid line");
+    if (!svgEl || !cross || !rule) return false;
+    const all = state.series || [], n = Math.max(state.x?.length || 0, ...all.map(item => item.values?.length || 0));
+    let selLine = svgEl.querySelector(".orbit-ui-chart-selected");
+    const sel = state.selected;
+    if (Number.isInteger(sel) && sel >= 0 && sel < n) {
+      const left = Number(rule.getAttribute("x1")), right = Number(rule.getAttribute("x2"));
+      const axisX = n <= 1 ? left + (right - left) / 2 : left + (sel * (right - left)) / (n - 1);
+      const xStr = String(round(Math.round(axisX) + 0.5));
+      if (!selLine) {
+        selLine = svgNode(doc, "line", { x1: xStr, x2: xStr, y1: cross.getAttribute("y1"), y2: cross.getAttribute("y2") }, "orbit-ui-chart-selected");
+        const defs = svgEl.querySelector("defs");
+        svgEl.insertBefore(selLine, defs || cross);
+      } else {
+        selLine.setAttribute("x1", xStr);
+        selLine.setAttribute("x2", xStr);
+      }
+    } else if (selLine) {
+      selLine.remove();
+    }
+    return true;
+  }
+
+  return {
+    el: inner.el,
+    update(next = {}) {
+      const w = plot?.clientWidth || 0, h = plot?.clientHeight || 0;
+      const fast = w > 0 && h > 0 && w === lastW && h === lastH
+        && (next.x === undefined || next.x === lastX)
+        && (next.series === undefined || next.series === lastSeries)
+        && (next.area === undefined || next.area === lastArea)
+        && (next.endLabels === undefined || next.endLabels === lastEndLabels)
+        && (next.legend === undefined || next.legend === lastLegend)
+        && (next.xTicks === undefined || next.xTicks === lastXTicks)
+        && (next.yFormat === undefined || next.yFormat === lastYFormat)
+        && (next.height === undefined || next.height === lastHeight);
+      Object.assign(state, next);
+      if (state.label) { inner.el.setAttribute("aria-label", state.label); plot?.setAttribute("aria-label", state.label); }
+      if (fast && syncLineSelected()) return this;
+      inner.update(forwarded());
+      lastX = state.x; lastSeries = state.series; lastArea = state.area; lastEndLabels = state.endLabels; lastLegend = state.legend; lastXTicks = state.xTicks; lastYFormat = state.yFormat; lastHeight = state.height;
+      lastW = plot?.clientWidth || 0; lastH = plot?.clientHeight || 0;
+      return this;
+    },
+    destroy() { inner.destroy(); },
+  };
+}
+
 // --- Column chart ---------------------------------------------------------------------------------------------------
 function columnChart(parent, options = {}) {
-  const chart = frame(parent, "columns", { stacked: true, ...options }, { draw, fallback: 220, focusable: true, changed: next => { if ("series" in next || "legend" in next) keys(); } });
-  const { root, plot, tip } = chart;
-  const keys = seriesKeys(chart, "square");
-  keys();
-  const valueText = value => (chart.options.format || chart.options.yFormat || (v => formatNumber(v, { compact: false })))(value);
-  // A column's outline: square at the foot, the top corners rounded by `r` (the data end).
-  const column = (x, y, w, h, r) => {
-    const radius = Math.min(r, w / 2, h);
-    return `M${round(x)},${round(y + h)}V${round(y + radius)}Q${round(x)},${round(y)} ${round(x + radius)},${round(y)}H${round(x + w - radius)}Q${round(x + w)},${round(y)} ${round(x + w)},${round(y + radius)}V${round(y + h)}Z`;
+  const doc = docOf(parent), root = el(parent, "div", "orbit-ui-chart mod-columns");
+  root.setAttribute("role", "group"); root.tabIndex = 0;
+  const plot = el(root, "div", "orbit-ui-chart-plot"), tip = chartTip(root), win = winOf(root);
+  const o = { stacked: true, ...options };
+  let width = 0, height = 0, observer = null, done = false, active = null, layout = null;
+  const hidden = new Set();
+  let keys = null;
+
+  const syncKeys = () => {
+    const list = o.series || [], want = o.legend ?? list.length >= 2;
+    if (!want) { keys?.el.remove(); keys = null; return; }
+    if (!keys) {
+      keys = legend(root, { items: [], onToggle: (id, on) => { if (on) hidden.delete(id); else hidden.add(id); redraw(true); } });
+      root.insertBefore(keys.el, plot);
+    }
+    keys.set(list.map(item => ({ id: item.id, label: item.label, color: item.color, shape: item.dashed ? "dash" : "square", icon: item.icon, value: item.value, on: !hidden.has(item.id) })));
   };
+  const dress = () => {
+    if (o.label) { root.setAttribute("aria-label", o.label); plot.setAttribute("aria-label", o.label); }
+    else { root.removeAttribute("aria-label"); plot.removeAttribute("aria-label"); }
+    plot.setAttribute("role", "img");
+    if (num(o.height) > 0) { root.style.height = `${num(o.height)}px`; root.classList.add("has-height"); }
+  };
+  syncKeys();
+
+  const valueText = value => (o.format || o.yFormat || (v => formatNumber(v, { compact: false })))(value);
+  const colPath = (x, y, w, h, r) => {
+    const rad = Math.min(r, w / 2, h);
+    return `M${round(x)},${round(y + h)}V${round(y + rad)}Q${round(x)},${round(y)} ${round(x + rad)},${round(y)}H${round(x + w - rad)}Q${round(x + w)},${round(y)} ${round(x + w)},${round(y + rad)}V${round(y + h)}Z`;
+  };
+
+  function syncSelected() {
+    if (!layout) return;
+    const sel = o.selected;
+    if (Number.isInteger(sel) && sel >= 0 && sel < layout.n) {
+      if (!layout.selectedRect) {
+        layout.selectedRect = svgNode(doc, "rect", { y: layout.top - 4, height: layout.bottom - layout.top + 4, width: layout.band, rx: 4 }, "orbit-ui-chart-band is-selected");
+        layout.bands.appendChild(layout.selectedRect);
+      }
+      layout.selectedRect.setAttribute("x", String(round(layout.left + sel * layout.band)));
+      layout.selectedRect.setAttribute("width", String(round(layout.band)));
+    } else if (layout.selectedRect) {
+      layout.selectedRect.remove();
+      layout.selectedRect = null;
+    }
+  }
+
   function draw() {
-    const o = chart.options, { width, height } = chart;
-    const all = o.series || [], series = all.filter(item => !chart.hidden.has(item.id));
+    const all = o.series || [], series = all.filter(item => !hidden.has(item.id));
     const n = Math.max(o.x?.length || 0, ...all.map(item => item.values?.length || 0));
-    plot.replaceChildren(); chart.layout = null;
-    const layer = svg(plot, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
-    if (!n || !series.length) { empty(plot); return; }
-    const values = series.map(item => Array.from({ length: n }, (_, index) => Math.max(0, num(item.values?.[index]))));
-    const totals = Array.from({ length: n }, (_, index) => values.reduce((sum, list) => sum + list[index], 0));
-    const stacked = o.stacked !== false, flat = values.flat(), max = stacked ? Math.max(0, ...totals) : Math.max(0, ...flat);
-    const axis = axes(chart, layer, { count: n, max, whole: flat.every(Number.isInteger), band: true, endRoom: 4, labels: (o.x || []).map(String), xTicks: o.xTicks, yFormat: o.yFormat });
-    const band = (axis.right - axis.left) / n;
-    const bands = svg(layer, "g", {}, "orbit-ui-chart-bands");
-    const hover = svg(bands, "rect", { y: axis.top - 4, height: axis.bottom - axis.top + 4, width: band, rx: 4 }, "orbit-ui-chart-band");
-    if (Number.isInteger(o.selected) && o.selected >= 0 && o.selected < n) svg(bands, "rect", { x: axis.left + o.selected * band, y: axis.top - 4, height: axis.bottom - axis.top + 4, width: band, rx: 4 }, "orbit-ui-chart-band is-selected");
-    const marks = svg(layer, "g", {}, "orbit-ui-chart-columns");
-    // Columns at most 24px wide; neighbours that would touch keep a 2px gap, and so do the parts of a stack.
-    const gap = 2;
-    for (let index = 0; index < n; index++) {
-      if (stacked) {
-        const wide = clamp(band * 0.62, 1, 24), x = axis.x(index) - wide / 2;
+    plot.replaceChildren(); layout = null;
+    const layer = svgNode(doc, "svg", { width, height, viewBox: `0 0 ${width} ${height}` }, "orbit-ui-chart-svg");
+    if (!n || !series.length) { plot.appendChild(layer); empty(plot); return; }
+    const kCount = series.length, values = new Array(kCount), totals = new Array(n).fill(0);
+    let maxVal = 0, whole = true;
+    for (let k = 0; k < kCount; k++) {
+      const src = series[k].values, arr = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const v = Math.max(0, num(src?.[i]));
+        arr[i] = v; totals[i] += v;
+        if (v > maxVal) maxVal = v;
+        if (whole && !Number.isInteger(v)) whole = false;
+      }
+      values[k] = arr;
+    }
+    const stacked = o.stacked !== false;
+    let max = stacked ? 0 : maxVal;
+    if (stacked) for (let i = 0; i < n; i++) if (totals[i] > max) max = totals[i];
+
+    const measure = measurer(root), scale = niceScale(0, max, clamp(Math.floor((height - 30) / 30), 1, 5), whole);
+    const maxAbs = Math.max(Math.abs(scale.bottom), Math.abs(scale.top));
+    const yFmt = o.yFormat || (maxAbs >= 10000 ? v => formatNumber(v, { compact: "always" }) : v => formatNumber(v, { compact: false }));
+    const texts = scale.ticks.map(v => yFmt(v));
+    let maxTickW = 0;
+    for (let i = 0; i < texts.length; i++) { const tw = measure(texts[i], 11); if (tw > maxTickW) maxTickW = tw; }
+    const left = Math.ceil(maxTickW) + 10, top = 8, bottom = height - 22, right = width - 4, span = Math.max(1, right - left);
+    const scaleSpan = Math.max(1e-9, scale.top - scale.bottom);
+    const xAt = index => left + ((index + 0.5) * span) / n;
+    const yAt = value => bottom - ((value - scale.bottom) / scaleSpan) * (bottom - top);
+
+    const grid = svgNode(doc, "g", {}, "orbit-ui-chart-grid"), gridFrag = doc.createDocumentFragment();
+    for (let i = 0; i < scale.ticks.length; i++) {
+      const value = scale.ticks[i], at = Math.round(yAt(value)) + 0.5;
+      gridFrag.appendChild(svgNode(doc, "line", { x1: left, x2: right, y1: at, y2: at }, value === 0 ? "orbit-ui-chart-base" : "orbit-ui-chart-rule"));
+      const lbl = svgNode(doc, "text", { x: left - 8, y: at, "text-anchor": "end", dy: ".32em" }, "orbit-ui-chart-tick");
+      lbl.textContent = texts[i] ?? "";
+      gridFrag.appendChild(lbl);
+    }
+    const labels = o.x || [];
+    let marks = [];
+    if (typeof o.xTicks === "function") {
+      for (let i = 0; i < n; i++) { const txt = o.xTicks(i); if (txt !== null && txt !== undefined && txt !== false && txt !== "") marks.push([i, String(txt)]); }
+    } else if (Array.isArray(o.xTicks)) {
+      marks = o.xTicks.filter(i => i >= 0 && i < n).map(i => [i, String(labels[i] ?? "")]);
+    } else {
+      let widest = 0;
+      const sampleStep = Math.max(1, Math.floor(labels.length / 24));
+      for (let i = 0; i < labels.length; i += sampleStep) { const w = measure(labels[i] ?? "", 11); if (w > widest) widest = w; }
+      if (labels.length) widest = Math.max(widest, measure(labels[labels.length - 1] ?? "", 11));
+      const pitch = span / Math.max(1, n);
+      let step = Math.max(1, Math.ceil((widest + 16) / Math.max(1, pitch)));
+      if (num(o.xTicks) > 0) step = Math.max(step, Math.ceil(n / num(o.xTicks)));
+      for (let i = n - 1; i >= 0; i -= step) marks.push([i, String(labels[i] ?? "")]);
+    }
+    let limit = Infinity;
+    for (const [index, text] of marks.sort((a, b) => b[0] - a[0])) {
+      const wide = measure(text, 11), centre = clamp(xAt(index), wide / 2, width - wide / 2);
+      if (centre + wide / 2 + 8 > limit) continue;
+      const lbl = svgNode(doc, "text", { x: centre, y: height - 6, "text-anchor": "middle" }, "orbit-ui-chart-tick mod-x");
+      lbl.textContent = text;
+      gridFrag.appendChild(lbl);
+      limit = centre - wide / 2;
+    }
+    grid.appendChild(gridFrag);
+
+    const band = span / n, bands = svgNode(doc, "g", {}, "orbit-ui-chart-bands");
+    const hover = svgNode(doc, "rect", { y: top - 4, height: bottom - top + 4, width: band, rx: 4 }, "orbit-ui-chart-band");
+    bands.appendChild(hover);
+
+    const marksGroup = svgNode(doc, "g", {}, "orbit-ui-chart-columns"), gap = 2;
+    const dParts = Array.from({ length: kCount }, () => []);
+    if (stacked) {
+      const wide = clamp(band * 0.62, 1, 24);
+      for (let i = 0; i < n; i++) {
+        if (!(totals[i] > 0)) continue;
+        const x = xAt(i) - wide / 2;
         let base = 0, last = -1;
-        values.forEach((list, k) => { if (list[index] > 0) last = k; });
-        values.forEach((list, k) => {
-          const value = list[index];
-          if (!(value > 0)) return;
-          const y0 = axis.y(base), y1 = axis.y(base + value), lift = base > 0 ? gap : 0;
-          base += value;
+        for (let k = 0; k < kCount; k++) if (values[k][i] > 0) last = k;
+        for (let k = 0; k < kCount; k++) {
+          const val = values[k][i];
+          if (!(val > 0)) continue;
+          const y0 = yAt(base), y1 = yAt(base + val), lift = base > 0 ? gap : 0;
+          base += val;
           const high = Math.max(1, y0 - y1 - lift);
-          svg(marks, "path", { d: column(x, y0 - lift - high, wide, high, k === last ? 4 : 0) }, "orbit-ui-chart-column").style.fill = series[k].color || "var(--orbit-ui-data-accent)";
-        });
-      } else {
-        const count = series.length, wide = clamp((band * 0.8 - gap * (count - 1)) / count, 1, 24), start = axis.x(index) - (wide * count + gap * (count - 1)) / 2;
-        values.forEach((list, k) => {
-          const value = list[index];
-          if (!(value > 0)) return;
-          const high = Math.max(1, axis.bottom - axis.y(value));
-          svg(marks, "path", { d: column(start + k * (wide + gap), axis.bottom - high, wide, high, 4) }, "orbit-ui-chart-column").style.fill = series[k].color || "var(--orbit-ui-data-accent)";
-        });
+          dParts[k].push(colPath(x, y0 - lift - high, wide, high, k === last ? 4 : 0));
+        }
+      }
+    } else {
+      const wide = clamp((band * 0.8 - gap * (kCount - 1)) / kCount, 1, 24);
+      for (let i = 0; i < n; i++) {
+        const start = xAt(i) - (wide * kCount + gap * (kCount - 1)) / 2;
+        for (let k = 0; k < kCount; k++) {
+          const val = values[k][i];
+          if (!(val > 0)) continue;
+          const high = Math.max(1, bottom - yAt(val));
+          dParts[k].push(colPath(start + k * (wide + gap), bottom - high, wide, high, 4));
+        }
       }
     }
-    const hit = svg(layer, "rect", { x: axis.left, y: 0, width: axis.right - axis.left, height: axis.bottom + 4 }, "orbit-ui-chart-hit");
-    chart.layout = { n, axis, band, series, values, totals, hover, shown: -1 };
-    const nearest = event => { const [px] = pointerIn(chart, event); return clamp(Math.floor((px - axis.left) / band), 0, n - 1); };
+    for (let k = 0; k < kCount; k++) {
+      if (!dParts[k].length) continue;
+      const p = svgNode(doc, "path", { d: dParts[k].join("") }, "orbit-ui-chart-column");
+      p.style.fill = series[k].color || "var(--orbit-ui-data-accent)";
+      marksGroup.appendChild(p);
+    }
+
+    const hit = svgNode(doc, "rect", { x: left, y: 0, width: span, height: bottom + 4 }, "orbit-ui-chart-hit");
+    layer.appendChild(grid);
+    layer.appendChild(bands);
+    layer.appendChild(marksGroup);
+    layer.appendChild(hit);
+    plot.appendChild(layer);
+    layout = { n, left, right, top, bottom, xAt, yAt, band, bands, selectedRect: null, series, values, totals, hover, shown: -1 };
+    syncSelected();
+
+    const nearest = event => { const box = plot.getBoundingClientRect(); return clamp(Math.floor((event.clientX - box.left - left) / band), 0, n - 1); };
     hit.addEventListener("pointermove", event => {
-      if (chart.active !== null && docOf(root).activeElement !== root) chart.active = null;
+      if (active !== null && doc.activeElement !== root) active = null;
       show(nearest(event), event.clientX, event.clientY);
     });
-    hit.addEventListener("pointerleave", () => { if (chart.active === null) clear(); else show(chart.active); });
+    hit.addEventListener("pointerleave", () => { if (active === null) clear(); else show(active); });
     hit.addEventListener("click", event => o.onPick?.(nearest(event)));
   }
+
   function show(index, clientX, clientY) {
-    const layout = chart.layout;
     if (!layout) return;
-    const { axis, band, series, values, totals, hover } = layout;
-    hover.setAttribute("x", String(round(axis.left + index * band))); hover.classList.add("is-shown");
-    if (clientX === undefined) [clientX, clientY] = screen(chart, axis.x(index), axis.y(chart.options.stacked === false ? Math.max(...values.map(list => list[index])) : totals[index]));
+    const { left, xAt, yAt, band, series, values, totals, hover } = layout;
+    hover.setAttribute("x", String(round(left + index * band))); hover.classList.add("is-shown");
+    if (clientX === undefined) {
+      const box = plot.getBoundingClientRect();
+      const topVal = o.stacked === false ? Math.max(...values.map(list => list[index])) : totals[index];
+      clientX = box.left + xAt(index); clientY = box.top + yAt(topVal);
+    }
     tip.show(clientX, clientY, index === layout.shown ? null : panel => {
-      tipTitle(panel, chart.options.tipTitle ? chart.options.tipTitle(index) : String(chart.options.x?.[index] ?? ""));
+      tipTitle(panel, o.tipTitle ? o.tipTitle(index) : String(o.x?.[index] ?? ""));
       series.forEach((item, k) => tipRow(panel, { color: item.color || "var(--orbit-ui-data-accent)", shape: "square", label: item.label ?? "", value: valueText(values[k][index]) }));
-      if (chart.options.stacked !== false && series.length > 1) tipRow(panel, { label: t("Total"), value: valueText(totals[index]) }).classList.add("is-total");
+      if (o.stacked !== false && series.length > 1) tipRow(panel, { label: t("Total"), value: valueText(totals[index]) }).classList.add("is-total");
     });
     layout.shown = index;
   }
   function clear() {
     tip.hide();
-    if (!chart.layout) return;
-    chart.layout.hover.classList.remove("is-shown");
-    chart.layout.shown = -1;
+    if (!layout) return;
+    layout.hover.classList.remove("is-shown");
+    layout.shown = -1;
   }
-  keyboard(chart, { steps: { ArrowLeft: -1, ArrowRight: 1 }, count: () => chart.layout?.n || 0, start: () => (Number.isInteger(chart.options.selected) ? chart.options.selected : (chart.layout?.n || 1) - 1),
-    show: index => show(index), pick: index => chart.options.onPick?.(index), clear });
-  return chart.api;
+
+  root.addEventListener("keydown", event => {
+    const total = layout?.n || 0;
+    if (!total) return;
+    if (event.key === "Escape") { if (active !== null) { event.stopPropagation(); active = null; clear(); } return; }
+    if ((event.key === "Enter" || event.key === " ") && active !== null) { event.preventDefault(); o.onPick?.(active); return; }
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key] ?? (event.key === "Home" ? -Infinity : event.key === "End" ? Infinity : null);
+    if (step === null || step === undefined) return;
+    event.preventDefault();
+    const start = Number.isInteger(o.selected) ? o.selected : total - 1;
+    active = clamp((active ?? start) + (active === null && Number.isFinite(step) ? 0 : step), 0, total - 1);
+    show(active);
+  });
+  root.addEventListener("focus", () => { if (root.matches(":focus-visible") && layout?.n) { active ??= Number.isInteger(o.selected) ? o.selected : layout.n - 1; show(active); } });
+  root.addEventListener("blur", () => { active = null; clear(); });
+
+  function redraw(force) {
+    const w = plot.clientWidth;
+    let h = plot.clientHeight;
+    if (w && !h && !root.classList.contains("has-height") && !root.style.height) { root.style.height = "220px"; h = 220; }
+    if (!force && w === width && h === height) return;
+    width = w; height = h;
+    if (width > 0 && height > 0) draw();
+  }
+  const scheduleRedraw = frameBatched(() => { if (!root.isConnected) { pause(); return; } redraw(false); }, () => win);
+  const arm = () => { if (!observer && !done && win.ResizeObserver) { observer = new win.ResizeObserver(() => scheduleRedraw()); observer.observe(plot); } };
+  const pause = () => { scheduleRedraw.cancel(); observer?.disconnect(); observer = null; tip.hide(); };
+  dress(); arm();
+
+  let lastX = o.x, lastSeries = o.series, lastStacked = o.stacked, lastLegend = o.legend, lastXTicks = o.xTicks, lastYFormat = o.yFormat, lastHeight = o.height;
+  const api = {
+    el: root,
+    update(next = {}) {
+      const fastSelected = layout && plot.clientWidth === width && plot.clientHeight === height
+        && (next.x === undefined || next.x === lastX)
+        && (next.series === undefined || next.series === lastSeries)
+        && (next.stacked === undefined || next.stacked === lastStacked)
+        && (next.legend === undefined || next.legend === lastLegend)
+        && (next.xTicks === undefined || next.xTicks === lastXTicks)
+        && (next.yFormat === undefined || next.yFormat === lastYFormat)
+        && (next.height === undefined || next.height === lastHeight);
+      Object.assign(o, next);
+      dress(); arm();
+      if (fastSelected) {
+        syncSelected();
+        return api;
+      }
+      if ("series" in next || "legend" in next) syncKeys();
+      lastX = o.x; lastSeries = o.series; lastStacked = o.stacked; lastLegend = o.legend; lastXTicks = o.xTicks; lastYFormat = o.yFormat; lastHeight = o.height;
+      redraw(true);
+      return api;
+    },
+    destroy() { done = true; pause(); root.remove(); },
+  };
+  return api;
 }
 
 // --- Calendar heatmap -----------------------------------------------------------------------------------------------
@@ -24975,7 +24438,7 @@ function columnChart(parent, options = {}) {
 // tile gets smaller cells. weeks "fill" makes the cells as large as the height allows, up to `cell` (18px by default),
 // and shows as many whole weeks as the width holds at that size (a year at most). Days after `end` (today by default)
 // are not drawn. Arrows walk the days (←/→ a week, ↑/↓ a day), Enter picks one.
-function calendarHeatmap(parent, options = {}) {
+function baseCalendarHeatmap(parent, options = {}) {
   const chart = frame(parent, "heatmap", { weeks: "fit", weekStart: 1, ...options }, { draw, fallback: 150, focusable: true });
   const { root, plot, tip } = chart;
   function draw() {
@@ -25102,10 +24565,125 @@ function calendarHeatmap(parent, options = {}) {
   return chart.api;
 }
 
+function calendarHeatmap(parent, options = {}) {
+  const doc = docOf(parent), state = { weeks: "fit", weekStart: 1, ...options };
+  let dayMap = new Map();
+  const rebuildDayMap = days => {
+    const m = new Map();
+    for (const item of days || []) if (item && item.day) m.set(String(item.day), num(item.value));
+    dayMap = m;
+  };
+  rebuildDayMap(state.days);
+
+  const forwarded = () => ({
+    ...state,
+    onPick: day => state.onPick?.(day),
+    tip: state.tip ? day => state.tip(day, dayMap.has(day) ? dayMap.get(day) : null) : undefined,
+  });
+  const inner = baseCalendarHeatmap(parent, forwarded());
+  const plot = inner.el.querySelector(".orbit-ui-chart-plot");
+  let cellMap = null, firstKey = "", endKey = "";
+  let lastDaysRef = state.days;
+  let lastGeom = "";
+
+  const geomKey = () => `${plot?.clientWidth || 0}x${plot?.clientHeight || 0}:${state.end || ""}:${state.weeks}:${state.cell || ""}:${state.weekStart}:${Array.isArray(state.thresholds) ? state.thresholds.join(",") : ""}`;
+
+  function ensureCells() {
+    if (cellMap) return cellMap;
+    const svgEl = plot?.querySelector(".orbit-ui-chart-svg");
+    if (!svgEl) return null;
+    const rects = svgEl.querySelectorAll(".orbit-ui-heat-cell[data-day]");
+    if (!rects.length) return null;
+    cellMap = new Map();
+    firstKey = ""; endKey = "";
+    for (const rect of rects) {
+      const k = rect.dataset.day;
+      cellMap.set(k, rect);
+      if (!firstKey || k < firstKey) firstKey = k;
+      if (!endKey || k > endKey) endKey = k;
+    }
+    return cellMap;
+  }
+
+  function syncHeatSelected() {
+    const map = ensureCells();
+    const svgEl = plot?.querySelector(".orbit-ui-chart-svg");
+    if (!map || !svgEl) return false;
+    let selRing = svgEl.querySelector(".orbit-ui-heat-ring.is-selected");
+    const selKey = state.selected ? String(state.selected) : "";
+    const target = selKey ? map.get(selKey) : null;
+    if (target) {
+      const x = Number(target.getAttribute("x")) - 1.5, y = Number(target.getAttribute("y")) - 1.5, cellW = Number(target.getAttribute("width")) + 3;
+      if (!selRing) {
+        selRing = svgNode(doc, "rect", { x, y, width: cellW, height: cellW, rx: 3.5 }, "orbit-ui-heat-ring is-selected");
+        const hoverRing = svgEl.querySelector(".orbit-ui-heat-ring:not(.is-selected)");
+        svgEl.insertBefore(selRing, hoverRing || svgEl.lastElementChild);
+      } else {
+        selRing.setAttribute("x", String(round(x)));
+        selRing.setAttribute("y", String(round(y)));
+      }
+    } else if (selRing) {
+      selRing.remove();
+    }
+    return true;
+  }
+
+  lastGeom = geomKey();
+
+  return {
+    el: inner.el,
+    update(next = {}) {
+      const prevGeom = lastGeom;
+      const prevDaysRef = lastDaysRef;
+      Object.assign(state, next);
+      if (state.color) inner.el.style.setProperty("--orbit-ui-heat", state.color);
+      else inner.el.style.removeProperty("--orbit-ui-heat");
+      if (state.label) { inner.el.setAttribute("aria-label", state.label); plot?.setAttribute("aria-label", state.label); }
+
+      const nowGeom = geomKey();
+      if (nowGeom === prevGeom && (plot?.clientWidth || 0) > 0 && !next.labels) {
+        if (state.days === prevDaysRef && syncHeatSelected()) return this;
+        const map = ensureCells();
+        if (map) {
+          const prevMap = dayMap;
+          rebuildDayMap(state.days);
+          let samePresence = true;
+          for (const k of map.keys()) {
+            if (prevMap.has(k) !== dayMap.has(k)) { samePresence = false; break; }
+          }
+          if (samePresence) {
+            let thresholds = state.thresholds;
+            if (!Array.isArray(thresholds)) {
+              const winVals = [];
+              for (const [k, v] of dayMap) if (k >= firstKey && k <= endKey) winVals.push(v);
+              thresholds = levelsOf(winVals);
+            }
+            for (const [k, rect] of map) {
+              const lvl = dayMap.has(k) ? String(levelOf(dayMap.get(k), thresholds)) : "none";
+              if (rect.dataset.level !== lvl) rect.dataset.level = lvl;
+            }
+            lastDaysRef = state.days;
+            syncHeatSelected();
+            return this;
+          }
+        }
+      }
+
+      rebuildDayMap(state.days);
+      cellMap = null;
+      inner.update(forwarded());
+      lastDaysRef = state.days;
+      lastGeom = geomKey();
+      return this;
+    },
+    destroy() { cellMap = null; inner.destroy(); },
+  };
+}
+
 // --- Punch card -----------------------------------------------------------------------------------------------------
 // When things happen across the week: seven rows (Monday first) of 24 hours, a dot per hour whose area grows with the
 // count, in one hue; an empty hour is a faint point, so the grid stays readable. Arrows walk the hours.
-function punchCard(parent, options = {}) {
+function basePunchCard(parent, options = {}) {
   const chart = frame(parent, "punch", options, { draw, fallback: 200, focusable: true });
   const { root, plot, tip } = chart;
   const hourText = hour => { const hours = chart.options.labels?.hours; return Array.isArray(hours) ? String(hours[hour] ?? hour) : typeof hours === "function" ? String(hours(hour)) : String(hour); };
@@ -25164,6 +24742,28 @@ function punchCard(parent, options = {}) {
     return cells.reduce((best, entry, index) => (entry.value > (cells[best]?.value ?? -1) ? index : best), 0);
   }, show: index => show(index), pick: () => {}, clear });
   return chart.api;
+}
+
+function punchCard(parent, options = {}) {
+  const state = { ...options };
+  const inner = basePunchCard(parent, state);
+  const plot = inner.el.querySelector(".orbit-ui-chart-plot");
+  let lastMatrix = state.matrix, lastColor = state.color, lastW = plot?.clientWidth || 0, lastH = plot?.clientHeight || 0;
+  return {
+    el: inner.el,
+    update(next = {}) {
+      const w = plot?.clientWidth || 0, h = plot?.clientHeight || 0;
+      if (w > 0 && w === lastW && h === lastH && (next.matrix === undefined || next.matrix === lastMatrix) && (next.color ?? lastColor) === lastColor && !next.labels) {
+        Object.assign(state, next);
+        return this;
+      }
+      Object.assign(state, next);
+      inner.update(state);
+      lastMatrix = state.matrix; lastColor = state.color; lastW = plot?.clientWidth || 0; lastH = plot?.clientHeight || 0;
+      return this;
+    },
+    destroy() { inner.destroy(); },
+  };
 }
 
 // --- Network --------------------------------------------------------------------------------------------------------
@@ -27069,58 +26669,8 @@ module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CA
 },
 "orbit-collab-core/windowed-list.js": (module, exports) => {
 "use strict";
-// Windowed lists (Orbit Collab 0.1.0). A long list draws its first page of rows and adds the next page when the end of
-// what is drawn comes near the viewport, so opening a pane or a tab never builds hundreds of rows, excerpts and avatars at
-// once. The caller owns the rows and the count of rows it has drawn; this module owns only the end marker:
-//
-//   const end = sentinel(listEl, { root: scrollEl, more: () => drawNextPage(), label: left => t("Show {count} more", { count: left }) });
-//   end.update(total - drawn);   // after every draw: hides the marker when nothing is left, else keeps it last in the list
-//   end.disconnect();            // when the list goes away
-//
-// `more` runs when the marker comes within `margin` pixels of the root's lower edge, and when its button is pressed
-// (keyboard users, and hosts without IntersectionObserver, where the button is the only way). It runs once at a time; a
-// promise it returns is awaited. After `more` the caller calls update() again, which re-arms the observer, so a page
-// that still leaves the marker in view loads the next one. Nothing here reads layout or keeps a timer.
-const PAGE = 30;
-const MARGIN = 600;
 
-// The number of rows to draw next: `drawn` plus one page, never above `total`.
-function nextCount(drawn, total, page = PAGE) { return Math.min(Math.max(0, total | 0), Math.max(0, drawn | 0) + page); }
-
-function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
-  const doc = parent.ownerDocument, win = doc.defaultView;
-  const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
-  const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
-  el.appendChild(button); parent.appendChild(el);
-  let left = 0, busy = false, gone = false;
-  const grow = async () => {
-    if (busy || gone || left <= 0 || typeof more !== "function") return;
-    busy = true;
-    try { await more(); } finally { busy = false; }
-  };
-  button.addEventListener("click", event => { event.stopPropagation?.(); void grow(); });
-  const Observer = win?.IntersectionObserver;
-  const observer = typeof Observer === "function"
-    ? new Observer(entries => { if (entries.some(entry => entry.isIntersecting)) void grow(); }, { root, rootMargin: `0px 0px ${margin}px 0px` })
-    : null;
-  return {
-    el,
-    // Rows left to draw. Keeps the marker after the last row and observes it again, which reports its position anew.
-    update(count) {
-      if (gone) return;
-      left = Math.max(0, count | 0);
-      el.hidden = left === 0;
-      button.textContent = left && typeof label === "function" ? String(label(left)) : "";
-      if (parent.lastElementChild !== el) parent.appendChild(el);
-      if (!observer) return;
-      observer.unobserve(el);
-      if (left) observer.observe(el);
-    },
-    disconnect() { gone = true; observer?.disconnect(); el.remove(); },
-  };
-}
-
-module.exports = { PAGE, MARGIN, nextCount, sentinel };
+module.exports = __orbitUse("orbit-core/ui/windowed-list.js");
 
 },
 "orbit-notify/src/releases.js": (module, exports) => {
