@@ -8,6 +8,8 @@ const PHYSICAL_TTL = 2000;
 const PHYSICAL_BACKSTOP = 600000;
 const PHYSICAL_MAX = 20000;
 const physicalChecks = new Map();
+const baseRealpaths = new Map();
+const dirRealpaths = new Map();
 
 function normalizePath(value) {
   return String(value ?? "").replace(/\\/g, "/");
@@ -48,6 +50,33 @@ function safePath(path, extension = "md") {
 
 function forgetPhysicalPaths() {
   physicalChecks.clear();
+  baseRealpaths.clear();
+  dirRealpaths.clear();
+}
+
+function resolveBaseRealpath(fs, base, now) {
+  const cached = baseRealpaths.get(base);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
+  if (!fs.existsSync(base)) return null;
+  const root = fs.realpathSync(base);
+  if (baseRealpaths.size >= 256) baseRealpaths.clear();
+  baseRealpaths.set(base, { at: now, root });
+  return root;
+}
+
+function resolveDirEntry(fs, paths, base, root, relDir, now) {
+  const key = `${base}\0${relDir}`;
+  const cached = dirRealpaths.get(key);
+  if (cached && now - cached.at < PHYSICAL_TTL) return cached;
+  const dirTarget = fs.realpathSync(paths.join(base, relDir));
+  const resolved = paths.relative(root, dirTarget);
+  const visible = resolved.split(paths.sep).join("/");
+  const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
+    || Boolean(resolved && !safePath(`${visible}/probe.md`));
+  const entry = { at: now, visible, outside };
+  if (dirRealpaths.size >= 4096) dirRealpaths.clear();
+  dirRealpaths.set(key, entry);
+  return entry;
 }
 
 function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
@@ -59,9 +88,36 @@ function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
   } catch {
     return;
   }
-  if (!base || !fs.existsSync(base)) return;
-  const root = fs.realpathSync(base);
+  if (!base) return;
+  const now = Date.now();
+  const root = resolveBaseRealpath(fs, base, now);
+  if (!root) return;
   let candidate = paths.join(base, relative);
+  if (!allowHiddenRoots.length && typeof relative === "string" && relative && !relative.includes("\\")) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (!stat.isSymbolicLink()) {
+        const slash = relative.lastIndexOf("/");
+        if (slash < 0) {
+          if (!safePath(`${relative}/probe.md`)) {
+            throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+          }
+          return;
+        }
+        const relDir = relative.slice(0, slash);
+        const leaf = relative.slice(slash + 1);
+        const dirEntry = resolveDirEntry(fs, paths, base, root, relDir, now);
+        const fullVisible = dirEntry.visible ? `${dirEntry.visible}/${leaf}` : leaf;
+        if (dirEntry.outside || !safePath(`${fullVisible}/probe.md`)) {
+          throw Object.assign(new Error("Source resolves outside the vault or into a protected path."), { physical: true });
+        }
+        return;
+      }
+    } catch (error) {
+      if (error?.physical === true) throw error;
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
   while (true) {
     try {
       fs.lstatSync(candidate);

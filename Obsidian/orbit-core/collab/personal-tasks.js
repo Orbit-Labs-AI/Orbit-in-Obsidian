@@ -20,30 +20,46 @@ const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
 const hash = text => createHash("sha256").update(text).digest("hex");
 const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
 const commentHash = text => hash(String(text || "").replace(/\r\n?/g, "\n"));
+const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 function maskCodeFences(raw) {
-  let out = "", fence = null, pos = 0;
+  if (!raw.includes("```") && !raw.includes("~~~")) return raw;
+  const chunks = [];
+  let fence = null, pos = 0, copyStart = 0;
   while (pos <= raw.length) {
     const nl = raw.indexOf("\n", pos);
     const lineEnd = nl === -1 ? raw.length : nl;
-    const hasCr = lineEnd > pos && raw[lineEnd - 1] === "\r";
+    const hasCr = lineEnd > pos && raw.charCodeAt(lineEnd - 1) === 13;
     const bodyEnd = hasCr ? lineEnd - 1 : lineEnd;
-    const line = raw.slice(pos, bodyEnd);
-    const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
     let masked = false;
     if (fence) {
       masked = true;
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-    } else if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
-      masked = true;
-      fence = marker[1];
+      if (raw.indexOf(fence, pos) !== -1 && raw.indexOf(fence, pos) < bodyEnd) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      }
+    } else {
+      const bt = raw.indexOf("```", pos), tl = raw.indexOf("~~~", pos);
+      if ((bt !== -1 && bt < bodyEnd) || (tl !== -1 && tl < bodyEnd)) {
+        const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
+        if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+          masked = true;
+          fence = marker[1];
+        }
+      }
     }
-    out += masked ? " ".repeat(line.length) : line;
-    if (hasCr) out += "\r";
+    if (masked) {
+      if (pos > copyStart) chunks.push(raw.slice(copyStart, pos));
+      chunks.push(" ".repeat(bodyEnd - pos));
+      if (hasCr) chunks.push("\r");
+      if (nl !== -1) chunks.push("\n");
+      copyStart = nl === -1 ? raw.length : nl + 1;
+    }
     if (nl === -1) break;
-    out += "\n";
     pos = nl + 1;
   }
-  return out;
+  if (!chunks.length) return raw;
+  if (copyStart < raw.length) chunks.push(raw.slice(copyStart));
+  return chunks.join("");
 }
 const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
@@ -149,11 +165,35 @@ function validateMetadata(data) {
 }
 function uniqueLine(raw, text, required = true, masked = null) {
   const source = masked ?? maskCodeFences(raw);
-  const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  const tLen = text.length, sLen = source.length;
+  let hitStart = -1;
+  if (tLen === 0) {
+    const hits = [...source.matchAll(/^.*$/gm)].filter(match => match[0].replace(/\r$/, "") === text);
+    if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    if (!hits[0]) return null;
+    const end = hits[0].index;
+    return { start: end, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+  }
+  let from = 0;
+  while (from <= sLen - tLen) {
+    const idx = source.indexOf(text, from);
+    if (idx === -1) break;
+    const atLineStart = idx === 0 || source.charCodeAt(idx - 1) === 10;
+    const after = idx + tLen;
+    const nlPos = after < sLen && source.charCodeAt(after) === 13 ? after + 1 : after;
+    const atLineEnd = nlPos === sLen || source.charCodeAt(nlPos) === 10;
+    if (atLineStart && atLineEnd) {
+      if (hitStart !== -1) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+      hitStart = idx;
+    }
+    from = idx + 1;
+  }
+  if (hitStart === -1) {
+    if (required) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+    return null;
+  }
+  const end = hitStart + tLen;
+  return { start: hitStart, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
 }
 function contentRange(block, masked = null) {
   const source = masked ?? maskCodeFences(block);
@@ -172,10 +212,41 @@ function commentRange(block, id, masked = null) {
   if (from > end.start || (commentHash(slice) !== match[2] && hash(slice) !== match[2])) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
   return { start, end: end.end, from, to: end.start };
 }
+const parsedPersonalCache = new Map();
+const PARSED_PERSONAL_CACHE_MAX = 16;
+function cloneTaskData(data) {
+  const out = { ...data };
+  for (const key of ["assignees", "editors", "labels", "blockedBy", "links", "mentions", "related"]) {
+    if (Array.isArray(data[key])) out[key] = data[key].slice();
+  }
+  return out;
+}
+function cloneParsedPersonal(parsed) {
+  if (!parsed) return null;
+  return {
+    begin: { ...parsed.begin },
+    end: { ...parsed.end },
+    headings: parsed.headings.map(h => ({ ...h })),
+    tasks: parsed.tasks.map(t => ({ ...t, data: cloneTaskData(t.data) })),
+  };
+}
 function parsePersonalTasks(raw) {
+  const cacheable = typeof raw === "string" && raw.length <= 262144;
+  if (cacheable && parsedPersonalCache.has(raw)) {
+    const cached = parsedPersonalCache.get(raw);
+    parsedPersonalCache.delete(raw);
+    parsedPersonalCache.set(raw, cached);
+    return cloneParsedPersonal(cached);
+  }
   const masked = maskCodeFences(raw);
   const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
-  if (!begin && !end) return null;
+  if (!begin && !end) {
+    if (cacheable) {
+      if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+      parsedPersonalCache.set(raw, null);
+    }
+    return null;
+  }
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
   const regionMasked = masked.slice(begin.end, end.start);
   const headings = [...regionMasked.matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
@@ -183,29 +254,69 @@ function parsePersonalTasks(raw) {
   const tasks = [], ids = new Set();
   const markers = [...regionMasked.matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
   if ([...regionMasked.matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end ([^\r\n]+) -->\r?$/gm)];
+  const outsideEnd = masked.indexOf("<!-- orbit-task:end ") !== -1 && (masked.indexOf("<!-- orbit-task:end ") < begin.end || masked.lastIndexOf("<!-- orbit-task:end ") >= end.start);
+  const closeById = new Map();
+  if (!outsideEnd) {
+    for (let i = 0; i < endings.length; i++) {
+      const m = endings[i], id = m[1];
+      if (closeById.has(id)) { closeById.set(id, null); continue; }
+      const cStart = begin.end + m.index;
+      const lineLen = m[0].endsWith("\r") ? m[0].length - 1 : m[0].length;
+      const cTextEnd = cStart + lineLen;
+      closeById.set(id, { start: cStart, end: cTextEnd + (raw.startsWith("\r\n", cTextEnd) ? 2 : raw[cTextEnd] === "\n" ? 1 : 0) });
+    }
+  }
+  let secIdx = 0;
   for (const match of markers) {
     const data = JSON.parse(match[1]); validateMetadata(data);
     if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
     const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
+    const close = closeById.get(data.id) || uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`, true, masked);
     if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
-    const section = headings.findLast(heading => heading.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
+    while (secIdx + 1 < headings.length && headings[secIdx + 1].start < start) secIdx++;
+    const section = headings[secIdx]?.start < start ? headings[secIdx] : headings.findLast(heading => heading.start < start);
+    const sectionIndex = section === headings[secIdx] ? secIdx : headings.indexOf(section);
+    if (!section || close.end > (headings[sectionIndex + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
     const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
-    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
-    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    const anchorToken = `^orbit-${data.id}`;
+    let anchorLineStart = -1, anchorLineEnd = -1, searchPos = 0;
+    while (searchPos < innerMasked.length) {
+      const hit = innerMasked.indexOf(anchorToken, searchPos);
+      if (hit === -1) break;
+      const tailPos = hit + anchorToken.length;
+      let p = tailPos;
+      while (p < innerMasked.length && (innerMasked.charCodeAt(p) === 32 || innerMasked.charCodeAt(p) === 9 || innerMasked.charCodeAt(p) === 13)) p++;
+      if (p === innerMasked.length || innerMasked.charCodeAt(p) === 10) {
+        if (anchorLineStart !== -1) throw new Error("Task has multiple primary anchors.");
+        const prevNl = innerMasked.lastIndexOf("\n", hit - 1);
+        anchorLineStart = prevNl === -1 ? 0 : prevNl + 1;
+        anchorLineEnd = p;
+        searchPos = p + 1;
+      } else {
+        searchPos = hit + 1;
+      }
+    }
+    if (anchorLineStart === -1) throw new Error("Task is missing its primary checkbox anchor.");
+    const anchorLine = innerMasked.slice(anchorLineStart, anchorLineEnd);
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchorLine);
     if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(raw.slice(metadataEnd, close.start), anchors[0][0].split(/\r?\n/)[0], true, innerMasked); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchors[0].index - start;
+    const rawAnchorLine = raw.slice(metadataEnd + anchorLineStart, metadataEnd + anchorLineEnd).replace(/\r$/, "");
+    if (rawAnchorLine !== anchorLine.replace(/\r$/, "")) throw new Error(`Missing or ambiguous managed delimiter: ${anchorLine.replace(/\r$/, "")}`);
+    const content = contentRange(block, blockMasked), primaryOffset = metadataEnd + anchorLineStart - start;
     if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
     tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+      primaryStart: metadataEnd + anchorLineStart, primaryEnd: metadataEnd + anchorLineStart + anchorLine.trimEnd().length,
       checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
   }
-  const endings = [...regionMasked.matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
-  return { begin, end, headings, tasks };
+  const result = { begin, end, headings, tasks };
+  if (cacheable) {
+    if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
+    parsedPersonalCache.set(raw, result);
+    return cloneParsedPersonal(result);
+  }
+  return result;
 }
 function emptyRegion(eol = "\n") {
   return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;

@@ -384,6 +384,7 @@ class ChangeStats {
     // The marker (backfill.json) and whether it changed; `halted`: a marker of a later version stops the counting.
     this.marker = null; this.markerDirty = false; this.halted = false; this.prunedOn = ""; this.noPrune = false;
     this.starting = null; this.disposed = false; this.unlisten = null; this.refs = []; this.revision = 0;
+    this._wordsStamp = 0; this._totalsMemo = null;
     // Whether the window is going (pagehide came): what the change log writes then is counted and written at once.
     this.closing = false;
   }
@@ -624,13 +625,13 @@ class ChangeStats {
       const print = this.prints.get(path), kept = this.recent.get(path);
       const words = print ? print.total : kept ? kept.words ?? kept.lines.reduce((sum, line) => sum + lineWords(line), 0) : this.log.wordsOf(path) || 0;
       if (words && this.counted(path) && !this.isDrawing(path)) { const day = this.day(batch.day); touch(day, path, bit | DELETED)[column + 1] += words; this.dirty(day); }
-      this.forget(path); this.log.setWords(path, null);
+      this.forget(path); this.log.setWords(path, null); this._wordsStamp++;
       return;
     }
     if (code === "R") {
       const print = this.prints.get(step.from), kept = this.recent.get(step.from), drawing = this.drawings.has(step.from);
       this.forget(step.from);
-      if (this.counted(path)) { if (print) this.prints.set(path, print); if (kept) this.recent.set(path, kept); if (drawing) this.drawings.add(path); }
+      if (this.counted(path)) { if (print) this.prints.set(path, print); if (kept) this.recent.set(path, kept); if (drawing) { this.drawings.add(path); this._wordsStamp++; } }
       try { this.moveTerms(batch.day, step.from, path); } catch (error) { this.warn(error); }
     }
     if (!this.counted(path) || !read || read.late) return;
@@ -638,7 +639,7 @@ class ChangeStats {
     if (read.big) { if (code === "M") { const day = this.day(batch.day); touch(day, path, bit); this.dirty(day); } this.forget(path); return; }
     // A drawing has no words.
     if (this.isDrawing(path) || drawingText(read.text)) {
-      this.forget(path); this.drawings.add(path);
+      this.forget(path); this.drawings.add(path); this._wordsStamp++;
       if (read.stamp) this.log.setWords(path, read.stamp, 0);
       return;
     }
@@ -664,7 +665,7 @@ class ChangeStats {
     }
     this.prints.set(path, next);
     this.keep(path, body, next.total, read.stamp || undefined);
-    if (read.stamp) this.log.setWords(path, read.stamp, next.total);
+    if (read.stamp) { this.log.setWords(path, read.stamp, next.total); this._wordsStamp++; }
   }
   // The keywords of one note's counted text, into its day (see the top): each term of the text and of the note's name
   // counts the note once that day. A note already counted for a term, and a term already on PAGE_KEYS notes, count
@@ -703,7 +704,7 @@ class ChangeStats {
     }
     if (moved) { day.terms.sort(termOrder); this.dirty(day); }
   }
-  forget(path) { this.prints.delete(path); this.recent.delete(path); this.drawings.delete(path); this.refused.delete(path); }
+  forget(path) { this.prints.delete(path); this.recent.delete(path); if (this.drawings.delete(path)) this._wordsStamp++; this.refused.delete(path); }
   // Keeps a note's body lines as the version counted last (the newest kept last), with their words when known. The measure
   // is the lines' size in memory, 2 bytes per UTF-16 code unit: at most TEXT_NOTE per note and TEXT_ALL in all, the notes
   // open in an editor included. Beyond the total, and beyond RECENT_NOTES notes that are not open, the notes not open go
@@ -748,6 +749,7 @@ class ChangeStats {
     // A UTF-16 code unit takes at most 3 bytes on the disk: a larger file cannot fit TEXT_NOTE and is not read.
     const file = this.file(path);
     if (!file || !this.root || (file.stat.size * 2) / 3 > TEXT_NOTE) return refuse();
+    if (file.stat.size !== stamp[1] || (file.stat.mtime > 0 && Math.abs(file.stat.mtime - stamp[0]) > 1)) return refuse();
     let disk;
     try { disk = fs.statSync(paths.join(this.root, ...path.split("/"))); } catch { return refuse(); }
     if (disk.size !== stamp[1] || Math.abs(disk.mtimeMs - stamp[0]) > 1) return refuse();
@@ -770,7 +772,7 @@ class ChangeStats {
       const now = this.log.files.get(path);
       if (waits() || !now || now[0] !== stamp[0] || now[1] !== stamp[1]) return;
       if (utf8Length(read.text) !== stamp[1] && !this.retried.has(path)) { this.retried.add(path); this.idleList.push(path); return; }
-      if (this.isDrawing(path) || drawingText(read.text)) { this.drawings.add(path); this.log.setWords(path, stamp, 0); return; }
+      if (this.isDrawing(path) || drawingText(read.text)) { this.drawings.add(path); this.log.setWords(path, stamp, 0); this._wordsStamp++; return; }
       // A long note is measured in parts, with idle moments between them; a change that arrives meanwhile wins.
       const layout = printOf(bodyLines(read.text)), size = layout.print.hashes.length;
       for (let from = 0; from < size; from += FILL_LINES) {
@@ -782,7 +784,7 @@ class ChangeStats {
       const after = this.log.files.get(path);
       if (waits() || !after || after[0] !== stamp[0] || after[1] !== stamp[1]) return;
       this.prints.set(path, layout.print);
-      this.log.setWords(path, stamp, layout.print.total);
+      this.log.setWords(path, stamp, layout.print.total); this._wordsStamp++;
     } catch (error) { this.warn(error); }
   }
   finishReading() {
@@ -906,22 +908,35 @@ class ChangeStats {
   }
 
   // ---- Readers --------------------------------------------------------------------------------------------------------
-  // The day records from `from` to `to` (YYYY-MM-DD, both included), ascending, only days that have one; copies.
-  read({ from, to } = {}) {
+  // The day records from `from` to `to` (YYYY-MM-DD, both included), ascending, only days that have one; read-only view.
+  readView({ from, to } = {}) {
     const last = DAY_KEY.test(to || "") ? to : dayKey(this.clock()), first = DAY_KEY.test(from || "") ? from : addDays(last, -400), out = [];
     if (first > last) return out;
     for (let month = first.slice(0, 7); month <= last.slice(0, 7); month = shiftMonth(month, 1)) {
       const days = this.month(month).days;
-      for (const key of Object.keys(days).sort()) if (key >= first && key <= last) out.push(JSON.parse(JSON.stringify(days[key])));
+      for (const key of Object.keys(days).sort()) if (key >= first && key <= last) out.push(days[key]);
     }
     return out;
+  }
+  // The day records from `from` to `to` (YYYY-MM-DD, both included), ascending, only days that have one; copies.
+  read(range) {
+    return this.readView(range).map(day => JSON.parse(JSON.stringify(day)));
   }
   // The vault now: pages counted (drawings are none) and their words (pages whose words are not known yet, or over
   // MAX_BYTES, add none).
   totals() {
+    let key = "";
+    if (Number.isSafeInteger(this.log.filesVersion)) {
+      let ignoreKey = "";
+      try { ignoreKey = JSON.stringify(this.app?.vault?.getConfig?.("userIgnoreFilters") ?? null); } catch {}
+      key = `${this.revision}:${this.log.filesVersion}:${this._wordsStamp}:${this.drawings.size}:${this.log.files.size}:${ignoreKey}`;
+      if (this._totalsMemo?.key === key) return { ...this._totalsMemo.value };
+    }
     let notes = 0, words = 0;
     for (const path of this.log.files.keys()) if (this.counted(path) && !this.isDrawing(path)) { notes++; words += this.log.wordsOf(path) || 0; }
-    return { notes, words };
+    const value = { notes, words };
+    if (key) this._totalsMemo = { key, value };
+    return { ...value };
   }
   // Whether the first reading of the notes has finished (and with it the estimate of the days before the change log).
   ready() { return this.halted || this.idleDone; }

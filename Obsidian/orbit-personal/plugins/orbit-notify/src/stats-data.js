@@ -54,22 +54,28 @@ const DAY_KEY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const number = value => (Number.isFinite(value) && value > 0 ? value : 0);
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-// A record's pages as [path, [localAdded, localRemoved, outsideAdded, outsideRemoved, flags]].
-function pageRows(record) {
-  const rows = [];
-  for (const [path, row] of Object.entries(record?.pages || {})) if (Array.isArray(row) && row.length === 5) rows.push([path, row.map(number)]);
-  return rows;
+// Iterates a record's valid page rows ([localAdded, localRemoved, outsideAdded, outsideRemoved, flags]) without temporary arrays.
+function eachPage(record, visit) {
+  const pages = record?.pages;
+  if (!pages || typeof pages !== "object") return;
+  for (const path in pages) {
+    if (!Object.prototype.hasOwnProperty.call(pages, path)) continue;
+    const row = pages[path];
+    if (!Array.isArray(row) || row.length !== 5) continue;
+    visit(path, number(row[0]), number(row[1]), number(row[2]), number(row[3]), number(row[4]));
+  }
 }
-const localPage = row => Boolean(row[0] || row[1] || row[4] & BY_LOCAL), outsidePage = row => Boolean(row[2] || row[3] || row[4] & BY_OUTSIDE);
+const isLocal = (w0, w1, flags) => Boolean(w0 || w1 || flags & BY_LOCAL);
+const isOutside = (w2, w3, flags) => Boolean(w2 || w3 || flags & BY_OUTSIDE);
 // One day's metrics from its record (zeros for a day without one).
 function dayMetrics(record) {
   const metrics = emptyMetrics(METRICS);
   if (!record) return metrics;
-  for (const [, row] of pageRows(record)) {
-    metrics.words += row[0]; metrics.removed += row[1]; metrics.agentWords += row[2]; metrics.agentRemoved += row[3];
-    if (localPage(row)) metrics.pages++;
-    if (outsidePage(row)) metrics.agentPages++;
-  }
+  eachPage(record, (_path, w0, w1, w2, w3, flags) => {
+    metrics.words += w0; metrics.removed += w1; metrics.agentWords += w2; metrics.agentRemoved += w3;
+    if (isLocal(w0, w1, flags)) metrics.pages++;
+    if (isOutside(w2, w3, flags)) metrics.agentPages++;
+  });
   for (const side of ["local", "outside"]) { metrics.changes += number(record[side]?.changes); metrics.created += number(record[side]?.created); metrics.deleted += number(record[side]?.deleted); }
   metrics.files = number(record.files);
   metrics.tasksCreated = number(record.tasks?.created); metrics.tasksDone = number(record.tasks?.completed);
@@ -84,22 +90,30 @@ function totalsOf(keys, records, metricsOf) {
   const total = emptyMetrics(METRICS), local = new Set(), outside = new Set();
   for (const key of keys) {
     addMetrics(total, metricsOf(key));
-    for (const [path, row] of pageRows(records.get(key))) { if (localPage(row)) local.add(path); if (outsidePage(row)) outside.add(path); }
+    eachPage(records.get(key), (path, w0, w1, w2, w3, flags) => {
+      if (isLocal(w0, w1, flags)) local.add(path);
+      if (isOutside(w2, w3, flags)) outside.add(path);
+    });
   }
   total.pages = local.size; total.agentPages = outside.size;
   return total;
 }
 // The folder of a page: its first two folders ("" at the vault root).
-const folderOf = path => path.split("/").slice(0, -1).slice(0, 2).join("/");
+function folderOf(path) {
+  const s1 = path.indexOf("/");
+  if (s1 < 0) return "";
+  const s2 = path.indexOf("/", s1 + 1);
+  return s2 < 0 ? path.slice(0, s1) : path.slice(0, s2);
+}
 function foldersOf(keys, records) {
   const folders = new Map();
   for (const key of keys) {
-    for (const [path, row] of pageRows(records.get(key))) {
+    eachPage(records.get(key), (path, w0, _w1, w2) => {
       const folder = folderOf(path);
       let item = folders.get(folder);
       if (!item) folders.set(folder, (item = { path: folder, pages: new Set(), words: 0, agentWords: 0, changes: 0 }));
-      item.pages.add(path); item.words += row[0]; item.agentWords += row[2]; item.changes++;
-    }
+      item.pages.add(path); item.words += w0; item.agentWords += w2; item.changes++;
+    });
   }
   return [...folders.values()].map(item => ({ ...item, pages: item.pages.size }))
     .sort((a, b) => b.changes - a.changes || b.words + b.agentWords - a.words - a.agentWords || byText(a.path, b.path)).slice(0, FOLDERS);
@@ -109,7 +123,7 @@ function linksOf(keys, records) {
   const pairs = new Map();
   for (const key of keys) {
     const tops = new Set();
-    for (const [path] of pageRows(records.get(key))) { const at = path.indexOf("/"); if (at > 0) tops.add(path.slice(0, at)); }
+    eachPage(records.get(key), path => { const at = path.indexOf("/"); if (at > 0) tops.add(path.slice(0, at)); });
     const list = [...tops].sort(byText);
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { const id = `${list[i]}\u0000${list[j]}`; pairs.set(id, (pairs.get(id) || 0) + 1); }
   }
@@ -256,8 +270,19 @@ class Stats {
     const known = collector.coverage(), vault = collector.totals(), api = this.provider();
     let tasks = emptyTasks(), waiting = 0;
     if (this.current(api)) {
-      try { tasks = taskFacts(api.list("task"), { from, to, today: to }); } catch { tasks = emptyTasks(); }
-      try { waiting = (api.reviews?.list() || []).filter(row => row?.waiting === true).length; } catch { waiting = 0; }
+      const wsRev = api?.workspace?.revision;
+      const taskKey = !fresh && Number.isFinite(wsRev) ? `${wsRev}:${from}:${to}` : "";
+      if (taskKey && this._taskFactsMemo?.get(taskKey)) {
+        ({ tasks, waiting } = this._taskFactsMemo.get(taskKey));
+      } else {
+        try { tasks = taskFacts(api.list("task"), { from, to, today: to }); } catch { tasks = emptyTasks(); }
+        try { waiting = (api.reviews?.list() || []).filter(row => row?.waiting === true).length; } catch { waiting = 0; }
+        if (taskKey) {
+          const tc = this._taskFactsMemo ||= new Map();
+          if (tc.size >= 8) tc.delete(tc.keys().next().value);
+          tc.set(taskKey, { tasks, waiting });
+        }
+      }
     }
     const build = this.manifest?.version || "";
     const canMemo = !fresh && Number.isFinite(collector.revision) && (!api || Number.isFinite(api?.workspace?.revision));
@@ -266,7 +291,8 @@ class Stats {
     if (memoKey && this.statsMemo?.get(memoKey)) {
       result = this.statsMemo.get(memoKey);
     } else {
-      const records = collector.read({ from: addDays(to, -Math.max(2 * span + 6, HEAT_DAYS)), to });
+      const readRange = { from: addDays(to, -Math.max(2 * span + 6, HEAT_DAYS)), to };
+      const records = collector.readView ? collector.readView(readRange) : collector.read(readRange);
       result = buildStats({ records, range: { days: span, to }, now, known, project: { build, pages: vault.notes, words: vault.words, tasks, reviews: { waiting } } });
       if (memoKey) {
         const cache = this.statsMemo ||= new Map();

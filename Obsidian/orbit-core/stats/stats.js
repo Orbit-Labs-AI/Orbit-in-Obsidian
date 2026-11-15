@@ -7,17 +7,125 @@ const { levelsOf, levelOf } = require("./levels");
 
 const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}";
 const LETTER = `(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}])`;
-const WORD = new RegExp(`[${CJK}]|${LETTER}+(?:['’_\\-]${LETTER}+)*`, "gu");
 const CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+const LETTER_WORD_CHAR = new RegExp(`^${LETTER}$`, "u");
+const UNICODE_LETTER_CHAR = /^\p{L}$/u;
+const UNICODE_NUMBER_CHAR = /^\p{N}$/u;
 const URLS = /\b(?:https?|ftp|file|obsidian):\/\/[^\s<>()[\]"'`]+|\bwww\.[^\s<>()[\]"'`]+/giu;
 const LIST = /^[ \t]*(?:>[ \t]?)*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\](?:[ \t]+|$))?/gmu;
+
+// Per-code-point character classification table (initialized lazily for BMP, Map for supplementary planes):
+// bit 0 (1): CJK script; bit 1 (2): non-CJK word char (\p{L}|\p{N}|\p{M}); bit 2 (4): word connector (' ’ _ -);
+// bit 3 (8): \p{L}; bit 4 (16): \p{N}; bit 7 (128): initialized.
+const BMP_FLAGS = new Uint8Array(0x10000);
+const ASTRAL_FLAGS = new Map();
+for (let c = 0; c < 0x80; c++) {
+  let flags = 128;
+  if (c >= 48 && c <= 57) flags |= 2 | 16;
+  else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) flags |= 2 | 8;
+  else if (c === 39 || c === 95 || c === 45) flags |= 4;
+  BMP_FLAGS[c] = flags;
+}
+BMP_FLAGS[0x2019] = 128 | 4;
+
+function computeCharFlags(ch) {
+  let flags = 128;
+  if (CJK_CHAR.test(ch)) {
+    flags |= 1;
+    if (UNICODE_LETTER_CHAR.test(ch)) flags |= 8;
+    else if (UNICODE_NUMBER_CHAR.test(ch)) flags |= 16;
+  } else if (LETTER_WORD_CHAR.test(ch)) {
+    flags |= 2;
+    if (UNICODE_LETTER_CHAR.test(ch)) flags |= 8;
+    else if (UNICODE_NUMBER_CHAR.test(ch)) flags |= 16;
+  }
+  return flags;
+}
+
+function codePointFlags(cp) {
+  if (cp < 0x10000) {
+    let flags = BMP_FLAGS[cp];
+    if (flags) return flags;
+    if (cp >= 0x4e00 && cp <= 0x9fff) flags = 128 | 1 | 8;
+    else if (cp >= 0x3400 && cp <= 0x4dbf) flags = 128 | 1 | 8;
+    else if (cp >= 0xac00 && cp <= 0xd7a3) flags = 128 | 1 | 8;
+    else flags = computeCharFlags(String.fromCharCode(cp));
+    BMP_FLAGS[cp] = flags;
+    return flags;
+  }
+  let flags = ASTRAL_FLAGS.get(cp);
+  if (flags === undefined) {
+    flags = computeCharFlags(String.fromCodePoint(cp));
+    if (ASTRAL_FLAGS.size > 4096) ASTRAL_FLAGS.clear();
+    ASTRAL_FLAGS.set(cp, flags);
+  }
+  return flags;
+}
+
+function hasUrlHint(value) {
+  if (value.indexOf("://") >= 0) return true;
+  const low = value.indexOf("www.");
+  if (low >= 0) return true;
+  return /www\./i.test(value);
+}
+
+function hasListHint(value) {
+  for (let i = 0, len = value.length; i < len;) {
+    let p = i;
+    while (p < len && (value.charCodeAt(p) === 32 || value.charCodeAt(p) === 9 || value.charCodeAt(p) === 62)) p++;
+    if (p < len) {
+      const c = value.charCodeAt(p);
+      if (c === 45 || c === 42 || c === 43 || (c >= 48 && c <= 57)) return true;
+    }
+    const nl = value.indexOf("\n", i);
+    if (nl < 0) break;
+    i = nl + 1;
+  }
+  return false;
+}
 
 function countWords(text) {
   if (!text) return 0;
   let count = 0;
-  const value = String(text).replace(URLS, () => { count++; return " "; }).replace(LIST, " ");
-  WORD.lastIndex = 0;
-  while (WORD.exec(value)) count++;
+  let value = String(text);
+  if (hasUrlHint(value)) value = value.replace(URLS, () => { count++; return " "; });
+  if (hasListHint(value)) value = value.replace(LIST, " ");
+  const len = value.length;
+  let inLetter = false;
+  for (let i = 0; i < len;) {
+    const cu = value.charCodeAt(i);
+    let flags;
+    let step = 1;
+    if (cu < 0x80) {
+      flags = BMP_FLAGS[cu];
+    } else if (cu < 0xd800 || cu > 0xdfff) {
+      flags = BMP_FLAGS[cu] || codePointFlags(cu);
+    } else {
+      const cp = value.codePointAt(i);
+      step = cp > 0xffff ? 2 : 1;
+      flags = codePointFlags(cp);
+    }
+    if (flags & 1) {
+      count++;
+      inLetter = false;
+    } else if (flags & 2) {
+      if (!inLetter) {
+        count++;
+        inLetter = true;
+      }
+    } else if (inLetter && (flags & 4) && i + step < len) {
+      const nextCu = value.charCodeAt(i + step);
+      const nextFlags = nextCu < 0x80
+        ? BMP_FLAGS[nextCu]
+        : (nextCu < 0xd800 || nextCu > 0xdfff)
+          ? (BMP_FLAGS[nextCu] || codePointFlags(nextCu))
+          : codePointFlags(value.codePointAt(i + step));
+      if (!(nextFlags & 2)) inLetter = false;
+    } else {
+      inLetter = false;
+    }
+    i += step;
+  }
   return count;
 }
 
@@ -245,43 +353,251 @@ function segmenter(locale) {
   return segmenters.get(locale);
 }
 
+const KEEP_CACHE = new Map();
+const KEEP_CACHE_MAX = 8192;
+const SEGMENT_RUN_CACHE = new WeakMap();
+const SEGMENT_RUN_CACHE_MAX = 4096;
+const EMPTY_TERMS = Object.freeze([]);
+
+// 1 = guaranteed UAX #29 word-breaker in ASCII; 0 = word or interior joiner ([0-9A-Za-z_',.:;]).
+const ASCII_BREAKER = (() => {
+  const table = new Uint8Array(128);
+  table.fill(1);
+  for (let c = 48; c <= 57; c++) table[c] = 0;
+  for (let c = 65; c <= 90; c++) table[c] = 0;
+  for (let c = 97; c <= 122; c++) table[c] = 0;
+  table[39] = 0; // '
+  table[44] = 0; // ,
+  table[46] = 0; // .
+  table[58] = 0; // :
+  table[59] = 0; // ;
+  table[95] = 0; // _
+  return table;
+})();
+
+function isHardBreaker(cu) {
+  if (cu < 0x80) return ASCII_BREAKER[cu] === 1;
+  if (cu >= 0x3000 && cu <= 0x301f) return cu <= 0x3002 || cu >= 0x3008;
+  return (
+    cu === 0xff0c ||
+    cu === 0xff01 ||
+    cu === 0xff1f ||
+    cu === 0xff1b ||
+    cu === 0xff08 ||
+    cu === 0xff09 ||
+    cu === 0x2014 ||
+    cu === 0x201c ||
+    cu === 0x201d ||
+    cu === 0x2026
+  );
+}
+
+function addSegmentedRun(words, chunk, into) {
+  if (chunk.length <= 96) {
+    let cache = SEGMENT_RUN_CACHE.get(words);
+    if (!cache) {
+      cache = new Map();
+      SEGMENT_RUN_CACHE.set(words, cache);
+    }
+    let terms = cache.get(chunk);
+    if (terms === undefined) {
+      const list = [];
+      for (const part of words.segment(chunk)) {
+        if (!part.isWordLike) continue;
+        const term = part.segment.toLowerCase();
+        if (keep(term)) list.push(term);
+      }
+      terms = list.length ? list : EMPTY_TERMS;
+      if (cache.size >= SEGMENT_RUN_CACHE_MAX) cache.clear();
+      cache.set(chunk, terms);
+    }
+    for (let i = 0; i < terms.length; i++) {
+      const term = terms[i];
+      into.set(term, (into.get(term) || 0) + 1);
+    }
+    return;
+  }
+  for (const part of words.segment(chunk)) {
+    if (!part.isWordLike) continue;
+    const term = part.segment.toLowerCase();
+    if (keep(term)) into.set(term, (into.get(term) || 0) + 1);
+  }
+}
+
 function keywordText(text, handles = false) {
-  const value = String(text || "")
-    .replace(FRONT_MATTER, "\n")
-    .replace(FENCES, "$1")
-    .replace(CODE, " ")
-    .replace(HIDDEN, " ")
-    .replace(URLS, " ")
-    .replace(EMBEDS, " ")
-    .replace(WIKILINKS, (_, target, alias) => ` ${alias !== undefined ? alias : leaf(target)} `)
-    .replace(LINKS, " $1 ");
-  return (handles ? value.replace(HANDLES, "$1 ") : value)
-    .replace(TAGS, " ")
-    .replace(CALLOUTS, " ")
-    .replace(ANCHORS, "$1");
+  let value = String(text || "");
+  if (!value) return "";
+  if (value.startsWith("---") || value.startsWith("\uFEFF---")) value = value.replace(FRONT_MATTER, "\n");
+  if (value.indexOf("```") >= 0 || value.indexOf("~~~") >= 0) value = value.replace(FENCES, "$1");
+  if (value.indexOf("`") >= 0 || value.indexOf("$") >= 0) value = value.replace(CODE, " ");
+  if (value.indexOf("<!--") >= 0 || value.indexOf("%%") >= 0) value = value.replace(HIDDEN, " ");
+  if (hasUrlHint(value)) value = value.replace(URLS, " ");
+  if (value.indexOf("[[") >= 0) {
+    if (value.indexOf("![[") >= 0) value = value.replace(EMBEDS, " ");
+    value = value.replace(WIKILINKS, (_, target, alias) => ` ${alias !== undefined ? alias : leaf(target)} `);
+  }
+  if (value.indexOf("[") >= 0) value = value.replace(LINKS, " $1 ");
+  if (handles && value.indexOf("@") >= 0) value = value.replace(HANDLES, "$1 ");
+  if (value.indexOf("<") >= 0) value = value.replace(TAGS, " ");
+  if (value.indexOf("[!") >= 0) value = value.replace(CALLOUTS, " ");
+  if (value.indexOf("^") >= 0) value = value.replace(ANCHORS, "$1");
+  return value;
+}
+
+function isVersionLike(term) {
+  const len = term.length;
+  if (!len) return false;
+  let idx = 0;
+  const c0 = term.charCodeAt(0);
+  if (c0 === 118) idx = 1;
+  if (idx >= len) return false;
+  const first = term.charCodeAt(idx);
+  if (first < 48 || first > 57) return false;
+  for (let i = idx + 1; i < len; i++) {
+    const c = term.charCodeAt(i);
+    if (!((c >= 48 && c <= 57) || c === 46 || c === 95)) return false;
+  }
+  return true;
 }
 
 function keep(term) {
-  const length = [...term].length;
-  if (length > 32 || NUMBER.test(term) || HEX.test(term) || VERSION.test(term) || STOP_WORDS.has(term)) return false;
-  const digits = term.match(/\d/g)?.length || 0;
-  if (digits && (term.includes("_") || digits * 2 >= length)) return false;
-  if (CJK_CHAR.test(term)) return length > 1;
-  return length >= 3 && /\p{L}/u.test(term);
+  const rawLen = term.length;
+  if (!rawLen || rawLen > 64 || STOP_WORDS.has(term)) return false;
+  const cached = KEEP_CACHE.get(term);
+  if (cached !== undefined) return cached;
+  let length = 0;
+  let asciiDigits = 0;
+  let allUnicodeDigits = true;
+  let allHex = true;
+  let hasUnderscore = false;
+  let hasCjk = false;
+  let hasLetter = false;
+  for (let i = 0; i < rawLen;) {
+    const cu = term.charCodeAt(i);
+    let step = 1;
+    let flags;
+    if (cu < 0x80) {
+      flags = BMP_FLAGS[cu];
+      if (cu >= 48 && cu <= 57) asciiDigits++;
+      else if (!(cu >= 97 && cu <= 102)) allHex = false;
+      if (cu === 95) hasUnderscore = true;
+    } else {
+      allHex = false;
+      if (cu < 0xd800 || cu > 0xdfff) {
+        flags = BMP_FLAGS[cu] || codePointFlags(cu);
+      } else {
+        const cp = term.codePointAt(i);
+        step = cp > 0xffff ? 2 : 1;
+        flags = codePointFlags(cp);
+      }
+    }
+    length++;
+    if (length > 32) {
+      if (KEEP_CACHE.size >= KEEP_CACHE_MAX) KEEP_CACHE.clear();
+      KEEP_CACHE.set(term, false);
+      return false;
+    }
+    if (!(flags & 16)) allUnicodeDigits = false;
+    if (flags & 1) hasCjk = true;
+    if (flags & 8) hasLetter = true;
+    i += step;
+  }
+  let ok = true;
+  if (allUnicodeDigits || (length >= 7 && asciiDigits > 0 && allHex) || isVersionLike(term)) ok = false;
+  else if (asciiDigits && (hasUnderscore || asciiDigits * 2 >= length)) ok = false;
+  else if (hasCjk) ok = length > 1;
+  else ok = length >= 3 && hasLetter;
+  if (KEEP_CACHE.size >= KEEP_CACHE_MAX) KEEP_CACHE.clear();
+  KEEP_CACHE.set(term, ok);
+  return ok;
 }
 
 function termCounts(text, { locale = "zh", into = new Map(), handles = false } = {}) {
   const clean = keywordText(text, handles);
-  if (!clean.trim()) return into;
-  const add = raw => {
-    const term = raw.toLowerCase();
-    if (keep(term)) into.set(term, (into.get(term) || 0) + 1);
-  };
+  const len = clean.length;
+  if (!len) return into;
   const words = segmenter(locale);
-  if (words) {
-    for (const part of words.segment(clean)) if (part.isWordLike) add(part.segment);
-  } else {
-    for (const match of clean.matchAll(FALLBACK)) add(match[0].replace(/^['’_\-]+|['’_\-]+$/g, ""));
+  if (!words) {
+    if (!clean.trim()) return into;
+    for (const match of clean.matchAll(FALLBACK)) {
+      const term = match[0].replace(/^['’_\-]+|['’_\-]+$/g, "").toLowerCase();
+      if (keep(term)) into.set(term, (into.get(term) || 0) + 1);
+    }
+    return into;
+  }
+  let i = 0;
+  while (i < len) {
+    if (isHardBreaker(clean.charCodeAt(i))) {
+      i++;
+      continue;
+    }
+    const start = i;
+    let simpleSpan = true;
+    while (i < len) {
+      const cu = clean.charCodeAt(i);
+      if (isHardBreaker(cu)) break;
+      if (cu >= 0x80 && !((cu >= 0x4e00 && cu <= 0x9fff) || (cu >= 0x3400 && cu <= 0x4dbf))) {
+        simpleSpan = false;
+      }
+      i++;
+    }
+    if (!simpleSpan) {
+      addSegmentedRun(words, clean.slice(start, i), into);
+      continue;
+    }
+    let p = start;
+    while (p < i) {
+      const first = clean.charCodeAt(p);
+      if (first >= 0x80) {
+        const hStart = p;
+        p++;
+        while (p < i && clean.charCodeAt(p) >= 0x80) p++;
+        if (p - hStart >= 2) addSegmentedRun(words, clean.slice(hStart, p), into);
+      } else {
+        const aStart = p;
+        let hasJoiner = false;
+        let letters = 0;
+        let digits = 0;
+        let underscores = 0;
+        let hasUpper = false;
+        let allHex = true;
+        while (p < i) {
+          const c = clean.charCodeAt(p);
+          if (c >= 0x80) break;
+          if (c >= 97 && c <= 122) {
+            letters++;
+            if (c > 102) allHex = false;
+          } else if (c >= 65 && c <= 90) {
+            letters++;
+            hasUpper = true;
+            if (c > 70) allHex = false;
+          } else if (c >= 48 && c <= 57) {
+            digits++;
+          } else if (c === 95) {
+            underscores++;
+            allHex = false;
+          } else {
+            hasJoiner = true;
+          }
+          p++;
+        }
+        const aLen = p - aStart;
+        if (hasJoiner) {
+          if (aLen >= 3) addSegmentedRun(words, clean.slice(aStart, p), into);
+        } else if (
+          aLen >= 3 &&
+          aLen <= 32 &&
+          letters > 0 &&
+          !(digits > 0 && (underscores > 0 || digits * 2 >= aLen || (aLen >= 7 && allHex)))
+        ) {
+          const raw = clean.slice(aStart, p);
+          const term = hasUpper ? raw.toLowerCase() : raw;
+          if (!STOP_WORDS.has(term) && !(digits > 0 && isVersionLike(term))) {
+            into.set(term, (into.get(term) || 0) + 1);
+          }
+        }
+      }
+    }
   }
   return into;
 }
@@ -314,29 +630,79 @@ function nameTermsOf(name, { locale = "zh" } = {}) {
 
 const byPages = (a, b) => b[1].pages - a[1].pages || b[1].named - a[1].named || b[1].times - a[1].times || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 
-function dayTerms(pages, { locale = "zh", max = 40, nameOf = null, keyOf = null } = {}) {
-  const terms = new Map();
-  for (const [path, counts] of pages instanceof Map ? pages : new Map(pages || [])) {
-    const named = typeof nameOf === "function" ? nameTermsOf(nameOf(path), { locale }) : new Map();
-    const key = typeof keyOf === "function" ? String(keyOf(path)) : pathKey(String(path));
-    for (const term of new Set([...(counts instanceof Map ? counts.keys() : []), ...named.keys()])) {
-      let entry = terms.get(term);
-      if (!entry) terms.set(term, entry = { pages: 0, times: 0, named: 0, keys: new Set() });
-      if (key && !entry.keys.has(key)) {
-        entry.keys.add(key);
-        entry.pages = entry.keys.size;
-      } else if (!key) {
+function recordPageTerm(terms, term, key, times, isNamed) {
+  let entry = terms.get(term);
+  if (!entry) {
+    terms.set(term, {
+      pages: 1,
+      times,
+      named: isNamed ? 1 : 0,
+      firstKey: key,
+      keysStr: key || "",
+      keySet: null,
+    });
+    return;
+  }
+  if (key) {
+    if (!entry.firstKey) {
+      entry.firstKey = key;
+      entry.keysStr = key;
+      entry.pages++;
+    } else if (entry.keySet) {
+      if (!entry.keySet.has(key)) {
+        entry.keySet.add(key);
+        entry.keysStr += ` ${key}`;
         entry.pages++;
       }
-      entry.times += (counts instanceof Map && counts.get(term)) || 0;
-      if (named.has(term)) entry.named = 1;
+    } else if (entry.firstKey !== key) {
+      entry.keySet = new Set([entry.firstKey, key]);
+      entry.keysStr += ` ${key}`;
+      entry.pages++;
+    }
+  } else {
+    entry.pages++;
+  }
+  entry.times += times;
+  if (isNamed) entry.named = 1;
+}
+
+function dayTerms(pages, { locale = "zh", max = 40, nameOf = null, keyOf = null } = {}) {
+  const terms = new Map();
+  const hasNameOf = typeof nameOf === "function";
+  const hasKeyOf = typeof keyOf === "function";
+  for (const [path, counts] of pages instanceof Map ? pages : new Map(pages || [])) {
+    const named = hasNameOf ? nameTermsOf(nameOf(path), { locale }) : null;
+    const key = hasKeyOf ? String(keyOf(path)) : pathKey(String(path));
+    const isMap = counts instanceof Map;
+    if (isMap) {
+      for (const [term, count] of counts) {
+        recordPageTerm(terms, term, key, count || 0, Boolean(named && named.has(term)));
+      }
+    }
+    if (named && named.size) {
+      for (const term of named.keys()) {
+        if (isMap && counts.has(term)) continue;
+        recordPageTerm(terms, term, key, 0, true);
+      }
     }
   }
   const limit = max == null ? Infinity : Math.max(0, max);
   return [...terms]
     .sort(byPages)
     .slice(0, limit)
-    .map(([term, entry]) => [term, entry.pages, entry.named, [...entry.keys].join(" ")]);
+    .map(([term, entry]) => [term, entry.pages, entry.named, entry.keysStr]);
+}
+
+function addResolvedPageKey(item, rk) {
+  if (!rk) return;
+  if (item.set) {
+    item.set.add(rk);
+  } else if (!item.k1) {
+    item.k1 = rk;
+  } else if (item.k1 !== rk) {
+    if (!item.k2) item.k2 = rk;
+    else if (item.k2 !== rk) item.set = new Set([item.k1, item.k2, rk]);
+  }
 }
 
 function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed = false } = {}) {
@@ -345,17 +711,33 @@ function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed 
     ? key => keyMap.get(key) || key
     : keyMap && typeof keyMap === "object"
       ? key => keyMap[key] || key
-      : key => key;
+      : null;
   for (const list of lists || []) {
     for (const entry of list || []) {
       if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "number" || !(entry[1] > 0) || exclude?.has(entry[0])) continue;
       let item = terms.get(entry[0]);
-      if (!item) terms.set(entry[0], item = { pages: new Set(), unkeyed: 0, named: false });
+      if (!item) terms.set(entry[0], item = { k1: "", k2: "", set: null, unkeyed: 0, named: false });
       if (entry[2]) item.named = true;
-      const rawKeys = typeof entry[3] === "string" ? entry[3].trim() : "";
-      if (rawKeys) {
-        for (const key of rawKeys.split(" ")) {
-          if (key) item.pages.add(resolveKey(key));
+      const raw = typeof entry[3] === "string" ? entry[3] : "";
+      const len = raw.length;
+      if (len) {
+        const firstSpace = raw.indexOf(" ");
+        if (firstSpace < 0) {
+          addResolvedPageKey(item, resolveKey ? resolveKey(raw) : raw);
+        } else {
+          let addedAny = false;
+          let pos = 0;
+          while (pos < len) {
+            while (pos < len && raw.charCodeAt(pos) === 32) pos++;
+            if (pos >= len) break;
+            let end = raw.indexOf(" ", pos);
+            if (end < 0) end = len;
+            const tok = raw.slice(pos, end);
+            addResolvedPageKey(item, resolveKey ? resolveKey(tok) : tok);
+            addedAny = true;
+            pos = end + 1;
+          }
+          if (!addedAny) item.unkeyed += entry[1];
         }
       } else {
         // Fallback only for unkeyed callers or legacy inputs without page hashes.
@@ -365,7 +747,8 @@ function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed 
   }
   const ranked = [];
   for (const [term, item] of terms) {
-    const pages = item.pages.size + item.unkeyed;
+    const keyed = item.set ? item.set.size : item.k2 ? 2 : item.k1 ? 1 : 0;
+    const pages = keyed + item.unkeyed;
     if (pages >= MIN_PAGES || (allowNamed && item.named)) ranked.push([term, pages]);
   }
   return topTerms(ranked, max);

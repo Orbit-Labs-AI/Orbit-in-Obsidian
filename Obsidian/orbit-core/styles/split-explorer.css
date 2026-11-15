@@ -1,0 +1,646 @@
+/*
+ * Orbit Split View (Orbit Labs). Each pane's row of folder icons (drop targets too) and actions, the label above
+ * each list in the Two lists layout, which is also a drop target (Obsidian's drag manager adds
+ * is-drop-target while items hover over it), the hint the Agent section shows while it is empty, the
+ * records and audit buttons, the 待审阅 list, the settings page and the history window. The
+ * lists themselves are Obsidian's own file explorer and keep the theme's styles. Colours and
+ * sizes come from Obsidian's variables, and Orbit's own where they are loaded, so that light
+ * and dark themes both apply.
+ */
+
+.split-explorer-label {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--size-4-1);
+  margin: 0 var(--size-4-2);
+  padding: var(--size-4-1) var(--size-4-2);
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+/* Children would otherwise fire dragleave while the pointer crosses them. */
+.split-explorer-label > * {
+  pointer-events: none;
+}
+
+.split-explorer-label-icon {
+  display: flex;
+  --icon-size: var(--icon-xs);
+  --icon-stroke: var(--icon-xs-stroke-width);
+}
+
+.split-explorer-label.is-drop-target {
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.split-explorer-empty {
+  display: none;
+  flex: 0 0 auto;
+  padding: var(--size-4-2) var(--size-4-4);
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+  line-height: var(--line-height-tight);
+}
+
+.split-explorer-is-empty > .split-explorer-empty {
+  display: block;
+}
+
+.split-explorer-unavailable {
+  padding: var(--size-4-4);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+/* Settings: the rules get the full width, one rule per line. */
+.split-explorer-rules {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--size-4-2);
+}
+
+.split-explorer-rules .setting-item-control {
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.split-explorer-rules textarea {
+  flex: 1 1 100%;
+  width: 100%;
+  min-height: 10em;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* The status card at the top of the settings, as wide as the groups below. */
+.split-explorer-status {
+  width: 100%;
+  max-width: var(--setting-group-max-width);
+  margin: 0 auto var(--size-4-6);
+  padding: var(--size-4-3) var(--size-4-4);
+  border: var(--border-width) solid var(--background-modifier-border);
+  border-radius: var(--radius-l);
+  background-color: var(--background-secondary);
+}
+
+.split-explorer-status-head {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  font-weight: var(--font-semibold);
+}
+
+.split-explorer-status-dot {
+  flex: none;
+  width: var(--size-4-2);
+  height: var(--size-4-2);
+  border-radius: 50%;
+  background-color: var(--text-faint);
+}
+
+.split-explorer-status-dot.is-on {
+  background-color: var(--color-green);
+}
+
+.split-explorer-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-3);
+}
+
+.split-explorer-stat {
+  flex: 1 1 0;
+  min-width: 8em;
+  padding: var(--size-4-2) var(--size-4-3);
+  border-radius: var(--radius-m);
+  background-color: var(--background-primary);
+}
+
+.split-explorer-stat-value {
+  font-size: var(--font-ui-large);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-tight);
+}
+
+.split-explorer-stat-label,
+.split-explorer-small,
+.split-explorer-default {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: var(--line-height-tight);
+}
+
+.split-explorer-status > .split-explorer-small {
+  margin-top: var(--size-4-3);
+}
+
+.split-explorer-small,
+.split-explorer-default {
+  margin-top: var(--size-4-1);
+}
+
+/* Core features: the main switches, set apart from the advanced settings by an accent
+   border, a larger title and a plain sentence in normal text. */
+.split-explorer-core .setting-items {
+  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));
+  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));
+}
+
+.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {
+  font-size: calc(var(--font-ui-medium) * 1.1);
+  font-weight: var(--font-bold);
+}
+
+.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  line-height: var(--line-height-normal);
+}
+
+/* Groups drawn inside a wrapper keep Obsidian's spacing between groups. */
+.split-explorer-recent > .setting-group,
+.split-explorer-recent + .setting-group {
+  margin-top: var(--size-4-6);
+}
+
+/* The language, in a small row below the last group. */
+.split-explorer-footer {
+  width: 100%;
+  max-width: var(--setting-group-max-width);
+  margin: var(--size-4-6) auto 0;
+  border-top: var(--border-width) solid var(--background-modifier-border);
+}
+
+.split-explorer-footer .setting-item {
+  margin: 0;
+  padding: var(--size-4-3) var(--size-4-1) 0;
+  border: none;
+  background-color: transparent;
+}
+
+.split-explorer-footer .setting-item-name {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+/* Rows that only explain: their text takes the whole width. */
+.split-explorer-text .setting-item-info {
+  width: 100%;
+}
+
+.split-explorer-text .setting-item-control:empty,
+.split-explorer-text .setting-item-name:empty {
+  display: none;
+}
+
+/* The pattern examples, folded away until opened. */
+.split-explorer-help {
+  margin-top: var(--size-4-2);
+}
+
+.split-explorer-help summary {
+  cursor: pointer;
+  color: var(--text-accent);
+}
+
+.split-explorer-help table {
+  width: 100%;
+  margin-top: var(--size-4-2);
+  border-collapse: collapse;
+}
+
+.split-explorer-help td {
+  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;
+  border-top: 1px solid var(--background-modifier-border);
+  vertical-align: top;
+}
+
+.split-explorer-help td:first-child {
+  white-space: nowrap;
+}
+
+.split-explorer-help code {
+  font-family: var(--font-monospace);
+}
+
+.split-explorer-rule-status {
+  flex: 1 1 auto;
+  text-align: start;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.split-explorer-warning {
+  color: var(--text-error);
+}
+
+.split-explorer-check-result {
+  margin-top: var(--size-4-1);
+  color: var(--text-normal);
+}
+
+.split-explorer-check-result:empty {
+  display: none;
+}
+
+/* History rows keep their buttons on one line. */
+.split-explorer-entry .setting-item-control {
+  flex-shrink: 0;
+}
+
+.split-explorer-history-modal {
+  width: min(760px, 90vw);
+}
+
+.split-explorer-history-list {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+/* The Undo button in the notice after a drop. */
+.split-explorer-notice-undo {
+  margin-inline-start: var(--size-4-2);
+  padding: 0 var(--size-4-2);
+  height: auto;
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
+  font-size: var(--font-ui-small);
+}
+
+/* Panes: one row above each pane's list, its folder icons on the left (scrolling horizontally in narrow sidebars
+   without shrinking icons) and its actions on the right, in place of Obsidian's own buttons (hidden, their functions
+   are in the row and pane context menu). The middle and Agent panes' tab headers are hidden, so each pane has this one
+   row above its list. */
+.split-explorer-row {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--size-2-2);
+  min-width: 0;
+  overflow: hidden;
+  padding: var(--size-2-2) var(--size-4-2);
+}
+
+.split-explorer-row .split-explorer-switcher-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  position: relative;
+}
+
+.split-explorer-row .split-explorer-switcher {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {
+  display: none;
+}
+
+.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);
+  mask-image: linear-gradient(to right, transparent, #000 12px);
+}
+
+.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);
+  mask-image: linear-gradient(to left, transparent, #000 12px);
+}
+
+.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+}
+
+.split-explorer-row .split-explorer-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 1px;
+  margin-inline-start: auto;
+  padding-inline-start: var(--size-2-2);
+  border-inline-start: var(--border-width) solid var(--background-modifier-border);
+}
+
+.split-explorer-row .clickable-icon {
+  flex: 0 0 auto;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 5px;
+  box-sizing: border-box;
+  --icon-size: var(--icon-s, 16px);
+  --icon-stroke: var(--icon-s-stroke-width, 1.75px);
+}
+
+.split-explorer-row .clickable-icon svg {
+  flex: 0 0 auto;
+  width: var(--icon-size, 16px);
+  height: var(--icon-size, 16px);
+}
+
+.split-explorer-row .split-explorer-action[data-count]:not([data-count=""]),
+.split-explorer-row .split-explorer-review-button {
+  width: auto;
+  min-width: 26px;
+}
+
+.split-explorer-row .split-explorer-switcher-nav {
+  position: relative;
+  flex: 0 0 auto;
+  width: 22px;
+  min-width: 22px;
+  height: 26px;
+  padding: 3px;
+  color: var(--text-muted);
+  --icon-size: var(--icon-xs, 14px);
+}
+
+.split-explorer-row .split-explorer-switcher-nav > * {
+  pointer-events: none;
+}
+
+.split-explorer-row .split-explorer-switcher-nav.is-hidden {
+  display: none;
+}
+
+.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=""])::after {
+  content: attr(data-count);
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  min-width: 12px;
+  padding: 0 2px;
+  border-radius: 6px;
+  background-color: var(--background-modifier-border-hover);
+  color: var(--text-normal);
+  font-size: 9px;
+  line-height: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  pointer-events: none;
+}
+
+.split-explorer-row .split-explorer-pane-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+  --icon-size: var(--icon-xs, 14px);
+  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);
+}
+
+.split-explorer-pane > .nav-header > .nav-buttons-container {
+  display: none;
+}
+
+.split-explorer-pane-group > .workspace-tab-header-container {
+  display: none;
+}
+
+.split-explorer-switch {
+  position: relative;
+}
+
+.split-explorer-switch > * {
+  pointer-events: none;
+}
+
+.split-explorer-switch.is-active {
+  background-color: var(--background-modifier-active-hover);
+  color: var(--icon-color-active, var(--text-accent));
+}
+
+.split-explorer-switch.is-active::after {
+  content: "";
+  position: absolute;
+  inset-inline: 25%;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background-color: var(--interactive-accent);
+}
+
+.split-explorer-switch.is-drop-target {
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+/* The Logs and Agent docs buttons look pressed while their view is on. */
+.split-explorer-mode-button.is-active {
+  background-color: var(--background-modifier-active-hover);
+  color: var(--icon-color-active, var(--text-accent));
+}
+
+/* Multi-line examples, such as the switcher's, keep their lines. */
+.split-explorer-help code {
+  white-space: pre-wrap;
+}
+
+/* In Panes the native header stays collapsed cleanly. */
+.split-explorer-pane > .nav-header {
+  padding: 0;
+}
+
+/* Logs and agent docs listed in place are quieter than the folder's other items, with a small mark after the name; hover
+   and the open file keep Obsidian's colours. Nothing changes a row's height. */
+.split-explorer-record,
+.split-explorer-audit {
+  --nav-item-color: var(--text-faint);
+}
+
+.split-explorer-record > .tree-item-self .tree-item-inner::after,
+.split-explorer-audit > .tree-item-self .tree-item-inner::after {
+  content: "·";
+  margin-inline-start: var(--size-2-2);
+  color: var(--text-faint);
+}
+
+/* The Agent pane folded to its row: its tab group is exactly the row's height (measured into
+   --split-explorer-folded-height; Obsidian keeps its own height for unfolding) and its list is hidden, so the upper and
+   middle panes get the space. The fixed basis and min-height keep the flex layout and the resize handle from taking it
+   to 0. */
+.split-explorer-pane-folded {
+  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;
+  height: var(--split-explorer-folded-height, 36px) !important;
+  min-height: var(--split-explorer-folded-height, 36px) !important;
+  max-height: var(--split-explorer-folded-height, 36px) !important;
+  overflow: hidden;
+}
+
+.split-explorer-pane-folded > .workspace-tab-container,
+.split-explorer-pane-folded .workspace-leaf,
+.split-explorer-pane-folded .workspace-leaf-content {
+  min-height: 0;
+}
+
+.split-explorer-pane-folded .nav-files-container,
+.split-explorer-pane-folded .split-explorer-empty,
+.split-explorer-pane-folded .nav-header {
+  display: none !important;
+}
+
+.split-explorer-pane-mark.is-active {
+  background-color: var(--background-modifier-active-hover);
+  color: var(--icon-color-active, var(--text-accent));
+}
+
+/* The unified view (per device): the tab groups that hold only the middle or the Agent pane are hidden, so Files, which
+   lists every top-level folder, fills the sidebar's height. Nothing is resized, collapsed or closed: the stored heights
+   and the shared layout stay as they are. The dividers strictly next to the hidden split-explorer panes are hidden,
+   while resize handles belonging to other workspace tab groups remain untouched. */
+body.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {
+  display: none !important;
+}
+
+body.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,
+body.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,
+body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {
+  display: none;
+}
+
+/* The switch between the split and the unified view sits in the sidebar's top tab row, after Files, Search and
+   Bookmarks, and looks like their icons; while the unified view is on, its icon has the accent colour. */
+.split-explorer-view-switch {
+  flex: 0 0 auto;
+}
+
+.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {
+  color: var(--icon-color-active, var(--text-accent));
+}
+
+/* The 待审阅 switch: a small count while pages wait for review, dimmed while none does, hidden where the switch does not
+   apply. While its list shows, the Logs and Agent docs switches do not apply and look disabled. */
+.split-explorer-review-button {
+  position: relative;
+}
+
+.split-explorer-row .split-explorer-hidden {
+  display: none;
+}
+
+.split-explorer-review-button.is-empty:not(.is-active) {
+  opacity: 0.45;
+}
+
+.split-explorer-row .split-explorer-mode-button.is-disabled {
+  opacity: 0.35;
+  cursor: default;
+  background-color: transparent;
+}
+
+.split-explorer-review-button[data-count]:not([data-count=""])::after {
+  content: attr(data-count);
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  min-width: 12px;
+  padding: 0 2px;
+  border-radius: 6px;
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-size: 9px;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* The 待审阅 list stands in for the pane's tree, which stays as it is underneath (hidden), and
+   scrolls on its own like the tree. Its rows are Files' own rows (tree-item-self): the page's name, then its folder in a
+   muted second line, an optional status chip, and optional review step buttons. */
+.split-explorer-reviewing > .nav-files-container,
+.split-explorer-reviewing > .nav-header {
+  display: none;
+}
+
+.split-explorer-review-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);
+}
+
+.split-explorer-review-list > .split-explorer-review-row {
+  align-items: center;
+  gap: var(--size-4-2);
+  padding-inline-start: var(--size-4-2);
+}
+
+.split-explorer-review-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.split-explorer-review-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.split-explorer-review-folder {
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+}
+
+.split-explorer-review-row.is-active .split-explorer-review-folder {
+  color: var(--text-muted);
+}
+
+.split-explorer-review-steps {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 1px;
+}
+
+.split-explorer-review-step {
+  padding: var(--size-2-1) var(--size-2-2);
+  color: var(--text-faint);
+  --icon-size: var(--icon-xs);
+  --icon-stroke: var(--icon-xs-stroke-width);
+}
+
+.split-explorer-review-row:hover .split-explorer-review-step,
+.split-explorer-review-row.has-focus .split-explorer-review-step {
+  color: var(--icon-color);
+}
+
+.split-explorer-review-step:hover {
+  color: var(--icon-color-hover);
+}
+
+.split-explorer-review-step > * {
+  pointer-events: none;
+}
+
+.split-explorer-review-more {
+  height: 1px;
+}

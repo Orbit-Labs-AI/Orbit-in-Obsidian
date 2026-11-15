@@ -131,7 +131,7 @@ class ChangeLog {
     // Word counts of notes: path → [modification time, size, words] of the version counted. A count stays after its note
     // was deleted until the statistics took it (setWords with no stamp); the snapshot writes only the counts of files it
     // holds whose version is the one counted. `loaded`: how many entries came from the file (the rest are this session's).
-    this.words = new Map(); this.wordsChanged = false; this.listeners = new Set(); this.loaded = 0;
+    this.words = new Map(); this.wordsChanged = false; this.filesVersion = 0; this.listeners = new Set(); this.loaded = 0;
     // The open batches per source: file changes by path, and task and review changes.
     this.pending = { [LOCAL]: new Map(), [OUTSIDE]: new Map() }; this.events = { [LOCAL]: [], [OUTSIDE]: [] };
     this.typed = new Map(); this.fresh = new Map(); this.lastInput = 0; this.lastPointer = 0; this.lastOwn = 0; this.taskWrite = null;
@@ -229,6 +229,7 @@ class ChangeLog {
           this.files.set(path, [stamp[0], stamp[1]]);
           if (Number.isSafeInteger(stamp[2]) && stamp[2] >= 0) this.words.set(path, [stamp[0], stamp[1], stamp[2]]);
         }
+        this.filesVersion++;
         this.hadSnapshot = true; this.snapshotAt = Number.isSafeInteger(data.at) ? data.at : 0;
         this.before = Array.isArray(data.excluded) ? data.excluded.filter(folder => typeof folder === "string" && folder.length > 0) : null;
         if (data.tasks && typeof data.tasks === "object" && !Array.isArray(data.tasks)) {
@@ -266,14 +267,14 @@ class ChangeLog {
   setWords(path, stamp, words) {
     if (Array.isArray(stamp) && Number.isSafeInteger(words) && words >= 0) this.words.set(path, [stamp[0], stamp[1], words]);
     else if (!this.words.delete(path)) return;
-    this.wordsChanged = true; this.dirty = true;
+    this.filesVersion++; this.wordsChanged = true; this.dirty = true;
   }
   moveWords(from, to) {
     const words = this.words.get(from);
     if (!words || from === to) return;
     this.words.delete(from);
     if (to) this.words.set(to, words);
-    this.wordsChanged = true; this.dirty = true;
+    this.filesVersion++; this.wordsChanged = true; this.dirty = true;
   }
   // Whether an open batch holds a change of the path, not yet written.
   pendingPath(path) { return SOURCES.some(source => this.pending[source].has(path)); }
@@ -332,7 +333,7 @@ class ChangeLog {
   reconcile() {
     const now = new Map(), present = new Set();
     for (const file of this.app.vault.getFiles()) { present.add(file.path); if (this.tracks(file)) now.set(file.path, this.stampOf(file)); }
-    if (!this.hadSnapshot) { this.files = now; this.saveSnapshot(); return; }
+    if (!this.hadSnapshot) { this.files = now; this.filesVersion++; this.saveSnapshot(); return; }
     const added = [], removed = [], found = [];
     let quiet = !sameList(this.before, this.excludedFolders());
     for (const [path, stamp] of now) {
@@ -351,7 +352,7 @@ class ChangeLog {
       else found.push({ at: stamp[0], change: ["A", path] });
     }
     for (const [path, stamp] of removed) if (stamp) { found.push({ at: clock, change: ["D", path] }); this.moveReview(path, ""); }
-    this.files = now;
+    this.files = now; this.filesVersion++;
     if (found.length) this.appendGrouped(OUTSIDE, found);
     if (found.length || quiet) this.saveSnapshot();
   }
@@ -385,7 +386,7 @@ class ChangeLog {
       for (const path of [...this.reviews.keys()]) if (!now.has(path)) this.reviews.delete(path);
       for (const file of joined) { const state = this.reviewOf(file); if (state) this.reviews.set(file.path, state); }
     }
-    this.files = now; this.dirty = true; this.schedule();
+    this.files = now; this.filesVersion++; this.dirty = true; this.schedule();
   }
   // Changes found at a start: they happened after the snapshot was written and before now, whatever time a file itself
   // carries (a file copied into the vault keeps the time of its last edit elsewhere). One entry per day.
@@ -424,7 +425,7 @@ class ChangeLog {
     if (this.taskDocument(file.path)) { this.taskWrite = { source: this.taskSource(file.path, now), at: now }; return; }
     if (!this.tracks(file)) return;
     const stamp = this.stampOf(file), mine = !isMarkdown(file.path) && this.recentInput(now);
-    this.files.set(file.path, stamp);
+    this.files.set(file.path, stamp); this.filesVersion++;
     // A new note is the person's when it opens right away (onOpen); another new file when it follows their input.
     if (isMarkdown(file.path)) this.fresh.set(file.path, now);
     if (mine) this.lastOwn = now;
@@ -446,7 +447,7 @@ class ChangeLog {
     if (!this.tracks(file)) return;
     const stamp = this.stampOf(file), before = this.files.get(file.path);
     if (before && before[0] === stamp[0] && before[1] === stamp[1]) return;
-    this.files.set(file.path, stamp);
+    this.files.set(file.path, stamp); this.filesVersion++;
     this.note(this.writeSource(file.path, now), "M", file.path, "", now);
   }
   onDelete(file) {
@@ -455,7 +456,7 @@ class ChangeLog {
     this.moveReview(file.path, "");
     if (!this.files.has(file.path)) return;
     const now = this.clock(), stamp = this.files.get(file.path), mine = this.recentInput(now);
-    this.files.delete(file.path); this.fresh.delete(file.path); this.typed.delete(file.path);
+    this.files.delete(file.path); this.filesVersion++; this.fresh.delete(file.path); this.typed.delete(file.path);
     if (mine) this.lastOwn = now;
     this.note(mine ? LOCAL : OUTSIDE, "D", file.path, "", now, stamp);
   }
@@ -466,6 +467,7 @@ class ChangeLog {
     if (this.typed.has(oldPath)) { this.typed.set(file.path, this.typed.get(oldPath)); this.typed.delete(oldPath); }
     this.moveReview(oldPath, tracked ? file.path : ""); this.moveWords(oldPath, tracked ? file.path : "");
     if (tracked) this.files.set(file.path, this.stampOf(file));
+    if (known || tracked) this.filesVersion++;
     // A page that comes in from a folder left out brings its review state, quietly.
     if (tracked && !known && this.reviews && isMarkdown(file.path)) { const state = this.reviewOf(file); if (state) { this.reviews.set(file.path, state); this.dirty = true; } }
     if (!known && !tracked) return;

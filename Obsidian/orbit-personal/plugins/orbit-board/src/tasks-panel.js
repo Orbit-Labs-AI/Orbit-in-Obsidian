@@ -42,12 +42,14 @@ const SORT_OF = { title: "title", priority: "priority", due: "due", created: "cr
 const COLUMN_LABELS = { status: "Status", title: "Title", priority: "Priority", labels: "Labels", project: "Project", due: "Due date", created: "Created", updated: "Updated" };
 const holder = doc => doc.createElement("span");
 
+function groupKeyOf(task, field) {
+  if (field === "status") return task.values.archived ? "archived" : (task.values.status || "");
+  if (field === "priority") return task.values.priority || "none";
+  return task.values[field] || "";
+}
 // Whether a task belongs to the group `key` of the grouping `field`.
 function inGroup(task, field, key) {
-  if (field === "none") return true;
-  if (field === "status") return task.values.archived ? key === "archived" : (task.values.status || "") === key;
-  if (field === "priority") return (task.values.priority || "none") === key;
-  return (task.values[field] || "") === key;
+  return field === "none" ? true : groupKeyOf(task, field) === key;
 }
 // The patch that moves a card into the group `to`. Into Archived a task is archived; out of it, it takes that column's
 // status.
@@ -114,8 +116,18 @@ const tasksPanel = {
       return edit ? { ...record, values: { ...record.values, ...edit.values } } : record;
     });
     const entries = flat ? [["", "", null]] : this.groupEntries(shown);
+    let buckets = null;
+    if (field !== "none") {
+      buckets = new Map();
+      for (const task of shown) {
+        const gKey = groupKeyOf(task, field);
+        let list = buckets.get(gKey);
+        if (!list) { list = []; buckets.set(gKey, list); }
+        list.push(task);
+      }
+    }
     return entries.map(([key, label, icon]) => {
-      const records = shown.filter(task => inGroup(task, field, key));
+      const records = field === "none" ? shown : (buckets.get(key) || []);
       const ids = new Set(records.map(record => record.id)), childCount = new Map(), siblings = new Map();
       for (const record of records) {
         const parentId = drawnParent(record, ids);

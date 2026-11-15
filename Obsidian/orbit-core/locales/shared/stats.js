@@ -24,6 +24,7 @@ module.exports = {
   "The table could not be copied.": "表格无法复制。",
   "Widgets to add": "可添加的组件",
   "Every widget is on the board.": "所有组件都已在面板上。",
+  "No widgets on the board.": "面板上没有组件。",
   "How it is computed": "计算方法",
   "{name} per day": "每日{name}",
   "Day": "日期",

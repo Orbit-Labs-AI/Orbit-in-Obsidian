@@ -20,7 +20,7 @@ async function collectFiles(dir) {
 
 describe("Orbit Personal separation boundary in orbit-core", () => {
   it("contains zero child_process imports and zero Collab-only wording in Personal-bundleable modules & styles", async () => {
-    const personalDirs = ["runtime", "storage", "stats", "markdown", "ui", "locales/shared", "locales/personal"];
+    const personalDirs = ["runtime", "storage", "stats", "markdown", "ui", "tasks", "split-explorer", "locales/shared", "locales/personal"];
     const jsViolations = [];
     for (const relDir of personalDirs) {
       for (const file of await collectFiles(path.join(coreRoot, relDir))) {

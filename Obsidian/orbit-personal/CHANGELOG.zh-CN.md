@@ -2,6 +2,20 @@
 
 Orbit Personal 的所有重要变更都记录在这里。版本规则见仓库的[发布流程](../../docs/releases.md)（英文）。
 
+## 0.0.6 — 2026-11-15
+
+Orbit Personal 完成与 `Obsidian/orbit-core/` 的单一源码合流，使界面特性、分区文件列表与性能优化在协作、个人和本地离线三种模式下自动同步复用，移除 Split View 多余的工具栏按钮，并大幅提升统计面板与任务看板的响应速度。
+
+### 变更
+
+- **全模式共享的 `orbit-core` 单一源码架构。** 将统计面板视图与组件（`orbit-core/stats/{stats-view,stats-widgets}.js`）、共享图表与微件（`orbit-core/ui/{ui-charts,ui-widgets}.js`）、任务图引擎（`orbit-core/tasks/task-graph.js`）以及 Split Explorer 核心与样式（`orbit-core/split-explorer/*.js`、`orbit-core/styles/split-explorer.css`）统一收口至 `Obsidian/orbit-core/`；将 `orbit-split-explorer/src/`、`orbit-notify/src/` 与 `core/task-graph.js` 中的重复实现精简为轻量模式适配层，新增跨发布分支同步脚本 `scripts/sync-orbit-core.mjs`（`npm run sync:core`），并在 `test/build-and-core.test.mjs` 中加入防影子副本回归校验。
+
+### 修复
+
+- **Orbit Split View 面板栏与文件夹切换条。** 直接复用 `orbit-core` 最新的 `SplitExplorerCorePlugin` 界面与前缀树分类缓存：移除各分区栏多余的 `...`（`more-horizontal`）与失效的筛选按钮（`search`），统一为面板右键菜单控制与带溢出提示的横向滚动文件夹切换条，并在 `relinkMoved` 中保留 `CRLF` 换行与 `orbit_kind: tasks` 任务页保护。
+- **统计面板与采集器提速（`orbit-notify`）。** 升级至支持单组件增量刷新（`ctx.onUpdate`）、序列切片缓存（`sliceMemo`）和局部尺寸监听重绘（`scopedChart`）的共享统计面板，并接入 `orbit-core/stats/stats.js` 的字符码级快速字数扫描器；新增免深拷贝的 `ChangeStats.readView()` 与基于 `ChangeLog.filesVersion` 的 `ChangeStats.totals()` 缓存，消除 `stats-data.js` 按天重复分配数组的开销，按工作区修订号缓存 `taskFacts`，并在 `noteShown()` 中提前过滤过期的磁盘状态检查。
+- **Orbit Board 筛选与分组提速（`orbit-board`）。** 在同一任务快照和筛选条件下缓存 `OrbitBoardView.visibleTasks()`，避免单次刷新中重复筛选和排序；将 `taskGroups()` 的分组扫描从 `O(G * N)` 改为单次遍历的 `O(N)` 分桶。
+
 ## 0.0.5 — 2026-11-14
 
 Orbit Personal 迁移到共享的 `Obsidian/orbit-core/` 基础层（`personal` 模式），加固了构建脚本与安装器，将 Orbit Split View 拆分为模块化源码，并在五个插件中修复了多项安全、稳定性与界面问题。

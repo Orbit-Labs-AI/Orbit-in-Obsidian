@@ -102,7 +102,7 @@ export async function buildPersonal({ toolDir, outDir = null, check = false } = 
       }
       continue;
     }
-    if (id === 'orbit-personal/plugins/orbit-split-explorer/src/strings.js') {
+    if (id === 'orbit-core/split-explorer/strings-core.js' || id === 'orbit-personal/plugins/orbit-split-explorer/src/personal-strings.js') {
       for (const match of code.matchAll(/^\s*(?:(["'])((?:\\.|(?!\1).)*)\1|([A-Za-z0-9_]+))\s*:\s*(["'])((?:\\.|(?!\4).)*)\4/gm)) {
         const hit = [match[2] || match[3] || '', match[5]].find(text => BANNED.test(text));
         if (hit) wording.push(`${id}: ${hit.slice(0, 80)}`);

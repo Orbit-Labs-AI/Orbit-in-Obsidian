@@ -6,7 +6,7 @@ Orbit Personal 是给个人笔记库用的五个 Obsidian 插件：任务、对 
 
 里面的每一项任务、审阅和通知都是你自己的，所以任何地方都不出现人名：没有账号，没有负责人或作者，笔记里的 `@名字` 只是普通文字。库不必是 Git 仓库，同步继续用你现有的方案，例如 Obsidian Sync。
 
-**当前版本：0.0.5。** 需要 Obsidian 桌面版 1.14 或更新版本；早期版本已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查。
+**当前版本：0.0.6。** 需要 Obsidian 桌面版 1.14 或更新版本；早期版本已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查。
 
 | 插件 | 在 Obsidian 列表中的名称 | 功能 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-也可以从[发布页](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.5)下载 `orbit-personal-0.0.5.zip`，解压后用同样的方式运行其中的 `install.mjs`；没有 Node.js 时，把五个插件文件夹手动复制到 `<库>/.obsidian/plugins/` 再启用即可。
+也可以从[发布页](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.6)下载 `orbit-personal-0.0.6.zip`，解压后用同样的方式运行其中的 `install.mjs`；没有 Node.js 时，把五个插件文件夹手动复制到 `<库>/.obsidian/plugins/` 再启用即可。
 
 安装脚本把每个插件的 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/<id>/`。它保留所有 `data.json`，不改动任何笔记。选项如下：
 

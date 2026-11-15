@@ -235,11 +235,21 @@ class OrbitBoardView extends ItemView {
     const own = this.filtersOf("tasks"), todos = this.opt("todos", "tasks") === true;
     const filters = { status: own.status || [], priority: own.priority || [], labels: own.labels || [], project: own.project || [], due: own.due || [], query: this.state.filters.query };
     const statuses = filters.status;
-    const hidden = new Set(display ? [...(!this.opt("showDone", "tasks") && !statuses.includes("done") ? ["done"] : []),
-      ...(!this.opt("showCanceled", "tasks") && !statuses.includes("canceled") ? ["canceled"] : [])] : []);
-    return snapshot.tasks.filter(task => (task.nativeKind === "task" || (todos && isTodo(task))) && matches(task, filters)
+    const showDone = Boolean(this.opt("showDone", "tasks")), showCanceled = Boolean(this.opt("showCanceled", "tasks"));
+    const sortBy = this.state.sortBy, dir = this.direction();
+    const slot = display ? "shown" : "all";
+    const memoKey = JSON.stringify([todos, showDone, showCanceled, sortBy, dir, filters]);
+    if (this._visibleMemo?.tasksRef !== snapshot.tasks || this._visibleMemo?.key !== memoKey) {
+      this._visibleMemo = { tasksRef: snapshot.tasks, key: memoKey, shown: null, all: null };
+    }
+    if (this._visibleMemo[slot]) return this._visibleMemo[slot].slice();
+    const hidden = new Set(display ? [...(!showDone && !statuses.includes("done") ? ["done"] : []),
+      ...(!showCanceled && !statuses.includes("canceled") ? ["canceled"] : [])] : []);
+    const result = snapshot.tasks.filter(task => (task.nativeKind === "task" || (todos && isTodo(task))) && matches(task, filters)
       && (task.values.archived || !hidden.has(task.values.status)))
       .sort(this.taskOrder());
+    this._visibleMemo[slot] = result;
+    return result.slice();
   }
 
   // The Tasks sort and its direction; "Updated" reads each task's time once per sort.
