@@ -348,13 +348,16 @@ function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
     return /[()<>\s]/.test(encoded) ? `<${link}${subpath}>` : `${encoded}${subpath}`;
   };
   const lines = text.split('\n');
-  if (lines[0] === '---') {
-    const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(line));
-    if (end > 0 && lines.slice(1, end).some((line) => /^orbit_kind:\s*["']?personal-(tasks|board)["']?\s*$/.test(line))) return text;
+  const trimCr = (s) => (s.endsWith('\r') ? s.slice(0, -1) : s);
+  if (trimCr(lines[0]) === '---') {
+    const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(trimCr(line)));
+    if (end > 0 && lines.slice(1, end).some((line) => /^orbit_kind:\s*["']?(?:tasks|personal-(?:tasks|board))["']?\s*$/.test(trimCr(line)))) return text;
   }
-  let fence = null, fenceQuoteDepth = 0, front = lines[0] === '---', math = false, inRemark = false, indented = false, blank = true;
+  let fence = null, fenceQuoteDepth = 0, front = trimCr(lines[0]) === '---', math = false, inRemark = false, indented = false, blank = true;
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
+    const rawLine = lines[index];
+    const cr = rawLine.endsWith('\r') ? '\r' : '';
+    const line = cr ? rawLine.slice(0, -1) : rawLine;
     if (front) { if (index > 0 && /^(---|\.\.\.)\s*$/.test(line)) front = false; continue; }
     const wasBlank = blank;
     const { depth: quoteDepth, text: body } = stripBlockquotePrefix(line);
@@ -396,7 +399,7 @@ function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
         out += rewriteProseLinks(rest.slice(0, open), fix) + '<!--'; rest = rest.slice(open + 4); inRemark = true;
       }
     }
-    lines[index] = out;
+    lines[index] = out + cr;
   }
   return lines.join('\n');
 }

@@ -2661,6 +2661,10 @@ const CORE_PROPERTY_ORDER = Object.freeze([
   'created',
   'origin',
   'status',
+  'orbit_review',
+  'orbit_reviewed',
+  'orbit_kind',
+  'orbit_period',
   'workspace',
   'aliases',
   'tags',
@@ -4289,13 +4293,16 @@ function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
     return /[()<>\s]/.test(encoded) ? `<${link}${subpath}>` : `${encoded}${subpath}`;
   };
   const lines = text.split('\n');
-  if (lines[0] === '---') {
-    const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(line));
-    if (end > 0 && lines.slice(1, end).some((line) => /^orbit_kind:\s*["']?personal-(tasks|board)["']?\s*$/.test(line))) return text;
+  const trimCr = (s) => (s.endsWith('\r') ? s.slice(0, -1) : s);
+  if (trimCr(lines[0]) === '---') {
+    const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(trimCr(line)));
+    if (end > 0 && lines.slice(1, end).some((line) => /^orbit_kind:\s*["']?(?:tasks|personal-(?:tasks|board))["']?\s*$/.test(trimCr(line)))) return text;
   }
-  let fence = null, fenceQuoteDepth = 0, front = lines[0] === '---', math = false, inRemark = false, indented = false, blank = true;
+  let fence = null, fenceQuoteDepth = 0, front = trimCr(lines[0]) === '---', math = false, inRemark = false, indented = false, blank = true;
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
+    const rawLine = lines[index];
+    const cr = rawLine.endsWith('\r') ? '\r' : '';
+    const line = cr ? rawLine.slice(0, -1) : rawLine;
     if (front) { if (index > 0 && /^(---|\.\.\.)\s*$/.test(line)) front = false; continue; }
     const wasBlank = blank;
     const { depth: quoteDepth, text: body } = stripBlockquotePrefix(line);
@@ -4337,7 +4344,7 @@ function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
         out += rewriteProseLinks(rest.slice(0, open), fix) + '<!--'; rest = rest.slice(open + 4); inRemark = true;
       }
     }
-    lines[index] = out;
+    lines[index] = out + cr;
   }
   return lines.join('\n');
 }
@@ -8599,6 +8606,7 @@ class SplitExplorerCorePlugin extends Plugin {
       hiddenDefault: (item) => this.hiddenDefaultSection(item.path),
       readTagKind: (file) => tagKindOf(this.app.metadataCache.getFileCache(file)?.frontmatter),
       isStoreRoot: (path) => {
+        if (this.suite?.isStoreRoot) return Boolean(this.suite.isStoreRoot(path));
         const hs = this.historyStore;
         return Boolean(hs) && path.length === hs.length && String(path).toLowerCase() === String(hs).toLowerCase();
       },
@@ -8842,10 +8850,7 @@ class SplitExplorerCorePlugin extends Plugin {
     this.registerEvent(vault.on('raw', (path) => {
       if (path === VAULT_RULES_FILE) this.reloadVaultRules();
       else if (path === HISTORY_DIR || path.startsWith(`${HISTORY_DIR}/`) || this.isHistoryPath(path)) {
-        // Suppress cache wipe when this device itself just appended to the same history path (`SLICE7-05`).
-        const until = this.ownHistoryWrites?.get(path);
-        if (until && until > Date.now()) return;
-        this.historyChanged();
+        void this.onHistoryRaw(path);
       } else {
         this.suite?.onRawPath?.(path);
       }
@@ -11886,12 +11891,37 @@ class SplitExplorerCorePlugin extends Plugin {
     return this.suite?.historyPlace?.() ?? 'log/explorer';
   }
 
+  noteOwnHistoryDir(folder) {
+    this.ownHistoryDirs = this.ownHistoryDirs ?? new Map();
+    const until = Date.now() + 1500;
+    for (let current = folder; current; current = parentOf(current)) {
+      this.ownHistoryDirs.set(current, until);
+    }
+  }
+
+  async onHistoryRaw(path) {
+    const now = Date.now();
+    if (this.ownHistoryDirs?.get(path) > now) return;
+    const until = this.ownHistoryWrites?.get(path);
+    if (until && until > now) {
+      const expected = this.historyTails?.get(path);
+      try {
+        const stat = await this.app.vault?.adapter?.stat?.(path);
+        if (!stat || (expected !== undefined && stat.size === expected)) return;
+      } catch {
+        // Fall through to reload if stat fails.
+      }
+    }
+    this.historyChanged?.();
+  }
+
   async appendHistory(path, lines) {
     const { adapter } = this.app.vault;
     this.historyTails = this.historyTails ?? new Map();
     this.ownHistoryWrites = this.ownHistoryWrites ?? new Map();
     const folder = parentOf(path);
     if (this.historyFolder !== folder) {
+      this.noteOwnHistoryDir(folder);
       const parts = folder.split('/');
       for (let index = 1; index <= parts.length; index++) {
         const each = parts.slice(0, index).join('/');
