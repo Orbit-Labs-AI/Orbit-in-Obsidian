@@ -2,7 +2,8 @@
 
 These instructions apply to this repository and all tools added to it. Keep
 changes scoped to the requested work; preserve existing commits and unrelated
-working-tree changes.
+working-tree changes. Several sessions share this checkout and switch its branch:
+commit or preserve your work before a switch, and commit only your own paths.
 
 ## Language and documentation
 
@@ -34,10 +35,8 @@ working-tree changes.
   `orbit-personal` (Orbit Personal, five plugins for one person's vault sharing
   single-source `Obsidian/orbit-core/` via `scripts/sync-orbit-core.mjs` while
   keeping its own Personal storage/product contract) and
-  `orbit-collab` (the Orbit collaboration suite: its core and nine plugins, Split
-  Explorer included from suite 0.0.3, Diagrams from suite 0.0.5 and Tweet Card
-  from suite 0.0.6; their former `split-explorer`, `diagrams` and `tweet-card`
-  branches were deleted on 2026-10-29). Keep exactly these long-lived branches and
+  `orbit-collab` (the Orbit collaboration suite: shared `Obsidian/orbit-core`,
+  `Obsidian/orbit-collab-core` and ten plugins). Keep exactly these long-lived branches and
   delete a short-lived branch once it is merged into `main`. Commit focused
   improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
