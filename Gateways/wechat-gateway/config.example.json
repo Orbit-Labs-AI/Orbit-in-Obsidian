@@ -1,9 +1,0 @@
-{
-  "piExecutable": "/absolute/path/to/pi",
-  "cwd": "/absolute/path/to/workspace",
-  "modelSource": "pi",
-  "taskTimeoutMs": 5400000,
-  "maxQueue": 20,
-  "maxConcurrentTasks": 3,
-  "mergeWindowMs": 600
-}
