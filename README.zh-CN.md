@@ -27,7 +27,6 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Orbit Notify](Obsidian/orbit-notify/) | 根据只读 Git 动态（含 `@所有人` 在内的提及、评论、编辑、决策结果）、Orbit 提醒和 Agent 审阅请求发出 macOS／Windows 原生横幅；双分区收件箱、合并、延后及本地去重 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-notify/README.zh-CN.md) · [English](Obsidian/orbit-notify/README.md) |
 | [Orbit Sync](Obsidian/orbit-sync/) | 共享笔记库的桌面端 Git 同步：在一个周期内提交、拉取、不写冲突标记地合并同时进行的编辑并推送，附冲突记录及团队共享的插件设置 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-sync/README.zh-CN.md) · [English](Obsidian/orbit-sync/README.md) |
 | [Orbit Personal](Obsidian/orbit-personal/) | 给个人笔记库用的五个插件（含与屏幕外观一致的 PDF 导出）：任务、对 Agent 所写页面的审阅、带到期横幅的待办、库内改动的动态，以及分成 Human 和 Agent 两部分的文件列表。没有账号，没有人名，不用 Git | Obsidian 桌面版 1.14+ | [简体中文](Obsidian/orbit-personal/README.zh-CN.md) · [English](Obsidian/orbit-personal/README.md) |
-| [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，显示原生用量及独立的 Translator 收据小计 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；已验证 Pi 1.4.0；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
 | [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi；运行时 API／冲突检查（0.0.11 包含 1.5.0） | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
@@ -129,10 +128,6 @@ node install.mjs "/path/to/your vault" --enable
 
 [Orbit Personal 说明](Obsidian/orbit-personal/README.zh-CN.md)介绍每个插件的功能、插件在库里写入的内容、设置和限制；[设计说明](Obsidian/orbit-personal/docs/design.md)（英文）记录产品和存储的规则。
 
-### WeChat Gateway
-
-独立的本机腾讯 iLink 网关：使用 Pi 当前完整工具配置，支持持久并行任务、图片／视频／音频／文件收发、引用续聊、可控跨任务记忆，以及自然语言重复／单次提醒。引用续聊和附件旁新输入的文字可贡献长期偏好及明确目标；有界内部任务摘要和每日汇总为提醒提供最新上下文，不导入旧聊天、不另建总结模型任务。保留记忆暂停／关闭，小时反馈仍需单独开启及指定复盘读取范围。成功接收的任务安静等待结果或失败，结果保留轻量编号，不加分割线。同任务续聊通过有界近期回复减少重复回答，保守识别的重复礼貌用语不再额外调用模型；可选网关专用 Astra Light 预设不改变桌面推理档位。列表明确分段、表格纵向展示，并保护代码块，改善电脑和手机界面的可读性；实际客户端渲染仍需绑定者验收。需要 Node.js 24+、已配置的 Pi 1.1.0+，音视频处理还需 FFmpeg/FFprobe；无需公网端口或内网穿透。绑定前请阅读[安装、安全与部署指南](Gateways/wechat-gateway/README.zh-CN.md)，凭据与会话必须留在仓库外。
-
 ### Pi Metrics
 
 本地 Pi 扩展：活动 TTFT 跨工具轮次保持不变，有效 TPS 用报告的输出量（包含推理）除以首次观测到 token 至响应完成的时间来估计解码速度，排除每个请求的 TTFT，并另行显示实时近似已观测流速率。性能优先单行布局也显示显式接入的子／其他智能体 TTFT／TPS。自带 subagent 详情只有用量、没有请求时钟；调度器接入文档所述桥接前，这些报告仍只显示用量，绝不用父工具总耗时替代。带版本的会话记录保留逐请求、活动／工具计时及所有采样点，不降采样、不额外调用模型。页脚显示上下文、缓存及原生全会话用量／费用，性能跟随当前分支。无法观测的隐藏思考细节保持未知：这些是客户端观测估计，不是精确的服务端 TTFT 或解码速度测量。
@@ -194,8 +189,6 @@ Orbit Tools/
 │   ├── diagrams/                # Diagrams（Orbit Collab 插件）：Obsidian 插件、安装器与文档
 │   ├── split-explorer/          # Split Explorer：Obsidian 插件、安装器、文档与测试
 │   └── tweet-card/              # Tweet Card（Orbit Collab 插件）：Obsidian 插件、安装器、文档与测试
-├── Gateways/
-│   └── wechat-gateway/          # 独立微信网关、测试与指南
 ├── Pi/
 │   ├── pi-metrics/              # Pi 请求指标、终端页脚、指南与测试
 │   ├── pi-notify/               # macOS 通知与 Pi 适配器
@@ -238,14 +231,6 @@ cd Obsidian/split-explorer
 npm test
 ```
 
-WeChat Gateway 的离线测试（需要 FFmpeg/FFprobe；另可用 `npm run test:host` 通过仅本机的确定性模型测试桩检查已安装 Pi，不访问外部模型）：
-
-```sh
-cd Gateways/wechat-gateway
-npm ci --ignore-scripts
-npm test
-```
-
 Pi Metrics 使用离线核心、真实 SDK 本地 provider，以及渲染器／生命周期 fixture，不产生付费调用。在仓库根目录执行：
 
 ```sh
@@ -272,7 +257,7 @@ npm audit --omit=dev
 
 ## 分支与发布
 
-使用独立长期分支：`translator`、`wechat-gateway`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-personal`、`orbit-collab`（九个 Orbit 协作插件及其核心；Split Explorer 从套件 0.0.3 起、Diagrams 从套件 0.0.5 起、Tweet Card 从套件 0.0.6 起在这里发布；原来的 `split-explorer`、`diagrams` 和 `tweet-card` 分支已于 2026-10-29 删除）。短期分支合并进 `main` 后即删除。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
+使用独立长期分支：`translator`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-personal`、`orbit-collab`（原 `wechat-gateway` 已于 2026-11-20 拆分迁移至独立仓库 `Orbit-Labs-AI/Orbit-Durable`）（九个 Orbit 协作插件及其核心；Split Explorer 从套件 0.0.3 起、Diagrams 从套件 0.0.5 起、Tweet Card 从套件 0.0.6 起在这里发布；原来的 `split-explorer`、`diagrams` 和 `tweet-card` 分支已于 2026-10-29 删除）。短期分支合并进 `main` 后即删除。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 

@@ -40,14 +40,11 @@ function fixture(t) {
   git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
   write('README.md', 'Fixture'); tool('translator', '0.6.1');
   const base = commit();
-  return { cwd, git, write, commit, tool, base, check: (options = {}) => validateRelease({ base, head: 'HEAD', branch: 'wechat-gateway', ...options }, cwd) };
+  return { cwd, git, write, commit, tool, base, check: (options = {}) => validateRelease({ base, head: 'HEAD', branch: 'rich-markdown', ...options }, cwd) };
 }
 
-test('initial gateway release uses the preserved local baseline and matching tag', t => {
-  const f = fixture(t); f.tool('wechat-gateway', '0.2.1'); f.commit();
-  assert.equal(f.check({ tag: 'wechat-gateway-v0.2.1' }).before, '0.2.0');
-  assert.throws(() => f.check({ tag: 'translator-v0.2.1' }));
-  assert.throws(() => f.check({ branch: 'main' }));
+test('extracted wechat-gateway tool is no longer registered in Orbit Tools', () => {
+  assert.equal(TOOLS['wechat-gateway'], undefined);
 });
 test('Tweet Card is released with Orbit Collab from its 0.0.4 baseline, not on its own branch', () => {
   assert.equal(TOOLS['tweet-card'], undefined);
@@ -142,39 +139,39 @@ test('Pi Metrics remains unreleasable until bilingual Unreleased notes are dated
 test('rejects unrelated tools and governance-only main PRs', t => {
   const f = fixture(t); f.write('AGENTS.md', 'Policy'); f.commit();
   assert.throws(() => f.check(), /exactly one tool/);
-  f.tool('wechat-gateway', '0.2.1'); f.tool('translator', '0.6.2'); f.commit();
+  f.tool('rich-markdown', '0.0.4'); f.tool('translator', '0.6.2'); f.commit();
   assert.throws(() => f.check(), /exactly one tool/);
 });
 test('rejects unsynchronized lock root and other manifests', t => {
-  const f = fixture(t); f.tool('wechat-gateway', '0.2.1');
-  const lock = 'Gateways/wechat-gateway/package-lock.json';
-  f.write(lock, JSON.stringify({ version: '0.2.1', packages: { '': { version: '0.2.0' } } })); f.commit();
+  const f = fixture(t); f.tool('rich-markdown', '0.0.4');
+  const lock = 'Pi/rich-markdown/package-lock.json';
+  f.write(lock, JSON.stringify({ version: '0.0.4', packages: { '': { version: '0.0.3' } } })); f.commit();
   assert.throws(() => f.check(), /packages/);
-  f.write(lock, JSON.stringify({ version: '0.2.0' })); f.commit();
+  f.write(lock, JSON.stringify({ version: '0.0.3' })); f.commit();
   assert.throws(() => f.check(), /must match/);
 });
 test('requires both changelogs and rejects unregistered tool paths', t => {
-  const f = fixture(t); f.tool('wechat-gateway', '0.2.1');
-  fs.unlinkSync(path.join(f.cwd, 'Gateways/wechat-gateway/CHANGELOG.zh-CN.md')); f.commit();
+  const f = fixture(t); f.tool('rich-markdown', '0.0.4');
+  fs.unlinkSync(path.join(f.cwd, 'Pi/rich-markdown/CHANGELOG.zh-CN.md')); f.commit();
   assert.throws(() => f.check(), /CHANGELOG.zh-CN/);
-  f.tool('wechat-gateway', '0.2.1'); f.write('Other/tool.mjs', 'export {};'); f.commit();
+  f.tool('rich-markdown', '0.0.4'); f.write('Other/tool.mjs', 'export {};'); f.commit();
   assert.throws(() => f.check(), /Unregistered/);
 });
 test('diff uses merge-base so other tools released on main do not contaminate a tool branch', t => {
-  const f = fixture(t); f.git('switch', '-qc', 'wechat-gateway'); f.tool('wechat-gateway', '0.2.1'); f.commit();
+  const f = fixture(t); f.git('switch', '-qc', 'rich-markdown'); f.tool('rich-markdown', '0.0.4'); f.commit();
   f.git('switch', '-q', 'main'); f.tool('translator', '0.6.2'); const updatedMain = f.commit();
-  f.git('switch', '-q', 'wechat-gateway');
-  assert.equal(f.check({ base: updatedMain }).tool, 'wechat-gateway');
+  f.git('switch', '-q', 'rich-markdown');
+  assert.equal(f.check({ base: updatedMain }).tool, 'rich-markdown');
 });
 test('compares against current main version to reject stale releases', t => {
-  const f = fixture(t); f.git('switch', '-qc', 'wechat-gateway'); f.tool('wechat-gateway', '0.2.1'); f.commit();
-  f.git('switch', '-q', 'main'); f.tool('wechat-gateway', '0.2.1'); f.write('README.md', 'Released independently'); const updatedMain = f.commit();
-  f.git('switch', '-q', 'wechat-gateway');
+  const f = fixture(t); f.git('switch', '-qc', 'rich-markdown'); f.tool('rich-markdown', '0.0.4'); f.commit();
+  f.git('switch', '-q', 'main'); f.tool('rich-markdown', '0.0.4'); f.write('README.md', 'Released independently'); const updatedMain = f.commit();
+  f.git('switch', '-q', 'rich-markdown');
   assert.throws(() => f.check({ base: updatedMain }), /not the next patch/);
 });
 test('repeat patch releases retain changelog and version checks', t => {
-  const f = fixture(t); f.tool('wechat-gateway', '0.2.1'); const released = f.commit();
-  f.tool('wechat-gateway', '0.2.2'); f.commit();
+  const f = fixture(t); f.tool('rich-markdown', '0.0.4'); const released = f.commit();
+  f.tool('rich-markdown', '0.0.5'); f.commit();
   assert.equal(f.check({ base: released }).level, 'patch');
 });
 
