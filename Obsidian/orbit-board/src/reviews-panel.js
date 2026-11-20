@@ -46,6 +46,14 @@ const reviewsPanel = {
     return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
   },
 
+  // Whether a member filter lists a page (openReviews keeps "Related to me" when it does, else switches to All).
+  reviewListed(path, member) {
+    let rows = [];
+    try { rows = reviewsApi(this.app || this.plugin.app)?.list() || []; } catch { return false; }
+    const row = rows.find(item => item.path === path);
+    return Boolean(row) && this.reviewMatches(row, this.plugin.snapshot(), member, "");
+  },
+
   // Tab count: reviews waiting for the reader that match the search.
   reviewCount(snapshot) {
     const reviews = reviewsApi(this.app || this.plugin.app);

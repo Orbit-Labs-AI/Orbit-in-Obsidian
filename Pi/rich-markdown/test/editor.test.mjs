@@ -288,9 +288,12 @@ test('unsupported/private override shapes fail closed; later owners and retained
   const oldInput = tui.Editor.prototype.handleInput;
   const options = { enabled: () => true, assist: () => true, nativeEditor: () => true,
     begin() {}, render: () => [], clear() {}, invalidate() {} };
-  for (const version of ['1.3.1', '1.4.1', '1.4.0-dev', '1.4.0+local']) {
-    assert.equal(installRichInput(sdk.CustomEditor, tui, version, options).ready, false);
+  for (const name of ['Editor', 'getKeybindings', 'getCellDimensions']) {
+    assert.equal(installRichInput(sdk.CustomEditor, { ...tui, [name]: undefined }, '1.5.0', options).ready, false);
+    assert.equal(tui.Editor.prototype.handleInput, oldInput, 'failed probes must not install input hooks');
   }
+  class ConflictingEditor extends sdk.CustomEditor { layoutText() { return []; } }
+  assert.equal(installRichInput(ConflictingEditor, tui, '9.9.9', options).ready, false);
   const f = fixture(t);
   assert.equal(installRichInput(sdk.CustomEditor, tui, piVersion, options).ready, false, 'no duplicate layout owner');
   const heldLayout = sdk.CustomEditor.prototype.layoutText, heldInput = tui.Editor.prototype.handleInput;
@@ -307,6 +310,24 @@ test('unsupported/private override shapes fail closed; later owners and retained
     f.editor.setText('**literal**'); assert.match(text(f.editor.render(80)), /\*\*literal\*\*/);
   } finally {
     Reflect.deleteProperty(sdk.CustomEditor.prototype, 'layoutText'); tui.Editor.prototype.handleInput = oldInput;
+  }
+});
+
+test('rich input accepts future, development and unknown version labels with compatible APIs', async () => {
+  const { HOST_VERSION_LABELS } = await import('./host-versions.mjs');
+  const original = tui.Editor.prototype.handleInput;
+  for (const version of [...HOST_VERSION_LABELS, '', 'unknown']) {
+    const rich = installRichInput(sdk.CustomEditor, tui, version, {
+      enabled: () => true, assist: () => true, nativeEditor: () => true,
+      begin() {}, render: () => [], clear() {}, invalidate() {},
+    });
+    try {
+      assert.equal(rich.ready, true, version);
+      const editor = new sdk.CustomEditor({ terminal: new Terminal(), requestRender() {} }, editorTheme, new KeybindingsManager());
+      editor.handleInput('(');
+      assert.equal(editor.getText(), '()', 'typing assistance is active, not just a successful probe');
+    } finally { rich.dispose(); }
+    assert.equal(tui.Editor.prototype.handleInput, original);
   }
 });
 

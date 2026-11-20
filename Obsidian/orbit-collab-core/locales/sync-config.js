@@ -41,5 +41,17 @@ module.exports = {
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
   "Updated {plugins} load at the next pause or when Obsidian restarts.": "{plugins} 的更新将在你下次停下操作或重启 Obsidian 时加载。",
+  // A member's own appearance (appearance.json overrides)
+  "Appearance": "外观",
+  "Use the team's appearance": "使用团队外观",
+  "This device follows the team's appearance.": "本设备使用团队的外观设置。",
+  "This device keeps its own appearance changes ({changes}); the team's appearance applies to everything else.": "本设备保留自己的外观更改（{changes}）；其余外观仍使用团队设置。",
+  "snippets turned on: {names}": "开启的 CSS 片段：{names}",
+  "snippets turned off: {names}": "关闭的 CSS 片段：{names}",
+  "own values for: {keys}": "自定义的设置项：{keys}",
+  "Your appearance change stays on this device; the team's appearance still applies to everything else. Orbit Sync settings can reset it.":
+    "你的外观更改只保留在本设备；其余外观仍使用团队设置。可在 Orbit Sync 设置中恢复为团队外观。",
+  "{path} keeps changing on this device; Orbit Sync stopped writing your appearance changes until the team's appearance changes.":
+    "{path} 在本设备上反复被修改；在团队外观再次变化前，Orbit Sync 不再写入你的外观更改。",
   // Orbit Identity: Orbit Sync turned on but not loaded
 };

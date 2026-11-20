@@ -385,6 +385,8 @@ body .orbit-decisions-quick-footer > button.orbit-ui-date-field.mod-quiet { flex
 .orbit-decisions-edit > .orbit-decisions-feedback:not([hidden]) { margin-top: -8px; }
 /* Before format 2: one quiet line under the properties. */
 .orbit-decisions-edit-hint { margin: 10px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+/* An admin on another member's decision: whose decision it is, or what an admin change waits for. */
+.orbit-decisions-admin-hint { margin: 10px 0 0; color: var(--text-faint); font-size: 12px; line-height: 1.5; }
 
 /* Ballots after an edit: one row per voter whose ballot predates the edit or is void, with its mark and reason. */
 .orbit-decisions-main > :not([hidden]) ~ .orbit-decisions-votes { margin-top: 12px; }

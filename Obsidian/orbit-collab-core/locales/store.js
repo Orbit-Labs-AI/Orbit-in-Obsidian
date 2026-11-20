@@ -342,5 +342,8 @@ module.exports = {
   "Invalid device readiness record.": "设备就绪记录无效。",
   "A device readiness file must be named <login>--<device>.json.": "设备就绪记录的文件名须为 <login>--<device>.json。",
   "Team settings name who changed them last and when together (changedBy, changedAt).": "团队设置需要同时记录最后修改人和修改时间（changedBy、changedAt）。",
-  "Invalid write time.": "写入时间无效。"
+  "Invalid write time.": "写入时间无效。",
+  "Invalid admin event.": "管理员事件无效。",
+  "Admin changes to others' items wait until every member runs Orbit Collab 0.0.9 or later (waiting: {members}).": "管理员修改他人内容需要等每位成员都用上 Orbit Collab 0.0.9 或更高版本（尚未更新：{members}）。",
+  "Admins can resolve or reopen others' comments but never change their words.": "管理员可以解决或重新打开他人的评论，但不能改动评论内容。"
 };

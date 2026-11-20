@@ -159,7 +159,9 @@ body .orbit-comments-margin .orbit-comments-margin-attention { flex: 1 0 100%; j
 .orbit-comments-note.is-expanded > :is(.orbit-comments-note-head, .orbit-comments-note-body, .orbit-comments-note-status, .orbit-comments-note-foot) { display: none; }
 .orbit-comments-note.is-expanded > .orbit-comments-note-bar { display: flex; }
 .orbit-comments-note-thread:empty { display: none; }
-.orbit-comments-note.is-expanded .orbit-comments-note-thread { max-height: min(60vh, 560px); margin-inline: -6px; padding-inline: 6px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+/* A long thread scrolls by itself; at its ends, or when it fits, the wheel goes on to the note's text (no `contain`,
+   which held the note still while the pointer was over an expanded comment). */
+.orbit-comments-note.is-expanded .orbit-comments-note-thread { max-height: min(60vh, 560px); margin-inline: -6px; padding-inline: 6px; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: auto; }
 /* The note itself folds the thread, so the discussion's own toggle is not shown here. */
 .orbit-comments-note .orbit-discussion > .orbit-discussion-toggle { display: none; }
 .orbit-comments-note .orbit-discussion-body { margin-top: 0; padding-top: 0; border-top: 0; }

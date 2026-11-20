@@ -2,7 +2,8 @@
 
 These instructions apply to this repository and all tools added to it. Keep
 changes scoped to the requested work; preserve existing commits and unrelated
-working-tree changes.
+working-tree changes. Several sessions share this checkout and switch its branch:
+commit or preserve your work before a switch, and commit only your own paths.
 
 ## Language and documentation
 
@@ -19,9 +20,6 @@ working-tree changes.
 - Preserve non-English translation examples, regression fixtures, Unicode
   matching syntax, and user data where exact text is functionally required.
   Do not change translation behavior to make files appear English-only.
-- WeChat Gateway's imported Chinese commands, messages and channel instructions
-  are intentional product behavior. Preserve them; new engineering documents,
-  identifiers and comments use English. Do not redesign a live UI during import.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding a tool or changing its
   documentation. Supporting technical documents remain English by default.
 
@@ -30,11 +28,14 @@ working-tree changes.
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
 - Use independent long-lived branches: `translator`,
-  `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and
-  `orbit-collab` (the Orbit collaboration suite: its core and nine plugins, Split
-  Explorer included from suite 0.0.3, Diagrams from suite 0.0.5 and Tweet Card
-  from suite 0.0.6; the `split-explorer`, `diagrams` and `tweet-card` branches are
-  kept but take no new work). Commit focused improvements frequently; never mix unpublished
+  `pi-metrics`, `pi-notify`, `rich-markdown`,
+  `orbit-personal` (Orbit Personal, five plugins for one person's vault sharing
+  single-source `Obsidian/orbit-core/` via `scripts/sync-orbit-core.mjs` while
+  keeping its own Personal storage/product contract) and
+  `orbit-collab` (the Orbit collaboration suite: shared `Obsidian/orbit-core`,
+  `Obsidian/orbit-collab-core` and ten plugins). Keep exactly these long-lived branches and
+  delete a short-lived branch once it is merged into `main`. Commit focused
+  improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
 - Develop, debug, fix and upgrade the Orbit collaboration suite by
   [its development conventions](Obsidian/orbit-collab-core/docs/development.md):
@@ -74,14 +75,24 @@ working-tree changes.
   `cd Pi/pi-metrics && npm test && npm run typecheck` (requires the Pi SDK and
   TypeScript compiler; terminal checks also need tmux on macOS/Linux. See its
   README for path overrides and explicit host-test skips).
+- For Orbit Personal: `cd Obsidian/orbit-personal && npm run check` (syntax, every
+  bundle, no process module, no banned wording; no Obsidian needed). Read
+  [its design](Obsidian/orbit-personal/docs/design.md) before a change: one person,
+  no people fields, no `@`, one store folder. A fix that Orbit Personal and the
+  collaboration suite both need is made in both. Check a build only in an isolated
+  Obsidian with a synthetic vault
+  ([development guide](Obsidian/orbit-personal/docs/development.md)).
 - For the Orbit collaboration suite: `pnpm --dir Obsidian/orbit-collab-core test`
   (includes `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`
   and the `npm test` of Split Explorer (`Obsidian/split-explorer`), Diagrams
   (`Obsidian/diagrams`) and Tweet Card (`Obsidian/tweet-card`); end-to-end scenarios run only in the isolated
   harness described in `Obsidian/orbit-collab-core/docs/testing.md`.
 - For Rich Markdown: `cd Pi/rich-markdown && npm ci --ignore-scripts --legacy-peer-deps && npm run check && npm test && npm audit --omit=dev`.
-  Full tests require macOS/Linux and matching Pi SDK/TUI at exactly 1.3.0 or
-  1.4.0; check both hosts with `PI_SDK_PATH`. Missing hosts are failures, not skips. See its README for `PI_SDK_PATH` and standalone Translator
+  Full tests require macOS/Linux and the selected Pi SDK's own TUI. Check Pi
+  1.5.0 and available older regression hosts with `PI_SDK_PATH`; report missing
+  hosts as unverified, never passed. Runtime support uses API/ownership checks,
+  not a version allowlist or SDK/TUI version-equality gate. Missing selected hosts
+  fail rather than skip. See its README for `PI_SDK_PATH` and standalone Translator
   overrides. Preserve the documented 0.0.1–0.0.3 local history without inventing
   source tags; the first available repository snapshot is 0.0.4.
 - Verify README language links, local links/anchors, and example commands after
@@ -91,9 +102,8 @@ working-tree changes.
   merely to validate documentation.
 - Do not commit credentials, personal configuration, prompt/answer history,
   session logs, generated host declarations, or test artifacts.
-- Run Gateway offline tests with `cd Gateways/wechat-gateway && npm ci --ignore-scripts && npm test`.
 - Deploy running services from stable release snapshots outside Git, never from
-  a checkout used to switch tool branches. Wait for idle queues before restart.
+  a checkout used to switch tool branches.
 - Preserve local installation links and ignored runtime data. Do not run the
   installer against a user's configuration unless the task calls for it.
 - Retain the MIT license and notices. Keep package license/repository metadata

@@ -283,7 +283,46 @@ function resolveStartup(steps, values) {
   return steps.map(step => deep(step)).filter(step => !JSON.stringify(step).includes("\\u0000"));
 }
 
+// A member's own appearance (appearance.json) against the team's: the snippets turned on (added) and off (removed),
+// and every other top-level key the member set to another value (set) or removed (unset). Kept on the member's device
+// only; applyAppearance() lays it over each new team version. null when the two do not differ in content.
+const snippetList = value => Array.isArray(value?.enabledCssSnippets) ? value.enabledCssSnippets.filter(name => typeof name === "string") : [];
+const plainObject = value => !!value && typeof value === "object" && !Array.isArray(value);
+function appearanceOverrides(mine, team) {
+  if (!plainObject(mine) || !plainObject(team)) return null;
+  const on = snippetList(mine), teamOn = snippetList(team);
+  const added = on.filter(name => !teamOn.includes(name)), removed = teamOn.filter(name => !on.includes(name)), set = {}, unset = [];
+  for (const key of new Set([...Object.keys(mine), ...Object.keys(team)])) {
+    if (key === "enabledCssSnippets" || UNSAFE_SEGMENT.has(key)) continue;
+    if (Object.prototype.hasOwnProperty.call(mine, key)) { if (!same(mine[key], team[key])) set[key] = clone(mine[key]); }
+    else unset.push(key);
+  }
+  return normalizeAppearance({ added, removed, set, unset });
+}
+// Stored overrides → a clean value, or null when malformed or empty.
+function normalizeAppearance(value) {
+  if (!plainObject(value)) return null;
+  const names = list => Array.isArray(list) ? [...new Set(list.filter(name => typeof name === "string" && name))] : [];
+  const set = plainObject(value.set) ? Object.fromEntries(Object.entries(value.set).filter(([key]) => !UNSAFE_SEGMENT.has(key) && key !== "enabledCssSnippets").map(([key, item]) => [key, clone(item)])) : {};
+  const out = { added: names(value.added), removed: names(value.removed), set, unset: names(value.unset).filter(key => !UNSAFE_SEGMENT.has(key) && key !== "enabledCssSnippets" && !(key in set)) };
+  return out.added.length || out.removed.length || Object.keys(out.set).length || out.unset.length ? out : null;
+}
+// The team's appearance with a member's overrides: snippets = the team's list minus the ones turned off, then the ones
+// turned on (team order first); every other key the member set or removed follows the member.
+function applyAppearance(team, overrides) {
+  const out = plainObject(team) ? clone(team) : {}, value = normalizeAppearance(overrides);
+  if (!value) return out;
+  for (const key of value.unset) delete out[key];
+  for (const [key, item] of Object.entries(value.set)) out[key] = clone(item);
+  if (value.added.length || value.removed.length) {
+    const teamOn = snippetList(team);
+    out.enabledCssSnippets = [...teamOn.filter(name => !value.removed.includes(name)), ...value.added.filter(name => !teamOn.includes(name))];
+  }
+  return out;
+}
+
 module.exports = {
+  appearanceOverrides, normalizeAppearance, applyAppearance,
   SCHEMA, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
   gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END, GITIGNORE_CONFIG,
   classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, unsafePaths, scrub, filterPaths,

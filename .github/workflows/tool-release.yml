@@ -7,7 +7,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, translator, tweet-card, wechat-gateway, pi-metrics, rich-markdown]
+    branches: [main, translator, tweet-card, pi-metrics, rich-markdown]
 
 permissions:
   contents: read
@@ -38,7 +38,6 @@ jobs:
             const branches = {
               translator: 'Hooks/translator',
               'tweet-card': 'Obsidian/tweet-card',
-              'wechat-gateway': 'Gateways/wechat-gateway',
               'pi-metrics': 'Pi/pi-metrics',
               'rich-markdown': 'Pi/rich-markdown'
             };
@@ -80,15 +79,6 @@ jobs:
         run: |
           node scripts/release-policy.mjs --base "$BASE" --head HEAD --branch "$BRANCH" > "$RUNNER_TEMP/release.json"
           node --input-type=module -e 'import fs from "node:fs"; const r=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/release.json")); fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${r.tag}\n`); console.log(r);'
-      - name: Ensure Gateway multimedia test dependencies
-        if: steps.context.outputs.branch == 'wechat-gateway'
-        run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
-          fi
-          ffmpeg -version
-          ffprobe -version
       - name: Install the exact Rich Markdown test host
         if: steps.context.outputs.branch == 'rich-markdown'
         run: |

@@ -1,6 +1,6 @@
 {
   "name": "fhgs-pi-rich-markdown",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -57,7 +57,7 @@
     "LICENSE"
   ],
   "type": "module",
-  "description": "Display-only rich Markdown, equations, diagrams and private previews for Pi 1.3.0 and 1.4.0.",
+  "description": "Display-only rich Markdown, equations, diagrams and private previews for Pi with runtime compatibility checks.",
   "license": "MIT",
   "repository": {
     "type": "git",

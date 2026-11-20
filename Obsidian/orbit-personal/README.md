@@ -1,0 +1,251 @@
+# Orbit Personal
+
+English | [简体中文](README.zh-CN.md)
+
+Orbit Personal is five Obsidian plugins for one person's vault: tasks, reviews of pages that your agents wrote, to-dos with due-date banners, a view of what changed in the vault, a file explorer split into your own notes and your agents' files, and an export to PDF that looks like the note on screen.
+
+Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
+
+**Current version: 0.0.6.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
+
+| Plugin | In Obsidian's list | What it does |
+| --- | --- | --- |
+| `orbit-personal` | Orbit Personal | The record service behind the other plugins: it keeps your tasks, reminders and reviews in the vault and answers your agents' requests. Also the text width slider in the status bar. |
+| `orbit-board` | Orbit Board | Your tasks in list, table, board and whiteboard layouts, with subtasks, due dates, priorities, projects and relations; the checkboxes of your notes; the pages that wait for your review. |
+| `orbit-notify` | Orbit Notify | To-dos for tasks that are due soon or overdue and for pages that wait for your review, with system banners; notices from your agents; **My activity**, a view of what changed in the vault. |
+| `orbit-split-explorer` | Orbit Split View | The file explorer in a Human and an Agent section over the same folders, with a row of icons for your top-level folders, drops that move files, archiving and an undo history. |
+| `orbit-pdf` | Orbit PDF | Exports notes to PDF as the note view shows them, Chinese text included, with a live preview, a page range, bookmarks, headers and footers. It takes the place of Obsidian's **Export to PDF**. |
+
+## Requirements
+
+- Obsidian desktop 1.14 or newer (the plugins are desktop only). Obsidian 1.15.0 on macOS is the version this release was checked on; Windows and Linux are not checked.
+- Node.js 22.19 or newer, to build and install from this repository. No other dependency, no network access.
+- A vault that does not run the Orbit suite for shared vaults (Orbit Collab). The installer refuses a vault that has Orbit Sync, Orbit Decisions, Orbit Comments, Orbit Projects or Orbit Identity.
+- No folder named `Orbit` at the top of the vault, unless Orbit Personal created it: the plugins keep their files there.
+
+## Install
+
+From a clone of this repository:
+
+```sh
+cd "Orbit Tools/Obsidian/orbit-personal"
+node build.mjs
+node install.mjs "/path/to/your vault" --enable
+```
+
+Or unpack `orbit-personal-0.0.6.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.6) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
+
+The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin into `<vault>/.obsidian/plugins/<id>/`. It keeps every `data.json` and changes no note. Its options:
+
+| Option | Effect | Default |
+| --- | --- | --- |
+| `--enable` | Adds the five plugins to `community-plugins.json`; restart Obsidian to load them. Without it, turn them on in **Settings → Community plugins**, Orbit Personal first. | off |
+| `--projects <folder>` | The folder whose subfolders Board offers as projects of a task. | every top-level folder is offered |
+| `--exclude <folder>` | A folder whose notes are not read for checkboxes; repeat it for several. You can change this later in Board (**Scan scope…**). | none |
+| `--from <folder>` | Where the built plugins are. | `dist/` |
+| `--config <name>` | The vault's configuration folder. | `.obsidian` |
+
+To update, build or unpack the new version, run `install.mjs` again and restart Obsidian.
+
+### Coming from 0.0.1
+
+Version 0.0.1 kept its records in a folder named `Collaboration/` and your task list in a folder named `我 (@me)` or `Me (@me)`, and its record service had the plugin ID `orbit-identity`. Run the installer of this version on the vault and restart Obsidian:
+
+- The installer replaces the plugin folder `orbit-identity` with `orbit-personal` and carries your language, reminder and text width settings and your excluded folders over.
+- At their first start the plugins move your tasks into `Orbit/任务.md` (closed ones into `Orbit/已完成任务 <year> Q<n>.md`), Split View's history into `Orbit/data/explorer/` and canvases exported from Board into `Orbit/画布/`. Fields that named a person are left behind. The old task list is found by its own properties, also when you moved it.
+- With Obsidian Sync, update one device first and let it sync before you start the others: each device waits up to a minute for Sync before it moves anything, so it receives the first device's result instead of repeating the move.
+- `Collaboration/` and the Orbit files of the old task folder go to the `.trash` folder of the vault, whatever you chose for deleted files in **Settings → Files and links**, so nothing is deleted for good. A folder that holds only Orbit's files goes in one piece; a file that you added to those folders stays where it is. Delete them from `.trash` when you no longer want them.
+- To-dos that are open at the first start count as known: the update itself raises no banner.
+- Read marks and snoozes of 0.0.1 are not carried over: a to-do that is still open shows once more.
+
+## What you get
+
+### Tasks
+
+- **Open Board** from the ribbon or with the command **Open board**. **New task** creates a task with a title, description, status, due date, priority, labels, project, repeat cycle, parent, related tasks and prerequisites.
+- Your tasks live in one note that Orbit maintains, `Orbit/任务.md`. Edit tasks in Board, not in that note. Closed tasks roll over into `Orbit/已完成任务 <year> Q<n>.md`. You may move or rename the task list; Orbit finds it by its property `orbit_kind: tasks`.
+- Board has four layouts (list, table, board, whiteboard) with grouping, sorting, filters and search. Your view choices are kept on the device.
+- The switch **Checkboxes of notes** adds every checkbox (`- [ ]`) of the notes in the scan scope. A checkbox has a title and a state; ticking it in Board ticks it in the note. Renaming it in Board replaces the text of its line; a checkbox whose line is longer than 300 characters is renamed only in its note, so nothing is cut.
+
+### Reviews
+
+A page waits for your review when its properties hold `status: review`. Your agents set that through the request `review.request`, or you set it yourself.
+
+| `status` | `orbit_review` | Meaning |
+| --- | --- | --- |
+| `review` | absent or `pending` | Waits for your review |
+| `review` | `changes-requested` | You asked for changes; the page waits for its writer |
+| `review` | `revised` | Revised; waits for your review again |
+| absent | `approved` | Approved, with the date in `orbit_reviewed` |
+
+Board's **Reviews** tab, a to-do in Notify and Split View's review list show these pages; **Approve** and **Request changes** are one click. A step changes only those properties and nothing in the page's text. It goes through Obsidian's own property writer, which may rewrite a list such as `tags: [a, b]` in its block form, as it does when you edit a property in Obsidian.
+
+### To-dos and banners
+
+- Orbit Notify's panel (the bell in the ribbon) has two tabs. **To-do** lists tasks of your task list that are due within three days or overdue, and pages that wait for your review. **Notices** lists what your agents sent.
+- A new to-do or notice raises one system banner; a click on it opens the task or the page. Due-date banners repeat once a day while the task is open. Turn banners off in the plugin's settings, where the banner test and the macOS permission are too.
+- A task without a due date raises no to-do.
+
+### My activity
+
+**Open my activity** (a command, and the megaphone in Notify's panel) opens one tab that lists what changed in the vault: notes created, edited, renamed, moved and deleted, attachments added, and your tasks and reviews. Choose the range (since your last visit, today, 7 or 30 days), group by day, source or folder, filter by type, search titles, and mark everything as seen.
+
+The view shows two sources:
+
+- **Me**: changes made in Obsidian on this device. An edit counts as yours when you typed in that note within the last 30 seconds; a new note when it opens right after it was created; a file added, renamed or deleted when it follows your own input within 3 seconds; and a save that follows your click or your own file operation within a second or two (a task ticked in Board, the links Obsidian rewrites after you rename a note).
+- **Outside**: every other change. An agent or another program that writes files, your sync bringing another device's work, and whatever changed while Obsidian was closed (found at the next start by comparing the vault with its last known state).
+
+That split is a best guess from timing, not a record of who wrote what. The log holds paths, times and the kind of change, never text, and keeps 120 days. It is per device: `log.jsonl` and `snapshot.json` in `<vault>/.obsidian/plugins/orbit-notify/activity/<device>/`, a folder that Obsidian Sync does not carry. "Since your last visit" counts from the time you last marked the view as seen, on any of your devices. A row opens the note; there is no "View changes", because no earlier version of a note is kept. Orbit Notify writes what it saw when Obsidian quits and when its window closes, so what you typed just before quitting still counts as yours, and it never holds Obsidian's quit up.
+
+### Statistics
+
+The switch at the start of My activity's toolbar (**Activity | Statistics**) turns the tab into a board of your vault's numbers for the last 7, 30 or 90 days or the last year. Click a day in the heatmap, in a chart or in the daily table to focus it: the figures and the keywords then show that day, and the chip under the toolbar takes you back.
+
+- **Figures**: your words (and the net after what you removed), the pages you changed and the pages created, note changes and active days, words from outside, tasks completed and created, and reviews (approvals and requests for changes, with the pages sent for review). Each shows its change against the period before and its shape day by day.
+- **Charts**: the activity heatmap of the past year, the trend of a metric, related folders (top-level folders that changed on the same days), active folders (where the words went, by source), keywords, active hours (weekday by hour), writing sources (Me and Outside, day by day), the vault overview (version, pages, words and changes; tasks by status; pages waiting for review), how the score works, and the daily details, which **Copy as CSV** puts on the clipboard.
+- **Your board**: **Edit layout** lets you drag tiles, resize them and remove them; **Add widget** brings a tile back (Attachments is one more), **Restore default** the first board. A tile's ⋯ menu chooses what it shows and shows its numbers as a table. These choices stay on this device.
+
+The **activity score** (0–100) adds up five parts. Each part counts a day up to its daily cap, turns the period into an amount per week and gets half of its points at a quarter of its weekly reference and all of them at the reference:
+
+| Part | Points | What counts | Weekly reference | Daily cap |
+| --- | --- | --- | --- | --- |
+| Writing | 40 | words you added | 5,000 | 3,000 |
+| Outside | 10 | words added from outside | 30,000 | 10,000 |
+| Reviews | 15 | approvals and requests for changes | 5 | – |
+| Tasks | 20 | tasks completed, and half of the tasks created | 8 | – |
+| Rhythm | 15 | active days | 5 | – |
+
+An active day is a day on which you changed a note in Obsidian on this device, created or completed a task, or took a review step; changes from outside alone do not make one, and neither does a day estimated from file times. The score shows how much you put in, not the quality of the work, and **How the score works** shows the formula with this period's numbers.
+
+Words are counted on the visible text of a note's lines, by comparing the note before and after each change: properties, hidden blocks (`%% … %%`, `<!-- … -->`) and the targets of links never count, and a paragraph you moved adds nothing. How exact a change is counted depends on what Orbit still knows of the note before it:
+
+- **Notes open in an editor and the 64 notes changed or opened last**: Orbit keeps their lines in memory (never on disk) and counts the words that changed in each line. Changing one word counts one word, and two edits in one line count only their own words; making a word bold, linking it, punctuation, ticking a box or renumbering a list counts nothing; a paragraph typed over several saves adds up to what you wrote.
+- **Other notes** count whole lines: a changed line counts all its words as removed and added, unless only its links, list marker or task box changed.
+- **A note that changed before Orbit read it** (while Obsidian was closed, or from outside right after it started) counts the difference of its word count once; its next changes count as above.
+- **Drawings** (Excalidraw notes) count as note changes, without words or keywords.
+
+**Keywords** count pages, not how often a word was written: a word counts once for a page and day, however often the page repeats it, and the words of a page's name count for that page too. A word shows only when a page's name holds it or when the text of at least three different pages holds it within the day or the period, so the subject matter of one long or imported text stays out of the cloud. Words of any subject (such as 可以 or 问题), numbers, version numbers and codes from file names never show. The keywords tile's ⓘ says this in short; its table counts each word's pages, a page once a day.
+
+Word counts start the first time the statistics run on a device. The days before have no word counts: they come from the activity log where it has entries (note changes, tasks and reviews), and before that, up to a year back, from the notes' file times (pages created and changed), which the daily table marks with ≈. The heatmap shows those days by pages changed, and the score counts only days with real word counts. Days estimated from file times count in no figure, no comparison with the period before, and none of active folders, active hours, related folders and keywords: they show in the heatmap and, marked ≈, in the daily table. The line under the board says from which day the score counts and, in the first week after the first run, from which day word counts begin.
+
+The statistics are kept beside the activity log, per device: `stats/<YYYY-MM>.json` (one file per month: the current month and the 13 months before it) and `stats/backfill.json` (the first run and the last entry counted) in `<vault>/.obsidian/plugins/orbit-notify/activity/<device>/`. They hold counts per day, the words added and removed per page, and each day's keywords: up to 400 per day, each with the number of pages it was written on and short keys of those pages (hashes of their paths, so that a page counts once). They never hold your text. The board shows up to 40 keywords of a day and 60 of a period, and the request `notify.stats` returns the same, unless it asks for `"keywords": false`.
+
+### Split View
+
+Orbit Split View shows the file explorer in two sections over the same folders: **Human** for your notes and **Agent** for your agents' files (`AGENTS.md`, the folders you name in the rules, notes with `workspace: agent`). It adds a row of icons for your top-level folders, drops that move files between the sections, archiving into a folder you choose, a list of the pages that wait for your review, and a change history with undo, kept for 24 months in `Orbit/data/explorer/`. `Orbit/` is always in the Agent section.
+
+### PDF export
+
+Orbit PDF exports a note to a PDF that looks like the note on screen. **Export to PDF** in a note's menu, in the File menu and in the command list opens it in place of Obsidian's own export. The file explorer's menu has **Export to PDF…** for a note, for several selected notes and for a folder.
+
+- **The same look.** The note is rendered by Obsidian's own renderer with your theme, your CSS snippets and your fonts, in the layout of the reading view: callouts, tables, code, formulas, diagrams, embeds, highlights and footnotes come out as you see them. Styles that a theme keeps for printing are left out unless you turn them on.
+- **Chinese, Japanese and Korean text.** On macOS Obsidian draws these scripts with a hidden system font that a PDF cannot hold, so an export can lose the characters. Orbit PDF names the public fonts (PingFang, Hiragino Sans, Apple SD Gothic Neo) behind every font list, and the text is in the file, selectable and searchable. You can choose another installed font, such as Songti SC.
+- **A preview that is the result.** The dialog shows the finished PDF beside the options and prints it again after each change. Click a page to export from there and Shift-click a page to export up to there, or type a range such as `2-5, 8`.
+- **Paper.** A3 to A5, B5, Letter, Legal, Tabloid, a size of your own or one long page without page breaks; portrait or landscape; margins; a scale, or **Same lines as the note**, which ends every line where the note view ends it.
+- **Header and footer.** Three places each (left, center, right) that show nothing, the note's title, the date, the page number, the page number with the total, or your own text.
+- **Bookmarks and links.** Headings become the PDF's outline. Links to headings and footnotes jump inside the file, links to other notes open them in Obsidian, and web links stay web links.
+- **Page breaks.** Headings stay with their text; images, tables and code blocks stay on one page where they fit; a new page can start at each heading 1, each heading 1 and 2, or each horizontal line. Wide tables and formulas shrink to the page.
+- **Several notes.** A folder or a selection becomes one PDF, or one PDF for each note.
+- **Scripts.** `app.plugins.plugins["orbit-pdf"].exportFile("Folder/Note.md", "/path/note.pdf", { pageSize: "A5", pageRange: "2-5" })` exports without the dialog.
+
+Orbit PDF writes nothing into your vault: the PDF goes where you save it, and the options you used last stay in the plugin's `data.json`. Its dialog is drawn with the interface kit that the record service carries, so Orbit Personal must be on.
+
+### Agents
+
+Agents reach the plugins through the request bridge, `agent.mjs` (in the build folder and in the release archive), which needs the `obsidian` command-line tool on the PATH and Obsidian running with the vault:
+
+```sh
+node agent.mjs --vault "<vault name>" --path "/path/to/your vault" --input request.json
+```
+
+A request is one JSON object, for example `{"operation":"task.create","values":{"title":"Read the paper","due":"2026-11-20"}}`. The operations:
+
+| Operations | For |
+| --- | --- |
+| `workspace.query`, `workspace.scan` | Reading the tasks and checkboxes; scanning the vault again |
+| `task.create`, `task.update`, `task.toggle`, `task.link`, `task.unlink` | Tasks and their linked documents |
+| `scope.get`, `scope.set` | The folders that are read for checkboxes |
+| `reminders.list` | The to-dos |
+| `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes` | Reviews: an agent sends a page with `review.request` and reports a revision with `review.revised` |
+| `notify.review`, `notify.list`, `notify.read` | Notices: an agent tells you what it did and which pages or tasks to look at |
+| `notify.stats` | The statistics of the last 7, 30, 90 or 365 days, as the board shows them, with the keywords (`"keywords": false` leaves them out) |
+| `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild` | Diagnostics and repair |
+
+No request carries a name: there is nobody else to name.
+
+## What it writes in your vault
+
+Everything Orbit keeps in the vault is in one folder at its top, `Orbit/`. What you open is at the top of that folder; what only the plugins read is in `Orbit/data/`.
+
+```text
+Orbit/
+  store.json                          marks the folder as Orbit's
+  README.md                           what this folder holds
+  任务.md                              your task list
+  已完成任务 <year> Q<n>.md             the tasks closed in a quarter
+  画布/                                canvases exported from Board (created on first export)
+  data/
+    scope.json                        the folders read for checkboxes, once you changed the default
+    history/<YYYY-MM>/<device>.jsonl  changes to tasks
+    explorer/<YYYY-MM>/<device>.jsonl Split View's change history
+    state/<name>--<device>.json       what follows you to your other devices: reminder receipts, read marks,
+                                      snoozes, your last visit of the activity view, whiteboard positions
+```
+
+- Each device writes only files that carry its own ID, so two of your devices never write the same file and your sync has nothing to merge.
+- **Your notes change only when you act on them through Orbit**: ticking or renaming a checkbox in Board rewrites that line and adds a block ID (`^orbit-…`); a review step changes the page's review properties; Split View writes the `workspace` property when you move a note to the other section, and Obsidian rewrites links to notes you move. Nothing is written into a note that you only type in.
+- **`.obsidian/`**: each plugin's `data.json` (only what you set), and device-local files in the plugins' folders (diagnostics, caches, the activity log and its statistics, which banners were sent and the notices from your agents). Split View arranges the sidebar layout.
+- **`.split-explorer`** at the vault root: your rules for the Agent section, written when you save the split. It is the one Orbit file outside `Orbit/`, so that every device shows the same split.
+- Task history and Split View's history are kept for 24 months; each device removes its own older files.
+
+No file that the plugins write holds a name or an account. The plugins make no network request and cannot start a process: the build refuses a bundle that names Node's `child_process` module.
+
+## Settings
+
+- **Orbit Personal**: language (Simplified Chinese by default, or English), local reminders, and the text width slider.
+- **Orbit Board**: no settings tab. View choices (layout, grouping, sorting, fields, filters) are kept per device; **Scan scope…** in Board's More menu chooses the folders that are read for checkboxes. `projectRoot` in the plugin's `data.json` (the installer's `--projects`) names the folder whose subfolders are offered as projects.
+- **Orbit Notify**: system banners, the banner test, what a click opens, **Show my activity on start**, previews in banners, and one switch each for banners about page reviews and about agent notices.
+- **Orbit Split View**: the folders and icons of the panes, the Agent rules, the archive folder and the history.
+- **Orbit PDF**: whether it replaces Obsidian's own export, and extra CSS for exported files. Paper, content, header, footer and fonts are chosen in the export dialog, which remembers what you used last.
+
+## Limits
+
+- One vault scan reads at most 5,000 notes and lists at most 10,000 items; beyond that the scan stops with an error and tasks cannot be edited. Narrow the scan scope in Board (**More → Scan scope…**), which works in that state too. `Orbit/`, hidden folders and the files you excluded in Obsidian (**Settings → Files and links → Excluded files**) are never read.
+- The activity log is per device: another device's changes arrive as **Outside** when your sync brings them. A rename made outside Obsidian is seen as a rename only when the file's size and modification time are unchanged; otherwise as a deletion and a new file.
+- The statistics are per device too: each device counts what it saw, and the numbers of your devices are not added up. Days before the statistics' first run on a device have no word counts: they come from the activity log where it has entries, and from file times before that (marked ≈).
+- A note that is neither open nor among the 64 changed last, or whose text Orbit cannot keep (more than 512 KiB in memory, or beyond 16 MiB for all kept notes together), counts whole changed lines, so editing a long paragraph there counts the paragraph as removed and written again.
+- A second device: let your sync finish before you turn the plugins on there, so that `Orbit/` arrives instead of being created twice. With Obsidian Sync set up for the vault, the record service waits by itself, for up to a minute at the first start on a device, until Sync has nothing left to download; with any other sync tool it cannot know.
+- If two of your devices move closed tasks into a quarter page at the same moment, a task can appear twice there. Delete one copy.
+- A note renamed while Obsidian is closed is not followed: a task link that named it keeps the old path.
+- Desktop only. Mobile devices sync the files but do not run the plugins.
+
+- Orbit PDF prints through the hidden window and the print request that Obsidian's own export uses. They are not part of Obsidian's public plugin interface, so a new Obsidian version can change them, as 1.15.1 did; Orbit PDF handles 1.15.0 and 1.15.1. Headers, footers and the page background need the Chromium of a recent Obsidian installer (Electron 33 or newer).
+- On macOS the PingFang fonts are stored in a PDF as outlines; the text stays selectable and searchable. Choose Songti SC or another installed font to store a regular font. Orbit PDF is checked on macOS only.
+
+## How it is built
+
+`../orbit-core/` holds the shared runtime, UI, Markdown, stats, locale and build helpers in `personal` capability mode, `core/` holds Personal-specific helpers, and `plugins/<id>/` holds each plugin. `build.mjs` bundles them, verifies translation catalog coverage, and refuses a bundle that can start a process or an interface text that names a person or a shared feature. Orbit Personal was derived from Orbit Collab 0.1.0-dev.6 and keeps its own storage and product rules in [docs/design.md](docs/design.md); [docs/development.md](docs/development.md) explains how to change, check and release it.
+
+## Checks
+
+```sh
+cd "Orbit Tools/Obsidian/orbit-personal"
+npm run check
+npm test
+```
+
+`npm run check` checks the syntax of every source file and builds in memory: every module resolves, every bundle parses, no bundle can start a process, every manifest carries the version of `suite.json`, translation catalogs cover used keys, and no interface text holds a banned word. It needs no Obsidian and no network. `npm test` runs `npm run check` and the unit test suite (`test/*.test.mjs`).
+
+For 0.0.2 the built plugins were also run in an isolated Obsidian 1.15.0 (its own profile, a synthetic vault without Git): the released 0.0.1 first, then the installer's update, a first start and a restart of this version, twice, and one short launch for the settings pages. Checked there: the tasks of 0.0.1 arrive in `Orbit/任务.md` without fields that name a person; the old folders and an exported canvas go where this guide says; no file under `Orbit/` and no settings file holds a name; no screen, dialog, settings page or command shows a banned word in Chinese or English; a page under review is approved in one step; a due task raises a to-do and one banner, and the update itself raises none; typed edits appear in My activity as Me, and edits by another program or while Obsidian was closed as Outside; a checkbox longer than a title is not cut; nothing is moved twice at a restart. Not checked: Windows and Linux, mobile, vaults near the scan limits in a running Obsidian, and several devices with a real sync service.
+
+For 0.0.3 the build was run in an isolated Obsidian 1.15.1 (its own profile, a synthetic vault without Git): all five plugins loaded; Orbit PDF exported a sample note, two merged notes, a page range, one long page and a dark page; the print window was compared with the same note in the app's own note view (177 elements, their computed styles and the position of every block: no difference); the dialog was opened through Obsidian's own **Export to PDF**, its page range, header choices and export were exercised, in Chinese and in English.
+
+For 0.0.4 the build was run in an isolated Obsidian 1.15.0 (its own profile, synthetic vaults without Git): the released 0.0.3 first, then the installer's update. Checked there: the statistics board opens with its tiles and no console error; text typed into notes is counted as typed, a word typed in three notes shows as a keyword with 3 pages, and a word typed six times in one note does not show; the mouse wheel scrolls the board while the pointer is over a tile; quitting right after typing exits Obsidian, and after a restart the day's numbers are neither lost nor doubled; a My activity tab that was in front at start loads. Independent reviews also ran the collector on a file-backed stand-in for a vault: the update from 0.0.3, interrupted writes, restarts in the middle of a day and a return to 0.0.3. Not checked: Cmd+Q from the macOS menu, Windows and Linux, pop-out windows, a real input method, a trackpad's momentum scrolling, and a vault with months of recorded days.
+
+## Uninstall
+
+Turn the five plugins off and delete their folders in `<vault>/.obsidian/plugins/`. Delete `Orbit/` if you no longer want your tasks and the records. Notes keep the block IDs that Board added and their review properties; both are harmless. Split View's rules file `.split-explorer` at the vault root can be deleted too.
+
+## License
+
+[MIT](../../LICENSE) © 2026 Orbit Labs.

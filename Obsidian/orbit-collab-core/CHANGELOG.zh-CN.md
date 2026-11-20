@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 0.0.9 — 2026-10-29
+「Feature 3」轮：看板所有页签默认“与我相关”，提及和讨论默认折叠并按最新通知或评论排序；同步时通知列表不再抽动；团队维护者成为管理员；成员可以保留自己的外观；待办卡片可以直接处理任务、投票和审阅，未结束的决策都有待办。
+
+- **未结束的决策都有待办。** 页面没有成员作者时，`reminders.js` 把 `page-revise` 提醒交给其审阅决策的所有者；没有截止时间的决策在所有可投票成员都投票后，向所有者发出 `decision-close`。`notifications.js` 和 `notify-sections.js` 认识这一新类别；Identity 的 `reminders.list` 只把它列给写明 `accept` 的调用方。
+- **管理员。** 团队的维护者（Orbit Sync 验证过的名单，没有时取 `tools/obsidian/sync.json` 的 `maintainers`；TeamHub 中为 `yhyfhgs`）是管理员。`permissions.js` 新增 `configurePermissions({ isAdmin })` 和 `isAdmin(login)`：管理员通过 `canEdit`（有冲突的记录除外）、`canChangePolicy` 和 `assertCanEdit`，因此可以修改他人的任务、文档（包括受保护的文档）及其权限；`canEdit(record, actor, { admin: false })` 让后台工作只按成员本人的权限进行。
+- **管理员事件。** 管理员修改他人的决策或评论（只限 `resolved` 状态：管理员从不改动他人的文字），或修改他人任务的权限与编辑者时，事件带上新的信封字段 `admin: true`；`project()` 只在评论、决策和任务的后续事件中接受它。0.0.9 之前的版本读不了这样的记录，所以 `Journal.mutate()` 只在日志选项 `adminReady()` 表明每位成员都用上 0.0.9 或更高版本后才写入（否则提示「管理员修改他人内容需要等每位成员都用上 Orbit Collab 0.0.9 或更高版本（尚未更新：…）」）。不带标记的事件的判断与以前完全相同。
+- **管理员归档、恢复和删除决策。** `archive`、`unarchive` 和 `purge` 允许管理员处理他人的决策，`restore` 允许管理员撤销任何人的删除。任何版本都不检查标记和删除记录的写入者，所以这些操作无需等待。
+- **讨论中的管理员。** `topicState(kind, record, comments, { admins })` 和 `discussionTopics` 把管理员算作任务和决策讨论的负责人，因此管理员可以用一条已解决的结束说明关闭这些讨论（这是管理员自己的记录，所有版本都能读取）。对其他成员发起的文档讨论串，话题带有 `adminResolve: { allowed, waiting }`，管理员通过管理员事件解决或重新打开它的首条评论。共享的讨论界面（`discussion.js`）为每位负责人提供**解决整个讨论**，并在文档讨论串的首条评论上为管理员提供解决和重新打开；编辑和删除仍只属于作者。
+- **Git 动态读取管理员事件。** `activity.js` 接受日志所接受的事件上的 `admin: true` 标记，管理员的修改不会让成员看到“无法读取事件文件”的提示。
+- **迁移存储保留改过的页面。** 迁移到结构 2 和整理旧文件夹时，只删除 Orbit 生成的 README 页面或 `tasks.base`；新的 `store-pages.js` 保存存储自身页面的文本，比较时不计 front matter 和链接目标。有人写过或改过的页面（例如手写的根 README）会移到结构 2 中的对应位置，并取代那里由 Orbit 生成的页面；若那里是另一份不同的页面，则保留原处并列出。旧文件夹中由 Orbit 生成的页面遇到结构 2 已有的页面时，不再算作重名。
+- **被移动笔记的链接保持有效。** 迁移和整理之后，被移动的 Markdown 笔记中不再能解析的相对链接会改为指向目标的新位置（Markdown 链接和嵌入，以及以 `./` 或 `../` 开头的 wikilink）。找不到任何目标的链接保持原样，结果中会列出它们（`unresolved`），并给出改写的链接数（`relinked`）。
+- **结构 2 中历史打包的 README。** 它指向历史 README 的链接现在可以在结构 2 中解析（`../../history/README.md`）。
+
 ## 0.0.8 — 2026-10-29
 「Bug Fix 4」轮：重新写过的提及会再次通知，也可以有意重新发送；修复存储结构 2 的两个问题。
 

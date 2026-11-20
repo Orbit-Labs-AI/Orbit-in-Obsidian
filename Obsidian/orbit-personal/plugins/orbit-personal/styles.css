@@ -1,0 +1,56 @@
+/* Status bar order (CSS order; Obsidian's and other plugins' items keep 0): the text width slider follows the note items
+   (60). The Orbit group closes the bar, the same after any plugin reload: the record service's problems (101), then the
+   to-do count (102: Notify's, or this fallback reminder count while Notify is off), which Notify sets in its own
+   stylesheet. A little extra space marks where the group starts. */
+.status-bar-item.orbit-text-width { order: 60; }
+.status-bar-item.orbit-personal-status { order: 101; margin-inline-start: 8px; }
+.status-bar-item.orbit-personal-reminders { order: 102; }
+.status-bar-item.orbit-personal-status[hidden], .status-bar-item.orbit-personal-reminders[hidden] { display: none !important; }
+
+/* The record service's status item: shown only while there is a problem; a click lists the problems. */
+.orbit-personal-status {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--radius-s);
+  cursor: pointer; color: var(--text-error); transition: background-color 120ms ease;
+}
+.orbit-personal-status:hover, .orbit-personal-status:focus-visible { background: var(--background-modifier-hover); }
+.orbit-personal-status:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.orbit-personal-status-icon { display: inline-flex; }
+.orbit-personal-status-icon svg { width: 14px; height: 14px; }
+
+/* The record service's dialog uses the kit skeleton (.orbit-ui-modal). The hidden attribute wins over kit display rules
+   (buttons, rows) inside it and inside the pickers. */
+.orbit-personal-dialog [hidden]{ display: none !important; }
+.orbit-personal-banner-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.orbit-personal-banner-fix { color: var(--text-muted); font-size: 12.5px; }
+/* Reminders (reminders.js) keep this inline error style. */
+.orbit-personal-inline-error { color: var(--text-error); font-size: var(--font-ui-small); line-height: 1.5; overflow-wrap: anywhere; }
+.orbit-personal-inline-error:empty { display: none; }
+
+/* Settings tab. */
+.orbit-personal-settings-note { margin: 4px 0 12px; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.5; }
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit-personal-status { transition: none; }
+}
+
+/* Text width: a compact slider and its value. The value takes this device back to the default width; a note with its own
+   width (editor-width) shows that value in the accent tone. */
+.orbit-text-width { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
+.orbit-text-width[hidden] { display: none !important; }
+.orbit-text-width-icon { display: inline-flex; color: var(--text-faint); }
+.orbit-text-width-icon svg { width: 12px; height: 12px; }
+/* Obsidian's own range look (the input's background is its track, `.slider` fills up to the thumb), with a thumb small
+   enough for the status bar. */
+.status-bar .orbit-text-width input.orbit-text-width-slider {
+  --slider-thumb-height: 12px; --slider-thumb-width: 12px; --slider-thumb-y: -3px;
+  width: var(--orbit-text-width-slider, 100px); margin: 0; cursor: pointer;
+}
+.orbit-text-width-slider:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.orbit-text-width-value {
+  min-width: 2.4em; padding: 0 5px; border-radius: var(--radius-s); text-align: center; font-variant-numeric: tabular-nums;
+  font-size: var(--font-ui-smaller); line-height: 16px; cursor: pointer; color: var(--text-muted); background: var(--background-modifier-hover);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.orbit-text-width-value:hover, .orbit-text-width-value:focus-visible { color: var(--text-normal); background: var(--background-modifier-active-hover, var(--background-modifier-hover)); }
+.orbit-text-width-value:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.orbit-text-width-value[data-source="note"] { color: var(--text-accent); background: hsla(var(--interactive-accent-hsl), .15); }

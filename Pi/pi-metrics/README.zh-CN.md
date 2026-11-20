@@ -4,12 +4,12 @@
 
 为 Pi 提供可观测的活动延迟、包含推理用量但**排除 TTFT 的解码速度估计**，以及快速、实时变化的近似已观测流速率。显式接入的 bridge 可为子 SDK 会话及其他 agent 提供独立归属的请求 TTFT／TPS；兼容的 `subagent` 工具 details 在没有计时时提供仅用量报告。数值测量保存在 Pi 会话中。存在兼容的逐次尝试收据时，`/metrics` 和详情还会独立显示 **Translator reported usage（Translator 已报告用量）**；原生总量仍保持原生口径。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
 
-**版本：** `0.0.8`；父会话测量 schema 为 **2**，agent 事件契约为 **1**。本版本只将许可证版权人改为 Orbit Labs，行为与 0.0.7 相同；0.0.7 为以 `@orbit-labs-ai/pi-metrics` 名称进行首次公开 npm 分发做好了准备。下文 npm 命令仅在维护者验证 `0.0.8` 已可获取后适用。参见[更新日志](CHANGELOG.zh-CN.md)。
+**版本：** `0.0.9`；父会话测量 schema 为 **2**，agent 事件契约为 **1**。本版本已在 Pi 1.5 上验证，并为此修正了测试套件；运行时行为与 0.0.7 相同，0.0.7 为以 `@orbit-labs-ai/pi-metrics` 名称进行首次公开 npm 分发做好了准备。下文 npm 命令仅在维护者验证 `0.0.9` 已可获取后适用。参见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 环境要求
 
 - **Pi 1.1.0+**、**Node.js 22.19+**。
-- Pi 以宿主 peer 依赖提供 `@earendil-works/pi-coding-agent`、`@earendil-works/pi-ai` 和 `@earendil-works/pi-tui`，不将其打包。无需单独执行 `npm install` 或构建。发布候选版使用未经修改的官方 Pi **1.4.0** SDK 检查。
+- Pi 以宿主 peer 依赖提供 `@earendil-works/pi-coding-agent`、`@earendil-works/pi-ai` 和 `@earendil-works/pi-tui`，不将其打包。无需单独执行 `npm install` 或构建。发布候选版使用未经修改的官方 Pi **1.5.1** 和 **1.5.0** SDK 检查；0.0.7 和 0.0.8 版使用 Pi 1.4.0 检查。
 - 页脚需要交互式终端 UI。print、JSON、RPC 和 SDK 会话仍可记录数据。`/metrics` 通知需要支持 UI 的宿主，例如 TUI 或支持相应协议的 RPC 客户端。
 
 ## 快速开始
@@ -17,13 +17,13 @@
 确认 npm 发布后，加载固定版本的包，仅本次使用，不注册持久安装：
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.8
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.9
 ```
 
 如需只记录、不替换页脚：
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.8 --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.9 --metrics-no-footer
 ```
 
 发布前，或进行源码开发时，改在**仓库根目录**加载：
@@ -39,7 +39,7 @@ pi -e ./Pi/pi-metrics/index.ts
 维护者确认 npm 可获取后：
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.8
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.9
 ```
 
 Pi 将包安装到其托管 npm 目录，并注册到个人 Pi 设置。新建会话，或在空闲时执行 `/reload`。精确版本已**固定**：`pi update --extensions` 会核对安装状态，但不会将其提升到新版本。更新需要明确指定新版本；不要替换活跃会话正在使用的文件，也不要加载两份副本。
@@ -289,7 +289,7 @@ const childMetrics = createAgentMetricsBridge({
 记录保留所有可获得的数值测量：
 
 - 活动／请求的可观测 TTFT、首文本／思考／工具参数、完整响应时间、已观测流区间、ISO 时间戳、计时／吞吐量定义及速率不可用原因。
-- 请求／实际响应模型、provider／API、停止原因、provider 时长、开始时的 thinking level、白名单中的最终 Pi 用量／费用、标准化推理细分及明确未知的隐藏思考字段。
+- 请求／实际响应模型、provider／API、停止原因、provider 时长、开始时的 thinking level、白名单中的最终 Pi 用量／费用、标准化推理细分及明确未知的隐藏思考字段。用量白名单只含数值：在 Pi 1.5 及更高版本中，Pi 的可选布尔字段 `cost.totalFromProvider`（`cost.total` 是 provider 报告的实际计费费用时为 true，是按价目表估算时为 false 或缺失）不会被复制；需要时请从 `messageEntryId` 指向的 assistant 条目读取。
 - 分类已观测字符数、delta 数、估算值及采样的时间戳／速率／累计字符数，包括静默等待期间的采样。
 - 请求起止上下文快照、整个会话用量／费用、请求覆盖率及加权活动吞吐量。
 - 每个工具的标识、名称、父 ID、请求 ID、起止偏移、时长及错误／完成状态。**并行／嵌套工具的墙钟时长按区间并集计算**，而非直接相加。Provider 重复使用的工具 ID 按请求区分。
@@ -349,6 +349,8 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` 指向文件而非目录；`PI_TSC_PATH` 指向编译器 JavaScript 入口，而非 shell wrapper。运行时不需要这两个设置。类型检查不生成构建产物。
 
+**0.0.9 发布验证（2026-11-10）：** 在 macOS、**未经修改的官方 Pi 1.5.1 和 1.5.0** SDK、Node.js 26.12.1 和 tmux 3.8 下，不加过滤的 `npm test` 在每个宿主上均**通过 95 项测试，零失败／跳过**，包括安装／移除 CLI、终端及打包测试。使用现有 TypeScript **5.9.3** 编译器，两个宿主均通过严格 SDK 类型检查。本机未安装 Pi 1.4.0，未在其上重新运行测试套件。在本版本修正之前，全屏终端测试的首次点击在 Pi 1.5.1 上的 21 次整文件运行中丢失了 4 次；首次点击丢失会使未修正的测试超时。事件日志显示该点击落在宿主 `invalidate()` 与下一次渲染之间。自 0.0.7 以来运行时代码未改变；本版本修正了集成测试和终端测试的首次点击，新增一项单元断言，并更新了使用指南。
+
 **0.0.8 发布验证（2026-10-29）：** 在 macOS、**未经修改的官方 Pi 1.4.0** SDK、Node.js 26.12.1 和 tmux 3.8 下，不加过滤的 `npm test` **通过 95 项测试，零失败／跳过**，包括安装／移除 CLI、终端及打包测试。使用现有 TypeScript **5.9.3** 编译器，通过严格 SDK 类型检查。自 0.0.7 以来只改变了许可证版权人。
 
 **0.0.7 发布候选版验证（2026-10-28）：** 在 macOS、**未经修改的官方 Pi 1.4.0** SDK、Node.js 26.12.0 和 tmux 3.8 下，最终不加过滤的 `npm test` **通过 95 项测试，零失败／跳过**，包括全部四项安装／移除 CLI 测试，以及两项无需安装的单次加载终端测试。使用现有 TypeScript **5.9.3** 编译器，通过严格 SDK 类型检查。较早的委派检查通过 91 项选定测试，把四项安装测试留给维护者；父任务的完整运行取代该部分结果。打包检查 **2/2 通过**，包含 `npm pack --dry-run`、无打包依赖的实际 **12 文件** tarball，以及无 provider／网络调用的隔离清单加载和两个命令。npm／GitHub 发布和活跃安装启用是独立操作。本套件的 Translator 收据是合成 fixture，不是真实 provider 或生产者到父会话转发测试。
@@ -362,7 +364,7 @@ npm --prefix Pi/pi-metrics run typecheck
 对于固定 npm 版本示例：
 
 ```sh
-pi remove npm:@orbit-labs-ai/pi-metrics@0.0.8
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.9
 ```
 
 对于本地副本示例：

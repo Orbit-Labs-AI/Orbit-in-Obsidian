@@ -1,0 +1,12 @@
+{
+  "name": "Orbit Personal",
+  "version": "0.0.6",
+  "date": "2026-11-15",
+  "plugins": [
+    "orbit-personal",
+    "orbit-board",
+    "orbit-notify",
+    "orbit-split-explorer",
+    "orbit-pdf"
+  ]
+}

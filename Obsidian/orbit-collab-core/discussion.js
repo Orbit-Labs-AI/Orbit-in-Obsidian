@@ -5,7 +5,7 @@ const { liveMarkdown } = require("./comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("./live-editor");
 const { moveNode, reveal } = require("./comment-panel");
 const { flashElement } = require("./reveal");
-const { recentDeletion } = require("./comments");
+const { recentDeletion, topicState, adminAccess, adminsOf, ADMIN_WAIT } = require("./comments");
 const { newId } = require("./core");
 const { canEdit } = require("./permissions");
 const { commentTopic } = require("./comment-anchor");
@@ -172,6 +172,13 @@ function renderDiscussion(parent, options = {}) {
   const start = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start"); start.type = "button";
   setIcon(node(start, "span", "orbit-discussion-start-icon"), "message-square-plus");
   const startLabel = node(start, "span", "");
+  // The people in charge of a task or decision topic (its owner and assignees, a decision's owner, and every admin) close
+  // the whole discussion: their own open conversations resolve and a resolved closing note becomes its newest comment
+  // (comments.js topicState). Board's post cards hide it with the start control; they offer the same step themselves.
+  const closeAll = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start orbit-discussion-close"); closeAll.type = "button"; closeAll.hidden = true;
+  setIcon(node(closeAll, "span", "orbit-discussion-start-icon"), "check-circle-2");
+  node(closeAll, "span", "", "Resolve discussion");
+  closeAll.title = t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.");
   const slot = node(body, "div", "orbit-discussion-compose-slot");
   // The composer is a row of the same grid: the writer's avatar, then everything else in the body column.
   const editorBox = node(slot, "div", "orbit-discussion-editor");
@@ -224,6 +231,31 @@ function renderDiscussion(parent, options = {}) {
     return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !api.errors().length && !(api.workspace?.diagnostics || []).length);
   }
   const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
+  // What "Resolve discussion" does for the actor now: their own open roots, and whether a closing note is needed (unless
+  // one of those roots is already the newest comment); null when the actor is not in charge or nobody else's is open.
+  function closeTargets(api) {
+    if (topicKind === "document" || typeof api?.comments?.resolve !== "function" || typeof api?.comments?.add !== "function") return null;
+    const actor = api.getActor?.(), list = records(api);
+    if (!actor) return null;
+    const state = topicState(topicKind, api.get(topicKind, topicId), list, { admins: adminsOf(api) });
+    if (state.resolved || state.closedBy || !state.responsible.includes(actor)) return null;
+    const open = state.roots.filter(root => !root.resolved), own = open.filter(root => root.owner === actor);
+    if (!open.length || own.length === open.length) return null;
+    const latest = list.filter(record => !record.values.deleted && !conflicted(record)).sort((a, b) => createdAt(a).localeCompare(createdAt(b))).at(-1);
+    return { own, note: !(latest && !latest.values.parentId && own.some(root => root.id === latest.id)) };
+  }
+  function closeDiscussion() {
+    void write(async live => {
+      const targets = closeTargets(live);
+      if (!targets) return;
+      const revisionNow = () => { try { return topicRevision(live); } catch { return {}; } };
+      for (const root of targets.own) await live.comments.resolve(root.id, true, { ...revisionNow(), expectedHeads: live.get("comment", root.id)?.heads || root.heads });
+      if (!targets.note) return;
+      const added = await live.comments.add({ topicKind, topicId, text: t("Marked this discussion as resolved."), ...revisionNow() });
+      const written = added?.id ? live.get("comment", added.id) || added : null;
+      if (written) await live.comments.resolve(written.id, true, { ...revisionNow(), expectedHeads: written.heads || [] });
+    });
+  }
   // A draft is stale only when its captured identity/topic/parent revision no longer matches.
   function staleState(api) {
     if (!(draft.text || "").trim() || !api) return "";
@@ -252,7 +284,7 @@ function renderDiscussion(parent, options = {}) {
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : "";
       // Provider diagnostics may contain raw record identifiers; keep them out of ordinary UI.
-      const text = known(message) ? t(message) : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
+      const text = known(message) ? t(message, failure?.values && typeof failure.values === "object" ? failure.values : {}) : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
       if (row) rowError = { id: row, message: text }; else actionError = text;
       return false;
     } finally { busy = false; if (alive) refresh(); }
@@ -556,8 +588,8 @@ function renderDiscussion(parent, options = {}) {
     let currentTopicRevision = {};
     try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
     const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
-    const actor = api?.getActor(), writable = available(api), archived = isArchived(api);
-    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), api?.list("reaction"), actor, writable, archived, currentTopicRevision,
+    const actor = api?.getActor(), writable = available(api), archived = isArchived(api), access = adminAccess(api, actor);
+    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), api?.list("reaction"), actor, writable, archived, currentTopicRevision, access.readiness,
       draft.editId, draft.confirm, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
     if (signature === commentsSignature) { placeComposer(); return; }
     if (editingInThread()) { pendingRebuild = true; return; }
@@ -759,6 +791,17 @@ function renderDiscussion(parent, options = {}) {
           more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
           if (editing) editComment(main, record, api);
           if (draft.confirm?.id === record.id) confirmPanel(main, record, replies);
+        } else if (tools && topicKind === "document" && !record.values.parentId && access.admin && typeof api?.comments?.resolve === "function") {
+          // An admin resolves or reopens another member's thread (a marked admin event, which older builds reject): disabled,
+          // naming the members it waits for, until every member runs 0.0.9. Edit and Delete stay the owner's.
+          const resolved = Boolean(record.values.resolved), contextRevision = currentTopicRevision;
+          const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
+            await live.comments.resolve(record.id, !resolved, { ...contextRevision, expectedHeads: record.heads });
+          }, record.id); });
+          resolve.classList.add("is-admin");
+          resolve.disabled = busy || !writable || conflicted(record) || !access.ready;
+          resolve.title = access.ready ? t("As an admin, you can resolve or reopen {member}'s thread.", { member: labelOf(members, login) })
+            : t(ADMIN_WAIT, { members: access.waiting.map(name => `@${name}`).join(", ") || "-" });
         }
       }
       if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }
@@ -836,6 +879,9 @@ function renderDiscussion(parent, options = {}) {
     // An archived decision shows no composer; an unsent draft stays in memory until the decision is restored.
     editorBox.hidden = !(composing || (hasDraft && !writable && !archived));
     start.hidden = !editorBox.hidden || !writable || resolved;
+    let closing = null;
+    try { closing = open && writable && !archived ? closeTargets(api) : null; } catch { closing = null; }
+    closeAll.hidden = !closing; closeAll.disabled = busy;
     startLabel.textContent = t(hasDraft ? "Continue your draft" : topicKind === "document" ? "Reply" : "Write a comment");
     status.hidden = writable || (gone && !hasDraft);
     status.textContent = writable ? "" : t(archived ? "Decision archived. The discussion is read-only." : hasDraft ? "This topic is unavailable, conflicted or read-only. Your draft is kept." : "Comments are read-only here.");
@@ -904,6 +950,7 @@ function renderDiscussion(parent, options = {}) {
     setOpen(!expanded, { focus: true });
   });
   start.addEventListener("click", () => openComposer());
+  closeAll.addEventListener("click", () => closeDiscussion());
   fold.addEventListener("click", () => { draft.folded = !isFolded(); commentsSignature = ""; refresh(); });
 
   // Focus bookkeeping: an editor that had focus when its host re-rendered gets it back, unless

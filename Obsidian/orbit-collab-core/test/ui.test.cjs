@@ -133,7 +133,8 @@ test("Board combines tabs/search and member/progress/filters without inferring m
 
 test("Unregistered references remain visible in assignee grouping without becoming assignment destinations", async () => {
   const { view, snapshot } = await boardFixture(); const before = JSON.stringify(snapshot.tasks);
-  view.state.groupBy = "assignee"; view.renderData();
+  // All members: the Tasks tab starts on "Related to me".
+  view.state.groupBy = "assignee"; view.state.filters.assignee = ""; view.renderData();
   assert.deepEqual([...new Set(view.board.querySelectorAll(".orbit-board-card").map(node => node.dataset.taskId))].sort(), snapshot.tasks.map(record => record.id).sort());
   assert.equal(view.groupEntries(snapshot, true).some(([id]) => id === "@unregistered"), true);
   assert.equal(view.groupEntries(snapshot).some(([id]) => id === "@unregistered"), false);

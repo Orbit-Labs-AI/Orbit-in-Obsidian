@@ -9,7 +9,7 @@ const ACTIVITY_SECTIONS = Object.freeze(["mentions", "comments", "edits", "updat
 // Reminder categories (Identity's reminder inbox and Notify's own) by To-do section.
 const TODO_CATEGORIES = Object.freeze({
   tasks: ["assignment", "deadline"],
-  decisions: ["vote", "draft", "expired", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended"],
+  decisions: ["vote", "draft", "expired", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "decision-close"],
   reviews: ["page-review", "page-rereview", "page-revise", "document-review"],
   system: ["sync-conflict", "release-update"],
 });

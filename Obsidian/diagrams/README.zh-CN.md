@@ -175,7 +175,7 @@ npm test
 
 `npm test` 检查 `main.js` 的语法（`node --check`）和安装脚本的语法（`bash -n install.sh`）。没有自动化的渲染测试。渲染效果通过两种方式人工检查：一是无界面的渲染环境，它加载 Obsidian 1.14.5 自己的应用 CSS、Things 主题和 Obsidian 的 Mermaid 11.13.0 包，覆盖全部 28 种图表类型、浅色和深色模式、390、900 和 1,500 px 宽的窗格，以及阅读视图和实时预览的版式；二是桌面端一个隔离的 Obsidian 测试库。在这个测试库中检查了：阅读视图和实时预览；在浅色和深色模式间切换后，每张图都重新绘制，包括 Obsidian 复用的旧绘图；侧栏收起的 480 px 窗口中，宽流程图转为从上到下，按宽度绘制的图表重新绘制，其余的图滚动显示；全尺寸查看（在第一轮检查中打开过，其副本的时序图箭头随后在渲染环境中验证）；以及检查 API。首次发布前的一次独立代码审查发现：在窄窗格中或关闭主题时，按宽度绘制的图表会无休止地重新绘制，另外还有其他问题；这些问题都已修复，并在第二轮隔离检查中复查：关闭主题的 480 px 窗口和 180 px 宽的行中，按宽度绘制的图表停在所在行的宽度（或最小 200 px）；关闭**适应空间**后不留下滚动容器或外边距；流程图节点中的笔记链接在重新绘制后仍然有效；全尺寸查看的副本使用自己的 ID；插件关闭再开启后，热力图由正在运行的插件绘制，关闭期间显示错误；检查 API 会报告不存在的笔记、文件夹以及标注中的代码块。未在移动端 Obsidian 上测试；全尺寸查看中的双指缩放未在触摸屏上测试。[开发指南](docs/development.md)（英文）介绍代码结构、插件如何接入 Obsidian 的 Mermaid，以及如何检查改动。
 
-从套件 0.0.5 起，Diagrams 在 `orbit-collab` 分支上开发，随 Orbit Collab 一起发布，标签为 `orbit-collab-v<套件版本>`，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)和[发布流程（英文）](../../docs/releases.md)。`diagrams` 分支承载了到 `diagrams-v0.0.1` 为止的版本，现在保留但不再接收新工作；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
+从套件 0.0.5 起，Diagrams 在 `orbit-collab` 分支上开发，随 Orbit Collab 一起发布，标签为 `orbit-collab-v<套件版本>`，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)和[发布流程（英文）](../../docs/releases.md)。`diagrams` 分支承载了到 `diagrams-v0.0.1` 为止的版本，已于 2026-10-29 删除；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
 ## 限制
 
